@@ -1,3 +1,4 @@
+import '../../../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 
 import '../../../i18n/app_language.dart';
@@ -5,6 +6,9 @@ import '../../../i18n/app_language.dart';
 import '../local_repo.dart';
 import '../welder_pipe_param.dart';
 import '../../../widgets/number_field.dart';
+import '../../../widgets/workspace_body.dart';
+import '../../../widgets/field_pair.dart';
+import '../../../widgets/field_caption.dart';
 
 enum WeldTempo { slow, normal, fast }
 
@@ -198,134 +202,202 @@ class _WelderPipeParamEditScreenState extends State<WelderPipeParamEditScreen> {
     String trL({required String pl, required String en}) => lang == AppLanguage.en ? en : pl;
 
     return Scaffold(
-      appBar: AppBar(title: Text(isEdit ? trL(pl: 'Edytuj parametry (rury)', en: 'Edit parameters (pipes)') : trL(pl: 'Dodaj parametry (rury)', en: 'Add parameters (pipes)'))),
-      body: Padding(
+      appBar: workshopAppBar(context,title: Text(isEdit ? trL(pl: 'Edytuj parametry (rury)', en: 'Edit parameters (pipes)') : trL(pl: 'Dodaj parametry (rury)', en: 'Add parameters (pipes)'))),
+      body: WorkspaceBody(child: Padding(
         padding: const EdgeInsets.all(16),
         child: Form(
           key: _formKey,
           child: ListView(
             children: [
-              DropdownButtonFormField<String>(
-                key: ValueKey('material_$_material'),
-                initialValue: _material,
-                items: [
-                  DropdownMenuItem(value: 'CARBON_STEEL', child: Text(trL(pl: 'Czarna stal', en: 'Carbon steel'))),
-                  DropdownMenuItem(value: 'SS316L', child: Text(trL(pl: 'Stal nierdzewna 316L', en: 'Stainless steel 316L'))),
-                  const DropdownMenuItem(value: 'DUPLEX', child: Text('Duplex')),
-                ],
-                onChanged: _saving ? null : (v) => setState(() => _material = v ?? 'CARBON_STEEL'),
-                decoration: InputDecoration(
-                  labelText: trL(pl: 'Materiał', en: 'Material'),
-                  prefixIcon: const Icon(Icons.category_outlined),
+              FieldCaption(
+                label: trL(pl: 'Materiał', en: 'Material'),
+                builder: (fieldLabel, _) => DropdownButtonFormField<String>(
+                  isDense: !FieldCaption.expandedFor(context),
+                  itemHeight: FieldCaption.expandedFor(context)
+                      ? null
+                      : kMinInteractiveDimension,
+                  isExpanded: true,
+                  key: ValueKey('material_$_material'),
+                  initialValue: _material,
+                  items: [
+                    DropdownMenuItem(
+                      value: 'CARBON_STEEL',
+                      child: Text(trL(pl: 'Czarna stal', en: 'Carbon steel')),
+                    ),
+                    DropdownMenuItem(
+                      value: 'SS316L',
+                      child: Text(
+                        trL(pl: 'Stal nierdzewna 316L', en: 'Stainless steel 316L'),
+                      ),
+                    ),
+                    const DropdownMenuItem(value: 'DUPLEX', child: Text('Duplex')),
+                  ],
+                  onChanged: _saving
+                      ? null
+                      : (v) => setState(() => _material = v ?? 'CARBON_STEEL'),
+                  decoration: InputDecoration(
+                    labelText: fieldLabel,
+                    prefixIcon: const Icon(Icons.category_outlined),
+                  ),
                 ),
               ),
               const SizedBox(height: 12),
 
-              Row(
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _odCtrl,
-                      decoration: InputDecoration(labelText: trL(pl: 'Średnica OD (mm)', en: 'OD diameter (mm)'), prefixIcon: const Icon(Icons.straighten)),
-                      keyboardType: numberKeyboard(),
-                      inputFormatters: numberInputFormatters(),
-                      validator: (v) => (v ?? '').trim().isEmpty ? trL(pl: 'Wymagane', en: 'Required') : null,
-                      enabled: !_saving,
+              FieldPair(
+                left: FieldCaption(
+                  label: trL(pl: 'Średnica OD (mm)', en: 'OD diameter (mm)'),
+                  builder: (fieldLabel, _) => TextFormField(
+                    controller: _odCtrl,
+                    decoration: InputDecoration(
+                      labelText: fieldLabel,
+                      prefixIcon: const Icon(Icons.straighten),
                     ),
+                    keyboardType: numberKeyboard(),
+                    inputFormatters: numberInputFormatters(),
+                    validator: (v) =>
+                        (v ?? '').trim().isEmpty ? trL(pl: 'Wymagane', en: 'Required') : null,
+                    enabled: !_saving,
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _wtCtrl,
-                      decoration: InputDecoration(labelText: trL(pl: 'Ścianka WT (mm)', en: 'Wall WT (mm)'), prefixIcon: const Icon(Icons.straighten_outlined)),
-                      keyboardType: numberKeyboard(),
-                      inputFormatters: numberInputFormatters(),
-                      validator: (v) => (v ?? '').trim().isEmpty ? trL(pl: 'Wymagane', en: 'Required') : null,
-                      enabled: !_saving,
+                ),
+                right: FieldCaption(
+                  label: trL(pl: 'Ścianka WT (mm)', en: 'Wall WT (mm)'),
+                  builder: (fieldLabel, _) => TextFormField(
+                    controller: _wtCtrl,
+                    decoration: InputDecoration(
+                      labelText: fieldLabel,
+                      prefixIcon: const Icon(Icons.straighten_outlined),
                     ),
+                    keyboardType: numberKeyboard(),
+                    inputFormatters: numberInputFormatters(),
+                    validator: (v) =>
+                        (v ?? '').trim().isEmpty ? trL(pl: 'Wymagane', en: 'Required') : null,
+                    enabled: !_saving,
                   ),
-                ],
-              ),
-              const SizedBox(height: 12),
-
-              DropdownButtonFormField<String>(
-                key: ValueKey('method_$_method'),
-                initialValue: _method,
-                items: const [
-                  DropdownMenuItem(value: 'WTC', child: Text('Walking the Cup')),
-                  DropdownMenuItem(value: 'FREE_HAND', child: Text('Free Hand')),
-                ],
-                onChanged: _saving ? null : (v) => setState(() => _method = v ?? 'WTC'),
-                decoration: InputDecoration(
-                  labelText: trL(pl: 'Metoda', en: 'Method'),
-                  prefixIcon: const Icon(Icons.handyman_outlined),
                 ),
               ),
               const SizedBox(height: 12),
 
-              TextFormField(
-                controller: _ampsCtrl,
-                decoration: const InputDecoration(labelText: 'AMP', prefixIcon: Icon(Icons.bolt_outlined)),
-                keyboardType: numberKeyboard(),
-                inputFormatters: numberInputFormatters(),
-                validator: (v) => (v ?? '').trim().isEmpty ? trL(pl: 'Wymagane', en: 'Required') : null,
-                enabled: !_saving,
-              ),
-              const SizedBox(height: 12),
-
-              Row(
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _cupCtrl,
-                      decoration: InputDecoration(labelText: trL(pl: 'Porcelanka (rozmiar)', en: 'Cup (size)'), prefixIcon: const Icon(Icons.circle_outlined)),
-                      keyboardType: numberKeyboard(),
-                      inputFormatters: numberInputFormatters(),
-                      validator: (v) => (v ?? '').trim().isEmpty ? trL(pl: 'Wymagane', en: 'Required') : null,
-                      enabled: !_saving,
-                    ),
+              FieldCaption(
+                label: trL(pl: 'Metoda', en: 'Method'),
+                builder: (fieldLabel, _) => DropdownButtonFormField<String>(
+                  isDense: !FieldCaption.expandedFor(context),
+                  itemHeight: FieldCaption.expandedFor(context)
+                      ? null
+                      : kMinInteractiveDimension,
+                  isExpanded: true,
+                  key: ValueKey('method_$_method'),
+                  initialValue: _method,
+                  items: const [
+                    DropdownMenuItem(value: 'WTC', child: Text('Walking the Cup')),
+                    DropdownMenuItem(value: 'FREE_HAND', child: Text('Free Hand')),
+                  ],
+                  onChanged: _saving ? null : (v) => setState(() => _method = v ?? 'WTC'),
+                  decoration: InputDecoration(
+                    labelText: fieldLabel,
+                    prefixIcon: const Icon(Icons.handyman_outlined),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _electrodeCtrl,
-                      decoration: InputDecoration(labelText: trL(pl: 'Elektroda (mm)', en: 'Electrode (mm)'), prefixIcon: const Icon(Icons.flash_on_outlined)),
-                      keyboardType: numberKeyboard(),
-                      inputFormatters: numberInputFormatters(),
-                      validator: (v) => (v ?? '').trim().isEmpty ? trL(pl: 'Wymagane', en: 'Required') : null,
-                      enabled: !_saving,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-
-              DropdownButtonFormField<String>(
-                key: ValueKey('torchGas_$_torchGas'),
-                initialValue: _torchGas,
-                items: const [
-                  DropdownMenuItem(value: 'ARGON', child: Text('Argon')),
-                  DropdownMenuItem(value: 'AR_HE', child: Text('Ar/He')),
-                ],
-                onChanged: _saving ? null : (v) => setState(() => _torchGas = v ?? 'ARGON'),
-                decoration: InputDecoration(
-                  labelText: trL(pl: 'Gaz na palnik', en: 'Torch gas'),
-                  prefixIcon: const Icon(Icons.local_gas_station_outlined),
                 ),
               ),
               const SizedBox(height: 12),
 
-              DropdownButtonFormField<String>(
-                key: ValueKey('pipeGas_$_pipeGas'),
-                initialValue: _pipeGas,
-                items: const [
-                  DropdownMenuItem(value: 'ARGON', child: Text('Argon')),
-                  DropdownMenuItem(value: 'NITROGEN', child: Text('Nitrogen')),
-                ],
-                onChanged: _saving ? null : (v) => setState(() => _pipeGas = v ?? 'ARGON'),
-                decoration: InputDecoration(
-                  labelText: trL(pl: 'Gaz do rury', en: 'Pipe gas'),
-                  prefixIcon: const Icon(Icons.air_outlined),
+              FieldCaption(
+                label: 'AMP',
+                builder: (fieldLabel, _) => TextFormField(
+                  controller: _ampsCtrl,
+                  decoration: InputDecoration(
+                    labelText: fieldLabel,
+                    prefixIcon: Icon(Icons.bolt_outlined),
+                  ),
+                  keyboardType: numberKeyboard(),
+                  inputFormatters: numberInputFormatters(),
+                  validator: (v) =>
+                      (v ?? '').trim().isEmpty ? trL(pl: 'Wymagane', en: 'Required') : null,
+                  enabled: !_saving,
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              FieldPair(
+                minColumnWidth: 220,
+                left: FieldCaption(
+                  label: trL(pl: 'Porcelanka (rozmiar)', en: 'Cup (size)'),
+                  builder: (fieldLabel, _) => TextFormField(
+                    controller: _cupCtrl,
+                    decoration: InputDecoration(
+                      labelText: fieldLabel,
+                      prefixIcon: const Icon(Icons.circle_outlined),
+                    ),
+                    keyboardType: numberKeyboard(),
+                    inputFormatters: numberInputFormatters(),
+                    validator: (v) =>
+                        (v ?? '').trim().isEmpty ? trL(pl: 'Wymagane', en: 'Required') : null,
+                    enabled: !_saving,
+                  ),
+                ),
+                right: FieldCaption(
+                  label: trL(pl: 'Elektroda (mm)', en: 'Electrode (mm)'),
+                  builder: (fieldLabel, _) => TextFormField(
+                    controller: _electrodeCtrl,
+                    decoration: InputDecoration(
+                      labelText: fieldLabel,
+                      prefixIcon: const Icon(Icons.flash_on_outlined),
+                    ),
+                    keyboardType: numberKeyboard(),
+                    inputFormatters: numberInputFormatters(),
+                    validator: (v) =>
+                        (v ?? '').trim().isEmpty ? trL(pl: 'Wymagane', en: 'Required') : null,
+                    enabled: !_saving,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              FieldCaption(
+                label: trL(pl: 'Gaz na palnik', en: 'Torch gas'),
+                builder: (fieldLabel, _) => DropdownButtonFormField<String>(
+                  isDense: !FieldCaption.expandedFor(context),
+                  itemHeight: FieldCaption.expandedFor(context)
+                      ? null
+                      : kMinInteractiveDimension,
+                  isExpanded: true,
+                  key: ValueKey('torchGas_$_torchGas'),
+                  initialValue: _torchGas,
+                  items: const [
+                    DropdownMenuItem(value: 'ARGON', child: Text('Argon')),
+                    DropdownMenuItem(value: 'AR_HE', child: Text('Ar/He')),
+                  ],
+                  onChanged: _saving
+                      ? null
+                      : (v) => setState(() => _torchGas = v ?? 'ARGON'),
+                  decoration: InputDecoration(
+                    labelText: fieldLabel,
+                    prefixIcon: const Icon(Icons.local_gas_station_outlined),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              FieldCaption(
+                label: trL(pl: 'Gaz do rury', en: 'Pipe gas'),
+                builder: (fieldLabel, _) => DropdownButtonFormField<String>(
+                  isDense: !FieldCaption.expandedFor(context),
+                  itemHeight: FieldCaption.expandedFor(context)
+                      ? null
+                      : kMinInteractiveDimension,
+                  isExpanded: true,
+                  key: ValueKey('pipeGas_$_pipeGas'),
+                  initialValue: _pipeGas,
+                  items: const [
+                    DropdownMenuItem(value: 'ARGON', child: Text('Argon')),
+                    DropdownMenuItem(value: 'NITROGEN', child: Text('Nitrogen')),
+                  ],
+                  onChanged: _saving
+                      ? null
+                      : (v) => setState(() => _pipeGas = v ?? 'ARGON'),
+                  decoration: InputDecoration(
+                    labelText: fieldLabel,
+                    prefixIcon: const Icon(Icons.air_outlined),
+                  ),
                 ),
               ),
               const SizedBox(height: 12),
@@ -340,19 +412,24 @@ class _WelderPipeParamEditScreenState extends State<WelderPipeParamEditScreen> {
               ],
 
               if (!_isCarbonSteel || _purgeEnabled) ...[
-                TextFormField(
-                  controller: _purgeFlowCtrl,
-                  decoration: InputDecoration(
-                    labelText: trL(pl: 'Ile gazu do rury (L/min)', en: 'Purge flow (L/min)'),
-                    prefixIcon: const Icon(Icons.water_drop_outlined),
+                FieldCaption(
+                  label: trL(pl: 'Ile gazu do rury (L/min)', en: 'Purge flow (L/min)'),
+                  builder: (fieldLabel, _) => TextFormField(
+                    controller: _purgeFlowCtrl,
+                    decoration: InputDecoration(
+                      labelText: fieldLabel,
+                      prefixIcon: const Icon(Icons.water_drop_outlined),
+                    ),
+                    keyboardType: numberKeyboard(),
+                    inputFormatters: numberInputFormatters(),
+                    validator: (v) {
+                      if (_isCarbonSteel && !_purgeEnabled) return null;
+                      return (v ?? '').trim().isEmpty
+                          ? trL(pl: 'Wymagane', en: 'Required')
+                          : null;
+                    },
+                    enabled: !_saving && (!_isCarbonSteel || _purgeEnabled),
                   ),
-                  keyboardType: numberKeyboard(),
-                  inputFormatters: numberInputFormatters(),
-                  validator: (v) {
-                    if (_isCarbonSteel && !_purgeEnabled) return null;
-                    return (v ?? '').trim().isEmpty ? trL(pl: 'Wymagane', en: 'Required') : null;
-                  },
-                  enabled: !_saving && (!_isCarbonSteel || _purgeEnabled),
                 ),
                 const SizedBox(height: 12),
               ],
@@ -372,62 +449,92 @@ class _WelderPipeParamEditScreenState extends State<WelderPipeParamEditScreen> {
               ),
 
               if (_wireEnabled) ...[
-                TextFormField(
-                  controller: _wireCtrl,
-                  decoration: InputDecoration(labelText: trL(pl: 'Drut (mm)', en: 'Wire (mm)'), prefixIcon: const Icon(Icons.linear_scale)),
-                  keyboardType: numberKeyboard(),
-                  inputFormatters: numberInputFormatters(),
-                  validator: (v) => _wireEnabled && (v ?? '').trim().isEmpty ? trL(pl: 'Wymagane', en: 'Required') : null,
-                  enabled: !_saving,
+                FieldCaption(
+                  label: trL(pl: 'Drut (mm)', en: 'Wire (mm)'),
+                  builder: (fieldLabel, _) => TextFormField(
+                    controller: _wireCtrl,
+                    decoration: InputDecoration(
+                      labelText: fieldLabel,
+                      prefixIcon: const Icon(Icons.linear_scale),
+                    ),
+                    keyboardType: numberKeyboard(),
+                    inputFormatters: numberInputFormatters(),
+                    validator: (v) => _wireEnabled && (v ?? '').trim().isEmpty
+                        ? trL(pl: 'Wymagane', en: 'Required')
+                        : null,
+                    enabled: !_saving,
+                  ),
                 ),
                 const SizedBox(height: 12),
               ],
 
-              TextFormField(
-                controller: _notesCtrl,
-                decoration: InputDecoration(labelText: trL(pl: 'Notatki', en: 'Notes'), prefixIcon: const Icon(Icons.notes_outlined)),
-                maxLines: 3,
-                enabled: !_saving,
+              FieldCaption(
+                label: trL(pl: 'Notatki', en: 'Notes'),
+                builder: (fieldLabel, _) => TextFormField(
+                  controller: _notesCtrl,
+                  decoration: InputDecoration(
+                    labelText: fieldLabel,
+                    prefixIcon: const Icon(Icons.notes_outlined),
+                  ),
+                  maxLines: 3,
+                  enabled: !_saving,
+                ),
               ),
               const SizedBox(height: 12),
 
-              Row(
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _outletHolesCtrl,
-                      decoration: InputDecoration(
-                        labelText: trL(pl: 'Ilość otworów wylotowych', en: 'Outlet holes count'),
-                        prefixIcon: const Icon(Icons.grid_3x3_outlined),
+              FieldPair(
+                minColumnWidth: 220,
+                left: FieldCaption(
+                  label: trL(pl: 'Liczba otworów wylotowych', en: 'Outlet holes count'),
+                  builder: (fieldLabel, _) => TextFormField(
+                    controller: _outletHolesCtrl,
+                    decoration: InputDecoration(
+                      labelText: fieldLabel,
+                      prefixIcon: const Icon(Icons.grid_3x3_outlined),
+                    ),
+                    keyboardType: numberKeyboard(decimal: false),
+                    inputFormatters: numberInputFormatters(decimal: false),
+                    validator: (v) {
+                      final x = int.tryParse((v ?? '').trim());
+                      if (x == null || x <= 0)
+                        return trL(pl: 'Wpisz liczbę > 0', en: 'Enter a number > 0');
+                      return null;
+                    },
+                    enabled: !_saving,
+                  ),
+                ),
+                right: FieldCaption(
+                  label: trL(pl: 'Tempo spawania', en: 'Weld tempo'),
+                  builder: (fieldLabel, _) => DropdownButtonFormField<WeldTempo>(
+                    isDense: !FieldCaption.expandedFor(context),
+                    itemHeight: FieldCaption.expandedFor(context)
+                        ? null
+                        : kMinInteractiveDimension,
+                    key: ValueKey('tempo_$_tempo'),
+                    initialValue: _tempo,
+                    items: [
+                      DropdownMenuItem(
+                        value: WeldTempo.slow,
+                        child: Text(trL(pl: 'wolne', en: 'slow')),
                       ),
-                      keyboardType: numberKeyboard(decimal: false),
-                      inputFormatters: numberInputFormatters(decimal: false),
-                      validator: (v) {
-                        final x = int.tryParse((v ?? '').trim());
-                        if (x == null || x <= 0) return trL(pl: 'Wpisz liczbę > 0', en: 'Enter a number > 0');
-                        return null;
-                      },
-                      enabled: !_saving,
+                      DropdownMenuItem(
+                        value: WeldTempo.normal,
+                        child: Text(trL(pl: 'normalne', en: 'normal')),
+                      ),
+                      DropdownMenuItem(
+                        value: WeldTempo.fast,
+                        child: Text(trL(pl: 'szybkie', en: 'fast')),
+                      ),
+                    ],
+                    onChanged: _saving
+                        ? null
+                        : (v) => setState(() => _tempo = v ?? WeldTempo.normal),
+                    decoration: InputDecoration(
+                      labelText: fieldLabel,
+                      prefixIcon: const Icon(Icons.speed_outlined),
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: DropdownButtonFormField<WeldTempo>(
-                      key: ValueKey('tempo_$_tempo'),
-                      initialValue: _tempo,
-                      items: [
-                        DropdownMenuItem(value: WeldTempo.slow, child: Text(trL(pl: 'wolne', en: 'slow'))),
-                        DropdownMenuItem(value: WeldTempo.normal, child: Text(trL(pl: 'normalne', en: 'normal'))),
-                        DropdownMenuItem(value: WeldTempo.fast, child: Text(trL(pl: 'szybkie', en: 'fast'))),
-                      ],
-                      onChanged: _saving ? null : (v) => setState(() => _tempo = v ?? WeldTempo.normal),
-                      decoration: InputDecoration(
-                        labelText: trL(pl: 'Tempo spawania', en: 'Weld tempo'),
-                        prefixIcon: const Icon(Icons.speed_outlined),
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
               const SizedBox(height: 12),
 
@@ -440,7 +547,7 @@ class _WelderPipeParamEditScreenState extends State<WelderPipeParamEditScreen> {
             ],
           ),
         ),
-      ),
+      )),
     );
   }
 }

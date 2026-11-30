@@ -52,7 +52,7 @@
 ///      of the databases cannot take fails here, before anything is written.
 ///   2. **Commit phase** — each live database is first snapshotted
 ///      (`VACUUM INTO`) as a rollback point. Photos are copied into place (a
-///      same-name file is saved first), then each database is refilled inside
+///      name collision keeps both files), then each database is refilled inside
 ///      a single `transaction`.
 ///
 /// The app owns two SQLite files and SQLite has no two-phase commit across
@@ -105,10 +105,15 @@
 /// real SQLite files by `test/services/data_backup_restore_test.dart`.
 library;
 
+import '../database/attachment_columns.dart';
+export '../database/attachment_columns.dart' show kPhotoPathColumns;
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' show Rect;
 
+import 'package:crypto/crypto.dart' show Digest, sha256;
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -149,22 +154,6 @@ const String kPhotoEntryPrefix = 'heat_photos/';
 
 /// First bytes of every SQLite 3 file, per the file-format spec.
 const String kSqliteMagic = 'SQLite format 3\u0000';
-
-/// Columns that hold an absolute photo path and therefore need re-anchoring
-/// after a restore, keyed by table.
-const Map<String, String> kPhotoPathColumns = {
-  'heat_photos': 'image_path',
-  'component_heats': 'image_path',
-  // v21: skan certyfikatu uprawnień spawacza i plik WPS (PDF / zdjęcie).
-  // Oba kopiowane do <documents>/heat_photos (persistPickedHeatPhoto), więc
-  // lecą w archiwum razem z katalogiem i muszą być przepięte przy restore
-  // tak samo jak zdjęcia wytopów.
-  'welder_certificates': 'photo_path',
-  'wps_library': 'attachment_path',
-  // v24: zdjęcie izometryku przy zapisanym odczycie skanera — kopia
-  // w <documents>/heat_photos, jak wyżej.
-  'iso_scans': 'image_path',
-};
 
 /// A problem with the *file the user picked*, phrased for the user.
 ///
@@ -922,6 +911,7 @@ class RestoreReport {
   final int databaseCount;
   final int rowCount;
   final int photoCount;
+  final bool selectedProfileOnly;
 
   /// Tables in the backup this app version has no table for (typically a
   /// backup made by a NEWER version). Their rows were not restored. A table
@@ -938,6 +928,7 @@ class RestoreReport {
     required this.databaseCount,
     required this.rowCount,
     required this.photoCount,
+    this.selectedProfileOnly = false,
     this.skippedTables = const [],
     this.droppedColumns = const {},
   });
@@ -948,7 +939,7 @@ class RestoreReport {
       skippedTables.where((t) => t.rowCount > 0).toList(growable: false);
 
   /// True when everything the backup carried found a place on this device.
-  bool get isComplete => lostTables.isEmpty && droppedColumns.isEmpty;
+  bool get isComplete => !selectedProfileOnly && lostTables.isEmpty && droppedColumns.isEmpty;
 
   /// One-line warning for the restore confirmation, or null when
   /// [isComplete]. Both languages, because a service has no BuildContext —
@@ -959,9 +950,12 @@ class RestoreReport {
       for (final t in lostTables) '${t.table} (rekordy: ${t.rowCount})',
       for (final e in droppedColumns.entries) '${e.key}: ${e.value.join(', ')}',
     ];
-    return 'Części danych z kopii ta wersja aplikacji nie umie zapisać — '
-        'zaktualizuj aplikację i przywróć kopię jeszcze raz. '
-        'Pominięto: ${parts.join('; ')}.';
+    return [
+      if (selectedProfileOnly)
+        'Kopia zawiera dane kilku profili. Przywrócono dane tego profilu. Wspólnej historii ferrytu i PMI z takiej kopii nie przypisujemy do żadnego konta.',
+      if (parts.isNotEmpty)
+        'Części danych z kopii ta wersja aplikacji nie umie zapisać — zaktualizuj aplikację i przywróć kopię jeszcze raz. Pominięto: ${parts.join('; ')}.',
+    ].join('\n\n');
   }
 
   String? get warningEn {
@@ -970,8 +964,12 @@ class RestoreReport {
       for (final t in lostTables) '${t.table} (records: ${t.rowCount})',
       for (final e in droppedColumns.entries) '${e.key}: ${e.value.join(', ')}',
     ];
-    return 'This app version cannot store part of the backup — update the '
-        'app and restore the backup again. Skipped: ${parts.join('; ')}.';
+    return [
+      if (selectedProfileOnly)
+        'This backup contains several profiles. Only records for this profile were restored. Unassigned ferrite and PMI history from a multi-profile backup is not imported.',
+      if (parts.isNotEmpty)
+        'This app version cannot store part of the backup — update the app and restore the backup again. Skipped: ${parts.join('; ')}.',
+    ].join('\n\n');
   }
 }
 
@@ -1318,10 +1316,9 @@ Future<void> pruneWeldParamsSnapshot(Database db, String owner) async {
 }
 
 /// Basenames of the photos [db] points at through [kPhotoPathColumns].
-/// Compared before and after pruning, it tells which files only another
-/// account's rows referenced — those must not travel with this backup.
-@visibleForTesting
-Future<Set<String>> referencedPhotoNames(Database db) async {
+/// Only paths to app-managed attachments may select files from this folder.
+/// Older iOS containers can move; still recognize their saved heat_photos path.
+Future<Set<String>> _referencedPhotoNames(Database db, Directory heatDir) async {
   final names = <String>{};
   for (final entry in kPhotoPathColumns.entries) {
     final exists = await db.rawQuery(
@@ -1334,8 +1331,12 @@ Future<Set<String>> referencedPhotoNames(Database db) async {
     if (!columns.contains(entry.value)) continue;
     for (final row in await db.query(entry.key, columns: [entry.value])) {
       final path = row[entry.value];
-      if (path is String && path.trim().isNotEmpty) {
-        names.add(p.basename(path.replaceAll(r'\', '/')));
+      if (path is! String || path.trim().isEmpty) continue;
+      final portable = path.replaceAll(r'\', '/');
+      final parent = p.posix.dirname(portable);
+      if (parent == '.' || p.equals(p.dirname(path), heatDir.path) ||
+          (p.posix.basename(parent) == 'heat_photos' && !await File(path).exists())) {
+        names.add(p.posix.basename(portable));
       }
     }
   }
@@ -1682,36 +1683,57 @@ class _LiveDatabase {
   });
 }
 
-/// Copies restored photos into `heat_photos` and remembers how to undo it:
-/// a file that already existed under the same name is saved to [saveDir]
-/// before being overwritten, a new one is deleted again by [undo].
-class _PhotoRollback {
-  _PhotoRollback(this.heatDir, this.saveDir);
+/// Imports attachments without replacing a file used by another record.
+class _RestoredPhotos {
+  _RestoredPhotos(this.folder, this.archiveNames);
+  final Directory folder;
+  final Set<String> archiveNames;
+  final _added = <File>[];
 
-  final Directory heatDir;
-  final Directory saveDir;
-  final List<String> _added = [];
-  final List<String> _replaced = [];
-
-  Future<void> put(File source, String base) async {
-    final target = File(p.join(heatDir.path, base));
-    if (await target.exists()) {
-      if (!await saveDir.exists()) await saveDir.create(recursive: true);
-      await target.copy(p.join(saveDir.path, base));
-      _replaced.add(base);
-    } else {
-      _added.add(base);
+  Future<String> destinationName(File source, String base) async {
+    final original = File(p.join(folder.path, base));
+    if (await FileSystemEntity.type(original.path, followLinks: false) == FileSystemEntityType.notFound) return base;
+    final digest = await sha256.bind(source.openRead()).first;
+    if (await _matches(original, digest)) return base;
+    final ext = p.extension(base);
+    final suffix = RegExp(r'^\.[a-zA-Z0-9]{1,12}$').hasMatch(ext) ? ext : '';
+    for (var number = 1; ; number++) {
+      final tag = number == 1 ? '' : '-$number';
+      final name = 'restored-$digest$tag$suffix';
+      if (archiveNames.contains(name.toLowerCase())) continue;
+      final candidate = File(p.join(folder.path, name));
+      final kind = await FileSystemEntity.type(candidate.path, followLinks: false);
+      if (kind == FileSystemEntityType.notFound || await _matches(candidate, digest)) return name;
     }
-    await source.copy(target.path);
+  }
+
+  Future<bool> _matches(File file, Digest digest) async {
+    return await FileSystemEntity.type(file.path, followLinks: false) == FileSystemEntityType.file &&
+        await sha256.bind(file.openRead()).first == digest;
+  }
+
+  Future<void> put(File source, String name) async {
+    final target = File(p.join(folder.path, name));
+    final kind = await FileSystemEntity.type(target.path, followLinks: false);
+    if (kind != FileSystemEntityType.notFound) {
+      if (await _matches(target, await sha256.bind(source.openRead()).first)) return;
+      throw const FileSystemException('An attachment changed during restore.');
+    }
+    // A file created between planning and commit must remain intact.
+    await target.create(exclusive: true);
+    _added.add(target);
+    final sink = target.openWrite();
+    try {
+      await sink.addStream(source.openRead());
+      await sink.flush();
+    } finally {
+      await sink.close();
+    }
   }
 
   Future<void> undo() async {
-    for (final base in _added) {
-      final f = File(p.join(heatDir.path, base));
-      if (await f.exists()) await f.delete();
-    }
-    for (final base in _replaced) {
-      await File(p.join(saveDir.path, base)).copy(p.join(heatDir.path, base));
+    for (final file in _added.reversed) {
+      if (await file.exists()) await file.delete();
     }
   }
 }
@@ -1792,10 +1814,8 @@ class DataBackup {
     try {
       await staging.create();
       final snapshots = <String, File>{};
-      // Zdjęcia wskazywane WYŁĄCZNIE przez wiersze innych właścicieli (np. skan
-      // cudzego certyfikatu) zostają na telefonie. Reszta katalogu leci jak
-      // dotąd — także pliki, na które nie wskazuje znana kolumna.
-      final before = <String>{};
+      // Unclaimed files left by an earlier session have no verified owner.
+      final heatDir = await _heatPhotosDir();
       final kept = <String>{};
       for (final db in _databases) {
         final live = File(await db.resolvePath());
@@ -1804,9 +1824,8 @@ class DataBackup {
         final stagedDb = await databaseFactory.openDatabase(snapshot.path,
             options: OpenDatabaseOptions(singleInstance: false));
         try {
-          before.addAll(await referencedPhotoNames(stagedDb));
           await pruneWeldParamsSnapshot(stagedDb, owner.key);
-          kept.addAll(await referencedPhotoNames(stagedDb));
+          kept.addAll(await _referencedPhotoNames(stagedDb, heatDir));
         } finally {
           await stagedDb.close();
         }
@@ -1814,13 +1833,11 @@ class DataBackup {
         snapshots[db.fileName] = snapshot;
       }
 
-      final foreignOnly = before.difference(kept);
-      final heatDir = await _heatPhotosDir();
       final photos = <_ArchivedPhoto>[];
       if (await heatDir.exists()) {
         final owned = <File>[
           for (final item in heatDir.listSync(followLinks: false))
-            if (item is File && !foreignOnly.contains(p.basename(item.path)))
+            if (item is File && kept.contains(p.basename(item.path)))
               item,
         ];
         // Stable order keeps two backups of unchanged data byte-comparable,
@@ -2028,23 +2045,53 @@ class DataBackup {
   /// The explicit `application/zip` MIME type is the same fix
   /// `iso_pdf_export.dart` documents: without it some Android launchers offer
   /// only text targets and the file appears unshareable.
-  static Future<void> shareBackupFile(File file) async {
-    final owner = _archiveOwners[file];
-    try {
-      if (owner == null) throw StateError('Unbound backup');
-      owner.requireCurrent();
-    } catch (_) {
-      throw const BackupFormatException(
-          messagePl:
-              'Sesja zmieniła się. Utwórz kopię ponownie przed udostępnieniem.',
-          messageEn:
-              'The session changed. Create the backup again before sharing.');
-    }
+  static Future<void> shareBackupFile(File file, {Rect? sharePositionOrigin}) async {
+    _requireArchiveOwner(file);
     final name = p.basename(file.path);
     await Share.shareXFiles(
       [XFile(file.path, mimeType: 'application/zip', name: name)],
       subject: 'Fitter Welder Pro — $name',
+      sharePositionOrigin: sharePositionOrigin,
     );
+  }
+
+  static void _requireArchiveOwner(File file) {
+    if (_archiveOwners[file]?.isCurrent != true) {
+      throw const BackupFormatException(
+        messagePl: 'Sesja zmieniła się. Utwórz kopię ponownie.',
+        messageEn: 'The session changed. Create the backup again.',
+      );
+    }
+  }
+
+  /// The desktop picker has finished with this app-created staging archive.
+  /// Remove only this specific file. The user's selected ZIP is independent.
+  static Future<void> discardPreparedFile(File file) async {
+    if (_archiveOwners[file] == null) return;
+    _archiveOwners[file] = null;
+    try {
+      if (await file.exists()) await file.delete();
+      if (await file.parent.exists() && await file.parent.list().isEmpty) {
+        await file.parent.delete();
+      }
+    } on FileSystemException catch (error) {
+      debugPrint('Temporary backup cleanup: ${error.osError?.errorCode}');
+    }
+  }
+
+  /// Copies into the selected desktop location and commits only a complete
+  /// owner-verified archive. Existing backups survive an interrupted write.
+  static Future<void> saveBackupFile(File archive, String destination) async {
+    _requireArchiveOwner(archive);
+    if (p.equals(p.absolute(archive.path), p.absolute(destination))) return;
+    final staging = File(p.join(p.dirname(destination), '.fwp-${const Uuid().v4()}.tmp'));
+    try {
+      await archive.copy(staging.path);
+      _requireArchiveOwner(archive);
+      await staging.rename(destination);
+    } finally {
+      if (await staging.exists()) await staging.delete();
+    }
   }
 
   /// Validates a picked file and reports what is inside it. Writes nothing.
@@ -2142,6 +2189,43 @@ class DataBackup {
         tablesByDatabase[db.key] = await _readAllTables(staged.path);
       }
 
+      // Older whole-device archives can contain records from several accounts.
+      // A portable single-profile export can still move between two accounts.
+      final sourceOwners = <String>{
+        for (final tables in tablesByDatabase.values)
+          for (final table in _ownedLocalTables)
+            for (final row in tables[table] ?? const <Map<String, Object?>>[])
+              if (row.containsKey('owner_scope')) (row['owner_scope'] as String?) ?? LocalRecordOwner.guest,
+      };
+      final multiProfile = sourceOwners.length > 1;
+      final allowedPhotos = <String>{};
+      if (multiProfile) {
+        if (!sourceOwners.contains(owner.key)) {
+          throw const BackupFormatException(
+            messagePl: 'Ta kopia zawiera dane kilku profili, ale nie zawiera danych aktywnego profilu. Wybierz właściwe konto lub właściwą kopię.',
+            messageEn: 'This backup holds several profiles and does not include the active profile. Select the matching account or another backup.',
+          );
+        }
+        measurementValues = null;
+        for (final name in tablesByDatabase.keys.toList()) {
+          final path = p.join(staging.path, name);
+          final snapshot = await databaseFactory.openDatabase(path, options: OpenDatabaseOptions(singleInstance: false));
+          try {
+            await pruneWeldParamsSnapshot(snapshot, owner.key);
+          } finally {
+            await snapshot.close();
+          }
+          final scoped = await _readAllTables(path);
+          tablesByDatabase[name] = scoped;
+          for (final entry in kPhotoPathColumns.entries) {
+            for (final row in scoped[entry.key] ?? const <Map<String, Object?>>[]) {
+              final value = row[entry.value];
+              if (value is String) allowedPhotos.add(zipEntryBaseName(value));
+            }
+          }
+        }
+      }
+
       final stagedPhotos = Directory(p.join(staging.path, 'heat_photos'));
       await stagedPhotos.create(recursive: true);
       final photoNames = <String>{};
@@ -2150,6 +2234,7 @@ class DataBackup {
         // '.' / '..' would resolve outside the photo folder; this app never
         // writes such an entry, so it can only come from a doctored file.
         if (base.isEmpty || base == '.' || base == '..') continue;
+        if (multiProfile && !allowedPhotos.contains(base)) continue;
         final bytes = readZipEntryBytes(source, entries[name]!);
         await File(p.join(stagedPhotos.path, base))
             .writeAsBytes(bytes, flush: true);
@@ -2157,6 +2242,24 @@ class DataBackup {
       }
 
       final heatDir = await _heatPhotosDir();
+      final restoredPhotos = _RestoredPhotos(heatDir, photoNames.map((name) => name.toLowerCase()).toSet());
+      final destinations = <String, String>{};
+      for (final base in photoNames) {
+        destinations[base] = await restoredPhotos.destinationName(File(p.join(stagedPhotos.path, base)), base);
+      }
+      // Update the incoming rows only; existing documents keep their paths.
+      for (final tables in tablesByDatabase.values) {
+        for (final entry in kPhotoPathColumns.entries) {
+          for (final row in tables[entry.key] ?? const <Map<String, Object?>>[]) {
+            final path = row[entry.value];
+            if (path is! String) continue;
+            final base = zipEntryBaseName(path);
+            final name = destinations[base];
+            if (name != null && name != base) row[entry.value] = name;
+          }
+        }
+      }
+      final restoredNames = destinations.values.toSet();
       final targets = [
         for (final db in _databases)
           if (tablesByDatabase[db.fileName] != null) db,
@@ -2169,7 +2272,7 @@ class DataBackup {
           await db.open(),
           tablesByDatabase[db.fileName]!,
           heatPhotosDir: heatDir.path,
-          restoredPhotoNames: photoNames,
+          restoredPhotoNames: restoredNames,
           ensureKnownTables: db.ensureKnownTables,
           dryRun: true,
           weldParamsOwner: owner.key,
@@ -2190,8 +2293,6 @@ class DataBackup {
         rollbackDbs[db] = await _snapshot(db, live, rollbackDir);
       }
 
-      final photoRollback = _PhotoRollback(
-          heatDir, Directory(p.join(rollbackDir.path, 'heat_photos')));
       final committed = <_LiveDatabase>[];
       final measurementRollback = measurementValues == null
           ? null
@@ -2206,7 +2307,7 @@ class DataBackup {
         // pointing at a missing file is not.
         if (!await heatDir.exists()) await heatDir.create(recursive: true);
         for (final base in photoNames) {
-          await photoRollback.put(File(p.join(stagedPhotos.path, base)), base);
+          await restoredPhotos.put(File(p.join(stagedPhotos.path, base)), destinations[base]!);
         }
 
         for (final db in targets) {
@@ -2215,7 +2316,7 @@ class DataBackup {
             await db.open(),
             tablesByDatabase[db.fileName]!,
             heatPhotosDir: heatDir.path,
-            restoredPhotoNames: photoNames,
+            restoredPhotoNames: restoredNames,
             ensureKnownTables: db.ensureKnownTables,
             weldParamsOwner: owner.key,
             validateOwner: owner.requireCurrent,
@@ -2261,7 +2362,7 @@ class DataBackup {
           }
         }
         try {
-          await photoRollback.undo();
+          await restoredPhotos.undo();
         } catch (e) {
           rollbackErrors.add(e);
         }
@@ -2301,6 +2402,7 @@ class DataBackup {
         databaseCount: restoredDatabases,
         rowCount: rows,
         photoCount: photoNames.length,
+        selectedProfileOnly: multiProfile,
         skippedTables: skipped,
         droppedColumns: dropped,
       );

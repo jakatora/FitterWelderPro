@@ -1,4 +1,6 @@
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
+import '../widgets/workspace_body.dart';
 import 'package:uuid/uuid.dart';
 
 import '../database/project_dao.dart';
@@ -433,59 +435,46 @@ class _FitterScreenState extends State<_FitterBody> {
   Widget build(BuildContext context) {
     final p = _project;
 
+    final projectActions = <(IconData, String, VoidCallback)>[
+      if (p != null) ...[
+        (Icons.tune, context.tr(pl: 'Ustawienia projektu', en: 'Project settings'),
+          () => _editSettings(p)),
+        (Icons.list_alt, context.tr(pl: 'Lista materiałowa', en: 'Material list'),
+          () => Navigator.push(context, MaterialPageRoute(builder: (_) => MaterialListScreen(projectId: p.id)))),
+        (Icons.inventory_2_outlined, context.tr(pl: 'Numery wytopów (heat)', en: 'Heat numbers'),
+          () => Navigator.push(context, MaterialPageRoute(builder: (_) => ProjectComponentsScreen(projectId: p.id)))),
+        (Icons.photo_camera_outlined, context.tr(pl: 'Zdjęcia certyfikatów / heat', en: 'Heat / certificate photos'),
+          () => Navigator.push(context, MaterialPageRoute(builder: (_) => HeatPhotosScreen(projectId: p.id)))),
+      ],
+    ];
+
     return Scaffold(
-      appBar: AppBar(
-        // Po lewej: wstecz (standardowy przycisk AppBar). Po prawej: szybkie przyciski.
-        actions: p == null
-            ? null
-            : [
-                HelpButton(help: kHelpFitter),
-                IconButton(
-                  icon: const Icon(Icons.tune),
-                  tooltip: context.tr(pl: 'Ustawienia projektu', en: 'Project settings'),
-                  onPressed: () => _editSettings(p),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.list_alt),
-                  tooltip: context.tr(pl: 'Lista materiałowa', en: 'Material list'),
-                  onPressed: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => MaterialListScreen(projectId: p.id)),
-                    );
-                  },
-                ),
-                IconButton(
-                  icon: const Icon(Icons.inventory_2_outlined),
-                  tooltip: context.tr(pl: 'Numery wytopów (heat)', en: 'Heat numbers'),
-                  onPressed: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => ProjectComponentsScreen(projectId: p.id)),
-                    );
-                  },
-                ),
-                IconButton(
-                  icon: const Icon(Icons.photo_camera_outlined),
-                  tooltip: context.tr(pl: 'Zdjęcia certyfikatów / heat', en: 'Heat / certificate photos'),
-                  onPressed: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => HeatPhotosScreen(projectId: p.id)),
-                    );
-                  },
-                ),
-              ],
+      appBar: workshopAppBar(context,
+        actions: [
+          if (p != null) ...[
+            HelpButton(help: kHelpFitter),
+            if (MediaQuery.sizeOf(context).width >= 600)
+              for (final (icon, label, open) in projectActions)
+                IconButton(icon: Icon(icon), tooltip: label, onPressed: open)
+            else
+              PopupMenuButton<int>(
+                tooltip: context.tr(pl: 'Narzędzia projektu', en: 'Project tools'),
+                onSelected: (index) => projectActions[index].$3(),
+                itemBuilder: (_) => [
+                  for (final (index, action) in projectActions.indexed)
+                    PopupMenuItem(value: index, child: Row(children: [
+                      Icon(action.$1), const SizedBox(width: 12),
+                      Flexible(child: Text(action.$2)),
+                    ])),
+                ],
+              ),
+          ],
+        ],
         title: Text(p?.name?.isNotEmpty == true
             ? p!.name!
             : context.tr(pl: 'Projekt', en: 'Project')),
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _project == null ? null : _addSegment,
-        icon: const Icon(Icons.add),
-        label: Text(context.tr(pl: 'Dodaj segment', en: 'Add segment')),
-      ),
-      body: _loading
+      body: WorkspaceBody(maxWidth: 900, child: _loading
           ? const Center(child: CircularProgressIndicator())
           : p == null
               ? Center(child: Text(context.tr(pl: 'Nie znaleziono projektu', en: 'Project not found')))
@@ -577,26 +566,39 @@ class _FitterScreenState extends State<_FitterBody> {
                               },
                             ),
                     ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                      child: SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          icon: const Icon(Icons.checklist),
-                          label: Text(context.tr(pl: 'Zakończ CUT LIST', en: 'Finish CUT LIST')),
-                          onPressed: _segments.isEmpty
-                              ? null
-                              : () => Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (_) => CutListSummaryScreen(projectId: p.id),
-                                    ),
-                                  ),
+                    SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                        child: OverflowBar(
+                          alignment: MainAxisAlignment.end,
+                          overflowAlignment: OverflowBarAlignment.end,
+                          spacing: 8,
+                          overflowSpacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              icon: const Icon(Icons.checklist),
+                              label: Text(context.tr(pl: 'Pokaż listę cięć', en: 'Show cut list')),
+                              onPressed: _segments.isEmpty
+                                  ? null
+                                  : () => Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (_) => CutListSummaryScreen(projectId: p.id),
+                                        ),
+                                      ),
+                            ),
+                            FloatingActionButton.extended(
+                              onPressed: _addSegment,
+                              icon: const Icon(Icons.add),
+                              label: Text(context.tr(pl: 'Dodaj segment', en: 'Add segment')),
+                            ),
+                          ],
                         ),
                       ),
                     ),
                   ],
-                ),
+                )),
     );
   }
 }

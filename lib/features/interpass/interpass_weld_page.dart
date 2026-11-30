@@ -1,3 +1,4 @@
+import '../../widgets/workshop_app_bar.dart';
 import '../../widgets/local_record_scope.dart';
 // Temperatura podgrzania i międzyściegowa — jedna spoina: ustawienia (nr,
 // opis, WPS, limity z WPS, metoda, liczba ściegów), pomiary przed ściegami,
@@ -25,6 +26,8 @@ import '../../widgets/number_field.dart';
 import '../quotes/quote_widgets.dart' show FieldPair, QuoteNotice, QuoteSection;
 import 'interpass_page.dart';
 import 'interpass_store.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 
 class InterpassWeldPage extends StatelessWidget {
   const InterpassWeldPage({
@@ -634,7 +637,7 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage>
         ? context.tr(pl: 'Pomiary temperatury', en: 'Temperature readings')
         : '${context.tr(pl: 'Spoina', en: 'Weld')} ${_w.weldNo.trim()}';
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(title),
         actions: [
           IconButton(
@@ -655,7 +658,7 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage>
           ),
         ],
       ),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         key: const ValueKey('ip-edit-list'),
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -681,7 +684,7 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage>
             text: interpassDisclaimer(en: en),
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -719,14 +722,17 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage>
       {int maxLines = 1, String? hint}) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: TextField(
-        key: ValueKey('ip-f-$key'),
-        controller: c,
-        minLines: 1,
-        maxLines: maxLines,
-        textCapitalization: TextCapitalization.sentences,
-        decoration: InputDecoration(labelText: label, hintText: hint),
-        onChanged: onChanged,
+      child: FieldCaption(
+        label: label,
+        builder: (fieldLabel, _) => TextField(
+          key: ValueKey('ip-f-$key'),
+          controller: c,
+          minLines: 1,
+          maxLines: maxLines,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: InputDecoration(labelText: fieldLabel, hintText: hint),
+          onChanged: onChanged,
+        ),
       ),
     );
   }
@@ -777,20 +783,24 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage>
       InterpassLimits Function(InterpassTemp? t) apply) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: TextField(
-        key: ValueKey('ip-f-$key'),
-        controller: c,
-        keyboardType: numberKeyboard(signed: true),
-        inputFormatters: numberInputFormatters(signed: true),
-        decoration: InputDecoration(
-          labelText: label,
-          suffixText: _unit.symbol,
-          helperText: helper,
-          helperMaxLines: 4,
-          errorText: _limitError(c.text, saved),
-          errorMaxLines: 3,
+      child: FieldCaption(
+        label: label,
+        helper: helper,
+        builder: (fieldLabel, fieldHelper) => TextField(
+          key: ValueKey('ip-f-$key'),
+          controller: c,
+          keyboardType: numberKeyboard(signed: true),
+          inputFormatters: numberInputFormatters(signed: true),
+          decoration: InputDecoration(
+            labelText: fieldLabel,
+            suffixText: _unit.symbol,
+            helperText: fieldHelper,
+            helperMaxLines: 4,
+            errorText: _limitError(c.text, saved),
+            errorMaxLines: 3,
+          ),
+          onChanged: (t) => _limitChanged(t, apply),
         ),
-        onChanged: (t) => _limitChanged(t, apply),
       ),
     );
   }
@@ -860,24 +870,30 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage>
           ),
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
-          child: TextField(
-            key: const ValueKey('ip-f-passes'),
-            controller: _passes,
-            keyboardType: numberKeyboard(decimal: false),
-            inputFormatters: numberInputFormatters(decimal: false),
-            decoration: InputDecoration(
-              labelText: context.tr(
-                  pl: 'Liczba ściegów spoiny', en: 'Number of passes'),
-              helperText: context.tr(
-                  pl: 'Bez niej werdykt nie będzie zielony — nie wiadomo, '
-                      'czy każdy ścieg ma pomiar.',
-                  en: 'Without it the verdict cannot turn green — nobody '
-                      'can tell whether every pass has a reading.'),
-              helperMaxLines: 3,
-              errorText: _passCountError(_passes.text),
-              errorMaxLines: 2,
+          child: FieldCaption(
+            label: context.tr(pl: 'Liczba ściegów spoiny', en: 'Number of passes'),
+            helper: context.tr(
+              pl:
+                  'Bez niej werdykt nie będzie zielony — nie wiadomo, '
+                  'czy każdy ścieg ma pomiar.',
+              en:
+                  'Without it the verdict cannot turn green — nobody '
+                  'can tell whether every pass has a reading.',
             ),
-            onChanged: _passCountChanged,
+            builder: (fieldLabel, fieldHelper) => TextField(
+              key: const ValueKey('ip-f-passes'),
+              controller: _passes,
+              keyboardType: numberKeyboard(decimal: false),
+              inputFormatters: numberInputFormatters(decimal: false),
+              decoration: InputDecoration(
+                labelText: fieldLabel,
+                helperText: fieldHelper,
+                helperMaxLines: 3,
+                errorText: _passCountError(_passes.text),
+                errorMaxLines: 2,
+              ),
+              onChanged: _passCountChanged,
+            ),
           ),
         ),
         Text(
@@ -969,20 +985,22 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage>
               icon: const Icon(Icons.remove_circle_outline),
             ),
             Expanded(
-              child: TextField(
-                key: const ValueKey('ip-m-pass'),
-                controller: _mPass,
-                keyboardType: numberKeyboard(decimal: false),
-                inputFormatters: numberInputFormatters(decimal: false),
-                decoration: InputDecoration(
-                  labelText: context.tr(
-                      pl: 'Przed ściegiem nr', en: 'Before pass no.'),
-                  helperText:
-                      pass == null ? null : interpassPassLabel(pass, en: en),
-                  helperMaxLines: 2,
-                  errorText: _passError(_mPass.text),
+              child: FieldCaption(
+                label: context.tr(pl: 'Przed ściegiem nr', en: 'Before pass no.'),
+                helper: pass == null ? null : interpassPassLabel(pass, en: en),
+                builder: (fieldLabel, fieldHelper) => TextField(
+                  key: const ValueKey('ip-m-pass'),
+                  controller: _mPass,
+                  keyboardType: numberKeyboard(decimal: false),
+                  inputFormatters: numberInputFormatters(decimal: false),
+                  decoration: InputDecoration(
+                    labelText: fieldLabel,
+                    helperText: fieldHelper,
+                    helperMaxLines: 2,
+                    errorText: _passError(_mPass.text),
+                  ),
+                  onChanged: (_) => setState(() {}),
                 ),
-                onChanged: (_) => setState(() {}),
               ),
             ),
             IconButton(
@@ -998,20 +1016,23 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage>
           ],
         ),
         const SizedBox(height: 10),
-        TextField(
-          key: const ValueKey('ip-m-temp'),
-          controller: _mTemp,
-          keyboardType: numberKeyboard(signed: true),
-          inputFormatters: numberInputFormatters(signed: true),
-          decoration: InputDecoration(
-            labelText: _crayon
-                ? context.tr(pl: 'Próg kredki', en: 'Crayon rating')
-                : context.tr(pl: 'Temperatura', en: 'Temperature'),
-            suffixText: _unit.symbol,
-            errorText: _tempError(_mTemp.text),
-            errorMaxLines: 2,
+        FieldCaption(
+          label: _crayon
+              ? context.tr(pl: 'Próg kredki', en: 'Crayon rating')
+              : context.tr(pl: 'Temperatura', en: 'Temperature'),
+          builder: (fieldLabel, _) => TextField(
+            key: const ValueKey('ip-m-temp'),
+            controller: _mTemp,
+            keyboardType: numberKeyboard(signed: true),
+            inputFormatters: numberInputFormatters(signed: true),
+            decoration: InputDecoration(
+              labelText: fieldLabel,
+              suffixText: _unit.symbol,
+              errorText: _tempError(_mTemp.text),
+              errorMaxLines: 2,
+            ),
+            onChanged: (_) => setState(() {}),
           ),
-          onChanged: (_) => setState(() {}),
         ),
         if (_crayon) ...[
           const SizedBox(height: 8),
@@ -1101,13 +1122,16 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage>
                 color: kFail, fontSize: 12.5, fontWeight: FontWeight.w700),
           ),
         const SizedBox(height: 10),
-        TextField(
-          key: const ValueKey('ip-m-note'),
-          controller: _mNote,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: InputDecoration(
-            labelText: context.tr(
-                pl: 'Uwagi (miejsce, odczekano…)', en: 'Notes (spot, waited…)'),
+        FieldCaption(
+          label: context.tr(
+            pl: 'Uwagi (miejsce, odczekano…)',
+            en: 'Notes (spot, waited…)',
+          ),
+          builder: (fieldLabel, _) => TextField(
+            key: const ValueKey('ip-m-note'),
+            controller: _mNote,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: InputDecoration(labelText: fieldLabel),
           ),
         ),
         const SizedBox(height: 12),
@@ -1485,15 +1509,19 @@ class _JournalPickerState extends State<_JournalPicker> {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                child: TextField(
-                  key: const ValueKey('ip-journal-search'),
-                  decoration: InputDecoration(
-                    prefixIcon: const Icon(Icons.search),
-                    labelText: context.tr(
-                        pl: 'Szukaj spoiny (nr, projekt, ISO)',
-                        en: 'Search weld (no., project, ISO)'),
+                child: FieldCaption(
+                  label: context.tr(
+                    pl: 'Szukaj spoiny (nr, projekt, ISO)',
+                    en: 'Search weld (no., project, ISO)',
                   ),
-                  onChanged: (t) => setState(() => _q = t),
+                  builder: (fieldLabel, _) => TextField(
+                    key: const ValueKey('ip-journal-search'),
+                    decoration: InputDecoration(
+                      prefixIcon: const Icon(Icons.search),
+                      labelText: fieldLabel,
+                    ),
+                    onChanged: (t) => setState(() => _q = t),
+                  ),
                 ),
               ),
               Expanded(

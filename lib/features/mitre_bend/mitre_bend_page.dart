@@ -1,18 +1,17 @@
+import '../../services/save_or_share_pdf.dart';
 // Kolano segmentowe (lobster back): ile segmentów, pod jakim kątem ciąć,
 // długości po osi / gardle / grzbiecie, rzędne szablonu do trasowania
 // i szablon 1:1 do druku. Dla montera, który nie ma kolana na magazynie
 // (albo ma rurę DN600, a kolano kosztuje fortunę).
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import '../../widgets/workspace_body.dart';
 import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:pdf/widgets.dart' as pw;
-import 'package:share_plus/share_plus.dart';
 
 import '../../data/pipe_schedules.dart';
 import '../../assistant/core/tool_bridge.dart';
@@ -27,8 +26,6 @@ import '../../widgets/number_field.dart';
 import '../../widgets/readout.dart';
 import '../quotes/quote_widgets.dart';
 
-String _mm(double v, {int d = 1}) => formatQty(v, decimals: d);
-
 class MitreBendPage extends StatefulWidget {
   const MitreBendPage({super.key});
 
@@ -39,6 +36,11 @@ class MitreBendPage extends StatefulWidget {
 class _MitreBendPageState extends State<MitreBendPage>
     with ToolHandleHost<MitreBendPage>
     implements InputToolHandle {
+  String _mm(double value, {int d = 1}) {
+    final formatted = formatQty(value, decimals: d);
+    return context.language == AppLanguage.en ? formatted.replaceAll(',', '.') : formatted;
+  }
+
   @override
   Map<String, Object?> get inputFields {
     final od = parseDecimal(_od.text);
@@ -186,23 +188,16 @@ class _MitreBendPageState extends State<MitreBendPage>
         en: en,
         generatedAt: DateTime.now(),
       );
-      if (kIsWeb) {
-        await Share.shareXFiles([
-          XFile.fromData(bytes,
-              mimeType: 'application/pdf', name: 'kolano_segmentowe.pdf')
-        ]);
-      } else {
-        final dir = await getTemporaryDirectory();
-        final name =
-            'kolano_${_mm(r.input.odMm, d: 0)}_${_mm(r.input.bendAngleDeg, d: 0)}st_${r.input.welds}sp.pdf';
-        final file = File('${dir.path}/$name');
-        await file.writeAsBytes(bytes, flush: true);
-        await Share.shareXFiles(
-            [XFile(file.path, mimeType: 'application/pdf', name: name)],
-            subject:
-                en ? 'Mitred bend template' : 'Szablon kolana segmentowego');
-      }
-      Haptic.saved();
+      if (!mounted) return;
+      final dimensions = '${r.input.odMm.toStringAsFixed(1)}mm_${r.input.bendAngleDeg.toStringAsFixed(1)}deg';
+      final name = en ? 'mitred_bend_${dimensions}_${r.input.welds}w.pdf'
+          : 'kolano_${dimensions}_${r.input.welds}sp.pdf';
+      final delivered = await saveOrSharePdf(bytes,
+        fileName: name, english: en,
+        subject: en ? 'Mitred bend template' : 'Szablon kolana segmentowego',
+        canDeliver: () => mounted,
+      );
+      if (delivered.completed) await Haptic.saved();
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -223,7 +218,7 @@ class _MitreBendPageState extends State<MitreBendPage>
           'Cutting template — mitred bend'),
       summaryLines: [
         'OD ${_mm(i.odMm)} mm · ${tr('kolano', 'bend')} ${_mm(i.bendAngleDeg)}° · '
-            '${i.welds} ${tr('spoin(y)', 'weld(s)')}'
+            '${tr('liczba spoin', 'weld count')}: ${i.welds}'
             '${i.welds > 1 ? ' · R ${_mm(i.radiusMm)} mm' : ''}',
         '${tr('Kąt cięcia', 'Cut angle')} β = ${_mm(r.cutAngleDeg, d: 2)}° · '
             '${tr('różnica gardło–grzbiet na cięciu', 'throat–heel drop per cut')} '
@@ -305,9 +300,9 @@ class _MitreBendPageState extends State<MitreBendPage>
     final problems = input.problems;
     final r = computeMitreBend(input);
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
           title: Text(context.tr(pl: 'Kolano segmentowe', en: 'Mitred bend'))),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
@@ -552,7 +547,7 @@ class _MitreBendPageState extends State<MitreBendPage>
             ),
           ],
         ],
-      ),
+      )),
     );
   }
 
@@ -561,18 +556,23 @@ class _MitreBendPageState extends State<MitreBendPage>
         label: k,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Row(
-            children: [
-              Expanded(
-                  child: Text(k,
-                      style: const TextStyle(fontSize: 13.5, color: kTextSec))),
-              Text(v,
-                  style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: [FontFeature.tabularFigures()])),
-            ],
-          ),
+          child: SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 2,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(k,
+                      style: const TextStyle(fontSize: 13.5, color: kTextSec)),
+                  Text(v,
+                      style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: [FontFeature.tabularFigures()])),
+                ],
+              )),
         ),
       );
 

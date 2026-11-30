@@ -277,7 +277,7 @@ String buildCutListText({
   final buf = StringBuffer();
   final stock = decimalInputText(stockLengthMm).replaceFirst(RegExp(r'\.0$'), '');
   final kerf = decimalInputText(sawKerfMm);
-  buf.writeln('CUT LIST — $projectName');
+  buf.writeln("${english ? 'Cut list' : 'Lista cięć'} — $projectName");
   // Line / ISO / revision / client / class under the title, so the list
   // sent to the storeroom or the foreman names the job it belongs to.
   if (identity != null && identity.isNotEmpty) {

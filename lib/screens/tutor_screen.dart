@@ -1,3 +1,4 @@
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 import '../l10n/app_localizations.dart';
 import '../i18n/app_language.dart';
@@ -198,7 +199,7 @@ class _TutorScreenState extends State<TutorScreen> {
         if (discard && mounted) nav.pop();
       },
       child: Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(AppLocalizations.of(context).translate('tutor_menu_appbar')),
       ),
       body: Column(

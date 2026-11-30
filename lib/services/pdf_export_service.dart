@@ -1,14 +1,12 @@
 import '../utils/decimal_input_text.dart';
-import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
-import 'package:share_plus/share_plus.dart';
+import 'save_or_share_pdf.dart';
 
 import '../models/project.dart';
 import '../models/segment.dart';
@@ -34,13 +32,15 @@ class PdfExportService {
   /// Generuje CUT LIST jako PDF i udostępnia przez share sheet.
   ///
   /// [sharePositionOrigin] anchors the share popover on iPad.
-  static Future<void> exportCutList({
+  static Future<PdfDelivery> exportCutList({
     required Project project,
     required List<Segment> segments,
     bool english = false,
     Rect? sharePositionOrigin,
+    bool Function()? canDeliver,
     List<HeatReportRow> heatRows = const [],
   }) async {
+    if (canDeliver?.call() == false) return const PdfDelivery(false);
     final now = DateTime.now();
     final bytes = await buildCutListPdf(
       project: project,
@@ -49,21 +49,16 @@ class PdfExportService {
       generatedAt: now,
       heatRows: heatRows,
     );
-    final dir = await getTemporaryDirectory();
+    if (bytes.length < 100) throw StateError('Incomplete cut-list PDF');
     final name = 'CutList_${cutListFileStem(project.name ?? '')}_'
         '${now.millisecondsSinceEpoch}.pdf';
-    final file = File('${dir.path}${Platform.pathSeparator}$name');
-    await file.writeAsBytes(bytes, flush: true);
-    // A truncated write (full disk) would otherwise be shared as a corrupt
-    // attachment and only discovered at the saw.
-    if (!await file.exists() || (await file.length()) < 100) {
-      throw FileSystemException('PDF zapisany niepoprawnie', file.path);
-    }
-    await Share.shareXFiles(
-      [XFile(file.path, mimeType: 'application/pdf', name: name)],
-      subject: 'CUT LIST — ${project.name ?? ''}',
-      sharePositionOrigin: sharePositionOrigin,
-    );
+    return saveOrSharePdf(bytes,
+        fileName: name,
+        english: english,
+        subject:
+            '${english ? 'Cut list' : 'Lista cięć'} — ${project.name ?? ''}',
+        sharePositionOrigin: sharePositionOrigin,
+        canDeliver: canDeliver);
   }
 
   /// Builds the cut-list PDF (A4) and returns its bytes. No file, no share
@@ -98,9 +93,9 @@ class PdfExportService {
 
     doc.addPage(pw.MultiPage(
       pageFormat: PdfPageFormat.a4,
+      maxPages: 20 + segments.length + heatRows.length + summary.totalBars,
       margin: const pw.EdgeInsets.all(32),
-      header: (ctx) =>
-          _buildHeader(project, ctx.pageNumber, ctx.pagesCount, t),
+      header: (ctx) => _buildHeader(project, ctx.pageNumber, ctx.pagesCount, t),
       footer: (_) => pw.Padding(
         padding: const pw.EdgeInsets.only(top: 6),
         child: pw.Text(
@@ -112,15 +107,17 @@ class PdfExportService {
         _buildSummaryBlock(project, summary, t),
         if (summary.splitCuts.isNotEmpty) ...[
           pw.SizedBox(height: 10),
-          _buildWarnings(project, summary, t),
+          for (final piece in summary.splitCuts)
+            _buildWarning(project, piece, t),
         ],
         pw.SizedBox(height: 16),
-        ...summary.groups.map((g) => _buildGroupBlock(g, project, t)),
+        for (final group in summary.groups)
+          ..._buildGroupBlock(group, project, t),
         pw.SizedBox(height: 8),
-        _buildSegmentTable(segments, summary, t),
+        ..._buildSegmentTable(segments, summary, t),
         if (heatRows.isNotEmpty) ...[
           pw.SizedBox(height: 14),
-          _buildHeatTable(heatRows, t),
+          ..._buildHeatTable(heatRows, t),
         ],
       ],
     ));
@@ -128,9 +125,7 @@ class PdfExportService {
     return doc.save();
   }
 
-  /// Regular + bold Roboto from assets. Public for the test that checks the
-  /// bold face really is a separate font.
-  @visibleForTesting
+  /// Embedded workshop fonts shared by cut lists and isometric drawings.
   static Future<pw.ThemeData> loadTheme() async {
     final regular =
         pw.Font.ttf(await rootBundle.load('assets/fonts/Roboto-Regular.ttf'));
@@ -147,6 +142,10 @@ class PdfExportService {
       bold: bold,
       italic: regular,
       boldItalic: bold,
+      fontFallback: [
+        pw.Font.ttf(await rootBundle.load('assets/fonts/WorkshopMath.ttf')),
+        pw.Font.ttf(await rootBundle.load('assets/fonts/WorkshopSymbols.ttf')),
+      ],
     );
   }
 
@@ -177,7 +176,7 @@ class PdfExportService {
             child: pw.Column(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
-                pw.Text('CUT LIST',
+                pw.Text(t.english ? 'CUT LIST' : 'LISTA CIĘĆ',
                     style: pw.TextStyle(
                         fontSize: 16,
                         fontWeight: pw.FontWeight.bold,
@@ -238,7 +237,7 @@ class PdfExportService {
       );
 
   // ── Ostrzeżenia: cięcie dłuższe niż sztanga ──────────────────────────────
-  static pw.Widget _buildWarnings(Project p, CutListSummary summary, _Tr t) {
+  static pw.Widget _buildWarning(Project p, BarPiece piece, _Tr t) {
     // Thick left rule + thin frame: stands out on a mono print without a
     // filled (toner) background.
     return pw.Container(
@@ -251,28 +250,21 @@ class PdfExportService {
           bottom: pw.BorderSide(color: _kInk, width: 0.8),
         ),
       ),
-      child: pw.Column(
-        crossAxisAlignment: pw.CrossAxisAlignment.start,
-        children: [
-          for (final piece in summary.splitCuts)
-            pw.Padding(
-              padding: const pw.EdgeInsets.symmetric(vertical: 2),
-              child: pw.Text(
-                '${t('UWAGA', 'WARNING')}: ${oversizeCutWarning(
-                  piece,
-                  stockLengthMm: p.stockLengthMm,
-                  english: t.english,
-                )}',
-                style: pw.TextStyle(fontSize: 10, color: _kInk),
-              ),
-            ),
-        ],
+      child: pw.Text(
+        '${t('UWAGA', 'WARNING')}: ${oversizeCutWarning(
+          piece,
+          stockLengthMm: p.stockLengthMm,
+          english: t.english,
+        )}',
+        style: pw.TextStyle(fontSize: 10, color: _kInk),
       ),
     );
   }
 
   // ── Blok grupy rur ────────────────────────────────────────────────────────
-  static pw.Widget _buildGroupBlock(CutListGroup g, Project project, _Tr t) {
+  // Tables must be direct MultiPage children to continue on the next page.
+  static List<pw.Widget> _buildGroupBlock(
+      CutListGroup g, Project project, _Tr t) {
     // Same rule as the nesting: non-positive / non-finite cuts are not pipe.
     final netMm = g.cutsMm
         .where((c) => c.isFinite && c > 0)
@@ -284,67 +276,78 @@ class PdfExportService {
         '${decimalInputText(g.wallMm)} mm  ·  '
         '${t.pieces(pieceCount)}  ·  ${t.bars(barCount)}';
 
-    return pw.Column(
-      crossAxisAlignment: pw.CrossAxisAlignment.start,
-      children: [
-        pw.Container(
-          width: double.infinity,
-          padding: const pw.EdgeInsets.only(bottom: 3),
-          decoration: pw.BoxDecoration(
-            border: pw.Border(
-              bottom: pw.BorderSide(color: _kInk, width: _kRuleStrong),
-            ),
+    return [
+      pw.Container(
+        width: double.infinity,
+        padding: const pw.EdgeInsets.only(bottom: 3),
+        decoration: pw.BoxDecoration(
+          border: pw.Border(
+            bottom: pw.BorderSide(color: _kInk, width: _kRuleStrong),
           ),
-          child: pw.Text(title,
-              style: pw.TextStyle(
-                  fontSize: 11, fontWeight: pw.FontWeight.bold, color: _kInk)),
         ),
-        pw.SizedBox(height: 4),
-        pw.Table(
-          border: pw.TableBorder(
-            horizontalInside: pw.BorderSide(color: _kRule, width: _kHairline),
-            bottom: pw.BorderSide(color: _kRule, width: _kHairline),
-          ),
-          columnWidths: const {
-            0: pw.FixedColumnWidth(44),
-            1: pw.FlexColumnWidth(),
-            2: pw.FixedColumnWidth(40),
-            3: pw.FixedColumnWidth(84),
-          },
-          children: [
-            pw.TableRow(
-              decoration: pw.BoxDecoration(
-                border: pw.Border(
-                  bottom: pw.BorderSide(color: _kInk, width: 0.8),
-                ),
+        child: pw.Text(title,
+            style: pw.TextStyle(
+                fontSize: 11, fontWeight: pw.FontWeight.bold, color: _kInk)),
+      ),
+      pw.SizedBox(height: 4),
+      pw.Table(
+        border: pw.TableBorder(
+          horizontalInside: pw.BorderSide(color: _kRule, width: _kHairline),
+          bottom: pw.BorderSide(color: _kRule, width: _kHairline),
+        ),
+        columnWidths: const {
+          0: pw.FixedColumnWidth(44),
+          1: pw.FlexColumnWidth(),
+          2: pw.FixedColumnWidth(40),
+          3: pw.FixedColumnWidth(84),
+        },
+        children: [
+          pw.TableRow(
+            repeat: true,
+            decoration: pw.BoxDecoration(
+              border: pw.Border(
+                bottom: pw.BorderSide(color: _kInk, width: 0.8),
               ),
-              children: [
-                _head(t('Sztanga', 'Bar')),
-                _head(t('Odcinki (segment: mm)', 'Pieces (segment: mm)')),
-                _head(t('Cięcia', 'Cuts')),
-                _head(t('Zostaje', 'Remaining')),
-              ],
             ),
-            for (var i = 0; i < g.plans.length; i++)
-              _barRow(i, g.plans[i], project),
-          ],
-        ),
-        pw.SizedBox(height: 4),
-        pw.Text(
-          t(
-            'Netto: ${(netMm / 1000).toStringAsFixed(3)} m  ·  '
-                'Odpad: ${wasteMm.toStringAsFixed(0)} mm',
-            'Net: ${(netMm / 1000).toStringAsFixed(3)} m  ·  '
-                'Waste: ${wasteMm.toStringAsFixed(0)} mm',
+            children: [
+              _head(t('Sztanga', 'Bar')),
+              _head(t('Odcinki (segment: mm)', 'Pieces (segment: mm)')),
+              _head(t('Cięcia', 'Cuts')),
+              _head(t('Zostaje', 'Remaining')),
+            ],
           ),
-          style: pw.TextStyle(fontSize: 9, color: _kInkMuted),
+          for (var i = 0; i < g.plans.length; i++)
+            ..._barRows(i, g.plans[i], project),
+        ],
+      ),
+      pw.SizedBox(height: 4),
+      pw.Text(
+        t(
+          'Netto: ${(netMm / 1000).toStringAsFixed(3)} m  ·  '
+              'Odpad: ${wasteMm.toStringAsFixed(0)} mm',
+          'Net: ${(netMm / 1000).toStringAsFixed(3)} m  ·  '
+              'Waste: ${wasteMm.toStringAsFixed(0)} mm',
         ),
-        pw.SizedBox(height: 14),
-      ],
-    );
+        style: pw.TextStyle(fontSize: 9, color: _kInkMuted),
+      ),
+      pw.SizedBox(height: 14),
+    ];
   }
 
-  static pw.TableRow _barRow(int index, BarPlan bar, Project project) {
+  static Iterable<pw.TableRow> _barRows(
+      int index, BarPlan bar, Project project) sync* {
+    // A single table row cannot span two sheets. Keep short cuts from one
+    // stock bar together in bounded batches and show its totals only once.
+    const batchSize = 16;
+    for (var start = 0; start < bar.pieces.length; start += batchSize) {
+      final pieces = bar.pieces.skip(start).take(batchSize).toList();
+      yield _barRow(index, bar, project, pieces, first: start == 0);
+    }
+  }
+
+  static pw.TableRow _barRow(
+      int index, BarPlan bar, Project project, List<BarPiece> pieces,
+      {required bool first}) {
     final wastePct = project.stockLengthMm > 0
         ? (bar.remainingMm / project.stockLengthMm * 100)
         : 0.0;
@@ -361,7 +364,7 @@ class PdfExportService {
             spacing: 10,
             runSpacing: 4,
             children: [
-              for (var i = 0; i < bar.pieces.length; i++)
+              for (var i = 0; i < pieces.length; i++)
                 pw.Row(
                   mainAxisSize: pw.MainAxisSize.min,
                   crossAxisAlignment: pw.CrossAxisAlignment.center,
@@ -373,16 +376,18 @@ class PdfExportService {
                     ],
                     _tickBox(),
                     pw.SizedBox(width: 4),
-                    pw.Text(formatBarPiece(bar.pieces[i]),
+                    pw.Text(formatBarPiece(pieces[i]),
                         style: pw.TextStyle(fontSize: 11, color: _kInk)),
                   ],
                 ),
             ],
           ),
         ),
-        _cell('${bar.cutsCount}'),
-        _cell('${formatCutMm(bar.remainingMm)} mm '
-            '(${wastePct.toStringAsFixed(0)}%)'),
+        _cell(first ? '${bar.cutsCount}' : ''),
+        _cell(first
+            ? '${formatCutMm(bar.remainingMm)} mm '
+                '(${wastePct.toStringAsFixed(0)}%)'
+            : ''),
       ],
     );
   }
@@ -397,50 +402,50 @@ class PdfExportService {
       );
 
   // ── Numery wytopów ───────────────────────────────────────────────────────
-  static pw.Widget _buildHeatTable(List<HeatReportRow> rows, _Tr t) {
-    return pw.Column(
-      crossAxisAlignment: pw.CrossAxisAlignment.start,
-      children: [
-        pw.Text(t('NUMERY WYTOPÓW (IDENTYFIKOWALNOŚĆ)', 'HEAT NUMBERS (TRACEABILITY)'),
-            style: pw.TextStyle(
-                fontSize: 11, fontWeight: pw.FontWeight.bold, color: _kInk)),
-        pw.SizedBox(height: 6),
-        pw.Table(
-          border: pw.TableBorder.all(color: _kRule, width: _kHairline),
-          columnWidths: const {
-            0: pw.FixedColumnWidth(80),
-            1: pw.FlexColumnWidth(2),
-            2: pw.FlexColumnWidth(2),
-          },
-          children: [
-            pw.TableRow(
-              decoration: pw.BoxDecoration(
-                border: pw.Border(
-                  bottom: pw.BorderSide(color: _kInk, width: 0.8),
-                ),
+  static List<pw.Widget> _buildHeatTable(List<HeatReportRow> rows, _Tr t) {
+    return [
+      pw.Text(
+          t('NUMERY WYTOPÓW (IDENTYFIKOWALNOŚĆ)',
+              'HEAT NUMBERS (TRACEABILITY)'),
+          style: pw.TextStyle(
+              fontSize: 11, fontWeight: pw.FontWeight.bold, color: _kInk)),
+      pw.SizedBox(height: 6),
+      pw.Table(
+        border: pw.TableBorder.all(color: _kRule, width: _kHairline),
+        columnWidths: const {
+          0: pw.FixedColumnWidth(80),
+          1: pw.FlexColumnWidth(2),
+          2: pw.FlexColumnWidth(2),
+        },
+        children: [
+          pw.TableRow(
+            repeat: true,
+            decoration: pw.BoxDecoration(
+              border: pw.Border(
+                bottom: pw.BorderSide(color: _kInk, width: 0.8),
               ),
-              children: [
-                _head('Segment'),
-                _head(t('Element', 'Item')),
-                _head('Heat'),
-              ],
             ),
-            for (final r in rows)
-              pw.TableRow(children: [
-                _cell(r.segments, bold: true),
-                _cell(r.place),
-                _cell(r.heats, size: 10, bold: true),
-              ]),
-          ],
-        ),
-      ],
-    );
+            children: [
+              _head('Segment'),
+              _head(t('Element', 'Item')),
+              _head('Heat'),
+            ],
+          ),
+          for (final r in rows)
+            pw.TableRow(children: [
+              _cell(r.segments, bold: true),
+              _cell(r.place),
+              _cell(r.heats, size: 10, bold: true),
+            ]),
+        ],
+      ),
+    ];
   }
 
   // ── Tabela segmentów ─────────────────────────────────────────────────────
-  static pw.Widget _buildSegmentTable(
+  static List<pw.Widget> _buildSegmentTable(
       List<Segment> segments, CutListSummary summary, _Tr t) {
-    if (segments.isEmpty) return pw.SizedBox();
+    if (segments.isEmpty) return [];
     // Segment → bar numbers, looked up per diameter/wall group (bar numbers
     // restart in every group).
     final barsFor = <String, String>{};
@@ -453,58 +458,57 @@ class PdfExportService {
     // A piece mark (`S03 SP02-03`) needs room; plain `S03` keeps the old
     // narrow column so an unlabelled list prints exactly as before.
     final labelled = segments.any((s) => s.label != null);
-    return pw.Column(
-      crossAxisAlignment: pw.CrossAxisAlignment.start,
-      children: [
-        pw.Text(t('LISTA SEGMENTÓW', 'SEGMENT LIST'),
-            style: pw.TextStyle(
-                fontSize: 11, fontWeight: pw.FontWeight.bold, color: _kInk)),
-        pw.SizedBox(height: 6),
-        pw.Table(
-          border: pw.TableBorder.all(color: _kRule, width: _kHairline),
-          columnWidths: {
-            0: pw.FixedColumnWidth(labelled ? 96 : 48),
-            1: pw.FixedColumnWidth(58),
-            2: pw.FlexColumnWidth(2),
-            3: pw.FixedColumnWidth(54),
-            4: pw.FixedColumnWidth(54),
-            5: pw.FixedColumnWidth(48),
-          },
-          children: [
-            pw.TableRow(
-              decoration: pw.BoxDecoration(
-                border: pw.Border(
-                  bottom: pw.BorderSide(color: _kInk, width: 0.8),
-                ),
+    return [
+      pw.Text(t('LISTA SEGMENTÓW', 'SEGMENT LIST'),
+          style: pw.TextStyle(
+              fontSize: 11, fontWeight: pw.FontWeight.bold, color: _kInk)),
+      pw.SizedBox(height: 6),
+      pw.Table(
+        border: pw.TableBorder.all(color: _kRule, width: _kHairline),
+        columnWidths: {
+          0: pw.FixedColumnWidth(labelled ? 96 : 48),
+          1: pw.FixedColumnWidth(58),
+          2: pw.FlexColumnWidth(2),
+          3: pw.FixedColumnWidth(54),
+          4: pw.FixedColumnWidth(54),
+          5: pw.FixedColumnWidth(48),
+        },
+        children: [
+          pw.TableRow(
+            repeat: true,
+            decoration: pw.BoxDecoration(
+              border: pw.Border(
+                bottom: pw.BorderSide(color: _kInk, width: 0.8),
               ),
-              children: [
-                _head('Segment'),
-                _head('Ø×t'),
-                _head('ISO'),
-                _head('ISO mm'),
-                _head('CUT mm'),
-                _head(t('Sztanga', 'Bar')),
-              ],
             ),
-            ...segments.map((s) {
-              final label = segmentLabel(s);
-              return pw.TableRow(
-                children: [
-                  _cell(label, bold: true),
-                  _cell('${decimalInputText(s.diameterMm)}×'
-                      '${decimalInputText(s.wallThicknessMm)}'),
-                  _cell(s.isoExpr),
-                  _cell(formatCutMm(s.isoMm)),
-                  _cell(formatCutMm(s.cutMm), size: 10, bold: true),
-                  _cell(barsFor['${cutGroupKey(s.diameterMm, s.wallThicknessMm)}|$label'] ??
-                      '—'),
-                ],
-              );
-            }),
-          ],
-        ),
-      ],
-    );
+            children: [
+              _head('Segment'),
+              _head('Ø×t'),
+              _head('ISO'),
+              _head('ISO mm'),
+              _head('CUT mm'),
+              _head(t('Sztanga', 'Bar')),
+            ],
+          ),
+          ...segments.map((s) {
+            final label = segmentLabel(s);
+            return pw.TableRow(
+              children: [
+                _cell(label, bold: true),
+                _cell('${decimalInputText(s.diameterMm)}×'
+                    '${decimalInputText(s.wallThicknessMm)}'),
+                _cell(s.isoExpr),
+                _cell(formatCutMm(s.isoMm)),
+                _cell(formatCutMm(s.cutMm), size: 10, bold: true),
+                _cell(barsFor[
+                        '${cutGroupKey(s.diameterMm, s.wallThicknessMm)}|$label'] ??
+                    '—'),
+              ],
+            );
+          }),
+        ],
+      ),
+    ];
   }
 
   static pw.Widget _head(String text) => pw.Padding(

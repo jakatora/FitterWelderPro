@@ -13,7 +13,8 @@
 library;
 
 import 'dart:convert';
-import 'dart:io';
+
+import '../services/heat_photo_storage.dart';
 
 import 'local_record_owner.dart';
 import 'owned_table.dart';
@@ -107,18 +108,9 @@ class IsoScanDao {
       owner.requireCurrent();
       return stale;
     });
-    // Files only after the commit — a rollback cannot un-delete a photo.
-    for (final row in stale) {
-      final path = row['image_path'];
-      if (path is String && path.isNotEmpty) {
-        try {
-          final f = File(path);
-          if (await f.exists()) await f.delete();
-        } catch (_) {
-          // A photo that cannot be removed only costs disk space.
-        }
-      }
-    }
+    // Unlink only after commit. Old backups can point outside the app or
+    // share one drawing with a more recent scan, heat number, WPS or certificate.
+    await deleteUnusedHeatPhotos(stale.map((row) => row['image_path']).whereType<String>());
   }
 
   /// The most recent reading, or null when there is none.
@@ -141,8 +133,16 @@ class IsoScanDao {
 
   Future<void> deleteById(String id) async {
     final (owner, db) = await _owned.ownerAndDb();
-    await db.delete(table,
-        where: _owned.where('id = ?'), whereArgs: [owner.key, id]);
-    owner.requireCurrent();
+    final path = await db.transaction((txn) async {
+      final where = _owned.where('id = ?');
+      final args = [owner.key, id];
+      final rows = await txn.query(table, columns: ['image_path'], where: where, whereArgs: args);
+      owner.requireCurrent();
+      if (rows.isEmpty) return null;
+      await txn.delete(table, where: where, whereArgs: args);
+      owner.requireCurrent();
+      return rows.single['image_path'] as String?;
+    });
+    await deleteUnusedHeatPhoto(path);
   }
 }

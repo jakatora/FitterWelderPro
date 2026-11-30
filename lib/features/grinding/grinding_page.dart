@@ -8,6 +8,7 @@
 // tarczy, tabliczka i instrukcja szlifierki (zastrzeżenie na górze).
 // Logika i źródła: lib/domain/grinding/.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -27,6 +28,8 @@ import '../quotes/quote_widgets.dart'
     show FieldPair, QuoteNotice, QuoteNumberField, QuoteSection;
 import 'grinding_store.dart';
 import 'grinding_widgets.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 
 class GrindingPage extends StatelessWidget {
   const GrindingPage({
@@ -373,7 +376,7 @@ class _GrindingPageState extends State<_GrindingBody>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(
             context.tr(pl: 'Tarcze i szlifierki', en: 'Discs and grinders')),
         // Stałe zakładki (po 1/3 szerokości) z krótkimi etykietami, a gdyby
@@ -390,14 +393,14 @@ class _GrindingPageState extends State<_GrindingBody>
           ],
         ),
       ),
-      body: TabBarView(
+      body: WorkspaceBody(child: TabBarView(
         controller: _tabs,
         children: [
           _checkTab(),
           _checklistTab(),
           _sourcesTab(),
         ],
-      ),
+      )),
     );
   }
 
@@ -666,7 +669,7 @@ class _GrindingPageState extends State<_GrindingBody>
           label: Text(
             _loaded == null
                 ? context.tr(
-                    pl: 'Zapisz jako moją szlifierkę', en: 'Save as my grinder')
+                    pl: 'Zapisz szlifierkę', en: 'Save grinder')
                 : context.tr(
                     pl: 'Zapisz jako nową szlifierkę',
                     en: 'Save as a new grinder'),
@@ -881,30 +884,36 @@ class _GrindingPageState extends State<_GrindingBody>
         // Bez filtra znaków: wycięcie litery z „1O/2027” dałoby inną,
         // poprawnie wyglądającą datę („1/2027”). Nieczytelny wpis zostaje
         // i daje brak werdyktu.
-        TextField(
-          key: const ValueKey('gr-expiry'),
-          controller: _expiry,
-          enabled: !_noExpiry,
-          keyboardType: TextInputType.datetime,
-          inputFormatters: [LengthLimitingTextInputFormatter(12)],
-          onChanged: (_) => setState(() {}),
-          decoration: InputDecoration(
-            labelText: context.tr(
-                pl: 'Data ważności (MM/RRRR)', en: 'Expiry (MM/YYYY)'),
-            helperText: context.tr(
-                pl: 'Z pierścienia, np. V 07/2027. Wymagana dla 41, 42, 27. '
-                    'Przyjęto: ważna do końca miesiąca przed nadrukiem.',
-                en: 'From the ring, e.g. V 07/2027. Required for 41, 42, 27. '
-                    'Taken as: valid until the end of the month before it.'),
-            helperMaxLines: 4,
-            errorText:
-                !_noExpiry && expiryText.isNotEmpty && expiryParsed == null
-                    ? context.tr(
-                        pl: 'Nie rozpoznano daty — wpisz MM/RRRR',
-                        en: 'Date not recognised — enter MM/YYYY')
-                    : null,
-            isDense: true,
-            border: const OutlineInputBorder(),
+        FieldCaption(
+          label: context.tr(pl: 'Data ważności (MM/RRRR)', en: 'Expiry (MM/YYYY)'),
+          helper: context.tr(
+            pl:
+                'Z pierścienia, np. V 07/2027. Wymagana dla 41, 42, 27. '
+                'Przyjęto: ważna do końca miesiąca przed nadrukiem.',
+            en:
+                'From the ring, e.g. V 07/2027. Required for 41, 42, 27. '
+                'Taken as: valid until the end of the month before it.',
+          ),
+          builder: (fieldLabel, fieldHelper) => TextField(
+            key: const ValueKey('gr-expiry'),
+            controller: _expiry,
+            enabled: !_noExpiry,
+            keyboardType: TextInputType.datetime,
+            inputFormatters: [LengthLimitingTextInputFormatter(12)],
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: fieldLabel,
+              helperText: fieldHelper,
+              helperMaxLines: 4,
+              errorText: !_noExpiry && expiryText.isNotEmpty && expiryParsed == null
+                  ? context.tr(
+                      pl: 'Nie rozpoznano daty — wpisz MM/RRRR',
+                      en: 'Date not recognised — enter MM/YYYY',
+                    )
+                  : null,
+              isDense: true,
+              border: const OutlineInputBorder(),
+            ),
           ),
         ),
         CheckboxListTile(
@@ -1155,14 +1164,17 @@ class _NameDialogState extends State<_NameDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: Text(context.tr(pl: 'Moja szlifierka', en: 'My grinder')),
-      content: TextField(
-        key: const ValueKey('gr-grinder-name'),
-        controller: _c,
-        autofocus: true,
-        maxLength: kMaxGrinderNameLength,
-        decoration: InputDecoration(
-          labelText: context.tr(pl: 'Nazwa', en: 'Name'),
-          hintText: widget.initial,
+      content: FieldCaption(
+        label: context.tr(pl: 'Nazwa', en: 'Name'),
+        builder: (fieldLabel, _) => TextField(
+          key: const ValueKey('gr-grinder-name'),
+          controller: _c,
+          autofocus: true,
+          maxLength: kMaxGrinderNameLength,
+          decoration: InputDecoration(
+            labelText: fieldLabel,
+            hintText: widget.initial,
+          ),
         ),
       ),
       actions: [

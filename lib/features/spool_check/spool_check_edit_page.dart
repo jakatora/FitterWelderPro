@@ -8,9 +8,11 @@
 // od jednostki wyświetlania; brak danych = brak werdyktu; spool „w
 // tolerancji” tylko, gdy KAŻDA pozycja ma werdykt OK.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../widgets/workspace_body.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
@@ -309,7 +311,7 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
     final en = context.language == AppLanguage.en;
     final result = _p.evaluate();
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(pl: 'Protokół spoola', en: 'Spool record')),
         actions: [
           IconButton(
@@ -322,7 +324,7 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
           ),
         ],
       ),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         key: const ValueKey('sc-edit-list'),
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -403,7 +405,7 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
             text: spoolCheckDisclaimer(en: en),
           ),
         ],
-      ),
+      )),
     );
   }
 

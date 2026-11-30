@@ -5,6 +5,7 @@
 // Logika: domain/welding/electrode_exposure.dart. Zapis: SharedPreferences
 // (electrode_batch_store.dart). Przypomnienia: services/electrode_reminders.dart.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -23,6 +24,7 @@ import '../../widgets/local_record_scope.dart';
 import '../../widgets/number_field.dart';
 import '../quotes/quote_widgets.dart';
 import 'electrode_batch_store.dart';
+import '../../widgets/workspace_body.dart';
 
 /// Udostępnienie tekstu dziennika (wstrzykiwane w testach).
 typedef ElectrodeShareText = Future<void> Function(String text);
@@ -524,7 +526,7 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
       child: Builder(builder: (tabContext) {
         _tabs = DefaultTabController.of(tabContext);
         return Scaffold(
-          appBar: AppBar(
+          appBar: workshopAppBar(context,
             title: Text(context.tr(
                 pl: 'Elektrody zasadowe', en: 'Low-hydrogen electrodes')),
             bottom: TabBar(
@@ -555,14 +557,14 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
                 context.tr(pl: 'Wyjąłem elektrody', en: 'Took electrodes out'),
                 style: const TextStyle(fontWeight: FontWeight.w800)),
           ),
-          body: _loading
+          body: WorkspaceBody(child: _loading
               ? const Center(child: CircularProgressIndicator(color: kArc))
               : TabBarView(
                   children: [
                     _activeTab(active, now),
                     _logTab(now),
                   ],
-                ),
+                )),
         );
       }),
     );
@@ -1458,12 +1460,12 @@ class _TakeOutPageState extends State<_TakeOutPage> {
     final fam = _class.family;
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
           title: Text(
               context.tr(pl: 'Wyjąłem elektrody', en: 'Took electrodes out'))),
       // Formularz krótki — SingleChildScrollView buduje wszystkie pola od
       // razu (domyślne wartości limitu widać i testuje się bez przewijania).
-      body: SingleChildScrollView(
+      body: WorkspaceBody(child: SingleChildScrollView(
         key: const ValueKey('electrode-form-list'),
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -1723,7 +1725,7 @@ class _TakeOutPageState extends State<_TakeOutPage> {
             ),
           ],
         ),
-      ),
+      )),
     );
   }
 }

@@ -1,16 +1,17 @@
 // ignore_for_file: prefer_const_constructors
 
+import '../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../widgets/workspace_body.dart';
 import '../config/backend_config.dart';
+import '../config/feature_flags.dart';
 import '../i18n/app_language.dart';
 import '../services/premium_service.dart';
-import '../widgets/tool_registry.dart';
-import '../theme/app_theme.dart' show kTextMut;
 
 // Persisted across cold starts so that if the user kills the app after being
 // bounced to Stripe Checkout (slow network, accidental swipe), the next launch
@@ -24,24 +25,6 @@ const String _kPendingCheckoutSetAtKey = 'fitter_premium_pending_checkout_at';
 // that was leaving the app stuck in "Weryfikuję płatność…" forever.
 const Duration _kPendingCheckoutMaxAge = Duration(minutes: 30);
 
-// Premium subscription screen. Live against the Railway backend (Stripe
-// Checkout + webhook) since 2026-05-27. Two plans: 19 PLN / month and
-// 149 PLN / year (35% saving on yearly).
-// Premium features:
-//   - AI Chat z bazą wiedzy 30+ norm ASME/EN/AWS (Claude Haiku 4.5 + RAG z piping_knowledge.md)
-//   - Coping template generator (PDF)
-//   - Bolt torque chart (interaktywny)
-//   - Heat input + preheat calculator
-//   - Job-board posting (1 darmowy/mc)
-//   - Bez reklam
-//   - Cloud sync między urządzeniami
-
-const _kCard = Color(0xFF141821);
-const _kBorder = Color(0xFF2A3140);
-const _kGold = Color(0xFFE8C14B);
-const _kOrange = Color(0xFFFF8E1E);
-const _kTextSec = Color(0xFF9BA3C7);
-const _kTextMut = kTextMut;
 const _kGreen = Color(0xFF2ECC71);
 
 class PremiumScreen extends StatefulWidget {
@@ -69,26 +52,11 @@ class _PremiumScreenState extends State<PremiumScreen> with WidgetsBindingObserv
   // unchanged plan picker for 1-3s on bad signal, often double-tapping.
   bool _creatingCheckout = false;
 
-  // P2-06: rotate 2-3 sample AI prompts every few seconds on the "Try AI"
-  // tile. A static "Preheat dla P91…" example becomes wallpaper after the
-  // second visit; cycling concrete questions keeps the tile pulling the eye
-  // toward the killer feature on each return to the screen.
-  int _promptIndex = 0;
-  Timer? _promptTimer;
-  static const Duration _kPromptRotateInterval = Duration(seconds: 4);
-
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // P2-06: kick off the prompt-rotation timer. Cancelled in dispose so we
-    // never call setState on an unmounted widget.
-    _promptTimer = Timer.periodic(_kPromptRotateInterval, (_) {
-      if (!mounted) return;
-      setState(() {
-        _promptIndex = (_promptIndex + 1) % 3;
-      });
-    });
+    if (!kPaidFeaturesEnabled) return;
     // Cheap re-check on screen open in case backend status changed since
     // last app start (e.g. webhook fired while app was backgrounded).
     PremiumService.instance.refreshFromBackend();
@@ -128,8 +96,6 @@ class _PremiumScreenState extends State<PremiumScreen> with WidgetsBindingObserv
     // P2-06: stop rotating sample prompts the moment the screen leaves the
     // tree — periodic Timer holds a reference to setState and would crash
     // mounted-safe assertions if it kept firing.
-    _promptTimer?.cancel();
-    _promptTimer = null;
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -226,8 +192,8 @@ class _PremiumScreenState extends State<PremiumScreen> with WidgetsBindingObserv
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(context.tr(
-          pl: 'Nie zarejestrowaliśmy płatności. Spróbuj jeszcze raz lub odśwież ekran.',
-          en: 'No payment registered. Try again or pull to refresh.',
+          pl: 'Brak potwierdzenia z serwera. Odśwież status subskrypcji.',
+          en: 'Payment has not been confirmed by the server. Refresh your subscription status.',
         )),
         duration: const Duration(seconds: 5),
         action: SnackBarAction(
@@ -247,161 +213,53 @@ class _PremiumScreenState extends State<PremiumScreen> with WidgetsBindingObserv
     }
   }
 
-  // P2-06: three concrete fitter prompts cycled by _promptTimer. PL/EN pairs
-  // kept in lock-step so a language switch mid-rotation doesn't flash a
-  // mismatched example. Pulled out into a method so the tile itself can stay
-  // const-friendly aside from the dynamic text.
-  String _rotatingPromptText(BuildContext context) {
-    switch (_promptIndex % 3) {
-      case 0:
-        return context.tr(
-          pl: 'Spróbuj tego: "Preheat dla P91 grubość 25 mm?"',
-          en: 'Try this: "Preheat for P91, 25 mm thick?"',
-        );
-      case 1:
-        return context.tr(
-          pl: 'Spróbuj tego: "Ile minut purgi argonem dla DN100 INOX?"',
-          en: 'Try this: "How long argon purge for DN100 stainless?"',
-        );
-      default:
-        return context.tr(
-          pl: 'Spróbuj tego: "Hold time NDT po spawaniu 13CrMo4-5?"',
-          en: 'Try this: "NDT hold time after welding 13CrMo4-5?"',
-        );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
-      backgroundColor: const Color(0xFF0B0E13),
-      appBar: AppBar(
-        backgroundColor: _kCard,
-        title: ShaderMask(
-          shaderCallback: (b) => const LinearGradient(
-            colors: [_kOrange, _kGold],
-          ).createShader(b),
-          child: Text(
-            'PREMIUM',
-            style: const TextStyle(
-              fontWeight: FontWeight.w900,
-              letterSpacing: 2,
-              color: Colors.white,
-            ),
-          ),
-        ),
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      appBar: workshopAppBar(context,
+        backgroundColor: colors.surface,
+        title: Text(context.tr(pl: 'Premium', en: 'Premium')),
       ),
-      body: Stack(
+      body: !kPaidFeaturesEnabled
+          ? WorkspaceBody(maxWidth: 620, child: Center(child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.workspace_premium_outlined, color: colors.primary, size: 44),
+                const SizedBox(height: 16),
+                Text(context.tr(pl: 'Narzędzia dostępne bez subskrypcji',
+                    en: 'Tools available without a subscription'),
+                    textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleLarge),
+                const SizedBox(height: 8),
+                Text(context.tr(pl: 'Z projektów i kalkulatorów możesz korzystać bez kupowania planu.',
+                    en: 'You can use projects and calculators without buying a plan.'),
+                    textAlign: TextAlign.center, style: TextStyle(color: colors.onSurfaceVariant)),
+                if (Navigator.canPop(context)) ...[
+                  const SizedBox(height: 14),
+                  OutlinedButton(onPressed: () => Navigator.maybePop(context),
+                      child: Text(context.tr(pl: 'Wróć', en: 'Back'))),
+                ],
+              ]),
+            )))
+          : Stack(
         children: [
       // Pull-to-refresh lets the user manually re-verify their plan if the
       // webhook lagged — useful right after a successful Stripe payment
       // when the background poll hasn't picked the activation up yet.
-      RefreshIndicator(
-        color: _kGold,
+      WorkspaceBody(maxWidth: 800, child: RefreshIndicator(
+        color: colors.primary,
         onRefresh: () => PremiumService.instance.refreshFromBackend(),
         child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           _Hero(),
           const SizedBox(height: 16),
-          // Continue the global conversation without replacing this page's
-          // checkout verification state. AI limits remain server controlled.
-          GestureDetector(
-            onTap: () => openTool(context, toolById('assistant')!),
-            child: Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF2A2218), Color(0xFF141821)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: _kGold.withValues(alpha: 0.5), width: 1.5),
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: _kGold.withValues(alpha: 0.18),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(Icons.smart_toy_outlined, color: _kGold),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          context.tr(pl: 'Wypróbuj AI Asystenta', en: 'Try the AI Assistant'),
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFFE7ECF3),
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          context.tr(
-                            // P2-06: swap "270 KB" (engineering jargon, means
-                            // nothing to a fitter) for the human unit "30+
-                            // norm ASME/EN/AWS" so the reader sees the actual
-                            // breadth of the knowledge base.
-                            pl: 'Zapytaj o WPS, NACE, preheat — 30+ norm ASME/EN/AWS.',
-                            en: 'Ask about WPS, NACE, preheat — 30+ standards ASME/EN/AWS.',
-                          ),
-                          style: const TextStyle(fontSize: 12, color: _kTextSec),
-                        ),
-                        const SizedBox(height: 6),
-                        // P2-06: rotating sample prompt — three concrete fitter
-                        // questions cycle every 4 s so the tile shows different
-                        // capabilities on each glance (preheat, gas purge, NDT
-                        // hold) instead of being a single static example.
-                        Text(
-                          _rotatingPromptText(context),
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontStyle: FontStyle.italic,
-                            color: _kGold,
-                            height: 1.3,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Icon(Icons.arrow_forward_ios, color: _kGold, size: 14),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 20),
-          // P2-06: mini comparison table sits above the feature tiles so the
-          // glanceable "what flips on" question gets answered before the user
-          // reads any prose. Four rows cover the differentiators the support
-          // inbox keeps surfacing: AI chat, no ads, cloud sync, calculator
-          // gates (heat input / preheat).
-          const _FreeVsPremiumTable(),
-          const SizedBox(height: 20),
           _SectionLabel(context.tr(pl: 'Co dostajesz', en: 'What you get')),
           const SizedBox(height: 10),
           _FeatureTile(
-            icon: Icons.smart_toy_outlined,
-            title: context.tr(pl: 'AI Asystent z bazą wiedzy', en: 'AI Assistant w/ knowledge base'),
-            body: context.tr(
-              // P2-06: "270 KB" → "30+ norm ASME/EN/AWS" so the size metric
-              // becomes a coverage metric a fitter can evaluate at a glance.
-              pl: 'Zapytaj o WPS, preheat dla P91, NACE compliance, ASME B31 — '
-                  'odpowiada z 30+ norm ASME/EN/AWS skondensowanych w jednej bazie.',
-              en: 'Ask about WPS, P91 preheat, NACE compliance, ASME B31 — '
-                  'answers from 30+ ASME/EN/AWS standards curated in one base.',
-            ),
-          ),
-          _FeatureTile(
             icon: Icons.straighten,
-            title: context.tr(pl: 'Coping & saddle templates (PDF)', en: 'Coping & saddle templates (PDF)'),
+            title: context.tr(pl: 'Szablony odgałęzień i siodeł (PDF)', en: 'Coping & saddle templates (PDF)'),
             body: context.tr(
               pl: 'Generuj szablony do owinięcia na rurze przed cięciem fish-mouth. '
                   'Druk 1:1 dla dowolnej kombinacji DN/kąt.',
@@ -421,36 +279,12 @@ class _PremiumScreenState extends State<PremiumScreen> with WidgetsBindingObserv
           ),
           _FeatureTile(
             icon: Icons.local_fire_department_outlined,
-            title: context.tr(pl: 'Heat input + preheat (CE)', en: 'Heat input + preheat (CE)'),
+            title: context.tr(pl: 'Energia liniowa i podgrzewanie wstępne', en: 'Heat input + preheat (CE)'),
             body: context.tr(
               pl: 'Heat input kJ/mm z kontrolą out-of-WPS-range. '
                   'Carbon equivalent (IIW + Pcm) → wymóg preheatu.',
               en: 'Heat input kJ/mm with out-of-WPS-range alarm. '
                   'Carbon equivalent (IIW + Pcm) → preheat requirement.',
-            ),
-          ),
-          _FeatureTile(
-            icon: Icons.work_outline,
-            title: context.tr(pl: '1 darmowe ogłoszenie/mc w Pracy', en: '1 free job listing/mo'),
-            body: context.tr(
-              pl: 'Wystaw 1 ogłoszenie w module Praca każdego miesiąca za darmo (oszczędność ~19 PLN).',
-              en: 'Post 1 job listing per month for free (~19 PLN saved).',
-            ),
-          ),
-          _FeatureTile(
-            icon: Icons.cloud_sync_outlined,
-            title: context.tr(pl: 'Cloud sync między urządzeniami', en: 'Cross-device cloud sync'),
-            body: context.tr(
-              pl: 'Projekty cut list + zeszyt ISO sync między telefonem i tabletem.',
-              en: 'Cut list projects + ISO notebook sync between phone & tablet.',
-            ),
-          ),
-          _FeatureTile(
-            icon: Icons.block,
-            title: context.tr(pl: 'Bez reklam', en: 'Ad-free'),
-            body: context.tr(
-              pl: 'Czyste UI bez bannerów i interstitial.',
-              en: 'Clean UI, no banners or interstitials.',
             ),
           ),
           const SizedBox(height: 20),
@@ -474,16 +308,8 @@ class _PremiumScreenState extends State<PremiumScreen> with WidgetsBindingObserv
                   price: '149 PLN',
                   per: context.tr(pl: '/rok', en: '/yr'),
                   badge: context.tr(
-                      pl: 'OSZCZĘDZASZ 35% · POPULARNE',
-                      en: 'SAVE 35% · MOST POPULAR'),
-                  // P1-27: display-only — the actual Stripe
-                  // trial_period_days is wired backend-side; surface the
-                  // benefit on the card so the yearly plan reads as the
-                  // risk-free pick.
-                  trialBadge: context.tr(
-                    pl: 'Pierwsze 7 dni za darmo',
-                    en: 'First 7 days free',
-                  ),
+                      pl: '35% taniej w skali roku',
+                      en: 'Save 35% per year'),
                   // P2-06: per-month equivalent line under the yearly price —
                   // 149 PLN / 12 ≈ 12.42 PLN/mc; we surface "≈12 zł/mc" so a
                   // buyer comparing the two plans sees the yearly is ~35%
@@ -509,9 +335,9 @@ class _PremiumScreenState extends State<PremiumScreen> with WidgetsBindingObserv
               pl: 'Anuluj w każdej chwili.',
               en: 'Cancel anytime.',
             ),
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 13,
-              color: _kTextSec,
+              color: colors.onSurfaceVariant,
               fontWeight: FontWeight.w700,
               height: 1.4,
             ),
@@ -520,10 +346,10 @@ class _PremiumScreenState extends State<PremiumScreen> with WidgetsBindingObserv
           const SizedBox(height: 6),
           Text(
             context.tr(
-              pl: 'Płatność: Stripe (karta, BLIK, Apple Pay, Google Pay).',
-              en: 'Payment: Stripe (card, BLIK, Apple Pay, Google Pay).',
+              pl: 'Metody i warunki płatności sprawdzisz w przeglądarce przed zakupem.',
+              en: 'Review payment options and terms in your browser before purchasing.',
             ),
-            style: const TextStyle(fontSize: 11, color: _kTextMut, height: 1.4),
+            style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant, height: 1.4),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 6),
@@ -536,7 +362,7 @@ class _PremiumScreenState extends State<PremiumScreen> with WidgetsBindingObserv
               pl: 'Faktura VAT na żądanie — napisz po zakupie.',
               en: 'VAT invoice on request — message us after purchase.',
             ),
-            style: const TextStyle(fontSize: 11, color: _kTextMut, height: 1.4),
+            style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant, height: 1.4),
             textAlign: TextAlign.center,
           ),
           // P1-41: subtle "Maybe later" handoff. A paywall with no clear
@@ -566,12 +392,12 @@ class _PremiumScreenState extends State<PremiumScreen> with WidgetsBindingObserv
                 },
                 child: Text(
                   context.tr(pl: 'Pomiń teraz', en: 'Maybe later'),
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
-                    color: _kTextMut,
+                    color: colors.onSurfaceVariant,
                     fontWeight: FontWeight.w600,
                     decoration: TextDecoration.underline,
-                    decorationColor: _kTextMut,
+                    decorationColor: colors.onSurfaceVariant,
                   ),
                 ),
               ),
@@ -580,7 +406,7 @@ class _PremiumScreenState extends State<PremiumScreen> with WidgetsBindingObserv
           const SizedBox(height: 4),
         ],
       ),
-      ),
+        )),
       if (_verifying || _creatingCheckout)
         Positioned.fill(
           // GestureDetector swallows taps on the dimmer area so they don't
@@ -598,14 +424,14 @@ class _PremiumScreenState extends State<PremiumScreen> with WidgetsBindingObserv
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
                 decoration: BoxDecoration(
-                  color: _kCard,
+                  color: colors.surface,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: _kGold.withValues(alpha: 0.5)),
+                  border: Border.all(color: colors.primary.withValues(alpha: 0.5)),
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const CircularProgressIndicator(color: _kGold),
+                    CircularProgressIndicator(color: colors.primary),
                     const SizedBox(height: 14),
                     Text(
                       _verifying
@@ -617,10 +443,10 @@ class _PremiumScreenState extends State<PremiumScreen> with WidgetsBindingObserv
                               pl: 'Przygotowuję płatność…',
                               en: 'Preparing checkout…',
                             ),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w800,
-                        color: Color(0xFFE7ECF3),
+                        color: colors.onSurface,
                       ),
                     ),
                     const SizedBox(height: 4),
@@ -634,7 +460,7 @@ class _PremiumScreenState extends State<PremiumScreen> with WidgetsBindingObserv
                               pl: 'Otwieram bezpieczną stronę Stripe…',
                               en: 'Opening Stripe secure checkout…',
                             ),
-                      style: const TextStyle(fontSize: 11, color: _kTextSec),
+                      style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant),
                       textAlign: TextAlign.center,
                     ),
                     // P1-11: linear progress under the spinner — a flat bar
@@ -648,8 +474,8 @@ class _PremiumScreenState extends State<PremiumScreen> with WidgetsBindingObserv
                         width: 220,
                         child: LinearProgressIndicator(
                           minHeight: 3,
-                          backgroundColor: _kBorder,
-                          valueColor: const AlwaysStoppedAnimation<Color>(_kGold),
+                          backgroundColor: colors.outlineVariant,
+                          valueColor: AlwaysStoppedAnimation<Color>(colors.primary),
                         ),
                       ),
                     ],
@@ -676,8 +502,8 @@ class _PremiumScreenState extends State<PremiumScreen> with WidgetsBindingObserv
                               pl: 'Już zapłaciłem',
                               en: 'I already paid',
                             ),
-                            style: const TextStyle(
-                              color: _kGold,
+                            style: TextStyle(
+                              color: colors.primary,
                               fontWeight: FontWeight.w800,
                             ),
                           ),
@@ -690,8 +516,8 @@ class _PremiumScreenState extends State<PremiumScreen> with WidgetsBindingObserv
                           onPressed: _cancelVerification,
                           child: Text(
                             context.tr(pl: 'Anuluj', en: 'Cancel'),
-                            style: const TextStyle(
-                              color: _kTextSec,
+                            style: TextStyle(
+                              color: colors.onSurfaceVariant,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
@@ -710,12 +536,13 @@ class _PremiumScreenState extends State<PremiumScreen> with WidgetsBindingObserv
   }
 
   Future<void> _startCheckout(BuildContext context, PremiumPlan plan) async {
-    if (!BackendConfig.stripeBackendLive) {
+    if (_creatingCheckout || _awaitingReturn || _verifyInFlight) return;
+    if (!kPaidFeaturesEnabled || !BackendConfig.stripeBackendLive) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(
           context.tr(
-            pl: 'Płatności w przygotowaniu — wkrótce uruchomimy Premium.',
-            en: 'Payments under construction — Premium launches soon.',
+            pl: 'Zakup subskrypcji jest obecnie wyłączony.',
+            en: 'Subscription purchases are currently disabled.',
           ),
         ),
       ));
@@ -813,34 +640,35 @@ class _PremiumScreenState extends State<PremiumScreen> with WidgetsBindingObserv
 class _Hero extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Container(
       // P1-41: tightened vertical padding from 20 → 14 so the hero plus the
       // price pill below fit above the fold on 360 dp phones (Pixel 4a class)
       // without forcing the user to scroll to see what Premium costs.
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFF2A2218), Color(0xFF141821)],
+        gradient: LinearGradient(
+          colors: [Color.alphaBlend(colors.primary.withValues(alpha: .10), colors.surface), colors.surface],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _kGold.withValues(alpha: 0.3), width: 1),
+        border: Border.all(color: colors.primary.withValues(alpha: 0.3), width: 1),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(Icons.workspace_premium, color: _kGold, size: 28),
+              Icon(Icons.workspace_premium, color: colors.primary, size: 28),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   context.tr(pl: 'Fitter Welder Pro+', en: 'Fitter Welder Pro+'),
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.w800,
-                    color: Color(0xFFE7ECF3),
+                    color: colors.onSurface,
                   ),
                 ),
               ),
@@ -849,10 +677,10 @@ class _Hero extends StatelessWidget {
           const SizedBox(height: 6),
           Text(
             context.tr(
-              pl: 'Pełen arsenał monterski + AI asystent w jednej apce.',
-              en: 'Full fitter arsenal + AI assistant in one app.',
+              pl: 'Narzędzia monterskie i spawalnicze w jednej aplikacji.',
+              en: 'Fitting and welding tools in one app.',
             ),
-            style: const TextStyle(fontSize: 13, color: _kTextSec),
+            style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
           ),
           const SizedBox(height: 10),
           // P1-41: compact price pill — the actual numbers (19 PLN/mc and 149
@@ -862,19 +690,19 @@ class _Hero extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(
-              color: _kGold.withValues(alpha: 0.12),
+              color: colors.primary.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: _kGold.withValues(alpha: 0.4)),
+              border: Border.all(color: colors.primary.withValues(alpha: 0.4)),
             ),
             child: Text(
               context.tr(
                 pl: '19 PLN/mc  ·  149 PLN/rok (-35%)',
                 en: '19 PLN/mo  ·  149 PLN/yr (-35%)',
               ),
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w900,
-                color: _kGold,
+                color: colors.primary,
                 letterSpacing: 0.2,
               ),
             ),
@@ -891,12 +719,13 @@ class _SectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Text(
       text.toUpperCase(),
-      style: const TextStyle(
+      style: TextStyle(
         fontSize: 11,
         fontWeight: FontWeight.w700,
-        color: _kTextMut,
+        color: colors.onSurfaceVariant,
         letterSpacing: 1.5,
       ),
     );
@@ -911,13 +740,14 @@ class _FeatureTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: _kCard,
+        color: colors.surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _kBorder),
+        border: Border.all(color: colors.outlineVariant),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -926,10 +756,10 @@ class _FeatureTile extends StatelessWidget {
             width: 38,
             height: 38,
             decoration: BoxDecoration(
-              color: _kGold.withValues(alpha: 0.12),
+              color: colors.primary.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Icon(icon, size: 20, color: _kGold),
+            child: Icon(icon, size: 20, color: colors.primary),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -938,16 +768,16 @@ class _FeatureTile extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
-                    color: Color(0xFFE7ECF3),
+                    color: colors.onSurface,
                   ),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   body,
-                  style: const TextStyle(fontSize: 12, color: _kTextSec, height: 1.4),
+                  style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant, height: 1.4),
                 ),
               ],
             ),
@@ -963,11 +793,6 @@ class _PlanCard extends StatelessWidget {
   final String price;
   final String per;
   final String? badge;
-  // P1-27: display-only free-trial badge surfaced next to the yearly card
-  // ("Pierwsze 7 dni za darmo"). The actual trial is configured on Stripe
-  // via trial_period_days on the price object — this widget only marks the
-  // plan visually so the yearly tile reads as the risk-free pick.
-  final String? trialBadge;
   // P2-06: per-month equivalent caption (e.g. "≈ 12 zł/mc") so the yearly
   // card communicates its monthly cost directly instead of asking the buyer
   // to divide 149 by 12 in their head.
@@ -981,22 +806,22 @@ class _PlanCard extends StatelessWidget {
     required this.per,
     required this.badge,
     required this.onTap,
-    this.trialBadge,
     this.perMonthEquivalent,
     this.highlight = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return GestureDetector(
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: _kCard,
+          color: colors.surface,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: highlight ? _kGold : _kBorder,
+            color: highlight ? colors.primary : colors.outlineVariant,
             width: highlight ? 2 : 1,
           ),
         ),
@@ -1005,10 +830,10 @@ class _PlanCard extends StatelessWidget {
           children: [
             Text(
               title,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
-                color: Color(0xFFE7ECF3),
+                color: colors.onSurface,
               ),
             ),
             const SizedBox(height: 8),
@@ -1021,12 +846,12 @@ class _PlanCard extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 22,
                     fontWeight: FontWeight.w900,
-                    color: highlight ? _kGold : const Color(0xFFE7ECF3),
+                    color: highlight ? colors.primary : colors.onSurface,
                   ),
                 ),
                 Text(
                   per,
-                  style: const TextStyle(fontSize: 12, color: _kTextMut),
+                  style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
                 ),
               ],
             ),
@@ -1037,10 +862,10 @@ class _PlanCard extends StatelessWidget {
               const SizedBox(height: 2),
               Text(
                 perMonthEquivalent!,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
-                  color: _kTextSec,
+                  color: colors.onSurfaceVariant,
                 ),
               ),
             ],
@@ -1063,35 +888,15 @@ class _PlanCard extends StatelessWidget {
                 ),
               ),
             ],
-            if (trialBadge != null) ...[
-              const SizedBox(height: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: _kGold.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: _kGold.withValues(alpha: 0.5)),
-                ),
-                child: Text(
-                  trialBadge!,
-                  style: const TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                    color: _kGold,
-                    letterSpacing: 0.3,
-                  ),
-                ),
-              ),
-            ],
             const SizedBox(height: 10),
             SizedBox(
               width: double.infinity,
               child: FilledButton(
                 onPressed: onTap,
                 style: FilledButton.styleFrom(
-                  backgroundColor: highlight ? _kGold : _kCard,
-                  side: BorderSide(color: highlight ? _kGold : _kBorder),
-                  foregroundColor: highlight ? Colors.black : const Color(0xFFE7ECF3),
+                  backgroundColor: highlight ? colors.primary : colors.surface,
+                  side: BorderSide(color: highlight ? colors.primary : colors.outlineVariant),
+                  foregroundColor: highlight ? colors.onPrimary : colors.onSurface,
                 ),
                 child: Text(
                   context.tr(pl: 'Wybierz', en: 'Choose'),
@@ -1104,135 +909,4 @@ class _PlanCard extends StatelessWidget {
       ),
     );
   }
-}
-
-// P2-06: compact "Free vs Premium" comparison table. Four rows cover the
-// differentiators that come up most often in support tickets and the
-// upgrade-flow analytics: AI chat, ads, cloud sync, and the calculator
-// gates (heat input / preheat / coping). Free column shows a muted "—" so
-// the eye-track jumps to the green check on the Premium side.
-class _FreeVsPremiumTable extends StatelessWidget {
-  const _FreeVsPremiumTable();
-
-  @override
-  Widget build(BuildContext context) {
-    final rows = <_FvpRow>[
-      _FvpRow(
-        label: context.tr(pl: 'AI asystent (chat)', en: 'AI assistant (chat)'),
-        free: false,
-      ),
-      _FvpRow(
-        label: context.tr(pl: 'Bez reklam', en: 'No ads'),
-        free: false,
-      ),
-      _FvpRow(
-        label: context.tr(pl: 'Cloud sync (telefon ↔ tablet)', en: 'Cloud sync (phone ↔ tablet)'),
-        free: false,
-      ),
-      _FvpRow(
-        label: context.tr(
-          pl: 'Kalkulatory zaawansowane (heat input, preheat)',
-          en: 'Advanced calculators (heat input, preheat)',
-        ),
-        free: false,
-      ),
-    ];
-    return Container(
-      decoration: BoxDecoration(
-        color: _kCard,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _kBorder),
-      ),
-      child: Column(
-        children: [
-          // Header row.
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
-            child: Row(
-              children: [
-                const Expanded(child: SizedBox.shrink()),
-                SizedBox(
-                  width: 64,
-                  child: Text(
-                    context.tr(pl: 'Free', en: 'Free'),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      color: _kTextMut,
-                      letterSpacing: 1.0,
-                    ),
-                  ),
-                ),
-                SizedBox(
-                  width: 64,
-                  child: Text(
-                    context.tr(pl: 'Premium', en: 'Premium'),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      color: _kGold,
-                      letterSpacing: 1.0,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1, color: _kBorder),
-          for (int i = 0; i < rows.length; i++) ...[
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      rows[i].label,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        color: Color(0xFFE7ECF3),
-                        height: 1.3,
-                      ),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 64,
-                    child: Center(
-                      child: rows[i].free
-                          ? const Icon(Icons.check_rounded,
-                              color: _kGreen, size: 18)
-                          : const Text(
-                              '—',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                                color: _kTextMut,
-                              ),
-                            ),
-                    ),
-                  ),
-                  const SizedBox(
-                    width: 64,
-                    child: Center(
-                      child: Icon(Icons.check_rounded,
-                          color: _kGold, size: 20),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (i < rows.length - 1)
-              const Divider(height: 1, color: _kBorder),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _FvpRow {
-  final String label;
-  final bool free;
-  const _FvpRow({required this.label, required this.free});
 }

@@ -1,5 +1,7 @@
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 
+import '../widgets/workspace_body.dart';
 import '../i18n/app_language.dart';
 import '../legal/legal_texts.dart';
 import '../services/legal_consent.dart';
@@ -55,14 +57,21 @@ class _ConsentScreenState extends State<ConsentScreen> {
       return;
     }
     setState(() => _saving = true);
-    await LegalConsent.instance.accept();
+    final persisted = await LegalConsent.instance.accept();
     if (!mounted) return;
+    if (!persisted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.tr(
+        pl: 'Zgoda obowiązuje w tej sesji. Przy następnym uruchomieniu zapytamy ponownie.',
+        en: 'Your consent applies to this session. You will be asked again next time.',
+      ))));
+    }
     Haptic.saved();
     widget.onAccepted();
   }
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     // Zgoda była, ale na starszą wersję zasad — mówimy „zmieniliśmy". Kto
     // zgody nigdy nie dał (np. wpisał imię w profilu), słyszy, po co ona jest.
     final rulesChanged = LegalConsent.instance.acceptedAt != null &&
@@ -103,10 +112,10 @@ class _ConsentScreenState extends State<ConsentScreen> {
             );
     }
     return Scaffold(
-      backgroundColor: kBg,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       // Krok otwierany z ekranu głównego — musi dać się z niego wycofać.
-      appBar: AppBar(backgroundColor: kBg),
-      body: SafeArea(
+      appBar: workshopAppBar(context,backgroundColor: Theme.of(context).scaffoldBackgroundColor),
+      body: WorkspaceBody(maxWidth: 620, child: SafeArea(
         top: false,
         child: ListView(
           padding: const EdgeInsets.fromLTRB(24, 8, 24, 28),
@@ -116,27 +125,27 @@ class _ConsentScreenState extends State<ConsentScreen> {
                 width: 66,
                 height: 66,
                 decoration: BoxDecoration(
-                  color: kArc.withValues(alpha: 0.14),
+                  color: colors.primary.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(18),
                   border: Border.all(
-                      color: kArc.withValues(alpha: 0.4), width: 1.5),
+                      color: colors.primary.withValues(alpha: 0.4), width: 1.5),
                 ),
-                child: const Icon(Icons.gavel_outlined, color: kArc, size: 30),
+                child: Icon(Icons.gavel_outlined, color: colors.primary, size: 30),
               ),
             ),
             const SizedBox(height: 18),
             Text(
               context.tr(pl: 'Zasady i prywatność', en: 'Rules and privacy'),
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                  color: kText, fontSize: 23, fontWeight: FontWeight.w900),
+              style: TextStyle(
+                  color: colors.onSurface, fontSize: 23, fontWeight: FontWeight.w900),
             ),
             const SizedBox(height: 10),
             Text(
               lead,
               textAlign: TextAlign.center,
               style:
-                  const TextStyle(color: kTextSec, fontSize: 13, height: 1.5),
+                  TextStyle(color: colors.onSurfaceVariant, fontSize: 13, height: 1.5),
             ),
             const SizedBox(height: 26),
             _Bullets(purpose: widget.purpose),
@@ -166,18 +175,18 @@ class _ConsentScreenState extends State<ConsentScreen> {
               child: FilledButton(
                 onPressed: (_checked && !_saving) ? _accept : null,
                 style: FilledButton.styleFrom(
-                  backgroundColor: kArc,
-                  foregroundColor: Colors.black,
-                  disabledBackgroundColor: kArc.withValues(alpha: 0.3),
+                  backgroundColor: colors.primary,
+                  foregroundColor: colors.onPrimary,
+                  disabledBackgroundColor: colors.primary.withValues(alpha: 0.3),
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(13)),
                 ),
                 child: _saving
-                    ? const SizedBox(
+                    ? SizedBox(
                         width: 20,
                         height: 20,
                         child: CircularProgressIndicator(
-                            strokeWidth: 2.4, color: Colors.black),
+                            strokeWidth: 2.4, color: colors.onPrimary),
                       )
                     : Text(
                         context.tr(pl: 'Akceptuję', en: 'I accept'),
@@ -188,7 +197,7 @@ class _ConsentScreenState extends State<ConsentScreen> {
             ),
           ],
         ),
-      ),
+      )),
     );
   }
 }
@@ -201,6 +210,7 @@ class _Bullets extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     final items = purpose == ConsentPurpose.assistant
         ? <(IconData, String)>[
             (
@@ -284,13 +294,13 @@ class _Bullets extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(icon, size: 18, color: kArc),
+                Icon(icon, size: 18, color: colors.primary),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     text,
-                    style: const TextStyle(
-                        color: kTextSec, fontSize: 13.5, height: 1.5),
+                    style: TextStyle(
+                        color: colors.onSurfaceVariant, fontSize: 13.5, height: 1.5),
                   ),
                 ),
               ],
@@ -310,8 +320,9 @@ class _DocButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Material(
-      color: kCard,
+      color: colors.surface,
       borderRadius: BorderRadius.circular(12),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
@@ -321,20 +332,20 @@ class _DocButton extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 14),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: kBorder),
+            border: Border.all(color: colors.outlineVariant),
           ),
           child: Row(
             children: [
-              Icon(icon, size: 18, color: kTextSec),
+              Icon(icon, size: 18, color: colors.onSurfaceVariant),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(label,
-                    style: const TextStyle(
-                        color: kText,
+                    style: TextStyle(
+                        color: colors.onSurface,
                         fontSize: 14,
                         fontWeight: FontWeight.w600)),
               ),
-              const Icon(Icons.chevron_right, size: 20, color: kTextMut),
+              Icon(Icons.chevron_right, size: 20, color: colors.onSurfaceVariant),
             ],
           ),
         ),
@@ -350,39 +361,20 @@ class _ConsentCheckbox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Cały wiersz jest celem dotyku (min. 48 dp), nie tylko pole wyboru.
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: () => onChanged(!value),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: kMinTapTarget),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Checkbox(
-              value: value,
-              activeColor: kArc,
-              checkColor: Colors.black,
-              onChanged: (v) => onChanged(v ?? false),
-            ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 12, right: 4, bottom: 8),
-                child: Text(
-                  context.tr(
-                    pl: 'Mam ukończone $kMinimumAge lat, przeczytałem Regulamin '
-                        'i Politykę prywatności i akceptuję je.',
-                    en: 'I am at least $kMinimumAge years old, I have read the Terms '
-                        'of Use and the Privacy Policy, and I accept them.',
-                  ),
-                  style: const TextStyle(
-                      color: kTextSec, fontSize: 13, height: 1.45),
-                ),
-              ),
-            ),
-          ],
+    final colors = Theme.of(context).colorScheme;
+    return CheckboxListTile(
+      value: value,
+      controlAffinity: ListTileControlAffinity.leading,
+      activeColor: colors.primary,
+      checkColor: colors.onPrimary,
+      contentPadding: EdgeInsets.zero,
+      onChanged: (next) => onChanged(next ?? false),
+      title: Text(
+        context.tr(
+          pl: 'Mam ukończone $kMinimumAge lat, przeczytałem Regulamin i Politykę prywatności i akceptuję je.',
+          en: 'I am at least $kMinimumAge years old, I have read the Terms of Use and the Privacy Policy, and I accept them.',
         ),
+        style: TextStyle(color: colors.onSurface, fontSize: 14, height: 1.4),
       ),
     );
   }

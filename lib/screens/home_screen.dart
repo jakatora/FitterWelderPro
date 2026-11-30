@@ -1,10 +1,11 @@
+import '../widgets/workshop_app_bar.dart';
+import '../utils/decimal_input_text.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 
 import '../config/feature_flags.dart';
 import '../database/project_dao.dart';
-import '../database/segment_dao.dart';
 import '../i18n/app_language.dart';
 import '../models/project.dart';
 import '../services/tool_usage.dart';
@@ -12,6 +13,7 @@ import '../services/user_profile.dart';
 import '../services/welder_identity.dart';
 import '../theme/app_theme.dart';
 import '../widgets/community_gate.dart';
+import '../widgets/local_record_scope.dart';
 import '../widgets/tool_registry.dart';
 import '../widgets/tool_tiles.dart';
 import '../widgets/whats_new_card.dart';
@@ -19,6 +21,7 @@ import 'chat_screen.dart';
 import 'fitter_menu_screen.dart';
 import 'fitter_screen.dart';
 import 'help_screen.dart';
+import 'new_project_screen.dart';
 import 'jobs_screen.dart';
 import 'premium_screen.dart';
 import 'profile_screen.dart';
@@ -41,21 +44,30 @@ import 'welder_menu_screen.dart';
 const _kBlue = Color(0xFF4A9EFF);
 const _kPurple = Color(0xFFAB47BC);
 const _kRed = Color(0xFFE57373);
-const _kTeal = Color(0xFF26A69A);
 
 /// Ile ostatnio używanych narzędzi pokazuje ekran główny.
 const int kRecentShown = 4;
 
-class HomeScreen extends StatefulWidget {
+class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
 
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
+  Widget build(BuildContext context) => LocalRecordScope(
+        builder: (_, session) =>
+            _HomeDashboard(dao: ProjectDao(captureOwner: session.captureOwner)),
+      );
 }
 
-class _HomeScreenState extends State<HomeScreen> {
-  final _projectDao = ProjectDao();
-  final _segmentDao = SegmentDao();
+class _HomeDashboard extends StatefulWidget {
+  const _HomeDashboard({required this.dao});
+  final ProjectDao dao;
+
+  @override
+  State<_HomeDashboard> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<_HomeDashboard> {
+  int _loadRevision = 0;
 
   final _searchCtrl = TextEditingController();
   final _searchFocus = FocusNode();
@@ -122,22 +134,15 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _load() async {
+    final revision = ++_loadRevision;
     if (mounted && _loadFailed) setState(() => _loadFailed = false);
     try {
-      final projects = await _projectDao.listAll();
-      // Sequential `await` per project blocks home screen open by N×~50 ms.
-      // Parallelise with `Future.wait` so total wall-time is one DAO round-trip
-      // (better-sqlite3 serialises internally; the win is the absence of
-      // intermediate `await` ticks on the UI thread).
-      final segLists = await Future.wait(
-        projects.map((p) => _segmentDao.listForProject(p.id)),
-      );
-      final segs = segLists.fold<int>(0, (n, s) => n + s.length);
-      if (!mounted) return;
+      final summary = await widget.dao.homeSummary();
+      if (!mounted || revision != _loadRevision) return;
       setState(() {
-        _totalProjects = projects.length;
-        _totalSegments = segs;
-        _recent = projects.take(3).toList();
+        _totalProjects = summary.projects;
+        _totalSegments = summary.segments;
+        _recent = summary.recent;
         _loading = false;
       });
     } catch (e) {
@@ -149,7 +154,7 @@ class _HomeScreenState extends State<HomeScreen> {
       // przykrywa treść. Błąd należy do miejsca, w którym powstał — pokazujemy
       // go w treści, obok pustej listy projektów.
       debugPrint('HomeScreen load error: $e');
-      if (!mounted) return;
+      if (!mounted || revision != _loadRevision) return;
       setState(() {
         _loading = false;
         _loadFailed = true;
@@ -178,7 +183,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final lang = context.language;
     return Scaffold(
       backgroundColor: kBg,
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         backgroundColor: kCard,
         title: FittedBox(
           fit: BoxFit.scaleDown,
@@ -187,10 +192,12 @@ class _HomeScreenState extends State<HomeScreen> {
             shaderCallback: (b) => const LinearGradient(
               colors: [kArc, kGold],
             ).createShader(b),
-            child: const Text(
-              'FITTER WELDER PRO',
-              maxLines: 1,
-              style: TextStyle(
+            child: Text(
+              MediaQuery.sizeOf(context).width < 400
+                  ? 'FITTER\nWELDER PRO'
+                  : 'FITTER WELDER PRO',
+              semanticsLabel: 'Fitter Welder Pro',
+              style: const TextStyle(
                 fontSize: 17,
                 fontWeight: FontWeight.w800,
                 letterSpacing: 1,
@@ -200,6 +207,25 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
         actions: [
+          if (MediaQuery.sizeOf(context).width < 360 ||
+              (MediaQuery.sizeOf(context).width < 480 && MediaQuery.textScalerOf(context).scale(18) >= 25))
+            PopupMenuButton<Widget>(
+              tooltip: context.tr(pl: 'Profil i pomoc', en: 'Profile and help'),
+              icon: const Icon(Icons.more_vert),
+              onSelected: (page) async {
+                await _push(page);
+                if (mounted) setState(() {});
+              },
+              itemBuilder: (_) => [
+                PopupMenuItem(value: const ProfileScreen(),
+                    child: Text(context.tr(pl: 'Twój profil', en: 'Your profile'))),
+                PopupMenuItem(value: const WelderIdentitySetupScreen(),
+                    child: Text(context.tr(pl: 'Tożsamość spawacza', en: 'Welder identity'))),
+                PopupMenuItem(value: const HelpScreen(),
+                    child: Text(context.tr(pl: 'Pomoc', en: 'Help'))),
+              ],
+            )
+          else ...[
           // P0-08: gate to the persistent welder identity setup. Badge
           // is open if the user hasn't saved one yet — they need it
           // before the weld journal is audit-traceable.
@@ -230,6 +256,7 @@ class _HomeScreenState extends State<HomeScreen> {
             tooltip: context.tr(pl: 'Pomoc', en: 'Help'),
             onPressed: () => _push(const HelpScreen()),
           ),
+          ],
           _LanguageButton(lang: lang),
         ],
       ),
@@ -238,41 +265,46 @@ class _HomeScreenState extends State<HomeScreen> {
         onRefresh: _load,
         child: ListenableBuilder(
           listenable: ToolUsageStore.instance,
-          builder: (context, _) => ListView(
-            padding: EdgeInsets.fromLTRB(
-                0, 0, 0, 24 + MediaQuery.viewPaddingOf(context).bottom),
-            children: [
-              _Greeting(
-                firstName: _profile?.firstName,
-                totalProjects: _totalProjects,
-                totalSegments: _totalSegments,
-                unknownCounts: _loading || _loadFailed,
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                child: _SearchField(
-                  controller: _searchCtrl,
-                  focusNode: _searchFocus,
-                  hasText: _query.isNotEmpty,
-                  onChanged: (v) => setState(() => _query = v),
-                  onClear: _clearSearch,
-                  onSubmitted: (v) {
-                    final hits = searchTools(v, lang);
-                    if (hits.isNotEmpty) {
-                      openTool(context, hits.first.tool, fields: hits.first.fields);
-                      return;
-                    }
-                    final nav = searchNavEntries(v, lang);
-                    if (nav.isNotEmpty) nav.first.open(context);
-                  },
-                ),
-              ),
-              if (_query.trim().isNotEmpty)
-                ..._searchResults(lang)
-              else
-                ..._dashboard(),
-            ],
-          ),
+          builder: (context, _) => Center(
+              child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1040),
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: EdgeInsets.fromLTRB(
+                        0, 0, 0, 24 + MediaQuery.viewPaddingOf(context).bottom),
+                    children: [
+                      _Greeting(
+                        firstName: _profile?.firstName,
+                        totalProjects: _totalProjects,
+                        totalSegments: _totalSegments,
+                        unknownCounts: _loading || _loadFailed,
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                        child: _SearchField(
+                          controller: _searchCtrl,
+                          focusNode: _searchFocus,
+                          hasText: _query.isNotEmpty,
+                          onChanged: (v) => setState(() => _query = v),
+                          onClear: _clearSearch,
+                          onSubmitted: (v) {
+                            final hits = searchTools(v, lang);
+                            if (hits.isNotEmpty) {
+                              openTool(context, hits.first.tool,
+                                  fields: hits.first.fields);
+                              return;
+                            }
+                            final nav = searchNavEntries(v, lang);
+                            if (nav.isNotEmpty) nav.first.open(context);
+                          },
+                        ),
+                      ),
+                      if (_query.trim().isNotEmpty)
+                        ..._searchResults(lang)
+                      else
+                        ..._dashboard(),
+                    ],
+                  ))),
         ),
       ),
     );
@@ -307,7 +339,8 @@ class _HomeScreenState extends State<HomeScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (final hit in hits)
-                  ToolRow(tool: hit.tool, showSection: true, fields: hit.fields),
+                  ToolRow(
+                      tool: hit.tool, showSection: true, fields: hit.fields),
               ],
             ),
           ),
@@ -396,9 +429,6 @@ class _HomeScreenState extends State<HomeScreen> {
         child: TwoColumnTiles(children: _sectionTiles()),
       ),
 
-      // ── NOWE W APLIKACJI (zamykana raz) ─────────────────────────────────
-      const WhatsNewCard(),
-
       // ── OSTATNIE PROJEKTY ───────────────────────────────────────────────
       _Label(context.tr(pl: 'Ostatnie projekty', en: 'Recent projects')),
       if (_loading)
@@ -417,27 +447,22 @@ class _HomeScreenState extends State<HomeScreen> {
           // First-time UX: one tap straight into the cut list — the shortest
           // path to value for a brand-new user.
           // Odświeżenie po powrocie robi _onCoverStatus.
-          child: _TryThis(onTap: () {
-            final cutList = toolById('cut_list');
-            if (cutList != null) openTool(context, cutList);
-          }),
+          child: _TryThis(onTap: () => _push(LocalRecordScope(
+              restartOnAccountChange: false,
+              builder: (_, __) => const NewProjectScreen()))),
         )
       else
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Column(
-            children: _recent
-                .map((p) => _ProjectTile(
-                      project: p,
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => FitterScreen(projectId: p.id)),
-                      ),
-                    ))
-                .toList(),
-          ),
+          child: Column(children: [
+            for (final project in _recent)
+              _ProjectTile(
+                project: project,
+                onTap: () => _push(FitterScreen(projectId: project.id)),
+              ),
+          ]),
         ),
+      const WhatsNewCard(),
     ];
   }
 
@@ -459,19 +484,6 @@ class _HomeScreenState extends State<HomeScreen> {
             context.tr(pl: 'Parametry i dziennik', en: 'Parameters, journal'),
         accent: _kBlue,
         onTap: () => _push(const WelderMenuScreen()),
-      ),
-      // ── Asystent — darmowy; „Wykonaj" działa offline i bez zgody ─────
-      _SectionTile(
-        icon: Icons.record_voice_over_outlined,
-        title: context.tr(pl: 'ASYSTENT', en: 'ASSISTANT'),
-        subtitle: context.tr(
-            pl: 'Zapis głosem, pytania', en: 'Voice notes, questions'),
-        accent: _kTeal,
-        onTap: () {
-          // Wpis „assistant" w rejestrze jest zawsze dostępny.
-          final assistant = toolById('assistant');
-          if (assistant != null) openTool(context, assistant);
-        },
       ),
       // ── Wyceny — koszt roboty i oferta PDF, offline ───────────────────
       _SectionTile(
@@ -668,10 +680,9 @@ class _SearchField extends StatelessWidget {
       textInputAction: TextInputAction.search,
       style: const TextStyle(color: kText, fontSize: 15.5),
       decoration: InputDecoration(
-        hintText: context.tr(
-          pl: 'Szukaj narzędzia, np. kolano, spadek',
-          en: 'Find a tool, e.g. elbow, slope',
-        ),
+        hintText: MediaQuery.textScalerOf(context).scale(18) >= 24
+            ? context.tr(pl: 'Szukaj', en: 'Search')
+            : context.tr(pl: 'Szukaj narzędzia, np. kolano, spadek', en: 'Find a tool, e.g. elbow, slope'),
         prefixIcon: const Icon(Icons.search, color: kTextSec),
         suffixIcon: hasText
             ? IconButton(
@@ -836,57 +847,60 @@ class _SectionTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         side: const BorderSide(color: kBorder),
       ),
-      child: InkWell(
-        onTap: onTap,
-        splashColor: accent.withValues(alpha: 0.10),
-        highlightColor: accent.withValues(alpha: 0.06),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 76),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 10, 12),
-            child: Row(
-              children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(11),
-                    border: Border.all(color: accent.withValues(alpha: 0.25)),
-                  ),
-                  child: Icon(icon, size: 22, color: accent),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: const TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w800,
-                          color: kText,
-                          letterSpacing: 0.4,
-                        ),
+      child: Semantics(
+          button: true,
+          child: InkWell(
+            onTap: onTap,
+            splashColor: accent.withValues(alpha: 0.10),
+            highlightColor: accent.withValues(alpha: 0.06),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 76),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 10, 12),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(11),
+                        border:
+                            Border.all(color: accent.withValues(alpha: 0.25)),
                       ),
-                      const SizedBox(height: 3),
-                      Text(
-                        subtitle,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 12, color: kTextSec, height: 1.3),
+                      child: Icon(icon, size: 22, color: accent),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            style: const TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w800,
+                              color: kText,
+                              letterSpacing: 0.4,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            subtitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 12, color: kTextSec, height: 1.3),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
-          ),
-        ),
-      ),
+          )),
     );
   }
 }
@@ -918,7 +932,7 @@ class _TryThis extends StatelessWidget {
                   color: kArc.withValues(alpha: 0.13),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: const Icon(Icons.auto_awesome, color: kArc, size: 20),
+                child: const Icon(Icons.content_cut, color: kArc, size: 20),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -926,21 +940,18 @@ class _TryThis extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      context.tr(pl: 'SPRÓBUJ TEGO', en: 'TRY THIS'),
+                      context.tr(pl: 'Nowa lista cięć', en: 'New cut list'),
                       style: const TextStyle(
                         color: kArc,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1.2,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                     const SizedBox(height: 4),
                     Text(
                       context.tr(
-                          pl: 'Otwórz listę cięć i dodaj pierwszy segment '
-                              'rury. Zajmuje 30 s.',
-                          en: 'Open the cut list and add your first pipe '
-                              'segment. Takes 30 s.'),
+                          pl: 'Utwórz projekt i dodaj pierwszy odcinek rury.',
+                          en: 'Create a project and add the first pipe segment.'),
                       style: const TextStyle(
                           color: kText, fontSize: 13, height: 1.3),
                     ),
@@ -1000,8 +1011,8 @@ class _LoadError extends StatelessWidget {
                 const SizedBox(height: 3),
                 Text(
                   context.tr(
-                      pl: 'Twoje dane są bezpieczne. Kalkulatory działają.',
-                      en: 'Your data is safe. The calculators still work.'),
+                      pl: 'Możesz wciąż otworzyć narzędzia lub ponowić odczyt.',
+                      en: 'You can still open the tools or try loading again.'),
                   style: const TextStyle(
                       color: kTextSec, fontSize: 12, height: 1.3),
                 ),
@@ -1094,8 +1105,8 @@ class _ProjectTile extends StatelessWidget {
                                 pl: 'Wymiary nieustawione',
                                 en: 'Dimensions not set');
                           }
-                          final dStr = dOk ? d.toStringAsFixed(1) : '—';
-                          final tStr = tOk ? t.toStringAsFixed(1) : '—';
+                          final dStr = dOk ? decimalInputText(d) : '—';
+                          final tStr = tOk ? decimalInputText(t) : '—';
                           return 'Ø$dStr mm  ·  t $tStr mm';
                         }(),
                         style: const TextStyle(fontSize: 12, color: kTextSec),

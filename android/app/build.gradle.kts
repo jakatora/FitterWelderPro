@@ -63,6 +63,7 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.startklaar.fitterwelder"
+        manifestPlaceholders["appLabel"] = "Fitter Welder Pro"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -75,6 +76,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Explicit opt-in for a test installation alongside the store app.
+            if (providers.environmentVariable("FWP_ANDROID_SIDE_BY_SIDE").orNull == "true") {
+                applicationIdSuffix = ".test"
+                manifestPlaceholders["appLabel"] = "Fitter Welder Pro TEST"
+            }
+        }
         release {
             // Bez klucza uploadu: brak podpisu (NIE klucz debug), a zadanie
             // verifyReleaseSigning niżej zatrzymuje build release błędem.
@@ -126,6 +134,7 @@ tasks.matching { it.name == "preReleaseBuild" }.configureEach {
 
 
 dependencies {
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     // Latest AndroidX core APIs for Android 15 edge-to-edge handling.
     implementation("androidx.core:core-ktx:1.17.0")
     // Desugaring dla flutter_local_notifications (patrz compileOptions).

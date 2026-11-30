@@ -1,7 +1,12 @@
+import '../database/component_heat_dao.dart';
+import '../database/component_library_dao.dart';
+import '../widgets/local_record_scope.dart';
+import '../widgets/workshop_app_bar.dart';
 import '../utils/decimal_input_text.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import '../widgets/workspace_body.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -77,17 +82,29 @@ const _kTag    = Color(0xFFAAB4C8);
 /// What the share/copy menu in the AppBar can do.
 enum _ShareAction { csvFile, text, copyCsv, copyText }
 
-class CutListSummaryScreen extends StatefulWidget {
+class CutListSummaryScreen extends StatelessWidget {
   final String projectId;
   const CutListSummaryScreen({super.key, required this.projectId});
 
   @override
-  State<CutListSummaryScreen> createState() => _CutListSummaryScreenState();
+  Widget build(BuildContext context) => LocalRecordScope(
+        restartOnAccountChange: false,
+        builder: (_, session) => _CutListSummaryBody(projectId: projectId, session: session),
+      );
 }
 
-class _CutListSummaryScreenState extends State<CutListSummaryScreen> {
-  final _projectDao = ProjectDao();
-  final _segmentDao = SegmentDao();
+class _CutListSummaryBody extends StatefulWidget {
+  const _CutListSummaryBody({required this.projectId, required this.session});
+  final String projectId;
+  final LocalRecordSession session;
+
+  @override
+  State<_CutListSummaryBody> createState() => _CutListSummaryScreenState();
+}
+
+class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
+  late final _projectDao = ProjectDao(captureOwner: widget.session.captureOwner);
+  late final _segmentDao = SegmentDao(captureOwner: widget.session.captureOwner);
   // Anchor for the iPad share popover (the share menu button).
   final _shareButtonKey = GlobalKey();
   Project? _project;
@@ -102,7 +119,7 @@ class _CutListSummaryScreenState extends State<CutListSummaryScreen> {
   HeatTrace? _heatTrace;
   // Pieces ticked off at the saw: `segmentId|part` → CUT when ticked.
   Map<String, double> _marks = const {};
-  final _cutMarks = CutMarkDao();
+  late final _cutMarks = CutMarkDao(captureOwner: widget.session.captureOwner);
   bool _loading = true;
   bool _exporting = false;
   // P1-44: load lifecycle hardening — guard against reentrancy, stale awaits
@@ -151,7 +168,9 @@ class _CutListSummaryScreenState extends State<CutListSummaryScreen> {
       HeatTrace? trace;
       var marks = const <String, double>{};
       try {
-        trace = await loadHeatTrace(widget.projectId, segs);
+        trace = await loadHeatTrace(widget.projectId, segs,
+            heats: ComponentHeatDao(captureOwner: widget.session.captureOwner),
+            library: ComponentLibraryDao(captureOwner: widget.session.captureOwner));
         marks = await _cutMarks.forProject(widget.projectId);
       } catch (e) {
         debugPrint('[CutListSummary] heats/marks failed: $e');
@@ -242,17 +261,24 @@ class _CutListSummaryScreenState extends State<CutListSummaryScreen> {
     final segsSnapshot = List<Segment>.unmodifiable(_segments);
     if (p == null || segsSnapshot.isEmpty) return;
     final english = _english;
-    await Haptic.tap();
-    if (!mounted) return;
+    final origin = _shareOrigin();
+    final heatRows = _heatTrace?.report(english: english) ?? const <HeatReportRow>[];
+    bool current() => mounted && widget.session.isCurrent && widget.projectId == p.id;
     setState(() => _exporting = true);
     try {
-      await PdfExportService.exportCutList(
+      await Haptic.tap();
+      if (!current()) return;
+      final delivery = await PdfExportService.exportCutList(
         project: p,
         segments: segsSnapshot,
         english: english,
-        sharePositionOrigin: _shareOrigin(),
-        heatRows: _heatTrace?.report(english: english) ?? const [],
+        sharePositionOrigin: origin,
+        heatRows: heatRows,
+        canDeliver: current,
       );
+      if (current() && delivery.completed && Platform.isWindows && delivery.path != null) {
+        _snack(english ? 'Saved ${delivery.path}' : 'Zapisano ${delivery.path}', _kGreen);
+      }
     } catch (e, st) {
       debugPrint('[CutListSummary] _exportPdf failed: $e\n$st');
       // P1-44: cooperative cancellation — user may have popped back during
@@ -291,7 +317,7 @@ class _CutListSummaryScreenState extends State<CutListSummaryScreen> {
   }
 
   @override
-  void didUpdateWidget(covariant CutListSummaryScreen oldWidget) {
+  void didUpdateWidget(covariant _CutListSummaryBody oldWidget) {
     super.didUpdateWidget(oldWidget);
     // P1-44: if the projectId is swapped on us (parent rebuild routing the
     // same Navigator entry at a different record), discard any in-flight load
@@ -323,8 +349,8 @@ class _CutListSummaryScreenState extends State<CutListSummaryScreen> {
     // the share menu can't slip through while PDF is writing.
     final exportsEnabled = !_exporting && hasPlan && _segments.isNotEmpty;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('CUT LIST'),
+      appBar: workshopAppBar(context,
+        title: Text(context.tr(pl: 'Lista cięć', en: 'Cut list')),
         actions: [
           HelpButton(help: kHelpCutListSummary),
           if (p != null) ...[
@@ -388,7 +414,7 @@ class _CutListSummaryScreenState extends State<CutListSummaryScreen> {
           ],
         ],
       ),
-      body: _loading
+      body: WorkspaceBody(maxWidth: 960, child: _loading
           ? const Center(child: CircularProgressIndicator(color: _kOrange))
           : _loadError != null
               ? _LoadErrorView(error: _loadError!, onRetry: _load)
@@ -458,7 +484,7 @@ class _CutListSummaryScreenState extends State<CutListSummaryScreen> {
                       }),
                     ],
                   ],
-                ),
+                )),
     );
   }
 
@@ -548,9 +574,12 @@ class _CutListSummaryScreenState extends State<CutListSummaryScreen> {
 
   Future<void> _onShareAction(_ShareAction action, Project p) async {
     // P1-44: shared re-entrancy guard — see _copyInFlight.
-    if (_copyInFlight) return;
+    bool current() => mounted && widget.session.isCurrent && widget.projectId == p.id;
+    if (_copyInFlight || !current()) return;
     _copyInFlight = true;
     // Resolved before any await: the snackbars below run after async gaps.
+    final subject = "${context.tr(pl: 'Lista cięć', en: 'Cut list')} — ${_projectTitle(p)}";
+    final origin = _shareOrigin();
     final csvCopied = context.tr(
       pl: 'CSV w schowku — wklej do Excela',
       en: 'CSV in clipboard — paste into Excel',
@@ -562,18 +591,21 @@ class _CutListSummaryScreenState extends State<CutListSummaryScreen> {
         case _ShareAction.csvFile:
           final csv = _buildCsv(p);
           await Haptic.tap();
+          if (!current()) return;
           await shareCutListCsvFile(
             csv: csv,
             projectName: _projectTitle(p),
-            sharePositionOrigin: _shareOrigin(),
+            subject: subject, canShare: current,
+            sharePositionOrigin: origin,
           );
         case _ShareAction.text:
           final text = _buildTextSummary(p);
           await Haptic.tap();
+          if (!current()) return;
           await Share.share(
             text,
-            subject: 'CUT LIST — ${_projectTitle(p)}',
-            sharePositionOrigin: _shareOrigin(),
+            subject: subject,
+            sharePositionOrigin: origin,
           );
         case _ShareAction.copyCsv:
           await Clipboard.setData(ClipboardData(text: _buildCsv(p)));
@@ -698,7 +730,7 @@ class _ProjectHeader extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  project.name?.isNotEmpty == true ? project.name! : 'CUT LIST',
+                  project.name?.isNotEmpty == true ? project.name! : context.tr(pl: 'Lista cięć', en: 'Cut list'),
                   style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: _kText),
                 ),
                 const SizedBox(height: 2),
@@ -748,7 +780,8 @@ class CutListGlobalSummary extends StatelessWidget {
     final totalBars = summary.totalBars;
     final totalCutMm = summary.totalNetMm;
     final wastePct = summary.wastePct;
-    final wasteColor = wastePct < 10 ? _kGreen : (wastePct < 25 ? _kOrange : _kRed);
+    final wasteColor =
+        wastePct < 10 ? _kGreen : (wastePct < 25 ? _kOrange : _kRed);
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -762,33 +795,46 @@ class CutListGlobalSummary extends StatelessWidget {
         children: [
           Text(
             context.tr(pl: 'Podsumowanie', en: 'Summary'),
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _kMuted, letterSpacing: 1),
+            style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: _kMuted,
+                letterSpacing: 1),
           ),
           const SizedBox(height: 12),
-          Row(
-            children: [
+          LayoutBuilder(builder: (context, constraints) {
+            final stacked = constraints.maxWidth <
+                100 * MediaQuery.textScalerOf(context).scale(14) / 14 * 3;
+            final boxes = [
               _SummaryStatBox(
-                value: '$totalBars',
-                label: context.tr(pl: 'Sztangi', en: 'Bars'),
-                color: _kOrange,
-                icon: Icons.horizontal_rule,
-              ),
-              const SizedBox(width: 10),
+                  value: '$totalBars',
+                  label: context.tr(pl: 'Sztangi', en: 'Bars'),
+                  color: _kOrange,
+                  icon: Icons.horizontal_rule,
+                  stacked: stacked),
               _SummaryStatBox(
-                value: '${(totalCutMm / 1000).toStringAsFixed(2)} m',
-                label: context.tr(pl: 'Rura netto', en: 'Net pipe'),
-                color: _kBlue,
-                icon: Icons.straighten,
-              ),
-              const SizedBox(width: 10),
+                  value: '${(totalCutMm / 1000).toStringAsFixed(2)} m',
+                  label: context.tr(pl: 'Rura netto', en: 'Net pipe'),
+                  color: _kBlue,
+                  icon: Icons.straighten,
+                  stacked: stacked),
               _SummaryStatBox(
-                value: '${wastePct.toStringAsFixed(1)}%',
-                label: context.tr(pl: 'Odpad', en: 'Waste'),
-                color: wasteColor,
-                icon: Icons.recycling,
-              ),
-            ],
-          ),
+                  value: '${wastePct.toStringAsFixed(1)}%',
+                  label: context.tr(pl: 'Odpad', en: 'Waste'),
+                  color: wasteColor,
+                  icon: Icons.recycling,
+                  stacked: stacked),
+            ];
+            if (stacked) {
+              return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 6,
+                  children: boxes);
+            }
+            return Row(
+                spacing: 10,
+                children: [for (final box in boxes) Expanded(child: box)]);
+          }),
           if (isCut != null && pieces.isNotEmpty) ...[
             const SizedBox(height: 12),
             Text(
@@ -797,7 +843,8 @@ class CutListGlobalSummary extends StatelessWidget {
                 en: 'Cut: $cutCount / ${pieces.length}',
               ),
               key: const ValueKey('cut-progress'),
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: _kText),
+              style: const TextStyle(
+                  fontSize: 14, fontWeight: FontWeight.w700, color: _kText),
             ),
             const SizedBox(height: 6),
             LinearProgressIndicator(
@@ -818,33 +865,49 @@ class _SummaryStatBox extends StatelessWidget {
   final String label;
   final Color color;
   final IconData icon;
+  final bool stacked;
 
   const _SummaryStatBox({
     required this.value,
     required this.label,
     required this.color,
     required this.icon,
+    required this.stacked,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: color.withValues(alpha: 0.2)),
-        ),
-        child: Column(
-          children: [
-            Icon(icon, size: 16, color: color),
-            const SizedBox(height: 4),
-            Text(value, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: color)),
-            Text(label, style: const TextStyle(fontSize: 12, color: _kMuted)),
-          ],
-        ),
+    final valueText = Text(value,
+        style:
+            TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: color));
+    final labelText =
+        Text(label, style: const TextStyle(fontSize: 12, color: _kMuted));
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.2)),
       ),
+      child: stacked
+          ? Row(children: [
+              Icon(icon, size: 16, color: color),
+              const SizedBox(width: 8),
+              Expanded(
+                  child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      spacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [labelText, valueText])),
+            ])
+          : Column(
+              children: [
+                Icon(icon, size: 16, color: color),
+                const SizedBox(height: 4),
+                valueText,
+                labelText,
+              ],
+            ),
     );
   }
 }
@@ -1123,16 +1186,16 @@ class _PieceChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(6),
         border: Border.all(color: oversize ? _kWarn : _kBorder),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      child: Wrap(
+        spacing: 5,
+        runSpacing: 2,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           if (oversize) ...[
             const Icon(Icons.call_split, size: 13, color: _kWarn),
-            const SizedBox(width: 4),
           ],
           if (label != null) ...[
             Text(label!, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _kTag)),
-            const SizedBox(width: 5),
           ],
           Text('${formatCutMm(lengthMm)} mm', style: const TextStyle(fontSize: 13, color: _kText)),
         ],
@@ -1352,7 +1415,7 @@ class _BarCard extends StatelessWidget {
                       color: _kMuted.withValues(alpha: 0.7),
                     ),
                     const SizedBox(width: 4),
-                    Text(
+                    Expanded(child: Text(
                       context.tr(
                         pl: 'Przytrzymaj aby skopiować',
                         en: 'Long-press to copy',
@@ -1362,7 +1425,7 @@ class _BarCard extends StatelessWidget {
                         color: _kMuted.withValues(alpha: 0.7),
                         fontStyle: FontStyle.italic,
                       ),
-                    ),
+                    )),
                   ],
                 ),
               ],

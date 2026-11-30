@@ -76,23 +76,36 @@ class ServerDataDeletion {
 
   /// Woła `DELETE /api/fitter/me`. Nigdy nie rzuca — każdy wynik to
   /// [ServerDeletionResult], a surowy błąd idzie tylko do `debugPrint`.
-  static Future<ServerDeletionResult> deleteMyServerData() async {
-    if (!await PremiumService.instance.hasStoredDeviceId()) {
-      return const ServerDeletionResult(ServerDeletionStatus.nothingToDelete);
-    }
+  static Future<ServerDeletionResult> deleteMyServerData({String? feedbackId}) async {
     try {
-      final headers = await PremiumService.instance.authHeaders();
+      final hasDevice = await PremiumService.instance.hasStoredDeviceId();
+      if (!hasDevice && feedbackId == null) {
+        return const ServerDeletionResult(ServerDeletionStatus.nothingToDelete);
+      }
+      final headers = <String, String>{
+        if (hasDevice) ...await PremiumService.instance.authHeaders(),
+        if (feedbackId != null) 'X-Feedback-Id': feedbackId,
+      };
       final body = await ApiClient.instance.deleteJson(
         BackendConfig.me,
         headers: headers,
         timeout: const Duration(seconds: 15),
       );
       final raw = body['deleted'];
+      if (body['ok'] != true || raw is! Map || body['premium_retained'] is! bool) {
+        return const ServerDeletionResult(ServerDeletionStatus.failed);
+      }
       final counts = <String, int>{};
-      if (raw is Map) {
-        raw.forEach((k, v) {
-          if (v is num) counts['$k'] = v.toInt();
-        });
+      for (final entry in raw.entries) {
+        final value = entry.value;
+        if (value is! int || value < 0) {
+          return const ServerDeletionResult(ServerDeletionStatus.failed);
+        }
+        counts[entry.key.toString()] = value;
+      }
+      // Older backends may accept the request but ignore X-Feedback-Id.
+      if (feedbackId != null && !counts.containsKey('feedback_reports')) {
+        return const ServerDeletionResult(ServerDeletionStatus.failed);
       }
       return ServerDeletionResult(
         ServerDeletionStatus.deleted,

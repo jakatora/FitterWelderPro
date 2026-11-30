@@ -1,8 +1,9 @@
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 
+import '../widgets/workspace_body.dart';
 import '../i18n/app_language.dart';
 import '../legal/legal_texts.dart';
-import '../theme/app_theme.dart';
 
 /// Wyświetla regulamin albo politykę prywatności — treść jest wbudowana, więc
 /// otwiera się bez Internetu, także wtedy gdy monter stoi w hali bez zasięgu.
@@ -17,50 +18,45 @@ class LegalScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final doc = document(context);
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     return Scaffold(
-      appBar: AppBar(title: Text(doc.title)),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 40),
-        children: [
-          Text(
-            context.tr(
-                pl: 'Aktualizacja: $kLegalUpdated',
-                en: 'Last updated: $kLegalUpdated'),
-            style: const TextStyle(
-              color: kTextMut,
-              fontSize: 11,
-              letterSpacing: 1.1,
-              fontWeight: FontWeight.w700,
-            ),
+      appBar: workshopAppBar(context,title: Text(doc.title)),
+      body: WorkspaceBody(
+        maxWidth: 744,
+        child: SelectionArea(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.calendar_today_outlined, size: 16, color: colors.onSurfaceVariant),
+                  const SizedBox(width: 8),
+                  Flexible(child: Text(context.tr(
+                    pl: 'Aktualizacja: $kLegalUpdated',
+                    en: 'Last updated: $kLegalUpdated',
+                  ), style: theme.textTheme.labelLarge?.copyWith(color: colors.onSurfaceVariant))),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Text(doc.intro, style: theme.textTheme.bodyLarge?.copyWith(height: 1.55)),
+                ),
+              ),
+              for (final section in doc.sections) ...[
+                const SizedBox(height: 24),
+                Semantics(
+                  header: true,
+                  child: Text(section.heading, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                ),
+                const SizedBox(height: 8),
+                Text(section.body, style: theme.textTheme.bodyMedium?.copyWith(fontSize: 15, height: 1.55, color: colors.onSurfaceVariant)),
+              ],
+            ],
           ),
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: kCard,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: kArc.withValues(alpha: 0.35)),
-            ),
-            child: Text(
-              doc.intro,
-              style: const TextStyle(color: kText, fontSize: 14, height: 1.55),
-            ),
-          ),
-          const SizedBox(height: 26),
-          for (final s in doc.sections) ...[
-            Text(
-              s.heading,
-              style: const TextStyle(
-                  color: kText, fontSize: 16, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 7),
-            Text(
-              s.body,
-              style: const TextStyle(color: kTextSec, fontSize: 14, height: 1.6),
-            ),
-            const SizedBox(height: 22),
-          ],
-        ],
+        ),
       ),
     );
   }

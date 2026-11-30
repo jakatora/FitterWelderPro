@@ -1,3 +1,4 @@
+import '../../services/save_or_share_pdf.dart';
 // Rozwinięcie stożka i przejść — dla kotlarza, który wycina z blachy lej,
 // stożek albo przejście kwadrat–koło: wymiary do trasowania (promienie,
 // kąt, cięciwy, strzałki, linie prawdziwe triangulacji, współrzędne
@@ -7,14 +8,14 @@
 // Matematyka: lib/domain/fitter/cone_development.dart
 // i lib/domain/fitter/transition_development.dart (czysty Dart, z testami).
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show kIsWeb, mapEquals;
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
+import '../../widgets/workspace_body.dart';
 import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
@@ -47,8 +48,8 @@ Future<void> _defaultShareText(String text, String subject) async {
   await Share.share(text, subject: subject);
 }
 
-Future<void> _defaultSharePdf(
-    FlatTemplateSpec spec, String fileName, bool english) async {
+Future<bool> _defaultSharePdf(
+    FlatTemplateSpec spec, String fileName, bool english, bool Function() canDeliver) async {
   final bytes = await buildFlatTemplatePdf(
     spec,
     font: pw.Font.ttf(await rootBundle.load('assets/fonts/Roboto-Regular.ttf')),
@@ -56,18 +57,11 @@ Future<void> _defaultSharePdf(
     en: english,
     generatedAt: DateTime.now(),
   );
-  if (kIsWeb) {
-    await Share.shareXFiles([
-      XFile.fromData(bytes, mimeType: 'application/pdf', name: fileName),
-    ]);
-    return;
-  }
-  final dir = await getTemporaryDirectory();
-  final file = File('${dir.path}/$fileName');
-  await file.writeAsBytes(bytes, flush: true);
-  await Share.shareXFiles(
-      [XFile(file.path, mimeType: 'application/pdf', name: fileName)],
-      subject: english ? 'Flat pattern template' : 'Szablon rozwinięcia');
+  final outcome = await saveOrSharePdf(bytes,
+    fileName: fileName, english: english, canDeliver: canDeliver,
+    subject: english ? 'Flat pattern template' : 'Szablon rozwinięcia',
+  );
+  return outcome.completed;
 }
 
 /// Największy wymiar części, przy którym proponujemy wydruk 1:1, mm.
@@ -79,11 +73,11 @@ class ConeLayoutPage extends StatefulWidget {
   const ConeLayoutPage({
     super.key,
     this.shareText = _defaultShareText,
-    this.sharePdf = _defaultSharePdf,
+    this.sharePdf,
   });
 
   final ConeShareText shareText;
-  final ConeSharePdf sharePdf;
+  final ConeSharePdf? sharePdf;
 
   @override
   State<ConeLayoutPage> createState() => _ConeLayoutPageState();
@@ -712,7 +706,12 @@ class _ConeLayoutPageState extends State<ConeLayoutPage>
     final en = _en;
     setState(() => _exporting = true);
     try {
-      await widget.sharePdf(spec, fileName, en);
+      final export = widget.sharePdf;
+      if (export == null) {
+        if (!await _defaultSharePdf(spec, fileName, en, () => mounted)) return false;
+      } else {
+        await export(spec, fileName, en);
+      }
       unawaited(Haptic.saved());
       return true;
     } catch (e) {
@@ -739,7 +738,7 @@ class _ConeLayoutPageState extends State<ConeLayoutPage>
       ConeShape.transition => _transition(),
     };
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(
             pl: 'Rozwinięcie stożka i przejść',
             en: 'Cone & transition layout')),
@@ -756,7 +755,7 @@ class _ConeLayoutPageState extends State<ConeLayoutPage>
           ),
         ],
       ),
-      body: ListView(
+      body: WorkspaceBody(maxWidth: 880, child: ListView(
         key: const ValueKey('cone-list'),
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -775,7 +774,7 @@ class _ConeLayoutPageState extends State<ConeLayoutPage>
             _printSection(out),
           ],
         ],
-      ),
+      )),
     );
   }
 

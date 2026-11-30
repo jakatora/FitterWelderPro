@@ -8,6 +8,7 @@
 // pamiętane w SharedPreferences (rigging_store.dart); etykieta i lista
 // kontrolna — nigdy (przed każdym podniesieniem od nowa).
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -31,6 +32,8 @@ import '../../widgets/number_field.dart';
 import '../../widgets/readout.dart';
 import '../quotes/quote_widgets.dart';
 import 'rigging_store.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 
 class RiggingPage extends StatelessWidget {
   const RiggingPage({super.key, this.store});
@@ -451,21 +454,25 @@ class _RiggingPageState extends State<_RiggingBody>
     String? helper,
     String? error,
   }) =>
-      TextField(
-        key: key,
-        controller: controller,
-        keyboardType: numberKeyboard(),
-        inputFormatters: numberInputFormatters(),
-        onChanged: (_) => _change(() {}),
-        decoration: InputDecoration(
-          labelText: label,
-          suffixText: suffix,
-          helperText: helper,
-          helperMaxLines: 3,
-          errorText: error,
-          errorMaxLines: 3,
-          isDense: true,
-          border: const OutlineInputBorder(),
+      FieldCaption(
+        label: label,
+        helper: helper,
+        builder: (fieldLabel, fieldHelper) => TextField(
+          key: key,
+          controller: controller,
+          keyboardType: numberKeyboard(),
+          inputFormatters: numberInputFormatters(),
+          onChanged: (_) => _change(() {}),
+          decoration: InputDecoration(
+            labelText: fieldLabel,
+            suffixText: suffix,
+            helperText: fieldHelper,
+            helperMaxLines: 3,
+            errorText: error,
+            errorMaxLines: 3,
+            isDense: true,
+            border: const OutlineInputBorder(),
+          ),
         ),
       );
 
@@ -505,10 +512,10 @@ class _RiggingPageState extends State<_RiggingBody>
     final result = evaluateRigging(_input);
     final list = evaluateChecklist(_sling, _marks, _label);
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
           title: Text(context.tr(
               pl: 'Zawiesia i podwieszanie', en: 'Slings and rigging'))),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         controller: _scroll,
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -562,7 +569,7 @@ class _RiggingPageState extends State<_RiggingBody>
           _sourcesSection(),
           _disclaimer(),
         ],
-      ),
+      )),
     );
   }
 
@@ -622,34 +629,41 @@ class _RiggingPageState extends State<_RiggingBody>
     return [
       // Szybkie wpisanie OD z tabeli DN — zawsze pokazuje podpowiedź, bo
       // OD można potem poprawić ręcznie (inaczej wisiałby stary DN).
-      InputDecorator(
-        decoration: const InputDecoration(
-          labelText: 'DN → OD',
-          isDense: true,
-          border: OutlineInputBorder(),
-        ),
-        child: DropdownButtonHideUnderline(
-          child: DropdownButton<int>(
-            key: const ValueKey('rig-pipe-dn'),
-            isExpanded: true,
-            value: null,
-            hint: Text(
+      FieldCaption(
+        label: 'DN → OD',
+        builder: (fieldLabel, _) => InputDecorator(
+          decoration: InputDecoration(
+            labelText: fieldLabel,
+            isDense: true,
+            border: OutlineInputBorder(),
+          ),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<int>(
+              key: const ValueKey('rig-pipe-dn'),
+              isExpanded: true,
+              value: null,
+              hint: Text(
                 context.tr(
-                    pl: 'Wybierz DN, aby wpisać OD',
-                    en: 'Pick a DN to fill the OD'),
-                overflow: TextOverflow.ellipsis),
-            items: [
-              for (final (i, r) in kNpsTable.indexed)
-                DropdownMenuItem(
-                  value: i,
-                  child: Text('DN${r.dn} · ${_n(r.odMm)} mm (${r.nps})',
-                      overflow: TextOverflow.ellipsis),
+                  pl: 'Wybierz DN, aby wpisać OD',
+                  en: 'Pick a DN to fill the OD',
                 ),
-            ],
-            onChanged: (i) {
-              if (i == null) return;
-              _change(() => _od.text = numText(kNpsTable[i].odMm, decimals: 2));
-            },
+                overflow: TextOverflow.ellipsis,
+              ),
+              items: [
+                for (final (i, r) in kNpsTable.indexed)
+                  DropdownMenuItem(
+                    value: i,
+                    child: Text(
+                      'DN${r.dn} · ${_n(r.odMm)} mm (${r.nps})',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: (i) {
+                if (i == null) return;
+                _change(() => _od.text = numText(kNpsTable[i].odMm, decimals: 2));
+              },
+            ),
           ),
         ),
       ),
@@ -1062,27 +1076,33 @@ class _RiggingPageState extends State<_RiggingBody>
             en: _en,
           ),
           const SizedBox(height: 10),
-          TextField(
-            key: const ValueKey('rig-angle'),
-            controller: _angle,
-            keyboardType: numberKeyboard(),
-            inputFormatters: numberInputFormatters(),
-            onChanged: (_) => _change(() {}),
-            decoration: InputDecoration(
-              labelText: _angleKind == AngleKind.fromVertical
-                  ? context.tr(
-                      pl: 'Kąt β cięgna od pionu',
-                      en: 'Leg angle β from vertical')
-                  : context.tr(
-                      pl: 'Kąt α między cięgnami (wierzchołkowy)',
-                      en: 'Angle α between legs (included)'),
-              suffixText: '°',
-              helperText: otherAngle,
-              helperMaxLines: 2,
-              errorText: angleError,
-              errorMaxLines: 2,
-              isDense: true,
-              border: const OutlineInputBorder(),
+          FieldCaption(
+            label: _angleKind == AngleKind.fromVertical
+                ? context.tr(
+                    pl: 'Kąt β cięgna od pionu',
+                    en: 'Leg angle β from vertical',
+                  )
+                : context.tr(
+                    pl: 'Kąt α między cięgnami (wierzchołkowy)',
+                    en: 'Angle α between legs (included)',
+                  ),
+            helper: otherAngle,
+            builder: (fieldLabel, fieldHelper) => TextField(
+              key: const ValueKey('rig-angle'),
+              controller: _angle,
+              keyboardType: numberKeyboard(),
+              inputFormatters: numberInputFormatters(),
+              onChanged: (_) => _change(() {}),
+              decoration: InputDecoration(
+                labelText: fieldLabel,
+                suffixText: '°',
+                helperText: fieldHelper,
+                helperMaxLines: 2,
+                errorText: angleError,
+                errorMaxLines: 2,
+                isDense: true,
+                border: const OutlineInputBorder(),
+              ),
             ),
           ),
           _caption(context.tr(
@@ -1651,6 +1671,7 @@ class _AnglePainter extends CustomPainter {
         text: TextSpan(
             text: text,
             style: TextStyle(
+                fontFamily: kWorkshopFontFamily,
                 color: color, fontSize: 14, fontWeight: FontWeight.w800)),
         textDirection: TextDirection.ltr,
       )..layout();

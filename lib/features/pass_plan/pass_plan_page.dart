@@ -11,6 +11,7 @@
 // (pass_plan_store.dart). Puste albo nieczytelne pole to komunikat, nie
 // wynik.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -35,6 +36,8 @@ import '../../widgets/number_field.dart';
 import '../../widgets/readout.dart';
 import '../quotes/quote_widgets.dart';
 import 'pass_plan_store.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 
 /// Udostępnienie tekstu — wstrzykiwane w testach.
 typedef PassPlanShareText = Future<void> Function(String text, String subject);
@@ -371,8 +374,8 @@ class _PassPlanPageState extends State<_PassPlanBody>
     final r = problems.isEmpty ? planPasses(input) : null;
 
     return Scaffold(
-      appBar: AppBar(title: Text(passPlanTitle(en: _en))),
-      body: ListView(
+      appBar: workshopAppBar(context,title: Text(passPlanTitle(en: _en))),
+      body: WorkspaceBody(child: ListView(
         key: const ValueKey('pp-list'),
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -463,7 +466,7 @@ class _PassPlanPageState extends State<_PassPlanBody>
             ),
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -477,22 +480,26 @@ class _PassPlanPageState extends State<_PassPlanBody>
           EdgeInsetsGeometry padding = const EdgeInsets.only(bottom: 10)}) =>
       Padding(
         padding: padding,
-        child: TextField(
-          key: ValueKey('pp-${_fieldId(key)}'),
-          controller: _c[key],
-          keyboardType: numberKeyboard(decimal: decimal),
-          inputFormatters: numberInputFormatters(decimal: decimal),
-          onChanged: (_) {
-            after?.call();
-            _changed();
-          },
-          decoration: InputDecoration(
-            labelText: label,
-            suffixText: unit,
-            helperText: helper,
-            helperMaxLines: 4,
-            isDense: true,
-            border: const OutlineInputBorder(),
+        child: FieldCaption(
+          label: label,
+          helper: helper,
+          builder: (fieldLabel, fieldHelper) => TextField(
+            key: ValueKey('pp-${_fieldId(key)}'),
+            controller: _c[key],
+            keyboardType: numberKeyboard(decimal: decimal),
+            inputFormatters: numberInputFormatters(decimal: decimal),
+            onChanged: (_) {
+              after?.call();
+              _changed();
+            },
+            decoration: InputDecoration(
+              labelText: fieldLabel,
+              suffixText: unit,
+              helperText: fieldHelper,
+              helperMaxLines: 4,
+              isDense: true,
+              border: const OutlineInputBorder(),
+            ),
           ),
         ),
       );
@@ -588,28 +595,39 @@ class _PassPlanPageState extends State<_PassPlanBody>
         if (kind.onPipe) ...[
           KeyedSubtree(
             key: const ValueKey('pp-dn'),
-            child: DropdownButtonFormField<int>(
-              // Klucz z wartością: ręczna zmiana OD przestawia listę.
-              key: ValueKey('pp-dn-${row?.dn ?? 0}'),
-              initialValue: row?.dn,
-              isExpanded: true,
-              decoration: InputDecoration(
-                labelText: context.tr(
-                    pl: 'Rura z typoszeregu (DN)',
-                    en: 'Pipe from the table (DN)'),
-                isDense: true,
-                border: const OutlineInputBorder(),
+            child: FieldCaption(
+              label: context.tr(
+                pl: 'Rura z typoszeregu (DN)',
+                en: 'Pipe from the table (DN)',
               ),
-              items: [
-                for (final r in kPipeWalls)
-                  DropdownMenuItem(
-                    value: r.dn,
-                    child: Text(
+              builder: (fieldLabel, _) => DropdownButtonFormField<int>(
+                isDense: !FieldCaption.expandedFor(context),
+                itemHeight: FieldCaption.expandedFor(context)
+                    ? null
+                    : kMinInteractiveDimension,
+                // Klucz z wartością: ręczna zmiana OD przestawia listę.
+                key: ValueKey('pp-dn-${row?.dn ?? 0}'),
+                initialValue: row?.dn,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: fieldLabel,
+                  isDense: true,
+                  border: const OutlineInputBorder(),
+                ),
+                items: [
+                  for (final r in kPipeWalls)
+                    DropdownMenuItem(
+                      value: r.dn,
+                      child: Text(
                         'DN${r.dn} · ${r.nps}" · Ø${ppNum(r.od, en: _en)}',
-                        overflow: TextOverflow.ellipsis),
-                  ),
-              ],
-              onChanged: _pickDn,
+                        overflow: FieldCaption.expandedFor(context)
+                            ? TextOverflow.visible
+                            : TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: _pickDn,
+              ),
             ),
           ),
           const SizedBox(height: 10),
@@ -840,35 +858,51 @@ class _PassPlanPageState extends State<_PassPlanBody>
       children: [
         KeyedSubtree(
           key: const ValueKey('pp-class'),
-          child: DropdownButtonFormField<String>(
-            // Klucz z wartością: odczyt zapisu po pierwszej klatce podmienia
-            // wybór (initialValue działa tylko przy tworzeniu pola).
-            key: ValueKey('pp-class-${_choice(PassPlanField.electrodeClass)}'),
-            initialValue: _choice(PassPlanField.electrodeClass),
-            isExpanded: true,
-            decoration: InputDecoration(
-              labelText: context.tr(pl: 'Elektroda', en: 'Electrode'),
-              isDense: true,
-              border: const OutlineInputBorder(),
-            ),
-            items: [
-              for (final c in ElectrodeClass.values)
-                DropdownMenuItem(
-                  value: c.name,
-                  child: Text(c.code, overflow: TextOverflow.ellipsis),
-                ),
-              DropdownMenuItem(
-                value: kPassPlanNone,
-                child: Text(
-                    context.tr(
-                        pl: 'Nie zasadowa (rutylowa, celulozowa)',
-                        en: 'Not low-hydrogen (rutile, cellulosic)'),
-                    overflow: TextOverflow.ellipsis),
+          child: FieldCaption(
+            label: context.tr(pl: 'Elektroda', en: 'Electrode'),
+            builder: (fieldLabel, _) => DropdownButtonFormField<String>(
+              isDense: !FieldCaption.expandedFor(context),
+              itemHeight: FieldCaption.expandedFor(context)
+                  ? null
+                  : kMinInteractiveDimension,
+              // Klucz z wartością: odczyt zapisu po pierwszej klatce podmienia
+              // wybór (initialValue działa tylko przy tworzeniu pola).
+              key: ValueKey('pp-class-${_choice(PassPlanField.electrodeClass)}'),
+              initialValue: _choice(PassPlanField.electrodeClass),
+              isExpanded: true,
+              decoration: InputDecoration(
+                labelText: fieldLabel,
+                isDense: true,
+                border: const OutlineInputBorder(),
               ),
-            ],
-            onChanged: (v) {
-              if (v != null) _choose(PassPlanField.electrodeClass, v);
-            },
+              items: [
+                for (final c in ElectrodeClass.values)
+                  DropdownMenuItem(
+                    value: c.name,
+                    child: Text(
+                      c.code,
+                      overflow: FieldCaption.expandedFor(context)
+                          ? TextOverflow.visible
+                          : TextOverflow.ellipsis,
+                    ),
+                  ),
+                DropdownMenuItem(
+                  value: kPassPlanNone,
+                  child: Text(
+                    context.tr(
+                      pl: 'Nie zasadowa (rutylowa, celulozowa)',
+                      en: 'Not low-hydrogen (rutile, cellulosic)',
+                    ),
+                    overflow: FieldCaption.expandedFor(context)
+                        ? TextOverflow.visible
+                        : TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+              onChanged: (v) {
+                if (v != null) _choose(PassPlanField.electrodeClass, v);
+              },
+            ),
           ),
         ),
         _note(

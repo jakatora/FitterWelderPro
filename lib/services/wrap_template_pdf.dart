@@ -148,6 +148,57 @@ final PdfColor _accent = PdfColor.fromHex('#C2410C');
 final PdfColor _grid = PdfColor.fromHex('#C7CDD0');
 const double _mm = PdfPageFormat.mm;
 
+/// Scaled assembly map for the cover. Actual-size tiles keep their original
+/// geometry and overlap. Row 1 is at the bottom, as on the physical sheets.
+pw.Widget _assemblyMap(WrapTileLayout layout, List<List<math.Point<double>>> outlines,
+    {required bool en, required String title, double height = 106}) {
+  const width = 334.0, left = 24.0, bottom = 14.0;
+  final scale = math.min((width-left-10)/layout.stripLengthMm,
+      (height-bottom-7)/layout.heightNeededMm);
+  final w = layout.stripLengthMm*scale, h = layout.heightNeededMm*scale;
+  final startsX = layout.tiles.where((t)=>t.row==0).toList();
+  final startsY = layout.tiles.where((t)=>t.column==0).toList();
+  double x(double mm) => left + mm*scale;
+  double y(double mm) => bottom + mm*scale;
+  final labels = pw.TextStyle(fontSize: 7, color: _ink);
+  return pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children: [
+    pw.Text(title, style:pw.TextStyle(fontSize:10,fontWeight:pw.FontWeight.bold,color:_ink)),
+    pw.SizedBox(height: 3),
+    pw.SizedBox(width:width,height:h+bottom+8,child:pw.Stack(children:[
+      pw.CustomPaint(size:PdfPoint(width,h+bottom+8),painter:(canvas,_) {
+        canvas.setColor(_grid);
+        canvas.setLineWidth(.55);
+        canvas.drawRect(left,bottom,w,h);
+        for(final tile in startsX.skip(1)) {
+          canvas.drawLine(x(tile.startX),bottom,x(tile.startX),y(layout.heightNeededMm));
+        }
+        for(final tile in startsY.skip(1)) {
+          canvas.drawLine(left,y(tile.startY),x(layout.stripLengthMm),y(tile.startY));
+        }
+        canvas.strokePath();
+        canvas.setColor(_accent);
+        canvas.setLineWidth(.95);
+        for(final line in outlines) {
+          if(line.length<2) continue;
+          canvas.moveTo(x(line.first.x),y(line.first.y));
+          for (final point in line.skip(1)) {
+            canvas.lineTo(x(point.x), y(point.y));
+          }
+          canvas.strokePath();
+        }
+      }),
+      for(final tile in startsX)
+        if(startsX.length<=12 || tile.column==0 || tile.column==startsX.length-1)
+          pw.Positioned(left:x((tile.startX+tile.endX)/2)-5,bottom:2,
+            child:pw.Text('${en?'C':'K'}${tile.column+1}',style:labels)),
+      for(final tile in startsY)
+        if(startsY.length<=8 || tile.row==0 || tile.row==startsY.length-1)
+          pw.Positioned(left:0,bottom:y((tile.startY+tile.endY)/2)-4,
+            child:pw.Text('R${tile.row+1}',style:labels)),
+    ])),
+  ]);
+}
+
 Future<Uint8List> buildWrapTemplatePdf(
   WrapTemplateSpec spec, {
   required pw.Font font,
@@ -169,6 +220,10 @@ Future<Uint8List> buildWrapTemplatePdf(
         padding: const pw.EdgeInsets.symmetric(vertical: 2.2, horizontal: 5),
         child: text(s, size: 8.5, b: head),
       );
+  String dimension(double value) {
+    final fixed = value.toStringAsFixed(1);
+    return en ? fixed : fixed.replaceAll('.', ',');
+  }
   String two(int v) => v.toString().padLeft(2, '0');
   final stamp = '${generatedAt.year}-${two(generatedAt.month)}-'
       '${two(generatedAt.day)} ${two(generatedAt.hour)}:${two(generatedAt.minute)}';
@@ -208,11 +263,16 @@ Future<Uint8List> buildWrapTemplatePdf(
             'Print pages 2+ at actual size (100%), fit-to-page off. '
                 'Check the 100 mm bars with a ruler on every sheet.')),
         text(tr(
-            'Kafle: ${layout.columns} kolumn × ${layout.rows} rzędów, zakładka 5 mm (linie przerywane). '
+            'Układ arkuszy (kolumny × rzędy): ${layout.columns} × ${layout.rows}. Zakładka 5 mm (linie przerywane). '
                 'Łącz po siatce, nie po brzegach papieru.',
-            'Tiles: ${layout.columns} columns × ${layout.rows} rows, 5 mm overlap (dashed lines). '
+            'Sheet layout (columns × rows): ${layout.columns} × ${layout.rows}. Overlap: 5 mm (dashed lines). '
                 'Join on the grid, not on paper edges.')),
         for (final i in spec.instructions) text(i),
+        pw.SizedBox(height: 8),
+        _assemblyMap(layout, [[
+          for (var i=0;i<=96;i++)
+            math.Point(spec.stripLengthMm*i/96, spec.depthAt(spec.stripLengthMm*i/96)),
+        ]], en:en, height:78, title:tr('Mapa łączenia arkuszy', 'Sheet assembly map')),
         pw.Spacer(),
         text(spec.note, size: 8),
       ],
@@ -232,13 +292,13 @@ Future<Uint8List> buildWrapTemplatePdf(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
               text(
-                  'FITTER WELDER PRO | R${tile.row + 1} C${tile.column + 1} | 1:1 / 100%',
+                  'FITTER WELDER PRO | R${tile.row + 1} ${tr('K', 'C')}${tile.column + 1} | 1:1 / 100%',
                   size: 11,
                   color: _accent,
                   b: true),
               text(
-                  'X: ${tile.startX.toStringAsFixed(1)}–${tile.endX.toStringAsFixed(1)} mm'
-                  ' | Y: ${tile.startY.toStringAsFixed(1)}–${tile.endY.toStringAsFixed(1)} mm',
+                  'X: ${dimension(tile.startX)}–${dimension(tile.endX)} mm'
+                  ' | Y: ${dimension(tile.startY)}–${dimension(tile.endY)} mm',
                   size: 8.5),
               text(spec.tileHint, size: 8),
             ],
@@ -542,6 +602,13 @@ Future<Uint8List> buildFlatTemplatePdf(
               'Each sheet lists its neighbours in the header: R = row (from the bottom), C = column (from the left).')),
       for (final i in spec.instructions) text(i),
       pw.SizedBox(height: 8),
+      for (var i=0; i<spec.shapes.length; i++) ...[
+        pw.SizedBox(height: 6),
+        _assemblyMap(layouts[i], [
+          for(final line in spec.shapes[i].cutLines)
+            if(line.isNotEmpty) [for(final pt in [...line,line.first]) math.Point(pt.x+m,pt.y+m)],
+        ], en:en, title: '${tr('Mapa arkuszy', 'Sheet assembly map')} · ${spec.shapes[i].name}'),
+      ],
       text(spec.note, size: 8),
     ],
   ));

@@ -1,4 +1,7 @@
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
+import '../widgets/workspace_body.dart';
+import '../widgets/fitter_size_sheet.dart';
 import '../assistant/core/tool_bridge.dart';
 
 import '../data/sanitary_tube.dart';
@@ -129,9 +132,9 @@ class _SanitaryTubeScreenState extends State<SanitaryTubeScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title:
-            Text(context.tr(pl: 'Rury sanitarne (tube)', en: 'Sanitary tube')),
+      appBar: workshopAppBar(
+        context,
+        title: Text(context.tr(pl: 'Rury sanitarne', en: 'Sanitary tube')),
         actions: [
           IconButton(
             tooltip: context.tr(
@@ -141,121 +144,121 @@ class _SanitaryTubeScreenState extends State<SanitaryTubeScreen>
           ),
         ],
       ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-            child: Row(
-              children: [
-                ChoiceChip(
-                  label: const Text('ASME BPE'),
-                  selected: _bpe,
-                  onSelected: (_) => setState(() {
-                    _bpe = true;
-                    _assistantSize = null;
-                  }),
-                  labelPadding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                  materialTapTargetSize: MaterialTapTargetSize.padded,
-                ),
-                const SizedBox(width: 8),
-                ChoiceChip(
-                  label: const Text('DIN 11850'),
-                  selected: !_bpe,
-                  onSelected: (_) => setState(() {
-                    _bpe = false;
-                    _assistantSize = null;
-                  }),
-                  labelPadding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                  materialTapTargetSize: MaterialTapTargetSize.padded,
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-            child: TextField(
-              controller: _filter,
-              decoration: InputDecoration(
-                prefixIcon: const Icon(Icons.search, size: 20),
-                hintText: context.tr(
-                    pl: 'Szukaj: 2", DN50, 51…', en: 'Search: 2", DN50, 51…'),
-                isDense: true,
-              ),
-              onChanged: (v) => setState(() {
-                _q = v;
-                _assistantSize = null;
-              }),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _bpe
-                        ? context.tr(
-                            pl:
-                                'ASME BPE / ASTM A270 — standard farmaceutyczny, wymiar = OD calowy.',
-                            en:
-                                'ASME BPE / ASTM A270 — pharma standard, sized by imperial OD.')
-                        : context.tr(
-                            pl: 'DIN 11850 — metryczna rura mleczarska, standard spożywczy UE.',
-                            en: 'DIN 11850 — metric dairy tube, EU food-industry standard.'),
-                    style: const TextStyle(color: _kMuted, fontSize: 11),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Tooltip(
-                  message: context.tr(
-                      pl: 'Przytrzymaj dowolną liczbę aby skopiować',
-                      en: 'Long-press any value to copy'),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.touch_app, size: 11, color: _kMuted),
-                      const SizedBox(width: 3),
-                      Text(
-                        context.tr(
-                            pl: 'przytrzymaj = kopiuj', en: 'hold = copy'),
-                        style: const TextStyle(
-                            color: _kMuted,
-                            fontSize: 10,
-                            fontStyle: FontStyle.italic),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const _HeaderRow(),
-          Expanded(
-            child: _rows.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 32),
-                      child: Text(
-                        context.tr(
-                            pl: 'Brak wyników dla "${_q.trim()}" w tej normie — '
-                                'sprawdź drugą zakładkę (BPE / DIN 11850).',
-                            en: 'No results for "${_q.trim()}" in this standard — '
-                                'check the other tab (BPE / DIN 11850).'),
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: _kMuted, fontSize: 13),
-                      ),
+      body: WorkspaceBody(
+          maxWidth: 900,
+          child: LayoutBuilder(builder: (context, constraints) {
+            final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+            final compact = constraints.maxWidth / textScale < 305 ||
+                constraints.maxHeight / textScale < 340;
+            final rows = _rows;
+            final standard = _bpe ? 'ASME BPE / ASTM A270' : 'DIN 11850';
+            final filters = <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('ASME BPE'),
+                      selected: _bpe,
+                      onSelected: (_) => setState(() {
+                        _bpe = true;
+                        _assistantSize = null;
+                      }),
+                      labelPadding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 6),
+                      materialTapTargetSize: MaterialTapTargetSize.padded,
                     ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(8, 4, 8, 16),
-                    itemCount: _rows.length,
-                    itemBuilder: (_, i) => _Row(t: _rows[i]),
+                    ChoiceChip(
+                      label: const Text('DIN 11850'),
+                      selected: !_bpe,
+                      onSelected: (_) => setState(() {
+                        _bpe = false;
+                        _assistantSize = null;
+                      }),
+                      labelPadding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 6),
+                      materialTapTargetSize: MaterialTapTargetSize.padded,
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                child: TextField(
+                  controller: _filter,
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search, size: 20),
+                    hintText: context.tr(
+                        pl: 'Szukaj: 2", DN50, 51…',
+                        en: 'Search: 2", DN50, 51…'),
+                    isDense: true,
                   ),
-          ),
-        ],
-      ),
+                  onChanged: (v) => setState(() {
+                    _q = v;
+                    _assistantSize = null;
+                  }),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+                child: Text(
+                  _bpe
+                      ? context.tr(
+                          pl:
+                              'ASME BPE / ASTM A270 · średnica zewnętrzna w calach',
+                          en:
+                              'ASME BPE / ASTM A270 · outside diameter in inches')
+                      : context.tr(
+                          pl: 'DIN 11850 · metryczne rury mleczarskie',
+                          en: 'DIN 11850 · metric dairy tubes'),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              if (_rows.isNotEmpty) const FitterTableHint(),
+            ];
+            final emptyState = Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 32),
+                child: Text(
+                  context.tr(
+                      pl: 'Brak wyników dla "${_q.trim()}" w tej normie — '
+                          'sprawdź drugą zakładkę (BPE / DIN 11850).',
+                      en: 'No results for "${_q.trim()}" in this standard — '
+                          'check the other tab (BPE / DIN 11850).'),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: _kMuted, fontSize: 13),
+                ),
+              ),
+            );
+            if (compact) {
+              return ListView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: const EdgeInsets.only(bottom: 16),
+                children: [
+                  ...filters,
+                  if (rows.isEmpty) emptyState,
+                  for (final row in rows)
+                    _Row(t: row, standard: standard, compact: true),
+                ],
+              );
+            }
+            return Column(children: [
+              ...filters,
+              const _HeaderRow(),
+              Expanded(
+                  child: rows.isEmpty
+                      ? emptyState
+                      : ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(8, 4, 8, 16),
+                          itemCount: rows.length,
+                          itemBuilder: (_, i) =>
+                              _Row(t: rows[i], standard: standard),
+                        )),
+            ]);
+          })),
     );
   }
 }
@@ -306,71 +309,129 @@ class _HeaderRow extends StatelessWidget {
 
 class _Row extends StatelessWidget {
   final SanitaryTube t;
-  const _Row({required this.t});
+  final String standard;
+  final bool compact;
+  const _Row({required this.t, required this.standard, this.compact = false});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final colors = fitterTableColors(context);
+    void openDetails() => showFitterSizeSheet(
+          context,
+          title: t.size,
+          subtitle: standard,
+          readings: [
+            (
+              context.tr(
+                  pl: 'Średnica zewnętrzna (OD)', en: 'Outside diameter (OD)'),
+              '${t.od.toStringAsFixed(2)} mm'
+            ),
+            (
+              context.tr(pl: 'Grubość ścianki', en: 'Wall thickness'),
+              '${t.wall.toStringAsFixed(2)} mm'
+            ),
+            (
+              context.tr(
+                  pl: 'Średnica wewnętrzna (ID)', en: 'Inside diameter (ID)'),
+              '${t.id.toStringAsFixed(2)} mm'
+            ),
+            (
+              context.tr(pl: 'Masa na metr', en: 'Mass per metre'),
+              '${t.massPerMeter.toStringAsFixed(2)} kg/m'
+            ),
+            (
+              context.tr(pl: 'Pojemność na metr', en: 'Volume per metre'),
+              '${t.litresPerMeter.toStringAsFixed(3)} L/m'
+            ),
+          ],
+        );
+
+    return FitterSizeRow(
       margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-      decoration: BoxDecoration(
-        color: _kCard,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: _kBorder),
-      ),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 64,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      onTap: openDetails,
+      child: compact
+          ? Row(children: [
+              Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    Text(t.size,
+                        style: Theme.of(context).textTheme.titleMedium),
+                    Text('OD ${t.od.toStringAsFixed(2)} mm',
+                        style: Theme.of(context).textTheme.bodyLarge),
+                    Text(
+                        context.tr(
+                            pl: 'Ścianka ${t.wall.toStringAsFixed(2)} mm',
+                            en: 'Wall ${t.wall.toStringAsFixed(2)} mm'),
+                        style: Theme.of(context).textTheme.bodyMedium),
+                  ])),
+              Icon(Icons.chevron_right, color: colors.muted),
+            ])
+          : Row(
               children: [
-                Text(t.size,
-                    style: const TextStyle(
-                        color: Color(0xFFE7ECF3),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800)),
-                if (t.wallNote.isNotEmpty)
-                  Text(t.wallNote,
-                      style: const TextStyle(color: _kMuted, fontSize: 9)),
+                SizedBox(
+                  width: 64,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(t.size,
+                          style: TextStyle(
+                              color: colors.text,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800)),
+                      if (t.wallNote.isNotEmpty)
+                        Text(t.wallNote,
+                            style: TextStyle(color: colors.muted, fontSize: 9)),
+                    ],
+                  ),
+                ),
+                _Cell(
+                    onTap: openDetails,
+                    value: t.od.toStringAsFixed(2),
+                    color: colors.orange,
+                    label: '${t.size} OD'),
+                _Cell(
+                    onTap: openDetails,
+                    value: t.wall.toStringAsFixed(2),
+                    color: colors.blue,
+                    label: '${t.size} wall'),
+                _Cell(
+                    onTap: openDetails,
+                    value: t.id.toStringAsFixed(2),
+                    color: colors.text,
+                    label: '${t.size} ID'),
+                _Cell(
+                    onTap: openDetails,
+                    value: t.massPerMeter.toStringAsFixed(2),
+                    color: colors.muted,
+                    label: '${t.size} kg/m'),
+                _Cell(
+                    onTap: openDetails,
+                    value: t.litresPerMeter.toStringAsFixed(3),
+                    color: colors.green,
+                    label: '${t.size} L/m'),
               ],
             ),
-          ),
-          _Cell(
-              value: t.od.toStringAsFixed(2),
-              color: _kOrange,
-              label: '${t.size} OD'),
-          _Cell(
-              value: t.wall.toStringAsFixed(2),
-              color: _kBlue,
-              label: '${t.size} wall'),
-          _Cell(
-              value: t.id.toStringAsFixed(2),
-              color: const Color(0xFFE7ECF3),
-              label: '${t.size} ID'),
-          _Cell(
-              value: t.massPerMeter.toStringAsFixed(2),
-              color: _kMuted,
-              label: '${t.size} kg/m'),
-          _Cell(
-              value: t.litresPerMeter.toStringAsFixed(3),
-              color: _kGreen,
-              label: '${t.size} L/m'),
-        ],
-      ),
     );
   }
 }
 
 class _Cell extends StatelessWidget {
+  final VoidCallback onTap;
   final String value;
   final Color color;
   final String label;
-  const _Cell({required this.value, required this.color, required this.label});
+  const _Cell(
+      {required this.onTap,
+      required this.value,
+      required this.color,
+      required this.label});
   @override
   Widget build(BuildContext context) {
     return Expanded(
       child: CopyOnLongPress(
+        onTap: onTap,
         value: value,
         label: label,
         child: Padding(

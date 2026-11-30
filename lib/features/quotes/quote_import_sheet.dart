@@ -6,6 +6,9 @@
 // domain/quotes/quote_import.dart; spoiny projektu CUT (reguły liczenia):
 // services/cut_quote_import.dart.
 
+import '../../widgets/account_session_popup.dart';
+import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/workspace_body.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
@@ -32,7 +35,7 @@ Future<List<QuoteJoint>?> showQuoteImport(
   WeldJournalDao? journalDao,
   Future<List<CutImportProject>> Function()? loadCutProjects,
 }) =>
-    Navigator.of(context).push<List<QuoteJoint>>(MaterialPageRoute(
+    Navigator.of(context).push<List<QuoteJoint>>(ownerBoundPageRoute(
       fullscreenDialog: true,
       builder: (_) => QuoteImportSheet(
         quote: quote,
@@ -96,6 +99,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
   late final WeldJournalDao _journalDao = widget.journalDao ?? WeldJournalDao();
 
   _Stage _stage = _Stage.source;
+  int _loadGeneration = 0;
   bool _loading = false;
   String? _error;
 
@@ -129,6 +133,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
   // ─── Źródła ───────────────────────────────────────────────────────────────
 
   Future<void> _openScans() async {
+    final generation = ++_loadGeneration;
     setState(() {
       _stage = _Stage.scans;
       _loading = true;
@@ -136,13 +141,13 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     });
     try {
       final rows = await _scanDao.listRecent();
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _scans = [for (final r in rows) _scanItem(r)];
         _loading = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _loading = false;
         _error = context.tr(
@@ -201,6 +206,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
   }
 
   Future<void> _openJournal() async {
+    final generation = ++_loadGeneration;
     setState(() {
       _stage = _Stage.journal;
       _loading = true;
@@ -209,7 +215,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     });
     try {
       final all = await _journalDao.listAll();
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       final live = all.where((e) => !e.isDeleted).toList();
       final projects = journalImportProjects(live);
       setState(() {
@@ -220,7 +226,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
         _recomputeJournal();
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _loading = false;
         _error = context.tr(
@@ -250,6 +256,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
   }
 
   Future<void> _openCut() async {
+    final generation = ++_loadGeneration;
     setState(() {
       _stage = _Stage.cut;
       _loading = true;
@@ -259,13 +266,13 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     try {
       final list =
           await (widget.loadCutProjects ?? loadCutProjectsForImport)();
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _cutProjects = [for (final p in list) _cutItem(p)];
         _loading = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _loading = false;
         _error = context.tr(
@@ -354,7 +361,9 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
   }
 
   void _back() {
+    _loadGeneration++;
     setState(() {
+      _loading = false;
       switch (_stage) {
         case _Stage.source:
           break;
@@ -1196,6 +1205,16 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     } else if (_error != null) {
       children = [
         QuoteNotice(text: _error!, color: kFail, icon: Icons.error_outline),
+        Align(alignment: Alignment.centerLeft, child: TextButton.icon(
+          onPressed: switch (_stage) {
+            _Stage.scans => _openScans,
+            _Stage.journal => _openJournal,
+            _Stage.cut => _openCut,
+            _ => _back,
+          },
+          icon: const Icon(Icons.refresh),
+          label: Text(context.tr(pl: 'Spróbuj ponownie', en: 'Try again')),
+        )),
       ];
     } else {
       children = switch (_stage) {
@@ -1218,7 +1237,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
         if (!didPop) _back();
       },
       child: Scaffold(
-        appBar: AppBar(
+        appBar: workshopAppBar(context,
           leading: _stage == _Stage.source
               ? IconButton(
                   tooltip: context.tr(pl: 'Zamknij', en: 'Close'),
@@ -1233,11 +1252,12 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
                 ),
           title: Text(_title),
         ),
-        body: ListView(
+        body: WorkspaceBody(child: ListView(
+          key: ValueKey(_stage),
           padding: EdgeInsets.fromLTRB(
               16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
           children: children,
-        ),
+        )),
         bottomNavigationBar: _bottomBar(),
       ),
     );

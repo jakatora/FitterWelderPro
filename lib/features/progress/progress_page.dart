@@ -3,6 +3,7 @@
 // końca pakietu i raport dla szefa. Ekran tylko CZYTA dziennik; zakres
 // pakietu (spoiny / DI do wykonania) trzyma w SharedPreferences.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -31,6 +32,7 @@ import '../../widgets/readout.dart';
 import '../quotes/quote_widgets.dart';
 import 'progress_chart.dart';
 import 'progress_help.dart';
+import '../../widgets/workspace_body.dart';
 
 class ProgressPage extends StatelessWidget {
   final WeldJournalDao? dao;
@@ -394,7 +396,7 @@ class _ProgressPageState extends State<_ProgressBody>
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(_tr('Postęp robót', 'Work progress')),
         actions: [
           const HelpButton(help: kHelpProgress),
@@ -406,11 +408,11 @@ class _ProgressPageState extends State<_ProgressBody>
           ),
         ],
       ),
-      body: _loading
+      body: WorkspaceBody(maxWidth: 960, child: _loading
           ? const Center(child: CircularProgressIndicator(color: kArc))
           : (_failed
               ? _error()
-              : (_all.isEmpty ? _empty() : _content(_compute(), en))),
+              : (_all.isEmpty ? _empty() : _content(_compute(), en)))),
     );
   }
 

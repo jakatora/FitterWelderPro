@@ -6,6 +6,7 @@
 // Logika, tablica i źródła: lib/domain/welding/hardness.dart. Historii brak —
 // seria żyje w pamięci ekranu; zapamiętywany jest tylko ostatni limit.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 import '../../assistant/core/tool_bridge.dart';
 
@@ -20,6 +21,8 @@ import '../../utils/clipboard_helper.dart';
 import '../../widgets/number_field.dart';
 import '../../widgets/readout.dart';
 import '../quotes/quote_widgets.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 
 /// Zapamiętany limit: wybrany preset i — NIEZALEŻNIE od niego — ostatni
 /// prawidłowy własny limit (wybór presetu go nie kasuje).
@@ -382,11 +385,11 @@ class _HardnessPageState extends State<HardnessPage>
     final report = _report;
     final result = report.result;
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
           title: Text(context.tr(
               pl: 'Twardość: przelicznik i limity',
               en: 'Hardness: converter and limits'))),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
@@ -397,7 +400,7 @@ class _HardnessPageState extends State<HardnessPage>
           _resultSection(report, result),
           _disclaimer(),
         ],
-      ),
+      )),
     );
   }
 
@@ -475,20 +478,23 @@ class _HardnessPageState extends State<HardnessPage>
           en: 'ISO 18265:2013 Table A.1 — unalloyed and low-alloy steels. '
               'Linear interpolation, no extrapolation. Approximate result.'),
       children: [
-        TextField(
-          key: const ValueKey('hard-conv-value'),
-          controller: _convValue,
-          keyboardType: numberKeyboard(),
-          inputFormatters: numberInputFormatters(),
-          onChanged: (_) => setState(() {}),
-          decoration: InputDecoration(
-            labelText: context.tr(pl: 'Twardość', en: 'Hardness'),
-            suffixText: _convScale.label,
-            errorText: t.isNotEmpty && (v == null || v <= 0)
-                ? context.tr(pl: 'Wpisz liczbę > 0', en: 'Enter a number > 0')
-                : null,
-            isDense: true,
-            border: const OutlineInputBorder(),
+        FieldCaption(
+          label: context.tr(pl: 'Twardość', en: 'Hardness'),
+          builder: (fieldLabel, _) => TextField(
+            key: const ValueKey('hard-conv-value'),
+            controller: _convValue,
+            keyboardType: numberKeyboard(),
+            inputFormatters: numberInputFormatters(),
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: fieldLabel,
+              suffixText: _convScale.label,
+              errorText: t.isNotEmpty && (v == null || v <= 0)
+                  ? context.tr(pl: 'Wpisz liczbę > 0', en: 'Enter a number > 0')
+                  : null,
+              isDense: true,
+              border: const OutlineInputBorder(),
+            ),
           ),
         ),
         const SizedBox(height: 8),
@@ -697,22 +703,25 @@ class _HardnessPageState extends State<HardnessPage>
         if (note.isNotEmpty) _caption(note),
         if (p == null) ...[
           const SizedBox(height: 12),
-          TextField(
-            key: const ValueKey('hard-limit-value'),
-            controller: _customValue,
-            keyboardType: numberKeyboard(),
-            inputFormatters: numberInputFormatters(),
-            onChanged: (_) {
-              setState(() {});
-              _saveCustom();
-            },
-            decoration: InputDecoration(
-              labelText: context.tr(pl: 'Limit max', en: 'Limit max'),
-              suffixText: _customScale.label,
-              errorText: customError,
-              errorMaxLines: 2,
-              isDense: true,
-              border: const OutlineInputBorder(),
+          FieldCaption(
+            label: context.tr(pl: 'Limit max', en: 'Limit max'),
+            builder: (fieldLabel, _) => TextField(
+              key: const ValueKey('hard-limit-value'),
+              controller: _customValue,
+              keyboardType: numberKeyboard(),
+              inputFormatters: numberInputFormatters(),
+              onChanged: (_) {
+                setState(() {});
+                _saveCustom();
+              },
+              decoration: InputDecoration(
+                labelText: fieldLabel,
+                suffixText: _customScale.label,
+                errorText: customError,
+                errorMaxLines: 2,
+                isDense: true,
+                border: const OutlineInputBorder(),
+              ),
             ),
           ),
           const SizedBox(height: 8),
@@ -764,15 +773,17 @@ class _HardnessPageState extends State<HardnessPage>
               Row(
                 children: [
                   Expanded(
-                    child: TextField(
-                      key: ValueKey('hard-row-${row.id}-loc'),
-                      controller: row.location,
-                      onChanged: (_) => setState(() {}),
-                      decoration: InputDecoration(
-                        labelText:
-                            context.tr(pl: 'Miejsce pomiaru', en: 'Location'),
-                        isDense: true,
-                        border: const OutlineInputBorder(),
+                    child: FieldCaption(
+                      label: context.tr(pl: 'Miejsce pomiaru', en: 'Location'),
+                      builder: (fieldLabel, _) => TextField(
+                        key: ValueKey('hard-row-${row.id}-loc'),
+                        controller: row.location,
+                        onChanged: (_) => setState(() {}),
+                        decoration: InputDecoration(
+                          labelText: fieldLabel,
+                          isDense: true,
+                          border: const OutlineInputBorder(),
+                        ),
                       ),
                     ),
                   ),
@@ -789,21 +800,23 @@ class _HardnessPageState extends State<HardnessPage>
               const SizedBox(height: 10),
               Padding(
                 padding: const EdgeInsets.only(right: 6),
-                child: TextField(
-                  key: ValueKey('hard-row-${row.id}-value'),
-                  controller: row.value,
-                  keyboardType: numberKeyboard(),
-                  inputFormatters: numberInputFormatters(),
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    labelText: context.tr(pl: 'Twardość', en: 'Hardness'),
-                    suffixText: row.scale.label,
-                    errorText: unreadable
-                        ? context.tr(
-                            pl: 'Nieczytelna liczba', en: 'Unreadable number')
-                        : null,
-                    isDense: true,
-                    border: const OutlineInputBorder(),
+                child: FieldCaption(
+                  label: context.tr(pl: 'Twardość', en: 'Hardness'),
+                  builder: (fieldLabel, _) => TextField(
+                    key: ValueKey('hard-row-${row.id}-value'),
+                    controller: row.value,
+                    keyboardType: numberKeyboard(),
+                    inputFormatters: numberInputFormatters(),
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: fieldLabel,
+                      suffixText: row.scale.label,
+                      errorText: unreadable
+                          ? context.tr(pl: 'Nieczytelna liczba', en: 'Unreadable number')
+                          : null,
+                      isDense: true,
+                      border: const OutlineInputBorder(),
+                    ),
                   ),
                 ),
               ),

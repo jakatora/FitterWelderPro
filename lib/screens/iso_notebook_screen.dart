@@ -1,3 +1,4 @@
+import '../widgets/workshop_app_bar.dart';
 import '../assistant/core/skill.dart' show ModuleActionResult, AssistantText;
 import '../services/account_service.dart';
 import '../database/local_record_owner.dart';
@@ -5,6 +6,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui show PictureRecorder, ImageByteFormat;
+import '../theme/app_theme.dart' show kWorkshopFontFamily;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -1137,8 +1140,8 @@ class _IsoState extends State<_IsoNotebookContent>
   /// Canvas viewport — pan offset and zoom scale applied uniformly to every
   /// world-space draw call AND inversely to every incoming gesture position
   /// so the fitter can scroll a long iso past the screen edge and pinch in
-  /// for detailed dimensioning. View state is NOT persisted (always opens
-  /// at 1.0 / origin) — each session starts at the canonical view.
+  /// for detailed dimensioning. Saved drawings open framed to the current
+  /// canvas, even when they were created on a larger screen.
   Offset _viewOffset = Offset.zero;
   double _viewScale = 1.0;
   bool _panMode = false;
@@ -1159,7 +1162,7 @@ class _IsoState extends State<_IsoNotebookContent>
     if (renderObj is! RenderBox) return;
     final size = renderObj.size;
     final pivot = focal ?? Offset(size.width / 2, size.height / 2);
-    final newScale = (_viewScale * factor).clamp(0.25, 6.0);
+    final newScale = (_viewScale * factor).clamp(math.min(_viewScale, 0.25), 6.0).toDouble();
     final ratio = newScale / _viewScale;
     setState(() {
       _viewOffset = pivot - (pivot - _viewOffset) * ratio;
@@ -1329,9 +1332,7 @@ class _IsoState extends State<_IsoNotebookContent>
   /// are the exception; the user can switch the toggle off to draw those.
   bool _axisLock = true;
 
-  /// Wrapped around the CustomPaint so we can rasterise it to PNG for the
-  /// PDF export. Capturing via RenderRepaintBoundary.toImage is the cleanest
-  /// path that avoids porting the painter to pw.Canvas.
+  /// Tracks the editor viewport independently of the print surface.
   final GlobalKey _canvasKey = GlobalKey();
 
   String _tr(String pl, String en) => context.tr(pl: pl, en: en);
@@ -1613,6 +1614,22 @@ class _IsoState extends State<_IsoNotebookContent>
       _savedSeq = _editSeq;
       _dirty = false;
     });
+    final openedId = _drawingId;
+    final openedVersion = _version;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _drawingId == openedId && _version == openedVersion) {
+        final size = _canvasSize;
+        final drawing = _drawingBounds();
+        if (size == null || drawing == null) return;
+        // An existing North marker can orient a new route on an otherwise
+        // empty sheet. Keep drawing space around its current origin.
+        if (_items.whereType<_Seg>().isEmpty &&
+            _visibleWorld?.deflate(16).contains(drawing.center) == true) {
+          return;
+        }
+        _fitDrawing();
+      }
+    });
     _voice._changed();
     if (forked) {
       _snack(_tr(
@@ -1655,6 +1672,8 @@ class _IsoState extends State<_IsoNotebookContent>
     setState(() {
       _items.clear();
       _undo.clear();
+      _viewOffset = Offset.zero;
+      _viewScale = 1;
       _projectName = '';
       _gapMm = 0;
       _compDimCache.clear();
@@ -1873,6 +1892,32 @@ class _IsoState extends State<_IsoNotebookContent>
       }
     }
     return r;
+  }
+
+  /// Frames the geometry while leaving room for dimension labels and the
+  /// fixed overlays. The editing grid remains in the drawing coordinates.
+  void _fitDrawing() {
+    final size = _canvasSize;
+    final bounds = _drawingBounds();
+    if (size == null || bounds == null || size.isEmpty || _disposing || !mounted) {
+      return;
+    }
+    final canvas = Offset.zero & size;
+    final horizontalInset = math.min(24.0, size.width * .05);
+    final verticalInset = math.min(76.0, size.height * .12);
+    final area = Rect.fromLTRB(
+      canvas.left + horizontalInset,
+      canvas.top + verticalInset,
+      canvas.right - horizontalInset,
+      canvas.bottom - verticalInset,
+    );
+    final drawing = bounds.inflate(42);
+    final scale = math.min(2.0, math.min(area.width / drawing.width, area.height / drawing.height));
+    if (!scale.isFinite || scale <= 0) return;
+    setState(() {
+      _viewScale = scale;
+      _viewOffset = area.center - drawing.center * scale;
+    });
   }
 
   /// Pans (and zooms out, never in) so [rect] is on screen with a margin.
@@ -4915,7 +4960,7 @@ class _IsoState extends State<_IsoNotebookContent>
   /// Build the same cut-list lines used by [_copySummary], but split into a
   /// list (one element per line) so [IsoPdfExport] can render them in a
   /// monospaced PDF block.
-  List<String> _cutListLines() {
+  List<String> _cutListLines({bool includeSupplement = true}) {
     final isPl = context.language == AppLanguage.pl;
     final lines = <String>[];
     final pipes = _pipes;
@@ -5028,6 +5073,8 @@ class _IsoState extends State<_IsoNotebookContent>
           '${isPl ? "≈$s6 × 6 m  lub  $s12 × 12 m" : "~$s6 x 6 m  or  $s12 x 12 m"}');
     }
 
+    if (!includeSupplement) return lines;
+
     // Bill of materials — ASME-style columnar table appended after the
     // cut totals so a single copy/share gives the fitter everything they
     // need (cuts on top, BOM at the bottom, drawing in the PDF).
@@ -5052,19 +5099,18 @@ class _IsoState extends State<_IsoNotebookContent>
     // segment + component to the other end. Matches how a real fabricator
     // reads an iso (start at one tie-in, walk the run). Helps the fitter
     // confirm the drawing was interpreted correctly before cutting.
-    final walk = _pipelineWalkLines();
+    final walk = _pipelineRuns();
     if (walk.isNotEmpty) {
       lines.add('');
-      lines.addAll(walk);
+      lines.add(isPl ? '  KOLEJNOŚĆ CZYTANIA TRASY' : '  READING ORDER ALONG THE PIPES');
+      lines.addAll(walk.expand((run) => run));
     }
 
     return lines;
   }
 
-  /// Walk the pipeline graph from an open end. Returns formatted text lines
-  /// — empty if the iso has no pipes or no walkable open end (e.g. it's a
-  /// closed loop, which is unusual for industrial fabrication).
-  List<String> _pipelineWalkLines() {
+  /// Each run visits touching pipes in order, including loops and separate branches.
+  List<List<String>> _pipelineRuns() {
     final isPl = context.language == AppLanguage.pl;
     final pipes = _pipes;
     if (pipes.isEmpty) return const [];
@@ -5106,58 +5152,41 @@ class _IsoState extends State<_IsoNotebookContent>
     }
 
     final visited = <_Seg>{};
-    final out = <String>[];
-    out.add('  ${isPl ? "TRASA RUROCIĄGU" : "PIPELINE WALK"}');
-    out.add('  ${'=' * 44}');
-    out.add('  START  →  ${_walkPointLabel(start, isPl, "open end", "otwarty koniec")}');
-
-    Offset current = start;
+    final sequenceNumbers = {for (var i = 0; i < pipes.length; i++) pipes[i]: i + 1};
+    final runs = <List<String>>[];
     _Seg? nextPipe = startPipe;
-    int step = 0;
-    const maxSteps = 500;
-    while (nextPipe != null && step < maxSteps) {
-      step++;
-      visited.add(nextPipe);
-      final other = (nextPipe.a - current).distance < tol
-          ? nextPipe.b
-          : nextPipe.a;
-
-      final cut = _resolvedCut(nextPipe);
-      final dn = _inferredDnFor(nextPipe);
-      final cutStr = cut.isFinite ? '${cut.toStringAsFixed(0)} mm' : '—';
-      final dnTag = dn != null ? '·DN$dn ' : '';
-      out.add('  $step.  pipe  ${dnTag}cut=$cutStr');
-
-      // Component at the next endpoint?
-      final comp = compAt(other);
-      if (comp != null) {
-        final name = compName(comp.t, isPl);
-        final compDn = comp.dn != null ? ' DN${comp.dn}' : '';
-        final extra = comp.isElbow && comp.cteMm != null
-            ? ' (CTE ${comp.cteMm} mm)'
-            : (!comp.isElbow && comp.physicalLengthMm != null
-                ? ' (L ${comp.physicalLengthMm} mm)'
-                : '');
-        out.add('       →  $name$compDn$extra');
-      }
-
-      // Find next pipe from `other`, skipping already-visited.
-      _Seg? next;
-      for (final p in pipes) {
-        if (visited.contains(p)) continue;
-        if ((p.a - other).distance < tol || (p.b - other).distance < tol) {
-          next = p;
-          break;
+    var current = start;
+    while (nextPipe != null) {
+      final run = runs.length + 1;
+      final out = <String>['  ${isPl ? "Ciąg" : "Run"} $run · ${_walkPointLabel(current, isPl, "start", "początek")}'];
+      runs.add(out);
+      while (nextPipe != null) {
+        final active = nextPipe;
+        visited.add(active);
+        final other = (active.a - current).distance < tol ? active.b : active.a;
+        final cut = _resolvedCut(active);
+        final dn = _inferredDnFor(active);
+        final cutStr = cut.isFinite && cut >= 0 ? '${_fmtMm(cut)} mm' : '—';
+        out.add('    ${isPl ? "Rura" : "Pipe"} ${sequenceNumbers[active]}'
+            '${dn != null ? " · DN $dn" : ""} · CUT $cutStr');
+        final comp = compAt(other);
+        if (comp != null) {
+          final name = compName(comp.t, isPl);
+          final compDn = comp.dn != null ? ' DN ${comp.dn}' : '';
+          final extra = comp.isElbow && comp.cteMm != null
+              ? ' (CTE ${comp.cteMm!} mm)'
+              : (comp.physicalLengthMm == null ? '' : ' (L ${comp.physicalLengthMm!} mm)');
+          out.add('       →  $name$compDn$extra');
         }
+        current = other;
+        nextPipe = pipes.where((p) => !visited.contains(p) &&
+            ((p.a - current).distance < tol || (p.b - current).distance < tol)).firstOrNull;
       }
-      if (next == null) {
-        out.add('  END  →  ${_walkPointLabel(other, isPl, "open end", "otwarty koniec")}');
-        break;
-      }
-      current = other;
-      nextPipe = next;
+      final remaining = pipes.where((p) => !visited.contains(p));
+      nextPipe = remaining.firstOrNull;
+      if (nextPipe != null) current = touchCount(nextPipe.b) == 1 ? nextPipe.b : nextPipe.a;
     }
-    return out;
+    return runs;
   }
 
   String _walkPointLabel(Offset p, bool isPl, String enFallback, String plFallback) {
@@ -5178,24 +5207,15 @@ class _IsoState extends State<_IsoNotebookContent>
     return s + ' ' * (width - s.length);
   }
 
-  /// Build BOM as a name→count map for [IsoPdfExport]. Kept for backward
-  /// compat with the existing PDF export contract; the richer columnar BOM
-  /// used in the on-screen cut list comes from [_bomRows].
-  Map<String, int> _bomMap() {
-    final isPl = context.language == AppLanguage.pl;
-    final counts = <_Tool, int>{};
-    for (final it in _items) {
-      if (it is _Comp && it.t != _Tool.northArrow && it.t != _Tool.flowArrow) {
-        counts[it.t] = (counts[it.t] ?? 0) + 1;
+  Map<String, int> _drawingMarkCounts(bool polish) {
+    final counts = <String, int>{};
+    for (final item in _comps) {
+      if (item.t.isWeld || item.t == _Tool.spoolBreak || item.t == _Tool.text) {
+        counts.update(compName(item.t, polish), (n) => n + 1, ifAbsent: () => 1);
       }
     }
-    return {for (final e in counts.entries) compName(e.key, isPl): e.value};
+    return counts;
   }
-
-  /// Default project spec tag — used in the BOM SPEC column when the user
-  /// hasn't set anything else. Hard-coded to S52 for now; will move to a
-  /// per-project setting once the drawing-properties screen lands.
-  static const String _defaultSpec = 'S52';
 
   /// Group components by (kind, DN) and emit professional-style BOM rows:
   ///   ITEM | QTY | DESCRIPTION | DN | SPEC
@@ -5206,8 +5226,7 @@ class _IsoState extends State<_IsoNotebookContent>
   /// rows already numbered starting from 1 in BOM reading order
   /// (pipes first, then fittings sorted by descending qty so the most
   /// common parts top the list).
-  List<({int item, String qty, String description, String dn, String spec})>
-      _bomRows() {
+  List<IsoMaterialRow> _bomRows() {
     final isPl = context.language == AppLanguage.pl;
     final tol = _s * 0.45;
 
@@ -5217,7 +5236,7 @@ class _IsoState extends State<_IsoNotebookContent>
     for (final seg in _pipes) {
       if (seg.calc == null) continue;
       final cut = _resolvedCut(seg);
-      if (!cut.isFinite) continue;
+      if (!cut.isFinite || cut < 0) continue;
       final dn = _inferredDnFor(seg);
       final key = dn != null ? 'DN$dn' : '-';
       pipeLenByDn[key] = (pipeLenByDn[key] ?? 0) + cut;
@@ -5231,7 +5250,6 @@ class _IsoState extends State<_IsoNotebookContent>
           it.t == _Tool.northArrow ||
           it.t == _Tool.flowArrow ||
           it.t == _Tool.text ||
-          it.t == _Tool.support ||
           it.t == _Tool.spoolBreak) {
         continue;
       }
@@ -5275,7 +5293,7 @@ class _IsoState extends State<_IsoNotebookContent>
         qty: lenStr,
         description: isPl ? 'Rura (suma cięć)' : 'Pipe (cut total)',
         dn: dn,
-        spec: _defaultSpec,
+        spec: '—',
       ));
     }
 
@@ -5293,66 +5311,122 @@ class _IsoState extends State<_IsoNotebookContent>
         qty: '${e.value}',
         description: e.key.$1,
         dn: e.key.$2,
-        spec: _defaultSpec,
+        spec: '—',
       ));
     }
     return rows;
   }
 
-  Future<void> _exportPdf() async {
-    // The capture + encode + share-sheet handoff is multi-second on a busy
-    // drawing. Without feedback the user often double-taps the export
-    // button thinking nothing happened. Show a persistent snackbar that
-    // we dismiss in the finally; the share sheet then opens on top.
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Row(children: [
-        const SizedBox(
-          width: 16,
-          height: 16,
-          child: CircularProgressIndicator(strokeWidth: 2),
-        ),
-        const SizedBox(width: 12),
-        Text(_tr('Generuję PDF…', 'Generating PDF…')),
-      ]),
-      duration: const Duration(minutes: 1),
-    ));
-    try {
-      final boundaryCtx = _canvasKey.currentContext;
-      final boundary =
-          boundaryCtx?.findRenderObject() as RenderRepaintBoundary?;
-      // Bare `return` here would leave the 1-minute "Generating PDF…" spinner
-      // hanging forever with zero recovery — the canvas being un-mounted is
-      // recoverable (scroll the iso back into view + retry) so surface that
-      // instead of failing silently.
-      if (boundary == null) {
-        if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(_tr(
-            'Płótno nie jest gotowe — przewiń rysunek z powrotem na ekran i spróbuj ponownie.',
-            'Canvas not ready — scroll the drawing back into view and try again.',
-          )),
-          duration: const Duration(seconds: 4),
-          action: SnackBarAction(
-            label: _tr('Ponów', 'Retry'),
-            onPressed: _exportPdf,
-          ),
-        ));
-        return;
+  (Map<_Seg, double>, Set<_Seg>) _drawingDimensions() {
+    // The CUT of every dimensioned segment, computed ONCE per frame and
+    // shared with the painter. The painter cannot reach `_items`-wide context
+    // (DimRef, automatic take-outs, mid-run bodies), so handing it finished
+    // numbers is what stops the drawing and the cut list beneath it from
+    // printing two different lengths for the same pipe.
+    //
+    // Covers EVERY `_Seg`, not just pipes: thin / dashed lines can carry a
+    // dimension too and `_drawDim` renders them, so a pipes-only map would
+    // leave those labels with no value to draw.
+    final cutBySeg = <_Seg, double>{};
+    // Pipes whose number is on the drawing but must not be trusted yet: a
+    // reference never picked at a flange / valve, a header drawn in two at an
+    // olet. Painted with "?" so the fitter does not saw from them.
+    final doubtful = <_Seg>{};
+    for (final it in _items) {
+      if (it is! _Seg || it.calc == null) continue;
+      final b = _breakdown(it);
+      cutBySeg[it] = b?.cutMm ?? double.nan;
+      if (b != null &&
+          (b.refUnconfirmed || b.axial.oletHeaderEnds.isNotEmpty)) {
+        doubtful.add(it);
       }
-      // Snapshot lines + bom synchronously before the async gap.
-      final lines = _cutListLines();
-      final bom = _bomMap();
-      await IsoPdfExport.export(
-        boundary: boundary,
-        projectName: _projectName,
-        cutListLines: lines,
-        bom: bom,
+    }
+    return (cutBySeg, doubtful);
+  }
+
+  /// Render the complete drawing independently of the zoom, pan and phone size.
+  Future<Uint8List> _printDrawing(Rect bounds) async {
+    for (final item in _items) {
+      final (position, label) = switch (item) {
+        _Note n => (n.pos, n.text),
+        _Comp c => (c.pos, c.label),
+        _ => (null, ''),
+      };
+      if (position == null || label.isEmpty) continue;
+      final text = TextPainter(
+        text: TextSpan(text: label, style: const TextStyle(
+          fontFamily: kWorkshopFontFamily, fontSize: 13, fontWeight: FontWeight.w700,
+        )),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      // Some symbol annotations extend to one side of their anchor.
+      bounds = bounds.expandToInclude(Rect.fromCenter(
+        center: position, width: 2 * text.width + 30, height: 2 * text.height + 16,
+      ));
+      text.dispose();
+    }
+    final drawing = bounds.inflate(64);
+    const size = Size(1060, 650);
+    final scale = math.min(size.width / drawing.width, size.height / drawing.height);
+    final (cuts, doubtful) = _drawingDimensions();
+    final painter = _Painter(
+      items: _items, version: _version, dragA: null, dragB: null, tool: _tool, s: _s,
+      cs: const ColorScheme.light(primary: Color(0xFF184A70), secondary: Color(0xFF39566D)),
+      mapping: _currentMapping, projectName: _projectName, cutBySeg: cuts, doubtful: doubtful,
+      missingDimLabel: _tr('brak wymiaru', 'no dimension'),
+      paperMode: true, printMode: true, showStatusBox: false, showColorLegend: false,
+      viewScale: scale, viewOffset: size.center(Offset.zero) - drawing.center * scale,
+    );
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder)..scale(2.0);
+    painter.paint(canvas, size);
+    final picture = recorder.endRecording();
+    try {
+      final image = await picture.toImage((size.width * 2).round(), (size.height * 2).round());
+      try {
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        if (data == null) throw StateError('PNG encoding failed');
+        return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      } finally {
+        image.dispose();
+      }
+    } finally {
+      picture.dispose();
+    }
+  }
+
+  bool _exportingPdf = false;
+  Future<void> _exportPdf() async {
+    if (_exportingPdf || _disposing) return;
+    final bounds = _drawingBounds();
+    if (bounds == null) return;
+    setState(() => _exportingPdf = true);
+    try {
+      final owner = await _drawingOwner;
+      if (!mounted || !owner.isCurrent) return;
+      final english = context.language == AppLanguage.en;
+      final title = _projectName;
+      final lines = _cutListLines(includeSupplement: false);
+      final bom = _bomRows();
+      final marks = _drawingMarkCounts(!english);
+      final routeRuns = _pipelineRuns();
+      final box = context.findRenderObject();
+      final origin = box is RenderBox && box.hasSize
+          ? box.localToGlobal(Offset.zero) & box.size
+          : null;
+      final png = await _printDrawing(bounds);
+      if (!mounted || !owner.isCurrent) return;
+      final result = await IsoPdfExport.export(
+        drawingPng: png, projectName: title, cutListLines: lines, bom: bom,
+        routeRuns: routeRuns, marks: marks, english: english, sharePositionOrigin: origin,
+        canDeliver: () => mounted && owner.isCurrent,
       );
-      if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      if (mounted && owner.isCurrent && result.completed && result.path != null && Platform.isWindows) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+          english ? 'Saved ${result.path}' : 'Zapisano ${result.path}',
+        )));
+      }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
       if (!mounted) return;
       // Map common failure modes to messages a monter can act on; keep the
       // raw exception in the debug log for support tickets.
@@ -5370,8 +5444,8 @@ class _IsoState extends State<_IsoNotebookContent>
         );
       } else if (e.toString().toLowerCase().contains('share')) {
         message = _tr(
-          'Nie mogę otworzyć panelu udostępniania. Zapisz plik ręcznie z folderu pobrane.',
-          'Sharing panel is unavailable. Save the file manually from downloads.',
+          'Panel udostępniania jest niedostępny. Wróć do rysunku i ponów eksport.',
+          'Sharing is unavailable. Return to the drawing and retry the export.',
         );
       } else {
         message = _tr(
@@ -5383,6 +5457,10 @@ class _IsoState extends State<_IsoNotebookContent>
         content: Text(message),
         duration: const Duration(seconds: 4),
       ));
+    } finally {
+      if (mounted) {
+        setState(() => _exportingPdf = false);
+      }
     }
   }
 
@@ -6227,6 +6305,15 @@ class _IsoState extends State<_IsoNotebookContent>
           ]),
         ),
         PopupMenuItem<String>(
+          value: 'fit_view',
+          enabled: _items.isNotEmpty,
+          child: Row(children: [
+            const Icon(Icons.fit_screen_outlined, size: 20),
+            const SizedBox(width: 8),
+            Text(_tr('Pokaż cały szkic', 'Fit drawing')),
+          ]),
+        ),
+        PopupMenuItem<String>(
           value: 'reset_view',
           child: Row(children: [
             const Icon(Icons.center_focus_strong, size: 20),
@@ -6284,6 +6371,9 @@ class _IsoState extends State<_IsoNotebookContent>
         break;
       case 'zoom_out':
         _zoomBy(0.8);
+        break;
+      case 'fit_view':
+        _fitDrawing();
         break;
       case 'reset_view':
         setState(() {
@@ -6450,7 +6540,7 @@ class _IsoState extends State<_IsoNotebookContent>
         rank: 8,
         icon: Icons.picture_as_pdf_outlined,
         tooltip: _tr('Eksportuj PDF', 'Export PDF'),
-        onPressed: _items.isEmpty ? null : _exportPdf,
+        onPressed: _items.isEmpty || _exportingPdf ? null : _exportPdf,
       ),
       plain(
         rank: 9,
@@ -6559,29 +6649,7 @@ class _IsoState extends State<_IsoNotebookContent>
     // so calling all three in build() used to be quadratic-ish on every frame.
     final pipes = _pipes;
     final pipeCount = pipes.length;
-    // The CUT of every dimensioned segment, computed ONCE per frame and
-    // shared with the painter. The painter cannot reach `_items`-wide context
-    // (DimRef, automatic take-outs, mid-run bodies), so handing it finished
-    // numbers is what stops the drawing and the cut list beneath it from
-    // printing two different lengths for the same pipe.
-    //
-    // Covers EVERY `_Seg`, not just pipes: thin / dashed lines can carry a
-    // dimension too and `_drawDim` renders them, so a pipes-only map would
-    // leave those labels with no value to draw.
-    final cutBySeg = <_Seg, double>{};
-    // Pipes whose number is on the drawing but must not be trusted yet: a
-    // reference never picked at a flange / valve, a header drawn in two at an
-    // olet. Painted with "?" so the fitter does not saw from them.
-    final doubtful = <_Seg>{};
-    for (final it in _items) {
-      if (it is! _Seg || it.calc == null) continue;
-      final b = _breakdown(it);
-      cutBySeg[it] = b?.cutMm ?? double.nan;
-      if (b != null &&
-          (b.refUnconfirmed || b.axial.oletHeaderEnds.isNotEmpty)) {
-        doubtful.add(it);
-      }
-    }
+    final (cutBySeg, doubtful) = _drawingDimensions();
     int dimensioned = 0;
     double totalMm = 0;
     for (final s in pipes) {
@@ -6605,7 +6673,7 @@ class _IsoState extends State<_IsoNotebookContent>
         unawaited(_handleLeave());
       },
       child: Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Tooltip(
           message: _tr(
               'Dotknij, aby zmienić nazwę projektu',
@@ -6633,6 +6701,8 @@ class _IsoState extends State<_IsoNotebookContent>
       ),
       body: Column(
         children: [
+          if (_exportingPdf)
+            LinearProgressIndicator(semanticsLabel: _tr('Zapisywanie PDF', 'Saving PDF')),
           // P2-04: in fullscreen mode the full toolbar collapses to a 40 dp
           // strip with a tap-to-expand affordance. The slim strip still shows
           // the active tool so the welder doesn't lose context.
@@ -7387,6 +7457,7 @@ class _Painter extends CustomPainter {
   final bool showStatusBox;
   final bool showColorLegend;
   final bool paperMode;
+  final bool printMode;
   final Offset viewOffset;
   final double viewScale;
 
@@ -7429,6 +7500,7 @@ class _Painter extends CustomPainter {
     this.showStatusBox = true,
     this.showColorLegend = true,
     this.paperMode = false,
+    this.printMode = false,
     this.viewOffset = Offset.zero,
     this.viewScale = 1.0,
   });
@@ -7437,7 +7509,7 @@ class _Painter extends CustomPainter {
   /// Centralised so every paint path uses the same lookup; lets the rest of
   /// the painter stay agnostic about which mode it is rendering in.
   Color get _bgColor =>
-      paperMode ? const Color(0xFFFAF9F2) : cs.surface;
+      printMode ? Colors.white : paperMode ? const Color(0xFFFAF9F2) : cs.surface;
 
   /// Foreground "ink" colour — black-ish in paper mode for classic engineering
   /// paper look; theme primary in dark mode.
@@ -7462,7 +7534,7 @@ class _Painter extends CustomPainter {
     canvas.save();
     canvas.translate(viewOffset.dx, viewOffset.dy);
     canvas.scale(viewScale);
-    _drawGrid(canvas, size);
+    if (!printMode) _drawGrid(canvas, size);
     _drawItems(canvas);
     if (dragA != null && dragB != null) _drawPreview(canvas);
     canvas.restore();
@@ -7508,7 +7580,7 @@ class _Painter extends CustomPainter {
       final tp = TextPainter(
         text: TextSpan(
           text: label,
-          style: TextStyle(
+          style: TextStyle(fontFamily: kWorkshopFontFamily, 
             color: cs.onSurface,
             fontSize: 9,
             fontWeight: FontWeight.w700,
@@ -7517,6 +7589,7 @@ class _Painter extends CustomPainter {
         textDirection: TextDirection.ltr,
       )..layout();
       tp.paint(canvas, Offset(ox + pad + barW + 4, yMid - tp.height / 2));
+      tp.dispose();
     }
     // Slope row uses error colour to match _drawSlope chip.
     final yMid = oy + pad + rows.length * rowH + rowH / 2;
@@ -7527,7 +7600,7 @@ class _Painter extends CustomPainter {
     final tpSlope = TextPainter(
       text: TextSpan(
         text: 'slope',
-        style: TextStyle(
+        style: TextStyle(fontFamily: kWorkshopFontFamily, 
           color: cs.onSurface,
           fontSize: 9,
           fontWeight: FontWeight.w700,
@@ -7536,6 +7609,7 @@ class _Painter extends CustomPainter {
       textDirection: TextDirection.ltr,
     )..layout();
     tpSlope.paint(canvas, Offset(ox + pad + barW + 4, yMid - tpSlope.height / 2));
+    tpSlope.dispose();
   }
 
   /// Title block in the bottom-left corner of the canvas. Real iso drawings
@@ -7608,7 +7682,7 @@ class _Painter extends CustomPainter {
     final tpHeader = TextPainter(
       text: TextSpan(
         text: 'FITTER WELDER PRO · ISO',
-        style: TextStyle(
+        style: TextStyle(fontFamily: kWorkshopFontFamily, 
           color: cs.primary,
           fontSize: 8.5,
           fontWeight: FontWeight.w900,
@@ -7619,12 +7693,13 @@ class _Painter extends CustomPainter {
     )..layout();
     tpHeader.paint(canvas, Offset(ox + pad, oy + 2));
 
+    tpHeader.dispose();
     for (int i = 0; i < lines.length; i++) {
       final y = oy + 14 + pad + i * lineH;
       final tpLabel = TextPainter(
         text: TextSpan(
           text: lines[i].$1,
-          style: TextStyle(
+          style: TextStyle(fontFamily: kWorkshopFontFamily, 
             color: cs.onSurfaceVariant,
             fontSize: 9,
             fontWeight: FontWeight.w800,
@@ -7634,10 +7709,13 @@ class _Painter extends CustomPainter {
         textDirection: TextDirection.ltr,
       )..layout();
       tpLabel.paint(canvas, Offset(ox + pad, y));
+      tpLabel.dispose();
       final tpVal = TextPainter(
+        maxLines: 1,
+        ellipsis: '…',
         text: TextSpan(
           text: lines[i].$2,
-          style: TextStyle(
+          style: TextStyle(fontFamily: kWorkshopFontFamily, 
             color: cs.onSurface,
             fontSize: 10,
             fontWeight: FontWeight.w700,
@@ -7646,6 +7724,7 @@ class _Painter extends CustomPainter {
         textDirection: TextDirection.ltr,
       )..layout(maxWidth: boxW - colW - pad * 2);
       tpVal.paint(canvas, Offset(ox + pad + colW, y - 1));
+      tpVal.dispose();
     }
   }
 
@@ -7657,6 +7736,9 @@ class _Painter extends CustomPainter {
   }
 
   void _drawGrid(Canvas canvas, Size size) {
+    // Far-out overviews can cover thousands of grid cells per screen pixel.
+    // The snapping geometry remains available when zooming back in.
+    if (s * viewScale < 6) return;
     final dy = s * _sqrt3 / 2.0;
     final cStep = _sqrt3 * s;
     final gridPaint = Paint()
@@ -7808,7 +7890,7 @@ class _Painter extends CustomPainter {
       final tp = TextPainter(
         text: TextSpan(
           text: label,
-          style: TextStyle(
+          style: TextStyle(fontFamily: kWorkshopFontFamily, 
             color: cs.tertiary,
             fontSize: 9.5,
             fontWeight: FontWeight.w800,
@@ -7879,7 +7961,7 @@ class _Painter extends CustomPainter {
       final tp = TextPainter(
         text: TextSpan(
           text: letter,
-          style: TextStyle(
+          style: TextStyle(fontFamily: kWorkshopFontFamily, 
             color: cs.primary,
             fontSize: 9,
             fontWeight: FontWeight.w900,
@@ -7946,7 +8028,7 @@ class _Painter extends CustomPainter {
     final tp = TextPainter(
       text: TextSpan(
         text: text,
-        style: TextStyle(
+        style: TextStyle(fontFamily: kWorkshopFontFamily, 
           color: color,
           fontSize: 10,
           fontWeight: FontWeight.w800,
@@ -7992,7 +8074,7 @@ class _Painter extends CustomPainter {
     final tp = TextPainter(
       text: TextSpan(
         text: text,
-        style: TextStyle(
+        style: TextStyle(fontFamily: kWorkshopFontFamily, 
           color: color,
           fontSize: 10,
           fontWeight: FontWeight.w900,
@@ -8211,7 +8293,7 @@ class _Painter extends CustomPainter {
     final tp = TextPainter(
       text: TextSpan(
         text: label,
-        style: TextStyle(
+        style: TextStyle(fontFamily: kWorkshopFontFamily, 
           color: isRef ? cs.onSurfaceVariant : accent,
           fontSize: 13,
           fontWeight: FontWeight.w900,
@@ -8245,7 +8327,7 @@ class _Painter extends CustomPainter {
       final sub = TextPainter(
         text: TextSpan(
           text: 'ISO $isoStr',
-          style: TextStyle(
+          style: TextStyle(fontFamily: kWorkshopFontFamily, 
             color: cs.onSurfaceVariant,
             fontSize: 9,
             fontWeight: FontWeight.w700,
@@ -8349,7 +8431,7 @@ class _Painter extends CustomPainter {
     final tp = TextPainter(
       text: TextSpan(
         text: isCont ? '→ ${note.text}' : note.text,
-        style: TextStyle(
+        style: TextStyle(fontFamily: kWorkshopFontFamily, 
           color: cs.onSurface,
           fontSize: 12.5,
           fontWeight: FontWeight.w700,
@@ -8410,7 +8492,7 @@ class _Painter extends CustomPainter {
       final idTp = TextPainter(
         text: TextSpan(
           text: '# ${note.text}',
-          style: TextStyle(
+          style: TextStyle(fontFamily: kWorkshopFontFamily, 
             color: cs.onSurface,
             fontSize: 12.0,
             fontWeight: FontWeight.w700,
@@ -8442,7 +8524,7 @@ class _Painter extends CustomPainter {
       final schTp = TextPainter(
         text: TextSpan(
           text: note.text.toUpperCase(),
-          style: TextStyle(
+          style: TextStyle(fontFamily: kWorkshopFontFamily, 
             color: cs.onSurface,
             fontSize: 10,
             fontWeight: FontWeight.w800,
@@ -8472,7 +8554,7 @@ class _Painter extends CustomPainter {
       final matTp = TextPainter(
         text: TextSpan(
           text: note.text.toUpperCase(),
-          style: TextStyle(
+          style: TextStyle(fontFamily: kWorkshopFontFamily, 
             color: cs.onSecondaryContainer,
             fontSize: 11,
             fontWeight: FontWeight.w800,
@@ -8500,7 +8582,7 @@ class _Painter extends CustomPainter {
       final labelTp = TextPainter(
         text: TextSpan(
           text: label,
-          style: TextStyle(
+          style: TextStyle(fontFamily: kWorkshopFontFamily, 
             color: cs.onSurface,
             fontSize: 10.5,
             fontWeight: FontWeight.w800,
@@ -8512,7 +8594,7 @@ class _Painter extends CustomPainter {
       final valueTp = TextPainter(
         text: TextSpan(
           text: value.isEmpty ? '—' : value,
-          style: TextStyle(
+          style: TextStyle(fontFamily: kWorkshopFontFamily, 
             color: cs.onSurface,
             fontSize: 12.0,
             fontWeight: FontWeight.w700,
@@ -8605,7 +8687,7 @@ class _Painter extends CustomPainter {
           children: [
             TextSpan(
               text: '↓ ',
-              style: TextStyle(
+              style: TextStyle(fontFamily: kWorkshopFontFamily, 
                 color: cs.onSurface,
                 fontSize: 14,
                 fontWeight: FontWeight.w800,
@@ -8613,7 +8695,7 @@ class _Painter extends CustomPainter {
             ),
             TextSpan(
               text: note.text,
-              style: TextStyle(
+              style: TextStyle(fontFamily: kWorkshopFontFamily, 
                 color: cs.onSurface,
                 fontSize: 12.5,
                 fontWeight: FontWeight.w700,
@@ -8648,7 +8730,7 @@ class _Painter extends CustomPainter {
           children: [
             TextSpan(
               text: '↑ ',
-              style: TextStyle(
+              style: TextStyle(fontFamily: kWorkshopFontFamily, 
                 color: cs.onSurface,
                 fontSize: 14,
                 fontWeight: FontWeight.w800,
@@ -8656,7 +8738,7 @@ class _Painter extends CustomPainter {
             ),
             TextSpan(
               text: note.text,
-              style: TextStyle(
+              style: TextStyle(fontFamily: kWorkshopFontFamily, 
                 color: cs.onSurface,
                 fontSize: 12.5,
                 fontWeight: FontWeight.w700,
@@ -8910,7 +8992,7 @@ class _Painter extends CustomPainter {
       final htTp = TextPainter(
         text: TextSpan(
           text: note.text.toUpperCase(),
-          style: TextStyle(
+          style: TextStyle(fontFamily: kWorkshopFontFamily, 
             color: cs.onSurface,
             fontSize: 11.5,
             fontWeight: FontWeight.w700,
@@ -8962,7 +9044,7 @@ class _Painter extends CustomPainter {
       final glyphTp = TextPainter(
         text: const TextSpan(
           text: dashGlyph,
-          style: TextStyle(
+          style: TextStyle(fontFamily: kWorkshopFontFamily, 
             color: trace,
             fontSize: 12.5,
             fontWeight: FontWeight.w900,
@@ -9116,7 +9198,7 @@ class _Painter extends CustomPainter {
       final italicTp = TextPainter(
         text: TextSpan(
           text: note.text,
-          style: TextStyle(
+          style: TextStyle(fontFamily: kWorkshopFontFamily, 
             color: cs.onSurface,
             fontSize: 12.5,
             fontWeight: FontWeight.w700,
@@ -9248,7 +9330,7 @@ class _Painter extends CustomPainter {
       final hTp = TextPainter(
         text: TextSpan(
           text: 'H',
-          style: TextStyle(
+          style: TextStyle(fontFamily: kWorkshopFontFamily, 
             color: cs.error,
             fontSize: 13,
             fontWeight: FontWeight.w900,
@@ -9394,7 +9476,7 @@ class _Painter extends CustomPainter {
       for(final v in projected) { canvas.drawLine(Offset.zero,Offset(v.x,v.y)*scale,_pipePaint); }
       canvas.drawCircle(Offset.zero,4.5,Paint()..color=cs.secondary);
       if(tee.branch==null) {
-        final text=TextPainter(text:TextSpan(text:'?',style:TextStyle(color:cs.secondary,fontSize:12)),textDirection:TextDirection.ltr)..layout();
+        final text=TextPainter(text:TextSpan(text:'?',style:TextStyle(fontFamily: kWorkshopFontFamily, color:cs.secondary,fontSize:12)),textDirection:TextDirection.ltr)..layout();
         text.paint(canvas,const Offset(5,5));
       }
       canvas.restore();return;
@@ -9502,7 +9584,7 @@ class _Painter extends CustomPainter {
     final tp = TextPainter(
       text: TextSpan(
         text: missingDimLabel,
-        style: TextStyle(
+        style: TextStyle(fontFamily: kWorkshopFontFamily, 
           color: cs.error,
           fontSize: 8.5,
           fontWeight: FontWeight.w900,
@@ -9537,7 +9619,7 @@ class _Painter extends CustomPainter {
 
     final line1 = TextSpan(
       text: 'DN$dn  ${row.nps}"',
-      style: TextStyle(
+      style: TextStyle(fontFamily: kWorkshopFontFamily, 
         color: cs.onSurface,
         fontSize: 9.5,
         fontWeight: FontWeight.w800,
@@ -9547,14 +9629,14 @@ class _Painter extends CustomPainter {
       children: [
         TextSpan(
           text: '${subtype.label}  ',
-          style: TextStyle(
+          style: TextStyle(fontFamily: kWorkshopFontFamily, 
             color: cs.onSurfaceVariant,
             fontSize: 9,
           ),
         ),
         TextSpan(
           text: '$cte mm',
-          style: TextStyle(
+          style: TextStyle(fontFamily: kWorkshopFontFamily, 
             color: cs.tertiary,
             fontSize: 9.5,
             fontWeight: FontWeight.w900,
@@ -9574,7 +9656,7 @@ class _Painter extends CustomPainter {
           : isLR
               ? 'R=1.5D · R=$radiusMm mm'
               : 'R=1.0D · R=$radiusMm mm',
-      style: TextStyle(
+      style: TextStyle(fontFamily: kWorkshopFontFamily, 
         color: cs.onSurfaceVariant,
         fontSize: 8.5,
       ),
@@ -9618,7 +9700,7 @@ class _Painter extends CustomPainter {
         final tail = c.label.substring(ndt.end);
         final tpNdt = TextPainter(
           text: TextSpan(
-            style: TextStyle(
+            style: TextStyle(fontFamily: kWorkshopFontFamily, 
               color: cs.error,
               fontSize: 10.5,
               fontWeight: FontWeight.w800,
@@ -9627,7 +9709,7 @@ class _Painter extends CustomPainter {
               TextSpan(text: prefix),
               TextSpan(
                 text: suffix,
-                style: const TextStyle(fontStyle: FontStyle.italic),
+                style: const TextStyle(fontFamily: kWorkshopFontFamily, fontStyle: FontStyle.italic),
               ),
               if (tail.isNotEmpty) TextSpan(text: tail),
             ],
@@ -9649,7 +9731,7 @@ class _Painter extends CustomPainter {
     final tp = TextPainter(
       text: TextSpan(
         text: c.label,
-        style: TextStyle(
+        style: TextStyle(fontFamily: kWorkshopFontFamily, 
           color: c.t.isWeld ? cs.error : cs.onSurface,
           fontSize: 10.5,
           fontWeight: FontWeight.w800,
@@ -9829,7 +9911,7 @@ class _Painter extends CustomPainter {
     final rTag = TextPainter(
       text: TextSpan(
         text: 'R',
-        style: TextStyle(
+        style: TextStyle(fontFamily: kWorkshopFontFamily, 
           color: cs.secondary,
           fontSize: 8.0,
           fontWeight: FontWeight.w800,
@@ -10000,7 +10082,7 @@ class _Painter extends CustomPainter {
     final tp = TextPainter(
       text: TextSpan(
         text: 'N',
-        style: TextStyle(
+        style: TextStyle(fontFamily: kWorkshopFontFamily, 
             color: cs.tertiary, fontSize: 13, fontWeight: FontWeight.w900),
       ),
       textDirection: TextDirection.ltr,
@@ -10086,7 +10168,7 @@ class _Painter extends CustomPainter {
     final tp = TextPainter(
       text: TextSpan(
         text: 'BRK',
-        style: TextStyle(
+        style: TextStyle(fontFamily: kWorkshopFontFamily, 
             color: cs.error, fontSize: 8, fontWeight: FontWeight.w900),
       ),
       textDirection: TextDirection.ltr,
@@ -10189,7 +10271,7 @@ class _DimensionsSheetState extends State<_DimensionsSheet> {
                       ),
                       child: Text(
                         '${widget.segments.length}',
-                        style: TextStyle(
+                        style: TextStyle(fontFamily: kWorkshopFontFamily, 
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
                           color: cs.onPrimaryContainer,
@@ -10206,7 +10288,7 @@ class _DimensionsSheetState extends State<_DimensionsSheet> {
                     'Wprowadź wymiar ISO dla każdej rury (np. "3000", "3000+525-80", "5*200+150"). Puste pole = bez wymiaru.',
                     'Enter ISO dimension for each pipe (e.g. "3000", "3000+525-80", "5*200+150"). Empty = no dimension.',
                   ),
-                  style: TextStyle(
+                  style: TextStyle(fontFamily: kWorkshopFontFamily, 
                     fontSize: 11,
                     color: cs.onSurfaceVariant,
                     height: 1.4,
@@ -10238,7 +10320,7 @@ class _DimensionsSheetState extends State<_DimensionsSheet> {
                               widget.tr(
                                   'Komponenty — wymiary do osi (mm)',
                                   'Components — centre-to-end dim (mm)'),
-                              style: TextStyle(
+                              style: TextStyle(fontFamily: kWorkshopFontFamily, 
                                 fontSize: 12,
                                 fontWeight: FontWeight.w800,
                                 color: cs.onSurfaceVariant,
@@ -10283,7 +10365,7 @@ class _DimensionsSheetState extends State<_DimensionsSheet> {
                               children: [
                                 Text(
                                   '${widget.compName(comp.t)}$dnTag',
-                                  style: const TextStyle(
+                                  style: const TextStyle(fontFamily: kWorkshopFontFamily, 
                                       fontSize: 12,
                                       fontWeight: FontWeight.w700),
                                 ),
@@ -10341,7 +10423,7 @@ class _DimensionsSheetState extends State<_DimensionsSheet> {
                             ),
                             child: Text(
                               '${i + 1}',
-                              style: TextStyle(
+                              style: TextStyle(fontFamily: kWorkshopFontFamily, 
                                 fontWeight: FontWeight.w800,
                                 color: cs.primary,
                                 fontSize: 13,

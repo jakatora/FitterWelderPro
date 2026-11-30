@@ -7,6 +7,7 @@
 // zezwolenia (lib/domain/hot_work/hot_work_permit.dart). Ekran mówi na
 // górze i na dole, że wiążące jest zezwolenie zakładu.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -24,6 +25,8 @@ import '../../widgets/local_record_scope.dart';
 import '../../widgets/number_field.dart';
 import '../quotes/quote_widgets.dart' show FieldPair, QuoteNotice, QuoteSection;
 import 'hot_work_store.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 
 /// Udostępnienie tekstu — wstrzykiwane w testach.
 typedef HotWorkShareText = Future<void> Function(String text, String subject);
@@ -516,7 +519,7 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
     final a = _assess();
     final today = hotWorkDate(widget.now());
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(
             context.tr(pl: 'Protokół prac pożarowych', en: 'Hot work record')),
         actions: [
@@ -538,7 +541,7 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
           ),
         ],
       ),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         key: const ValueKey('hw-edit-list'),
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -582,42 +585,51 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
           _phaseSection(HotWorkPhase.during, en),
           _phaseSection(HotWorkPhase.after, en, extra: [
             const SizedBox(height: 4),
-            TextField(
-              key: const ValueKey('hw-f-watchMin'),
-              controller: _watchMin,
-              keyboardType: numberKeyboard(decimal: false),
-              inputFormatters: numberInputFormatters(decimal: false),
-              decoration: InputDecoration(
-                labelText: context.tr(
-                    pl: 'Dozór po zakończeniu wg zezwolenia',
-                    en: 'Post-work fire watch per the permit'),
-                suffixText: 'min',
-                helperText: context.tr(
-                    pl: 'Czas z zezwolenia / instrukcji zakładu.',
-                    en: 'Time from the permit / site procedure.'),
+            FieldCaption(
+              label: context.tr(
+                pl: 'Dozór po zakończeniu wg zezwolenia',
+                en: 'Post-work fire watch per the permit',
               ),
-              onChanged: (t) {
-                final v = int.tryParse(t.trim());
-                _set((p) => p.copyWith(
-                    fireWatchAfterMin: v != null && v >= 0 ? v : null));
-              },
+              helper: context.tr(
+                pl: 'Czas z zezwolenia / instrukcji zakładu.',
+                en: 'Time from the permit / site procedure.',
+              ),
+              builder: (fieldLabel, fieldHelper) => TextField(
+                key: const ValueKey('hw-f-watchMin'),
+                controller: _watchMin,
+                keyboardType: numberKeyboard(decimal: false),
+                inputFormatters: numberInputFormatters(decimal: false),
+                decoration: InputDecoration(
+                  labelText: fieldLabel,
+                  suffixText: 'min',
+                  helperText: fieldHelper,
+                ),
+                onChanged: (t) {
+                  final v = int.tryParse(t.trim());
+                  _set(
+                    (p) => p.copyWith(fireWatchAfterMin: v != null && v >= 0 ? v : null),
+                  );
+                },
+              ),
             ),
           ]),
           QuoteSection(
             title: context.tr(pl: 'Uwagi', en: 'Notes'),
             children: [
-              TextField(
-                key: const ValueKey('hw-f-notes'),
-                controller: _notes,
-                minLines: 2,
-                maxLines: 6,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: InputDecoration(
-                  labelText: context.tr(
-                      pl: 'Dodatkowe zabezpieczenia, ustalenia',
-                      en: 'Extra precautions, arrangements'),
+              FieldCaption(
+                label: context.tr(
+                  pl: 'Dodatkowe zabezpieczenia, ustalenia',
+                  en: 'Extra precautions, arrangements',
                 ),
-                onChanged: (t) => _set((p) => p.copyWith(notes: t)),
+                builder: (fieldLabel, _) => TextField(
+                  key: const ValueKey('hw-f-notes'),
+                  controller: _notes,
+                  minLines: 2,
+                  maxLines: 6,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: InputDecoration(labelText: fieldLabel),
+                  onChanged: (t) => _set((p) => p.copyWith(notes: t)),
+                ),
               ),
             ],
           ),
@@ -629,7 +641,7 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
             text: hotWorkDisclaimer(en: en),
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -638,14 +650,17 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
       {int maxLines = 1, String? hint}) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: TextField(
-        key: ValueKey('hw-f-$key'),
-        controller: c,
-        minLines: 1,
-        maxLines: maxLines,
-        textCapitalization: TextCapitalization.sentences,
-        decoration: InputDecoration(labelText: label, hintText: hint),
-        onChanged: onChanged,
+      child: FieldCaption(
+        label: label,
+        builder: (fieldLabel, _) => TextField(
+          key: ValueKey('hw-f-$key'),
+          controller: c,
+          minLines: 1,
+          maxLines: maxLines,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: InputDecoration(labelText: fieldLabel, hintText: hint),
+          onChanged: onChanged,
+        ),
       ),
     );
   }
@@ -803,29 +818,37 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
               'permitted value comes from the permit / site procedure. The '
               'latest reading decides the status.'),
       children: [
-        TextField(
-          key: const ValueKey('hw-limit'),
-          controller: _limit,
-          keyboardType: numberKeyboard(),
-          inputFormatters: numberInputFormatters(),
-          decoration: InputDecoration(
-            labelText: context.tr(
-                pl: 'Dopuszczalne wg zezwolenia',
-                en: 'Permitted per the permit'),
-            suffixText: unit,
-            // 10 % DGW — rozp. MSWiA z 7.06.2010, § 36 ust. 2; 0–5 % —
-            // progi spotykane w instrukcjach zakładów (hot_work_sources.dart).
-            helperText: context.tr(
-                pl: 'Wynik nie może przekraczać tej wartości. Przepis: nie '
-                    'więcej niż 10 % DGW (§ 36 ust. 2 rozp. MSWiA); zakład '
-                    'może wymagać mniej (0–5 %).',
-                en: 'Readings must not exceed this value. Polish regulation: '
-                    'not above 10 % LEL (§ 36(2)); sites may require less '
-                    '(0–5 %).'),
-            helperMaxLines: 4,
-            errorText: _limitError(_limit.text),
+        FieldCaption(
+          label: context.tr(
+            pl: 'Dopuszczalne wg zezwolenia',
+            en: 'Permitted per the permit',
           ),
-          onChanged: (t) => _set((p) => p.copyWith(dgwLimitPct: _limitPct(t))),
+          helper: context.tr(
+            pl:
+                'Wynik nie może przekraczać tej wartości. Przepis: nie '
+                'więcej niż 10 % DGW (§ 36 ust. 2 rozp. MSWiA); zakład '
+                'może wymagać mniej (0–5 %).',
+            en:
+                'Readings must not exceed this value. Polish regulation: '
+                'not above 10 % LEL (§ 36(2)); sites may require less '
+                '(0–5 %).',
+          ),
+          builder: (fieldLabel, fieldHelper) => TextField(
+            key: const ValueKey('hw-limit'),
+            controller: _limit,
+            keyboardType: numberKeyboard(),
+            inputFormatters: numberInputFormatters(),
+            decoration: InputDecoration(
+              labelText: fieldLabel,
+              suffixText: unit,
+              // 10 % DGW — rozp. MSWiA z 7.06.2010, § 36 ust. 2; 0–5 % —
+              // progi spotykane w instrukcjach zakładów (hot_work_sources.dart).
+              helperText: fieldHelper,
+              helperMaxLines: 4,
+              errorText: _limitError(_limit.text),
+            ),
+            onChanged: (t) => _set((p) => p.copyWith(dgwLimitPct: _limitPct(t))),
+          ),
         ),
         const SizedBox(height: 12),
         if (_p.measurements.isEmpty)
@@ -843,26 +866,32 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
           ),
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
-          child: TextField(
-            key: const ValueKey('hw-maxage'),
-            controller: _maxAge,
-            keyboardType: numberKeyboard(decimal: false),
-            inputFormatters: numberInputFormatters(decimal: false),
-            decoration: InputDecoration(
-              labelText: context.tr(
-                  pl: 'Pomiar ważny przez', en: 'Gas test valid for'),
-              suffixText: 'min',
-              hintText: '$kHotWorkMeasurementMaxAgeMin',
-              helperText: context.tr(
-                  pl: 'Puste = $kHotWorkMeasurementMaxAgeMin min (wartość '
-                      'przyjęta w aplikacji). Starszy pomiar = brak pomiaru.',
-                  en: 'Empty = $kHotWorkMeasurementMaxAgeMin min (value '
-                      'adopted by the app). An older reading counts as none.'),
-              helperMaxLines: 3,
-              errorText: _maxAgeError(en),
-              errorMaxLines: 3,
+          child: FieldCaption(
+            label: context.tr(pl: 'Pomiar ważny przez', en: 'Gas test valid for'),
+            helper: context.tr(
+              pl:
+                  'Puste = $kHotWorkMeasurementMaxAgeMin min (wartość '
+                  'przyjęta w aplikacji). Starszy pomiar = brak pomiaru.',
+              en:
+                  'Empty = $kHotWorkMeasurementMaxAgeMin min (value '
+                  'adopted by the app). An older reading counts as none.',
             ),
-            onChanged: _onMaxAgeText,
+            builder: (fieldLabel, fieldHelper) => TextField(
+              key: const ValueKey('hw-maxage'),
+              controller: _maxAge,
+              keyboardType: numberKeyboard(decimal: false),
+              inputFormatters: numberInputFormatters(decimal: false),
+              decoration: InputDecoration(
+                labelText: fieldLabel,
+                suffixText: 'min',
+                hintText: '$kHotWorkMeasurementMaxAgeMin',
+                helperText: fieldHelper,
+                helperMaxLines: 3,
+                errorText: _maxAgeError(en),
+                errorMaxLines: 3,
+              ),
+              onChanged: _onMaxAgeText,
+            ),
           ),
         ),
         for (final (i, m) in _p.measurements.indexed)
@@ -879,19 +908,22 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
           ),
         const SizedBox(height: 4),
         FieldPair(
-          left: TextField(
-            key: const ValueKey('hw-meas-dgw'),
-            controller: _measDgw,
-            keyboardType: numberKeyboard(),
-            inputFormatters: numberInputFormatters(),
-            decoration: InputDecoration(
-              labelText: context.tr(pl: 'Wynik pomiaru', en: 'Reading'),
-              suffixText: unit,
-              errorText: _pctError(_measDgw.text),
+          left: FieldCaption(
+            label: context.tr(pl: 'Wynik pomiaru', en: 'Reading'),
+            builder: (fieldLabel, _) => TextField(
+              key: const ValueKey('hw-meas-dgw'),
+              controller: _measDgw,
+              keyboardType: numberKeyboard(),
+              inputFormatters: numberInputFormatters(),
+              decoration: InputDecoration(
+                labelText: fieldLabel,
+                suffixText: unit,
+                errorText: _pctError(_measDgw.text),
+              ),
+              onChanged: (_) {
+                if (_session.isCurrent) setState(() {});
+              },
             ),
-            onChanged: (_) {
-              if (_session.isCurrent) setState(() {});
-            },
           ),
           right: _PickButton(
             key: const ValueKey('hw-meas-time'),
@@ -907,13 +939,15 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
           ),
         ),
         const SizedBox(height: 10),
-        TextField(
-          key: const ValueKey('hw-meas-note'),
-          controller: _measNote,
-          decoration: InputDecoration(
-            labelText: context.tr(
-                pl: 'Miejsce / uwagi (np. studzienka, O₂)',
-                en: 'Place / notes (e.g. drain, O₂)'),
+        FieldCaption(
+          label: context.tr(
+            pl: 'Miejsce / uwagi (np. studzienka, O₂)',
+            en: 'Place / notes (e.g. drain, O₂)',
+          ),
+          builder: (fieldLabel, _) => TextField(
+            key: const ValueKey('hw-meas-note'),
+            controller: _measNote,
+            decoration: InputDecoration(labelText: fieldLabel),
           ),
         ),
         const SizedBox(height: 10),

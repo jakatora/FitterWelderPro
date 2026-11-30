@@ -7,6 +7,7 @@ import '../data/nps_dn_od_r.dart';
 import '../app_navigator.dart';
 import '../assistant/core/assistant_panel_controller.dart';
 import '../features/bolt_kit/bolt_kit_page.dart';
+import '../features/pid_model/pid_model_page.dart';
 import '../features/cone_layout/cone_layout_page.dart';
 import '../features/confined_space/confined_space_page.dart';
 import '../features/cooling_time/cooling_time_page.dart';
@@ -47,7 +48,6 @@ import '../features/quotes/quote_list_page.dart';
 import '../features/wps/wps_library_page.dart';
 import '../i18n/app_language.dart';
 import '../legal/legal_texts.dart';
-import '../screens/ai_chat_screen.dart';
 import '../screens/bolt_torque_screen.dart';
 import '../screens/chat_screen.dart';
 import '../screens/component_library_screen.dart';
@@ -125,7 +125,9 @@ enum ToolGroup {
   weldParams(ToolSection.welder, 'Parametry spawania', 'Welding parameters'),
   weldCalculators(ToolSection.welder, 'Kalkulatory', 'Calculators'),
   inspection(
-      ToolSection.welder, 'Kontrola i dokumentacja', 'Inspection and records'),
+      ToolSection.welder, 'Kontrola i badania', 'Inspection and testing'),
+  safety(ToolSection.welder, 'Bezpieczeństwo pracy', 'Work safety'),
+  documentation(ToolSection.welder, 'Dokumentacja i uprawnienia', 'Records and qualifications'),
   stainlessFinish(
       ToolSection.welder, 'Wykończenie nierdzewki', 'Stainless finishing'),
   costing(ToolSection.welder, 'Wyceny i koszty', 'Quotes and costs');
@@ -226,6 +228,19 @@ final List<ToolSpec> kToolRegistry = [
       'bom',
       'material'
     ],
+  ),
+  ToolSpec(
+    id: 'pid_model',
+    group: ToolGroup.cutProjects,
+    titlePl: 'Schemat P&ID w 3D',
+    titleEn: 'P&ID drawing in 3D',
+    subtitlePl: 'Wczytaj schemat i obejrzyj trasy rur w 3D',
+    subtitleEn: 'Open a schematic and inspect pipe routes in 3D',
+    icon: Icons.view_in_ar_outlined,
+    color: const Color(0xFF268477),
+    builder: (_) => const PidModelPage(),
+    keywordsPl: const ['pid', 'p&id', 'schemat', 'model 3d', 'zdjęcie', 'rysunek'],
+    keywordsEn: const ['pid', 'p&id', 'schematic', 'model', 'drawing'],
   ),
   ToolSpec(
     id: 'iso_notebook',
@@ -1059,8 +1074,8 @@ final List<ToolSpec> kToolRegistry = [
     group: ToolGroup.supportsFlanges,
     titlePl: 'Moment śrub',
     titleEn: 'Bolt torque',
-    subtitlePl: 'Kołnierze: B7 / B7M / B16 / B8M',
-    subtitleEn: 'Flanges: B7 / B7M / B16 / B8M',
+    subtitlePl: 'Śruby metryczne M8–M36 i calowe ASME',
+    subtitleEn: 'Metric M8–M36 and ASME inch bolts',
     icon: Icons.build_outlined,
     color: const Color(0xFFE8C14B),
     builder: (_) => const BoltTorqueScreen(),
@@ -1333,40 +1348,6 @@ final List<ToolSpec> kToolRegistry = [
       'dilution'
     ],
   ),
-  // Asystent: pytania (serwer, po zgodzie) i zapis parametrów głosem (offline).
-  // Bez `needsAccount` — tryb „Wykonaj" działa bez sieci i bez zgody; zgodę na
-  // wysyłanie pytań ekran zbiera sam przy pierwszym pytaniu.
-  ToolSpec(
-    id: 'assistant',
-    group: ToolGroup.weldParams,
-    titlePl: 'Asystent',
-    titleEn: 'Assistant',
-    subtitlePl: 'Zapis parametrów głosem, pytania',
-    subtitleEn: 'Save parameters by voice, questions',
-    icon: Icons.record_voice_over_outlined,
-    color: const Color(0xFF26A69A),
-    builder: (_) => const AiChatScreen(),
-    keywordsPl: const [
-      'asystent',
-      'ai',
-      'glos',
-      'glosowy',
-      'mikrofon',
-      'dyktowanie',
-      'pytanie',
-      'zapisz parametr'
-    ],
-    keywordsEn: const [
-      'assistant',
-      'ai',
-      'voice',
-      'microphone',
-      'dictation',
-      'question',
-      'save parameter'
-    ],
-  ),
-
   // ── Spawacz · Kalkulatory ────────────────────────────────────────────────
   // Heat input i podgrzewanie mają jedno wejście: ekran „Heat input i CE".
   // Kafel poniżej prowadzi do pozostałych kalkulatorów spawacza i otwiera je
@@ -1973,7 +1954,7 @@ final List<ToolSpec> kToolRegistry = [
   ),
   ToolSpec(
     id: 'hot_work',
-    group: ToolGroup.inspection,
+    group: ToolGroup.safety,
     titlePl: 'Prace pożarowo niebezpieczne',
     titleEn: 'Hot work permit',
     subtitlePl: 'Zezwolenie, checklista stanowiska, pomiar DGW, protokół PDF',
@@ -2005,7 +1986,7 @@ final List<ToolSpec> kToolRegistry = [
   ),
   ToolSpec(
     id: 'confined_space',
-    group: ToolGroup.inspection,
+    group: ToolGroup.safety,
     titlePl: 'Przestrzeń zamknięta: wejście i spawanie',
     titleEn: 'Confined space: entry and welding',
     subtitlePl: 'Zbiornik, studzienka: lista, pomiar O₂/DGW/CO/H₂S, PDF',
@@ -2048,7 +2029,7 @@ final List<ToolSpec> kToolRegistry = [
   ),
   ToolSpec(
     id: 'fume',
-    group: ToolGroup.inspection,
+    group: ToolGroup.safety,
     titlePl: 'Dymy spawalnicze i odciąg',
     titleEn: 'Welding fume and extraction',
     subtitlePl: 'Zasięg ssawki, NDS dymu, maska / nawiew, lista stanowiska',
@@ -2101,7 +2082,7 @@ final List<ToolSpec> kToolRegistry = [
   ),
   ToolSpec(
     id: 'rigging',
-    group: ToolGroup.inspection,
+    group: ToolGroup.safety,
     titlePl: 'Zawiesia i podwieszanie',
     titleEn: 'Slings and rigging',
     subtitlePl:
@@ -2152,7 +2133,7 @@ final List<ToolSpec> kToolRegistry = [
   ),
   ToolSpec(
     id: 'grinding',
-    group: ToolGroup.inspection,
+    group: ToolGroup.safety,
     titlePl: 'Tarcze i szlifierki',
     titleEn: 'Discs and grinders',
     subtitlePl:
@@ -2250,7 +2231,7 @@ final List<ToolSpec> kToolRegistry = [
   ),
   ToolSpec(
     id: 'weld_journal',
-    group: ToolGroup.inspection,
+    group: ToolGroup.documentation,
     titlePl: 'Dziennik spoin',
     titleEn: 'Weld journal',
     subtitlePl: 'Weld map BPE, numeracja, śledzenie',
@@ -2280,7 +2261,7 @@ final List<ToolSpec> kToolRegistry = [
   // kwalifikacją procedury i należy do WPS (następny wpis).
   ToolSpec(
     id: 'welder_exam',
-    group: ToolGroup.inspection,
+    group: ToolGroup.documentation,
     titlePl: 'Egzamin spawacza: pytania',
     titleEn: 'Welder exam: questions',
     subtitlePl:
@@ -2312,7 +2293,7 @@ final List<ToolSpec> kToolRegistry = [
   ),
   ToolSpec(
     id: 'qualification_range',
-    group: ToolGroup.inspection,
+    group: ToolGroup.documentation,
     titlePl: 'Zakres uprawnień z próbki',
     titleEn: 'Qualification range from test',
     subtitlePl: 'ISO 9606-1: grubość, średnica, pozycje, FM z próbki',
@@ -2342,7 +2323,7 @@ final List<ToolSpec> kToolRegistry = [
   ),
   ToolSpec(
     id: 'welder_certificates',
-    group: ToolGroup.inspection,
+    group: ToolGroup.documentation,
     titlePl: 'Uprawnienia spawacza',
     titleEn: 'Welder qualifications',
     subtitlePl: 'ISO 9606-1 / WPQ: ważność, potwierdzenia co 6 mies.',
@@ -2370,7 +2351,7 @@ final List<ToolSpec> kToolRegistry = [
   ),
   ToolSpec(
     id: 'wps_library',
-    group: ToolGroup.inspection,
+    group: ToolGroup.documentation,
     titlePl: 'Biblioteka WPS',
     titleEn: 'WPS library',
     subtitlePl: 'Instrukcje spawania, zakresy, WPQR/PQR, eksport JSON',
@@ -2390,7 +2371,7 @@ final List<ToolSpec> kToolRegistry = [
   ),
   ToolSpec(
     id: 'work_progress',
-    group: ToolGroup.inspection,
+    group: ToolGroup.documentation,
     titlePl: 'Postęp robót',
     titleEn: 'Work progress',
     subtitlePl:
@@ -2436,7 +2417,7 @@ final List<ToolSpec> kToolRegistry = [
   ),
   ToolSpec(
     id: 'weld_symbols',
-    group: ToolGroup.inspection,
+    group: ToolGroup.documentation,
     titlePl: 'Symbole spawalnicze',
     titleEn: 'Welding symbols',
     subtitlePl: 'Czytnik rysunku: strona, rowek, a/z, n × l (e)',
@@ -2514,7 +2495,7 @@ final List<ToolSpec> kToolRegistry = [
   ),
   ToolSpec(
     id: 'instruments',
-    group: ToolGroup.inspection,
+    group: ToolGroup.documentation,
     titlePl: 'Przyrządy i kalibracja',
     titleEn: 'Instruments and calibration',
     subtitlePl: 'Spawarki, manometry, termometry — terminy, przypomnienia',
@@ -2552,7 +2533,7 @@ final List<ToolSpec> kToolRegistry = [
   ),
   ToolSpec(
     id: 'coupon_log',
-    group: ToolGroup.inspection,
+    group: ToolGroup.documentation,
     titlePl: 'Log kuponów',
     titleEn: 'Coupon log',
     subtitlePl: 'Próbki spawów dnia',
@@ -2636,8 +2617,8 @@ final List<ToolSpec> kToolRegistry = [
     group: ToolGroup.costing,
     titlePl: 'Wyceny spawalnicze',
     titleEn: 'Welding quotes',
-    subtitlePl: 'Koszt roboty: godziny, spoiwo, gaz, NDT → oferta PDF',
-    subtitleEn: 'Job cost: hours, filler, gas, NDT → PDF quote',
+    subtitlePl: 'Koszt pracy, spoiwa, gazu i badań NDT. Oferta PDF.',
+    subtitleEn: 'Labour, filler, gas and NDT costs. PDF quote.',
     icon: Icons.request_quote_outlined,
     color: const Color(0xFF35C88B),
     builder: (_) => const QuoteListPage(),
@@ -2774,6 +2755,12 @@ List<ToolSpec> toolsInGroup(ToolGroup group) =>
 List<ToolGroup> groupsOf(ToolSection section) => ToolGroup.values
     .where((g) => g.section == section && toolsInGroup(g).isNotEmpty)
     .toList(growable: false);
+
+String toolGroupNavigationId(ToolGroup group) => 'tool_group:${group.name}';
+
+ToolGroup? toolGroupForNavigationId(String id) => ToolGroup.values
+    .where((group) => toolGroupNavigationId(group) == id && toolsInGroup(group).isNotEmpty)
+    .firstOrNull;
 
 /// Rozwiązuje zapisane identyfikatory na dostępne narzędzia, po cichu
 /// pomijając nieznane i ukryte.
@@ -3102,8 +3089,8 @@ final List<NavEntry> kNavEntries = [
   ),
   NavEntry(
     id: 'professional_profile',
-    titlePl: 'Profil zawodowy z asystentem',
-    titleEn: 'Professional profile with assistant',
+    titlePl: 'Profil zawodowy',
+    titleEn: 'Professional profile',
     subtitlePl: 'Zawód, doświadczenie i kwalifikacje',
     subtitleEn: 'Profession, experience and qualifications',
     icon: Icons.badge_outlined,
@@ -3111,12 +3098,12 @@ final List<NavEntry> kNavEntries = [
     keywordsPl: const [
       'zawod',
       'doswiadczenie',
-      'profil zawodowy z asystentem'
+      'profil zawodowy'
     ],
     keywordsEn: const [
       'profession',
       'experience',
-      'professional profile with assistant'
+      'professional profile'
     ],
     open: (context) => Navigator.of(context).push(MaterialPageRoute<void>(
         settings: const RouteSettings(name: 'tool:professional_profile'),
@@ -3184,8 +3171,8 @@ final List<NavEntry> kNavEntries = [
     id: 'terms',
     titlePl: 'Regulamin',
     titleEn: 'Terms of Use',
-    subtitlePl: 'Zasady czatu, skanera i asystenta',
-    subtitleEn: 'Rules for chat, scanner and assistant',
+    subtitlePl: 'Zasady czatu i skanera',
+    subtitleEn: 'Chat and scanner policies',
     icon: Icons.description_outlined,
     color: const Color(0xFF9BA3C7),
     keywordsPl: const ['zasady', 'regulamin', 'warunki', 'moderacja'],

@@ -7,6 +7,9 @@ import '../../i18n/app_language.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/number_field.dart';
 import '../../widgets/local_record_scope.dart';
+import '../../widgets/field_caption.dart';
+
+export '../../widgets/field_pair.dart' show FieldPair;
 
 /// Liczba wpisana w polu formularza („1,5" albo „1.5"); `null` dla pustego.
 /// Tekst, który nie jest liczbą, też daje `null` — walidator [decimalValidator]
@@ -51,22 +54,26 @@ class DecimalField extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => TextFormField(
-        controller: controller,
-        // Klawiatura z przecinkiem także na iOS + ten sam filtr co w całej
-        // aplikacji (widgets/number_field.dart). Bez minusa: zakresy,
-        // temperatury min/max i energia liniowa są tu nieujemne.
-        keyboardType: numberKeyboard(),
-        inputFormatters: numberInputFormatters(),
-        decoration: InputDecoration(
-          labelText: label,
-          suffixText: unit,
-          helperText: helper,
-          helperMaxLines: 3,
-          border: const OutlineInputBorder(),
-        ),
-        validator: decimalValidator(context),
-      );
+  Widget build(BuildContext context) => FieldCaption(
+    label: label,
+    helper: helper,
+    builder: (fieldLabel, fieldHelper) => TextFormField(
+      controller: controller,
+      // Klawiatura z przecinkiem także na iOS + ten sam filtr co w całej
+      // aplikacji (widgets/number_field.dart). Bez minusa: zakresy,
+      // temperatury min/max i energia liniowa są tu nieujemne.
+      keyboardType: numberKeyboard(),
+      inputFormatters: numberInputFormatters(),
+      decoration: InputDecoration(
+        labelText: fieldLabel,
+        suffixText: unit,
+        helperText: fieldHelper,
+        helperMaxLines: 3,
+        border: const OutlineInputBorder(),
+      ),
+      validator: decimalValidator(context),
+    ),
+  );
 }
 
 /// Pole tekstowe jednoliniowe.
@@ -87,18 +94,22 @@ class PlainField extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => TextFormField(
-        controller: controller,
-        maxLines: maxLines,
-        minLines: 1,
-        maxLength: maxLength,
-        decoration: InputDecoration(
-          labelText: label,
-          helperText: helper,
-          helperMaxLines: 3,
-          border: const OutlineInputBorder(),
-        ),
-      );
+  Widget build(BuildContext context) => FieldCaption(
+    label: label,
+    helper: helper,
+    builder: (fieldLabel, fieldHelper) => TextFormField(
+      controller: controller,
+      maxLines: maxLines,
+      minLines: 1,
+      maxLength: maxLength,
+      decoration: InputDecoration(
+        labelText: fieldLabel,
+        helperText: fieldHelper,
+        helperMaxLines: 3,
+        border: const OutlineInputBorder(),
+      ),
+    ),
+  );
 }
 
 /// Data z kalendarza, z możliwością wyczyszczenia.
@@ -148,25 +159,29 @@ class DateField extends StatelessWidget {
   Widget build(BuildContext context) => InkWell(
         onTap: () => _pick(context),
         borderRadius: BorderRadius.circular(4),
-        child: InputDecorator(
-          decoration: InputDecoration(
-            labelText: label,
-            helperText: helper,
-            helperMaxLines: 3,
-            border: const OutlineInputBorder(),
-            suffixIcon: value == null
-                ? const Icon(Icons.calendar_today)
-                : IconButton(
-                    tooltip: context.tr(pl: 'Wyczyść', en: 'Clear'),
-                    icon: const Icon(Icons.clear),
-                    onPressed: () => onChanged(null),
-                  ),
-          ),
-          child: Text(
-            value == null
-                ? context.tr(pl: 'Nie ustawiono', en: 'Not set')
-                : formatIsoDate(value!),
-            style: TextStyle(color: value == null ? kTextMut : null),
+        child: FieldCaption(
+          label: label,
+          helper: helper,
+          builder: (fieldLabel, fieldHelper) => InputDecorator(
+            decoration: InputDecoration(
+              labelText: fieldLabel,
+              helperText: fieldHelper,
+              helperMaxLines: 3,
+              border: const OutlineInputBorder(),
+              suffixIcon: value == null
+                  ? const Icon(Icons.calendar_today)
+                  : IconButton(
+                      tooltip: context.tr(pl: 'Wyczyść', en: 'Clear'),
+                      icon: const Icon(Icons.clear),
+                      onPressed: () => onChanged(null),
+                    ),
+            ),
+            child: Text(
+              value == null
+                  ? context.tr(pl: 'Nie ustawiono', en: 'Not set')
+                  : formatIsoDate(value!),
+              style: TextStyle(color: value == null ? kTextMut : null),
+            ),
           ),
         ),
       );
@@ -184,28 +199,11 @@ class FormSectionTitle extends StatelessWidget {
           text.toUpperCase(),
           style: const TextStyle(
             color: kTextSec,
-            fontSize: 11.5,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 1.1,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.7,
           ),
         ),
-      );
-}
-
-/// Dwa pola obok siebie (min – max).
-class FieldPair extends StatelessWidget {
-  final Widget left;
-  final Widget right;
-  const FieldPair({super.key, required this.left, required this.right});
-
-  @override
-  Widget build(BuildContext context) => Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(child: left),
-          const SizedBox(width: 10),
-          Expanded(child: right),
-        ],
       );
 }
 

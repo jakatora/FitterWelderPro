@@ -12,6 +12,7 @@
 // z obu źródeł i rozjaśniaj, ale nie poniżej minimum OSHA ani EN 169 − 1.
 // Bez zapisu i bez bazy.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -26,6 +27,7 @@ import '../../utils/haptic.dart';
 import '../../widgets/number_field.dart';
 import '../../widgets/readout.dart';
 import '../quotes/quote_widgets.dart';
+import '../../widgets/workspace_body.dart';
 
 /// Udostępnienie tekstu — wstrzykiwane w testach.
 typedef ShadeShareText = Future<void> Function(String text, String subject);
@@ -173,11 +175,11 @@ class _ShadePageState extends State<ShadePage>
     final advice = computeShade(input);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
           title: Text(context.tr(
               pl: 'Filtr przyłbicy: stopień zaciemnienia',
               en: 'Welding filter: shade number'))),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         key: const ValueKey('shade-list'),
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -248,7 +250,7 @@ class _ShadePageState extends State<ShadePage>
             ),
           ),
         ],
-      ),
+      )),
     );
   }
 

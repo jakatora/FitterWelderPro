@@ -1,4 +1,7 @@
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
+import '../widgets/workspace_body.dart';
+import '../widgets/fitter_size_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/pipe_schedules.dart';
@@ -11,11 +14,13 @@ import '../utils/clipboard_helper.dart';
 const _kCard = Color(0xFF141821);
 const _kBorder = Color(0xFF2A3140);
 const _kOrange = Color(0xFFFF8E1E);
-const _kBlue = Color(0xFF4A9EFF);
 const _kMuted = kTextMut; // token motywu (kontrast ≥ 4,5:1)
 
 /// What the table cells show.
 enum ScheduleView { wall, inside, mass }
+
+bool _knownSchedule(String value) =>
+    kSchedulesCarbon.contains(value) || kSchedulesStainless.contains(value);
 
 /// Wall thickness lookup per ASME B36.10M (CS: STD, 40, 80, 160, XS, XXS) and
 /// ASME B36.19M (SS: 5S, 10S, 40S, 80S). Long-press a cell to copy.
@@ -47,7 +52,7 @@ class _PipeScheduleScreenState extends State<PipeScheduleScreen>
       rejected.add('dn');
     }
     if (fields.containsKey('schedule') &&
-        (sch is! String || !kSchedules.contains(sch))) {
+        (sch is! String || !_knownSchedule(sch))) {
       rejected.add('schedule');
     }
     if (rejected.isNotEmpty || !mounted) {
@@ -84,7 +89,11 @@ class _PipeScheduleScreenState extends State<PipeScheduleScreen>
       _q = 'DN${widget.initialDn}';
       _filter.text = _q;
     }
-    _assistantSchedule = widget.initialSchedule;
+    final initial = widget.initialSchedule;
+    if (initial != null && _knownSchedule(initial)) {
+      _assistantSchedule = initial;
+      _stainless = kSchedulesStainless.contains(initial);
+    }
     _loadPrefs().then((_) => markReady(), onError: (Object e, StackTrace s) {
       debugPrint('PipeSchedule preferences: ${e.runtimeType}');
       markReady();
@@ -97,10 +106,8 @@ class _PipeScheduleScreenState extends State<PipeScheduleScreen>
     final view = prefs.getString(_kPrefView);
     final showMass = prefs.getBool(_kPrefShowMass); // pre-ID versions
     final stainless = prefs.getBool(_kPrefStainless);
-    if (view == null &&
-        showMass == null &&
-        stainless == null &&
-        widget.initialSchedule == null) {
+    if (_assistantSchedule != null ||
+        (view == null && showMass == null && stainless == null)) {
       return;
     }
     setState(() {
@@ -111,9 +118,6 @@ class _PipeScheduleScreenState extends State<PipeScheduleScreen>
         _view = ScheduleView.mass;
       }
       if (stainless != null) _stainless = stainless;
-      if (widget.initialSchedule != null) {
-        _stainless = kSchedulesStainless.contains(widget.initialSchedule);
-      }
     });
   }
 
@@ -145,139 +149,168 @@ class _PipeScheduleScreenState extends State<PipeScheduleScreen>
           ]
         : schedulesFor(stainless: _stainless);
     final rows = _rows;
+    final width = MediaQuery.sizeOf(context).width;
+    final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
+    final compact = width - 48 < (80 + 42 * schedules.length) * scale;
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(
+        context,
         title: Text(context.tr(
             pl: 'Grubości ścianek / Sch', en: 'Wall thickness / Sch')),
       ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-            child: TextField(
-              controller: _filter,
-              textInputAction: TextInputAction.search,
-              onSubmitted: (_) => FocusScope.of(context).unfocus(),
-              decoration: InputDecoration(
-                prefixIcon: const Icon(Icons.search, size: 20),
-                hintText: context.tr(
-                    pl: 'Szukaj: DN50, 2", 2 cale, 100…',
-                    en: 'Search: DN50, 2", 2 in, 100…'),
-                isDense: true,
-              ),
-              onChanged: (v) => setState(() => _q = v),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                ChoiceChip(
-                  label:
-                      Text(context.tr(pl: 'CS — B36.10M', en: 'CS — B36.10M')),
-                  selected: !_stainless,
-                  onSelected: (_) {
-                    setState(() => _stainless = false);
-                    _savePrefs();
-                  },
-                ),
-                ChoiceChip(
-                  label:
-                      Text(context.tr(pl: 'SS — B36.19M', en: 'SS — B36.19M')),
-                  selected: _stainless,
-                  onSelected: (_) {
-                    setState(() => _stainless = true);
-                    _savePrefs();
-                  },
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                for (final v in ScheduleView.values)
-                  ChoiceChip(
-                    label: Text(switch (v) {
-                      ScheduleView.wall =>
-                        context.tr(pl: 'Ścianka mm', en: 'Wall mm'),
-                      ScheduleView.inside =>
-                        context.tr(pl: 'ID mm', en: 'ID mm'),
-                      ScheduleView.mass => 'kg/m',
-                    }),
-                    selected: _view == v,
-                    onSelected: (_) {
-                      setState(() => _view = v);
-                      _savePrefs();
-                    },
+      body: WorkspaceBody(
+          maxWidth: 900,
+          child: CustomScrollView(
+            slivers: [
+              SliverToBoxAdapter(
+                  child: Column(children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                  child: TextField(
+                    controller: _filter,
+                    textInputAction: TextInputAction.search,
+                    onSubmitted: (_) => FocusScope.of(context).unfocus(),
+                    decoration: InputDecoration(
+                      prefixIcon: const Icon(Icons.search, size: 20),
+                      suffixIcon: _q.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: context.tr(
+                                  pl: 'Wyczyść wyszukiwanie',
+                                  en: 'Clear search'),
+                              onPressed: () {
+                                _filter.clear();
+                                setState(() => _q = '');
+                              },
+                              icon: const Icon(Icons.clear),
+                            ),
+                      hintText: context.tr(
+                          pl: 'Szukaj: DN50, 2", 2 cale, 100…',
+                          en: 'Search: DN50, 2", 2 in, 100…'),
+                      isDense: true,
+                    ),
+                    onChanged: (v) => setState(() => _q = v),
                   ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                _caption(context),
-                style: const TextStyle(color: _kMuted, fontSize: 11),
-              ),
-            ),
-          ),
-          const SizedBox(height: 4),
-          _Header(schedules: schedules),
-          Expanded(
-            child: rows.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 32),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.search_off,
-                              size: 48, color: _kMuted),
-                          const SizedBox(height: 12),
-                          Text(
-                            context.tr(
-                                pl: 'Brak wyników dla "${_q.trim()}"',
-                                en: 'No results for "${_q.trim()}"'),
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                                color: Color(0xFFE7ECF3),
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            context.tr(
-                                pl: 'Spróbuj: DN50, 2", 100',
-                                en: 'Try: DN50, 2", 100'),
-                            textAlign: TextAlign.center,
-                            style:
-                                const TextStyle(color: _kMuted, fontSize: 12),
-                          ),
-                        ],
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      ChoiceChip(
+                        label: Text(
+                            context.tr(pl: 'CS — B36.10M', en: 'CS — B36.10M')),
+                        selected: !_stainless,
+                        onSelected: (_) {
+                          setState(() => _stainless = false);
+                          _savePrefs();
+                        },
+                      ),
+                      ChoiceChip(
+                        label: Text(
+                            context.tr(pl: 'SS — B36.19M', en: 'SS — B36.19M')),
+                        selected: _stainless,
+                        onSelected: (_) {
+                          setState(() => _stainless = true);
+                          _savePrefs();
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      for (final v in ScheduleView.values)
+                        ChoiceChip(
+                          label: Text(switch (v) {
+                            ScheduleView.wall =>
+                              context.tr(pl: 'Ścianka mm', en: 'Wall mm'),
+                            ScheduleView.inside =>
+                              context.tr(pl: 'ID mm', en: 'ID mm'),
+                            ScheduleView.mass => 'kg/m',
+                          }),
+                          selected: _view == v,
+                          onSelected: (_) {
+                            setState(() => _view = v);
+                            _savePrefs();
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+                if (!compact)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        _caption(context),
+                        style: TextStyle(
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant,
+                            fontSize: 11),
                       ),
                     ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(8, 4, 8, 16),
+                  ),
+                if (!compact && rows.isNotEmpty) const FitterTableHint(),
+                if (!compact) _Header(schedules: schedules),
+              ])),
+              if (rows.isEmpty)
+                SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 32),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.search_off,
+                                size: 48, color: _kMuted),
+                            const SizedBox(height: 12),
+                            Text(
+                              context.tr(
+                                  pl: 'Brak wyników dla "${_q.trim()}"',
+                                  en: 'No results for "${_q.trim()}"'),
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                  color: Color(0xFFE7ECF3),
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              context.tr(
+                                  pl: 'Spróbuj: DN50, 2", 100',
+                                  en: 'Try: DN50, 2", 100'),
+                              textAlign: TextAlign.center,
+                              style:
+                                  const TextStyle(color: _kMuted, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ))
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(8, 4, 8, 16),
+                  sliver: SliverList.builder(
                     itemCount: rows.length,
                     itemBuilder: (_, i) => _Row(
                       row: rows[i],
+                      compact: compact,
                       schedules: schedules,
                       view: _view,
                       stainless: _stainless,
                     ),
                   ),
-          ),
-        ],
-      ),
+                ),
+            ],
+          )),
     );
   }
 
@@ -371,11 +404,13 @@ class _Header extends StatelessWidget {
 
 class _Row extends StatelessWidget {
   final PipeRow row;
+  final bool compact;
   final List<String> schedules;
   final ScheduleView view;
   final bool stainless;
   const _Row({
     required this.row,
+    required this.compact,
     required this.schedules,
     required this.view,
     required this.stainless,
@@ -383,20 +418,56 @@ class _Row extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final colors = fitterTableColors(context);
+    void openDetails() {
+        final unit = view == ScheduleView.mass ? 'kg/m' : 'mm';
+        final quantity = switch (view) {
+          ScheduleView.wall => context.tr(pl: 'Grubość ścianki', en: 'Wall thickness'),
+          ScheduleView.inside => context.tr(pl: 'Średnica wewnętrzna', en: 'Inside diameter'),
+          ScheduleView.mass => context.tr(pl: 'Masa rury', en: 'Pipe mass'),
+        };
+        showFitterSizeSheet(context, title: 'DN ${row.dn} · NPS ${row.nps}"',
+          subtitle: '${stainless ? 'ASME B36.19M' : 'ASME B36.10M'} · OD ${row.od.toStringAsFixed(1)} mm · $quantity',
+          readings: [for (final s in schedules) ('Sch $s', switch (_cellText(row, s, view, stainless)) {
+            final value? => '$value $unit',
+            null => null,
+          })],
+        );
+    }
+
+    return FitterSizeRow(
       margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-      decoration: BoxDecoration(
-        color: _kCard,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: _kBorder),
-      ),
-      child: Row(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+      onTap: openDetails,
+      child: compact ? Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Expanded(child: CopyOnLongPress(
+              value: _rowSummary(row, schedules: schedules, view: view, stainless: stainless),
+              label: 'DN${row.dn}', onTap: openDetails,
+              child: Text('DN${row.dn}', style: TextStyle(
+                color: colors.text, fontSize: 16, fontWeight: FontWeight.w800)),
+            )),
+            Icon(Icons.chevron_right, color: colors.muted),
+          ]),
+          Text('OD ${row.od.toStringAsFixed(1)} mm', style: TextStyle(color: colors.muted)),
+          const SizedBox(height: 6),
+          Wrap(spacing: 14, runSpacing: 6, children: [
+            for (final schedule in schedules)
+              if (_cellText(row, schedule, view, stainless) case final value?)
+                CopyOnLongPress(value: value, label: 'DN${row.dn} Sch $schedule', onTap: openDetails,
+                  child: Text('Sch $schedule · $value ${view == ScheduleView.mass ? 'kg/m' : 'mm'}',
+                    style: TextStyle(color: colors.blue, fontWeight: FontWeight.w600))),
+          ]),
+        ],
+      ) : Row(
         children: [
           SizedBox(
             width: 70,
             // Long-press the DN/OD cell to copy the whole row as one line.
             child: CopyOnLongPress(
+              onTap: openDetails,
               value: _rowSummary(row,
                   schedules: schedules, view: view, stainless: stainless),
               label: 'DN${row.dn}',
@@ -404,12 +475,12 @@ class _Row extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('DN${row.dn}',
-                      style: const TextStyle(
-                          color: Color(0xFFE7ECF3),
+                      style: TextStyle(
+                          color: colors.text,
                           fontSize: 13,
                           fontWeight: FontWeight.w800)),
                   Text('Ø ${row.od.toStringAsFixed(1)}',
-                      style: const TextStyle(color: _kMuted, fontSize: 10)),
+                      style: TextStyle(color: colors.muted, fontSize: 10)),
                 ],
               ),
             ),
@@ -417,22 +488,23 @@ class _Row extends StatelessWidget {
           ...schedules.map((s) {
             final txt = _cellText(row, s, view, stainless);
             if (txt == null) {
-              return const Expanded(
+              return Expanded(
                 child: Text('—',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: _kMuted, fontSize: 12)),
+                    style: TextStyle(color: colors.muted, fontSize: 12)),
               );
             }
             return Expanded(
               child: CopyOnLongPress(
+                onTap: openDetails,
                 value: txt,
                 label: 'DN${row.dn} Sch $s',
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Text(txt,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
-                          color: _kBlue,
+                      style: TextStyle(
+                          color: colors.blue,
                           fontSize: 12,
                           fontWeight: FontWeight.w700)),
                 ),

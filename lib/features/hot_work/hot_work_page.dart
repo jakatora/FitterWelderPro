@@ -6,6 +6,7 @@
 // przepisy, instrukcja bezpieczeństwa pożarowego zakładu i zezwolenie
 // wystawione przez zakład (zastrzeżenie na górze ekranu).
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -20,6 +21,7 @@ import '../quotes/quote_widgets.dart' show QuoteNotice, QuoteSection;
 import 'hot_work_edit_page.dart';
 import 'hot_work_store.dart';
 import '../../widgets/local_record_scope.dart';
+import '../../widgets/workspace_body.dart';
 
 class HotWorkPage extends StatelessWidget {
   const HotWorkPage({
@@ -324,11 +326,11 @@ class _HotWorkPageState extends State<_HotWorkBody>
     final items = _items;
     final damage = _damage;
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(
             pl: 'Prace pożarowo niebezpieczne', en: 'Hot work permit')),
       ),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         key: const ValueKey('hw-list'),
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -455,7 +457,7 @@ class _HotWorkPageState extends State<_HotWorkBody>
             ],
           ),
         ],
-      ),
+      )),
     );
   }
 }

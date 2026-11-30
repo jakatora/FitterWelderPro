@@ -1,4 +1,5 @@
 import '../i18n/app_language.dart';
+import '../services/cut_list_summary.dart' show cutGroupKey;
 
 /// Rod optimization utilities for cutting pipe segments into stock bars
 /// Uses FFD (First-Fit Decreasing) algorithm for optimal nesting
@@ -161,7 +162,7 @@ class OptimizationResult {
   Map<String, List<double>> groupByDimensions(List<CutPiece> pieces) {
     final groups = <String, List<double>>{};
     for (final piece in pieces) {
-      final key = '${piece.diameterMm.toStringAsFixed(0)}|${piece.wallThicknessMm.toStringAsFixed(1)}';
+      final key = cutGroupKey(piece.diameterMm, piece.wallThicknessMm);
       groups.putIfAbsent(key, () => []).add(piece.cutMm);
     }
     return groups;

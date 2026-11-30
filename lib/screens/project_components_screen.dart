@@ -1,6 +1,10 @@
+import '../database/component_library_dao.dart';
+import '../widgets/local_record_scope.dart';
+import '../widgets/workshop_app_bar.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import '../widgets/workspace_body.dart';
 
 import '../database/component_heat_dao.dart';
 import '../database/project_dao.dart';
@@ -18,35 +22,63 @@ import '../widgets/help_button.dart';
 /// fitting a segment starts on (when it is not the previous one's end), its
 /// pipe, the fitting it ends on. Every number is shown, can be corrected and
 /// deleted; entries whose place no longer exists are listed apart.
-class ProjectComponentsScreen extends StatefulWidget {
+class ProjectComponentsScreen extends StatelessWidget {
   final String projectId;
   const ProjectComponentsScreen({super.key, required this.projectId});
 
   @override
-  State<ProjectComponentsScreen> createState() => _ProjectComponentsScreenState();
+  Widget build(BuildContext context) => LocalRecordScope(
+        restartOnAccountChange: false,
+        builder: (_, session) => _ProjectComponentsBody(projectId: projectId, session: session),
+      );
 }
 
-class _ProjectComponentsScreenState extends State<ProjectComponentsScreen> {
-  final _projectDao = ProjectDao();
-  final _segmentDao = SegmentDao();
-  final _heatDao = ComponentHeatDao();
+class _ProjectComponentsBody extends StatefulWidget {
+  const _ProjectComponentsBody({required this.projectId, required this.session});
+  final String projectId;
+  final LocalRecordSession session;
+
+  @override
+  State<_ProjectComponentsBody> createState() => _ProjectComponentsScreenState();
+}
+
+class _ProjectComponentsScreenState extends State<_ProjectComponentsBody> {
+  late final _projectDao = ProjectDao(captureOwner: widget.session.captureOwner);
+  late final _segmentDao = SegmentDao(captureOwner: widget.session.captureOwner);
+  late final _heatDao = ComponentHeatDao(captureOwner: widget.session.captureOwner);
 
   Project? _project;
   HeatTrace? _trace;
   bool _loading = true;
+  bool _loadFailed = false;
 
   Future<void> _load() async {
     // Only the first load shows a spinner; a reload after an edit keeps the
     // list (and where the fitter scrolled to) on screen.
-    final p = await _projectDao.getById(widget.projectId);
-    final segs = await _segmentDao.listForProject(widget.projectId);
-    final trace = await loadHeatTrace(widget.projectId, segs, heats: _heatDao);
-    if (!mounted) return;
-    setState(() {
-      _project = p;
-      _trace = trace;
-      _loading = false;
-    });
+    final session = widget.session;
+    final projectId = widget.projectId;
+    try {
+      final project = await _projectDao.getById(projectId);
+      final segments = await _segmentDao.listForProject(projectId);
+      final trace = await loadHeatTrace(projectId, segments, heats: _heatDao,
+          library: ComponentLibraryDao(captureOwner: session.captureOwner));
+      if (!mounted || !session.isCurrent) return;
+      setState(() {
+        _project = project;
+        _trace = trace;
+        _loading = false;
+        _loadFailed = false;
+      });
+    } catch (error) {
+      debugPrint('Project heat load: ${error.runtimeType}');
+      if (!mounted || !session.isCurrent) return;
+      setState(() {
+        _project = null;
+        _trace = null;
+        _loading = false;
+        _loadFailed = true;
+      });
+    }
   }
 
   @override
@@ -58,13 +90,17 @@ class _ProjectComponentsScreenState extends State<ProjectComponentsScreen> {
   bool get _english => context.language == AppLanguage.en;
 
   Future<void> _addHeat(TracePoint point) async {
+    final session = widget.session;
     final p = _project;
     if (p == null) return;
     final result = await showDialog<_HeatDialogResult>(
       context: context,
-      builder: (_) => const _HeatEntryDialog(),
+      builder: (_) => LocalRecordScope(
+        originSession: session, restartOnAccountChange: false,
+        builder: (_, __) => _HeatEntryDialog(session: session),
+      ),
     );
-    if (result == null || !mounted) return;
+    if (result == null || !mounted || !session.isCurrent) return;
 
     // The picker's path points into its own cache (or the gallery): cleared
     // with the cache and never part of a backup. Store a copy the app owns
@@ -75,7 +111,7 @@ class _ProjectComponentsScreenState extends State<ProjectComponentsScreen> {
     var photoKeptAsLink = false;
     if (pickedPath != null) {
       try {
-        storedPath = await persistPickedHeatPhoto(pickedPath);
+        storedPath = await persistPickedHeatPhoto(pickedPath, independentCopy: true);
       } catch (e) {
         // The heat number is the record; do not throw it away over a photo.
         debugPrint('ProjectComponents photo copy failed: $e');
@@ -83,20 +119,23 @@ class _ProjectComponentsScreenState extends State<ProjectComponentsScreen> {
       }
     }
 
-    await _heatDao.add(
-      projectId: p.id,
-      segmentId: point.segment.id,
-      side: point.side,
-      heatNo: result.heatNo,
-      imagePath: storedPath,
-      note: result.note,
-    );
+    try {
+      await _heatDao.add(
+        projectId: p.id, segmentId: point.segment.id, side: point.side,
+        heatNo: result.heatNo, imagePath: storedPath, note: result.note,
+      );
+    } catch (error) {
+      if (storedPath != null && storedPath != pickedPath) await deleteUnusedHeatPhoto(storedPath);
+      _showSaveError(error);
+      return;
+    }
+    if (!mounted || !session.isCurrent) return;
     await _load();
     if (!mounted) return;
     if (photoKeptAsLink) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(context.tr(
-          pl: 'Zapisano heat, ale zdjęcia nie udało się skopiować do aplikacji '
+          pl: 'Zapisano numer wytopu, ale zdjęcia nie udało się skopiować do aplikacji '
               '— zapamiętano tylko odnośnik do oryginału.',
           en: 'Heat saved, but the photo could not be copied into the app '
               '— only a link to the original was kept.',
@@ -106,17 +145,36 @@ class _ProjectComponentsScreenState extends State<ProjectComponentsScreen> {
   }
 
   Future<void> _editHeat(ComponentHeat heat) async {
+    final session = widget.session;
     final result = await showDialog<_HeatDialogResult>(
       context: context,
-      builder: (_) => _HeatEntryDialog(existing: heat),
+      builder: (_) => LocalRecordScope(
+        originSession: session, restartOnAccountChange: false,
+        builder: (_, __) => _HeatEntryDialog(existing: heat, session: session),
+      ),
     );
-    if (result == null || !mounted) return;
-    if (result.delete) {
-      await _heatDao.deleteById(heat.id);
-    } else {
-      await _heatDao.update(heat.id, heatNo: result.heatNo, note: result.note);
+    if (result == null || !mounted || !session.isCurrent) return;
+    try {
+      if (result.delete) {
+        await _heatDao.deleteById(heat.id);
+        await deleteUnusedHeatPhoto(heat.imagePath);
+      } else {
+        await _heatDao.update(heat.id, heatNo: result.heatNo, note: result.note);
+      }
+    } catch (error) {
+      _showSaveError(error);
+      return;
     }
-    await _load();
+    if (mounted && session.isCurrent) await _load();
+  }
+
+  void _showSaveError(Object error) {
+    debugPrint('Project heat write: ${error.runtimeType}');
+    if (!mounted || !widget.session.isCurrent) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.tr(
+      pl: 'Nie udało się zapisać zmiany numeru wytopu.',
+      en: 'Could not save the heat number change.',
+    ))));
   }
 
   Widget _leading(TracePoint point, HeatTrace trace) {
@@ -136,13 +194,26 @@ class _ProjectComponentsScreenState extends State<ProjectComponentsScreen> {
     final english = _english;
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(pl: 'Numery wytopów (heat)', en: 'Heat numbers')),
         actions: [HelpButton(help: kHelpProjectComponents)],
       ),
-      body: _loading
+      body: WorkspaceBody(child: _loading
           ? const Center(child: CircularProgressIndicator())
-          : p == null || trace == null
+          : _loadFailed
+              ? Center(child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Text(context.tr(pl: 'Nie udało się wczytać numerów wytopów.', en: 'Could not load the heat numbers.')),
+                    const SizedBox(height: 8),
+                    FilledButton.icon(
+                      icon: const Icon(Icons.refresh),
+                      onPressed: () { setState(() => _loading = true); _load(); },
+                      label: Text(context.tr(pl: 'Spróbuj ponownie', en: 'Try again')),
+                    ),
+                  ]),
+                ))
+              : p == null || trace == null
               ? Center(child: Text(context.tr(pl: 'Nie znaleziono projektu', en: 'Project not found')))
               : trace.points.isEmpty && trace.index.isEmpty
                   ? Center(child: Text(context.tr(pl: 'Brak segmentów – dodaj segmenty.', en: 'No segments yet - add segments.')))
@@ -187,7 +258,7 @@ class _ProjectComponentsScreenState extends State<ProjectComponentsScreen> {
                           ];
                         }(),
                       ],
-                    ),
+                    )),
     );
   }
 }
@@ -247,7 +318,7 @@ class _PlaceTile extends StatelessWidget {
               ),
             ),
             IconButton(
-              tooltip: context.tr(pl: 'Dodaj heat', en: 'Add heat'),
+              tooltip: context.tr(pl: 'Dodaj numer wytopu', en: 'Add heat'),
               icon: const Icon(Icons.add),
               onPressed: onAdd,
             ),
@@ -300,7 +371,8 @@ class _HeatDialogResult {
 /// Add ([existing] null: number, note, optional photo) or correct / delete
 /// one heat entry. Pops a [_HeatDialogResult] or null (cancel).
 class _HeatEntryDialog extends StatefulWidget {
-  const _HeatEntryDialog({this.existing});
+  const _HeatEntryDialog({this.existing, required this.session});
+  final LocalRecordSession session;
 
   final ComponentHeat? existing;
 
@@ -338,9 +410,12 @@ class _HeatEntryDialogState extends State<_HeatEntryDialog> {
   }
 
   Future<void> _delete() async {
+    final session = widget.session;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (_) => LocalRecordScope(
+        originSession: session, restartOnAccountChange: false,
+        builder: (ctx, _) => AlertDialog(
         title: Text(context.tr(pl: 'Usunąć numer wytopu?', en: 'Delete heat number?')),
         content: Text(widget.existing!.heatNo),
         actions: [
@@ -353,6 +428,7 @@ class _HeatEntryDialogState extends State<_HeatEntryDialog> {
             child: Text(context.tr(pl: 'Usuń', en: 'Delete')),
           ),
         ],
+      ),
       ),
     );
     if (ok != true || !mounted) return;
@@ -368,7 +444,7 @@ class _HeatEntryDialogState extends State<_HeatEntryDialog> {
     return AlertDialog(
       title: Text(_editing
           ? context.tr(pl: 'Numer wytopu', en: 'Heat number')
-          : context.tr(pl: 'Dodaj HEAT (opcjonalnie zdjęcie)', en: 'Add HEAT (optional photo)')),
+          : context.tr(pl: 'Dodaj numer wytopu', en: 'Add HEAT (optional photo)')),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -382,7 +458,7 @@ class _HeatEntryDialogState extends State<_HeatEntryDialog> {
                 if (_error != null) setState(() => _error = null);
               },
               decoration: InputDecoration(
-                labelText: context.tr(pl: 'Heat number', en: 'Heat number'),
+                labelText: context.tr(pl: 'Numer wytopu', en: 'Heat number'),
                 errorText: _error,
               ),
             ),
@@ -399,7 +475,10 @@ class _HeatEntryDialogState extends State<_HeatEntryDialog> {
                 child: File(existingPhoto).existsSync()
                     ? InteractiveViewer(
                         child: Image.file(File(existingPhoto),
-                            fit: BoxFit.contain, cacheWidth: 1080))
+                            fit: BoxFit.contain, cacheWidth: 1080,
+                            errorBuilder: (context, _, __) => Center(child: Text(context.tr(
+                              pl: 'Nie udało się odczytać zdjęcia.', en: 'The photo could not be read.',
+                            )))))
                     : Center(child: Text(context.tr(pl: 'Plik nie istnieje', en: 'File does not exist'))),
               ),
             ],

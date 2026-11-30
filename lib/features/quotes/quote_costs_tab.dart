@@ -1,6 +1,7 @@
 // Zakładka „Koszty": stawki, ceny materiałów i mediów, NDT, narzut, zysk,
 // VAT i założenia procesów — wszystko zapisane w TEJ wycenie.
 
+import '../../widgets/account_session_popup.dart';
 import 'package:flutter/material.dart';
 
 import '../../domain/quotes/quote_process.dart';
@@ -71,7 +72,7 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
 
   Future<void> _pickHourlyRate() async {
     final rate = await Navigator.of(context).push<double>(
-      MaterialPageRoute(builder: (_) => const HourlyRatePage(pickMode: true)),
+      ownerBoundPageRoute(builder: (_) => const HourlyRatePage(pickMode: true)),
     );
     if (rate == null || !mounted) return;
     setState(() => _gen++);
@@ -96,7 +97,7 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
   }
 
   Future<void> _loadMine() async {
-    final ok = await showDialog<bool>(
+    final ok = await showOwnerBoundDialog<bool>(
       context: context,
       builder: (dctx) => AlertDialog(
         title:

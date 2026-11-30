@@ -22,3 +22,22 @@ String decimalInputText(double value) {
   }
   return negative ? '-$expanded' : expanded;
 }
+
+/// Displays the absolute difference at the decimal precision of both readings.
+/// Integer subtraction avoids showing binary rounding tails such as
+/// 0.03999999999999915 when the user entered -20.04 and -20.
+String decimalDifferenceText(double start, double end) {
+  final first = decimalInputText(start).split('.');
+  final second = decimalInputText(end).split('.');
+  final a = first.length == 2 ? first.last : '';
+  final b = second.length == 2 ? second.last : '';
+  final places = a.length > b.length ? a.length : b.length;
+  final scaledStart = BigInt.parse(first.first + a.padRight(places, '0'));
+  final scaledEnd = BigInt.parse(second.first + b.padRight(places, '0'));
+  final digits =
+      (scaledEnd - scaledStart).abs().toString().padLeft(places + 1, '0');
+  if (places == 0) return '$digits.0';
+  final point = digits.length - places;
+  final fraction = digits.substring(point).replaceFirst(RegExp(r'0+$'), '');
+  return '${digits.substring(0, point)}.${fraction.isEmpty ? '0' : fraction}';
+}

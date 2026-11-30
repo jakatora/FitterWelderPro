@@ -25,6 +25,9 @@ enum PurgeInputError {
 
   /// Cel ≥ stężenie startowe — nie ma czego wypłukiwać.
   targetNotBelowInitial,
+
+  /// Finite inputs whose combination exceeds numeric precision.
+  outOfRange,
 }
 
 class PurgeEstimate {
@@ -83,6 +86,9 @@ PurgeResult estimatePurge({
   final volumeL = math.pi * (idMm / 2.0) * (idMm / 2.0) * lengthMm / 1e6;
   final changes = math.log(initialPpm / targetPpm);
   final timeSec = volumeL / (flowLpm / 60.0) * changes;
+  if (!_positive(volumeL) || !_positive(changes) || !_positive(timeSec)) {
+    return const PurgeResult.invalid(PurgeInputError.outOfRange);
+  }
   return PurgeResult.ok(PurgeEstimate(
     volumeL: volumeL,
     timeSec: timeSec,

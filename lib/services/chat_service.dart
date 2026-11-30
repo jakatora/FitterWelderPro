@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 
 import '../config/backend_config.dart';
 import '../config/feature_flags.dart';
+import '../feedback/redact.dart' show truncateUtf16;
 import 'api_client.dart';
 import 'account_service.dart';
 import 'legal_consent.dart';
@@ -52,6 +53,14 @@ class ChatRoom {
         descPl: j['desc_pl'] as String? ?? '',
         descEn: j['desc_en'] as String? ?? '',
       );
+}
+
+class ChatMessageBatch {
+  final List<ChatMessage> messages;
+  final DateTime? retainedSince;
+  final bool supportsIdCursor;
+  const ChatMessageBatch(this.messages,
+      {this.retainedSince, this.supportsIdCursor = false});
 }
 
 class ChatMessage {
@@ -192,7 +201,7 @@ class ChatService {
   /// Default rooms used while the network call hasn't returned yet (e.g.
   /// first open). The backend returns the same set; we keep this list in
   /// sync so the UI has something to show offline.
-  static const List<ChatRoom> _fallbackRooms = [
+  static const List<ChatRoom> standardRooms = [
     ChatRoom(
       id: 'general',
       namePl: 'Ogólny',
@@ -238,13 +247,12 @@ class ChatService {
   /// Nie zapisujemy jej osobno: jedno źródło prawdy zamiast kopii, która
   /// rozjeżdża się po pierwszej zmianie.
   Future<String> getNickname() async {
-    final accountName =
-        AccountService.instance.account?['displayName'] as String?;
-    if (accountName != null && accountName.isNotEmpty) return accountName;
+    final accountName = AccountService.instance.chatDisplayName;
+    if (accountName != null) return truncateUtf16(accountName, kFullNameMaxLength);
     final profile = await UserProfileService.instance.get();
     final full = profile?.fullName.trim() ?? '';
     if (full.length >= 2) {
-      return full.length > 32 ? full.substring(0, 32) : full;
+      return truncateUtf16(full, kFullNameMaxLength);
     }
     // Bramka przed czatem (widgets/community_gate.dart) wymusza imię i
     // nazwisko, więc tutaj trafiamy tylko po awarii odczytu profilu — wtedy
@@ -259,27 +267,28 @@ class ChatService {
   /// Fetch the canonical rooms list from the backend (with the fallback list
   /// returned immediately on first call so the UI doesn't flash empty).
   Future<List<ChatRoom>> listRooms() async {
-    if (!BackendConfig.chatBackendLive) return _fallbackRooms;
-    try {
-      final body = await ApiClient.instance.getJson(
-        BackendConfig.chatRooms,
-        timeout: const Duration(seconds: 8),
-      );
-      final rooms = (body['rooms'] as List<dynamic>? ?? const [])
-          .map((j) => ChatRoom.fromJson(j as Map<String, dynamic>))
-          .toList();
-      return rooms.isEmpty ? _fallbackRooms : rooms;
-    } catch (_) {
-      return _fallbackRooms;
-    }
+    if (!BackendConfig.chatBackendLive) return standardRooms;
+    final body = await ApiClient.instance.getJson(
+      BackendConfig.chatRooms,
+      timeout: const Duration(seconds: 8),
+    );
+    final rooms = body['rooms'];
+    if (rooms is! List) throw const FormatException('Missing room list.');
+    return [
+      for (final item in rooms) ChatRoom.fromJson(item as Map<String, dynamic>),
+    ];
   }
 
   /// Fetch messages for [room]. If [sinceIso] is provided, returns only
   /// newer ones (used by the polling loop on the room screen). Without
   /// [sinceIso] returns the last 50 messages.
   Future<List<ChatMessage>> listMessages(String room,
-      {String? sinceIso, int limit = 100}) async {
-    if (!BackendConfig.chatBackendLive) return const [];
+      {String? sinceIso, int limit = 100}) async =>
+      (await listMessageBatch(room, sinceIso: sinceIso, limit: limit)).messages;
+
+  Future<ChatMessageBatch> listMessageBatch(String room,
+      {String? sinceIso, int? afterId, int limit = 100}) async {
+    if (!BackendConfig.chatBackendLive) return const ChatMessageBatch([]);
     final account = AccountService.instance;
     final revision = account.sessionRevision;
     await account.load();
@@ -299,6 +308,7 @@ class ChatService {
             'room': room,
             'limit': '${math.min(limit, 200)}',
             if (sinceIso != null) 'since': sinceIso,
+            if (afterId != null) 'after_id': '$afterId',
           },
           headers: headers,
           timeout: const Duration(seconds: 8),
@@ -306,9 +316,13 @@ class ChatService {
         .catchError((Object error) => _accountError(error, account, revision));
     _requireChatSession(account, revision);
     final raw = body['messages'] as List<dynamic>? ?? const [];
-    return raw
+    final messages = raw
         .map((j) => ChatMessage.fromJson(j as Map<String, dynamic>))
         .toList();
+    final cutoff = body['retained_since'];
+    return ChatMessageBatch(messages,
+        retainedSince: cutoff is String ? DateTime.tryParse(cutoff)?.toUtc() : null,
+        supportsIdCursor: body['cursor_version'] == 1);
   }
 
   /// Nowy klucz idempotencji (UUID v4) — jeden na wiadomość albo zgłoszenie.
@@ -331,8 +345,11 @@ class ChatService {
       throw AccountException(
           'Zaloguj się w Profil → Konto / Sign in under Profile → Account');
     }
-    final fullName = account.account!['displayName'] as String;
-    final nick = fullName.length > 32 ? fullName.substring(0, 32) : fullName;
+    final fullName = account.chatDisplayName;
+    if (fullName == null) {
+      throw AccountException('Uzupełnij nazwę w Profil → Konto / Add a display name under Profile → Account');
+    }
+    final nick = truncateUtf16(fullName, kFullNameMaxLength);
     final headers = {
       ...await PremiumService.instance.authHeaders(),
       ...await account.headers()
@@ -393,14 +410,16 @@ class ChatService {
   Future<DeviceRegistration?> registerDeviceIfConsented() async {
     if (!kCommunityEnabled || !BackendConfig.chatBackendLive) return null;
     try {
-      final profile = await UserProfileService.instance.get();
+      final account = AccountService.instance;
+      final revision = account.sessionRevision;
+      await UserProfileService.instance.get();
       await LegalConsent.instance.load();
-      if (profile == null || !LegalConsent.instance.isAccepted) return null;
-      final result = await PremiumService.instance.registerDevice(
-        canRegister: () =>
-            UserProfileService.instance.hasProfile &&
-            LegalConsent.instance.isAccepted,
-      );
+      bool canRegister() =>
+          account.sessionRevision == revision &&
+          LegalConsent.instance.isAccepted &&
+          (account.chatDisplayName != null || UserProfileService.instance.hasProfile);
+      if (!canRegister()) return null;
+      final result = await PremiumService.instance.registerDevice(canRegister: canRegister);
       return result == DeviceRegistration.cancelled ? null : result;
     } catch (e) {
       // registerDevice sam nie rzuca; to łapie awarię odczytu profilu/zgody.

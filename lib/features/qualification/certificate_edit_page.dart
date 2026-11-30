@@ -7,6 +7,7 @@
 // w historii (rejestr → „Potwierdzenie 6 mies.”); tu tylko pierwsze przy
 // nowym certyfikacie.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -25,6 +26,8 @@ import '../../services/welder_qualification_service.dart';
 import '../../theme/app_theme.dart';
 import 'form_bits.dart';
 import '../../widgets/local_record_scope.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 
 class CertificateEditPage extends StatelessWidget {
   const CertificateEditPage(
@@ -195,12 +198,15 @@ class _CertificateEditPageState extends State<_CertificateEditPage> {
     final picked = await FilePicker.platform
         .pickFiles(type: FileType.image, allowMultiple: false);
     final path = picked?.files.single.path;
-    if (path == null) return;
+    if (path == null || !mounted || !_session.isCurrent) return;
     try {
       // Kopia do <documents>/heat_photos — katalogu, który obejmuje kopia
       // zapasowa; ścieżka z pickera znika przy czyszczeniu pamięci podręcznej.
-      final stored = await persistPickedHeatPhoto(path);
-      if (!mounted || !_session.isCurrent) return;
+      final stored = await persistPickedHeatPhoto(path, independentCopy: true);
+      if (!mounted || !_session.isCurrent) {
+        await deleteUnusedHeatPhoto(stored);
+        return;
+      }
       setState(() => _photoPath = stored);
     } catch (_) {
       if (!mounted || !_session.isCurrent) return;
@@ -219,7 +225,16 @@ class _CertificateEditPageState extends State<_CertificateEditPage> {
   }
 
   Future<void> _save() async {
-    if (_saving) return;
+    if (_saving || !_session.isCurrent) return;
+    setState(() => _saving = true);
+    try {
+      await _saveDraft();
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _saveDraft() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     final tMin = parseDecimalField(_tMin.text);
     final tMax = parseDecimalField(_tMax.text);
@@ -299,7 +314,6 @@ class _CertificateEditPageState extends State<_CertificateEditPage> {
         if (keep != true || !mounted) return;
       }
     }
-    setState(() => _saving = true);
     final now = DateTime.now().millisecondsSinceEpoch;
     final certificate = WelderCertificate(
       id: old?.id ?? const Uuid().v4(),
@@ -333,12 +347,8 @@ class _CertificateEditPageState extends State<_CertificateEditPage> {
     );
     try {
       if (!mounted || !_session.isCurrent) return;
-      await WelderQualificationService.instance.save(certificate);
-      _session.requireCurrent();
-      if (firstConfirmation != null) {
-        await WelderQualificationService.instance
-            .addConfirmation(certificate, date: firstConfirmation);
-      }
+      await WelderQualificationService.instance
+          .save(certificate, firstConfirmation: firstConfirmation);
       _session.requireCurrent();
       // Zastąpione / usunięte zdjęcie — skasuj starą kopię z heat_photos.
       final oldPhoto = old?.photoPath;
@@ -347,7 +357,6 @@ class _CertificateEditPageState extends State<_CertificateEditPage> {
       }
     } catch (_) {
       if (!mounted || !_session.isCurrent) return;
-      setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(context.tr(
           pl: 'Nie udało się zapisać certyfikatu.',
@@ -372,7 +381,7 @@ class _CertificateEditPageState extends State<_CertificateEditPage> {
         if (!didPop) await _handleClose();
       },
       child: Scaffold(
-        appBar: AppBar(
+        appBar: workshopAppBar(context,
           leading: IconButton(
             tooltip: context.tr(pl: 'Wstecz', en: 'Back'),
             icon: const BackButtonIcon(),
@@ -389,28 +398,35 @@ class _CertificateEditPageState extends State<_CertificateEditPage> {
             ),
           ],
         ),
-        body: Form(
+        body: WorkspaceBody(child: Form(
           key: _formKey,
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
             children: [
               FormSectionTitle(context.tr(pl: 'Certyfikat', en: 'Certificate')),
-              DropdownButtonFormField<QualificationStandard>(
-                initialValue: _standard,
-                isExpanded: true,
-                decoration: InputDecoration(
-                  labelText: context.tr(pl: 'Norma', en: 'Standard'),
-                  border: const OutlineInputBorder(),
+              FieldCaption(
+                label: context.tr(pl: 'Norma', en: 'Standard'),
+                builder: (fieldLabel, _) => DropdownButtonFormField<QualificationStandard>(
+                  isDense: !FieldCaption.expandedFor(context),
+                  itemHeight: FieldCaption.expandedFor(context)
+                      ? null
+                      : kMinInteractiveDimension,
+                  initialValue: _standard,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: fieldLabel,
+                    border: const OutlineInputBorder(),
+                  ),
+                  items: [
+                    for (final s in QualificationStandard.values)
+                      DropdownMenuItem(
+                        value: s,
+                        child: Text(english ? s.labelEn : s.labelPl),
+                      ),
+                  ],
+                  onChanged: (v) =>
+                      setState(() => _standard = v ?? QualificationStandard.iso9606_1),
                 ),
-                items: [
-                  for (final s in QualificationStandard.values)
-                    DropdownMenuItem(
-                      value: s,
-                      child: Text(english ? s.labelEn : s.labelPl),
-                    ),
-                ],
-                onChanged: (v) => setState(
-                    () => _standard = v ?? QualificationStandard.iso9606_1),
               ),
               if (_standard == QualificationStandard.other) ...[
                 const SizedBox(height: 12),
@@ -520,44 +536,63 @@ class _CertificateEditPageState extends State<_CertificateEditPage> {
                 ),
               if (iso) ...[
                 const SizedBox(height: 12),
-                DropdownButtonFormField<IsoProlongation?>(
-                  initialValue: _prolongation,
-                  isExpanded: true,
-                  decoration: InputDecoration(
-                    labelText: context.tr(
-                        pl: 'Przedłużanie (ISO 9606-1 §9.3)',
-                        en: 'Prolongation (ISO 9606-1 §9.3)'),
-                    helperText: context.tr(
-                        pl: 'Informacyjnie — tak, jak wpisano na certyfikacie.',
-                        en: 'For information — as written on the certificate.'),
-                    border: const OutlineInputBorder(),
+                FieldCaption(
+                  label: context.tr(
+                    pl: 'Przedłużanie (ISO 9606-1 §9.3)',
+                    en: 'Prolongation (ISO 9606-1 §9.3)',
                   ),
-                  items: [
-                    DropdownMenuItem<IsoProlongation?>(
-                      value: null,
-                      child:
-                          Text(context.tr(pl: 'Nie podano', en: 'Not given')),
-                    ),
-                    DropdownMenuItem(
-                      value: IsoProlongation.a,
-                      child: Text(context.tr(
-                          pl: 'a) ponowny egzamin co 3 lata',
-                          en: 'a) re-test every 3 years')),
-                    ),
-                    DropdownMenuItem(
-                      value: IsoProlongation.b,
-                      child: Text(context.tr(
-                          pl: 'b) co 2 lata — 2 spoiny badane RT/UT/niszcząco',
-                          en: 'b) every 2 years — 2 welds tested RT/UT/destr.')),
-                    ),
-                    DropdownMenuItem(
-                      value: IsoProlongation.c,
-                      child: Text(context.tr(
-                          pl: 'c) ważność ciągła (ISO 3834-2/-3)',
-                          en: 'c) continuous validity (ISO 3834-2/-3)')),
-                    ),
-                  ],
-                  onChanged: (v) => setState(() => _prolongation = v),
+                  helper: context.tr(
+                    pl: 'Informacyjnie — tak, jak wpisano na certyfikacie.',
+                    en: 'For information — as written on the certificate.',
+                  ),
+                  builder: (fieldLabel, fieldHelper) =>
+                      DropdownButtonFormField<IsoProlongation?>(
+                        isDense: !FieldCaption.expandedFor(context),
+                        itemHeight: FieldCaption.expandedFor(context)
+                            ? null
+                            : kMinInteractiveDimension,
+                        initialValue: _prolongation,
+                        isExpanded: true,
+                        decoration: InputDecoration(
+                          labelText: fieldLabel,
+                          helperText: fieldHelper,
+                          border: const OutlineInputBorder(),
+                        ),
+                        items: [
+                          DropdownMenuItem<IsoProlongation?>(
+                            value: null,
+                            child: Text(context.tr(pl: 'Nie podano', en: 'Not given')),
+                          ),
+                          DropdownMenuItem(
+                            value: IsoProlongation.a,
+                            child: Text(
+                              context.tr(
+                                pl: 'a) ponowny egzamin co 3 lata',
+                                en: 'a) re-test every 3 years',
+                              ),
+                            ),
+                          ),
+                          DropdownMenuItem(
+                            value: IsoProlongation.b,
+                            child: Text(
+                              context.tr(
+                                pl: 'b) co 2 lata — 2 spoiny badane RT/UT/niszcząco',
+                                en: 'b) every 2 years — 2 welds tested RT/UT/destr.',
+                              ),
+                            ),
+                          ),
+                          DropdownMenuItem(
+                            value: IsoProlongation.c,
+                            child: Text(
+                              context.tr(
+                                pl: 'c) ważność ciągła (ISO 3834-2/-3)',
+                                en: 'c) continuous validity (ISO 3834-2/-3)',
+                              ),
+                            ),
+                          ),
+                        ],
+                        onChanged: (v) => setState(() => _prolongation = v),
+                      ),
                 ),
               ],
               FormSectionTitle(context.tr(
@@ -680,7 +715,7 @@ class _CertificateEditPageState extends State<_CertificateEditPage> {
               ),
             ],
           ),
-        ),
+        )),
       ),
     );
   }

@@ -1,4 +1,6 @@
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
+import '../widgets/workspace_body.dart';
 import 'package:uuid/uuid.dart';
 
 import '../database/component_library_dao.dart';
@@ -175,7 +177,7 @@ class _ComponentLibraryScreenState extends State<_ComponentLibrary> {
         if (libraryEntryMatches(c, query)) c,
     ];
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(pl: 'Biblioteka komponentów', en: 'Component library')),
         actions: [
           HelpButton(help: kHelpComponentLibrary),
@@ -186,7 +188,7 @@ class _ComponentLibraryScreenState extends State<_ComponentLibrary> {
           ),
         ],
       ),
-      body: _loading
+      body: WorkspaceBody(maxWidth: 900, child: _loading
           ? const Center(child: CircularProgressIndicator())
           : _items.isEmpty
               ? EmptyState(
@@ -242,7 +244,7 @@ class _ComponentLibraryScreenState extends State<_ComponentLibrary> {
                       ),
                     ),
                   ],
-                ),
+                )),
     );
   }
 }
@@ -422,6 +424,8 @@ class _ComponentEditDialogState extends State<ComponentEditDialog> {
           mainAxisSize: MainAxisSize.min,
           children: [
             DropdownButtonFormField<String>(
+              isExpanded: true,
+              itemHeight: null,
               initialValue: _materialGroup,
               items: const [
                 DropdownMenuItem(value: 'SS', child: Text('SS')),
@@ -435,6 +439,8 @@ class _ComponentEditDialogState extends State<ComponentEditDialog> {
             ),
             const SizedBox(height: 8),
             DropdownButtonFormField<String>(
+              isExpanded: true,
+              itemHeight: null,
               initialValue: _type,
               items: [
                 DropdownMenuItem(value: 'ELB90', child: Text(context.tr(pl: 'ELB90 (osiowy)', en: 'ELB90 (axial)'))),

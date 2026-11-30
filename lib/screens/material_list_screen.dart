@@ -1,5 +1,8 @@
+import '../widgets/local_record_scope.dart';
+import '../widgets/workshop_app_bar.dart';
+import '../utils/decimal_input_text.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import '../widgets/workspace_body.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../database/component_library_dao.dart';
@@ -44,7 +47,7 @@ String bomDescription(MaterialItem item, {required bool english}) {
   if (kind == null) return item.description;
   final axial = kind == 'axial';
   final dia =
-      item.diameterMm == null ? '' : ' Ø${item.diameterMm!.toStringAsFixed(1)}';
+      item.diameterMm == null ? '' : ' Ø${decimalInputText(item.diameterMm!)}';
   final t = item.takeoutMm;
   final takeout = axial && t != null && t > 0
       ? (english
@@ -178,7 +181,7 @@ const TextStyle _kMetaStyle = TextStyle(
   fontFeatures: [FontFeature.tabularFigures()],
 );
 
-class MaterialListScreen extends StatefulWidget {
+class MaterialListScreen extends StatelessWidget {
   final String projectId;
 
   /// Test seam: a builder over fake DAOs. Production passes nothing and gets
@@ -188,10 +191,23 @@ class MaterialListScreen extends StatefulWidget {
   const MaterialListScreen({super.key, required this.projectId, this.builder});
 
   @override
-  State<MaterialListScreen> createState() => _MaterialListScreenState();
+  Widget build(BuildContext context) => LocalRecordScope(
+        restartOnAccountChange: false,
+        builder: (_, session) => _MaterialListBody(projectId: projectId, session: session, builder: builder),
+      );
 }
 
-class _MaterialListScreenState extends State<MaterialListScreen> {
+class _MaterialListBody extends StatefulWidget {
+  const _MaterialListBody({required this.projectId, required this.session, this.builder});
+  final String projectId;
+  final LocalRecordSession session;
+  final MaterialListBuilder? builder;
+
+  @override
+  State<_MaterialListBody> createState() => _MaterialListScreenState();
+}
+
+class _MaterialListScreenState extends State<_MaterialListBody> {
   late final MaterialListBuilder _builder;
   bool _loading = true;
   // True when the screen was opened without a project id — the empty state
@@ -214,8 +230,12 @@ class _MaterialListScreenState extends State<MaterialListScreen> {
   void initState() {
     super.initState();
     _builder = widget.builder ??
-        MaterialListBuilder(SegmentDao(), ComponentLibraryDao(), ProjectDao(),
-            ComponentHeatDao());
+        MaterialListBuilder(
+          SegmentDao(captureOwner: widget.session.captureOwner),
+          ComponentLibraryDao(captureOwner: widget.session.captureOwner),
+          ProjectDao(captureOwner: widget.session.captureOwner),
+          ComponentHeatDao(captureOwner: widget.session.captureOwner),
+        );
     _load();
   }
 
@@ -237,16 +257,7 @@ class _MaterialListScreenState extends State<MaterialListScreen> {
       pl: 'Skopiowano listę materiałową (${_items.length} poz.)',
       en: 'Material list copied (${_items.length} rows)',
     );
-    await Clipboard.setData(ClipboardData(text: text));
-    await Haptic.copied();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(done),
-        duration: const Duration(seconds: 2),
-        behavior: SnackBarBehavior.floating,
-      ));
+    await copyToClipboard(context, text, confirmationLabel: done);
   }
 
   /// "Udostępnij": the whole BOM through the OS share sheet (SMS, mail,
@@ -421,8 +432,10 @@ class _MaterialListScreenState extends State<MaterialListScreen> {
         : identity.summary(english: english);
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(context.tr(pl: 'Lista materiałowa (BOM)', en: 'Material list (BOM)')),
+      appBar: workshopAppBar(context,
+        title: Text(MediaQuery.sizeOf(context).width < 480
+            ? context.tr(pl: 'Lista materiałowa', en: 'Material list')
+            : context.tr(pl: 'Lista materiałowa (BOM)', en: 'Material list (BOM)')),
         actions: [
           IconButton(
             icon: const Icon(Icons.copy_all_outlined),
@@ -438,7 +451,7 @@ class _MaterialListScreenState extends State<MaterialListScreen> {
           HelpButton(help: kHelpMaterialList),
         ],
       ),
-      body: _loading
+      body: WorkspaceBody(maxWidth: 900, child: _loading
           ? const Center(child: CircularProgressIndicator())
           : _items.isEmpty
               ? Center(
@@ -568,7 +581,7 @@ class _MaterialListScreenState extends State<MaterialListScreen> {
                       );
                     },
                   ),
-                ),
+                )),
     );
   }
 }
@@ -630,9 +643,16 @@ class _BomRow extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.symmetric(
                   horizontal: 16, vertical: 10),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
+              child: MediaQuery.sizeOf(context).width < 260 * MediaQuery.textScalerOf(context).scale(14) / 14
+                  ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(catLabel, style: TextStyle(color: chipFg, fontWeight: FontWeight.w700)),
+                      Text(description, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                      if (qtyText != null || trailingDual != null)
+                        Text(qtyText ?? trailingDual!, style: _kMetaStyle),
+                      const SizedBox(height: 4),
+                      Text(trailingText, style: _kTrailingStyle),
+                    ])
+                  : Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
                   // Fixed-width category chip — keeps descriptions left-aligned
                   // across rows even when the code length differs (PIPE vs
                   // ELB90 vs TEE) so the welder's eye tracks a clean column.
@@ -689,8 +709,7 @@ class _BomRow extends StatelessWidget {
                             // dual-unit (mm / in) for pipes. Both render in
                             // tabular figures so columns align scroll-to-scroll.
                             qtyText ?? trailingDual ?? '',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                            softWrap: true,
                             style: _kMetaStyle,
                           ),
                         ],

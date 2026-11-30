@@ -1,3 +1,4 @@
+import '../utils/decimal_input_text.dart';
 class LibraryComponent {
   final String id;
   final String materialGroup; // SS / CS
@@ -76,12 +77,12 @@ class LibraryComponent {
   }
 
   String displayLabel() {
-    final base = '$type Ø${diameterMm.toStringAsFixed(1)} x ${wallThicknessMm.toStringAsFixed(1)}';
+    final base = '$type Ø${decimalInputText(diameterMm)} x ${decimalInputText(wallThicknessMm)}';
     if (isAxial) {
       return '$base | A=${(axisMm ?? 0).toStringAsFixed(1)}';
     }
     if (type == 'REDUCER') {
-      final out = diameterOutMm == null ? '?' : diameterOutMm!.toStringAsFixed(1);
+      final out = diameterOutMm == null ? '?' : decimalInputText(diameterOutMm!);
       return '$base | L=${(lengthMm ?? 0).toStringAsFixed(1)} | OUT Ø$out';
     }
     final mode = measurementMode ?? 'FACE';

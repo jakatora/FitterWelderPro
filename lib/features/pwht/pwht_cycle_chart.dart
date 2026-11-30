@@ -113,6 +113,7 @@ class PwhtCyclePainter extends CustomPainter {
       ..strokeWidth = 1;
     final labelStyle = TextStyle(
       color: kTextMut,
+      fontFamily: kWorkshopFontFamily,
       fontSize: labelSize,
       fontFeatures: const [FontFeature.tabularFigures()],
     );

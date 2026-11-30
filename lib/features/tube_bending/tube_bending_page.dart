@@ -8,10 +8,12 @@
 // z testami). Ostatnia rurka zostaje w SharedPreferences
 // (tube_bending_store.dart).
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import '../../widgets/workspace_body.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../domain/fitter/tube_bending.dart';
@@ -736,7 +738,7 @@ class _TubeBendingPageState extends State<_TubeBendingBody>
     final shareable = out.problems.isEmpty && r != null && r.feasible;
     final share = shareable ? _shareTextOf(r, out.offset) : null;
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(pl: 'Gięcie rurek', en: 'Tube bending')),
         actions: [
           IconButton(
@@ -749,7 +751,7 @@ class _TubeBendingPageState extends State<_TubeBendingBody>
           ),
         ],
       ),
-      body: ListView(
+      body: WorkspaceBody(maxWidth: 880, child: ListView(
         key: const ValueKey('tb-list'),
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -824,7 +826,7 @@ class _TubeBendingPageState extends State<_TubeBendingBody>
             ],
           ],
         ],
-      ),
+      )),
     );
   }
 

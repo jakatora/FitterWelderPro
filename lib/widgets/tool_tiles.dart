@@ -1,3 +1,4 @@
+import 'workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 
 import '../i18n/app_language.dart';
@@ -73,8 +74,11 @@ class ToolRow extends StatelessWidget {
   final bool showSection;
 
   final Map<String, Object?> fields;
-  const ToolRow({super.key, required this.tool, this.showSection = false,
-    this.fields = const {}});
+  const ToolRow(
+      {super.key,
+      required this.tool,
+      this.showSection = false,
+      this.fields = const {}});
 
   @override
   Widget build(BuildContext context) {
@@ -92,6 +96,7 @@ class ToolRow extends StatelessWidget {
               side: const BorderSide(color: kBorder),
             ),
             child: Semantics(
+              button: true,
               onLongPressHint: _pinHint(context, pinned),
               child: InkWell(
                 key: ValueKey('tool-row-${tool.id}'),
@@ -136,7 +141,9 @@ class ToolRow extends StatelessWidget {
                               // sam mówi, co to za narzędzie.
                               Text(
                                 tool.subtitle(context),
-                                maxLines: 1,
+                                maxLines: MediaQuery.sizeOf(context).width < 400
+                                    ? 2
+                                    : 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
                                   fontSize: 12.5,
@@ -147,20 +154,15 @@ class ToolRow extends StatelessWidget {
                             ],
                           ),
                         ),
-                        if (pinned)
-                          Padding(
-                            padding: const EdgeInsets.only(left: 6),
-                            child: Icon(
-                              Icons.push_pin,
-                              size: 18,
-                              color: kGold,
-                              semanticLabel:
-                                  context.tr(pl: 'Przypięte', en: 'Pinned'),
-                            ),
-                          ),
-                        const SizedBox(width: 4),
-                        const Icon(Icons.chevron_right,
-                            size: 20, color: kTextMut),
+                        IconButton(
+                          key: ValueKey('pin-${tool.id}'),
+                          tooltip: _pinHint(context, pinned),
+                          onPressed: () => toggleToolPin(context, tool),
+                          isSelected: pinned,
+                          icon: const Icon(Icons.push_pin_outlined, size: 19),
+                          selectedIcon: const Icon(Icons.push_pin,
+                              size: 19, color: kGold),
+                        ),
                       ],
                     ),
                   ),
@@ -199,6 +201,7 @@ class ToolCompactTile extends StatelessWidget {
         side: const BorderSide(color: kBorder),
       ),
       child: Semantics(
+        button: true,
         onLongPressHint: _pinHint(context, pinned),
         child: InkWell(
           key: ValueKey('$keyPrefix-${tool.id}'),
@@ -246,6 +249,18 @@ class TwoColumnTiles extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (MediaQuery.sizeOf(context).width < 400 ||
+        MediaQuery.textScalerOf(context).scale(14) > 21) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < children.length; i++)
+            Padding(
+                padding: EdgeInsets.only(top: i == 0 ? 0 : gap),
+                child: children[i]),
+        ],
+      );
+    }
     final rows = <Widget>[];
     for (var i = 0; i < children.length; i += 2) {
       rows.add(Padding(
@@ -322,6 +337,15 @@ class ToolGroupedMenu extends StatefulWidget {
 }
 
 class _ToolGroupedMenuState extends State<ToolGroupedMenu> {
+  final _search = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -335,40 +359,130 @@ class _ToolGroupedMenuState extends State<ToolGroupedMenu> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = constraints.maxWidth >= 700;
+        final matches = _query.isEmpty
+            ? const <ToolSearchHit>[]
+            : searchTools(_query, context.language)
+                .where((hit) => hit.tool.section == widget.section)
+                .toList();
         final children = <Widget>[
           ...widget.header,
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 0, 4, 0),
-            child: Row(
-              children: [
-                const Icon(Icons.push_pin_outlined, size: 14, color: kTextMut),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    context.tr(
-                      pl: 'Przytrzymaj narzędzie, żeby przypiąć je na '
-                          'ekranie głównym.',
-                      en: 'Long-press a tool to pin it to the home screen.',
+          TextField(
+            controller: _search,
+            onChanged: (value) => setState(() => _query = value.trim()),
+            decoration: InputDecoration(
+              labelText: MediaQuery.textScalerOf(context).scale(18) >= 24
+                  ? context.tr(pl: 'Szukaj', en: 'Search')
+                  : context.tr(pl: 'Szukaj w tym dziale', en: 'Search this section'),
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: _query.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: context.tr(pl: 'Wyczyść', en: 'Clear'),
+                      icon: const Icon(Icons.close),
+                      onPressed: () => setState(() {
+                        _search.clear();
+                        _query = '';
+                      }),
                     ),
-                    style: const TextStyle(fontSize: 12, color: kTextMut),
-                  ),
-                ),
-              ],
             ),
           ),
-          for (final group in groupsOf(widget.section)) ...[
-            ToolSectionLabel(group.title(context)),
-            if (wide)
-              _WideGroup(tools: toolsInGroup(group))
-            else
-              for (final tool in toolsInGroup(group)) ToolRow(tool: tool),
+          if (_query.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            if (matches.isEmpty)
+              Text(context.tr(
+                  pl: 'Brak pasujących narzędzi w tym dziale.',
+                  en: 'No matching tools in this section.')),
+            for (final hit in matches)
+              ToolRow(tool: hit.tool, fields: hit.fields),
+          ] else ...[
+            const SizedBox(height: 12),
+            _MenuGrid(
+              wide: wide,
+              children: [
+                for (final group in groupsOf(widget.section))
+                  _GroupLink(group: group),
+              ],
+            ),
           ],
         ];
-        return ListView(
-          padding: EdgeInsets.fromLTRB(12, 12, 12, 12 + bottom),
-          children: children,
+        return Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1040),
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 20 + bottom),
+              children: children,
+            ),
+          ),
         );
       },
+    );
+  }
+}
+
+class _MenuGrid extends StatelessWidget {
+  const _MenuGrid({required this.wide, required this.children});
+  final bool wide;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => wide
+      ? TwoColumnTiles(gap: 10, children: children)
+      : Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final child in children)
+              Padding(padding: const EdgeInsets.only(bottom: 8), child: child),
+          ],
+        );
+}
+
+class _GroupLink extends StatelessWidget {
+  const _GroupLink({required this.group});
+  final ToolGroup group;
+
+  @override
+  Widget build(BuildContext context) {
+    final tools = toolsInGroup(group);
+    final examples = tools.take(2).map((t) => t.title(context)).join(' · ');
+    final accent =
+        group.section == ToolSection.fitter ? kArc : const Color(0xFF75B6FF);
+    return Material(
+      color: kCard,
+      shape: RoundedRectangleBorder(
+        side: const BorderSide(color: kBorder),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Semantics(
+        button: true,
+        child: InkWell(
+          key: ValueKey('tool-group-${group.name}'),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            settings:
+                RouteSettings(name: 'tool:${toolGroupNavigationId(group)}'),
+            builder: (_) => ToolGroupScreen(group: group),
+          )),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Row(children: [
+              _IconBox(icon: tools.first.icon, color: accent),
+              const SizedBox(width: 14),
+              Expanded(
+                  child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(group.title(context),
+                      style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 4),
+                  Text(examples, style: Theme.of(context).textTheme.bodySmall),
+                ],
+              )),
+              const SizedBox(width: 6),
+              const Icon(Icons.chevron_right, color: kTextMut, size: 20),
+            ]),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -392,4 +506,32 @@ class _WideGroup extends StatelessWidget {
       ],
     );
   }
+}
+
+// Zachowany dla istniejących wewnętrznych odwołań do grup narzędzi.
+class ToolGroupScreen extends StatelessWidget {
+  final ToolGroup group;
+  const ToolGroupScreen({super.key, required this.group});
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: workshopAppBar(context,title: Text(group.title(context))),
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1040),
+            child: LayoutBuilder(builder: (context, constraints) {
+              final tools = toolsInGroup(group);
+              return ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  if (constraints.maxWidth >= 700)
+                    _WideGroup(tools: tools)
+                  else
+                    for (final tool in tools) ToolRow(tool: tool),
+                ],
+              );
+            }),
+          ),
+        ),
+      );
 }

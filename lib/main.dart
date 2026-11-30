@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app.dart';
+import 'app_navigator.dart';
+import 'features/pid_model/pid_model_page.dart';
 import 'data/db_bootstrap.dart';
 import 'data/database_location_problem.dart';
 import 'domain/qualification/certificate_status.dart';
@@ -16,8 +18,9 @@ import 'services/user_profile.dart';
 import 'services/welder_identity.dart';
 import 'services/welder_qualification_service.dart';
 import 'screens/database_recovery_screen.dart';
+import 'theme/app_theme.dart';
 
-Future<void> main() async {
+Future<void> main([List<String> arguments = const []]) async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
 
@@ -29,38 +32,32 @@ Future<void> main() async {
   try {
     await initDatabaseFactory();
   } catch (error) {
+    final recoveryLanguage = await AppLanguageController.restore();
     // Never start with an empty database when the previous one cannot be
     // identified. The error is selectable to support recovery without moving
     // or deleting any of the user's files.
     if (error is DatabaseLocationProblem) {
       runApp(MaterialApp(
+        theme: buildAppTheme(),
+        debugShowCheckedModeBanner: false,
         home: DatabaseRecoveryScreen(
+          language: recoveryLanguage,
           problem: error,
           onSelect: (directory, candidates) async {
             await selectExistingDatabase(directory, candidates);
-            await main();
+            await main(arguments);
           },
         ),
       ));
       return;
     }
     runApp(MaterialApp(
-      home: Scaffold(
-        appBar: AppBar(title: const Text('FitterWelder Pro')),
-        body: SingleChildScrollView(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: SelectableText(
-              'Nie można bezpiecznie otworzyć danych aplikacji. '
-              'Sprawdź, czy wcześniejszy folder z danymi jest dostępny. '
-              'Jeśli istnieje kilka baz, zachowaj je i skontaktuj się z pomocą.\n\n'
-              'The application data could not be opened safely. '
-              'Check that the previous data folder is available. '
-              'If several databases exist, keep them and contact support.\n\n'
-              '$error',
-            ),
-          ),
-        ),
+      theme: buildAppTheme(),
+      debugShowCheckedModeBanner: false,
+      home: DatabaseStartupFailure(
+        language: recoveryLanguage,
+        error: error,
+        onRetry: () => main(arguments),
       ),
     ));
     return;
@@ -122,6 +119,7 @@ Future<void> main() async {
   ).start();
 
   runApp(const CutListApp());
+  openStartupDrawing(arguments);
 
   // Rejestr uprawnień spawacza: jednorazowe przeniesienie starego „WPQR"
   // z tożsamości, przeliczenie terminów (daty biegną, dziennik mógł dostać
@@ -132,4 +130,18 @@ Future<void> main() async {
     debugPrint('WelderQualificationService startup refresh failed: $e');
     return QualificationOverview.empty;
   });
+}
+
+/// Open a drawing supplied by the desktop shell once the navigator is ready.
+void openStartupDrawing(List<String> arguments) {
+  if (arguments.length == 1 &&
+      RegExp(r'\.(jpe?g|png|pdf|xml)$', caseSensitive: false)
+          .hasMatch(arguments.single)) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      appNavigatorKey.currentState?.push(MaterialPageRoute<void>(
+        settings: const RouteSettings(name: 'tool:pid_model'),
+        builder: (_) => PidModelPage(imagePath: arguments.single),
+      ));
+    });
+  }
 }

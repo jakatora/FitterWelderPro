@@ -7,6 +7,7 @@
 // w cooling_time.dart); zakresu stosowania z tekstu normy nie potwierdzono,
 // więc ekran go nie przypisuje normie.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -20,6 +21,8 @@ import '../../utils/clipboard_helper.dart';
 import '../../widgets/number_field.dart';
 import '../../widgets/readout.dart';
 import '../quotes/quote_widgets.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 
 class CoolingTimePage extends StatefulWidget {
   const CoolingTimePage({super.key});
@@ -239,19 +242,23 @@ class _CoolingTimePageState extends State<CoolingTimePage>
     String? helper,
     bool signed = false,
   }) =>
-      TextField(
-        key: key,
-        controller: c,
-        keyboardType: numberKeyboard(signed: signed),
-        inputFormatters: numberInputFormatters(signed: signed),
-        onChanged: (_) => setState(() {}),
-        decoration: InputDecoration(
-          labelText: label,
-          suffixText: unit,
-          helperText: helper,
-          helperMaxLines: 3,
-          isDense: true,
-          border: const OutlineInputBorder(),
+      FieldCaption(
+        label: label,
+        helper: helper,
+        builder: (fieldLabel, fieldHelper) => TextField(
+          key: key,
+          controller: c,
+          keyboardType: numberKeyboard(signed: signed),
+          inputFormatters: numberInputFormatters(signed: signed),
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            labelText: fieldLabel,
+            suffixText: unit,
+            helperText: fieldHelper,
+            helperMaxLines: 3,
+            isDense: true,
+            border: const OutlineInputBorder(),
+          ),
         ),
       );
 
@@ -301,10 +308,10 @@ class _CoolingTimePageState extends State<CoolingTimePage>
     }
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
           title: Text(
               context.tr(pl: 'Czas stygnięcia t8/5', en: 'Cooling time t8/5'))),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         key: const ValueKey('cool-list'),
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -325,7 +332,7 @@ class _CoolingTimePageState extends State<CoolingTimePage>
           ],
           _disclaimer(),
         ],
-      ),
+      )),
     );
   }
 
@@ -932,6 +939,7 @@ class CoolingTimePainter extends CustomPainter {
     final labelStyle = TextStyle(
       color: kTextMut,
       fontSize: labelSize,
+      fontFamily: kWorkshopFontFamily,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     String fmt(double v) {

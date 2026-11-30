@@ -4,12 +4,14 @@
 // 6-miesięczny), wpis potwierdzenia, przypomnienia systemowe i objaśnienie
 // zasad. Logika statusów: lib/domain/qualification/certificate_status.dart.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
+import '../../widgets/empty_state.dart';
 import '../../domain/qualification/certificate_status.dart';
 import '../../domain/qualification/qualification_dates.dart';
 import '../../domain/qualification/reminder_plan.dart';
@@ -25,6 +27,7 @@ import '../../widgets/wpqr_chip.dart';
 import 'certificate_edit_page.dart';
 import 'form_bits.dart';
 import '../../widgets/local_record_scope.dart';
+import '../../widgets/workspace_body.dart';
 
 class CertificateRegisterPage extends StatelessWidget {
   const CertificateRegisterPage({super.key});
@@ -68,6 +71,8 @@ class _CertificateRegisterPageState extends State<_CertificateRegisterPage> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
+    if (!_loading) setState(() => _loading = true);
     if (!mounted || !_session.isCurrent) return;
     QualificationOverview? overview;
     var failed = false;
@@ -280,7 +285,7 @@ class _CertificateRegisterPageState extends State<_CertificateRegisterPage> {
   Widget build(BuildContext context) {
     final items = _overview?.evaluations ?? const <CertificateEvaluation>[];
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(
             pl: 'Uprawnienia spawacza', en: 'Welder qualifications')),
         actions: [
@@ -323,7 +328,7 @@ class _CertificateRegisterPageState extends State<_CertificateRegisterPage> {
         icon: const Icon(Icons.add),
         label: Text(context.tr(pl: 'Dodaj certyfikat', en: 'Add certificate')),
       ),
-      body: _loading
+      body: WorkspaceBody(child: _loading
           ? const Center(child: CircularProgressIndicator(color: kArc))
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
@@ -341,14 +346,11 @@ class _CertificateRegisterPageState extends State<_CertificateRegisterPage> {
                 ),
                 const SizedBox(height: 12),
                 if (_loadFailed)
-                  _Notice(
-                    color: kFail,
-                    text: context.tr(
-                      pl: 'Nie udało się odczytać rejestru z bazy. Zamknij '
-                          'i otwórz ekran ponownie.',
-                      en: 'Could not read the register from the database. '
-                          'Close and reopen this screen.',
-                    ),
+                  EmptyState(
+                    icon: Icons.storage_outlined,
+                    title: context.tr(pl: 'Nie udało się odczytać rejestru uprawnień', en: 'Could not load the certificate register'),
+                    actionLabel: context.tr(pl: 'Ponów odczyt', en: 'Retry loading'),
+                    onAction: _load,
                   ),
                 QualificationBanner(
                   overview: _overview,
@@ -362,15 +364,12 @@ class _CertificateRegisterPageState extends State<_CertificateRegisterPage> {
                 ),
                 const SizedBox(height: 12),
                 if (items.isEmpty && !_loadFailed)
-                  _Notice(
-                    color: kTextSec,
-                    text: context.tr(
-                      pl: 'Brak certyfikatów. Dodaj swoje uprawnienia — '
-                          'aplikacja przypilnuje daty ważności i terminu '
-                          'potwierdzenia co 6 miesięcy.',
-                      en: 'No certificates yet. Add your qualifications — '
-                          'the app will track the expiry date and the '
-                          '6-month confirmation deadline.',
+                  EmptyState(
+                    icon: Icons.badge_outlined,
+                    title: context.tr(pl: 'Brak certyfikatów', en: 'No certificates yet'),
+                    subtitle: context.tr(
+                      pl: 'Dodaj uprawnienia, aby śledzić ważność certyfikatu i termin potwierdzenia.',
+                      en: 'Add qualifications to track their expiry and confirmation dates.',
                     ),
                   ),
                 for (final e in items)
@@ -385,7 +384,7 @@ class _CertificateRegisterPageState extends State<_CertificateRegisterPage> {
                 const SizedBox(height: 8),
                 const _RulesCard(),
               ],
-            ),
+            )),
     );
   }
 }

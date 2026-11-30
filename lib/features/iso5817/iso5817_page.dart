@@ -10,6 +10,7 @@
 //
 // Cała logika i dane z komentarzami źródłowymi: lib/domain/iso5817/.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -22,6 +23,8 @@ import '../../utils/clipboard_helper.dart';
 import '../../utils/haptic.dart';
 import '../../widgets/number_field.dart';
 import '../../widgets/readout.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 
 /// Udostępnienie tekstu wyniku (podmieniane w testach).
 typedef Iso5817ShareFn = Future<void> Function(String text, String subject);
@@ -256,11 +259,11 @@ class _Iso5817PageState extends State<Iso5817Page>
     final range = iso5817Range(t);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(
             pl: 'Odbiór spoin ISO 5817', en: 'Weld acceptance ISO 5817')),
       ),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         padding: EdgeInsets.fromLTRB(
             16, 16, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
@@ -458,7 +461,7 @@ class _Iso5817PageState extends State<Iso5817Page>
                 color: kTextMut, fontSize: 11, fontStyle: FontStyle.italic),
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -522,29 +525,36 @@ class _Iso5817PageState extends State<Iso5817Page>
   }
 
   Widget _itemDropdown(BuildContext context, Iso5817Item item, bool en) {
-    return DropdownButtonFormField<String>(
-      // Klucz zależny od wyboru: zmiana z listy kart / rodzaju spoiny
-      // przebudowuje pole z nową wartością.
-      key: ValueKey('iso5817-item-${_kind.name}-${item.id}'),
-      initialValue: item.id,
-      isExpanded: true,
-      decoration: InputDecoration(
-        labelText: context.tr(pl: 'Niezgodność', en: 'Imperfection'),
-      ),
-      items: [
-        for (final i in iso5817ItemsFor(_kind))
-          DropdownMenuItem(
-            value: i.id,
-            child: Text(
-              '${i.no} · ${en ? i.nameEn : i.namePl}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+    return FieldCaption(
+      label: context.tr(pl: 'Niezgodność', en: 'Imperfection'),
+      builder: (fieldLabel, _) => DropdownButtonFormField<String>(
+        isDense: !FieldCaption.expandedFor(context),
+        itemHeight: FieldCaption.expandedFor(context)
+            ? null
+            : kMinInteractiveDimension,
+        // Klucz zależny od wyboru: zmiana z listy kart / rodzaju spoiny
+        // przebudowuje pole z nową wartością.
+        key: ValueKey('iso5817-item-${_kind.name}-${item.id}'),
+        initialValue: item.id,
+        isExpanded: true,
+        decoration: InputDecoration(labelText: fieldLabel),
+        items: [
+          for (final i in iso5817ItemsFor(_kind))
+            DropdownMenuItem(
+              value: i.id,
+              child: Text(
+                '${i.no} · ${en ? i.nameEn : i.namePl}',
+                maxLines: FieldCaption.expandedFor(context) ? null : 1,
+                overflow: FieldCaption.expandedFor(context)
+                    ? TextOverflow.visible
+                    : TextOverflow.ellipsis,
+              ),
             ),
-          ),
-      ],
-      onChanged: (id) {
-        if (id != null) _selectItem(id);
-      },
+        ],
+        onChanged: (id) {
+          if (id != null) _selectItem(id);
+        },
+      ),
     );
   }
 
@@ -581,15 +591,19 @@ class _Iso5817PageState extends State<Iso5817Page>
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: TextField(
-        key: key,
-        controller: controller,
-        keyboardType: numberKeyboard(),
-        inputFormatters: numberInputFormatters(),
-        decoration: InputDecoration(
-          labelText: label,
-          helperText: helper == null || helper.isEmpty ? null : helper,
-          helperMaxLines: 2,
+      child: FieldCaption(
+        label: label,
+        helper: helper == null || helper.isEmpty ? null : helper,
+        builder: (fieldLabel, fieldHelper) => TextField(
+          key: key,
+          controller: controller,
+          keyboardType: numberKeyboard(),
+          inputFormatters: numberInputFormatters(),
+          decoration: InputDecoration(
+            labelText: fieldLabel,
+            helperText: fieldHelper,
+            helperMaxLines: 2,
+          ),
         ),
       ),
     );

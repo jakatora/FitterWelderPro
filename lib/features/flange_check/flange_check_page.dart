@@ -6,9 +6,11 @@
 //
 // Logika i źródła wartości: lib/domain/flange/ (flange_pcc1.dart).
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../widgets/workspace_body.dart';
 
 import '../../domain/flange/flange_check.dart';
 import '../../domain/flange/flange_labels.dart';
@@ -620,7 +622,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
         }
       },
       child: Scaffold(
-        appBar: AppBar(
+        appBar: workshopAppBar(context,
           title: Text(context.tr(pl: 'Odbiór kołnierza', en: 'Flange check')),
           actions: [
             IconButton(
@@ -647,10 +649,10 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
             ],
           ),
         ),
-        body: TabBarView(
+        body: WorkspaceBody(maxWidth: 880, child: TabBarView(
           controller: _tabs,
           children: [_checkTab(), _historyTab()],
-        ),
+        )),
       ),
     );
   }

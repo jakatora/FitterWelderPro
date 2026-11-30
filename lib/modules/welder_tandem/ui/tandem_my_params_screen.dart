@@ -1,3 +1,4 @@
+import '../../../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 
 import '../../../i18n/app_language.dart';
@@ -5,6 +6,8 @@ import '../../../widgets/help_button.dart';
 import '../../../database/tandem_amp_param_dao.dart';
 import '../../../models/tandem_amp_param.dart';
 import '../../../widgets/number_field.dart';
+import '../../../widgets/workspace_body.dart';
+import '../../../widgets/field_pair.dart';
 
 class TandemMyParamsScreen extends StatefulWidget {
   final String position;
@@ -25,7 +28,7 @@ class _TandemMyParamsScreenState extends State<TandemMyParamsScreen> {
         ? context.tr(pl: 'Tandem PION – Moje parametry', en: 'Tandem VERTICAL — My parameters')
         : context.tr(pl: 'Tandem POZIOM – Moje parametry', en: 'Tandem HORIZONTAL — My parameters');
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(title),
         actions: [HelpButton(help: kHelpTandemMyParams)],
       ),
@@ -33,7 +36,7 @@ class _TandemMyParamsScreenState extends State<TandemMyParamsScreen> {
         onPressed: () => _addEdit(),
         child: const Icon(Icons.add),
       ),
-      body: FutureBuilder<List<TandemAmpParam>>(
+      body: WorkspaceBody(child: FutureBuilder<List<TandemAmpParam>>(
         future: _load(),
         builder: (context, snap) {
           final data = snap.data ?? const <TandemAmpParam>[];
@@ -61,7 +64,7 @@ class _TandemMyParamsScreenState extends State<TandemMyParamsScreen> {
             },
           );
         },
-      ),
+      )),
     );
   }
 
@@ -132,20 +135,14 @@ class _TandemMyParamsScreenState extends State<TandemMyParamsScreen> {
           child: SingleChildScrollView(
             child: Column(
               children: [
-                Row(
-                  children: [
-                    Expanded(child: TextFormField(controller: t1Ctrl, keyboardType: numberKeyboard(), inputFormatters: numberInputFormatters(), decoration: InputDecoration(labelText: trL(pl: 't1 [mm]', en: 't1 [mm]')), validator: vDouble)),
-                    const SizedBox(width: 12),
-                    Expanded(child: TextFormField(controller: t2Ctrl, keyboardType: numberKeyboard(), inputFormatters: numberInputFormatters(), decoration: InputDecoration(labelText: trL(pl: 't2 [mm]', en: 't2 [mm]')), validator: vDouble)),
-                  ],
+                FieldPair(
+                  left: TextFormField(controller: t1Ctrl, keyboardType: numberKeyboard(), inputFormatters: numberInputFormatters(), decoration: InputDecoration(labelText: trL(pl: 't1 [mm]', en: 't1 [mm]')), validator: vDouble),
+                  right: TextFormField(controller: t2Ctrl, keyboardType: numberKeyboard(), inputFormatters: numberInputFormatters(), decoration: InputDecoration(labelText: trL(pl: 't2 [mm]', en: 't2 [mm]')), validator: vDouble),
                 ),
                 const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(child: TextFormField(controller: inCtrl, keyboardType: numberKeyboard(decimal: false), inputFormatters: numberInputFormatters(decimal: false), decoration: InputDecoration(labelText: trL(pl: 'A wew', en: 'A in')), validator: vInt)),
-                    const SizedBox(width: 12),
-                    Expanded(child: TextFormField(controller: outCtrl, keyboardType: numberKeyboard(decimal: false), inputFormatters: numberInputFormatters(decimal: false), decoration: InputDecoration(labelText: trL(pl: 'A zew', en: 'A out')), validator: vInt)),
-                  ],
+                FieldPair(
+                  left: TextFormField(controller: inCtrl, keyboardType: numberKeyboard(decimal: false), inputFormatters: numberInputFormatters(decimal: false), decoration: InputDecoration(labelText: trL(pl: 'A wew', en: 'A in')), validator: vInt),
+                  right: TextFormField(controller: outCtrl, keyboardType: numberKeyboard(decimal: false), inputFormatters: numberInputFormatters(decimal: false), decoration: InputDecoration(labelText: trL(pl: 'A zew', en: 'A out')), validator: vInt),
                 ),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(

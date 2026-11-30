@@ -1,13 +1,15 @@
 // ignore_for_file: prefer_const_constructors
 
+import '../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../widgets/workspace_body.dart';
 import '../data/help_entries.dart';
 import '../i18n/app_language.dart';
 import '../services/help_search.dart';
-import '../theme/app_theme.dart' show kMinTapTarget, kTextMut;
+import '../theme/app_theme.dart' show kMinTapTarget;
 
 // Help v2 — searchable knowledge base for fitters and welders.
 // Layout:
@@ -22,11 +24,6 @@ import '../theme/app_theme.dart' show kMinTapTarget, kTextMut;
 //   │  Active search → flat result list w/score  │
 //   └────────────────────────────────────────────┘
 
-const _kBg = Color(0xFF0B0E13);
-const _kCard = Color(0xFF141821);
-const _kBorder = Color(0xFF2A3140);
-const _kTextSec = Color(0xFF9BA3C7);
-const _kTextMut = kTextMut; // token motywu (kontrast ≥ 4,5:1)
 const _kAccent = Color(0xFF2ECC71);
 
 class HelpScreen extends StatefulWidget {
@@ -43,6 +40,7 @@ class _HelpScreenState extends State<HelpScreen> {
   String _query = '';
   String? _categoryFilter;
   final _expandedEntries = <String>{};
+  String? _openCategory;
 
   @override
   void dispose() {
@@ -54,6 +52,11 @@ class _HelpScreenState extends State<HelpScreen> {
 
   void _onSearchChanged(String value) {
     _debounce?.cancel();
+    if (value.isEmpty) {
+      setState(() => _query = '');
+      return;
+    }
+    if (_query.isEmpty) setState(() {});
     _debounce = Timer(const Duration(milliseconds: 300), () {
       setState(() {
         _query = value;
@@ -64,6 +67,7 @@ class _HelpScreenState extends State<HelpScreen> {
   void _toggleCategory(String? id) {
     setState(() {
       _categoryFilter = (_categoryFilter == id) ? null : id;
+      _openCategory = _categoryFilter;
     });
   }
 
@@ -79,6 +83,8 @@ class _HelpScreenState extends State<HelpScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final actionColor = colors.brightness == Brightness.dark ? _kAccent : colors.primary;
     final lang = context.language;
     final results = _query.trim().isEmpty
         ? const <HelpSearchResult>[]
@@ -90,9 +96,9 @@ class _HelpScreenState extends State<HelpScreen> {
         : kHelpCategories.where((c) => c.id == _categoryFilter).toList();
 
     return Scaffold(
-      backgroundColor: _kBg,
-      appBar: AppBar(
-        backgroundColor: _kCard,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      appBar: workshopAppBar(context,
+        backgroundColor: colors.surface,
         title: Text(context.tr(pl: 'Pomoc', en: 'Help')),
         actions: [
           IconButton(
@@ -102,7 +108,7 @@ class _HelpScreenState extends State<HelpScreen> {
           ),
         ],
       ),
-      body: Column(
+      body: WorkspaceBody(maxWidth: 840, child: Column(
         children: [
           // ─── Search bar ─────────────────────────────────────────────────
           Padding(
@@ -112,37 +118,38 @@ class _HelpScreenState extends State<HelpScreen> {
               focusNode: _searchFocus,
               onChanged: _onSearchChanged,
               textInputAction: TextInputAction.search,
-              style: const TextStyle(color: Color(0xFFE7ECF3)),
+              style: TextStyle(color: colors.onSurface),
               decoration: InputDecoration(
-                hintText: context.tr(
-                  pl: 'Szukaj: WPS, NACE, preheat, NPSH...',
-                  en: 'Search: WPS, NACE, preheat, NPSH...',
-                ),
-                hintStyle: const TextStyle(color: _kTextMut, fontSize: 14),
-                prefixIcon: const Icon(Icons.search, color: _kTextSec),
-                suffixIcon: _query.isNotEmpty
+                hintText: MediaQuery.textScalerOf(context).scale(14) > 21
+                    ? context.tr(pl: 'Szukaj tematu', en: 'Search topics')
+                    : context.tr(pl: 'Szukaj tematu, np. WPS lub podgrzewanie',
+                        en: 'Search topics, e.g. WPS or preheating'),
+                hintStyle: TextStyle(color: colors.onSurfaceVariant, fontSize: 14),
+                prefixIcon: Icon(Icons.search, color: colors.onSurfaceVariant),
+                suffixIcon: _searchCtrl.text.isNotEmpty
                     ? IconButton(
-                        icon: const Icon(Icons.close, color: _kTextSec),
+                        icon: Icon(Icons.close, color: colors.onSurfaceVariant),
                         tooltip: context.tr(pl: 'Wyczyść', en: 'Clear'),
                         onPressed: () {
+                          _debounce?.cancel();
                           _searchCtrl.clear();
                           setState(() => _query = '');
                         },
                       )
                     : null,
                 filled: true,
-                fillColor: _kCard,
+                fillColor: colors.surface,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide(color: _kBorder),
+                  borderSide: BorderSide(color: colors.outlineVariant),
                 ),
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide(color: _kBorder),
+                  borderSide: BorderSide(color: colors.outlineVariant),
                 ),
                 focusedBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide(color: _kAccent, width: 1.5),
+                  borderSide: BorderSide(color: actionColor, width: 1.5),
                 ),
                 contentPadding: const EdgeInsets.symmetric(vertical: 14),
               ),
@@ -172,7 +179,7 @@ class _HelpScreenState extends State<HelpScreen> {
                       active: _categoryFilter == cat.id,
                       onTap: () => _toggleCategory(cat.id),
                       count: cat.entries.length,
-                      accent: Color(cat.accentArgb),
+                      accent: _helpAccent(context, cat),
                     )),
               ],
             ),
@@ -185,7 +192,7 @@ class _HelpScreenState extends State<HelpScreen> {
                 : _buildCategoryTree(visibleCats, lang),
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -230,6 +237,10 @@ class _HelpScreenState extends State<HelpScreen> {
         return _CategoryCard(
           category: cat,
           lang: lang,
+          expanded: _openCategory == cat.id,
+          onToggle: () => setState(() {
+            _openCategory = _openCategory == cat.id ? null : cat.id;
+          }),
           expandedEntries: _expandedEntries,
           onToggleEntry: _toggleExpanded,
         );
@@ -238,26 +249,28 @@ class _HelpScreenState extends State<HelpScreen> {
   }
 
   void _showAbout(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: _kCard,
+        scrollable: true,
+        backgroundColor: colors.surface,
         title: Text(
           context.tr(pl: 'O bazie wiedzy', en: 'About knowledge base'),
-          style: const TextStyle(color: Color(0xFFE7ECF3)),
+          style: TextStyle(color: colors.onSurface),
         ),
         content: Text(
           context.tr(
             pl: 'Baza zawiera ${kHelpCategories.fold<int>(0, (s, c) => s + c.entries.length)} tematów w ${kHelpCategories.length} kategoriach: '
                 'spawanie TIG, materiały, NACE, PWHT, NDT, kody ASME/API, BHP. '
                 'Każdy temat dwujęzyczny (PL/EN). '
-                'Wyszukiwarka uwzględnia synonimy (purge / back-purge / argon → ten sam wpis).',
+                'Możesz szukać po nazwie, treści odpowiedzi lub słowie kluczowym.',
             en: 'Knowledge base: ${kHelpCategories.fold<int>(0, (s, c) => s + c.entries.length)} topics in ${kHelpCategories.length} categories: '
                 'TIG welding, materials, NACE, PWHT, NDT, ASME/API codes, safety. '
                 'Bilingual content (PL/EN). '
-                'Search supports synonyms (purge / back-purge / argon → same entry).',
+                'You can search by question, answer text or keyword.',
           ),
-          style: const TextStyle(color: _kTextSec, fontSize: 13, height: 1.5),
+          style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13, height: 1.5),
         ),
         actions: [
           TextButton(
@@ -291,7 +304,9 @@ class _FilterChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = accent ?? _kAccent;
+    final colors = Theme.of(context).colorScheme;
+    final actionColor = colors.brightness == Brightness.dark ? _kAccent : colors.primary;
+    final color = accent ?? actionColor;
     // Czytnik ekranu: „przycisk, wybrany, <kategoria>, <liczba>". Cały
     // wiersz 48 dp jest celem dotyku, pigułka ma 38 dp dla wyglądu.
     return Padding(
@@ -312,10 +327,10 @@ class _FilterChip extends StatelessWidget {
           height: 38,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
           decoration: BoxDecoration(
-            color: active ? color.withValues(alpha: 0.18) : _kCard,
+            color: active ? color.withValues(alpha: 0.18) : colors.surface,
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
-              color: active ? color : _kBorder,
+              color: active ? color : colors.outlineVariant,
               width: active ? 1.5 : 1,
             ),
           ),
@@ -327,14 +342,14 @@ class _FilterChip extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                  color: active ? color : _kTextSec,
+                  color: active ? colors.onSurface : colors.onSurfaceVariant,
                 ),
               ),
               const SizedBox(width: 6),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
-                  color: (active ? color : _kBorder).withValues(alpha: 0.25),
+                  color: (active ? color : colors.outlineVariant).withValues(alpha: 0.25),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
@@ -342,7 +357,7 @@ class _FilterChip extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
-                    color: active ? color : _kTextMut,
+                    color: active ? colors.onSurface : colors.onSurfaceVariant,
                   ),
                 ),
               ),
@@ -364,109 +379,66 @@ class _FilterChip extends StatelessWidget {
 class _CategoryCard extends StatelessWidget {
   final HelpCategory category;
   final AppLanguage lang;
+  final bool expanded;
+  final VoidCallback onToggle;
   final Set<String> expandedEntries;
   final void Function(String) onToggleEntry;
 
   const _CategoryCard({
     required this.category,
     required this.lang,
+    required this.expanded,
+    required this.onToggle,
     required this.expandedEntries,
     required this.onToggleEntry,
   });
 
   @override
   Widget build(BuildContext context) {
-    final accent = Color(category.accentArgb);
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      decoration: BoxDecoration(
-        color: _kCard,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _kBorder),
-      ),
-      clipBehavior: Clip.hardEdge,
+    final colors = Theme.of(context).colorScheme;
+    final accent = _helpAccent(context, category);
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      clipBehavior: Clip.antiAlias,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Header
-          Container(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-            decoration: BoxDecoration(
-              color: accent.withValues(alpha: 0.08),
-              border: Border(bottom: BorderSide(color: _kBorder)),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.18),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(
-                    category.icon,
-                    color: accent,
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        category.title(lang),
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFFE7ECF3),
-                        ),
-                      ),
-                      Text(
-                        category.subtitle(lang),
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: _kTextMut,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    '${category.entries.length}',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      color: accent,
-                    ),
-                  ),
-                ),
-              ],
+          Semantics(
+            expanded: expanded,
+            button: true,
+            child: ListTile(
+              key: ValueKey('help-category-${category.id}'),
+              onTap: onToggle,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              leading: DecoratedBox(
+                decoration: BoxDecoration(color: accent.withValues(alpha: .12), borderRadius: BorderRadius.circular(10)),
+                child: Padding(padding: const EdgeInsets.all(9), child: Icon(category.icon, color: accent)),
+              ),
+              title: Text(category.title(lang), style: TextStyle(fontSize: 16, color: colors.onSurface, fontWeight: FontWeight.w700)),
+              subtitle: Text(category.subtitle(lang), style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13)),
+              trailing: Icon(expanded ? Icons.expand_less : Icons.expand_more),
             ),
           ),
-
-          // Entries
-          ...category.entries.map((entry) {
-            final expanded = expandedEntries.contains(entry.id);
-            return _EntryRow(
-              entry: entry,
-              lang: lang,
-              expanded: expanded,
-              onTap: () => onToggleEntry(entry.id),
-              accent: accent,
-            );
-          }),
+          if (expanded)
+            for (final entry in category.entries)
+              _EntryRow(
+                entry: entry,
+                lang: lang,
+                expanded: expandedEntries.contains(entry.id),
+                onTap: () => onToggleEntry(entry.id),
+                accent: accent,
+              ),
         ],
       ),
     );
   }
+}
+
+Color _helpAccent(BuildContext context, HelpCategory category) {
+  final colors = Theme.of(context).colorScheme;
+  return colors.brightness == Brightness.dark
+      ? Color.alphaBlend(Colors.white.withValues(alpha: .35), Color(category.accentArgb))
+      : Color.alphaBlend(Colors.black.withValues(alpha: .55), Color(category.accentArgb));
 }
 
 class _EntryRow extends StatelessWidget {
@@ -488,6 +460,7 @@ class _EntryRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -497,7 +470,7 @@ class _EntryRow extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
           decoration: BoxDecoration(
             border: Border(
-              top: BorderSide(color: _kBorder.withValues(alpha: 0.5)),
+              top: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.5)),
             ),
           ),
           child: Column(
@@ -510,9 +483,9 @@ class _EntryRow extends StatelessWidget {
                       text: entry.question(lang),
                       terms: matchedTerms,
                       style: TextStyle(
-                        fontSize: 13,
+                        fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: expanded ? accent : const Color(0xFFE7ECF3),
+                        color: expanded ? accent : colors.onSurface,
                       ),
                       highlightColor: accent,
                     ),
@@ -523,7 +496,7 @@ class _EntryRow extends StatelessWidget {
                     duration: const Duration(milliseconds: 180),
                     child: Icon(
                       Icons.keyboard_arrow_down,
-                      color: expanded ? accent : _kTextMut,
+                      color: expanded ? accent : colors.onSurfaceVariant,
                     ),
                   ),
                 ],
@@ -533,9 +506,9 @@ class _EntryRow extends StatelessWidget {
                 _HighlightedText(
                   text: entry.answer(lang),
                   terms: matchedTerms,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: _kTextSec,
+                  style: TextStyle(
+                    fontSize: 15,
+                    color: colors.onSurfaceVariant,
                     height: 1.5,
                   ),
                   highlightColor: accent,
@@ -556,7 +529,7 @@ class _EntryRow extends StatelessWidget {
                               child: Text(
                                 '#$tag',
                                 style: TextStyle(
-                                  fontSize: 10,
+                                  fontSize: 12,
                                   color: accent,
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -593,13 +566,14 @@ class _SearchResultCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = Color(result.category.accentArgb);
+    final colors = Theme.of(context).colorScheme;
+    final accent = _helpAccent(context, result.category);
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
-        color: _kCard,
+        color: colors.surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _kBorder),
+        border: Border.all(color: colors.outlineVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -607,35 +581,25 @@ class _SearchResultCard extends StatelessWidget {
           // Category badge on top
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        result.category.icon,
-                        size: 12,
-                        color: accent,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        result.category.title(lang),
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: accent,
-                        ),
-                      ),
-                    ],
-                  ),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(6),
                 ),
-              ],
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(result.category.icon, size: 12, color: accent),
+                    const SizedBox(width: 4),
+                    Flexible(child: Text(result.category.title(lang), style: TextStyle(
+                      fontSize: 11, fontWeight: FontWeight.w700, color: colors.onSurface,
+                    ))),
+                  ],
+                ),
+              ),
             ),
           ),
           _EntryRow(
@@ -656,6 +620,7 @@ class _SearchResultCard extends StatelessWidget {
 // Highlight matched terms in body text. Case-insensitive, accent-folded.
 // ════════════════════════════════════════════════════════════════════════════
 class _HighlightedText extends StatelessWidget {
+  static final _bold = RegExp(r'\*\*(.+?)\*\*');
   final String text;
   final List<String> terms;
   final TextStyle style;
@@ -670,58 +635,37 @@ class _HighlightedText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (terms.isEmpty) {
-      return Text(text, style: style);
-    }
-    final normalizedText = normalizeForSearch(text);
-    final segments = <_Seg>[];
-    var cursor = 0;
-    while (cursor < text.length) {
-      var bestStart = -1;
-      var bestEnd = -1;
-      for (final term in terms) {
-        final idx = normalizedText.indexOf(term, cursor);
-        if (idx >= 0 && (bestStart < 0 || idx < bestStart)) {
-          bestStart = idx;
-          bestEnd = idx + term.length;
-        }
-      }
-      if (bestStart < 0) {
-        segments.add(_Seg(text.substring(cursor), false));
-        break;
-      }
-      if (bestStart > cursor) {
-        segments.add(_Seg(text.substring(cursor, bestStart), false));
-      }
-      segments.add(_Seg(text.substring(bestStart, bestEnd), true));
-      cursor = bestEnd;
-    }
-
-    return RichText(
-      text: TextSpan(
-        style: style,
-        children: segments
-            .map((seg) => TextSpan(
-                  text: seg.text,
-                  style: seg.highlight
-                      ? TextStyle(
-                          color: highlightColor,
-                          fontWeight: FontWeight.w800,
-                          backgroundColor:
-                              highlightColor.withValues(alpha: 0.15),
-                        )
-                      : null,
-                ))
-            .toList(),
-      ),
+    if (terms.isEmpty && !text.contains('**')) return Text(text, style: style);
+    final spans = <InlineSpan>[];
+    final emphasisStyle = TextStyle(
+      color: Theme.of(context).colorScheme.onSurface,
+      fontWeight: FontWeight.w800,
+      backgroundColor: highlightColor.withValues(alpha: .15),
     );
+    void addPart(String part, {bool bold = false}) {
+      if (part.isEmpty) return;
+      final section = <InlineSpan>[];
+      var cursor = 0;
+      for (final range in helpHighlights(part, terms)) {
+        if (range.start > cursor) section.add(TextSpan(text: part.substring(cursor, range.start)));
+        section.add(TextSpan(text: part.substring(range.start, range.end), style: emphasisStyle));
+        cursor = range.end;
+      }
+      if (cursor < part.length) section.add(TextSpan(text: part.substring(cursor)));
+      spans.add(TextSpan(
+        style: bold ? const TextStyle(fontWeight: FontWeight.w700) : null,
+        children: section,
+      ));
+    }
+    var end = 0;
+    for (final match in _bold.allMatches(text)) {
+      addPart(text.substring(end, match.start));
+      addPart(match[1]!, bold: true);
+      end = match.end;
+    }
+    addPart(text.substring(end));
+    return Text.rich(TextSpan(children: spans), style: style);
   }
-}
-
-class _Seg {
-  final String text;
-  final bool highlight;
-  const _Seg(this.text, this.highlight);
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -736,27 +680,28 @@ class _EmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 56, color: _kTextMut),
+            Icon(icon, size: 56, color: colors.onSurfaceVariant),
             const SizedBox(height: 16),
             Text(
               title,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w700,
-                color: Color(0xFFE7ECF3),
+                color: colors.onSurface,
               ),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
             Text(
               subtitle,
-              style: const TextStyle(fontSize: 13, color: _kTextSec),
+              style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
               textAlign: TextAlign.center,
             ),
           ],

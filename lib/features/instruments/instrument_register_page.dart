@@ -2,11 +2,13 @@
 // dziś” jednym dotknięciem, eksport CSV/PDF, przypomnienia 30 i 7 dni przed
 // terminem.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
+import '../../widgets/empty_state.dart';
 import '../../database/instrument_dao.dart';
 import '../../domain/instruments/instrument.dart';
 import '../../domain/qualification/qualification_dates.dart';
@@ -16,6 +18,7 @@ import '../../theme/app_theme.dart';
 import '../../utils/haptic.dart';
 import 'instrument_edit_page.dart';
 import '../../widgets/local_record_scope.dart';
+import '../../widgets/workspace_body.dart';
 
 Color _statusColor(InstrumentStatus s) => switch (s) {
       InstrumentStatus.ok => kPass,
@@ -57,6 +60,7 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
   bool _failed = false;
   bool _onlyDue = false;
   bool _remindersOn = false;
+  int _loadId = 0;
 
   DateTime get _today => dateOnly((widget.clock ?? DateTime.now)());
 
@@ -67,6 +71,9 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
+    final request = ++_loadId;
+    if (!_loading) setState(() => _loading = true);
     var failed = false;
     List<Instrument> all = const [];
     var reminders = false;
@@ -76,7 +83,7 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
     } catch (_) {
       failed = true;
     }
-    if (!mounted) return;
+    if (!mounted || request != _loadId) return;
     setState(() {
       _all = all;
       _failed = failed;
@@ -87,25 +94,26 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
 
   Future<void> _afterChange() async {
     await _load();
-    if (!mounted) return;
+    if (!mounted || _failed || _loading) return;
     unawaited(rescheduleInstrumentReminders(_all,
         english: context.language == AppLanguage.en));
   }
 
   Future<void> _edit([Instrument? i]) async {
+    final session = LocalRecordSession.capture();
     final saved = await Navigator.of(context).push<Instrument>(
-        MaterialPageRoute(builder: (_) => InstrumentEditPage(instrument: i)));
-    if (saved == null) return;
-    await _dao.save(saved);
+        MaterialPageRoute(builder: (_) => InstrumentEditPage(
+            instrument: i, onSave: _dao.save, originSession: session)));
+    if (!mounted || saved == null) return;
     await _afterChange();
   }
 
   Future<void> _calibratedToday(Instrument i) async {
-    await _dao.save(i.calibratedOn(_today));
+    final calibrated = i.calibratedOn(_today);
+    if (!await _writeChange(_dao.save(calibrated))) return;
     Haptic.saved();
-    await _afterChange();
     if (!mounted) return;
-    final due = i.calibratedOn(_today).dueDate;
+    final due = calibrated.dueDate;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(context.tr(
           pl: 'Zapisano kalibrację z dziś. Następna: ${due == null ? '—' : formatIsoDate(due)}.',
@@ -114,8 +122,7 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
   }
 
   Future<void> _delete(Instrument i) async {
-    await _dao.softDelete(i.id);
-    await _afterChange();
+    if (!await _writeChange(_dao.softDelete(i.id))) return;
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -125,11 +132,28 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
         action: SnackBarAction(
           label: context.tr(pl: 'Cofnij', en: 'Undo'),
           onPressed: () async {
-            await _dao.restore(i.id);
-            await _afterChange();
+            await _writeChange(_dao.restore(i.id));
           },
         ),
       ));
+  }
+
+  Future<bool> _writeChange(Future<void> write) async {
+    try {
+      await write;
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(context.tr(
+            pl: 'Nie udało się zapisać zmiany. Spróbuj ponownie.',
+            en: 'Could not save the change. Try again.',
+          )),
+        ));
+      }
+      return false;
+    }
+    if (mounted) await _afterChange();
+    return true;
   }
 
   Future<void> _toggleReminders(bool on) async {
@@ -185,11 +209,12 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
             .toList()
         : sorted;
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(
             pl: 'Przyrządy i kalibracja', en: 'Instruments & calibration')),
         actions: [
           PopupMenuButton<String>(
+            enabled: !_failed && !_loading && _all.isNotEmpty,
             tooltip: context.tr(pl: 'Eksport', en: 'Export'),
             icon: const Icon(Icons.ios_share),
             onSelected: _export,
@@ -215,17 +240,18 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
         label: Text(context.tr(pl: 'Dodaj przyrząd', en: 'Add instrument'),
             style: const TextStyle(fontWeight: FontWeight.w800)),
       ),
-      body: _loading
+      body: WorkspaceBody(child: _loading
           ? const Center(child: CircularProgressIndicator(color: kArc))
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
               children: [
                 if (_failed)
-                  Text(
-                      context.tr(
-                          pl: 'Nie udało się odczytać rejestru.',
-                          en: 'Could not read the register.'),
-                      style: const TextStyle(color: kFail)),
+                  EmptyState(
+                    icon: Icons.storage_outlined,
+                    title: context.tr(pl: 'Nie udało się odczytać rejestru przyrządów', en: 'Could not load the instrument register'),
+                    actionLabel: context.tr(pl: 'Ponów odczyt', en: 'Retry loading'),
+                    onAction: _load,
+                  ),
                 Text(
                   context.tr(
                     pl: 'Spawarki (walidacja), manometry do prób, termometry, '
@@ -240,18 +266,19 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
                 ),
                 const SizedBox(height: 12),
                 if (_all.isNotEmpty)
-                  Row(
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       _Count(
                           color: kFail,
                           value: overdue,
                           label: context.tr(pl: 'po terminie', en: 'overdue')),
-                      const SizedBox(width: 8),
                       _Count(
                           color: kWarn,
                           value: soon,
                           label: context.tr(pl: '≤ 30 dni', en: '≤ 30 days')),
-                      const Spacer(),
                       FilterChip(
                         key: const ValueKey('instrument-only-due'),
                         label: Text(
@@ -283,15 +310,20 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
                   ),
                 const SizedBox(height: 8),
                 if (_all.isEmpty && !_failed)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 24),
-                    child: Text(
-                      context.tr(
-                          pl: 'Rejestr jest pusty. Dodaj pierwszy przyrząd — np. manometr do prób ciśnieniowych.',
-                          en: 'The register is empty. Add your first instrument — e.g. a pressure-test gauge.'),
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: kTextSec),
+                  EmptyState(
+                    icon: Icons.straighten_outlined,
+                    title: context.tr(pl: 'Brak przyrządów w rejestrze', en: 'No instruments registered'),
+                    subtitle: context.tr(
+                      pl: 'Dodaj przyrząd i termin jego następnej kalibracji.',
+                      en: 'Add an instrument and its next calibration date.',
                     ),
+                  )
+                else if (visible.isEmpty && !_failed)
+                  EmptyState(
+                    icon: Icons.event_available_outlined,
+                    title: context.tr(pl: 'Brak pilnych terminów', en: 'No urgent due dates'),
+                    actionLabel: context.tr(pl: 'Pokaż wszystkie przyrządy', en: 'Show all instruments'),
+                    onAction: () => setState(() => _onlyDue = false),
                   ),
                 for (final i in visible)
                   _InstrumentCard(
@@ -304,7 +336,7 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
                     onDelete: () => _delete(i),
                   ),
               ],
-            ),
+            )),
     );
   }
 }

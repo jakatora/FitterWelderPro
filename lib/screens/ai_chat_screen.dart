@@ -1,3 +1,4 @@
+import '../widgets/workshop_app_bar.dart';
 import '../assistant/ai_clarification.dart';
 import '../assistant/knowledge_question.dart';
 import '../assistant/skills/core/account_sign_out_skill.dart';
@@ -7,7 +8,7 @@ import '../assistant/navigation_plan_guard.dart';
 import '../domain/iso_notebook/sketch_summary.dart';
 import '../assistant/assistant_actions.dart';
 import '../assistant/core/assistant_actions_port.dart';
-import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, mapEquals;
 import '../assistant/assistant_ai_client.dart';
 import '../assistant/ai_execution_queue.dart';
 import 'dart:async';
@@ -25,6 +26,9 @@ import '../assistant/assistant_local_ops.dart';
 import '../assistant/assistant_tools.dart';
 import '../assistant/assistant_validator.dart';
 import '../assistant/speech_io.dart';
+import '../assistant/speech_input_factory.dart';
+import '../assistant/correction_memory.dart';
+import '../assistant/voice_session.dart';
 import '../assistant/core/brain.dart';
 import '../assistant/core/command_words.dart';
 import '../app_navigator.dart';
@@ -37,6 +41,7 @@ import '../assistant/skills/welder_calc/heat_input_skill.dart';
 import '../assistant/skills/iso/iso_command_parser.dart';
 import '../assistant/skills/iso/iso_draw_skill.dart';
 import 'iso_notebook_screen.dart';
+import 'correction_memory_screen.dart';
 import '../assistant/core/skill.dart';
 import '../assistant/skills/skill_catalog.dart';
 import '../database/weld_journal_dao.dart';
@@ -54,6 +59,7 @@ import '../theme/app_theme.dart' show kTextMut;
 import '../utils/haptic.dart';
 import '../widgets/community_gate.dart';
 import '../widgets/tool_registry.dart';
+import '../widgets/tool_tiles.dart' show ToolGroupScreen;
 
 // Asystent tekstowy i głosowy (spec 2026-08-30 §6). Dwa tryby:
 //
@@ -130,6 +136,22 @@ typedef _CalculatorActionState = ({
   Map<String, Object?>? inputs,
 });
 
+class _DeferredMixedAction {
+  _DeferredMixedAction({required this.command, required this.fromVoice,
+      required this.contextStillMatches, required this.clarification});
+  final String command;
+  final bool fromVoice;
+  final bool Function() contextStillMatches;
+  AiClarification clarification;
+}
+
+class _PendingCorrection {
+  _PendingCorrection(this.clarification, this.entry, this.snapshot);
+  final AiClarification clarification;
+  final RememberedCorrection entry;
+  final CorrectionMemorySnapshot snapshot;
+}
+
 class AiChatScreen extends StatefulWidget {
   const AiChatScreen({
     super.key,
@@ -196,6 +218,7 @@ class _AiChatScreenState extends State<AiChatScreen>
   AssistantAiUnavailable? _aiUnavailable;
   AiClarification? _aiClarification;
   AiClarification? _knowledgeClarification;
+  _PendingCorrection? _pendingCorrection;
   String? get _aiQuestion => _aiClarification?.question;
   void _rememberAi(String text, String response,
       {bool addMessages = true, AiReplyKind kind = AiReplyKind.nativeAction}) {
@@ -216,8 +239,221 @@ class _AiChatScreenState extends State<AiChatScreen>
     if (_aiHistory.length > 6) _aiHistory.removeRange(0, _aiHistory.length - 6);
   }
 
-  late final SpeechInput _speech = widget.speechInput ?? SystemSpeechInput();
+  late final SpeechInput _speech = widget.speechInput ?? createSpeechInput();
   late final SpeechOutput _voice = widget.speechOutput ?? SystemSpeechOutput();
+  bool _voiceTurnPending = false;
+  bool _mixedRequestPending = false;
+  _DeferredMixedAction? _deferredMixedAction;
+  String _voiceTranscript = '';
+  bool _voiceFinalPending = false;
+  bool _voiceNeedsRepeat = false;
+  String? _voiceErrorMessage;
+  bool _disposingVoice = false;
+  bool _voiceStartPending = false;
+  int _voiceStartEpoch = 0;
+  late final VoiceSession _voiceSession = VoiceSession(
+    input: _speech,
+    output: widget.speechOutput ?? CompletionSpeechOutput(SystemSpeechOutput()),
+    respond: _respondToVoice,
+    onPhase: (phase, error) {
+      if (!mounted || _disposingVoice) return;
+      final restoreQuestion = phase == VoiceSessionPhase.error &&
+          _voiceFinalPending && _voiceTranscript.trim().isNotEmpty &&
+          _cmdCtrl.text.isEmpty;
+      if (restoreQuestion) _cmdCtrl.text = _voiceTranscript;
+      setState(() {
+        if (phase == VoiceSessionPhase.starting || phase == VoiceSessionPhase.idle) {
+          _voiceErrorMessage = null;
+        }
+        if ((phase == VoiceSessionPhase.idle || phase == VoiceSessionPhase.error) &&
+            _deferredMixedAction?.fromVoice == true) {
+          _deferredMixedAction = null;
+        }
+        if (phase == VoiceSessionPhase.listening || phase == VoiceSessionPhase.muting ||
+            phase == VoiceSessionPhase.idle || phase == VoiceSessionPhase.error) {
+          _voiceTranscript = '';
+          _voiceFinalPending = false;
+        }
+        if (phase == VoiceSessionPhase.idle || phase == VoiceSessionPhase.error ||
+            phase == VoiceSessionPhase.muting || phase == VoiceSessionPhase.thinking) {
+          _voiceNeedsRepeat = false;
+        }
+      });
+      if (phase == VoiceSessionPhase.error) {
+        final message = switch (error) {
+          'error_language_unavailable' when !kIsWeb && defaultTargetPlatform == TargetPlatform.windows => _tr(
+              'Brakuje plików rozpoznawania mowy dla wybranego języka. Sprawdź, czy cały folder aplikacji został skopiowany, lub pobierz ponownie wersję z obsługą głosu. Możesz też wpisać pytanie.',
+              'Speech recognition files for the selected language are missing. Check that the entire app folder was copied, or download the voice-enabled version again. You can also type your question.'),
+          'error_language_unavailable' => _tr(
+              'Brakuje systemowego pakietu rozpoznawania mowy dla wybranego języka. Sprawdź połączenie z internetem lub zainstaluj pakiet mowy w ustawieniach urządzenia.',
+              'The system speech recognition package for this language is missing. Check your internet connection or install the speech package in device settings.'),
+          'speech_overloaded' => _tr(
+              'Komputer nie nadąża z rozpoznawaniem mowy. Spróbuj ponownie.',
+              'Speech recognition cannot keep up. Please try again.'),
+          'speech_capture_unconfirmed' => _tr(
+              'Nie udało się potwierdzić wyłączenia mikrofonu. Zamknij aplikację i sprawdź wskaźnik mikrofonu w systemie przed ponownym uruchomieniem.',
+              'The microphone could not be confirmed stopped. Close the app and check the system microphone indicator before restarting.'),
+          'speech_unavailable' || 'error_permission' => _tr(
+              'Nie udało się uruchomić mikrofonu. Sprawdź jego podłączenie i uprawnienia aplikacji w ustawieniach systemu lub wpisz pytanie.',
+              'Could not start the microphone. Check its connection and app permissions in system settings, or type your question.'),
+          'error_network' || 'error_network_timeout' => _tr(
+              'Rozpoznawanie mowy utraciło połączenie. Sprawdź internet i rozpocznij rozmowę ponownie.',
+              'Speech recognition lost its connection. Check your internet and start the conversation again.'),
+          'voice_language_unavailable' => _tr(
+              'Brakuje głosu dla wybranego języka. Zainstaluj go w ustawieniach systemu i rozpocznij rozmowę ponownie.',
+              'A voice for the selected language is missing. Install it in system settings and restart the conversation.'),
+          'voice_selected_unavailable' => _tr(
+              'Wybrany głos jest niedostępny. Wybierz inny głos lub ustaw wybór automatyczny i rozpocznij rozmowę ponownie.',
+              'The selected voice is unavailable. Choose another voice or automatic selection and restart the conversation.'),
+          'voice_playback_failed' => _tr(
+              'Nie udało się odczytać odpowiedzi. Możesz ją przeczytać w rozmowie i spróbować ponownie.',
+              'Could not read the answer aloud. You can read it in the conversation and try again.'),
+          'response_failed' || 'empty_answer' => _tr(
+              'Nie udało się przygotować odpowiedzi. Rozpocznij rozmowę ponownie lub wpisz pytanie.',
+              'Could not prepare an answer. Start the conversation again or type your question.'),
+          _ => _tr('Rozmowa głosowa przerwana. Sprawdź mikrofon i spróbuj ponownie.',
+              'Voice conversation stopped. Check the microphone and try again.'),
+        };
+        setState(() {
+          _voiceErrorMessage = restoreQuestion
+              ? '$message ${_tr('Pytanie zachowano w polu tekstowym.', 'Your question was kept in the text field.')}'
+              : message;
+        });
+        if (widget.embedded) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _voiceSession.phase == VoiceSessionPhase.error &&
+                _embeddedDetailsScroll.hasClients) {
+              _embeddedDetailsScroll.jumpTo(0);
+            }
+          });
+        }
+      }
+    },
+    onTranscript: (text, isFinal) {
+      if (mounted && !_disposingVoice) {
+        setState(() {
+          _voiceTranscript = text;
+          _voiceFinalPending = isFinal;
+          _voiceNeedsRepeat = false;
+        });
+      }
+    },
+    onUnrecognized: () {
+      if (mounted && !_disposingVoice) {
+        setState(() {
+          _voiceTranscript = '';
+          _voiceNeedsRepeat = true;
+        });
+      }
+    },
+    onResponseError: (message) {
+      if (mounted && !_disposingVoice) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(message)));
+      }
+    },
+  );
+
+  Future<String> _respondToVoice(String text) async {
+    if (!mounted || _busy || _cmdCtrl.text.isNotEmpty ||
+        (!widget.embedded && _inputCtrl.text.isNotEmpty)) {
+      return '';
+    }
+    final before = _messages.length;
+    final localBefore = _localResult;
+    _voiceFinalPending = false;
+    _voiceTurnPending = true;
+    try {
+      _cmdCtrl.text = text;
+      _voiceUsed = true;
+      await _submitCommand();
+      if (!mounted) return '';
+      final replies = _messages.skip(before).where((m) => m.role == ChatRole.assistant);
+      final spoken = replies.map((reply) => reply.text).join('\n\n');
+      if (spoken.isNotEmpty) return spoken;
+      // Some local commands, such as cancelling an instruction, present a
+      // result card instead of adding a chat message. Read only a result
+      // produced by this turn, never the previous card.
+      final result = _localResult;
+      if (!identical(result, localBefore) && result is AnswerResult) {
+        return result.answer.speechText(context.language);
+      }
+      return '';
+    } finally {
+      _voiceTurnPending = false;
+    }
+  }
+
+  Future<void> _toggleVoiceSession() async {
+    if (_voiceSession.active) {
+      _voiceStartEpoch++;
+      unawaited(_voiceSession.stop());
+      return;
+    }
+    if (_blockWhileMicStopping()) return;
+    if (_voiceStartPending || _startingMic) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+        content: Text(_tr('Mikrofon kończy uruchamianie. Spróbuj ponownie za chwilę.',
+            'The microphone is still starting. Please try again shortly.')),
+      ));
+      return;
+    }
+    if (_busy || _runningAiPlan || _typing.value || _cmdCtrl.text.isNotEmpty ||
+        (!widget.embedded && _inputCtrl.text.isNotEmpty)) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+        content: Text(_tr('Wyślij lub usuń wpisany tekst przed rozpoczęciem rozmowy.',
+            'Send or clear the draft before starting a voice conversation.')),
+      ));
+      return;
+    }
+    final epoch = ++_voiceStartEpoch;
+    _voiceStartPending = true;
+    try {
+      if (_listening || _startingMic) {
+        setState(() => _listening = false);
+        await _cancelMic();
+        if (_micStopFailed) return;
+      }
+      if (!mounted || _disposingVoice || epoch != _voiceStartEpoch) return;
+      // Preview or read-aloud may still be playing after its dialog closed.
+      // Never start a microphone until the system confirms playback stopped.
+      if (_voice case final SystemSpeechOutput output) {
+        try {
+          await output.stopForConversation();
+        } catch (_) {
+          if (mounted && !_disposingVoice && epoch == _voiceStartEpoch) {
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+              content: Text(_tr(
+                'Nie udało się zatrzymać odtwarzania. Spróbuj ponownie przed rozpoczęciem rozmowy.',
+                'Could not stop playback. Try again before starting the conversation.',
+              )),
+            ));
+          }
+          return;
+        }
+      }
+      if (!mounted || _disposingVoice || epoch != _voiceStartEpoch) return;
+      // A draft or another request can appear while the previous microphone
+      // session is shutting down. Do not start over that newer user input.
+      if (_busy || _runningAiPlan || _typing.value || _cmdCtrl.text.isNotEmpty ||
+          (!widget.embedded && _inputCtrl.text.isNotEmpty)) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+          content: Text(_tr('Wyślij lub usuń wpisany tekst przed rozpoczęciem rozmowy.',
+              'Send or clear the draft before starting a voice conversation.')),
+        ));
+        return;
+      }
+      await _voiceSession.start(context.language);
+    } catch (_) {
+      if (mounted && !_disposingVoice && epoch == _voiceStartEpoch) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+          content: Text(_tr('Nie udało się uruchomić mikrofonu.',
+              'Could not start the microphone.')),
+        ));
+      }
+    } finally {
+      _voiceStartPending = false;
+    }
+  }
   late final AssistantEngine _engine =
       widget.engine ?? AssistantEngine(remoteAllowed: () async => false);
   late final _isoPort = CallbackIsoDrawingPort(
@@ -418,6 +654,7 @@ class _AiChatScreenState extends State<AiChatScreen>
   String? _pendingKnowledgeAnswer;
   List<String> _visibleKnowledgeSources = const [];
   VoidCallback? _knowledgeRetry;
+  bool _retryWithoutMemory = false;
   UndoAction? _localUndo;
   bool _localCommitting = false;
   final _feedback = AssistantFeedbackRecorder();
@@ -444,6 +681,8 @@ class _AiChatScreenState extends State<AiChatScreen>
   bool _listening = false;
   bool _startingMic = false;
   int _micEpoch = 0;
+  Future<void>? _micCancellation;
+  bool _micStopFailed = false;
 
   // ── „Wykonaj" ───────────────────────────────────────────────────────────
   final _cmdCtrl = TextEditingController();
@@ -476,6 +715,7 @@ class _AiChatScreenState extends State<AiChatScreen>
   // ── „Odpowiedz" ─────────────────────────────────────────────────────────
   final _inputCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
+  final _embeddedDetailsScroll = ScrollController();
   final _focus = FocusNode();
   final _messages = <ChatMessage>[];
   final ValueNotifier<bool> _typing = ValueNotifier<bool>(false);
@@ -505,6 +745,9 @@ class _AiChatScreenState extends State<AiChatScreen>
   }
 
   void _clearConversation() {
+    _voiceStartEpoch++;
+    _micEpoch++;
+    unawaited(_voiceSession.stop());
     _conversationEpoch++;
     for (final route in List.of(_conversationRoutes)) {
       route.navigator?.removeRoute(route, false);
@@ -548,6 +791,8 @@ class _AiChatScreenState extends State<AiChatScreen>
             appRoutes.assistantAvailable)) {
       return;
     }
+    _voiceStartEpoch++;
+    if (_voiceSession.active) unawaited(_voiceSession.stop());
     if (_listening || _startingMic) {
       _cancelMic();
       setState(() => _listening = false);
@@ -575,6 +820,8 @@ class _AiChatScreenState extends State<AiChatScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Nigdy w tle: ani mikrofon, ani czytanie na głos.
     if (state != AppLifecycleState.resumed) {
+      _voiceStartEpoch++;
+      if (_voiceSession.active) unawaited(_voiceSession.stop());
       if (_listening || _startingMic) {
         _cancelMic();
         if (mounted) setState(() => _listening = false);
@@ -585,6 +832,10 @@ class _AiChatScreenState extends State<AiChatScreen>
 
   @override
   void dispose() {
+    _disposingVoice = true;
+    _voiceStartEpoch++;
+    _micEpoch++;
+    unawaited(_voiceSession.stop());
     _account.removeListener(_accountChanged);
     _profileChanges?.cancel();
     WidgetsBinding.instance.removeObserver(this);
@@ -600,6 +851,7 @@ class _AiChatScreenState extends State<AiChatScreen>
     _cmdCtrl.dispose();
     _inputCtrl.dispose();
     _scrollCtrl.dispose();
+    _embeddedDetailsScroll.dispose();
     _focus.dispose();
     _typing.dispose();
     super.dispose();
@@ -634,13 +886,54 @@ class _AiChatScreenState extends State<AiChatScreen>
   // Mikrofon (oba tryby)
   // ═════════════════════════════════════════════════════════════════════════
 
-  void _cancelMic() {
+  Future<void> _cancelMic() {
     _micEpoch++;
     _startingMic = false;
-    _speech.cancel();
+    final existing = _micCancellation;
+    if (existing != null) return existing;
+    final operation = () async {
+      try {
+        if (_speech case final MicrophoneMute source) {
+          await source.cancelForMute();
+        } else {
+          await _speech.cancel();
+        }
+        _micStopFailed = false;
+      } catch (_) {
+        _micStopFailed = true;
+      }
+    }();
+    _micCancellation = operation;
+    unawaited(operation.whenComplete(() {
+      if (identical(_micCancellation, operation)) _micCancellation = null;
+    }));
+    return operation;
+  }
+
+  bool _blockWhileMicStopping() {
+    if (_micCancellation == null && !_micStopFailed) return false;
+    final retry = _micCancellation == null;
+    if (retry) unawaited(_cancelMic());
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(
+      retry
+          ? _tr('Nie potwierdzono zatrzymania mikrofonu. Ponawiam próbę; sprawdź wskaźnik mikrofonu w systemie.',
+              'Microphone stop was not confirmed. Retrying; check the system microphone indicator.')
+          : _tr('Mikrofon kończy pracę. Spróbuj ponownie za chwilę.',
+              'The microphone is stopping. Please try again shortly.'),
+    )));
+    return true;
   }
 
   Future<void> _toggleMic(TextEditingController target) async {
+    if (_blockWhileMicStopping()) return;
+    if (_voiceStartPending) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+        content: Text(_tr('Trwa uruchamianie rozmowy. Spróbuj za chwilę.',
+            'The conversation is starting. Please try again shortly.')),
+      ));
+      return;
+    }
+    if (_voiceSession.active) return;
     final epoch = _conversationEpoch;
     if (_startingMic) return;
     if (_listening) {
@@ -657,16 +950,36 @@ class _AiChatScreenState extends State<AiChatScreen>
         mounted && epoch == _conversationEpoch && micEpoch == _micEpoch;
     final lang = context.language;
     final messenger = ScaffoldMessenger.of(context);
-    final noMic = _tr(
-      'Brak dostępu do mikrofonu albo rozpoznawania mowy. Wpisz polecenie '
-          'albo zezwól na mikrofon w ustawieniach telefonu.',
-      'No access to the microphone or speech recognition. Type the command '
-          'or allow the microphone in the phone settings.',
-    );
+    final noMic = isLocalSpeechInput(_speech)
+        ? _tr(
+            'Brak dostępu do mikrofonu lub rozpoznawania mowy. Sprawdź mikrofon i jego uprawnienia w Windows albo wpisz polecenie.',
+            'Microphone or speech recognition is unavailable. Check the microphone and Windows permissions or type the command.')
+        : _tr(
+            'Brak dostępu do mikrofonu albo rozpoznawania mowy. Wpisz polecenie '
+                'albo zezwól na mikrofon w ustawieniach telefonu.',
+            'No access to the microphone or speech recognition. Type the command '
+                'or allow the microphone in the phone settings.',
+          );
+    try {
+      // SystemSpeechOutput.stop() is best-effort; starting a microphone needs
+      // the strict variant so failed playback cleanup cannot be ignored.
+      if (_voice case final SystemSpeechOutput output) {
+        await output.stopForConversation();
+      } else {
+        await _voice.stop();
+      }
+    } catch (_) {
+      if (!current()) return;
+      _startingMic = false;
+      messenger.showSnackBar(SnackBar(content: Text(_tr(
+        'Nie udało się zatrzymać odtwarzania. Spróbuj ponownie przed uruchomieniem mikrofonu.',
+        'Could not stop playback. Try again before starting the microphone.',
+      ))));
+      return;
+    }
+    if (!current()) return;
     bool ok;
     try {
-      await _voice.stop(); // nie mówimy do własnego mikrofonu
-      if (!current()) return;
       ok = await _speech.initialize();
     } catch (_) {
       ok = false;
@@ -728,7 +1041,23 @@ class _AiChatScreenState extends State<AiChatScreen>
   }
 
   String _speechFailureMessage(String error, bool hasText) {
+    if (isLocalSpeechInput(_speech) &&
+        (error == 'error_language_unavailable' || error == 'speech_unavailable' || error == 'error_permission')) {
+      final message = error == 'error_language_unavailable'
+          ? _tr('Brakuje modelu mowy dla wybranego języka. Sprawdź instalację aplikacji.',
+              'The speech model for the selected language is missing. Check the app installation.')
+          : _tr('Nie można uruchomić rozpoznawania mowy. Sprawdź mikrofon i jego uprawnienia w Windows oraz instalację aplikacji.',
+              'Could not start speech recognition. Check the microphone and Windows permissions, and the app installation.');
+      if (!hasText) return message;
+      return '$message ${_tr('Tekst w polu został zachowany — możesz go poprawić i wysłać.', 'The text in the field has been kept — you can edit and send it.')}';
+    }
     final (pl, en) = switch (error) {
+      'speech_stop_failed' || 'speech_capture_unconfirmed' => (
+          'Nie udało się potwierdzić zatrzymania mikrofonu. Sprawdź wskaźnik mikrofonu w systemie.',
+          'Could not confirm the microphone stopped. Check the system microphone indicator.'),
+      'speech_duration_limit' => (
+          'Osiągnięto limit czasu wypowiedzi. Podziel ją na krótsze części.',
+          'The speech time limit was reached. Split it into shorter parts.'),
       'error_no_match' || 'error_speech_timeout' => (
           'Nie rozpoznano wypowiedzi. Stuknij mikrofon i spróbuj ponownie.',
           'No speech was recognised. Tap the microphone and try again.'
@@ -766,7 +1095,7 @@ class _AiChatScreenState extends State<AiChatScreen>
   }
 
   Future<void> _speak(String text) async {
-    if (!_history.speakReplies) return;
+    if (_voiceTurnPending || _mixedRequestPending || !_history.speakReplies) return;
     await _voice.speak(text, context.language);
   }
 
@@ -775,6 +1104,7 @@ class _AiChatScreenState extends State<AiChatScreen>
   // ═════════════════════════════════════════════════════════════════════════
 
   void _cancelAiThinking() {
+    _deferredMixedAction = null;
     _aiEpoch++;
     _aiQueue.cancel();
     _aiClarification = null;
@@ -791,6 +1121,7 @@ class _AiChatScreenState extends State<AiChatScreen>
   }
 
   void _resetAct({bool clearText = true}) {
+    _deferredMixedAction = null;
     _aiEpoch++;
     _aiThinking = false;
     _aiQueue.cancel();
@@ -1428,6 +1759,88 @@ class _AiChatScreenState extends State<AiChatScreen>
         await _reportProblem(text, lang);
         return;
       }
+      // Do not send an observed ambiguous speech transcription to the model
+      // or execute a command on its basis. Preserve any existing question so
+      // the user can repeat their answer in the same conversation.
+      final repeatMethodPrompt = _tr(
+        'Nie rozpoznałem nazwy metody spawania. Powiedz ją proszę jeszcze raz, wolniej. Możesz też zakończyć rozmowę głosową i wpisać nazwę.',
+        'I could not recognize the welding method. Please say it again, more slowly. You can also end the voice conversation and type the name.',
+      );
+      final previousAiClarification = _aiClarification;
+      final previousClarification = previousAiClarification ?? _knowledgeClarification;
+      final awaitingMethod = previousClarification?.question == repeatMethodPrompt;
+      final speechUtterance = Utterance(text, lang: lang, byVoice: _voiceUsed);
+      if (_pendingField == null && !_awaitingNativeInput &&
+          needsWeldingMethodRepeat(speechUtterance, awaitingMethod: awaitingMethod)) {
+        final includesAction = requestsConversationAction(speechUtterance) ||
+            hasMixedKnowledgeAndAction(speechUtterance);
+        AiClarification? next;
+        if (!includesAction) {
+          try {
+            next = AiClarification(question: repeatMethodPrompt,
+                userTurns: [...?previousClarification?.userTurns, if (!awaitingMethod) text]);
+          } on FormatException {
+            // Preserve the old conversation; do not silently truncate it.
+          }
+        }
+        final prompt = includesAction
+            ? _tr('Nie rozpoznałem metody. Powtórz proszę całe polecenie, mówiąc wolniej.',
+                'I could not recognize the method. Please repeat the whole command more slowly.')
+            : next == null
+            ? _tr('Nie rozpoznałem metody. Powtórz proszę całe pytanie.',
+                'I could not recognize the method. Please repeat the whole question.')
+            : repeatMethodPrompt;
+        setState(() {
+          if (includesAction) {
+            _aiClarification = null;
+            _aiQueue.cancel();
+            _knowledgeClarification = null;
+            _pendingCorrection = null;
+            _deferredMixedAction = null;
+          } else if (next != null) {
+            if (previousAiClarification != null) {
+              _aiClarification = next;
+            } else {
+              _knowledgeClarification = next;
+              final pending = _pendingCorrection;
+              if (pending != null && identical(pending.clarification, previousClarification)) {
+                _pendingCorrection = _PendingCorrection(next, pending.entry, pending.snapshot);
+              }
+            }
+          }
+          _cmdCtrl.clear();
+          _inputCtrl.clear();
+          _voiceUsed = false;
+          _commandSoFar = _commandBeforeAnswer;
+          _messages.add(ChatMessage(role: ChatRole.user, text: text));
+          _appendKnowledgeReply(ChatMessage(role: ChatRole.assistant,
+              text: prompt, kind: AiReplyKind.localDialogue));
+          _busy = false;
+        });
+        _scrollToBottom();
+        await _speak(prompt);
+        return;
+      }
+      final deferred = _deferredMixedAction;
+      if (_pendingField == null && deferred != null) {
+        final utterance = Utterance(text, lang: lang, byVoice: _voiceUsed);
+        final isNewRequest = startsNewKnowledgeTopic(utterance) ||
+            isKnowledgeCorrectionWithAction(utterance) ||
+            requestsConversationAction(utterance) || isNegatedCommand(utterance) ||
+            (isKnowledgeQuestion(utterance) && !isEllipticalKnowledgeFollowUp(utterance)) ||
+            const {'anuluj', 'cancel', 'stop', 'nie', 'no'}.contains(utterance.folded);
+        if (isNewRequest || !identical(_knowledgeClarification, deferred.clarification)) {
+          _deferredMixedAction = null;
+        } else {
+          await _continueMixedClarification(text, lang, epoch, deferred);
+          return;
+        }
+      }
+      if (_pendingField == null &&
+          hasMixedKnowledgeAndAction(Utterance(text, lang: lang, byVoice: _voiceUsed))) {
+        await _handleMixedKnowledgeAndAction(text, lang, epoch);
+        return;
+      }
       if (_pendingField == null && await _tryKnowledgeQuestion(text, lang)) {
         return;
       }
@@ -1462,6 +1875,231 @@ class _AiChatScreenState extends State<AiChatScreen>
     setState(() => _busy = false);
     await _handleOutcome(out);
     _showAiFallbackNotice();
+  }
+
+  bool Function() _mixedContextGuard(int epoch) {
+    final route = appRoutes.top;
+    final handle = ToolBridge.instance.current;
+    final activeTool = _brainContext.modules.activeToolId;
+    final modules = _brainContext.modules;
+    Map<String, Object?>? readFields() => activeTool != null && modules is FieldModuleContext
+        ? (modules as FieldModuleContext).inputFields(activeTool)
+        : null;
+    String? readRecord() => activeTool != null && modules is RecordModuleContext
+        ? (modules as RecordModuleContext).selectedRecordId(activeTool)
+        : null;
+    final fields = readFields();
+    final fieldSnapshot = fields == null ? null : Map<String, Object?>.of(fields);
+    final selectedRecord = readRecord();
+    final calculator = CalculatorQuestionContext.capture(_brainContext.modules);
+    final iso = _isoPort.isForeground ? IsoNotebookController.active : null;
+    final isoRevision = iso?.revision;
+    final sessionRevision = _sessionRevision;
+    return () {
+      if (!mounted || epoch != _conversationEpoch || sessionRevision != _sessionRevision ||
+          !identical(route, appRoutes.top) || !identical(handle, ToolBridge.instance.current) ||
+          activeTool != _brainContext.modules.activeToolId) {
+        return false;
+      }
+      if (!mapEquals(fieldSnapshot, readFields()) || selectedRecord != readRecord()) {
+        return false;
+      }
+      final current = CalculatorQuestionContext.capture(_brainContext.modules);
+      if (calculator?.toolId != current?.toolId ||
+          !mapEquals(calculator?.inputs, current?.inputs) ||
+          !mapEquals(calculator?.results, current?.results)) {
+        return false;
+      }
+      final currentIso = _isoPort.isForeground ? IsoNotebookController.active : null;
+      return identical(iso, currentIso) && (iso == null || iso.revision == isoRevision);
+    };
+  }
+
+  Future<void> _handleMixedKnowledgeAndAction(
+      String text, AppLanguage lang, int epoch) async {
+    final clauses = aiSourceClauses(text);
+    final start = _messages.length;
+    final voiceTurn = _voiceUsed;
+    final contextStillMatches = _mixedContextGuard(epoch);
+    _mixedRequestPending = true;
+    try {
+      if (clauses == null || clauses.length != 2 ||
+          !isKnowledgeQuestion(Utterance(clauses.first, lang: lang)) ||
+          !requestsConversationAction(Utterance(clauses.last, lang: lang))) {
+        final message = _tr(
+            'Nie potrafię bezpiecznie rozdzielić pytania i działania. Podaj je proszę osobno.',
+            'I cannot safely separate the question and action. Please ask them separately.');
+        setState(() {
+          _busy = false;
+          _cmdCtrl.clear();
+          _messages.add(ChatMessage(role: ChatRole.user, text: text));
+          _appendKnowledgeReply(ChatMessage(role: ChatRole.assistant,
+              text: message, kind: AiReplyKind.localDialogue));
+        });
+        return;
+      }
+      final handled = await _tryKnowledgeQuestion(clauses.first, lang);
+      if (!mounted || epoch != _conversationEpoch) return;
+      final replies = _messages.skip(start).where((m) => m.role == ChatRole.assistant).toList();
+      final answer = replies.isEmpty ? null : replies.last;
+      if (!handled || answer == null || answer.kind != AiReplyKind.live || answer.text.trim().isEmpty ||
+          answer.needsClarification || (voiceTurn && !_voiceSession.active)) {
+        if (voiceTurn && !_voiceSession.active) return;
+        final canResume = handled && answer != null && answer.kind == AiReplyKind.live &&
+            answer.needsClarification && _knowledgeClarification != null && contextStillMatches();
+        if (canResume) {
+          _deferredMixedAction = _DeferredMixedAction(command: clauses.last,
+              fromVoice: voiceTurn, contextStillMatches: contextStillMatches,
+              clarification: _knowledgeClarification!);
+        }
+        final note = canResume
+            ? _tr('Po doprecyzowaniu wrócę do drugiej części prośby.',
+                'After your clarification, I will return to the second part of your request.')
+            : _tr('Nie wykonałem jeszcze drugiej części. Poproś o nią ponownie po wyjaśnieniu pytania.',
+                'I have not performed the second part. Please ask for it again after resolving the question.');
+        setState(() {
+          _busy = false;
+          if (!handled) {
+            _cmdCtrl.clear();
+            _messages.add(ChatMessage(role: ChatRole.user, text: text));
+          }
+          _appendKnowledgeReply(ChatMessage(role: ChatRole.assistant,
+              text: note, kind: AiReplyKind.localDialogue));
+          if (widget.embedded && answer != null) {
+            _pendingKnowledgeAnswer = answer.text;
+            _visibleKnowledgeSources = List.unmodifiable(answer.citations);
+          }
+        });
+        return;
+      }
+      if (!contextStillMatches()) {
+        final note = _tr('Kontekst aplikacji się zmienił. Nie wykonałem drugiej części; poproś o nią ponownie.',
+            'The app context changed. I did not perform the second part; please request it again.');
+        setState(() => _appendKnowledgeReply(ChatMessage(role: ChatRole.assistant,
+            text: note, kind: AiReplyKind.localDialogue)));
+        return;
+      }
+      _voiceUsed = voiceTurn;
+      _cmdCtrl.text = clauses.last;
+      await _submitCommand();
+      if (mounted && epoch == _conversationEpoch && widget.embedded) {
+        setState(() {
+          _pendingKnowledgeAnswer = answer.text;
+          _visibleKnowledgeSources = List.unmodifiable(answer.citations);
+        });
+      }
+    } finally {
+      _mixedRequestPending = false;
+      if (mounted && epoch == _conversationEpoch) {
+        final spoken = _messages.skip(start)
+            .where((m) => m.role == ChatRole.assistant)
+            .map((m) => m.text).join('\n\n');
+        if (spoken.isNotEmpty) await _speak(spoken);
+      }
+    }
+  }
+
+  Future<void> _continueMixedClarification(String text, AppLanguage lang,
+      int epoch, _DeferredMixedAction deferred) async {
+    final start = _messages.length;
+    final voiceTurn = _voiceUsed;
+    _mixedRequestPending = true;
+    try {
+      if (!deferred.contextStillMatches()) {
+        _deferredMixedAction = null;
+        final note = _tr('Kontekst aplikacji się zmienił. Nie wykonałem drugiej części; podaj prośbę ponownie.',
+            'The app context changed. I did not perform the second part; please give your request again.');
+        setState(() {
+          _busy = false;
+          _cmdCtrl.clear();
+          _messages.add(ChatMessage(role: ChatRole.user, text: text));
+          _appendKnowledgeReply(ChatMessage(role: ChatRole.assistant,
+              text: note, kind: AiReplyKind.localDialogue));
+        });
+        return;
+      }
+      if (isBareKnowledgeCorrection(Utterance(text, lang: lang, byVoice: voiceTurn))) {
+        final prompt = _tr('Co konkretnie mam poprawić lub o co Ci chodzi?',
+            'What should I correct, or what did you mean?');
+        AiClarification? next;
+        try {
+          next = AiClarification(question: prompt,
+              userTurns: [...deferred.clarification.userTurns, text]);
+        } on FormatException {
+          _deferredMixedAction = null;
+        }
+        final notice = next == null
+            ? _tr('Doprecyzowanie jest zbyt długie. Podaj całą prośbę ponownie; niczego nie wykonałem.',
+                'This clarification is too long. Give the full request again; nothing was performed.')
+            : prompt;
+        setState(() {
+          if (next != null) {
+            final pending = _pendingCorrection;
+            if (pending != null && identical(pending.clarification, deferred.clarification)) {
+              _pendingCorrection = _PendingCorrection(next, pending.entry, pending.snapshot);
+            }
+            _knowledgeClarification = next;
+            deferred.clarification = next;
+          }
+          _busy = false;
+          _voiceUsed = false;
+          _cmdCtrl.clear();
+          _messages.add(ChatMessage(role: ChatRole.user, text: text));
+          _appendKnowledgeReply(ChatMessage(role: ChatRole.assistant,
+              text: notice, kind: AiReplyKind.localDialogue));
+        });
+        return;
+      }
+      final handled = await _tryKnowledgeQuestion(text, lang);
+      if (!mounted || epoch != _conversationEpoch ||
+          !identical(_deferredMixedAction, deferred)) {
+        return;
+      }
+      final replies = _messages.skip(start).where((m) => m.role == ChatRole.assistant).toList();
+      final answer = replies.isEmpty ? null : replies.last;
+      final valid = handled && answer != null && answer.kind == AiReplyKind.live &&
+          answer.text.trim().isNotEmpty && deferred.contextStillMatches() &&
+          (!deferred.fromVoice || _voiceSession.active);
+      if (valid && answer.needsClarification && _knowledgeClarification != null) {
+        deferred.clarification = _knowledgeClarification!;
+        return;
+      }
+      _deferredMixedAction = null;
+      if (!valid || answer.needsClarification) {
+        final note = _tr('Nie wykonałem drugiej części. Poproś o nią ponownie, gdy pytanie będzie wyjaśnione.',
+            'I did not perform the second part. Please request it again when the question is resolved.');
+        setState(() {
+          _busy = false;
+          if (!handled) {
+            _cmdCtrl.clear();
+            _messages.add(ChatMessage(role: ChatRole.user, text: text));
+          }
+          _appendKnowledgeReply(ChatMessage(role: ChatRole.assistant,
+              text: note, kind: AiReplyKind.localDialogue));
+          if (widget.embedded && answer != null) {
+            _pendingKnowledgeAnswer = answer.text;
+            _visibleKnowledgeSources = List.unmodifiable(answer.citations);
+          }
+        });
+        return;
+      }
+      _voiceUsed = voiceTurn;
+      _cmdCtrl.text = deferred.command;
+      await _submitCommand();
+      if (mounted && epoch == _conversationEpoch && widget.embedded) {
+        setState(() {
+          _pendingKnowledgeAnswer = answer.text;
+          _visibleKnowledgeSources = List.unmodifiable(answer.citations);
+        });
+      }
+    } finally {
+      _mixedRequestPending = false;
+      if (mounted && epoch == _conversationEpoch) {
+        final spoken = _messages.skip(start).where((m) => m.role == ChatRole.assistant)
+            .map((m) => m.text).join('\n\n');
+        if (spoken.isNotEmpty) await _speak(spoken);
+      }
+    }
   }
 
   void _isoReply(String pl, String en, {List<FollowUp> choices = const [],
@@ -2107,6 +2745,14 @@ class _AiChatScreenState extends State<AiChatScreen>
         final tool = toolById(result.show!.toolId);
         if (tool != null) {
           await openTool(_navigationContext, tool, fields: result.show!.fields);
+        } else if (result.show!.fields.isEmpty) {
+          final group = toolGroupForNavigationId(result.show!.toolId);
+          if (group != null) {
+            await Navigator.of(_navigationContext).push(MaterialPageRoute<void>(
+                settings: RouteSettings(name: 'tool:${toolGroupNavigationId(group)}',
+                    arguments: kAssistantRouteOrigin),
+                builder: (_) => ToolGroupScreen(group: group)));
+          }
         }
       }
     }
@@ -2513,9 +3159,11 @@ class _AiChatScreenState extends State<AiChatScreen>
 
   Future<void> _openCitation(String citation) async {
     if (!mounted) return;
+    final endsVoiceSession = widget.embedded && _voiceSession.active;
     await _showPrivateConversationRoute(DialogRoute<bool>(
       context: _navigationContext,
-      builder: (context) => _citationDialog(context, citation),
+      builder: (context) => _citationDialog(context, citation,
+          endsVoiceSession: endsVoiceSession),
     ));
   }
 
@@ -2876,7 +3524,7 @@ class _AiChatScreenState extends State<AiChatScreen>
           question.role != ChatRole.user) {
         break;
       }
-      final utterance = Utterance(question.text, lang: followUp.lang);
+      final utterance = Utterance(question.text, lang: followUp.lang, byVoice: question.byVoice);
       if (!isKnowledgeQuestion(utterance) &&
           !isEllipticalKnowledgeFollowUp(utterance)) {
         break;
@@ -2905,6 +3553,67 @@ class _AiChatScreenState extends State<AiChatScreen>
       return false;
     }
     if (_awaitingNativeInput || _aiClarification != null) return false;
+    final followsLiveAnswer = _messages.isNotEmpty &&
+        _messages.last.role == ChatRole.assistant &&
+        _messages.last.kind == AiReplyKind.live;
+    if (_knowledgeClarification == null && followsLiveAnswer &&
+        isBareKnowledgeCorrection(u)) {
+      final previous = _messages.reversed
+          .where((message) => message.role == ChatRole.user)
+          .firstOrNull;
+      if (previous != null) {
+        final prompt = _tr('Co konkretnie mam poprawić lub o co Ci chodzi?',
+            'What should I correct, or what did you mean?');
+        try {
+          _knowledgeClarification = AiClarification(
+              question: prompt, userTurns: [previous.text, text]);
+        } on FormatException {
+          // Keep the original request intact instead of truncating it.
+          return false;
+        }
+        setState(() {
+          _cmdCtrl.clear();
+          _inputCtrl.clear();
+          _messages.add(ChatMessage(role: ChatRole.user, text: text, byVoice: u.byVoice));
+          _appendKnowledgeReply(ChatMessage(role: ChatRole.assistant,
+              text: prompt, kind: AiReplyKind.localDialogue));
+          _busy = false;
+        });
+        _scrollToBottom();
+        await _speak(prompt);
+        return true;
+      }
+    }
+    if (_knowledgeClarification != null && isBareKnowledgeCorrection(u)) {
+      final previous = _knowledgeClarification!;
+      final prompt = _tr('Co konkretnie mam poprawić lub o co Ci chodzi?',
+          'What should I correct, or what did you mean?');
+      try {
+        final next = AiClarification(question: prompt,
+            userTurns: [...previous.userTurns, text]);
+        final pending = _pendingCorrection;
+        if (pending != null && identical(pending.clarification, previous)) {
+          _pendingCorrection = _PendingCorrection(next, pending.entry, pending.snapshot);
+        }
+        setState(() {
+          _knowledgeClarification = next;
+          _cmdCtrl.clear();
+          _inputCtrl.clear();
+          _voiceUsed = false;
+          _messages.add(ChatMessage(role: ChatRole.user, text: text, byVoice: u.byVoice));
+          _appendKnowledgeReply(ChatMessage(role: ChatRole.assistant,
+              text: prompt, kind: AiReplyKind.localDialogue));
+          _busy = false;
+        });
+        _scrollToBottom();
+        await _speak(prompt);
+        return true;
+      } on FormatException {
+        _knowledgeClarification = null;
+        _pendingCorrection = null;
+        return false;
+      }
+    }
     if (startsNewKnowledgeTopic(u)) {
       _knowledgeClarification = null;
       if (isBareKnowledgeTopicChange(u)) {
@@ -2915,7 +3624,7 @@ class _AiChatScreenState extends State<AiChatScreen>
           _cmdCtrl.clear();
           _inputCtrl.clear();
           _voiceUsed = false;
-          _messages.add(ChatMessage(role: ChatRole.user, text: text));
+          _messages.add(ChatMessage(role: ChatRole.user, text: text, byVoice: u.byVoice));
           _appendKnowledgeReply(ChatMessage(role: ChatRole.assistant,
               text: prompt, kind: AiReplyKind.localDialogue));
           _busy = false;
@@ -2943,10 +3652,8 @@ class _AiChatScreenState extends State<AiChatScreen>
       return false;
     }
     if (clarification == null) {
-      final followsKnowledgeAnswer = _messages.isNotEmpty &&
-          _messages.last.role == ChatRole.assistant &&
-          _messages.last.kind == AiReplyKind.live &&
-          isEllipticalKnowledgeFollowUp(u);
+      final followsKnowledgeAnswer = followsLiveAnswer &&
+          (isEllipticalKnowledgeFollowUp(u) || isKnowledgeCorrection(u));
       if (!isKnowledgeQuestion(u) && !followsKnowledgeAnswer) return false;
       if (_brain.recognizesReadback(u, _brainContext)) return false;
       if (parseAssistantCommand(text).intent == kIntentQueryMyParams) {
@@ -2961,13 +3668,71 @@ class _AiChatScreenState extends State<AiChatScreen>
       }
     }
     final epoch = _conversationEpoch;
+    final previousUser = _messages.reversed
+        .where((message) => message.role == ChatRole.user).firstOrNull;
+    final pendingCorrection = _pendingCorrection;
+    _pendingCorrection = null;
+    RememberedCorrection? toRemember;
+    CorrectionMemorySnapshot? memorySnapshot;
+    if (pendingCorrection != null &&
+        identical(clarification, pendingCorrection.clarification)) {
+      toRemember = RememberedCorrection(
+          question: pendingCorrection.entry.question,
+          correction: '${pendingCorrection.entry.correction}\n$text');
+      memorySnapshot = pendingCorrection.snapshot;
+    } else if (clarification == null && followsLiveAnswer &&
+        isKnowledgeCorrection(u) && !isBareKnowledgeCorrection(u) && previousUser != null) {
+      toRemember = RememberedCorrection(question: previousUser.text, correction: text);
+    } else if (clarification != null && isKnowledgeCorrection(u) &&
+        !isBareKnowledgeCorrection(u)) {
+      toRemember = RememberedCorrection(question: clarification.userTurns.first, correction: text);
+    } else if (clarification != null && clarification.userTurns.length >= 2 &&
+        isBareKnowledgeCorrection(Utterance(clarification.userTurns.last, lang: lang,
+            byVoice: previousUser?.text == clarification.userTurns.last && previousUser!.byVoice))) {
+      toRemember = RememberedCorrection(question: clarification.userTurns.first, correction: text);
+    }
+    if (toRemember != null && memorySnapshot == null) {
+      try {
+        memorySnapshot = await CorrectionMemoryStore.instance.capture(text);
+      } catch (_) {
+        // Answer normally, but never save across an unknown or changing memory.
+      }
+      if (!mounted || epoch != _conversationEpoch) return true;
+    }
+    var correctionSaved = false;
+    Future<void> rememberCorrection() async {
+      if (correctionSaved) return;
+      try {
+        if (memorySnapshot == null) throw StateError('Unknown memory state');
+        memorySnapshot.requireCurrent();
+        await CorrectionMemoryStore.instance.remember(toRemember!);
+        correctionSaved = true;
+        if (mounted && epoch == _conversationEpoch) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+            content: Text(_tr('Zapamiętano poprawkę. Możesz ją usunąć w pamięci asystenta.',
+                'Correction saved. You can delete it in assistant memory.')),
+          ));
+        }
+      } catch (_) {
+        if (mounted && epoch == _conversationEpoch) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+            content: Text(_tr('Nie udało się zapamiętać tej poprawki.',
+                'Could not save this correction.')),
+          ));
+        }
+      }
+    }
     setState(() {
       if (!widget.embedded) _mode = AssistantMode.answer;
       _inputCtrl.text = text;
       _cmdCtrl.clear();
     });
     try {
-      await _send(questionClarification: clarification);
+      await _send(questionClarification: clarification,
+          onResolved: toRemember != null ? rememberCorrection : null,
+          onClarification: toRemember != null && memorySnapshot != null
+              ? (next) => _pendingCorrection = _PendingCorrection(next, toRemember!, memorySnapshot!)
+              : null);
     } finally {
       if (mounted && epoch == _conversationEpoch) setState(() => _busy = false);
     }
@@ -2991,7 +3756,9 @@ class _AiChatScreenState extends State<AiChatScreen>
   }
 
   void _offerKnowledgeRetry(String text, AiClarification? clarification, int epoch,
-      {bool Function()? contextStillMatches}) {
+      {bool Function()? contextStillMatches, Future<void> Function()? onResolved,
+      void Function(AiClarification)? onClarification,
+      bool speechTranscript = false, bool withoutMemory = false}) {
     final turn = _knowledgeTurn;
     var started = false;
     void retry() {
@@ -3017,25 +3784,36 @@ class _AiChatScreenState extends State<AiChatScreen>
         return;
       }
       setState(() => _knowledgeRetry = null);
-      unawaited(_send(questionClarification: clarification, retryText: text));
+      unawaited(_send(questionClarification: clarification, retryText: text,
+          onResolved: onResolved, onClarification: onClarification,
+          retrySpeechTranscript: speechTranscript, skipRememberedCorrections: withoutMemory));
     }
-    setState(() => _knowledgeRetry = retry);
+    setState(() {
+      _knowledgeRetry = retry;
+      _retryWithoutMemory = withoutMemory;
+    });
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(_tr('Możesz ponowić pytanie.', 'You can retry your question.')),
+      content: Text(withoutMemory
+          ? _tr('Możesz zapytać bez zapisanych poprawek.', 'You can ask without saved corrections.')
+          : _tr('Możesz ponowić pytanie.', 'You can retry your question.')),
       duration: const Duration(seconds: 6),
       behavior: SnackBarBehavior.floating,
       backgroundColor: _kCard,
       action: SnackBarAction(
-        label: _tr('Ponów', 'Retry'), textColor: _kAccent,
+        label: withoutMemory ? _tr('Zapytaj', 'Ask') : _tr('Ponów', 'Retry'), textColor: _kAccent,
         onPressed: retry,
       ),
     ));
   }
 
-  Future<void> _send({AiClarification? questionClarification, String? retryText}) async {
+  Future<void> _send({AiClarification? questionClarification, String? retryText,
+      Future<void> Function()? onResolved,
+      void Function(AiClarification)? onClarification,
+      bool? retrySpeechTranscript, bool skipRememberedCorrections = false}) async {
     questionClarification ??= _knowledgeClarification;
     final epoch = _conversationEpoch;
     final text = (retryText ?? _inputCtrl.text).trim();
+    final speechTranscript = retrySpeechTranscript ?? _voiceUsed;
     if (text.isEmpty || _typing.value || _preparingKnowledgeSend) return;
     if (_blockCredentialInput(text)) return;
     if (text.length > kChatQuestionMaxChars) {
@@ -3063,7 +3841,7 @@ class _AiChatScreenState extends State<AiChatScreen>
       // Historia BEZ bieżącego pytania, najwyżej 6 ostatnich wpisów.
       history = chatHistoryForRequest(_messages);
       setState(() {
-        _messages.add(ChatMessage(role: ChatRole.user, text: text));
+        _messages.add(ChatMessage(role: ChatRole.user, text: text, byVoice: _voiceUsed));
         // Retrying a previous turn must not replace a new draft. Also preserve
         // edits made while the consent dialog for a normal send was open.
         if (retryText == null && _inputCtrl.text.trim() == text) {
@@ -3118,7 +3896,9 @@ class _AiChatScreenState extends State<AiChatScreen>
                   history: history,
                   isoSummary: summary,
                   calculatorContext: calculatorContext,
-                  questionClarification: questionClarification);
+                  questionClarification: questionClarification,
+                  speechTranscript: speechTranscript,
+                  useRememberedCorrections: !skipRememberedCorrections);
       if (!mounted || epoch != _conversationEpoch) return;
       if (calculatorContext != null) {
         final current =
@@ -3172,17 +3952,38 @@ class _AiChatScreenState extends State<AiChatScreen>
       if (reply.kind == AiReplyKind.live) {
         _rememberAi(text, reply.text,
             addMessages: false, kind: AiReplyKind.live);
+        if (reply.needsClarification && _knowledgeClarification != null) {
+          onClarification?.call(_knowledgeClarification!);
+        }
+        if (!reply.needsClarification && onResolved != null) {
+          await onResolved();
+          if (!mounted || epoch != _conversationEpoch) return;
+        }
+      }
+      if (const {AiReplyKind.unavailable, AiReplyKind.offlineHelp}.contains(reply.kind) &&
+          onResolved != null) {
+        // A detailed user correction is still valuable when the AI service is
+        // unavailable. The memory stores it as an unverified user statement.
+        await onResolved();
+        if (!mounted || epoch != _conversationEpoch) return;
       }
       _typing.value = false;
-      if (const {AiReplyKind.unavailable, AiReplyKind.offlineHelp}.contains(reply.kind)) {
+      if (reply.memoryUnsupported || (reply.retryable &&
+          const {AiReplyKind.unavailable, AiReplyKind.offlineHelp}.contains(reply.kind))) {
         _offerKnowledgeRetry(text, questionClarification, epoch,
-            contextStillMatches: retryContextStillMatches);
+            contextStillMatches: retryContextStillMatches, onResolved: onResolved,
+            onClarification: onClarification, speechTranscript: speechTranscript,
+            withoutMemory: reply.memoryUnsupported || skipRememberedCorrections);
       }
       _scrollToBottom();
       await _speak(reply.text);
     } catch (e) {
       debugPrint('AiChatScreen.send error: $e');
       if (!mounted || epoch != _conversationEpoch) return;
+      if (onResolved != null) {
+        await onResolved();
+        if (!mounted || epoch != _conversationEpoch) return;
+      }
       setState(() {
         _appendKnowledgeReply(ChatMessage(
           role: ChatRole.assistant,
@@ -3195,7 +3996,9 @@ class _AiChatScreenState extends State<AiChatScreen>
       _typing.value = false;
       _scrollToBottom();
       _offerKnowledgeRetry(text, questionClarification, epoch,
-          contextStillMatches: retryContextStillMatches);
+          contextStillMatches: retryContextStillMatches, onResolved: onResolved,
+          onClarification: onClarification, speechTranscript: speechTranscript,
+          withoutMemory: skipRememberedCorrections);
     }
   }
 
@@ -3258,7 +4061,180 @@ class _AiChatScreenState extends State<AiChatScreen>
       messages: messages,
       onClear: _clearChat,
       onCitation: _openCitation,
+      onMemory: _openCorrectionMemory,
     ));
+  }
+
+  Future<void> _openCorrectionMemory() async {
+    await _showPrivateConversationPage(const CorrectionMemoryScreen());
+  }
+
+  bool get _canChooseVoice => !kIsWeb &&
+      const {TargetPlatform.windows, TargetPlatform.android, TargetPlatform.iOS}
+          .contains(defaultTargetPlatform) &&
+      _voice is SystemSpeechOutput;
+
+  Future<void> _installAndroidVoice() async {
+    var opened = false;
+    try {
+      opened = await const MethodChannel('fitterwelder/voice_setup')
+              .invokeMethod<bool>('installVoiceData') ==
+          true;
+    } on PlatformException {
+      // Some devices do not provide a voice-data installer.
+    } on MissingPluginException {
+      // Keep the manual instructions usable on older app builds.
+    }
+    if (!mounted || opened) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(_tr(
+        'Nie udało się otworzyć instalatora. Sprawdź ustawienia mowy w telefonie.',
+        'Could not open the installer. Check the speech settings on your phone.',
+      )),
+    ));
+  }
+
+  Future<void> _openWindowsSpeechSettings() async {
+    var opened = false;
+    try {
+      opened = await launchUrl(Uri.parse('ms-settings:speech'),
+          mode: LaunchMode.externalApplication);
+    } catch (_) {
+      // The settings app may be unavailable or restricted by the system.
+    }
+    if (!mounted || opened) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_tr(
+      'Nie udało się otworzyć ustawień. Otwórz ustawienia mowy systemu Windows.',
+      'Could not open settings. Open Windows speech settings manually.',
+    ))));
+  }
+
+  Future<void> _chooseVoice() async {
+    if (_voiceSession.active) return;
+    final output = _voice as SystemSpeechOutput;
+    final language = context.language;
+    try {
+      final voices = await output.availableVoices(language);
+      final selected = await output.preferredVoice(language);
+      final missingSelection = selected != null &&
+          !voices.any((voice) => voiceMatchesPreference(voice, selected));
+      if (!mounted || _voiceSession.active) return;
+      final choice = await showDialog<int>(
+        context: _navigationContext,
+        builder: (dialogContext) => SimpleDialog(
+          title: Text(_tr('Głos asystenta', 'Assistant voice')),
+          children: [
+            SimpleDialogOption(
+              key: const Key('assistant-voice-default'),
+              onPressed: () => Navigator.pop(dialogContext, -1),
+              child: Text(_tr('Automatyczny', 'Automatic')),
+            ),
+            if (missingSelection)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: Text(_tr(
+                    'Wybrany wcześniej głos jest niedostępny. Wybierz inny głos albo ustaw tryb automatyczny.',
+                    'The previously selected voice is unavailable. Choose another voice or select automatic mode.')),
+              ),
+            if (voices.isEmpty)
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(_tr(
+                    'Brak dostępnych głosów dla tego języka. Sprawdź ustawienia mowy urządzenia i pobierz odpowiedni głos.',
+                    'No voices are available for this language. Check your device speech settings and download a voice.')),
+              ),
+            if (voices.isEmpty && !kIsWeb &&
+                defaultTargetPlatform == TargetPlatform.android)
+              SimpleDialogOption(
+                key: const Key('assistant-install-voice'),
+                onPressed: () {
+                  Navigator.pop(dialogContext);
+                  unawaited(_installAndroidVoice());
+                },
+                child: Text(_tr('Pobierz głos', 'Download a voice')),
+              ),
+            if (voices.isEmpty && !kIsWeb &&
+                defaultTargetPlatform == TargetPlatform.windows)
+              SimpleDialogOption(
+                key: const Key('assistant-windows-speech-settings'),
+                onPressed: () {
+                  Navigator.pop(dialogContext);
+                  unawaited(_openWindowsSpeechSettings());
+                },
+                child: Text(_tr('Otwórz ustawienia mowy', 'Open speech settings')),
+              ),
+            for (var i = 0; i < voices.length; i++)
+              SimpleDialogOption(
+                key: ValueKey('assistant-voice-choice-$i'),
+                onPressed: () => Navigator.pop(dialogContext, i),
+                child: Row(children: [
+                  Expanded(child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(voices[i]['name']!),
+                      Text(voices[i]['locale']!,
+                          style: Theme.of(dialogContext).textTheme.bodySmall),
+                    ],
+                  )),
+                  if (voiceMatchesPreference(voices[i], selected))
+                    const Icon(Icons.check),
+                  IconButton(
+                    key: ValueKey('assistant-voice-preview-$i'),
+                    tooltip: _tr('Odsłuchaj głos', 'Preview voice'),
+                    icon: const Icon(Icons.play_circle_outline),
+                    onPressed: () async {
+                      try {
+                        await output.previewVoice(voices[i], language);
+                      } catch (_) {
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          content: Text(_tr('Nie udało się odtworzyć głosu.',
+                              'Could not play the voice.')),
+                        ));
+                      }
+                    },
+                  ),
+                ]),
+              ),
+            SimpleDialogOption(
+              key: const Key('assistant-voice-cancel'),
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Text(_tr('Anuluj', 'Cancel')),
+              ),
+            ),
+          ],
+        ),
+      );
+      try {
+        await output.stopForConversation();
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+            content: Text(_tr('Nie udało się zatrzymać odtwarzania. Spróbuj ponownie.',
+                'Could not stop playback. Please try again.')),
+          ));
+        }
+        return;
+      }
+      if (choice == null || !mounted || _voiceSession.active) return;
+      final saved = await output.setPreferredVoice(
+          language, choice < 0 ? null : voices[choice]);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(saved
+            ? _tr('Głos zapisany.', 'Voice saved.')
+            : _tr('Nie udało się zapisać głosu.', 'Could not save the voice.')),
+      ));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(_tr('Nie udało się pobrać głosów.',
+            'Could not load voices.')),
+      ));
+    }
   }
 
   // ═════════════════════════════════════════════════════════════════════════
@@ -3270,7 +4246,7 @@ class _AiChatScreenState extends State<AiChatScreen>
     if (widget.embedded) return _buildEmbedded();
     return Scaffold(
       backgroundColor: _kBg,
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         backgroundColor: _kCard,
         title: Row(
           children: [
@@ -3285,6 +4261,13 @@ class _AiChatScreenState extends State<AiChatScreen>
           ],
         ),
         actions: [
+          if (_canChooseVoice)
+            IconButton(
+              key: const Key('assistant-voice-settings'),
+              tooltip: _tr('Wybierz głos', 'Choose voice'),
+              onPressed: _voiceSession.active ? null : _chooseVoice,
+              icon: const Icon(Icons.record_voice_over_outlined),
+            ),
           ListenableBuilder(
             listenable: _history,
             builder: (context, _) {
@@ -3316,6 +4299,12 @@ class _AiChatScreenState extends State<AiChatScreen>
             tooltip: _tr('Historia operacji', 'Operation history'),
             onPressed: () => Navigator.of(_navigationContext)
                 .push(MaterialPageRoute(builder: (_) => const _HistoryPage())),
+          ),
+          IconButton(
+            key: const Key('assistant-memory'),
+            tooltip: _tr('Pamięć asystenta', 'Assistant memory'),
+            onPressed: _openCorrectionMemory,
+            icon: const Icon(Icons.bookmark_outline, color: _kTextSec),
           ),
           if (_mode == AssistantMode.answer)
             IconButton(
@@ -3353,6 +4342,8 @@ class _AiChatScreenState extends State<AiChatScreen>
                   ],
                   selected: {_mode},
                   onSelectionChanged: (s) {
+                    _voiceStartEpoch++;
+                    if (_voiceSession.active) unawaited(_voiceSession.stop());
                     _cancelMic();
                     _listening = false;
                     setState(() => _mode = s.first);
@@ -3390,21 +4381,113 @@ class _AiChatScreenState extends State<AiChatScreen>
         key: const Key('assistant-persistent-retry'),
         onPressed: _knowledgeRetry,
         icon: const Icon(Icons.refresh),
-        label: Text(_tr('Ponów pytanie', 'Retry question')),
+        label: Text(_retryWithoutMemory
+            ? _tr('Zapytaj bez zapisanych poprawek', 'Ask without saved corrections')
+            : _tr('Ponów pytanie', 'Retry question')),
         style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+      );
+
+  Widget _voiceSessionStatus({bool showMute = true}) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_voiceErrorMessage != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Text(_voiceErrorMessage!,
+                  key: const Key('assistant-voice-error'),
+                  style: const TextStyle(color: _kTextSec)),
+            ),
+          if (_voiceSession.active)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Text(switch (_voiceSession.phase) {
+                VoiceSessionPhase.starting => _tr('Uruchamiam mikrofon…', 'Starting microphone…'),
+                VoiceSessionPhase.listening => _voiceNeedsRepeat
+                    ? _tr('Nie zrozumiałem wypowiedzi. Powiedz jeszcze raz.', 'I didn’t catch that. Please say it again.')
+                    : _tr('Słucham…', 'Listening…'),
+                VoiceSessionPhase.muting => _tr('Wyciszam mikrofon…', 'Muting microphone…'),
+                VoiceSessionPhase.muted => _tr('Mikrofon wyciszony', 'Microphone muted'),
+                VoiceSessionPhase.thinking => _tr('Przygotowuję odpowiedź…', 'Preparing an answer…'),
+                VoiceSessionPhase.speaking => _voiceNeedsRepeat
+                    ? _tr('Nie zrozumiałem wypowiedzi. Powiedz jeszcze raz.', 'I did not catch that. Please say it again.')
+                    : _tr('Odpowiadam…', 'Speaking…'),
+                _ => '',
+              }, key: const Key('assistant-voice-status')),
+            ),
+          if (_voiceSession.active && _voiceTranscript.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+              child: Text(_voiceTranscript,
+                key: const Key('assistant-voice-transcript'),
+                maxLines: 2, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: _kTextSec, fontSize: 13)),
+            ),
+          if (_voiceSession.microphoneMuted &&
+              (_voiceSession.phase == VoiceSessionPhase.thinking || _voiceSession.phase == VoiceSessionPhase.speaking))
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Text(_tr('Mikrofon wyciszony', 'Microphone muted')),
+            ),
+          if (showMute && _voiceSession.canToggleMute)
+            TextButton.icon(
+              key: const Key('assistant-mute-microphone'),
+              onPressed: () => unawaited(_voiceSession.microphoneMuted
+                  ? _voiceSession.unmute() : _voiceSession.mute()),
+              icon: Icon(_voiceSession.microphoneMuted ? Icons.mic : Icons.mic_off),
+              label: Text(_voiceSession.microphoneMuted
+                  ? _tr('Włącz mikrofon', 'Unmute microphone')
+                  : _tr('Wycisz mikrofon', 'Mute microphone')),
+            ),
+          if (_voiceSession.phase == VoiceSessionPhase.speaking && !_voiceSession.microphoneMuted)
+            TextButton.icon(
+              key: const Key('assistant-interrupt-voice'),
+              onPressed: () => unawaited(_voiceSession.interrupt()),
+              icon: const Icon(Icons.mic),
+              label: Text(_tr('Przerwij i mów', 'Interrupt and speak')),
+            ),
+        ],
+      );
+
+  Widget _voiceSessionButton() => SizedBox.square(
+        dimension: 48,
+        child: IconButton(
+          key: const Key('assistant-voice-session'),
+          tooltip: _voiceSession.active
+              ? _tr('Zakończ rozmowę głosową', 'End voice conversation')
+              : _tr('Rozpocznij rozmowę głosową', 'Start voice conversation'),
+          onPressed: _toggleVoiceSession,
+          icon: Icon(_voiceSession.active ? Icons.call_end : Icons.headset_mic_outlined),
+        ),
       );
 
   Widget _buildEmbedded() => Column(children: [
         Expanded(
             child: ListView(
+                key: const Key('assistant-embedded-details'),
+                controller: _embeddedDetailsScroll,
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 children: [
-              if (_pendingKnowledgeAnswer != null) ...[
-                Text(_pendingKnowledgeAnswer!, key: const Key('assistant-side-answer')),
+              _voiceSessionStatus(showMute: false),
+              if (_knowledgeRetry != null) _persistentRetryButton(),
+              if (_canChooseVoice)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: const Key('assistant-voice-settings'),
+                    onPressed: _voiceSession.active ? null : _chooseVoice,
+                    icon: const Icon(Icons.record_voice_over_outlined),
+                    label: Text(_tr('Wybierz głos', 'Choose voice')),
+                  ),
+                ),
+              if (_visibleKnowledgeSources.isNotEmpty) ...[
+                Text(_tr('Źródła odpowiedzi', 'Answer sources'),
+                    style: const TextStyle(color: _kTextSec, fontSize: 12)),
                 _visibleSourceButtons(),
               ],
+              if (_pendingKnowledgeAnswer != null)
+                Text(_pendingKnowledgeAnswer!, key: const Key('assistant-side-answer')),
               if (_localResult case final result?) _localAnswerCard(result),
-              if (_pendingKnowledgeAnswer == null) _visibleSourceButtons(),
               if (_question != null) Text(_question!),
               if (_notice != null) ...[
                 Text(_notice!),
@@ -3432,10 +4515,13 @@ class _AiChatScreenState extends State<AiChatScreen>
                 Text(_tr('Słucham…', 'Listening…'),
                     key: const Key('assistant-listening')),
             ])),
-        if (_knowledgeRetry != null) _persistentRetryButton(),
-        Padding(
-            padding: const EdgeInsets.all(8),
-            child: Row(children: [
+        _embeddedComposer(),
+      ]);
+
+  Widget _embeddedComposer() => Padding(
+        padding: const EdgeInsets.all(8),
+        child: LayoutBuilder(builder: (context, constraints) {
+          final controls = <Widget>[
               ValueListenableBuilder<bool>(
                   valueListenable: _typing,
                   builder: (context, typing, _) => SizedBox.square(
@@ -3450,25 +4536,41 @@ class _AiChatScreenState extends State<AiChatScreen>
                                   : _openConversation,
                           icon: const Icon(Icons.forum_outlined)))),
               if (_speech.isSupported)
+                _voiceSessionButton(),
+              if (_speech.isSupported)
                 SizedBox(
                     width: 56,
                     height: 56,
                     child: IconButton(
-                        key: const Key('assistant-mic'),
-                        tooltip: _tr('Powiedz polecenie', 'Speak a command'),
-                        onPressed: _busy ? null : () => _toggleMic(_cmdCtrl),
-                        icon: Icon(_listening ? Icons.stop : Icons.mic))),
-              Expanded(
-                  child: TextField(
+                        key: Key(_voiceSession.active
+                            ? 'assistant-mute-microphone'
+                            : 'assistant-mic'),
+                        tooltip: _voiceSession.active
+                            ? (_voiceSession.microphoneMuted
+                                ? _tr('Włącz mikrofon', 'Unmute microphone')
+                                : _tr('Wycisz mikrofon', 'Mute microphone'))
+                            : _tr('Powiedz polecenie', 'Speak a command'),
+                        onPressed: _voiceSession.active
+                            ? (_voiceSession.canToggleMute
+                                ? () => unawaited(_voiceSession.microphoneMuted
+                                    ? _voiceSession.unmute()
+                                    : _voiceSession.mute())
+                                : null)
+                            : (_busy ? null : () => _toggleMic(_cmdCtrl)),
+                        icon: Icon(_voiceSession.active
+                            ? (_voiceSession.microphoneMuted ? Icons.mic : Icons.mic_off)
+                            : (_listening ? Icons.stop : Icons.mic)))),
+          ];
+          final input = TextField(
                       key: const Key('assistant-command'),
                       controller: _cmdCtrl,
-                      enabled: !_busy,
+                      enabled: !_busy && !_voiceSession.active,
                       textInputAction: TextInputAction.send,
                       onSubmitted: (_) => _submitCommand(),
                       decoration: InputDecoration(
                           labelText:
-                              _tr('Co mam zrobić?', 'What should I do?')))),
-              SizedBox(
+                              _tr('Co mam zrobić?', 'What should I do?')));
+          final send = SizedBox(
                   width: 56,
                   height: 56,
                   child: IconButton(
@@ -3478,7 +4580,7 @@ class _AiChatScreenState extends State<AiChatScreen>
                           : _tr('Wykonaj', 'Execute'),
                       onPressed: _aiThinking
                           ? _cancelAiThinking
-                          : _busy
+                          : _busy || _voiceSession.active
                               ? null
                               : _submitCommand,
                       icon: _aiThinking
@@ -3489,9 +4591,16 @@ class _AiChatScreenState extends State<AiChatScreen>
                                   height: 20,
                                   child:
                                       CircularProgressIndicator(strokeWidth: 2))
-                              : const Icon(Icons.send))),
-            ])),
-      ]);
+                              : const Icon(Icons.send)));
+          if (constraints.maxWidth < 380 && _speech.isSupported) {
+            return Column(mainAxisSize: MainAxisSize.min, children: [
+              Row(children: [Expanded(child: input), send]),
+              Row(children: controls),
+            ]);
+          }
+          return Row(children: [...controls, Expanded(child: input), send]);
+        }),
+      );
 
   Widget _buildActBody() {
     final answering = _question != null;
@@ -3548,10 +4657,12 @@ class _AiChatScreenState extends State<AiChatScreen>
               const SizedBox(height: 10),
               Text(
                 _tr(
-                  'Działa bez internetu. Nic nie zapisze się bez Twojego „Zapisz". '
-                      'Mowę na tekst zamienia system telefonu (Google / Apple).',
-                  'Works offline. Nothing is saved until you tap "Save". '
-                      'Speech is turned into text by the phone system (Google / Apple).',
+                  isLocalSpeechInput(_speech)
+                      ? 'Zmiany w projektach wymagają potwierdzenia. Mowa jest rozpoznawana lokalnie na komputerze.'
+                      : 'Proste polecenia mogą działać bez internetu. Zmiany w projektach wymagają potwierdzenia. Mowę na tekst zamienia system telefonu (Google / Apple).',
+                  isLocalSpeechInput(_speech)
+                      ? 'Changes to projects require confirmation. Speech is recognised locally on this computer.'
+                      : 'Simple commands may work offline. Changes to projects require confirmation. Speech is turned into text by the phone system (Google / Apple).',
                 ),
                 style: const TextStyle(color: _kTextMut, fontSize: 12.5),
               ),
@@ -3588,12 +4699,13 @@ class _AiChatScreenState extends State<AiChatScreen>
             ],
           ),
         const SizedBox(height: 12),
+        _voiceSessionStatus(),
         TextField(
           key: const Key('assistant-command'),
           controller: _cmdCtrl,
           minLines: 2,
           maxLines: 5,
-          enabled: !_busy,
+          enabled: !_busy && !_voiceSession.active,
           textInputAction: TextInputAction.done,
           onSubmitted: (_) => _submitCommand(),
           style: const TextStyle(color: _kTextPrimary, fontSize: 16),
@@ -3610,10 +4722,14 @@ class _AiChatScreenState extends State<AiChatScreen>
         Row(
           children: [
             if (_speech.isSupported) ...[
+              _voiceSessionButton(),
+              const SizedBox(width: 8),
+            ],
+            if (_speech.isSupported) ...[
               _MicButton(
                 key: const Key('assistant-mic'),
                 listening: _listening,
-                onPressed: _busy ? null : () => _toggleMic(_cmdCtrl),
+                onPressed: _busy || _voiceSession.active ? null : () => _toggleMic(_cmdCtrl),
               ),
               const SizedBox(width: 12),
             ],
@@ -3622,7 +4738,7 @@ class _AiChatScreenState extends State<AiChatScreen>
                 height: 72,
                 child: FilledButton.icon(
                   key: const Key('assistant-go'),
-                  onPressed: _busy ? null : _submitCommand,
+                  onPressed: _busy || _voiceSession.active ? null : _submitCommand,
                   icon: _busy
                       ? const SizedBox(
                           width: 20,
@@ -3751,7 +4867,7 @@ class _AiChatScreenState extends State<AiChatScreen>
           ),
         ),
         if (_knowledgeRetry != null) _persistentRetryButton(),
-        if (_messages.length <= 1)
+        if (_messages.length <= 1 && !_voiceSession.active)
           _SuggestionStrip(onPick: (s) {
             _inputCtrl.text = s;
             _focus.requestFocus();
@@ -3766,6 +4882,7 @@ class _AiChatScreenState extends State<AiChatScreen>
                   color: _kListen, fontSize: 14, fontWeight: FontWeight.w700),
             ),
           ),
+        _voiceSessionStatus(),
         RepaintBoundary(
           child: ValueListenableBuilder<bool>(
             valueListenable: _typing,
@@ -3774,11 +4891,13 @@ class _AiChatScreenState extends State<AiChatScreen>
                 controller: _inputCtrl,
                 focusNode: _focus,
                 onSend: _send,
-                enabled: !typing,
+                enabled: !typing && !_voiceSession.active,
+                readOnly: _voiceSession.active,
+                voice: _speech.isSupported ? _voiceSessionButton() : null,
                 mic: _speech.isSupported
                     ? _MicButton(
                         listening: _listening,
-                        onPressed: typing ? null : () => _toggleMic(_inputCtrl),
+                        onPressed: typing || _voiceSession.active ? null : () => _toggleMic(_inputCtrl),
                       )
                     : null,
               );
@@ -3843,7 +4962,7 @@ class _SaveSummaryPage extends StatelessWidget {
     ];
     return Scaffold(
       backgroundColor: _kBg,
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         backgroundColor: _kCard,
         title: Text(tr('Sprawdź i zapisz', 'Check and save')),
       ),
@@ -3965,7 +5084,7 @@ class _JournalSummaryPage extends StatelessWidget {
     ];
     return Scaffold(
       backgroundColor: _kBg,
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         backgroundColor: _kCard,
         title: Text(tr('Sprawdź i zapisz', 'Check and save')),
       ),
@@ -4074,7 +5193,7 @@ class _HistoryPage extends StatelessWidget {
     String two(int v) => v.toString().padLeft(2, '0');
     return Scaffold(
       backgroundColor: _kBg,
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         backgroundColor: _kCard,
         title: Text(tr('Historia operacji', 'Operation history')),
       ),
@@ -4280,7 +5399,8 @@ class _DemoChip extends StatelessWidget {
 // ═══════════════════════════════════════════════════════════════════════════
 // Message bubble
 /// Source details use the assistant's private-route owner, including logout.
-Widget _citationDialog(BuildContext context, String citation) {
+Widget _citationDialog(BuildContext context, String citation,
+    {bool endsVoiceSession = false}) {
   final cs = Theme.of(context).colorScheme;
   final lines = citation.split('\n');
   final sourceUrl = lines.length > 1 ? Uri.tryParse(lines.last) : null;
@@ -4328,6 +5448,13 @@ Widget _citationDialog(BuildContext context, String citation) {
               height: 1.5,
             ),
           ),
+          if (endsVoiceSession) ...[
+            const SizedBox(height: 12),
+            Text(context.tr(
+              pl: 'Otwarcie źródła kończy rozmowę głosową. Aby kontynuować, uruchom ją ponownie po powrocie.',
+              en: 'Opening a source ends the voice conversation. Start it again after returning to continue.',
+            )),
+          ],
         ],
       ),
       actions: [
@@ -4377,22 +5504,30 @@ class _ConversationPage extends StatelessWidget {
     required this.messages,
     required this.onClear,
     required this.onCitation,
+    required this.onMemory,
   });
   final List<ChatMessage> messages;
   final VoidCallback onClear;
   final ValueChanged<String> onCitation;
+  final VoidCallback onMemory;
 
   @override
   Widget build(BuildContext context) => Scaffold(
     key: const Key('assistant-conversation-page'),
     backgroundColor: _kBg,
-    appBar: AppBar(
+    appBar: workshopAppBar(context,
       title: Text(
         context.tr(pl: 'Bieżąca rozmowa', en: 'Current conversation'),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
       actions: [
+        IconButton(
+          key: const Key('assistant-conversation-memory'),
+          tooltip: context.tr(pl: 'Pamięć asystenta', en: 'Assistant memory'),
+          onPressed: onMemory,
+          icon: const Icon(Icons.bookmark_outline),
+        ),
         IconButton(
           key: const Key('assistant-conversation-clear'),
           tooltip: context.tr(pl: 'Wyczyść rozmowę', en: 'Clear chat'),
@@ -4795,13 +5930,17 @@ class _Composer extends StatelessWidget {
   final FocusNode focusNode;
   final VoidCallback onSend;
   final bool enabled;
+  final bool readOnly;
   final Widget? mic;
+  final Widget? voice;
   const _Composer({
     required this.controller,
     required this.focusNode,
     required this.onSend,
     required this.enabled,
+    this.readOnly = false,
     this.mic,
+    this.voice,
   });
 
   @override
@@ -4822,6 +5961,7 @@ class _Composer extends StatelessWidget {
                 key: const Key('assistant-question-input'),
                 controller: controller,
                 focusNode: focusNode,
+                readOnly: readOnly,
                 // The next draft stays editable while AI answers. Only sending
                 // is blocked, so typing never creates a concurrent request.
                 minLines: 1,
@@ -4859,6 +5999,10 @@ class _Composer extends StatelessWidget {
               ),
             ),
           ),
+          if (voice != null) ...[
+            const SizedBox(width: 4),
+            voice!,
+          ],
           if (mic != null) ...[
             const SizedBox(width: 8),
             mic!,

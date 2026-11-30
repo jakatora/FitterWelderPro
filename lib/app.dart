@@ -3,7 +3,6 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'i18n/app_language.dart';
 import 'app_navigator.dart';
-import 'assistant/ui/assistant_overlay.dart';
 import 'l10n/app_localizations.dart';
 import 'screens/root_gate.dart';
 import 'theme/app_theme.dart';
@@ -75,8 +74,7 @@ class _CutListAppState extends State<CutListApp> {
                     // Koniec odliczania timera spawalniczego — pełny ekran
                     // nad każdym ekranem aplikacji.
                     child: WeldTimerAlarmOverlay(
-                      child: AssistantOverlay(
-                          child: child ?? const SizedBox.shrink()),
+                      child: child ?? const SizedBox.shrink(),
                     ),
                   ),
                 ),

@@ -8,6 +8,7 @@
 // w górę), więc nie przeczą kolorowi. Puste lub nieczytelne pole to
 // komunikat, nie wynik.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -23,6 +24,8 @@ import '../../utils/haptic.dart';
 import '../../widgets/number_field.dart';
 import '../../widgets/readout.dart';
 import '../quotes/quote_widgets.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 
 /// Udostępnienie tekstu — wstrzykiwane w testach.
 typedef FilletShareText = Future<void> Function(String text, String subject);
@@ -328,11 +331,11 @@ class _FilletStrengthPageState extends State<FilletStrengthPage>
         : FilletFigures(result, en: _en, designForceKn: fEd);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
           title: Text(context.tr(
               pl: 'Nośność spoiny pachwinowej',
               en: 'Fillet weld resistance'))),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         key: const ValueKey('fillet-list'),
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -385,7 +388,7 @@ class _FilletStrengthPageState extends State<FilletStrengthPage>
             ),
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -395,21 +398,25 @@ class _FilletStrengthPageState extends State<FilletStrengthPage>
           String? helper,
           String? error,
           ValueChanged<String>? onChanged}) =>
-      TextField(
-        key: key,
-        controller: c,
-        keyboardType: numberKeyboard(),
-        inputFormatters: numberInputFormatters(),
-        onChanged: onChanged ?? (_) => setState(() {}),
-        decoration: InputDecoration(
-          labelText: label,
-          suffixText: unit,
-          helperText: helper,
-          helperMaxLines: 3,
-          errorText: error,
-          errorMaxLines: 3,
-          isDense: true,
-          border: const OutlineInputBorder(),
+      FieldCaption(
+        label: label,
+        helper: helper,
+        builder: (fieldLabel, fieldHelper) => TextField(
+          key: key,
+          controller: c,
+          keyboardType: numberKeyboard(),
+          inputFormatters: numberInputFormatters(),
+          onChanged: onChanged ?? (_) => setState(() {}),
+          decoration: InputDecoration(
+            labelText: fieldLabel,
+            suffixText: unit,
+            helperText: fieldHelper,
+            helperMaxLines: 3,
+            errorText: error,
+            errorMaxLines: 3,
+            isDense: true,
+            border: const OutlineInputBorder(),
+          ),
         ),
       );
 

@@ -7,6 +7,7 @@
 // Dane i reguły: lib/domain/filler/ (czysty Dart, testy w test/domain/filler).
 // Odesłania do innych narzędzi są celowo tylko tekstem — bez nawigacji.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 
 import '../../domain/filler/filler_catalog.dart';
@@ -19,6 +20,8 @@ import '../../theme/app_theme.dart';
 import '../../utils/clipboard_helper.dart';
 import '../../utils/haptic.dart';
 import '../../widgets/number_field.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 
 const _tabular = [FontFeature.tabularFigures(), FontFeature.slashedZero()];
 
@@ -30,7 +33,7 @@ class FillerSelectorPage extends StatelessWidget {
     return DefaultTabController(
       length: 2,
       child: Scaffold(
-        appBar: AppBar(
+        appBar: workshopAppBar(context,
           title:
               Text(context.tr(pl: 'Dobór spoiwa', en: 'Filler metal selector')),
           bottom: TabBar(
@@ -40,9 +43,9 @@ class FillerSelectorPage extends StatelessWidget {
             ],
           ),
         ),
-        body: const TabBarView(
+        body: WorkspaceBody(child: const TabBarView(
           children: [_SelectorTab(), _DilutionTab()],
-        ),
+        )),
       ),
     );
   }
@@ -1092,36 +1095,47 @@ class _DilutionTabState extends State<_DilutionTab>
             ),
           ),
         const SizedBox(height: 10),
-        TextField(
-          key: const ValueKey('dilution-percent'),
-          controller: _dilution,
-          keyboardType: numberKeyboard(),
-          inputFormatters: numberInputFormatters(),
-          decoration: InputDecoration(
-            labelText:
-                context.tr(pl: 'Rozcieńczenie D, %', en: 'Dilution D, %'),
-            helperText: context.tr(
-                pl: 'Udział materiału rodzimego w spoinie.',
-                en: 'Share of parent metal in the weld.'),
-            helperMaxLines: 2,
-            errorText: _outOfRange(_dilution) ? '0–100' : null,
+        FieldCaption(
+          label: context.tr(pl: 'Rozcieńczenie D, %', en: 'Dilution D, %'),
+          helper: context.tr(
+            pl: 'Udział materiału rodzimego w spoinie.',
+            en: 'Share of parent metal in the weld.',
+          ),
+          builder: (fieldLabel, fieldHelper) => TextField(
+            key: const ValueKey('dilution-percent'),
+            controller: _dilution,
+            keyboardType: numberKeyboard(),
+            inputFormatters: numberInputFormatters(),
+            decoration: InputDecoration(
+              labelText: fieldLabel,
+              helperText: fieldHelper,
+              helperMaxLines: 2,
+              errorText: _outOfRange(_dilution) ? '0–100' : null,
+            ),
           ),
         ),
         const SizedBox(height: 10),
-        TextField(
-          key: const ValueKey('dilution-share-a'),
-          controller: _shareA,
-          keyboardType: numberKeyboard(),
-          inputFormatters: numberInputFormatters(),
-          decoration: InputDecoration(
-            labelText: context.tr(pl: 'Udział A, %', en: 'Share of A, %'),
-            helperText: context.tr(
-                pl: 'Udział materiału A w stopionym materiale rodzimym '
-                    '(reszta to B).',
-                en: 'Share of material A in the melted parent metal (the '
-                    'rest is B).'),
-            helperMaxLines: 2,
-            errorText: _outOfRange(_shareA) ? '0–100' : null,
+        FieldCaption(
+          label: context.tr(pl: 'Udział A, %', en: 'Share of A, %'),
+          helper: context.tr(
+            pl:
+                'Udział materiału A w stopionym materiale rodzimym '
+                '(reszta to B).',
+            en:
+                'Share of material A in the melted parent metal (the '
+                'rest is B).',
+          ),
+          builder: (fieldLabel, fieldHelper) => TextField(
+            key: const ValueKey('dilution-share-a'),
+            controller: _shareA,
+            keyboardType: numberKeyboard(),
+            inputFormatters: numberInputFormatters(),
+            decoration: InputDecoration(
+              labelText: fieldLabel,
+              helperText: fieldHelper,
+              helperMaxLines: 2,
+              errorText: _outOfRange(_shareA) ? '0–100' : null,
+            ),
           ),
         ),
         const SizedBox(height: 16),

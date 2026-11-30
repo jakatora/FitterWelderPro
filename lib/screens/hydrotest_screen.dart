@@ -1,3 +1,4 @@
+import '../widgets/workshop_app_bar.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
@@ -17,6 +18,9 @@ import '../widgets/help_button.dart';
 import '../theme/app_theme.dart' show kTextMut;
 import '../widgets/number_field.dart';
 import '../widgets/local_record_scope.dart';
+import '../widgets/workspace_body.dart';
+import '../widgets/field_pair.dart';
+import '../widgets/field_caption.dart';
 
 // P1-14: lokalna definicja pomocy dla ekranu hydrotest
 // (kHelpHydrotest nie istnieje w help_button.dart — dodajemy lokalnie,
@@ -705,7 +709,7 @@ class _HydrotestScreenState extends State<_HydrotestBody>
     final holdRef = _preset.holdClause ?? _preset.reference;
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(_tr('Próba ciśnieniowa', 'Pressure test')),
         actions: [
           // P1-04: globalny reset (Wyczyść) — ikona refresh, 48dp tap target.
@@ -745,7 +749,7 @@ class _HydrotestScreenState extends State<_HydrotestBody>
           HelpButton(help: kHelpHydrotest),
         ],
       ),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         padding: EdgeInsets.fromLTRB(
             16, 16, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
@@ -792,19 +796,18 @@ class _HydrotestScreenState extends State<_HydrotestBody>
             ),
           ),
           const SizedBox(height: 4),
-          Row(children: [
-            Expanded(child: _NumField(
+          FieldPair(
+            left: _NumField(
               ctrl: _odCtrl, label: _tr('OD (mm)', 'OD (mm)'),
               hint: '60.3', onChanged: () => setState(() {}),
               errorText: odErr,
-              textInputAction: TextInputAction.next)),
-            const SizedBox(width: 10),
-            Expanded(child: _NumField(
+              textInputAction: TextInputAction.next),
+            right: _NumField(
               ctrl: _wallCtrl, label: _tr('Ścianka t (mm)', 'Wall t (mm)'),
               hint: '3.91', onChanged: () => setState(() {}),
               errorText: wallErr,
-              textInputAction: TextInputAction.next)),
-          ]),
+              textInputAction: TextInputAction.next),
+          ),
           const SizedBox(height: 10),
           _NumField(
             ctrl: _lengthCtrl,
@@ -819,11 +822,9 @@ class _HydrotestScreenState extends State<_HydrotestBody>
           _SectionHeader(_tr('CIŚNIENIE', 'PRESSURE')),
           const SizedBox(height: 8),
           // P2-05: pole + przełącznik jednostki (bar / MPa / psi) obok siebie.
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: _NumField(
+          FieldPair(
+            minColumnWidth: 240,
+            left: _NumField(
                   ctrl: _designCtrl,
                   label: _tr(
                       'Ciśnienie projektowe ($_designUnit)',
@@ -839,9 +840,9 @@ class _HydrotestScreenState extends State<_HydrotestBody>
                   errorText: designErr,
                   textInputAction: TextInputAction.next,
                 ),
-              ),
-              const SizedBox(width: 10),
-              _PressureUnitToggle(
+            right: Align(
+              alignment: Alignment.centerLeft,
+              child: _PressureUnitToggle(
                 value: _designUnit,
                 onChanged: (u) {
                   if (u == _designUnit) return;
@@ -850,7 +851,7 @@ class _HydrotestScreenState extends State<_HydrotestBody>
                   debugPrint('[hydrotest] design unit → $u');
                 },
               ),
-            ],
+            ),
           ),
           // P2-05: live preview "= X MPa" (zawsze widoczne gdy wartość parsuje się).
           if (designInput != null && designErr == null && design != null)
@@ -956,9 +957,9 @@ class _HydrotestScreenState extends State<_HydrotestBody>
             const SizedBox(height: 14),
             _SectionHeader(_tr('SŁUP WODY', 'WATER COLUMN')),
             const SizedBox(height: 8),
-            Row(children: [
-              Expanded(
-                child: _NumField(
+            FieldPair(
+              minColumnWidth: 310,
+              left: _NumField(
                   ctrl: _highCtrl,
                   label: _tr('Najwyższy punkt nad manometrem (m)',
                       'Highest point above gauge (m)'),
@@ -967,10 +968,7 @@ class _HydrotestScreenState extends State<_HydrotestBody>
                   errorText: highErr,
                   textInputAction: TextInputAction.next,
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _NumField(
+              right: _NumField(
                   ctrl: _lowCtrl,
                   label: _tr('Najniższy punkt pod manometrem (m)',
                       'Lowest point below gauge (m)'),
@@ -979,8 +977,7 @@ class _HydrotestScreenState extends State<_HydrotestBody>
                   errorText: lowErr,
                   textInputAction: TextInputAction.next,
                 ),
-              ),
-            ]),
+            ),
             Padding(
               padding: const EdgeInsets.only(top: 4, left: 4),
               child: Text(
@@ -1277,7 +1274,7 @@ class _HydrotestScreenState extends State<_HydrotestBody>
               ),
             ),
         ],
-      ),
+      )),
     );
   }
 
@@ -1561,19 +1558,23 @@ class _NumField extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) {
-    return TextField(
-      controller: ctrl,
-      keyboardType: numberKeyboard(signed: signed),
-      textInputAction: textInputAction,
-      inputFormatters: numberInputFormatters(signed: signed),
-      decoration: InputDecoration(
-        labelText: label,
-        hintText: hint,
-        helperText: helper,
-        errorText: errorText,
+    return FieldCaption(
+      label: label,
+      helper: helper,
+      builder: (fieldLabel, fieldHelper) => TextField(
+        controller: ctrl,
+        keyboardType: numberKeyboard(signed: signed),
+        textInputAction: textInputAction,
+        inputFormatters: numberInputFormatters(signed: signed),
+        decoration: InputDecoration(
+          labelText: fieldLabel,
+          hintText: hint,
+          helperText: fieldHelper,
+          errorText: errorText,
+        ),
+        onChanged: (_) => onChanged(),
+        onSubmitted: onSubmitted == null ? null : (_) => onSubmitted!(),
       ),
-      onChanged: (_) => onChanged(),
-      onSubmitted: onSubmitted == null ? null : (_) => onSubmitted!(),
     );
   }
 }
@@ -2308,14 +2309,17 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
     Widget? suffix,
     bool rebuild = false,
   }) =>
-      TextField(
-        controller: ctrl,
-        textInputAction: TextInputAction.next,
-        onChanged: rebuild ? (_) => setState(() {}) : null,
-        decoration: InputDecoration(
-          labelText: label,
-          hintText: hint,
-          suffixIcon: suffix,
+      FieldCaption(
+        label: label,
+        builder: (fieldLabel, _) => TextField(
+          controller: ctrl,
+          textInputAction: TextInputAction.next,
+          onChanged: rebuild ? (_) => setState(() {}) : null,
+          decoration: InputDecoration(
+            labelText: fieldLabel,
+            hintText: hint,
+            suffixIcon: suffix,
+          ),
         ),
       );
 
@@ -2452,15 +2456,18 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
             const SizedBox(height: 16),
             _SectionHeader(_tr('IDENTYFIKACJA', 'IDENTIFICATION')),
             const SizedBox(height: 8),
-            TextField(
-              controller: _systemCtrl,
-              textInputAction: TextInputAction.next,
-              // Rebuild on every keystroke: the Save button is gated on this
-              // field being non-empty, so it has to react as it is typed.
-              onChanged: (_) => setState(() {}),
-              decoration: InputDecoration(
-                labelText: _tr('System / linia *', 'System / line *'),
-                hintText: _tr('np. WFI-101', 'e.g. WFI-101'),
+            FieldCaption(
+              label: _tr('System / linia *', 'System / line *'),
+              builder: (fieldLabel, _) => TextField(
+                controller: _systemCtrl,
+                textInputAction: TextInputAction.next,
+                // Rebuild on every keystroke: the Save button is gated on this
+                // field being non-empty, so it has to react as it is typed.
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  labelText: fieldLabel,
+                  hintText: _tr('np. WFI-101', 'e.g. WFI-101'),
+                ),
               ),
             ),
             const SizedBox(height: 10),
@@ -2687,9 +2694,8 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
                 ),
               ),
             const SizedBox(height: 10),
-            Row(children: [
-              Expanded(
-                child: _NumField(
+            FieldPair(
+              left: _NumField(
                   ctrl: _tempCtrl,
                   label: _tr('Temp. wody / otoczenia (°C)',
                       'Fluid / ambient temp. (°C)'),
@@ -2697,18 +2703,14 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
                   textInputAction: TextInputAction.next,
                   signed: true,
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _NumField(
+              right: _NumField(
                   ctrl: _metalTempCtrl,
                   label: _tr('Temp. metalu (°C)', 'Metal temp. (°C)'),
                   onChanged: () => setState(() {}),
                   textInputAction: TextInputAction.next,
                   signed: true,
                 ),
-              ),
-            ]),
+            ),
             const SizedBox(height: 10),
             _NumField(
               ctrl: _holdCtrl,
@@ -2769,22 +2771,27 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
                 ),
               ),
             const SizedBox(height: 10),
-            TextField(
-              controller: _witnessCtrl,
-              textInputAction: TextInputAction.next,
-              decoration: InputDecoration(
-                labelText: _tr('Świadek / inspektor', 'Witness / inspector'),
+            FieldCaption(
+              label: _tr('Świadek / inspektor', 'Witness / inspector'),
+              builder: (fieldLabel, _) => TextField(
+                controller: _witnessCtrl,
+                textInputAction: TextInputAction.next,
+                decoration: InputDecoration(labelText: fieldLabel),
               ),
             ),
             const SizedBox(height: 10),
-            TextField(
-              controller: _notesCtrl,
-              maxLines: 3,
-              decoration: InputDecoration(
-                labelText: _tr('Uwagi', 'Notes'),
-                hintText: _tr(
+            FieldCaption(
+              label: _tr('Uwagi', 'Notes'),
+              builder: (fieldLabel, _) => TextField(
+                controller: _notesCtrl,
+                maxLines: 3,
+                decoration: InputDecoration(
+                  labelText: fieldLabel,
+                  hintText: _tr(
                     'np. odpowietrzenie na najwyższym punkcie, korki 2×',
-                    'e.g. vented at high point, 2 blinds fitted'),
+                    'e.g. vented at high point, 2 blinds fitted',
+                  ),
+                ),
               ),
             ),
 

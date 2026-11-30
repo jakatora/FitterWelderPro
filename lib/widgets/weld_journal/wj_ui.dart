@@ -7,6 +7,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import '../field_pair.dart';
 
 import '../../domain/weld_journal/weld_entry.dart';
 import '../../i18n/app_language.dart';
@@ -176,7 +177,7 @@ class WjSection extends StatelessWidget {
   }
 }
 
-/// Two fields side by side with the usual gap.
+/// Related form fields share a row when the labels fit.
 class WjRow extends StatelessWidget {
   final List<Widget> children;
   const WjRow(this.children, {super.key});
@@ -184,14 +185,6 @@ class WjRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(bottom: 10),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (var i = 0; i < children.length; i++) ...[
-              if (i > 0) const SizedBox(width: 10),
-              Expanded(child: children[i]),
-            ],
-          ],
-        ),
+        child: FieldRow(children: children),
       );
 }

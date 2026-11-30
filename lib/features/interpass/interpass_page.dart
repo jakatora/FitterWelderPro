@@ -1,3 +1,4 @@
+import '../../widgets/workshop_app_bar.dart';
 import '../../widgets/local_record_scope.dart';
 // Temperatura podgrzania i międzyściegowa — rejestr pomiarów spoin dla QC:
 // lista spoin (SharedPreferences, bez zmian schematu bazy), nowa spoina,
@@ -23,6 +24,7 @@ import '../../theme/app_theme.dart';
 import '../quotes/quote_widgets.dart' show QuoteNotice, QuoteSection;
 import 'interpass_store.dart';
 import 'interpass_weld_page.dart';
+import '../../widgets/workspace_body.dart';
 
 /// Udostępnienie tekstu — wstrzykiwane w testach.
 typedef InterpassShareText = Future<void> Function(String text, String subject);
@@ -325,11 +327,11 @@ class _InterpassPageState extends State<_OwnedInterpassPage>
     final items = _items;
     final count = items?.length ?? 0;
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(
             pl: 'Podgrzanie i międzyściegowa', en: 'Preheat and interpass')),
       ),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         key: const ValueKey('ip-list'),
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -426,7 +428,7 @@ class _InterpassPageState extends State<_OwnedInterpassPage>
             ],
           ),
         ],
-      ),
+      )),
     );
   }
 }

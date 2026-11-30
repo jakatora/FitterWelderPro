@@ -1,0 +1,157 @@
+import '../../widgets/workshop_app_bar.dart';
+import 'dart:math' as math;
+import 'package:flutter/material.dart';
+import '../../i18n/app_language.dart';
+import 'pid_reader.dart';
+import 'pid_photo_contrast.dart';
+import 'pid_viewport.dart' show drawingRect;
+
+class PidPartLocation extends StatefulWidget {
+  const PidPartLocation(
+      {super.key,
+      required this.drawing,
+      required this.region,
+      required this.title,
+      this.zoomOnOpen = false,
+      this.area = false});
+  final bool area, zoomOnOpen;
+  final PidDrawing drawing;
+  final Rect region;
+  final String title;
+  @override
+  State<PidPartLocation> createState() => _PidPartLocationState();
+}
+
+class _PidPartLocationState extends State<PidPartLocation> {
+  bool contrast = false, initialFrameShown = false;
+  final transform = TransformationController();
+  @override
+  void dispose() {
+    transform.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    String tr(String pl, String en) => context.tr(pl: pl, en: en);
+    return Dialog.fullscreen(
+        child: Scaffold(
+            appBar: workshopAppBar(context,
+                leading: const CloseButton(),
+                title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                actions: [
+                  PidContrastButton(
+                      enabled: contrast, toggle: () => setState(() => contrast = !contrast))
+                ]),
+            body: SafeArea(child: LayoutBuilder(builder: (ctx, bounds) {
+              final viewport = Size(bounds.maxWidth, math.max(1.0, bounds.maxHeight - 68));
+              final fit = applyBoxFit(BoxFit.contain, const Size(4, 3), viewport).destination;
+              final sheet = drawingRect(fit, widget.drawing);
+              final toScreen = sheet.width / widget.drawing.width;
+              final rect = Rect.fromLTRB(
+                  widget.region.left * toScreen + sheet.left,
+                  widget.region.top * toScreen + sheet.top,
+                  widget.region.right * toScreen + sheet.left,
+                  widget.region.bottom * toScreen + sheet.top);
+              void zoomToRegion() {
+                final scale = math
+                    .min(fit.width * .52 / math.max(1, rect.width),
+                        fit.height * .52 / math.max(1, rect.height))
+                    .clamp(1.0, 12.0);
+                final x =
+                    (fit.width / 2 - rect.center.dx * scale).clamp(fit.width * (1 - scale), 0.0);
+                final y =
+                    (fit.height / 2 - rect.center.dy * scale).clamp(fit.height * (1 - scale), 0.0);
+                transform.value = Matrix4.identity()
+                  ..translateByDouble(x, y, 0, 1)
+                  ..scaleByDouble(scale, scale, scale, 1);
+              }
+
+              if(widget.zoomOnOpen && !initialFrameShown && fit.width>0 && fit.height>0){
+                initialFrameShown=true;
+                WidgetsBinding.instance.addPostFrameCallback((_){ if(mounted) zoomToRegion(); });
+              }
+              return Column(children: [
+                Expanded(
+                    child: Center(
+                        child: SizedBox.fromSize(
+                            size: fit,
+                            child: ColoredBox(
+                                color: const Color(0xff111b26),
+                                child: InteractiveViewer(
+                                    key: const ValueKey('location-view'),
+                                    transformationController: transform,
+                                    maxScale: 12,
+                                    child: Stack(fit: StackFit.expand, children: [
+                                      pidPhotoContrast(
+                                          Image.memory(widget.drawing.displayImage,
+                                              fit: BoxFit.contain,
+                                              filterQuality: FilterQuality.high),
+                                          contrast),
+                                      IgnorePointer(
+                                          child: ValueListenableBuilder<Matrix4>(
+                                              valueListenable: transform,
+                                              builder: (context, matrix, child) => CustomPaint(
+                                                  painter:
+                                                      _Locator(rect, matrix.getMaxScaleOnAxis()))))
+                                    ])))))),
+                SizedBox(
+                    height: 68,
+                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      TextButton.icon(
+                          onPressed: () => transform.value = Matrix4.identity(),
+                          icon: const Icon(Icons.fit_screen),
+                          label: Text(tr('Cały arkusz', 'Full sheet'))),
+                      FilledButton.tonalIcon(
+                          onPressed: zoomToRegion,
+                          icon: const Icon(Icons.zoom_in),
+                          label: Text(widget.area
+                              ? tr('Zbliż fragment', 'Zoom to area')
+                              : tr('Zbliż symbol', 'Zoom to symbol')))
+                    ]))
+              ]);
+            }))));
+  }
+}
+
+class _Locator extends CustomPainter {
+  const _Locator(this.area, this.zoom);
+  final Rect area;
+  final double zoom;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Rect.fromCenter(
+        center: area.center,
+        width: math.max(area.width + 6 / zoom, 20 / zoom),
+        height: math.max(area.height + 6 / zoom, 20 / zoom));
+    final arms = math.min(12 / zoom, rect.shortestSide * .35);
+    final path = Path();
+    for (final (p, x, y) in [
+      (rect.topLeft, 1, 1),
+      (rect.topRight, -1, 1),
+      (rect.bottomRight, -1, -1),
+      (rect.bottomLeft, 1, -1)
+    ]) {
+      path.moveTo(p.dx + x * arms, p.dy);
+      path.lineTo(p.dx, p.dy);
+      path.lineTo(p.dx, p.dy + y * arms);
+    }
+    final pen = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round;
+    canvas.drawPath(
+        path,
+        pen
+          ..strokeWidth = 5 / zoom
+          ..color = const Color(0xff342723));
+    canvas.drawPath(
+        path,
+        pen
+          ..strokeWidth = 2.5 / zoom
+          ..color = const Color(0xffffb14f));
+  }
+
+  @override
+  bool shouldRepaint(_Locator old) => old.area != area || old.zoom != zoom;
+}

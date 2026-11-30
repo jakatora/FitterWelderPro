@@ -2,7 +2,9 @@
 // ręcznie), rowek, liczba, pozycja, proces, czas przygotowania. Na dole
 // podgląd: stopiwo, czasy i koszt pozycji liczone na żywo.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
+import '../../widgets/workspace_body.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../data/pipe_schedules.dart';
@@ -778,12 +780,12 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
     final en = context.language == AppLanguage.en;
     final editing = widget.joint != null;
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(editing
             ? context.tr(pl: 'Edycja pozycji', en: 'Edit item')
             : context.tr(pl: 'Nowa pozycja', en: 'New item')),
       ),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
@@ -814,7 +816,7 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
             ),
           ),
         ],
-      ),
+      )),
     );
   }
 }

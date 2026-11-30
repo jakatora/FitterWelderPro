@@ -96,11 +96,14 @@ List<HelpCategory> kHelpCategories = [
           'Dlaczego spoina TIG zmienia kolor?',
           'Why does a TIG weld change color?',
         ),
+        // AWS D18.2:2020 (austenitic stainless tube); TWI, Avoiding heat-tint during welding of stainless steels.
         answer: _bi(
-          'Przebarwienie wskazuje zbyt wysoką temperaturę, niewystarczającą osłonę gazową, za krótki post-flow lub zbyt wolne prowadzenie palnika. '
-          'Kolor "soomówka" (srebrny/lekko słomkowy) jest OK, ciemny niebieski/fioletowy = lekkie utlenienie, szary matowy = silne utlenienie, biały/żółty łuszczący = katastrofalne zanieczyszczenie — odrzucić.',
-          'Discoloration means too much heat, insufficient gas shielding, too short post-flow, or moving the torch too slowly. '
-          'Silver/straw is fine, dark blue/purple = light oxidation, dull gray = heavy, white/yellow flaking = catastrophic — reject.',
+          'Podczas spawania stali nierdzewnej tlen reaguje z gorącą powierzchnią. Barwna warstwa tlenków może obniżyć odporność na korozję. '
+          'Sprawdź osłonę gazową po stronie lica i ochronę grani zgodnie z instrukcją spawania (WPS). '
+          'Przy odbiorze rur ze stali austenitycznej porównaj barwę z wzorcem i poziomem wskazanym przez projekt, np. według AWS D18.2.',
+          'Oxygen reacts with the hot stainless steel surface during welding. The coloured oxide layer can reduce corrosion resistance. '
+          'Check face shielding and root purging against the welding procedure specification (WPS). '
+          'For acceptance of austenitic stainless tubing, compare the colour with the reference chart and level specified by the project, for example AWS D18.2.',
         ),
         tags: ['tig', 'kolor', 'color', 'oxidation', 'utlenienie', 'post-flow', 'shielding'],
       ),
@@ -110,11 +113,14 @@ List<HelpCategory> kHelpCategories = [
           'Dlaczego spoina jest matowa lub czarna (sugar)?',
           'Why is the weld dull or black (sugar)?',
         ),
+        // TWI, Avoiding heat-tint during welding of stainless steels.
         answer: _bi(
-          'Najczęstsza przyczyna to brak back purge przy spawaniu rurociągów stalowych nierdzewnych — tlen od strony root utlenia spoinę. '
-          'Sprawdź: szczelność tam purge (dam bladders / paper), ciągłość argonu, czy osiągnięto <0.1% O₂ przed pierwszym pass. Dla titanium i super duplex limit: <50 ppm i <20 ppm O₂.',
-          'Most common cause is no back purge on stainless pipe — oxygen on the root side oxidizes the weld. '
-          'Check: purge dam tightness, argon flow continuity, O₂ <0.1% before first pass. For Ti and super duplex: <50 ppm and <20 ppm O₂.',
+          'Czarna, ziarnista grań na rurze ze stali nierdzewnej może świadczyć o silnym utlenieniu. '
+          'Sprawdź szczelność przegród, dopływ gazu osłonowego i odczyt tlenu po stronie grani. Porównaj wynik z wartością wymaganą w WPS dla danego materiału. '
+          'Zgłoś wadę do oceny według warunków odbioru złącza.',
+          'A black, granular root on a stainless steel pipe may indicate heavy oxidation. '
+          'Check the purge seals, shielding gas supply and the oxygen reading at the root. Compare the reading with the WPS requirement for that material. '
+          'Have the affected joint evaluated against its acceptance criteria.',
         ),
         tags: ['tig', 'sugar', 'cukier', 'back-purge', 'ss', 'stainless', 'oxidation'],
       ),
@@ -240,15 +246,13 @@ List<HelpCategory> kHelpCategories = [
         answer: _bi(
           'Dobór zależy od procesu i materiałów łączonych w złączu. '
           'Sprawdź metodę spawania oraz dokładne gatunki obu materiałów. '
-          'Wpisz lub powiedz asystentowi „Otwórz dobór spoiwa”. '
-          'W narzędziu „Dobór spoiwa” wybierz oba materiały i proces, aby '
+                    'W narzędziu „Dobór spoiwa” wybierz oba materiały i proces, aby '
           'sprawdzić typową propozycję gazu. Wiążący dobór sprawdź w WPS '
           'i dokumentacji producenta; bez tych danych nie wybieraj mieszanki '
           'wyłącznie na podstawie ogólnego określenia „nierdzewka”.',
           'Selection depends on the process and the materials in the joint. '
           'Check the welding process and the exact grades of both materials. '
-          'Type or tell the assistant “Open filler metal selector”. '
-          'In the “Filler metal selector”, select both materials and the '
+                    'In the “Filler metal selector”, select both materials and the '
           'process to see the typical gas suggestion. Check the binding '
           'selection against the WPS and manufacturer documentation; do not '
           'choose a mixture from the general term “stainless steel” alone.',
@@ -363,15 +367,14 @@ List<HelpCategory> kHelpCategories = [
           'Jak przygotować saddle cut (fish-mouth) na trójniku?',
           'How to prepare a saddle cut (fish-mouth) for a tee?',
         ),
+        // lib/screens/saddle_template_screen.dart — inputs, 1:1 PDF, calibration marks and scope.
         answer: _bi(
-          'Saddle = wycięcie w branch pipe pasujące do header pipe. Geometria: dla 90° header/branch tej samej średnicy = "fish mouth" symmetric o promieniu = header OD/2. '
-          'Dla branch < header: szablon owinięty na branch. '
-          'Apka generuje PDF szablon do druku 1:1 (w fazie Premium). '
-          'Tolerancja gap: ≤3 mm przed weld, root opening 2-4 mm. Welder qualifies as 6G if positions overhead/horizontal.',
-          'Saddle = cut in branch pipe matching header pipe. Geometry: 90° same-size header/branch = symmetric "fish mouth" with radius = header OD/2. '
-          'Branch < header: wrap-around template. '
-          'The app generates a printable 1:1 PDF template (Premium phase). '
-          'Gap tolerance: ≤3 mm before weld, root opening 2-4 mm. 6G qualifies for overhead/horizontal.',
+          'W narzędziu „Szablon siodła do druku” wpisz średnice zewnętrzne rury głównej i odgałęzienia oraz kąt między osiami. Podgląd przedstawia linię cięcia na odgałęzieniu centralnym. '
+          'Wybierz „Eksportuj szablon PDF”. Drukuj w skali 100% i zmierz obie podziałki 100 mm przed owinięciem szablonu wokół rury. '
+          'Ukosowanie i szczelinę przygotuj według dokumentacji złącza.',
+          'In “Printable saddle template”, enter the outside diameters of the header and branch and the angle between their axes. The preview shows the cut line for a centred branch. '
+          'Export the PDF, print at 100% and measure both 100 mm calibration marks before wrapping the template around the pipe. '
+          'Prepare the bevel and root opening to the joint detail.',
         ),
         tags: ['saddle', 'fish-mouth', 'branch', 'tee', 'template', 'coping'],
       ),
@@ -1223,17 +1226,12 @@ List<HelpCategory> kHelpCategories = [
           'Confined space: jakie atmospheric tests?',
           'Confined space: what atmospheric tests?',
         ),
+        // US OSHA 29 CFR 1910.146(d)(5) and Appendix B.
         answer: _bi(
-          'OSHA 1910.146 — kolejność (oxygen FIRST, bo inne mierniki potrzebują O₂!): '
-          '1) **O₂: 19.5-23.5%** — niżej = nieprzytomność, wyżej = fire hazard. '
-          '2) **LEL <10%** — flammables. '
-          '3) **Toxic** per substance: H₂S <10 ppm, CO <25 ppm, NH₃ <25 ppm. '
-          'Continuous monitoring na 4-gas detector w trakcie pracy. Test na 3 levels (bottom/middle/top — gases stratify). Ventilation: 5-7 air changes/h.',
-          'OSHA 1910.146 — order (oxygen FIRST, because other meters need O₂!): '
-          '1) **O₂: 19.5-23.5%** — lower = unconsciousness, higher = fire hazard. '
-          '2) **LEL <10%** — flammables. '
-          '3) **Toxic** per substance: H₂S <10 ppm, CO <25 ppm, NH₃ <25 ppm. '
-          'Continuous monitoring on 4-gas detector during work. Test 3 levels (bottom/middle/top — gases stratify). Ventilation: 5-7 air changes/h.',
+          'Przed wejściem uprawniona osoba sprawdza atmosferę skalibrowanym miernikiem dobranym do zagrożeń. Procedura OSHA 1910.146 (USA) podaje kolejność: tlen, następnie gazy i pary palne, na końcu substancje toksyczne. '
+          'Porównaj wyniki z warunkami zezwolenia dla tej przestrzeni. Sprawdź, czy czujniki wykrywają wszystkie zidentyfikowane substancje. Zezwolenie określa wymagane monitorowanie, wentylację, asekurację i sposób ratowania.',
+          'Before entry, an authorised person tests the atmosphere with a calibrated instrument selected for the hazards. US OSHA 1910.146 specifies this order: oxygen, then flammable gases and vapours, then toxic contaminants. '
+          'Compare readings with the acceptable conditions on the entry permit. Check that the sensors cover all identified contaminants. The entry procedure sets monitoring, ventilation, attendant and rescue arrangements.',
         ),
         tags: ['confined-space', 'osha', 'o2', 'lel', 'h2s', 'atmospheric-test'],
       ),
@@ -1273,15 +1271,14 @@ List<HelpCategory> kHelpCategories = [
           'Kiedy PAPR przy spawaniu SS?',
           'When PAPR for SS welding?',
         ),
+        // US OSHA 1910.134 Table 1 footnote 4; OSHA, Use of powered-air purifying respirators for welding operations, 2021-04-15.
         answer: _bi(
-          'Spawanie stali nierdzewnej generuje **hexavalent chromium (Cr⁶⁺)** — cancerogen, OSHA PEL 5 µg/m³ (bardzo nisko, łatwe do przekroczenia). '
-          'PAPR (Powered Air-Purifying Respirator) z HEPA + integralna maska welder = APF 1000, positive pressure inside = no fume ingress. '
-          'Producenci: Optrel, 3M Speedglas, Miller. '
-          'Koszt 1.5-3.5k PLN per unit (vs 200-500 PLN standard helmet). OSHA preferuje dla SS — protective + comfortable.',
-          'SS welding generates **hexavalent chromium (Cr⁶⁺)** — carcinogen, OSHA PEL 5 µg/m³ (very low, easily exceeded). '
-          'PAPR (Powered Air-Purifying Respirator) with HEPA + integrated welder helmet = APF 1000, positive pressure inside = no fume ingress. '
-          'Makers: Optrel, 3M Speedglas, Miller. '
-          'Cost 1.5-3.5k PLN per unit (vs 200-500 PLN standard helmet). OSHA preferred for SS — protective + comfortable.',
+          'Przy spawaniu stali nierdzewnej dymy mogą zawierać chrom(VI). Ochronę dobiera się do oceny narażenia, po uwzględnieniu odciągu i warunków pracy. '
+          'Przyłbica PAPR z nawiewem filtruje powietrze otoczenia. Przy niedoborze tlenu lub nieznanej atmosferze taki zestaw nie jest odpowiedni. '
+          'W USA OSHA 1910.134 przypisuje przyłbicom i kapturom PAPR współczynnik APF 25. APF 1000 wymaga udokumentowanych badań producenta dla konkretnego zestawu. Sprawdź dokumentację używanego sprzętu i zasady zakładu.',
+          'Stainless steel welding fumes may contain chromium(VI). Select protection based on the exposure assessment, considering fume extraction and working conditions. '
+          'A powered air-purifying respirator (PAPR) filters ambient air. It is unsuitable for oxygen-deficient or unknown atmospheres. '
+          'Under US OSHA 1910.134, PAPR helmets and hoods have an APF of 25. An APF of 1000 requires manufacturer test evidence for that specific configuration. Check the equipment documentation and site requirements.',
         ),
         tags: ['papr', 'cr6', 'hex-chrome', 'fume', 'ss', 'respirator', 'osha'],
       ),
@@ -1714,13 +1711,14 @@ List<HelpCategory> kHelpCategories = [
           'Hot tap — kiedy i jak?',
           'Hot tap — when and how?',
         ),
+        // HSE HSG253; US OSHA 29 CFR 1910.147(a)(2)(iii)(B).
         answer: _bi(
-          'Hot tap = wiercenie branch connection na live pipeline bez shutdown. Procedura: weld saddle fitting + valve → drill machine on top → drill coupon out → coupon retracted → valve closed → drilling rig removed → new branch connected. '
-          'Limits: pipe wall ≥4 mm (burn-through risk), flow velocity ≥0.4 m/s (heat dissipation), pressure ≤60-80% MAOP, no flammable/explosive atmosphere podczas welding. '
-          'Specialty contractors: T.D. Williamson, TEAM, Furmanite.',
-          'Hot tap = drilling branch connection on live pipeline without shutdown. Procedure: weld saddle fitting + valve → drill machine on top → drill coupon out → coupon retracted → valve closed → drilling rig removed → new branch connected. '
-          'Limits: pipe wall ≥4 mm (burn-through risk), flow velocity ≥0.4 m/s (heat dissipation), pressure ≤60-80% MAOP, no flammable/explosive atmosphere during welding. '
-          'Specialty contractors: T.D. Williamson, TEAM, Furmanite.',
+          'Hot tap to wykonanie przyłącza do pracującego rurociągu pod ciśnieniem. Na rysunku sprawdź oznaczenie linii, medium i miejsce przyłącza. Przekaż je osobie odpowiedzialnej za eksploatację instalacji. '
+          'Wykonanie wymaga oceny dla konkretnej instalacji, udokumentowanej procedury, specjalistycznego sprzętu i przeszkolonego zespołu. Wymagania operatora obejmują też zezwolenie na pracę. '
+          'Źródła odniesienia: HSE HSG253 (Wielka Brytania) i OSHA 1910.147(a)(2)(iii)(B) (USA).',
+          'A hot tap creates a connection to a pressurised pipeline while it remains in service. Identify the line number, medium and connection point on the drawing and pass them to the plant operator. '
+          'The work needs a site-specific assessment, a documented procedure, specialist equipment and trained personnel. Check the operator’s permit-to-work requirements. '
+          'References: UK HSE HSG253 and US OSHA 1910.147(a)(2)(iii)(B).',
         ),
         tags: ['hot-tap', 'in-service', 'pipeline', 'branch-connection'],
       ),
@@ -1751,8 +1749,8 @@ List<HelpCategory> kHelpCategories = [
   HelpCategory(
     id: 'app-account',
     title: _bi('Aplikacja i konto', 'App and account'),
-    subtitle: _bi('Czat, dane, skaner, asystent, kopia',
-        'Chat, data, scanner, assistant, backup'),
+    subtitle: _bi('Czat, dane, skaner, kopia',
+        'Chat, data, scanner, backup'),
     icon: Icons.smartphone,
     accentArgb: 0xFF9BA3C7,
     entries: [
@@ -1779,20 +1777,20 @@ List<HelpCategory> kHelpCategories = [
           'Where do I delete my data?',
         ),
         answer: _bi(
-          'Profil → „Usuń moje dane". Najpierw usuwamy z serwera Twoje wiadomości z czatu, zgłoszenia i identyfikator instalacji, '
-          'potem z telefonu: imię i nazwisko, zgody (zasady, skaner), historię asystenta, listę zablokowanych i tożsamość spawacza. '
-          'Projekty, cut listy i dziennik spoin zostają. Bez aplikacji napisz na ${AppLinks.supportEmail}.',
-          'Profile → "Delete my data". First we delete your chat messages, reports and installation identifier from the server, '
-          'then from the phone: your name, consents (rules, scanner), the assistant history, your block list and welder identity. '
-          'Projects, cut lists and the weld journal stay. Without the app, write to ${AppLinks.supportEmail}.',
+          'Aby usunąć konto i podpisane nim wiadomości, otwórz Profil → Konto i profil zawodowy → Usuń konto. Potwierdź hasłem. '
+          'Pozycja „Usuń moje dane” w Profilu dotyczy tej instalacji. Zobaczysz, jakie dane lokalne i serwerowe obejmuje. '
+          'Projekty i zapisane spoiny pozostają na urządzeniu wraz z wpisanymi podpisami. Kontakt: ${AppLinks.supportEmail}.',
+          'To delete your account and its messages, open Profile → Account and professional profile → Delete account. Confirm with your password. '
+          '“Delete my data” in Profile applies to this installation. The confirmation lists the local and server data involved. '
+          'Projects and saved welds stay on the device, together with their recorded signatures. Contact: ${AppLinks.supportEmail}.',
         ),
         tags: ['usun-dane', 'usun', 'dane', 'rodo', 'prywatnosc', 'delete', 'gdpr', 'privacy'],
       ),
       HelpEntry(
         id: 'app-scanner',
         question: _bi(
-          'Co wysyła skaner rysunków i jaki ma limit?',
-          'What does the drawing scanner send and what is the limit?',
+          'Co wysyła skaner izometrii i jaki ma limit?',
+          'What does the isometric drawing scanner send and what is its limit?',
         ),
         answer: _bi(
           'Po Twojej zgodzie zdjęcie rysunku idzie na nasz serwer, a stamtąd do Anthropic (model Claude), który odczytuje wymiary i elementy. '
@@ -1805,34 +1803,20 @@ List<HelpCategory> kHelpCategories = [
         tags: ['skaner', 'scanner', 'zdjecie', 'rysunek', 'iso', 'limit', 'anthropic'],
       ),
       HelpEntry(
-        id: 'app-assistant',
-        question: _bi(
-          'Co wysyła asystent?',
-          'What does the assistant send?',
-        ),
-        answer: _bi(
-          'Polecenia rozpoznane na telefonie („otwórz kalkulator", „zapisz parametry") nie opuszczają telefonu. '
-          'Tryb „Odpowiedz" i polecenia, których telefon nie rozpozna, wysyłają treść pytania i kilka ostatnich wiadomości rozmowy na nasz serwer i do Anthropic — bez imienia i nazwiska. '
-          'Nie zapisujemy pytań ani odpowiedzi. Mowę na tekst zamienia system telefonu.',
-          'Commands recognised on the phone ("open the calculator", "save parameters") never leave the phone. '
-          '"Answer" mode and commands the phone cannot recognise send the question and a few recent messages to our server and to Anthropic — without your name. '
-          'We do not store questions or answers. Speech is turned into text by the phone\'s system.',
-        ),
-        tags: ['asystent', 'assistant', 'ai', 'mikrofon', 'glos', 'voice', 'anthropic'],
-      ),
-      HelpEntry(
         id: 'app-backup',
         question: _bi(
           'Jak przenieść dane na nowy telefon?',
           'How do I move my data to a new phone?',
         ),
         answer: _bi(
-          'Profil → „Kopia zapasowa" tworzy jeden plik ZIP (projekty, cut listy, dziennik spoin, zdjęcia, rejestr uprawnień, Biblioteka WPS, historia ferrytu i PMI). '
-          'Zapisz go albo wyślij sobie, a na nowym telefonie: Profil → „Przywróć z pliku" (nadpisuje dane na tym telefonie). '
-          'Na Androidzie z włączoną kopią Google system może też sam odtworzyć projekty i dziennik — bez imienia, zgód i identyfikatora czatu.',
-          'Profile → "Back up my data" creates one ZIP file (projects, cut lists, weld journal, photos, qualification register, WPS library, ferrite and PMI history). '
-          'Save it or send it to yourself, and on the new phone: Profile → "Restore from a file" (overwrites the data on that phone). '
-          'On Android with Google backup on, the system may also restore projects and the journal itself — without your name, consents or chat identifier.',
+          'W Profilu wybierz „Kopia zapasowa”. Na komputerze wskaż miejsce zapisu pliku ZIP, a na telefonie zapisz go lub udostępnij z menu systemowego. '
+          'Kopia zawiera projekty, listy cięć, dziennik spoin, zdjęcia, certyfikaty, bibliotekę WPS i historię ferrytu oraz PMI. '
+          'Podpisy i inne dane wpisane w dokumentach przechodzą razem z kopią. Konto i zgody są osobne. '
+          'Na urządzeniu docelowym wybierz właściwy profil, a potem „Przywróć z pliku”. Sprawdź zawartość przed zastąpieniem lokalnych danych.',
+          'Choose “Back up my data” in Profile. On a computer, select where to save the ZIP. On a phone, save or share it through the system menu. '
+          'The backup includes projects, cut lists, the weld journal, photos, certificates, the WPS library and ferrite and PMI history. '
+          'Names and signatures entered in these records are included. Account credentials and consents stay separate. '
+          'On the destination device, select the right profile, then “Restore from a file”. Review the contents before replacing local records.',
         ),
         tags: ['kopia', 'backup', 'przywroc', 'restore', 'nowy-telefon', 'zip'],
       ),

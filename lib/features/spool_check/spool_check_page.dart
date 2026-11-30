@@ -3,9 +3,11 @@
 // rysunku bez pomiarów) i historia protokołów (SharedPreferences, bez zmian
 // schematu bazy).
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../widgets/workspace_body.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/spool_check/spool_check.dart';
@@ -282,11 +284,11 @@ class _SpoolCheckPageState extends State<_SpoolCheckBody> {
     final en = context.language == AppLanguage.en;
     final items = _items;
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title:
             Text(context.tr(pl: 'Tolerancje spoola', en: 'Spool tolerances')),
       ),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         key: const ValueKey('sc-list'),
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -418,7 +420,7 @@ class _SpoolCheckPageState extends State<_SpoolCheckBody> {
             text: spoolCheckDisclaimer(en: en),
           ),
         ],
-      ),
+      )),
     );
   }
 }

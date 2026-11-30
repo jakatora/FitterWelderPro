@@ -1,4 +1,7 @@
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
+import '../widgets/workspace_body.dart';
+import '../widgets/fitter_size_sheet.dart';
 import '../assistant/core/tool_bridge.dart';
 
 import '../data/elbow_takeouts.dart';
@@ -76,12 +79,12 @@ class _ElbowTakeoutScreenState extends State<ElbowTakeoutScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(
-            pl: 'Wymiary kolan (centre–face)',
+            pl: 'Wymiary kolan',
             en: 'Elbow takeouts (centre-to-face)')),
       ),
-      body: Column(
+      body: WorkspaceBody(maxWidth: 760, child: Column(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
@@ -92,6 +95,16 @@ class _ElbowTakeoutScreenState extends State<ElbowTakeoutScreen>
               maxLength: 16,
               decoration: InputDecoration(
                 prefixIcon: const Icon(Icons.search, size: 20),
+                suffixIcon: _q.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: context.tr(pl: 'Wyczyść wyszukiwanie', en: 'Clear search'),
+                        icon: const Icon(Icons.close),
+                        onPressed: () => setState(() {
+                          _filter.clear();
+                          _q = '';
+                        }),
+                      ),
                 hintText: context.tr(
                     pl: 'Szukaj: DN50, 2", 100…', en: 'Search: DN50, 2", 100…'),
                 isDense: true,
@@ -107,6 +120,7 @@ class _ElbowTakeoutScreenState extends State<ElbowTakeoutScreen>
               },
             ),
           ),
+          if (_rows.isNotEmpty) const FitterTableHint(),
           const _LegendBar(),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 2, 20, 2),
@@ -115,7 +129,7 @@ class _ElbowTakeoutScreenState extends State<ElbowTakeoutScreen>
                 pl: 'ASME B16.9-2018 · SR 90° dopiero od DN25 (NPS 1) · norma nie ma kolan SR 45°',
                 en: 'ASME B16.9-2018 · SR 90° only from DN25 (NPS 1) · the standard has no SR 45° elbows',
               ),
-              style: const TextStyle(color: _kMuted, fontSize: 11),
+              style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 11),
             ),
           ),
           Expanded(
@@ -159,7 +173,7 @@ class _ElbowTakeoutScreenState extends State<ElbowTakeoutScreen>
                   ),
           ),
         ],
-      ),
+      )),
     );
   }
 }
@@ -199,7 +213,7 @@ class _LegendChip extends StatelessWidget {
           textAlign: TextAlign.center,
           style: TextStyle(
             color: color,
-            fontSize: 11,
+            fontSize: 12,
             fontWeight: FontWeight.w700,
             letterSpacing: 0.4,
           ),
@@ -213,14 +227,21 @@ class _Row extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final colors = fitterTableColors(context);
+    void openDetails() => showFitterSizeSheet(context,
+        title: 'DN ${e.dn} · NPS ${e.nps}"',
+        subtitle: context.tr(pl: 'Od osi do czoła kolana · ASME B16.9', en: 'Elbow centre to face · ASME B16.9'),
+        readings: [
+          (context.tr(pl: 'Długi promień · 90°', en: 'Long radius · 90°'), '${e.lr90} mm'),
+          (context.tr(pl: 'Krótki promień · 90°', en: 'Short radius · 90°'), e.sr90 == null ? null : '${e.sr90} mm'),
+          (context.tr(pl: 'Długi promień · 45°', en: 'Long radius · 45°'), '${e.lr45} mm'),
+        ],
+      );
+
+    return FitterSizeRow(
       margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: _kCard,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: _kBorder),
-      ),
+      onTap: openDetails,
       child: Row(
         children: [
           Expanded(
@@ -230,45 +251,30 @@ class _Row extends StatelessWidget {
                 // DN + actual elbow size (NPS) on one prominent line so the
                 // fitter sees the pipe size at a glance without scanning
                 // a second muted row.
-                RichText(
-                  text: TextSpan(
-                    style: const TextStyle(
-                      color: Color(0xFFE7ECF3),
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                    ),
-                    children: [
-                      TextSpan(text: 'DN${e.dn}'),
-                      TextSpan(
-                        text: '  · ${e.nps}"',
-                        style: const TextStyle(
-                          color: _kOrange,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ],
-                  ),
+                Text(
+                  'DN${e.dn}',
+                  style: Theme.of(context).textTheme.titleMedium,
                 ),
                 Text(
-                  context.tr(pl: 'rozmiar kolanka', en: 'elbow size'),
-                  style: const TextStyle(color: _kMuted, fontSize: 10),
+                  'NPS ${e.nps}"',
+                  style: TextStyle(color: colors.muted, fontSize: 12),
                 ),
               ],
             ),
           ),
-          _Cell(value: '${e.lr90}', unit: 'mm', color: _kOrange),
+          _Cell(onTap: openDetails, value: '${e.lr90}', unit: 'mm', color: colors.orange),
           // B16.9 has no short radius elbow below NPS 1 (DN25) — show a dash,
           // never a made-up number.
           if (e.sr90 == null)
-            _Cell(
+            _Cell(onTap: openDetails, 
               value: '—',
               unit: context.tr(pl: 'brak', en: 'n/a'),
-              color: _kMuted,
+              color: colors.muted,
               copyable: false,
             )
           else
-            _Cell(value: '${e.sr90}', unit: 'mm', color: _kAccent),
-          _Cell(value: '${e.lr45}', unit: 'mm', color: _kSec),
+            _Cell(onTap: openDetails, value: '${e.sr90}', unit: 'mm', color: colors.blue),
+          _Cell(onTap: openDetails, value: '${e.lr45}', unit: 'mm', color: colors.muted),
         ],
       ),
     );
@@ -276,11 +282,12 @@ class _Row extends StatelessWidget {
 }
 
 class _Cell extends StatelessWidget {
+  final VoidCallback onTap;
   final String value;
   final String unit;
   final Color color;
   final bool copyable;
-  const _Cell({
+  const _Cell({required this.onTap, 
     required this.value,
     required this.unit,
     required this.color,
@@ -296,13 +303,13 @@ class _Cell extends StatelessWidget {
               style: TextStyle(
                   color: color, fontSize: 16, fontWeight: FontWeight.w800)),
           Text(unit,
-              style: const TextStyle(color: _kMuted, fontSize: 10, height: 1)),
+              style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 10, height: 1)),
         ],
       ),
     );
     return Expanded(
       child: copyable
-          ? CopyOnLongPress(value: value, label: 'centre–face', child: body)
+          ? CopyOnLongPress(onTap: onTap, value: value, label: 'centre–face', child: body)
           : body,
     );
   }

@@ -386,12 +386,12 @@ class _CouponEditorState extends State<_CouponEditor> {
                       if (suggested != null)
                         Text(
                           context.tr(
-                            pl: 'O₂ ${formatO2Ppm(o2)} ppm ≈ poziom '
-                                '${suggested.level} (orientacyjnie — oceniaj '
-                                'wg koloru)',
-                            en: 'O₂ ${formatO2Ppm(o2)} ppm ≈ level '
-                                '${suggested.level} (indicative — judge by '
-                                'colour)',
+                            pl: 'Wzorzec nr ${suggested.level} wykonano przy '
+                                '${formatO2Ppm(suggested.o2Ppm)} ppm O₂. To wartość najbliższa odczytowi. '
+                                'Dobierz poziom kuponu, porównując jego kolor ze wzorcem.',
+                            en: 'Reference sample ${suggested.level} used '
+                                '${formatO2Ppm(suggested.o2Ppm)} ppm O₂, closest to your reading. '
+                                'Select the coupon level by comparing its colour with the reference.',
                           ),
                           style:
                               const TextStyle(fontSize: 12, color: kTextMut),
@@ -509,7 +509,7 @@ class _CouponEditorState extends State<_CouponEditor> {
             padding: const EdgeInsets.only(top: 6),
             child: Text(
               '${picked.level} — ${en ? picked.nameEn : picked.namePl} '
-              '(${picked.approxO2} O₂)'
+              '(${en ? 'reference gas' : 'gaz wzorca'} ${picked.approxO2} O₂)'
               '${picked.level > _tintLimit ? (en ? ' — above the project limit ≤ $_tintLimit' : ' — ponad limit projektu ≤ $_tintLimit') : ''}',
               style: TextStyle(
                   fontSize: 12,

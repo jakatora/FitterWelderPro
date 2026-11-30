@@ -5,6 +5,7 @@
 //
 // Logika werdyktów: lib/domain/ferrite_pmi/ (testy w test/domain/ferrite_pmi).
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -22,6 +23,8 @@ import '../../widgets/number_field.dart';
 import '../quotes/quote_widgets.dart' show FieldPair, QuoteNotice, QuoteSection;
 import 'ferrite_pmi_page.dart' show ferriteVerdictColor, pmiVerdictColor;
 import 'ferrite_pmi_store.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 
 /// Udostępnienie tekstu — wstrzykiwane w testach.
 typedef FerritePmiShareText = Future<void> Function(
@@ -247,7 +250,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
         ],
       );
 
-  InputDecoration _dec(String label, {String? suffix, String? error}) =>
+  InputDecoration _dec(String? label, {String? suffix, String? error}) =>
       InputDecoration(
         labelText: label,
         suffixText: suffix,
@@ -297,7 +300,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(pl: 'Ferryt i PMI', en: 'Ferrite and PMI')),
         actions: [
           IconButton(
@@ -308,7 +311,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
           ),
         ],
       ),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         key: const ValueKey('fp-edit-list'),
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -377,7 +380,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
             text: ferritePmiDisclaimer(en: _en),
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -442,28 +445,40 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
           ],
         ),
         const SizedBox(height: 8),
-        TextField(
-          key: const ValueKey('fp-title'),
-          controller: _title,
-          onChanged: (v) => _set((p) => p.copyWith(title: v)),
-          decoration: _dec(context.tr(
-              pl: 'Obiekt / linia / nr spoiny', en: 'Item / line / weld no.')),
+        FieldCaption(
+          label: context.tr(
+            pl: 'Obiekt / linia / nr spoiny',
+            en: 'Item / line / weld no.',
+          ),
+          builder: (fieldLabel, _) => TextField(
+            key: const ValueKey('fp-title'),
+            controller: _title,
+            onChanged: (v) => _set((p) => p.copyWith(title: v)),
+            decoration: _dec(fieldLabel),
+          ),
         ),
         const SizedBox(height: 10),
         FieldPair(
-          left: TextField(
-            key: const ValueKey('fp-inspector'),
-            controller: _inspector,
-            onChanged: (v) => _set((p) => p.copyWith(inspector: v)),
-            decoration: _dec(context.tr(pl: 'Wykonał', en: 'Inspector')),
+          left: FieldCaption(
+            label: context.tr(pl: 'Wykonał', en: 'Inspector'),
+            builder: (fieldLabel, _) => TextField(
+              key: const ValueKey('fp-inspector'),
+              controller: _inspector,
+              onChanged: (v) => _set((p) => p.copyWith(inspector: v)),
+              decoration: _dec(fieldLabel),
+            ),
           ),
-          right: TextField(
-            key: const ValueKey('fp-instrument'),
-            controller: _instrument,
-            onChanged: (v) => _set((p) => p.copyWith(instrument: v)),
-            decoration: _dec(context.tr(
-                pl: 'Przyrząd (model, kalibracja)',
-                en: 'Instrument (model, calibration)')),
+          right: FieldCaption(
+            label: context.tr(
+              pl: 'Przyrząd (model, kalibracja)',
+              en: 'Instrument (model, calibration)',
+            ),
+            builder: (fieldLabel, _) => TextField(
+              key: const ValueKey('fp-instrument'),
+              controller: _instrument,
+              onChanged: (v) => _set((p) => p.copyWith(instrument: v)),
+              decoration: _dec(fieldLabel),
+            ),
           ),
         ),
       ],
@@ -474,13 +489,16 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
     return QuoteSection(
       title: context.tr(pl: 'Uwagi', en: 'Notes'),
       children: [
-        TextField(
-          key: const ValueKey('fp-notes'),
-          controller: _notes,
-          minLines: 1,
-          maxLines: 5,
-          onChanged: (v) => _set((p) => p.copyWith(notes: v)),
-          decoration: _dec(context.tr(pl: 'Uwagi', en: 'Notes')),
+        FieldCaption(
+          label: context.tr(pl: 'Uwagi', en: 'Notes'),
+          builder: (fieldLabel, _) => TextField(
+            key: const ValueKey('fp-notes'),
+            controller: _notes,
+            minLines: 1,
+            maxLines: 5,
+            onChanged: (v) => _set((p) => p.copyWith(notes: v)),
+            decoration: _dec(fieldLabel),
+          ),
         ),
       ],
     );
@@ -670,21 +688,27 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
           if (_p.presetId.isEmpty) ...[
             const SizedBox(height: 12),
             FieldPair(
-              left: TextField(
-                key: const ValueKey('fp-req-min'),
-                controller: _min,
-                keyboardType: numberKeyboard(),
-                inputFormatters: numberInputFormatters(),
-                onChanged: (v) => _set((p) => p.copyWith(customMin: v)),
-                decoration: _dec('Min', suffix: _p.customUnit.symbol),
+              left: FieldCaption(
+                label: 'Min',
+                builder: (fieldLabel, _) => TextField(
+                  key: const ValueKey('fp-req-min'),
+                  controller: _min,
+                  keyboardType: numberKeyboard(),
+                  inputFormatters: numberInputFormatters(),
+                  onChanged: (v) => _set((p) => p.copyWith(customMin: v)),
+                  decoration: _dec(fieldLabel, suffix: _p.customUnit.symbol),
+                ),
               ),
-              right: TextField(
-                key: const ValueKey('fp-req-max'),
-                controller: _max,
-                keyboardType: numberKeyboard(),
-                inputFormatters: numberInputFormatters(),
-                onChanged: (v) => _set((p) => p.copyWith(customMax: v)),
-                decoration: _dec('Max', suffix: _p.customUnit.symbol),
+              right: FieldCaption(
+                label: 'Max',
+                builder: (fieldLabel, _) => TextField(
+                  key: const ValueKey('fp-req-max'),
+                  controller: _max,
+                  keyboardType: numberKeyboard(),
+                  inputFormatters: numberInputFormatters(),
+                  onChanged: (v) => _set((p) => p.copyWith(customMax: v)),
+                  decoration: _dec(fieldLabel, suffix: _p.customUnit.symbol),
+                ),
               ),
             ),
             const SizedBox(height: 8),
@@ -757,25 +781,34 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
             onSelected: (r) => _set((p) => p.copyWith(rule: r)),
           ),
           const SizedBox(height: 10),
-          TextField(
-            key: const ValueKey('fp-min-count'),
-            controller: _count,
-            keyboardType: numberKeyboard(decimal: false),
-            inputFormatters: numberInputFormatters(decimal: false),
-            onChanged: (v) => _set((p) => p.copyWith(minCount: v)),
-            decoration: _dec(
-              _p.rule == FerriteRule.average
-                  ? context.tr(
-                      pl: 'N — średnia z min. N odczytów (ze specyfikacji)',
-                      en: 'N — mean of at least N readings (from the spec)')
-                  : context.tr(
-                      pl: 'Min. odczytów na miejsce (puste = 1)',
-                      en: 'Min. readings per location (empty = 1)'),
-              error: ferriteEffectiveMinCount(_count.text,
-                          rule: _p.rule, preset: preset) ==
-                      null
-                  ? ferriteNoVerdictText(FerriteNoVerdict.invalidCount, en: _en)
-                  : null,
+          FieldCaption(
+            label: _p.rule == FerriteRule.average
+                ? context.tr(
+                    pl: 'N — średnia z min. N odczytów (ze specyfikacji)',
+                    en: 'N — mean of at least N readings (from the spec)',
+                  )
+                : context.tr(
+                    pl: 'Min. odczytów na miejsce (puste = 1)',
+                    en: 'Min. readings per location (empty = 1)',
+                  ),
+            builder: (fieldLabel, _) => TextField(
+              key: const ValueKey('fp-min-count'),
+              controller: _count,
+              keyboardType: numberKeyboard(decimal: false),
+              inputFormatters: numberInputFormatters(decimal: false),
+              onChanged: (v) => _set((p) => p.copyWith(minCount: v)),
+              decoration: _dec(
+                fieldLabel,
+                error:
+                    ferriteEffectiveMinCount(
+                          _count.text,
+                          rule: _p.rule,
+                          preset: preset,
+                        ) ==
+                        null
+                    ? ferriteNoVerdictText(FerriteNoVerdict.invalidCount, en: _en)
+                    : null,
+              ),
             ),
           ),
           if (preset != null && preset.minReadings > 1)
@@ -980,14 +1013,17 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
               const SizedBox(height: 8),
               Padding(
                 padding: const EdgeInsets.only(right: 6),
-                child: TextField(
-                  key: ValueKey('fp-site-$i-label'),
-                  controller: label,
-                  onChanged: (v) =>
-                      _updateSite(site.id, (s) => s.copyWith(label: v)),
-                  decoration: _dec(context.tr(
-                      pl: 'Oznaczenie (np. spoina 12, lico)',
-                      en: 'Designation (e.g. weld 12, cap)')),
+                child: FieldCaption(
+                  label: context.tr(
+                    pl: 'Oznaczenie (np. spoina 12, lico)',
+                    en: 'Designation (e.g. weld 12, cap)',
+                  ),
+                  builder: (fieldLabel, _) => TextField(
+                    key: ValueKey('fp-site-$i-label'),
+                    controller: label,
+                    onChanged: (v) => _updateSite(site.id, (s) => s.copyWith(label: v)),
+                    decoration: _dec(fieldLabel),
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -995,22 +1031,25 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
-                    child: TextField(
-                      key: ValueKey('fp-site-$i-input'),
-                      controller: input,
-                      keyboardType: numberKeyboard(),
-                      inputFormatters: numberInputFormatters(),
-                      textInputAction: TextInputAction.done,
-                      onSubmitted: (_) => _addReading(site),
-                      onChanged: (_) {
-                        if (_siteInputError[site.id] != null) {
-                          setState(() => _siteInputError[site.id] = null);
-                        }
-                      },
-                      decoration: _dec(
-                        context.tr(pl: 'Odczyt', en: 'Reading'),
-                        suffix: _p.readingUnit.symbol,
-                        error: _siteInputError[site.id],
+                    child: FieldCaption(
+                      label: context.tr(pl: 'Odczyt', en: 'Reading'),
+                      builder: (fieldLabel, _) => TextField(
+                        key: ValueKey('fp-site-$i-input'),
+                        controller: input,
+                        keyboardType: numberKeyboard(),
+                        inputFormatters: numberInputFormatters(),
+                        textInputAction: TextInputAction.done,
+                        onSubmitted: (_) => _addReading(site),
+                        onChanged: (_) {
+                          if (_siteInputError[site.id] != null) {
+                            setState(() => _siteInputError[site.id] = null);
+                          }
+                        },
+                        decoration: _dec(
+                          fieldLabel,
+                          suffix: _p.readingUnit.symbol,
+                          error: _siteInputError[site.id],
+                        ),
                       ),
                     ),
                   ),
@@ -1207,13 +1246,17 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
             ])),
       ),
       children: [
-        TextField(
-          key: ValueKey('fp-pmi-$i-label'),
-          controller: label,
-          onChanged: (v) => _updatePmi(item.id, (e) => e.copyWith(label: v)),
-          decoration: _dec(context.tr(
-              pl: 'Element (np. rura poz. 3, wytop)',
-              en: 'Item (e.g. pipe pos. 3, heat no.)')),
+        FieldCaption(
+          label: context.tr(
+            pl: 'Element (np. rura poz. 3, wytop)',
+            en: 'Item (e.g. pipe pos. 3, heat no.)',
+          ),
+          builder: (fieldLabel, _) => TextField(
+            key: ValueKey('fp-pmi-$i-label'),
+            controller: label,
+            onChanged: (v) => _updatePmi(item.id, (e) => e.copyWith(label: v)),
+            decoration: _dec(fieldLabel),
+          ),
         ),
         const SizedBox(height: 10),
         _pickerTile(
@@ -1369,29 +1412,37 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
             children: [
               Expanded(
                 flex: 3,
-                child: TextField(
-                  key: ValueKey('fp-pmi-$i-${e.name}'),
-                  controller: rc,
-                  keyboardType: numberKeyboard(),
-                  inputFormatters: numberInputFormatters(),
-                  onChanged: (v) => _updatePmi(item.id,
-                      (it) => it.copyWith(readings: {...it.readings, e: v})),
-                  decoration: _dec('${e.symbol} [%]'),
+                child: FieldCaption(
+                  label: '${e.symbol} [%]',
+                  builder: (fieldLabel, _) => TextField(
+                    key: ValueKey('fp-pmi-$i-${e.name}'),
+                    controller: rc,
+                    keyboardType: numberKeyboard(),
+                    inputFormatters: numberInputFormatters(),
+                    onChanged: (v) => _updatePmi(
+                      item.id,
+                      (it) => it.copyWith(readings: {...it.readings, e: v}),
+                    ),
+                    decoration: _dec(fieldLabel),
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
                 flex: 2,
-                child: TextField(
-                  key: ValueKey('fp-pmi-$i-${e.name}-u'),
-                  controller: uc,
-                  keyboardType: numberKeyboard(),
-                  inputFormatters: numberInputFormatters(),
-                  onChanged: (v) => _updatePmi(
+                child: FieldCaption(
+                  label: '± u',
+                  builder: (fieldLabel, _) => TextField(
+                    key: ValueKey('fp-pmi-$i-${e.name}-u'),
+                    controller: uc,
+                    keyboardType: numberKeyboard(),
+                    inputFormatters: numberInputFormatters(),
+                    onChanged: (v) => _updatePmi(
                       item.id,
-                      (it) =>
-                          it.copyWith(uncertainty: {...it.uncertainty, e: v})),
-                  decoration: _dec('± u'),
+                      (it) => it.copyWith(uncertainty: {...it.uncertainty, e: v}),
+                    ),
+                    decoration: _dec(fieldLabel),
+                  ),
                 ),
               ),
             ],

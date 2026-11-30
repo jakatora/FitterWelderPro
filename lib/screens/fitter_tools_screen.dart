@@ -1,5 +1,6 @@
 // ignore_for_file: prefer_const_constructors
 
+import '../widgets/workshop_app_bar.dart';
 import 'dart:math' as math;
 import '../assistant/core/calculator_action_tools.dart';
 import '../assistant/core/calculator_result_readback.dart';
@@ -7,6 +8,7 @@ import '../assistant/core/skill.dart' show AssistantText, ModuleActionResult;
 import '../assistant/core/tool_bridge.dart';
 
 import 'package:flutter/material.dart';
+import '../widgets/workspace_body.dart';
 
 import '../data/nps_dn_od_r.dart';
 import '../domain/fitter/fitter_calcs.dart';
@@ -14,8 +16,11 @@ import '../domain/fitter/pipe_weight.dart';
 import '../i18n/app_language.dart';
 import '../services/takeout_catalog.dart';
 import '../utils/clipboard_helper.dart';
+import '../utils/decimal_input_text.dart';
 import '../widgets/help_button.dart';
+import '../widgets/fitter_measurement_diagram.dart';
 import '../widgets/number_field.dart';
+import '../widgets/field_pair.dart';
 
 export '../domain/fitter/fitter_calcs.dart'
     show slopeCutDeltaMm, InsertCalc, insertBetweenElbows;
@@ -23,8 +28,8 @@ export '../domain/fitter/fitter_calcs.dart'
 const _kAccent = Color(0xFF1A8A9B);
 const _kAccentWarm = Color(0xFFFF8E1E); // wyróżnienia wynikowe
 const _kResultBg = Color(0xFF152530);
-const _kResultBorder = Color(0xFF1A3A4A);
-const _kSubtle = Color(0xFF546E7A); // tekst pomocniczy
+const _kResultBorder = Color(0xFF3B5361);
+const _kSubtle = Color(0xFFAEBBCA); // tekst pomocniczy
 
 class FitterToolsScreen extends StatefulWidget {
   final int initialTab;
@@ -67,8 +72,17 @@ abstract interface class _FitterTabInput {
   Set<String> applyFields(Map<String, Object?> fields);
 }
 
+String _smallValueText(double value, int decimals) {
+  final fixed = value.toStringAsFixed(decimals);
+  return value != 0 && double.tryParse(fixed) == 0
+      ? value.toStringAsPrecision(2)
+      : fixed;
+}
+
 class _CopyResult {
-  const _CopyResult(this.label, this.value, this.unit, this.decimals);
+  const _CopyResult(this.label, this.value, this.unit, this.decimals, {this.preserveSmall = false});
+  final bool preserveSmall;
+  String get formatted => preserveSmall ? _smallValueText(value!, decimals) : value!.toStringAsFixed(decimals);
   final String label, unit;
   final double? value;
   final int decimals;
@@ -124,12 +138,11 @@ mixin _FitterTabActions<W extends StatefulWidget> on State<W>
     final summary = [
       actionTitle,
       for (final r in values)
-        '${r.label}: ${r.value!.toStringAsFixed(r.decimals)} ${r.unit}'
+        '${r.label}: ${r.formatted} ${r.unit}'
     ].join('\n');
-    try {
-      await copyToClipboard(context, summary,
-          label: context.tr(pl: 'Skopiowano wyniki', en: 'Results copied'));
-    } catch (_) {
+    final copied = await copyToClipboard(context, summary,
+        confirmationLabel: context.tr(pl: 'Skopiowano wyniki', en: 'Results copied'));
+    if (!copied) {
       return const ModuleActionResult(
           false,
           AssistantText('Nie udało się skopiować wyników do schowka.',
@@ -263,9 +276,10 @@ class _FitterToolsScreenState extends State<FitterToolsScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text(
-            context.tr(pl: 'Kalkulatory montera', en: 'Fitter calculators')),
+      appBar: workshopAppBar(context,
+        title: Text(MediaQuery.sizeOf(context).width < 480
+            ? context.tr(pl: 'Kalkulatory', en: 'Calculators')
+            : context.tr(pl: 'Kalkulatory montera', en: 'Fitter calculators')),
         actions: [
           IconButton(
               key: const Key('fitter-copy-results'),
@@ -294,7 +308,7 @@ class _FitterToolsScreenState extends State<FitterToolsScreen>
           ],
         ),
       ),
-      body: TabBarView(
+      body: WorkspaceBody(maxWidth: 800, child: TabBarView(
         controller: _tabs,
         children: [
           for (final (index, child) in <Widget>[
@@ -309,7 +323,7 @@ class _FitterToolsScreenState extends State<FitterToolsScreen>
           ].indexed)
             _KeepFitterTab(key: ValueKey(_fitterTabIds[index]), child: child),
         ],
-      ),
+      )),
     );
   }
 }
@@ -332,6 +346,24 @@ class _KeepFitterTabState extends State<_KeepFitterTab>
   }
 }
 
+class _MeasurementInputs extends StatelessWidget {
+  const _MeasurementInputs({required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, constraints) {
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    const spacing = 10.0;
+    final columns = ((constraints.maxWidth + spacing) / (148 * scale + spacing))
+        .floor().clamp(1, children.length);
+    final width = (constraints.maxWidth - spacing * (columns - 1)) / columns;
+    return Wrap(
+      spacing: spacing, runSpacing: spacing,
+      children: [for (final child in children) SizedBox(width: width, child: child)],
+    );
+  });
+}
+
 class _ResultCard extends StatelessWidget {
   final List<Widget> children;
   const _ResultCard({required this.children});
@@ -344,7 +376,7 @@ class _ResultCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: _kResultBg,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _kResultBorder, width: 1),
+        border: Border.all(color: _kResultBorder, width: 1.3),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -363,7 +395,7 @@ class _ResultLabel extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: Text(text,
-          style: const TextStyle(fontSize: 13, color: Color(0xFF78909C))),
+          style: const TextStyle(fontSize: 14, color: _kSubtle, height: 1.38)),
     );
   }
 }
@@ -431,10 +463,8 @@ class _SectionTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(
       text,
-      style: const TextStyle(
-          fontSize: 17,
+      style: Theme.of(context).textTheme.titleLarge?.copyWith(
           fontWeight: FontWeight.w700,
-          color: Color(0xFFE7ECF3),
           letterSpacing: -0.2),
     );
   }
@@ -449,7 +479,7 @@ class _SectionDesc extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(top: 6, bottom: 12),
       child: Text(text,
-          style: const TextStyle(fontSize: 13, color: Color(0xFF78909C))),
+          style: TextStyle(fontSize: 14, color: Theme.of(context).colorScheme.onSurfaceVariant, height: 1.38)),
     );
   }
 }
@@ -572,6 +602,7 @@ class _SlopeTabState extends State<_SlopeTab>
           _tr('Cięcie na skos (jedno cięcie) - policz różnicę wysokości na przekroju rury, żeby uzyskać spadek w %.',
               'Single angled cut: calculate the height difference across the pipe section to achieve the required slope in %.'),
         ),
+        const FitterMeasurementDiagram(FitterMeasurement.slope),
         TextField(
           controller: _diameter,
           keyboardType: numberKeyboard(),
@@ -793,6 +824,7 @@ class _ElbowTabState extends State<_ElbowTab>
               'The app will tell you where to mark the cut on the outer (extrados) '
               'and inner (intrados) arc.',
         )),
+        const FitterMeasurementDiagram(FitterMeasurement.elbowCut),
 
         // ── KOLANO BAZOWE ────────────────────────────────────────────────
         DropdownButtonFormField<String>(
@@ -853,8 +885,8 @@ class _ElbowTabState extends State<_ElbowTab>
                       '3. Enter the desired angle (e.g., 60° from a 90° elbow).\n'
                       '4. Mark L_cut and S_cut from the SAME END and cut.',
                 ),
-                style: const TextStyle(
-                    fontSize: 12, color: Color(0xFFB0BEC5), height: 1.6),
+                style: TextStyle(
+                    fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant, height: 1.6),
               ),
             ],
           ),
@@ -950,26 +982,20 @@ class _ElbowTabState extends State<_ElbowTab>
               ),
               const SizedBox(height: 12),
 
-              Row(
-                children: [
-                  Expanded(
-                    child: _CutMeasureBox(
+              FieldPair(
+                minColumnWidth: 124,
+                left: _CutMeasureBox(
                       label:
                           _tr('Długi bok\n(extrados)', 'Long side\n(extrados)'),
                       value: '${_lCut!.toStringAsFixed(1)} mm',
                       color: _kAccentWarm,
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _CutMeasureBox(
+                right: _CutMeasureBox(
                       label: _tr(
                           'Krótki bok\n(intrados)', 'Short side\n(intrados)'),
                       value: '${_sCut!.toStringAsFixed(1)} mm',
                       color: _kAccentWarm,
                     ),
-                  ),
-                ],
               ),
               const SizedBox(height: 6),
               Text(
@@ -992,26 +1018,20 @@ class _ElbowTabState extends State<_ElbowTab>
                     color: Color(0xFF9BA3C7)),
               ),
               const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: _CutMeasureBox(
+              FieldPair(
+                minColumnWidth: 124,
+                left: _CutMeasureBox(
                       label: _tr('Długi bok', 'Long side'),
                       value: '${_lRemain!.toStringAsFixed(1)} mm',
                       color: const Color(0xFF9BA3C7),
                       small: true,
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _CutMeasureBox(
+                right: _CutMeasureBox(
                       label: _tr('Krótki bok', 'Short side'),
                       value: '${_sRemain!.toStringAsFixed(1)} mm',
                       color: const Color(0xFF9BA3C7),
                       small: true,
                     ),
-                  ),
-                ],
               ),
               const SizedBox(height: 10),
               Text(
@@ -1210,56 +1230,43 @@ class _ElbowRotateTabState extends State<_ElbowRotateTab>
         _SectionDesc(_tr(
             'Przelicz obrót w % lub w stopniach na odmierzenie po obwodzie.',
             'Convert rotation in % or degrees into a measured distance along the circumference.')),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _od,
-                keyboardType: numberKeyboard(),
-                inputFormatters: numberInputFormatters(),
-                decoration:
-                    InputDecoration(labelText: _tr('OD (mm)', 'OD (mm)')),
-                onChanged: (_) => _calc(),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: TextField(
-                controller: _circ,
-                keyboardType: numberKeyboard(),
-                inputFormatters: numberInputFormatters(),
-                decoration:
-                    InputDecoration(labelText: _tr('Obwód (mm)', 'Circ. (mm)')),
-                onChanged: (_) => _calc(),
-              ),
-            ),
-          ],
+        const FitterMeasurementDiagram(FitterMeasurement.rotation),
+        FieldPair(
+          left: TextField(
+            controller: _od,
+            keyboardType: numberKeyboard(),
+            inputFormatters: numberInputFormatters(),
+            decoration:
+                InputDecoration(labelText: _tr('OD (mm)', 'OD (mm)')),
+            onChanged: (_) => _calc(),
+          ),
+          right: TextField(
+            controller: _circ,
+            keyboardType: numberKeyboard(),
+            inputFormatters: numberInputFormatters(),
+            decoration:
+                InputDecoration(labelText: _tr('Obwód (mm)', 'Circ. (mm)')),
+            onChanged: (_) => _calc(),
+          ),
         ),
         const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _percent,
-                keyboardType: numberKeyboard(),
-                inputFormatters: numberInputFormatters(),
-                decoration: InputDecoration(
-                    labelText: _tr('Obrót (%)', 'Rotation (%)')),
-                onChanged: (_) => _calc(),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: TextField(
-                controller: _deg,
-                keyboardType: numberKeyboard(),
-                inputFormatters: numberInputFormatters(),
-                decoration: InputDecoration(
-                    labelText: _tr('Obrót (°)', 'Rotation (°)')),
-                onChanged: (_) => _calc(),
-              ),
-            ),
-          ],
+        FieldPair(
+          left: TextField(
+            controller: _percent,
+            keyboardType: numberKeyboard(),
+            inputFormatters: numberInputFormatters(),
+            decoration: InputDecoration(
+                labelText: _tr('Obrót (%)', 'Rotation (%)')),
+            onChanged: (_) => _calc(),
+          ),
+          right: TextField(
+            controller: _deg,
+            keyboardType: numberKeyboard(),
+            inputFormatters: numberInputFormatters(),
+            decoration: InputDecoration(
+                labelText: _tr('Obrót (°)', 'Rotation (°)')),
+            onChanged: (_) => _calc(),
+          ),
         ),
         const SizedBox(height: 16),
         if (_resultMm != null)
@@ -1602,6 +1609,7 @@ class _InsertTabState extends State<_InsertTab>
               'standard\'s tables; other angles — segment of a 90° elbow: '
               'A × tan(θ/2) (§6.2.4). Manual mode: R × tan(θ/2).',
         )),
+        const FitterMeasurementDiagram(FitterMeasurement.offset),
 
         // ── Standard promienia ──────────────────────────────
         DropdownButtonFormField<String>(
@@ -1983,6 +1991,7 @@ class _ReducerTabState extends State<_ReducerTab>
               'have short cylindrical ends (for the bevel) — measure the conical part only, '
               'enter it as L and measure from the start of the cone. Diameters are OD.',
         )),
+        const FitterMeasurementDiagram(FitterMeasurement.reducer),
         TextField(
           controller: _d1,
           keyboardType: numberKeyboard(),
@@ -2204,6 +2213,7 @@ class _PipeWeightTabState extends State<_PipeWeightTab>
             'm = ρ × π × (OD − t) × t   [kg/m]\n'
                 'ρ: SS 316/316L 8,000 · SS 304/304L 7,900 kg/m³ (EN 10088-1) · CS 7,850 · Al 2,700',
           )),
+          const FitterMeasurementDiagram(FitterMeasurement.pipeMass),
           DropdownButtonFormField<PipeMaterial>(
             key: ValueKey(_mat),
             initialValue: _mat,
@@ -2233,48 +2243,42 @@ class _PipeWeightTabState extends State<_PipeWeightTab>
             },
           ),
           const SizedBox(height: 10),
-          Row(children: [
-            Expanded(
-                child: TextField(
-                    controller: _od,
-                    keyboardType: numberKeyboard(),
-                    inputFormatters: numberInputFormatters(),
-                    decoration:
-                        InputDecoration(labelText: 'OD (mm)', hintText: '60.3'),
-                    onChanged: (_) => _calc())),
-            const SizedBox(width: 10),
-            Expanded(
-                child: TextField(
-                    controller: _t,
-                    keyboardType: numberKeyboard(),
-                    inputFormatters: numberInputFormatters(),
-                    decoration: InputDecoration(
-                        labelText: _tr('Gr. ścianki t (mm)', 'Wall t (mm)'),
-                        hintText: '2.0'),
-                    onChanged: (_) => _calc())),
-          ]),
+          FieldPair(
+            left: TextField(
+              controller: _od,
+              keyboardType: numberKeyboard(),
+              inputFormatters: numberInputFormatters(),
+              decoration:
+                  InputDecoration(labelText: 'OD (mm)', hintText: '60.3'),
+              onChanged: (_) => _calc()),
+            right: TextField(
+              controller: _t,
+              keyboardType: numberKeyboard(),
+              inputFormatters: numberInputFormatters(),
+              decoration: InputDecoration(
+                  labelText: _tr('Gr. ścianki t (mm)', 'Wall t (mm)'),
+                  hintText: '2.0'),
+              onChanged: (_) => _calc()),
+          ),
           const SizedBox(height: 10),
-          Row(children: [
-            Expanded(
-                child: TextField(
-                    controller: _l,
-                    keyboardType: numberKeyboard(),
-                    inputFormatters: numberInputFormatters(),
-                    decoration: InputDecoration(
-                        labelText: _tr('Długość (mm)', 'Length (mm)'),
-                        hintText: '1000',
-                        suffixText: 'mm'),
-                    onChanged: (_) => _calc())),
-            const SizedBox(width: 10),
-            Expanded(
-                child: TextField(
-                    controller: _qty,
-                    keyboardType: numberKeyboard(),
-                    inputFormatters: numberInputFormatters(),
-                    decoration: InputDecoration(
-                        labelText: _tr('Ilość szt.', 'Qty'), hintText: '1'),
-                    onChanged: (_) => _calc())),
-          ]),
+          FieldPair(
+            left: TextField(
+              controller: _l,
+              keyboardType: numberKeyboard(),
+              inputFormatters: numberInputFormatters(),
+              decoration: InputDecoration(
+                  labelText: _tr('Długość (mm)', 'Length (mm)'),
+                  hintText: '1000',
+                  suffixText: 'mm'),
+              onChanged: (_) => _calc()),
+            right: TextField(
+              controller: _qty,
+              keyboardType: numberKeyboard(),
+              inputFormatters: numberInputFormatters(),
+              decoration: InputDecoration(
+                  labelText: _tr('Ilość szt.', 'Qty'), hintText: '1'),
+              onChanged: (_) => _calc()),
+          ),
           const SizedBox(height: 16),
           if (_kgm != null && _error == null)
             _ResultCard(children: [
@@ -2495,6 +2499,7 @@ class _BevelTabState extends State<_BevelTab>
               '(included, e.g. 60°), ASME B16.25 the bevel angle PER SIDE β (37.5°; groove 75°). '
               'Bevel width per side w = h × tan β.',
         )),
+        FitterMeasurementDiagram(FitterMeasurement.bevel, doubleBevel: _joint == BevelJoint.x),
         DropdownButtonFormField<BevelJoint>(
           key: ValueKey(_joint),
           initialValue: _joint,
@@ -2547,9 +2552,8 @@ class _BevelTabState extends State<_BevelTab>
                 hintText: '8'),
             onChanged: (_) => _calc()),
         const SizedBox(height: 10),
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(
-              child: TextField(
+        _MeasurementInputs(children: [
+          TextField(
                   controller: _angCtrl,
                   keyboardType: numberKeyboard(),
                   inputFormatters: numberInputFormatters(),
@@ -2562,10 +2566,8 @@ class _BevelTabState extends State<_BevelTab>
                       helperText: perSide
                           ? _tr('na stronę', 'per side')
                           : _tr('całkowity', 'included')),
-                  onChanged: (_) => _calc())),
-          const SizedBox(width: 10),
-          Expanded(
-              child: TextField(
+                  onChanged: (_) => _calc()),
+          TextField(
                   controller: _landCtrl,
                   keyboardType: numberKeyboard(),
                   inputFormatters: numberInputFormatters(),
@@ -2574,10 +2576,8 @@ class _BevelTabState extends State<_BevelTab>
                       hintText: '1.0',
                       suffixText: 'mm',
                       helperText: _tr('Typowo 0.5–2 mm', 'Typ. 0.5–2 mm')),
-                  onChanged: (_) => _calc())),
-          const SizedBox(width: 10),
-          Expanded(
-              child: TextField(
+                  onChanged: (_) => _calc()),
+          TextField(
                   controller: _gapCtrl,
                   keyboardType: numberKeyboard(),
                   inputFormatters: numberInputFormatters(),
@@ -2585,7 +2585,7 @@ class _BevelTabState extends State<_BevelTab>
                       labelText: _tr('Szczelina g (mm)', 'Root gap g (mm)'),
                       hintText: '0',
                       suffixText: 'mm'),
-                  onChanged: (_) => _calc())),
+                  onChanged: (_) => _calc()),
         ]),
         const SizedBox(height: 16),
         if (g != null)
@@ -2660,8 +2660,8 @@ class _ThermalExpansionTabState extends State<_ThermalExpansionTab>
   void clearActionError() => setState(() => _error = null);
   @override
   List<_CopyResult> get actionResults => [
-        _CopyResult(_tr('Wydłużenie', 'Expansion'), _dLmm, 'mm', 1),
-        _CopyResult(_tr('Wydłużenie', 'Expansion'), _dLm, 'm', 4),
+        _CopyResult(_changeLabel, _dLmm, 'mm', 1, preserveSmall: true),
+        _CopyResult(_changeLabel, _dLm, 'm', 4, preserveSmall: true),
       ];
   @override
   Map<String, Object?> get inputFields {
@@ -2716,6 +2716,29 @@ class _ThermalExpansionTabState extends State<_ThermalExpansionTab>
     super.dispose();
   }
 
+  String get _changeLabel {
+    final start = parseDecimal(_t1.text);
+    final end = parseDecimal(_t2.text);
+    if (start == null || end == null || start == end) {
+      return _tr('Zmiana długości', 'Length change');
+    }
+    return end < start ? _tr('Skrócenie rury', 'Pipe contraction')
+                       : _tr('Wydłużenie rury', 'Pipe expansion');
+  }
+
+  void _temperaturesChanged(String _) {
+    // A previously derived difference stops being valid as soon as one
+    // temperature is removed or is only partially entered.
+    _dt.clear();
+    _calc();
+  }
+
+  void _manualDeltaChanged(String _) {
+    _t1.clear();
+    _t2.clear();
+    _calc();
+  }
+
   void _calc() {
     setState(() {
       _error = null;
@@ -2726,7 +2749,12 @@ class _ThermalExpansionTabState extends State<_ThermalExpansionTab>
       final t2v = parseDecimal(_t2.text);
       if (t1v != null && t2v != null) {
         dt = (t2v - t1v).abs();
-        _dt.text = dt.toStringAsFixed(1);
+        if (!dt.isFinite) {
+          _dt.clear();
+          _error = _tr('Różnica temperatur jest poza zakresem.', 'Temperature difference is out of range.');
+          return;
+        }
+        _dt.text = decimalDifferenceText(t1v, t2v);
       } else {
         dt = parseDecimal(_dt.text);
       }
@@ -2741,8 +2769,14 @@ class _ThermalExpansionTabState extends State<_ThermalExpansionTab>
             'Podaj różnicę temperatur ΔT', 'Enter temperature difference ΔT');
         return;
       }
-      _dLmm = thermalExpansionMm(kExpansionAlpha[_mat]!, l, dt);
-      _dLm = _dLmm! / 1000.0;
+      final change = thermalExpansionMm(kExpansionAlpha[_mat]!, l, dt);
+      if (!change.isFinite) {
+        _error = _tr('Wynik poza zakresem. Sprawdź długość i temperaturę.',
+            'Result out of range. Check the length and temperature.');
+        return;
+      }
+      _dLmm = change;
+      _dLm = change / 1000;
     });
   }
 
@@ -2758,6 +2792,7 @@ class _ThermalExpansionTabState extends State<_ThermalExpansionTab>
             'ΔL = α × L × ΔT  (L in METRES)\n'
                 'Mean α 20–100 °C; at higher operating temperatures α grows (e.g. carbon steel ≈ 13 ×10⁻⁶ at 300 °C) — the result is then low.',
           )),
+          const FitterMeasurementDiagram(FitterMeasurement.expansion),
           DropdownButtonFormField<ExpansionMaterial>(
             key: ValueKey(_mat),
             initialValue: _mat,
@@ -2798,10 +2833,9 @@ class _ThermalExpansionTabState extends State<_ThermalExpansionTab>
                   suffixText: 'm'),
               onChanged: (_) => _calc()),
           const SizedBox(height: 10),
-          Row(children: [
+          _MeasurementInputs(children: [
             // Temperatures can be below zero (winter install, cold lines) — signed.
-            Expanded(
-                child: TextField(
+            TextField(
                     controller: _t1,
                     keyboardType: numberKeyboard(signed: true),
                     inputFormatters: numberInputFormatters(signed: true),
@@ -2809,10 +2843,8 @@ class _ThermalExpansionTabState extends State<_ThermalExpansionTab>
                         labelText: _tr('T montażu (°C)', 'Install. T (°C)'),
                         hintText: '20',
                         suffixText: '°C'),
-                    onChanged: (_) => _calc())),
-            const SizedBox(width: 10),
-            Expanded(
-                child: TextField(
+                    onChanged: _temperaturesChanged),
+            TextField(
                     controller: _t2,
                     keyboardType: numberKeyboard(signed: true),
                     inputFormatters: numberInputFormatters(signed: true),
@@ -2820,10 +2852,8 @@ class _ThermalExpansionTabState extends State<_ThermalExpansionTab>
                         labelText: _tr('T pracy (°C)', 'Oper. T (°C)'),
                         hintText: '120',
                         suffixText: '°C'),
-                    onChanged: (_) => _calc())),
-            const SizedBox(width: 10),
-            Expanded(
-                child: TextField(
+                    onChanged: _temperaturesChanged),
+            TextField(
                     controller: _dt,
                     keyboardType: numberKeyboard(),
                     inputFormatters: numberInputFormatters(),
@@ -2832,14 +2862,14 @@ class _ThermalExpansionTabState extends State<_ThermalExpansionTab>
                         hintText: '100',
                         suffixText: '°C',
                         helperText: _tr('lub T1 i T2', 'or T1 and T2')),
-                    onChanged: (_) => _calc())),
+                    onChanged: _manualDeltaChanged),
           ]),
           const SizedBox(height: 16),
           if (_dLmm != null)
             _ResultCard(children: [
-              _ResultLabel('ΔL'),
-              _ResultValue('${_dLmm!.toStringAsFixed(1)} mm', isPrimary: true),
-              _ResultValue('${_dLm!.toStringAsFixed(4)} m'),
+              _ResultLabel('$_changeLabel · |ΔL|'),
+              _ResultValue('${_smallValueText(_dLmm!, 1)} mm', isPrimary: true),
+              _ResultValue('${_smallValueText(_dLm!, 4)} m'),
               const SizedBox(height: 10),
               Text(
                 _dLmm! > 30

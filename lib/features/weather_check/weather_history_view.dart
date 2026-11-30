@@ -1,6 +1,7 @@
 // Historia pomiarów „Warunki do spawania”: lista (najnowsze na górze),
 // podgląd raportu, udostępnienie tekstem / PDF, usunięcie wpisu.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -13,6 +14,7 @@ import '../../utils/haptic.dart';
 import '../../widgets/local_record_scope.dart';
 import '../quotes/quote_widgets.dart';
 import 'weather_check_store.dart';
+import '../../widgets/workspace_body.dart';
 
 class WeatherHistoryView extends StatefulWidget {
   const WeatherHistoryView({
@@ -208,10 +210,10 @@ class _WeatherHistoryViewState extends State<WeatherHistoryView> {
   Widget build(BuildContext context) {
     final records = _records;
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(pl: 'Historia pomiarów', en: 'Check history')),
       ),
-      body: records == null
+      body: WorkspaceBody(child: records == null
           ? const Center(child: CircularProgressIndicator(color: kArc))
           : ListView(
               key: const ValueKey('wx-history-list'),
@@ -267,7 +269,7 @@ class _WeatherHistoryViewState extends State<WeatherHistoryView> {
                   ),
                 for (final r in records) _tile(r),
               ],
-            ),
+            )),
     );
   }
 

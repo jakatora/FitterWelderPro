@@ -1,4 +1,6 @@
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
+import '../widgets/workspace_body.dart';
 import 'package:uuid/uuid.dart';
 
 import '../database/project_dao.dart';
@@ -243,8 +245,8 @@ class _NewProjectScreenState extends State<NewProjectScreen> {
     return PopScope(
       canPop: !_saving,
       child: Scaffold(
-      appBar: AppBar(title: Text(context.tr(pl: 'Nowy projekt', en: 'New project'))),
-      body: SafeArea(
+      appBar: workshopAppBar(context,title: Text(context.tr(pl: 'Nowy projekt', en: 'New project'))),
+      body: WorkspaceBody(maxWidth: 740, child: SafeArea(
         child: SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(12, 12, 12, 12 + MediaQuery.viewPaddingOf(context).bottom),
           child: Column(
@@ -366,7 +368,7 @@ class _NewProjectScreenState extends State<NewProjectScreen> {
             ],
           ),
         ),
-      ),
+      )),
       ),
     );
   }

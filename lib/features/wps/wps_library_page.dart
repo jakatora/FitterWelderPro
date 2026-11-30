@@ -5,6 +5,7 @@
 // z zakładką „Startowe" w parametrach rur (dane dostarczone z aplikacją,
 // nie WPS zakładu).
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -12,6 +13,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import '../../widgets/empty_state.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -31,6 +33,8 @@ import '../../widgets/help_button.dart';
 import '../qualification/form_bits.dart';
 import 'wps_edit_page.dart';
 import '../../widgets/local_record_scope.dart';
+import '../../widgets/account_session_popup.dart';
+import '../../widgets/workspace_body.dart';
 
 /// v33: biblioteka należy do konta — po zmianie konta lista startuje od nowa.
 class WpsLibraryPage extends StatelessWidget {
@@ -38,11 +42,12 @@ class WpsLibraryPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) =>
-      LocalRecordScope(builder: (_, __) => const _WpsLibrary());
+      LocalRecordScope(builder: (_, session) => _WpsLibrary(session: session));
 }
 
 class _WpsLibrary extends StatefulWidget {
-  const _WpsLibrary();
+  final LocalRecordSession session;
+  const _WpsLibrary({required this.session});
 
   @override
   State<_WpsLibrary> createState() => _WpsLibraryPageState();
@@ -51,7 +56,7 @@ class _WpsLibrary extends StatefulWidget {
 class _WpsLibraryPageState extends State<_WpsLibrary>
     with ToolHandleHost<_WpsLibrary>
     implements InputToolHandle {
-  final _dao = WpsDao();
+  late final _dao = WpsDao(captureOwner: widget.session.captureOwner);
   final _search = TextEditingController();
   List<WpsRecord> _all = const [];
   bool _loading = true;
@@ -94,6 +99,8 @@ class _WpsLibraryPageState extends State<_WpsLibrary>
   }
 
   Future<void> _load() async {
+    if (!mounted || !widget.session.isCurrent) return;
+    if (!_loading) setState(() => _loading = true);
     List<WpsRecord> all = const [];
     var failed = false;
     try {
@@ -101,7 +108,7 @@ class _WpsLibraryPageState extends State<_WpsLibrary>
     } catch (_) {
       failed = true;
     }
-    if (!mounted) return;
+    if (!mounted || !widget.session.isCurrent) return;
     setState(() {
       _all = all;
       _failed = failed;
@@ -127,14 +134,14 @@ class _WpsLibraryPageState extends State<_WpsLibrary>
   }
 
   void _snack(String pl, String en) {
-    if (!mounted) return;
+    if (!mounted || !widget.session.isCurrent) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(context.tr(pl: pl, en: en))));
   }
 
   Future<void> _openEditor([WpsRecord? wps]) async {
     final saved = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => WpsEditPage(wps: wps)),
+      MaterialPageRoute(builder: (_) => WpsEditPage(wps: wps, originSession: widget.session)),
     );
     if (saved == true) await _load();
   }
@@ -177,6 +184,7 @@ class _WpsLibraryPageState extends State<_WpsLibrary>
   }
 
   Future<void> _importText(String text) async {
+    if (!mounted || !widget.session.isCurrent) return;
     WpsRecord incoming;
     try {
       incoming = decodeWpsJson(text);
@@ -184,16 +192,25 @@ class _WpsLibraryPageState extends State<_WpsLibrary>
       _snack(e.messagePl, e.messageEn);
       return;
     }
-    final existing =
-        await _dao.findByNumber(incoming.wpsNo, revision: incoming.revision);
+    final List<WpsRecord> matches;
+    try {
+      matches = await _dao.duplicatesOf(incoming.wpsNo, incoming.revision);
+    } catch (_) {
+      _snack('Nie udało się sprawdzić numeru WPS. Spróbuj ponownie.',
+          'Could not check the WPS number. Please try again.');
+      return;
+    }
+    if (!mounted || !widget.session.isCurrent) return;
+    matches.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final existing = matches.firstOrNull;
     final now = DateTime.now().millisecondsSinceEpoch;
     var record = incoming.withIdentity(id: const Uuid().v4(), now: now);
-    if (existing != null &&
-        existing.revision.trim() == incoming.revision.trim()) {
-      if (!mounted) return;
-      final choice = await showDialog<String>(
+    if (existing != null) {
+      if (!mounted || !widget.session.isCurrent) return;
+      final choice = await showOwnerBoundDialog<String>(
         context: context,
         builder: (dctx) => AlertDialog(
+          scrollable: true,
           title: Text(context.tr(
               pl: 'Ta WPS już jest w bibliotece',
               en: 'This WPS is already in the library')),
@@ -292,9 +309,10 @@ class _WpsLibraryPageState extends State<_WpsLibrary>
   }
 
   Future<void> _delete(WpsRecord wps) async {
-    final ok = await showDialog<bool>(
+    final ok = await showOwnerBoundDialog<bool>(
       context: context,
       builder: (dctx) => AlertDialog(
+          scrollable: true,
         title: Text(context.tr(pl: 'Usunąć WPS?', en: 'Delete the WPS?')),
         content: Text(context.tr(
           pl: '${wps.displayName} zniknie z biblioteki. Spoiny w dzienniku, '
@@ -331,7 +349,7 @@ class _WpsLibraryPageState extends State<_WpsLibrary>
   Widget build(BuildContext context) {
     final visible = _visible;
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(pl: 'Biblioteka WPS', en: 'WPS library')),
         actions: [
           HelpButton(help: kHelpWpsLibrary),
@@ -361,7 +379,7 @@ class _WpsLibraryPageState extends State<_WpsLibrary>
         icon: const Icon(Icons.add),
         label: Text(context.tr(pl: 'Dodaj WPS', en: 'Add WPS')),
       ),
-      body: _loading
+      body: WorkspaceBody(child: _loading
           ? const Center(child: CircularProgressIndicator(color: kArc))
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
@@ -379,12 +397,11 @@ class _WpsLibraryPageState extends State<_WpsLibrary>
                 ),
                 const SizedBox(height: 12),
                 if (_failed)
-                  Text(
-                    context.tr(
-                      pl: 'Nie udało się odczytać biblioteki z bazy.',
-                      en: 'Could not read the library from the database.',
-                    ),
-                    style: const TextStyle(color: kFail),
+                  EmptyState(
+                    icon: Icons.storage_outlined,
+                    title: context.tr(pl: 'Nie udało się odczytać biblioteki WPS', en: 'Could not load the WPS library'),
+                    actionLabel: context.tr(pl: 'Ponów odczyt', en: 'Retry loading'),
+                    onAction: _load,
                   ),
                 if (_all.isNotEmpty)
                   Padding(
@@ -401,14 +418,20 @@ class _WpsLibraryPageState extends State<_WpsLibrary>
                     ),
                   ),
                 if (_all.isEmpty && !_failed)
-                  Text(
-                    context.tr(
-                      pl: 'Biblioteka jest pusta. Dodaj WPS ręcznie albo '
-                          'zaimportuj plik od kolegi (ikona pobierania).',
-                      en: 'The library is empty. Add a WPS by hand or import '
-                          'a file from a colleague (download icon).',
+                  EmptyState(
+                    icon: Icons.menu_book_outlined,
+                    title: context.tr(pl: 'Biblioteka jest pusta', en: 'The library is empty'),
+                    subtitle: context.tr(
+                      pl: 'Dodaj WPS lub wczytaj otrzymany plik przyciskiem Import.',
+                      en: 'Add a WPS or load a shared file using Import.',
                     ),
-                    style: const TextStyle(color: kTextSec),
+                  )
+                else if (visible.isEmpty && !_failed)
+                  EmptyState(
+                    icon: Icons.search_off_outlined,
+                    title: context.tr(pl: 'Brak pasujących WPS', en: 'No matching WPS'),
+                    actionLabel: context.tr(pl: 'Wyczyść wyszukiwanie', en: 'Clear search'),
+                    onAction: _search.clear,
                   ),
                 for (final w in visible)
                   _WpsCard(
@@ -423,7 +446,7 @@ class _WpsLibraryPageState extends State<_WpsLibrary>
                         : () => _openAttachment(w),
                   ),
               ],
-            ),
+            )),
     );
   }
 }

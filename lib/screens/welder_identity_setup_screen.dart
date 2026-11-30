@@ -11,15 +11,17 @@
 // linked from here; the old values were migrated there and are kept,
 // untouched, in the stored identity.
 
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../widgets/workspace_body.dart';
+import '../widgets/form_validation.dart';
 import '../database/local_record_owner.dart';
 import '../features/qualification/certificate_register_page.dart';
 import '../i18n/app_language.dart';
 import '../services/welder_identity.dart';
 import '../services/welder_qualification_service.dart';
-import '../theme/app_theme.dart';
 import '../widgets/local_record_scope.dart';
 
 /// Tożsamość należy do konta (albo gościa), dla którego otwarto ekran. Po
@@ -51,7 +53,10 @@ class _WelderIdentitySetupScreenState extends State<_WelderIdentityForm> {
 
   bool _gdprConsent = false;
   bool _qualDeclared = false;
+  bool _checkingStamp = false;
   bool _saving = false;
+  bool _loading = true;
+  bool _readFailed = false;
 
   /// Owner captured when the form loaded; save and stamp reassignment are
   /// bound to it. Null until loaded (save waits for it).
@@ -67,26 +72,29 @@ class _WelderIdentitySetupScreenState extends State<_WelderIdentityForm> {
   }
 
   Future<void> _hydrate() async {
-    LocalRecordOwner owner;
     try {
-      owner = await widget.session.captureOwner();
+      final owner = await widget.session.captureOwner();
+      final existing = await WelderIdentityService.instance.get();
+      if (!mounted || !owner.isCurrent) return;
+      setState(() {
+        _owner = owner;
+        _existing = existing;
+        _loading = false;
+        _readFailed = false;
+        if (existing == null) return;
+        _stampCtrl.text = existing.stamp;
+        _nameCtrl.text = existing.displayName ?? '';
+        _emailCtrl.text = existing.email ?? '';
+        _gdprConsent = true;
+        _qualDeclared = true;
+      });
     } catch (_) {
-      return; // konto zmieniło się — LocalRecordScope chowa formularz
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _readFailed = true;
+      });
     }
-    final existing = await WelderIdentityService.instance.get();
-    if (!mounted || !owner.isCurrent) return;
-    _owner = owner;
-    _existing = existing;
-    if (existing == null) return;
-    setState(() {
-      _stampCtrl.text = existing.stamp;
-      _nameCtrl.text = existing.displayName ?? '';
-      _emailCtrl.text = existing.email ?? '';
-      // Consent + declaration timestamps already captured — pre-tick them
-      // so the welder doesn't have to re-affirm a returning-user edit.
-      _gdprConsent = true;
-      _qualDeclared = true;
-    });
   }
 
   @override
@@ -104,8 +112,8 @@ class _WelderIdentitySetupScreenState extends State<_WelderIdentityForm> {
   }
 
   Future<void> _save() async {
-    if (_saving) return;
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (_saving || _checkingStamp) return;
+    if (!validateAndReveal(_formKey.currentState)) return;
     if (!_gdprConsent) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(_tr(
@@ -124,22 +132,26 @@ class _WelderIdentitySetupScreenState extends State<_WelderIdentityForm> {
       ));
       return;
     }
-    var owner = _owner;
-    if (owner == null) {
-      // Zapis przed końcem wczytywania: ustal właściciela teraz.
-      try {
-        owner = await widget.session.captureOwner();
-        _existing = await WelderIdentityService.instance.get();
-      } catch (_) {
-        _showStaleSession();
-        return;
-      }
-      if (!mounted) return;
-    }
-    if (!owner.isCurrent) {
+    final owner = _owner;
+    if (owner == null || !owner.isCurrent) {
       _showStaleSession();
       return;
     }
+    FocusScope.of(context).unfocus();
+    setState(() => _checkingStamp = true);
+    try {
+      await _saveIdentity(owner);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _checkingStamp = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _saveIdentity(LocalRecordOwner owner) async {
     final existing = _existing;
     final newStamp = _stampCtrl.text.trim().toUpperCase();
     final oldStamp = existing?.stamp.trim().toUpperCase() ?? '';
@@ -156,7 +168,8 @@ class _WelderIdentitySetupScreenState extends State<_WelderIdentityForm> {
     setState(() => _saving = true);
     final now = DateTime.now();
     final identity = WelderIdentity(
-      stamp: _stampCtrl.text.trim().toUpperCase(),
+      stamp: newStamp,
+      pendingCertificateTransferFrom: reassign ? oldStamp : null,
       // Legacy qualification fields: no longer edited here (see the header),
       // but carried over unchanged so re-saving the identity never erases
       // what the welder typed before v21.
@@ -174,16 +187,7 @@ class _WelderIdentitySetupScreenState extends State<_WelderIdentityForm> {
     );
     final ok = await WelderIdentityService.instance
         .save(identity, expectedOwner: owner);
-    if (ok && reassign) {
-      try {
-        await WelderQualificationService.instance
-            .reassignStamp(oldStamp, newStamp, owner: owner);
-      } catch (e) {
-        debugPrint('[identity] stamp reassign failed: $e');
-      }
-    }
     if (!mounted) return;
-    setState(() => _saving = false);
     if (!ok) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(_tr(
@@ -193,6 +197,14 @@ class _WelderIdentitySetupScreenState extends State<_WelderIdentityForm> {
       ));
       return;
     }
+    setState(() => _existing = identity);
+    if (reassign) {
+      if (!await WelderIdentityService.instance.completeCertificateTransfer(
+          owner: owner, expectedStamp: newStamp)) {
+        return;
+      }
+      if (!mounted) return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(_tr(
         'Tożsamość spawacza zapisana.',
@@ -200,6 +212,28 @@ class _WelderIdentitySetupScreenState extends State<_WelderIdentityForm> {
       )),
     ));
     Navigator.pop(context, true);
+  }
+
+  Future<void> _resumeCertificateTransfer() async {
+    final owner = _owner;
+    final identity = _existing;
+    if (_saving || identity == null || owner == null || !owner.isCurrent) return;
+    setState(() => _saving = true);
+    try {
+      final ok = await WelderIdentityService.instance.completeCertificateTransfer(
+          owner: owner, expectedStamp: identity.stamp);
+      if (!mounted || !owner.isCurrent) return;
+      if (ok) {
+        await _hydrate();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+          _tr('Nie udało się przenieść certyfikatów. Spróbuj ponownie.',
+              'Could not transfer certificates. Please retry.'),
+        )));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   void _showStaleSession() {
@@ -223,14 +257,22 @@ class _WelderIdentitySetupScreenState extends State<_WelderIdentityForm> {
       welds = await service.countJournalWeldsWithStamp(oldStamp);
     } catch (e) {
       debugPrint('[identity] stamp usage count failed: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_tr(
+          'Nie udało się sprawdzić spoin i certyfikatów obecnego stempla. Ponów zmianę stempla.',
+          'Could not check welds and certificates for the current stamp. Retry the stamp change.',
+        ))));
+      }
+      return null;
     }
     if (!mounted) return null;
     return showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(_tr('Zmiana stempla $oldStamp → $newStamp',
-            'Stamp change $oldStamp → $newStamp')),
+        scrollable: true,
+        title: Text(_tr('Zmienić stempel?', 'Change stamp?')),
         content: Text([
+          _tr('Obecny: $oldStamp\nNowy: $newStamp', 'Current: $oldStamp\nNew: $newStamp'),
           if (certs > 0)
             _tr(
                 'Certyfikatów ze stemplem $oldStamp: $certs. Bez przepisania '
@@ -257,14 +299,14 @@ class _WelderIdentitySetupScreenState extends State<_WelderIdentityForm> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: Text(_tr('Zmień tylko stempel', 'Change the stamp only')),
+            child: Text(_tr('Zmień tylko stempel', 'Change the stamp only'), textAlign: TextAlign.center),
           ),
           if (certs > 0)
             FilledButton(
               key: const ValueKey('identity-reassign-certs'),
               onPressed: () => Navigator.pop(ctx, true),
               child: Text(_tr('Przepisz certyfikaty ($certs)',
-                  'Reassign certificates ($certs)')),
+                  'Reassign certificates ($certs)'), textAlign: TextAlign.center),
             ),
         ],
       ),
@@ -273,33 +315,59 @@ class _WelderIdentitySetupScreenState extends State<_WelderIdentityForm> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(_tr('Tożsamość spawacza', 'Welder identity')),
       ),
-      body: Form(
+      body: WorkspaceBody(maxWidth: 680, child: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _readFailed
+              ? Center(child: OutlinedButton.icon(
+                  icon: const Icon(Icons.refresh),
+                  label: Text(_tr('Ponów odczyt profilu', 'Retry loading profile')),
+                  onPressed: _hydrate,
+                ))
+              : _existing?.pendingCertificateTransferFrom != null
+                  ? ListView(padding: const EdgeInsets.all(20), children: [
+                      Icon(Icons.badge_outlined, color: colors.primary, size: 32),
+                      const SizedBox(height: 16),
+                      Text(_tr('Przenoszenie certyfikatów', 'Certificate transfer'),
+                          style: Theme.of(context).textTheme.titleLarge),
+                      const SizedBox(height: 8),
+                      Text(_tr(
+                        'Stempel ${_existing!.stamp} jest zapisany. Dokończ przenoszenie certyfikatów z ${_existing!.pendingCertificateTransferFrom}.',
+                        'Stamp ${_existing!.stamp} is saved. Finish transferring certificates from ${_existing!.pendingCertificateTransferFrom}.',
+                      )),
+                      const SizedBox(height: 16),
+                      FilledButton.icon(
+                        key: const ValueKey('identity-resume-transfer'),
+                        onPressed: _saving ? null : _resumeCertificateTransfer,
+                        icon: const Icon(Icons.sync),
+                        label: Text(_tr('Dokończ przenoszenie', 'Finish transfer')),
+                      ),
+                    ])
+                  : AbsorbPointer(absorbing: _saving || _checkingStamp, child: Form(
         key: _formKey,
-        child: ListView(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
               _tr(
-                'Dane są zapisywane lokalnie na urządzeniu — używane do '
-                    'identyfikacji spawacza na każdej spoinie w dzienniku '
-                    '(ISO 3834 · EN ISO 9606 · ASME IX QW-301).',
-                'Stored locally on this device — used to identify the '
-                    'welder on every joint in the journal '
-                    '(ISO 3834 · EN ISO 9606 · ASME IX QW-301).',
+                'Tym stemplem podpiszesz nowe spoiny w dzienniku. Dane zapisują się na tym urządzeniu.',
+                'This stamp identifies the new welds in your journal. Your details are stored on this device.',
               ),
               style: TextStyle(
-                fontSize: 12,
-                color: Theme.of(context).hintColor,
+                fontSize: 15,
+                color: colors.onSurfaceVariant,
               ),
             ),
             const SizedBox(height: 18),
             TextFormField(
               controller: _stampCtrl,
-              autofocus: true,
+              textInputAction: TextInputAction.next,
               maxLength: 12,
               textCapitalization: TextCapitalization.characters,
               inputFormatters: [
@@ -307,11 +375,11 @@ class _WelderIdentitySetupScreenState extends State<_WelderIdentityForm> {
               ],
               decoration: InputDecoration(
                 labelText: _tr('Stempel (wymagane)', 'Stamp (required)'),
+                helperMaxLines: 6,
+                errorMaxLines: 5,
                 helperText: _tr(
-                  'Wielkie litery, cyfry, myślnik. 2–12 znaków. '
-                      'np. JK-014, WP12.',
-                  'Uppercase letters, digits, hyphen. 2–12 chars. '
-                      'e.g. JK-014, WP12.',
+                  '2–12 znaków: A–Z, 0–9 lub myślnik, np. JK-014.',
+                  '2–12 characters: A–Z, 0–9 or a hyphen, e.g. JK-014.',
                 ),
                 border: const OutlineInputBorder(),
               ),
@@ -337,8 +405,9 @@ class _WelderIdentitySetupScreenState extends State<_WelderIdentityForm> {
                 FilteringTextInputFormatter.deny(RegExp(r'[\r\n]')),
               ],
               decoration: InputDecoration(
-                labelText:
-                    _tr('Imię i nazwisko (opcjonalne)', 'Full name (optional)'),
+                labelText: _tr('Imię i nazwisko', 'Full name'),
+                helperText: _tr('Opcjonalne', 'Optional'),
+                helperMaxLines: 2,
                 border: const OutlineInputBorder(),
               ),
             ),
@@ -351,10 +420,10 @@ class _WelderIdentitySetupScreenState extends State<_WelderIdentityForm> {
                 FilteringTextInputFormatter.deny(RegExp(r'[\r\n\s]')),
               ],
               decoration: InputDecoration(
-                labelText: _tr(
-                  'E-mail (do faktury, opcjonalne)',
-                  'Email (for invoices, optional)',
-                ),
+                labelText: _tr('E-mail', 'Email'),
+                helperText: _tr('Do faktury, opcjonalnie', 'Optional, for invoices'),
+                helperMaxLines: 3,
+                errorMaxLines: 3,
                 border: const OutlineInputBorder(),
               ),
               validator: (raw) {
@@ -370,27 +439,20 @@ class _WelderIdentitySetupScreenState extends State<_WelderIdentityForm> {
             // Kwalifikacje spawacza mają własny rejestr — wiele certyfikatów,
             // zakres i terminy 6-miesięczne. Tu tylko wejście.
             Material(
-              color: kCard,
+              color: colors.surface,
               borderRadius: BorderRadius.circular(10),
               child: ListTile(
                 key: const ValueKey('identity-open-qualifications'),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),
-                  side: const BorderSide(color: kBorder),
+                  side: BorderSide(color: colors.outlineVariant),
                 ),
-                leading: const Icon(Icons.workspace_premium_outlined,
-                    color: kArc),
-                title: Text(_tr(
-                  'Uprawnienia spawacza (ISO 9606-1 / ASME WPQ)',
-                  'Welder qualifications (ISO 9606-1 / ASME WPQ)',
-                )),
+                leading: Icon(Icons.workspace_premium_outlined,
+                    color: colors.primary),
+                title: Text(_tr('Uprawnienia spawacza', 'Welder qualifications')),
                 subtitle: Text(_tr(
-                  'Certyfikaty, zakres, ważność i potwierdzenia co 6 '
-                      'miesięcy — osobny rejestr. Numer WPS wpisuje się '
-                      'w Bibliotece WPS.',
-                  'Certificates, range, validity and 6-month confirmations '
-                      '— a separate register. WPS numbers go into the WPS '
-                      'library.',
+                  'ISO 9606-1 / ASME WPQ. Certyfikaty, zakres, ważność i potwierdzenia co 6 miesięcy. Numer WPS wpiszesz w Bibliotece WPS.',
+                  'ISO 9606-1 / ASME WPQ. Certificates, range, validity and six-month confirmations. Enter WPS numbers in the WPS library.',
                 )),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: _openQualifications,
@@ -400,7 +462,7 @@ class _WelderIdentitySetupScreenState extends State<_WelderIdentityForm> {
             CheckboxListTile(
               value: _gdprConsent,
               onChanged: (v) => setState(() => _gdprConsent = v ?? false),
-              dense: true,
+              dense: false,
               controlAffinity: ListTileControlAffinity.leading,
               contentPadding: EdgeInsets.zero,
               title: Text(
@@ -412,13 +474,13 @@ class _WelderIdentitySetupScreenState extends State<_WelderIdentityForm> {
                       'device for the purpose of welder identification '
                       'in the joint log (GDPR Art. 6(1)(a)).',
                 ),
-                style: const TextStyle(fontSize: 12),
+                style: const TextStyle(fontSize: 14),
               ),
             ),
             CheckboxListTile(
               value: _qualDeclared,
               onChanged: (v) => setState(() => _qualDeclared = v ?? false),
-              dense: true,
+              dense: false,
               controlAffinity: ListTileControlAffinity.leading,
               contentPadding: EdgeInsets.zero,
               title: Text(
@@ -429,7 +491,7 @@ class _WelderIdentitySetupScreenState extends State<_WelderIdentityForm> {
                   'I declare that I am qualified for the joints I will '
                       'document in this app (PED 2014/68/EU Annex I 3.1.2).',
                 ),
-                style: const TextStyle(fontSize: 12),
+                style: const TextStyle(fontSize: 14),
               ),
             ),
             const SizedBox(height: 18),
@@ -446,8 +508,9 @@ class _WelderIdentitySetupScreenState extends State<_WelderIdentityForm> {
                   _saving ? _tr('Zapisuję…', 'Saving…') : _tr('Zapisz', 'Save')),
             ),
           ],
+          ),
         ),
-      ),
+      ))),
     );
   }
 }

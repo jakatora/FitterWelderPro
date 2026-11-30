@@ -1,10 +1,13 @@
 // Wyceny spawalnicze — lista ofert: status, klient, kwota; nowa wycena,
 // duplikat („jak poprzednio"), kosz z przywracaniem, „Moje stawki i firma".
 
+import '../../widgets/account_session_popup.dart';
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 import '../../assistant/core/tool_bridge.dart';
 
 import 'package:flutter/material.dart';
+import '../../widgets/workspace_body.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../database/weld_quote_dao.dart';
@@ -79,6 +82,10 @@ class _QuoteListPageState extends State<_QuoteList>
   bool _trash = false;
   bool _loading = true;
   bool _failed = false;
+  int _loadRevision = 0;
+  int _acceptedCount = 0;
+  int _acceptedNet = 0;
+  bool _openingNew = false;
 
   @override
   void initState() {
@@ -96,36 +103,51 @@ class _QuoteListPageState extends State<_QuoteList>
   }
 
   Future<void> _load() async {
-    var failed = false;
-    List<WeldQuote> all = const [];
+    final revision = ++_loadRevision;
+    final bin = _trash;
     try {
-      _settings = await widget.store.load();
-      all = await _dao.listAll(onlyDeleted: _trash);
+      final settings = await widget.store.load();
+      final quotes = await _dao.listAll(onlyDeleted: bin);
+      if (!mounted || revision != _loadRevision) return;
+      final accepted =
+          quotes.where((quote) => quote.status == QuoteStatus.accepted);
+      final acceptedNet = bin
+          ? 0
+          : accepted.fold<int>(
+              0, (sum, quote) => sum + computeQuote(quote).netGrosze);
+      setState(() {
+        _settings = settings;
+        _all = quotes;
+        _acceptedCount = bin ? 0 : accepted.length;
+        _acceptedNet = acceptedNet;
+        _failed = false;
+        _loading = false;
+      });
+      markReady();
     } catch (_) {
-      failed = true;
+      if (!mounted || revision != _loadRevision) return;
+      setState(() {
+        _all = const [];
+        _failed = true;
+        _loading = false;
+      });
     }
-    if (!mounted) return;
-    setState(() {
-      _all = all;
-      _failed = failed;
-      _loading = false;
-    });
-    if (!failed) markReady();
   }
 
   List<WeldQuote> get _visible {
-    final q = _search.text.trim().toLowerCase();
+    if (_trash) return _all;
+    final terms = _search.text.trim().toLowerCase().split(RegExp(r'\s+'));
     return _all.where((w) {
       if (_filter != null && w.status != _filter) return false;
-      if (q.isEmpty) return true;
+      if (terms.first.isEmpty) return true;
       final hay =
           [w.number, w.title, w.client, w.notes].join(' ').toLowerCase();
-      return q.split(RegExp(r'\s+')).every(hay.contains);
+      return terms.every(hay.contains);
     }).toList();
   }
 
   Future<void> _open(WeldQuote q, {int tab = 1, bool isNew = false}) async {
-    await Navigator.of(context).push(MaterialPageRoute(
+    await Navigator.of(context).push(ownerBoundPageRoute(
       builder: (_) => QuoteEditPage(
           quote: q,
           settings: _settings,
@@ -137,12 +159,28 @@ class _QuoteListPageState extends State<_QuoteList>
   }
 
   Future<void> _new() async {
+    if (_openingNew) return;
+    setState(() => _openingNew = true);
+    try {
+      await _openNewDraft();
+    } finally {
+      if (mounted) setState(() => _openingNew = false);
+    }
+  }
+
+  Future<void> _openNewDraft() async {
     final now = DateTime.now();
     String number;
     try {
       number = await _dao.nextNumber(now);
     } catch (_) {
-      number = '';
+      if (mounted) {
+        _showFailure(context.tr(
+          pl: 'Nie udało się pobrać numeru wyceny. Spróbuj ponownie.',
+          en: 'Could not get the next quote number. Please try again.',
+        ));
+      }
+      return;
     }
     final s = _settings;
     final q = WeldQuote(
@@ -162,15 +200,34 @@ class _QuoteListPageState extends State<_QuoteList>
   }
 
   Future<void> _duplicate(WeldQuote q) async {
-    final copy = await _dao.duplicate(q,
-        titleSuffix: context.tr(pl: '(kopia)', en: '(copy)'));
+    late final WeldQuote copy;
+    try {
+      copy = await _dao.duplicate(q,
+          titleSuffix: context.tr(pl: '(kopia)', en: '(copy)'));
+    } catch (_) {
+      if (mounted) {
+        _showFailure(context.tr(
+            pl: 'Nie udało się utworzyć kopii wyceny.',
+            en: 'Could not duplicate the quote.'));
+      }
+      return;
+    }
     await _load();
     if (!mounted) return;
     await _open(copy, tab: 0);
   }
 
   Future<void> _delete(WeldQuote q) async {
-    await _dao.softDelete(q.id);
+    try {
+      await _dao.softDelete(q.id);
+    } catch (_) {
+      if (mounted) {
+        _showFailure(context.tr(
+            pl: 'Nie udało się przenieść wyceny do kosza.',
+            en: 'Could not move the quote to the bin.'));
+      }
+      return;
+    }
     await _load();
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -181,37 +238,49 @@ class _QuoteListPageState extends State<_QuoteList>
             en: 'Quote moved to the bin.')),
         action: SnackBarAction(
           label: context.tr(pl: 'Cofnij', en: 'Undo'),
-          onPressed: () async {
-            await _dao.restore(q.id);
-            await _load();
+          onPressed: () {
+            if (mounted) unawaited(_restore(q));
           },
         ),
       ));
   }
 
   Future<void> _restore(WeldQuote q) async {
-    await _dao.restore(q.id);
+    try {
+      await _dao.restore(q.id);
+    } catch (_) {
+      if (mounted) {
+        _showFailure(context.tr(
+            pl: 'Nie udało się przywrócić wyceny.',
+            en: 'Could not restore the quote.'));
+      }
+      return;
+    }
     await _load();
+  }
+
+  void _showFailure(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _openSettings() async {
     final s = await Navigator.of(context).push<QuoteSettings>(
-      MaterialPageRoute(
+      ownerBoundPageRoute(
           builder: (_) =>
               QuoteSettingsPage(settings: _settings, store: widget.store)),
     );
-    if (s != null) setState(() => _settings = s);
+    if (mounted && s != null) setState(() => _settings = s);
   }
 
   @override
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
     final visible = _visible;
-    final accepted = _all.where((q) => q.status == QuoteStatus.accepted);
-    final acceptedNet =
-        accepted.fold<int>(0, (s, q) => s + computeQuote(q).netGrosze);
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(
+        context,
         title: Text(_trash
             ? context.tr(pl: 'Kosz wycen', en: 'Quote bin')
             : context.tr(pl: 'Wyceny', en: 'Quotes')),
@@ -240,150 +309,183 @@ class _QuoteListPageState extends State<_QuoteList>
           ),
         ],
       ),
-      floatingActionButton: _trash
+      floatingActionButton: _trash || _all.isEmpty || _loading || _failed
           ? null
           : FloatingActionButton.extended(
               key: const ValueKey('new-quote'),
               backgroundColor: kArc,
               foregroundColor: kOnArc,
-              onPressed: _loading || _failed ? null : _new,
+              onPressed: _openingNew ? null : _new,
               icon: const Icon(Icons.add),
               label: Text(context.tr(pl: 'Nowa wycena', en: 'New quote'),
                   style: const TextStyle(fontWeight: FontWeight.w800)),
             ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator(color: kArc))
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-              children: [
-                if (_failed)
-                  Text(
-                    context.tr(
-                        pl: 'Nie udało się odczytać wycen z bazy.',
-                        en: 'Could not read quotes from the database.'),
-                    style: const TextStyle(color: kFail),
-                  ),
-                if (!_trash && _all.isEmpty && !_failed) ...[
-                  const SizedBox(height: 12),
-                  const Icon(Icons.request_quote_outlined,
-                      size: 56, color: kTextMut),
-                  const SizedBox(height: 12),
-                  Text(
-                    context.tr(
-                        pl: 'Ile kosztuje ta robota?',
-                        en: 'What does this job cost?'),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                        fontSize: 18, fontWeight: FontWeight.w800),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    context.tr(
-                      pl: 'Wpisz spoiny (DN, ścianka, liczba, pozycja), a aplikacja '
-                          'policzy roboczogodziny, spoiwo, gaz, prąd i badania. '
-                          'Dodaj swoje stawki, narzut i zysk — i wyślij klientowi '
-                          'ofertę PDF.',
-                      en: 'Enter the welds (DN, wall, count, position) and the app '
-                          'works out man-hours, filler, gas, power and testing. Add '
-                          'your rates, overhead and profit — and send the client a '
-                          'PDF quote.',
-                    ),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: kTextSec, height: 1.45),
-                  ),
-                  const SizedBox(height: 16),
-                  if (_settings.company.isEmpty)
-                    OutlinedButton.icon(
-                      onPressed: _openSettings,
-                      icon: const Icon(Icons.tune),
-                      label: Text(context.tr(
-                          pl: 'Najpierw: moje stawki i dane firmy',
-                          en: 'First: my rates and company details')),
-                    ),
-                ],
-                if (_trash && _all.isEmpty)
-                  Text(
-                      context.tr(
-                          pl: 'Kosz jest pusty.', en: 'The bin is empty.'),
-                      style: const TextStyle(color: kTextSec)),
-                if (!_trash && _all.isNotEmpty) ...[
-                  if (accepted.isNotEmpty)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: kPass.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(12),
-                        border:
-                            Border.all(color: kPass.withValues(alpha: 0.35)),
+      body: WorkspaceBody(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator(color: kArc))
+              : ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+                  children: [
+                    if (_failed) ...[
+                      Text(
+                        context.tr(
+                            pl: 'Nie udało się odczytać wycen z bazy.',
+                            en: 'Could not read quotes from the database.'),
+                        style: const TextStyle(color: kFail),
                       ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.handshake_outlined, color: kPass),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              context.tr(
-                                  pl: 'Przyjęte: ${accepted.length} · ${formatPln(acceptedNet)} netto',
-                                  en: 'Accepted: ${accepted.length} · ${formatPln(acceptedNet)} net'),
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.w700),
+                      Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            onPressed: () {
+                              setState(() => _loading = true);
+                              unawaited(_load());
+                            },
+                            icon: const Icon(Icons.refresh),
+                            label: Text(context.tr(pl: 'Ponów', en: 'Retry')),
+                          )),
+                    ],
+                    if (!_trash && _all.isEmpty && !_failed) ...[
+                      const SizedBox(height: 12),
+                      const Icon(Icons.request_quote_outlined,
+                          size: 56, color: kTextMut),
+                      const SizedBox(height: 12),
+                      Text(
+                        context.tr(
+                            pl: 'Pierwsza wycena', en: 'Your first quote'),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        context.tr(
+                          pl: 'Dodaj spoiny i stawki, aby obliczyć koszt pracy i materiałów. Gotową ofertę zapiszesz jako PDF.',
+                          en: 'Add welds and rates to calculate labour and materials. You can save the finished quote as a PDF.',
+                        ),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: kTextSec, height: 1.45),
+                      ),
+                      const SizedBox(height: 16),
+                      Center(
+                          child: FilledButton.icon(
+                        key: const ValueKey('new-quote'),
+                        onPressed: _openingNew ? null : _new,
+                        icon: const Icon(Icons.add),
+                        label: Text(
+                            context.tr(pl: 'Nowa wycena', en: 'New quote')),
+                      )),
+                      const SizedBox(height: 8),
+                      if (_settings.company.isEmpty)
+                        Center(
+                            child: TextButton.icon(
+                          onPressed: _openSettings,
+                          icon: const Icon(Icons.tune),
+                          label: Text(context.tr(
+                              pl: 'Ustaw stawki i dane firmy',
+                              en: 'Set rates and company details')),
+                        )),
+                    ],
+                    if (!_failed && _trash && _all.isEmpty)
+                      Text(
+                          context.tr(
+                              pl: 'Kosz jest pusty.', en: 'The bin is empty.'),
+                          style: const TextStyle(color: kTextSec)),
+                    if (!_trash && _all.isNotEmpty) ...[
+                      if (_acceptedCount > 0)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: kPass.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                                color: kPass.withValues(alpha: 0.35)),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.handshake_outlined,
+                                  color: kPass),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  context.tr(
+                                      pl: 'Przyjęte: $_acceptedCount · ${formatPln(_acceptedNet)} netto',
+                                      en: 'Accepted: $_acceptedCount · ${formatPln(_acceptedNet)} net'),
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (_all.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: TextField(
+                            controller: _search,
+                            decoration: InputDecoration(
+                              prefixIcon: const Icon(Icons.search),
+                              hintText: context.tr(
+                                  pl: 'Szukaj: klient, numer, przedmiot…',
+                                  en: 'Search: client, number, subject…'),
+                              isDense: true,
+                              border: const OutlineInputBorder(),
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-                  if (_all.length > 4)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: TextField(
-                        controller: _search,
-                        decoration: InputDecoration(
-                          prefixIcon: const Icon(Icons.search),
-                          hintText: context.tr(
-                              pl: 'Szukaj: klient, numer, przedmiot…',
-                              en: 'Search: client, number, subject…'),
-                          isDense: true,
-                          border: const OutlineInputBorder(),
+                        ),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            ChoiceChip(
+                              label:
+                                  Text(context.tr(pl: 'Wszystkie', en: 'All')),
+                              selected: _filter == null,
+                              onSelected: (_) => setState(() => _filter = null),
+                            ),
+                            for (final s in QuoteStatus.values) ...[
+                              const SizedBox(width: 6),
+                              ChoiceChip(
+                                key: ValueKey('filter-${s.code}'),
+                                label: Text(en ? s.labelEn : s.labelPl),
+                                selected: _filter == s,
+                                onSelected: (_) => setState(
+                                    () => _filter = _filter == s ? null : s),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
-                    ),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        ChoiceChip(
-                          label: Text(context.tr(pl: 'Wszystkie', en: 'All')),
-                          selected: _filter == null,
-                          onSelected: (_) => setState(() => _filter = null),
-                        ),
-                        for (final s in QuoteStatus.values) ...[
-                          const SizedBox(width: 6),
-                          ChoiceChip(
-                            key: ValueKey('filter-${s.code}'),
-                            label: Text(en ? s.labelEn : s.labelPl),
-                            selected: _filter == s,
-                            onSelected: (_) => setState(
-                                () => _filter = _filter == s ? null : s),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                ],
-                for (final q in visible)
-                  _QuoteCard(
-                    key: ValueKey('quote-${q.id}'),
-                    quote: q,
-                    trash: _trash,
-                    onOpen: () => _open(q, tab: 3),
-                    onDuplicate: () => _duplicate(q),
-                    onDelete: () => _delete(q),
-                    onRestore: () => _restore(q),
-                  ),
-              ],
-            ),
+                      const SizedBox(height: 10),
+                    ],
+                    if (!_trash && _all.isNotEmpty && visible.isEmpty)
+                      ListTile(
+                        title: Text(context.tr(
+                            pl: 'Brak pasujących wycen',
+                            en: 'No matching quotes')),
+                        subtitle: Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton(
+                              onPressed: () {
+                                _search.clear();
+                                setState(() => _filter = null);
+                              },
+                              child: Text(context.tr(
+                                  pl: 'Wyczyść filtry', en: 'Clear filters')),
+                            )),
+                      ),
+                    for (final q in visible)
+                      _QuoteCard(
+                        key: ValueKey('quote-${q.id}'),
+                        quote: q,
+                        trash: _trash,
+                        onOpen: () => _open(q, tab: 3),
+                        onDuplicate: () => _duplicate(q),
+                        onDelete: () => _delete(q),
+                        onRestore: () => _restore(q),
+                      ),
+                  ],
+                )),
     );
   }
 }

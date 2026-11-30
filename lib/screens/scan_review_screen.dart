@@ -27,14 +27,17 @@
 /// [PrefabEngine] exactly like a hand-built segment does.
 library;
 
+import '../widgets/workshop_app_bar.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import '../widgets/workspace_body.dart';
 import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
 import '../database/project_dao.dart';
-import '../database/segment_dao.dart';
+import '../widgets/account_session_popup.dart';
+import '../widgets/local_record_scope.dart';
 import '../database/weld_journal_dao.dart';
 import '../i18n/app_language.dart';
 import '../models/project.dart';
@@ -72,7 +75,7 @@ const double _kDefaultSawKerfMm = 1.5;
 /// from 0 as well, so a scanned project and a typed one begin alike.
 const String _kDefaultGapText = '0';
 
-class ScanReviewScreen extends StatefulWidget {
+class ScanReviewScreen extends StatelessWidget {
   /// The finished AI reading of the drawing.
   final AiScanResult scan;
 
@@ -100,10 +103,30 @@ class ScanReviewScreen extends StatefulWidget {
   });
 
   @override
-  State<ScanReviewScreen> createState() => _ScanReviewScreenState();
+  Widget build(BuildContext context) => LocalRecordScope(
+        restartOnAccountChange: false,
+        builder: (_, session) => _ScanReviewBody(
+          scan: scan, suggestedName: suggestedName, initialDiameterMm: initialDiameterMm,
+          initialWallThicknessMm: initialWallThicknessMm, imagePath: imagePath, session: session,
+        ),
+      );
 }
 
-class _ScanReviewScreenState extends State<ScanReviewScreen> {
+class _ScanReviewBody extends StatefulWidget {
+  const _ScanReviewBody({required this.scan, required this.session, this.suggestedName,
+      this.initialDiameterMm, this.initialWallThicknessMm, this.imagePath});
+  final AiScanResult scan;
+  final String? suggestedName;
+  final double? initialDiameterMm;
+  final double? initialWallThicknessMm;
+  final String? imagePath;
+  final LocalRecordSession session;
+
+  @override
+  State<_ScanReviewBody> createState() => _ScanReviewScreenState();
+}
+
+class _ScanReviewScreenState extends State<_ScanReviewBody> {
   /// Working copy of the scan. Every correction the fitter makes is written
   /// back here and the plan is rebuilt from it, so one code path (the
   /// planner) decides what a corrected drawing means.
@@ -444,6 +467,11 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
       return;
     }
 
+    // Reserve before the journal query and confirmation dialog: two quick
+    // taps must never submit the same scan twice.
+    setState(() { _saving = true; _saveError = null; });
+    final session = widget.session;
+    final journalDao = WeldJournalDao(owner: session.captureOwner);
     final projectId = const Uuid().v4();
     final typedName = _nameCtrl.text.trim();
     final name = typedName.isEmpty
@@ -457,7 +485,8 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
     WeldJournalImport? journal;
     if (withJournal) {
       try {
-        final existing = await WeldJournalDao().listAll();
+        final existing = await journalDao.listAll();
+        if (!mounted || !session.isCurrent) return;
         journal = weldJournalEntries(
           welds: _welds,
           scan: _scan,
@@ -471,32 +500,31 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
         );
       } catch (e) {
         if (!mounted) return;
-        setState(() => _saveError = _tr(
-              'Nie udało się odczytać dziennika spoin — nic nie zapisano. ($e)',
-              'Could not read the weld journal — nothing was saved. ($e)',
-            ));
+        debugPrint('Scan journal lookup: ${e.runtimeType}');
+        setState(() {
+          _saving = false;
+          _saveError = _tr('Nie udało się wczytać dziennika spoin. Spróbuj ponownie.',
+              'Could not open the weld journal. Please try again.');
+        });
         return;
       }
     }
 
     if (blocked.isNotEmpty || journal != null) {
       final ok = await _confirmSave(savable, blocked, journal);
-      if (ok != true || !mounted) return;
+      if (!mounted || !session.isCurrent) return;
+      if (ok != true) {
+        setState(() => _saving = false);
+        return;
+      }
     }
 
-    setState(() {
-      _saving = true;
-      _saveError = null;
-    });
     await Haptic.tap();
-
-    final projectDao = ProjectDao();
-    final segmentDao = SegmentDao();
+    if (!mounted || !session.isCurrent) return;
+    final projectDao = ProjectDao(captureOwner: session.captureOwner);
     final now = DateTime.now().millisecondsSinceEpoch;
-
-    var projectWritten = false;
     try {
-      await projectDao.insert(Project(
+      final project = Project(
         id: projectId,
         name: name,
         materialGroup: material,
@@ -516,8 +544,8 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
         isoRev: identity.isoRev,
         client: identity.client,
         spec: identity.spec,
-      ));
-      projectWritten = true;
+      );
+      final rows = <Map<String, Object?>>[];
 
       for (var i = 0; i < savable.length; i++) {
         // One pure function builds the row, so what is saved here is exactly
@@ -539,17 +567,18 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
           // can never silently write a segment with a missing column.
           throw StateError('segment ${seg.label} is incomplete');
         }
-        await segmentDao.insert(row);
+        rows.add(row);
       }
-    } catch (e) {
-      await _rollback(
-        projectDao: projectDao,
-        segmentDao: segmentDao,
-        projectId: projectId,
-        projectWritten: projectWritten,
-        name: name,
-        cause: e,
-      );
+      await projectDao.insertWithSegments(project, rows);
+    } catch (error) {
+      debugPrint('Scan project import: ${error.runtimeType}');
+      if (!mounted || !session.isCurrent) return;
+      setState(() {
+        _saving = false;
+        _saveError = _tr('Nie udało się zapisać projektu. Żaden odcinek nie został zapisany. Spróbuj ponownie.',
+            'Could not save the project. No segments were saved. Please try again.');
+      });
+      await Haptic.error();
       return;
     }
 
@@ -560,10 +589,9 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
       try {
         stamp = (await WelderIdentityService.instance.get())?.stamp ?? '';
       } catch (_) {}
-      final dao = WeldJournalDao();
       for (final entry in journal.toInsert) {
         try {
-          await dao.insert(entry, by: stamp);
+          await journalDao.insert(entry, by: stamp);
           created++;
         } catch (e) {
           journalError = '$e';
@@ -609,7 +637,7 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
   /// spec §2 rule 5: a change of data is summarised and confirmed.
   Future<bool?> _confirmSave(List<PlannedSegment> savable,
       List<PlannedSegment> blocked, WeldJournalImport? journal) {
-    return showDialog<bool>(
+    return showOwnerBoundDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: _kCard,
@@ -667,62 +695,6 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
     );
   }
 
-  /// Undoes a partial save and says what happened.
-  ///
-  /// If the cleanup itself fails the fitter is given the project name so he
-  /// can delete it from the project list by hand — silence would leave a
-  /// half-project he might cut from tomorrow.
-  Future<void> _rollback({
-    required ProjectDao projectDao,
-    required SegmentDao segmentDao,
-    required String projectId,
-    required bool projectWritten,
-    required String name,
-    required Object cause,
-  }) async {
-    var cleaned = true;
-    if (projectWritten) {
-      try {
-        await segmentDao.deleteAllForProject(projectId);
-        await projectDao.deleteById(projectId);
-      } catch (_) {
-        cleaned = false;
-      }
-    }
-
-    if (!mounted) return;
-    await Haptic.error();
-    if (!mounted) return;
-
-    final message = cleaned
-        ? _tr(
-            'Zapis nie powiódł się — nic nie zostało zapisane, projekt '
-                'wycofany. Spróbuj ponownie. ($cause)',
-            'The save failed — nothing was written, the project was rolled '
-                'back. Try again. ($cause)',
-          )
-        : _tr(
-            'Zapis nie powiódł się i nie udało się wycofać projektu '
-                '"$name". Otwórz listę projektów i usuń go ręcznie, zanim '
-                'zaczniesz ciąć. ($cause)',
-            'The save failed and the project "$name" could not be rolled '
-                'back. Open the project list and delete it by hand before '
-                'you cut anything. ($cause)',
-          );
-
-    setState(() {
-      _saving = false;
-      _saveError = message;
-    });
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(message),
-        duration: const Duration(seconds: 9),
-        backgroundColor: _kRed,
-      ));
-  }
-
   // ── Editing dialogs ─────────────────────────────────────────────────────
 
   Future<void> _editDimension(PlannedSegment seg) async {
@@ -736,7 +708,7 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
         for (final id in seg.sourceParts)
           _scan.segments.where((s) => s.id == id).firstOrNull,
       ].whereType<AiSegment>().toList();
-      final picked = await showModalBottomSheet<AiSegment>(
+      final picked = await showOwnerBoundBottomSheet<AiSegment>(
         context: context,
         backgroundColor: _kCard,
         builder: (ctx) => SafeArea(
@@ -767,7 +739,7 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
       initial = picked.rawDimension ?? _fmt(picked.dimensionMm);
     }
     if (!mounted) return;
-    final value = await showDialog<({double mm, String expr})>(
+    final value = await showOwnerBoundDialog<({double mm, String expr})>(
       context: context,
       builder: (ctx) => _DimensionDialog(
         seqNo: seg.seqNo,
@@ -785,7 +757,7 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
     final canType = endpoint.componentId != null &&
         endpoint.isResolved &&
         (endpoint.isAxial || endpoint.isPhysical);
-    final picked = await showModalBottomSheet<_TypeChoice>(
+    final picked = await showOwnerBoundBottomSheet<_TypeChoice>(
       context: context,
       backgroundColor: _kCard,
       isScrollControlled: true,
@@ -836,7 +808,7 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
   /// DN (and, for a size other than the project's, the wall) of one run.
   Future<void> _editSize(PlannedSegment seg) async {
     final options = kPipeWalls.map((r) => r.dn).toList();
-    final picked = await showModalBottomSheet<int>(
+    final picked = await showOwnerBoundBottomSheet<int>(
       context: context,
       backgroundColor: _kCard,
       isScrollControlled: true,
@@ -919,7 +891,7 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
     double? initial,
     required String unit,
   }) {
-    return showDialog<double>(
+    return showOwnerBoundDialog<double>(
       context: context,
       builder: (ctx) => _NumberDialog(
         title: title,
@@ -939,7 +911,7 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
     };
     final current = _refChoice[seg.sourceId] ?? seg.proposedStops;
 
-    final picked = await showModalBottomSheet<ScanStops>(
+    final picked = await showOwnerBoundBottomSheet<ScanStops>(
       context: context,
       backgroundColor: _kCard,
       builder: (ctx) => SafeArea(
@@ -1027,7 +999,7 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
     return DefaultTabController(
       length: 4,
       child: Scaffold(
-        appBar: AppBar(
+        appBar: workshopAppBar(context,
           title: Text(_tr('Sprawdź skan', 'Review scan')),
           bottom: TabBar(
             isScrollable: true,
@@ -1042,14 +1014,14 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
             ],
           ),
         ),
-        body: TabBarView(
+        body: WorkspaceBody(maxWidth: 880, child: TabBarView(
           children: [
             _cutsTab(),
             _weldsTab(),
             _bomTab(),
             _spoolsTab(),
           ],
-        ),
+        )),
         bottomNavigationBar: _bottomBar(),
       ),
     );
@@ -1445,18 +1417,17 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
             style: const TextStyle(fontSize: 12.5, color: _kSec),
           ),
           const SizedBox(height: 6),
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
             children: [
               for (final group in const ['SS', 'CS'])
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: Text(group == 'SS'
-                        ? _tr('SS — nierdzewna', 'SS — stainless')
-                        : _tr('CS — węglowa', 'CS — carbon')),
-                    selected: _materialGroup == group,
-                    onSelected: (_) => _apply(() => _materialGroup = group),
-                  ),
+                ChoiceChip(
+                  label: Text(group == 'SS'
+                      ? _tr('SS — nierdzewna', 'SS — stainless')
+                      : _tr('CS — węglowa', 'CS — carbon')),
+                  selected: _materialGroup == group,
+                  onSelected: (_) => _apply(() => _materialGroup = group),
                 ),
             ],
           ),
@@ -2107,18 +2078,48 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
           'Fix $projectBlocked blocking item(s)');
       statusColor = _kRed;
     } else if (_gate.savable.isEmpty) {
-      status = _tr('Żadne cięcie nie jest gotowe',
-          'No cut is ready');
+      status = _tr('Żadne cięcie nie jest gotowe', 'No cut is ready');
       statusColor = _kRed;
     } else if (blockedCuts > 0) {
-      status = _tr(
-          'Zapiszę ${_gate.savable.length} z ${_segments.length} cięć',
+      status = _tr('Zapiszę ${_gate.savable.length} z ${_segments.length} cięć',
           'Saving ${_gate.savable.length} of ${_segments.length} cuts');
       statusColor = _kAmber;
     } else {
       status = _tr('Gotowe do zapisu', 'Ready to save');
       statusColor = _kGreen;
     }
+    final summary = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          '${_tr('Suma CUT', 'Total CUT')}: '
+          '${_totalCutMm.toStringAsFixed(1)} mm',
+          style: const TextStyle(
+              fontSize: 14, fontWeight: FontWeight.w900, color: _kOrange),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          status,
+          style: TextStyle(
+            fontSize: 12,
+            color: statusColor,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
+    );
+    final button = FilledButton.icon(
+      onPressed: _canSave ? () => _save() : null,
+      icon: _saving
+          ? const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.playlist_add_check),
+      label: Text(_tr('Zapisz projekt', 'Save project')),
+    );
     return SafeArea(
       child: Container(
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
@@ -2126,47 +2127,21 @@ class _ScanReviewScreenState extends State<ScanReviewScreen> {
           color: _kCard,
           border: Border(top: BorderSide(color: _kBorder)),
         ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        child: LayoutBuilder(builder: (context, constraints) {
+          final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+          if (constraints.maxWidth < 280 * scale) {
+            return Column(
                 mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    '${_tr('Suma CUT', 'Total CUT')}: '
-                    '${_totalCutMm.toStringAsFixed(1)} mm',
-                    style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w900,
-                        color: _kOrange),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    status,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: statusColor,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 5,
+                children: [summary, button]);
+          }
+          return Row(children: [
+            Expanded(child: summary),
             const SizedBox(width: 10),
-            FilledButton.icon(
-              onPressed: _canSave ? () => _save() : null,
-              icon: _saving
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.playlist_add_check),
-              label: Text(_tr('Zapisz projekt', 'Save project')),
-            ),
-          ],
-        ),
+            button
+          ]);
+        }),
       ),
     );
   }

@@ -6,6 +6,7 @@
 // instrukcja zakładu i pisemne pozwolenie (zastrzeżenie na górze ekranu).
 // Uszkodzony zapis nie znika po cichu: baner + kopia surowego tekstu.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -20,6 +21,7 @@ import '../quotes/quote_widgets.dart' show QuoteNotice, QuoteSection;
 import 'confined_space_edit_page.dart';
 import 'confined_space_store.dart';
 import '../../widgets/local_record_scope.dart';
+import '../../widgets/workspace_body.dart';
 
 class ConfinedSpacePage extends StatelessWidget {
   const ConfinedSpacePage({
@@ -325,12 +327,12 @@ class _ConfinedSpacePageState extends State<_ConfinedSpaceBody>
     final items = _items;
     final damage = _damage;
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(
             pl: 'Przestrzeń zamknięta: wejście i spawanie',
             en: 'Confined space: entry and welding')),
       ),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         key: const ValueKey('cs-list'),
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -469,7 +471,7 @@ class _ConfinedSpacePageState extends State<_ConfinedSpaceBody>
             ],
           ),
         ],
-      ),
+      )),
     );
   }
 }

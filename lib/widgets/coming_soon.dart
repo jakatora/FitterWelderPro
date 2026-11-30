@@ -1,3 +1,4 @@
+import 'workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 
 import '../i18n/app_language.dart';
@@ -45,7 +46,7 @@ class ComingSoonScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: _kBg,
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         backgroundColor: _kCard,
         title: Text(
           featureName.toUpperCase(),

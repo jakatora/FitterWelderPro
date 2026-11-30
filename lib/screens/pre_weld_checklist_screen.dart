@@ -1,3 +1,4 @@
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 import '../services/owned_prefs.dart';
 
@@ -12,6 +13,8 @@ import '../theme/app_theme.dart' show kTextMut;
 import '../utils/haptic.dart';
 import '../widgets/number_field.dart';
 import '../widgets/local_record_scope.dart';
+import '../widgets/workspace_body.dart';
+import '../widgets/field_pair.dart';
 
 const _kCard   = Color(0xFF141821);
 const _kBorder = Color(0xFF2A3140);
@@ -709,9 +712,9 @@ class _PreWeldChecklistScreenState extends State<_PreWeldChecklistBody>
     final all = complete && !_restoredNeedsConfirm;
     final awaitingConfirm = _restoredNeedsConfirm && _done.isNotEmpty;
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(
-            pl: 'Checklista przed spawaniem',
+            pl: 'Przed spawaniem',
             en: 'Pre-weld checklist')),
         actions: [
           TextButton.icon(
@@ -721,7 +724,7 @@ class _PreWeldChecklistScreenState extends State<_PreWeldChecklistBody>
           ),
         ],
       ),
-      body: Column(
+      body: WorkspaceBody(child: Column(
         children: [
           // Progress strip
           Container(
@@ -871,6 +874,7 @@ class _PreWeldChecklistScreenState extends State<_PreWeldChecklistBody>
               // through a thick welding glove without hunting.
               height: 48,
               child: ListView(
+                key: const ValueKey('checklist-material-options'),
                 scrollDirection: Axis.horizontal,
                 children: [
                   ChoiceChip(
@@ -1009,7 +1013,7 @@ class _PreWeldChecklistScreenState extends State<_PreWeldChecklistBody>
             ),
           ),
         ],
-      ),
+      )),
     );
   }
 }
@@ -1224,9 +1228,8 @@ class _SaveToWeldSheetState extends State<_SaveToWeldSheet> {
             },
           ),
           const SizedBox(height: 8),
-          Row(children: [
-            Expanded(
-              child: TextField(
+          FieldPair(
+            left: TextField(
                 controller: _o2,
                 keyboardType: numberKeyboard(),
                 inputFormatters: numberInputFormatters(),
@@ -1234,10 +1237,7 @@ class _SaveToWeldSheetState extends State<_SaveToWeldSheet> {
                     labelText: context.tr(
                         pl: 'O₂ zmierzone (ppm)', en: 'Measured O₂ (ppm)')),
               ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: TextField(
+            right: TextField(
                 controller: _preheat,
                 keyboardType: numberKeyboard(),
                 inputFormatters: numberInputFormatters(),
@@ -1245,8 +1245,7 @@ class _SaveToWeldSheetState extends State<_SaveToWeldSheet> {
                     labelText: context.tr(
                         pl: 'Podgrzanie (°C)', en: 'Preheat (°C)')),
               ),
-            ),
-          ]),
+          ),
           const SizedBox(height: 12),
           FilledButton(
             style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),

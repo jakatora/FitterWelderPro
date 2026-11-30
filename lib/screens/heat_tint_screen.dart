@@ -1,16 +1,18 @@
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 
 import '../assistant/core/tool_bridge.dart';
 import '../data/heat_tint.dart';
 import '../i18n/app_language.dart';
 import '../theme/app_theme.dart' show kTextMut;
+import '../widgets/workspace_body.dart';
 
-const _kCard   = Color(0xFF141821);
+const _kCard = Color(0xFF141821);
 const _kBorder = Color(0xFF2A3140);
 const _kOrange = Color(0xFFFF8E1E);
-const _kRed    = Color(0xFFE74C3C);
-const _kSec    = Color(0xFF9BA3C7);
-const _kMuted  = kTextMut; // token motywu (kontrast ≥ 4,5:1)
+const _kRed = Color(0xFFE74C3C);
+const _kSec = Color(0xFF9BA3C7);
+const _kMuted = kTextMut; // token motywu (kontrast ≥ 4,5:1)
 
 /// Weld discoloration chart — the welder reads the inside bead colour against
 /// the chart and gets a pass/fail verdict for food vs pharma acceptance, plus
@@ -80,67 +82,71 @@ class _HeatTintScreenState extends State<HeatTintScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text(context.tr(
-            pl: 'Przebarwienia spoiny', en: 'Weld discoloration')),
+      appBar: workshopAppBar(context,
+        title: Text(
+            context.tr(pl: 'Przebarwienia spoiny', en: 'Weld discoloration')),
       ),
-      body: ListView(
-        padding: EdgeInsets.fromLTRB(
-            14, 14, 14, 24 + MediaQuery.viewPaddingOf(context).bottom),
-        children: [
-          Text(
-            context.tr(
-              pl: 'Porównaj kolor spoiny od WEWNĄTRZ rury z wzorcem. '
-                  'Kolor zależy od tlenu w gazie formującym — im ciemniej, tym więcej O₂.',
-              en: 'Compare the colour of the weld bead INSIDE the tube with the '
-                  'chart. Colour is driven by oxygen in the backing gas — darker means more O₂.',
-            ),
-            style: const TextStyle(color: _kSec, fontSize: 13, height: 1.45),
-          ),
-          const SizedBox(height: 14),
-          _LimitCard(limit: _limit, onChanged: _setLimit),
-          const SizedBox(height: 12),
-          ...kHeatTintLevels.map((l) => KeyedSubtree(
-              key: _tileKeys[l.level],
-              child: _LevelTile(
-                  level: l,
-                  aboveLimit: l.level > _limit,
-                  highlighted: l.level == _highlight))),
-          const SizedBox(height: 14),
-          _LegendCard(),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: _kOrange.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: _kOrange.withValues(alpha: 0.3)),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(Icons.info_outline, color: _kOrange, size: 18),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    context.tr(
-                      pl: 'Wartości O₂ są orientacyjne — to tlen w gazie formującym, przy którym '
-                          'wykonano wzorce AWS D18.2. Na kolor wpływają też wilgoć, zanieczyszczenia '
-                          'i wykończenie powierzchni, więc oceniaj po numerze wzorca, nie po ppm. '
-                          'Wiążący poziom akceptacji zawsze podaje specyfikacja projektu / WPS.',
-                      en: 'O₂ values are indicative — they are the backing-gas O₂ used for the '
-                          'AWS D18.2 samples. Moisture, surface contamination and finish also '
-                          'change the colour, so judge by sample number, not ppm. '
-                          'The binding acceptance level is always set by the project spec / WPS.',
-                    ),
-                    style: const TextStyle(color: _kSec, fontSize: 12, height: 1.4),
-                  ),
+      body: WorkspaceBody(
+          maxWidth: 960,
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(
+                14, 14, 14, 24 + MediaQuery.viewPaddingOf(context).bottom),
+            children: [
+              Text(
+                context.tr(
+                  pl: 'Dotknij koloru, aby go powiększyć. Odcienie na ekranie są poglądowe. '
+                      'Do odbioru użyj wzorca wskazanego w specyfikacji.',
+                  en: 'Tap a colour to enlarge it. Screen colours are illustrative. '
+                      'For acceptance, use the reference chart specified for the project.',
                 ),
-              ],
-            ),
-          ),
-        ],
-      ),
+                style:
+                    const TextStyle(color: _kSec, fontSize: 13, height: 1.45),
+              ),
+              const SizedBox(height: 14),
+              _LimitCard(limit: _limit, onChanged: _setLimit),
+              const SizedBox(height: 12),
+              ...kHeatTintLevels.map((l) => KeyedSubtree(
+                  key: _tileKeys[l.level],
+                  child: _LevelTile(
+                      level: l,
+                      aboveLimit: l.level > _limit,
+                      highlighted: l.level == _highlight))),
+              const SizedBox(height: 14),
+              _LegendCard(),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: _kOrange.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: _kOrange.withValues(alpha: 0.3)),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(Icons.info_outline, color: _kOrange, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        context.tr(
+                          pl: 'Wartości O₂ są orientacyjne — to tlen w gazie formującym, przy którym '
+                              'wykonano wzorce AWS D18.2. Na kolor wpływają też wilgoć, zanieczyszczenia '
+                              'i wykończenie powierzchni, więc oceniaj po numerze wzorca, nie po ppm. '
+                              'Wiążący poziom akceptacji zawsze podaje specyfikacja projektu / WPS.',
+                          en: 'O₂ values are indicative — they are the backing-gas O₂ used for the '
+                              'AWS D18.2 samples. Moisture, surface contamination and finish also '
+                              'change the colour, so judge by sample number, not ppm. '
+                              'The binding acceptance level is always set by the project spec / WPS.',
+                        ),
+                        style: const TextStyle(
+                            color: _kSec, fontSize: 12, height: 1.4),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          )),
     );
   }
 }
@@ -184,7 +190,11 @@ class _LevelTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final vc = _verdictColor(level.verdict);
-    final isPl = context.language == AppLanguage.pl;
+    final name = context.tr(pl: level.namePl, en: level.nameEn);
+    final sampleGas = context.tr(
+      pl: 'Gaz próbki: ${_localizedO2(context, level.approxO2)} O₂',
+      en: 'Sample gas: ${_localizedO2(context, level.approxO2)} O₂',
+    );
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
@@ -195,70 +205,131 @@ class _LevelTile extends StatelessWidget {
             : Border.all(color: _kBorder),
       ),
       clipBehavior: Clip.hardEdge,
-      child: Row(
-        children: [
-          // Colour swatch with the level number.
-          Container(
-            width: 64,
-            height: 64,
-            color: level.swatch,
-            alignment: Alignment.center,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.45),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Text('${level.level}',
-                  style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w900)),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(isPl ? level.namePl : level.nameEn,
-                    style: const TextStyle(
-                        color: Color(0xFFE7ECF3),
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700)),
-                const SizedBox(height: 2),
-                Text('O₂ ≈ ${_localizedO2(context, level.approxO2)}',
-                    style: const TextStyle(
-                        color: _kSec,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600)),
-                if (aboveLimit)
-                  Text(
-                    context.tr(
-                        pl: 'ponad limit projektu',
-                        en: 'above the project limit'),
-                    style: const TextStyle(
-                        color: _kRed,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: ValueKey('heat-tint-sample-${level.level}'),
+          onTap: () => _showSample(context, name, sampleGas),
+          child: Row(
+            children: [
+              // Colour swatch with the level number.
+              Container(
+                width: 64,
+                height: 64,
+                color: level.swatch,
+                alignment: Alignment.center,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(6),
                   ),
-              ],
-            ),
+                  child: Text('${level.level}',
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w900)),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(name,
+                        style: const TextStyle(
+                            color: Color(0xFFE7ECF3),
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 2),
+                    Text(sampleGas,
+                        style: const TextStyle(
+                            color: _kSec,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600)),
+                    if (aboveLimit)
+                      Text(
+                        context.tr(
+                            pl: 'ponad limit projektu',
+                            en: 'above the project limit'),
+                        style: const TextStyle(
+                            color: _kRed,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700),
+                      ),
+                  ],
+                ),
+              ),
+              Container(
+                margin: const EdgeInsets.only(right: 12),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: vc.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: vc.withValues(alpha: 0.4)),
+                ),
+                child: Text(_verdictLabel(context, level.verdict),
+                    style: TextStyle(
+                        color: vc,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.2)),
+              ),
+            ],
           ),
-          Container(
-            margin: const EdgeInsets.only(right: 12),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-            decoration: BoxDecoration(
-              color: vc.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: vc.withValues(alpha: 0.4)),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showSample(
+      BuildContext context, String name, String sampleGas) {
+    return showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: Text(context.tr(
+          pl: 'Poziom ${level.level} · $name',
+          en: 'Level ${level.level} · $name',
+        )),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              height: 112,
+              decoration: BoxDecoration(
+                color: level.swatch,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Theme.of(context).dividerColor),
+              ),
             ),
-            child: Text(_verdictLabel(context, level.verdict),
-                style: TextStyle(
-                    color: vc,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.2)),
+            const SizedBox(height: 14),
+            Text(
+              aboveLimit
+                  ? context.tr(
+                      pl: 'Powyżej ustawionego limitu',
+                      en: 'Above the selected limit')
+                  : context.tr(
+                      pl: 'W zakresie ustawionego limitu',
+                      en: 'Within the selected limit'),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 6),
+            Text(sampleGas),
+            const SizedBox(height: 8),
+            Text(context.tr(
+              pl: 'Wartość ppm dotyczy gazu użytego do wykonania wzorca. Stężenie tlenu przy spawaniu odczytaj z miernika.',
+              en: 'The ppm value refers to the gas used to make the reference sample. Read the oxygen level during welding from a meter.',
+            )),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(context.tr(pl: 'Zamknij', en: 'Close')),
           ),
         ],
       ),
@@ -276,7 +347,9 @@ class _LegendCard extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(width: 12, height: 12,
+            Container(
+                width: 12,
+                height: 12,
                 decoration: BoxDecoration(
                     color: c, borderRadius: BorderRadius.circular(3))),
             const SizedBox(width: 6),

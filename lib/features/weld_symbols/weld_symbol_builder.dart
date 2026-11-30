@@ -15,6 +15,8 @@ import '../../utils/clipboard_helper.dart';
 import '../../widgets/number_field.dart';
 import 'weld_symbol_painter.dart';
 import 'weld_symbols_widgets.dart';
+import '../quotes/quote_widgets.dart' show FieldPair;
+import '../../widgets/field_caption.dart';
 
 class WeldSymbolBuilderView extends StatefulWidget {
   const WeldSymbolBuilderView({super.key});
@@ -253,28 +255,35 @@ class _WeldSymbolBuilderViewState extends State<WeldSymbolBuilderView> {
         ),
         const SizedBox(height: 10),
       ],
-      TextField(
-        key: const ValueKey('ws-size'),
-        controller: _size,
-        keyboardType: numberKeyboard(),
-        inputFormatters: numberInputFormatters(),
-        decoration: InputDecoration(
-          labelText: isFillet
-              ? (s.filletSize == FilletSize.throat
+      FieldCaption(
+        label: isFillet
+            ? (s.filletSize == FilletSize.throat
                   ? context.tr(pl: 'a (mm)', en: 'a (mm)')
                   : context.tr(pl: 'z (mm)', en: 'z (mm)'))
-              : context.tr(
-                  pl: 'Głębokość wtopienia s (mm)',
-                  en: 'Penetration depth s (mm)'),
-          helperText: isFillet
-              ? null
-              : context.tr(
-                  pl: 'Puste, gdy przed symbolem nie ma liczby — pełny przetop.',
-                  en: 'Empty when there is no number before the symbol — '
-                      'full penetration.'),
-          helperMaxLines: 2,
+            : context.tr(
+                pl: 'Głębokość wtopienia s (mm)',
+                en: 'Penetration depth s (mm)',
+              ),
+        helper: isFillet
+            ? null
+            : context.tr(
+                pl: 'Puste, gdy przed symbolem nie ma liczby — pełny przetop.',
+                en:
+                    'Empty when there is no number before the symbol — '
+                    'full penetration.',
+              ),
+        builder: (fieldLabel, fieldHelper) => TextField(
+          key: const ValueKey('ws-size'),
+          controller: _size,
+          keyboardType: numberKeyboard(),
+          inputFormatters: numberInputFormatters(),
+          decoration: InputDecoration(
+            labelText: fieldLabel,
+            helperText: fieldHelper,
+            helperMaxLines: 2,
+          ),
+          onChanged: (v) => _set(s.copyWith(size: () => _positive(v))),
         ),
-        onChanged: (v) => _set(s.copyWith(size: () => _positive(v))),
       ),
       SectionLabel(context.tr(pl: 'Za symbolem', en: 'After the symbol')),
       SwitchListTile(
@@ -287,60 +296,74 @@ class _WeldSymbolBuilderViewState extends State<WeldSymbolBuilderView> {
         onChanged: (v) => _set(s.copyWith(intermittent: v)),
       ),
       if (!s.intermittent)
-        TextField(
-          key: const ValueKey('ws-length'),
-          controller: _length,
-          keyboardType: numberKeyboard(),
-          inputFormatters: numberInputFormatters(),
-          decoration: InputDecoration(
-            labelText: context.tr(pl: 'Długość (mm)', en: 'Length (mm)'),
-            helperText: context.tr(
-                pl: 'Puste = spoina na całej długości złącza.',
-                en: 'Empty = weld along the whole joint.'),
+        FieldCaption(
+          label: context.tr(pl: 'Długość (mm)', en: 'Length (mm)'),
+          helper: context.tr(
+            pl: 'Puste = spoina na całej długości złącza.',
+            en: 'Empty = weld along the whole joint.',
           ),
-          onChanged: (v) => _set(s.copyWith(length: () => _positive(v))),
+          builder: (fieldLabel, fieldHelper) => TextField(
+            key: const ValueKey('ws-length'),
+            controller: _length,
+            keyboardType: numberKeyboard(),
+            inputFormatters: numberInputFormatters(),
+            decoration: InputDecoration(
+              labelText: fieldLabel,
+              helperText: fieldHelper,
+            ),
+            onChanged: (v) => _set(s.copyWith(length: () => _positive(v))),
+          ),
         )
       else ...[
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: TextField(
-                key: const ValueKey('ws-count'),
-                controller: _count,
-                keyboardType: numberKeyboard(decimal: false),
-                inputFormatters: numberInputFormatters(decimal: false),
-                decoration: InputDecoration(
-                  labelText: context.tr(pl: 'n (szt.)', en: 'n (pcs)'),
-                  helperText: context.tr(pl: 'Jeśli jest', en: 'If given'),
+              child: FieldCaption(
+                label: context.tr(pl: 'n (szt.)', en: 'n (pcs)'),
+                helper: context.tr(pl: 'Jeśli jest', en: 'If given'),
+                builder: (fieldLabel, fieldHelper) => TextField(
+                  key: const ValueKey('ws-count'),
+                  controller: _count,
+                  keyboardType: numberKeyboard(decimal: false),
+                  inputFormatters: numberInputFormatters(decimal: false),
+                  decoration: InputDecoration(
+                    labelText: fieldLabel,
+                    helperText: fieldHelper,
+                  ),
+                  onChanged: (v) {
+                    final n = int.tryParse(v.trim());
+                    _set(s.copyWith(count: () => n != null && n > 0 ? n : null));
+                  },
                 ),
-                onChanged: (v) {
-                  final n = int.tryParse(v.trim());
-                  _set(s.copyWith(count: () => n != null && n > 0 ? n : null));
-                },
               ),
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: TextField(
-                key: const ValueKey('ws-element'),
-                controller: _element,
-                keyboardType: numberKeyboard(),
-                inputFormatters: numberInputFormatters(),
-                decoration: const InputDecoration(labelText: 'l (mm)'),
-                onChanged: (v) =>
-                    _set(s.copyWith(elementLength: () => _positive(v))),
+              child: FieldCaption(
+                label: 'l (mm)',
+                builder: (fieldLabel, _) => TextField(
+                  key: const ValueKey('ws-element'),
+                  controller: _element,
+                  keyboardType: numberKeyboard(),
+                  inputFormatters: numberInputFormatters(),
+                  decoration: InputDecoration(labelText: fieldLabel),
+                  onChanged: (v) => _set(s.copyWith(elementLength: () => _positive(v))),
+                ),
               ),
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: TextField(
-                key: const ValueKey('ws-gap'),
-                controller: _gap,
-                keyboardType: numberKeyboard(),
-                inputFormatters: numberInputFormatters(),
-                decoration: const InputDecoration(labelText: 'e (mm)'),
-                onChanged: (v) => _set(s.copyWith(gap: () => _positive(v))),
+              child: FieldCaption(
+                label: 'e (mm)',
+                builder: (fieldLabel, _) => TextField(
+                  key: const ValueKey('ws-gap'),
+                  controller: _gap,
+                  keyboardType: numberKeyboard(),
+                  inputFormatters: numberInputFormatters(),
+                  decoration: InputDecoration(labelText: fieldLabel),
+                  onChanged: (v) => _set(s.copyWith(gap: () => _positive(v))),
+                ),
               ),
             ),
           ],
@@ -420,35 +443,27 @@ class _WeldSymbolBuilderViewState extends State<WeldSymbolBuilderView> {
         onChanged: (v) => _set(s.copyWith(fieldWeld: v)),
       ),
       SectionLabel(context.tr(pl: 'Rozwidlenie (ogon)', en: 'Tail')),
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: TextField(
-              key: const ValueKey('ws-process'),
-              controller: _process,
-              keyboardType: TextInputType.text,
-              decoration: InputDecoration(
-                labelText: context.tr(pl: 'Proces', en: 'Process'),
-                hintText: '111',
-              ),
-              onChanged: (v) => _set(s.copyWith(process: v)),
-            ),
+      FieldPair(
+        left: FieldCaption(
+          label: context.tr(pl: 'Proces', en: 'Process'),
+          builder: (fieldLabel, _) => TextField(
+            key: const ValueKey('ws-process'),
+            controller: _process,
+            keyboardType: TextInputType.text,
+            decoration: InputDecoration(labelText: fieldLabel, hintText: '111'),
+            onChanged: (v) => _set(s.copyWith(process: v)),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: TextField(
-              key: const ValueKey('ws-reference'),
-              controller: _reference,
-              keyboardType: TextInputType.text,
-              decoration: InputDecoration(
-                labelText: context.tr(pl: 'Odwołanie', en: 'Reference'),
-                hintText: 'WPS-01',
-              ),
-              onChanged: (v) => _set(s.copyWith(reference: v)),
-            ),
+        ),
+        right: FieldCaption(
+          label: context.tr(pl: 'Odwołanie', en: 'Reference'),
+          builder: (fieldLabel, _) => TextField(
+            key: const ValueKey('ws-reference'),
+            controller: _reference,
+            keyboardType: TextInputType.text,
+            decoration: InputDecoration(labelText: fieldLabel, hintText: 'WPS-01'),
+            onChanged: (v) => _set(s.copyWith(reference: v)),
           ),
-        ],
+        ),
       ),
       const SizedBox(height: 16),
       Align(

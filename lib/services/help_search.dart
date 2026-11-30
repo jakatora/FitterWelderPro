@@ -95,6 +95,34 @@ String normalizeForSearch(String s) {
   return out;
 }
 
+/// Source offsets for emphasis in the displayed question or answer. Searching
+/// folds accents and collapses punctuation; indexing the original with those
+/// offsets would highlight the wrong letters after a dash, emoji or extra space.
+Iterable<({int start, int end})> helpHighlights(
+    String source, List<String> terms) sync* {
+  for (final word in _sourceWords.allMatches(source)) {
+    final folded = normalizeForSearch(word[0]!);
+    var cursor = 0;
+    while (cursor < folded.length) {
+      var start = folded.length;
+      var length = 0;
+      for (final term in terms) {
+        if (term.isEmpty) continue;
+        final index = folded.indexOf(term, cursor);
+        if (index >= 0 && (index < start || (index == start && term.length > length))) {
+          start = index;
+          length = term.length;
+        }
+      }
+      if (length == 0) break;
+      yield (start: word.start + start, end: word.start + start + length);
+      cursor = start + length;
+    }
+  }
+}
+
+final _sourceWords = RegExp(r'[a-zA-Z0-9ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]+');
+
 /// Search the entire knowledge base. Returns results sorted by score, then
 /// alphabetically by question text. An empty query returns nothing — the UI
 /// shows the category tree in that case.
@@ -108,8 +136,9 @@ List<HelpSearchResult> searchHelp(
       RegExp(r'\b(dn|nps)(\d+)\b'), (m) => '${m[1]} ${m[2]}');
   if (query.isEmpty) return const [];
 
-  final terms = query.split(' ').where((t) => t.length >= 2).toList();
-  if (terms.isEmpty) return const [];
+  final terms = query.split(' ').where((t) => t.length >= 2).toSet();
+  if (terms.isEmpty || limit <= 0) return const [];
+  final termStems = terms.map((t) => (term: t, stem: _stem(t))).toList(growable: false);
 
   final results = <HelpSearchResult>[];
 
@@ -125,12 +154,6 @@ List<HelpSearchResult> searchHelp(
 
       var score = 0;
       final matched = <String>{};
-
-      // Pre-compute term + stem pairs so each term gives us one "exact"
-      // match check and one "stem fallback" check ("kolano" stems to "kolan"
-      // and matches the tag "kolana" / "kolanka" / "kolanami").
-      final termStems =
-          terms.map((t) => (term: t, stem: _stem(t))).toList(growable: false);
 
       for (final ts in termStems) {
         final term = ts.term;

@@ -5,6 +5,7 @@
 // Logika i źródła: lib/domain/ferrite_pmi/. Edycja protokołu:
 // ferrite_pmi_edit_page.dart.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -20,6 +21,7 @@ import '../quotes/quote_widgets.dart' show QuoteNotice, QuoteSection;
 import 'ferrite_pmi_edit_page.dart';
 import 'ferrite_pmi_store.dart';
 import '../../widgets/local_record_scope.dart';
+import '../../widgets/workspace_body.dart';
 
 class FerritePmiPage extends StatelessWidget {
   const FerritePmiPage({
@@ -254,10 +256,10 @@ class _FerritePmiPageState extends State<_FerritePmiBody> {
     final en = context.language == AppLanguage.en;
     final items = _items;
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(pl: 'Ferryt i PMI', en: 'Ferrite and PMI')),
       ),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         key: const ValueKey('fp-list'),
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -379,7 +381,7 @@ class _FerritePmiPageState extends State<_FerritePmiBody> {
             ],
           ),
         ],
-      ),
+      )),
     );
   }
 }

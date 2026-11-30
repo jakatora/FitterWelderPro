@@ -13,6 +13,7 @@
 //
 // Rękawice: odpowiedzi to duże przyciski na całą szerokość (≥ 56 dp).
 
+import '../../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 
 import '../../domain/exam/exam_questions.dart';
@@ -22,6 +23,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/local_record_scope.dart';
 import '../weld_symbols/weld_symbol_painter.dart';
 import 'welder_exam_store.dart';
+import '../../widgets/workspace_body.dart';
 
 /// Wysokość przycisku odpowiedzi — więcej niż minimum, pod rękawicę.
 const double _kAnswerHeight = 56;
@@ -255,11 +257,11 @@ class _WelderExamPageState extends State<_WelderExamBody> {
         if (!didPop) _goHome();
       },
       child: Scaffold(
-        appBar: AppBar(
+        appBar: workshopAppBar(context,
           title:
               Text(_t('Egzamin spawacza: pytania', 'Welder exam: questions')),
         ),
-        body: SafeArea(
+        body: WorkspaceBody(child: SafeArea(
           child: SingleChildScrollView(
             key: const ValueKey('we-scroll'),
             controller: _scroll,
@@ -288,7 +290,7 @@ class _WelderExamPageState extends State<_WelderExamBody> {
               ],
             ),
           ),
-        ),
+        )),
       ),
     );
   }

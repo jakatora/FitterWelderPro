@@ -131,6 +131,11 @@ class AccountService extends ChangeNotifier {
 
   /// Changes only when the authenticated session changes, never on profile edits.
   int get sessionRevision => _sessionRevision;
+  String? get chatDisplayName {
+    final name = account?['displayName'];
+    return name is String && name.trim().isNotEmpty ? name.trim() : null;
+  }
+
   bool get isAdmin => account?['role'] == 'admin';
 
   /// A retained token whose identity could not yet be verified, e.g. offline.
@@ -142,7 +147,7 @@ class AccountService extends ChangeNotifier {
     final revision = _sessionRevision;
     final response = await request('GET', '/me');
     _requireSession(revision);
-    account = Map<String, dynamic>.from(response['account'] as Map);
+    account = _confirmedIdentity(response, expectedOwner: _localOwnerId);
     await _cacheVerifiedOwner(revision);
     notifyListeners();
   }
@@ -208,7 +213,7 @@ class AccountService extends ChangeNotifier {
     try {
       final r = await request('GET', '/me');
       _requireSession(restoredRevision);
-      account = Map<String, dynamic>.from(r['account'] as Map);
+      account = _confirmedIdentity(r, expectedOwner: _localOwnerId);
       await _cacheVerifiedOwner(restoredRevision);
       notifyListeners();
     } catch (_) {
@@ -219,6 +224,46 @@ class AccountService extends ChangeNotifier {
   Future<Map<String, String>> headers() async {
     await load();
     return {if (_token != null) 'Authorization': 'Bearer $_token'};
+  }
+
+  Future<http.Response> _send(http.Request request) {
+    return _client.send(request).then(http.Response.fromStream)
+        .timeout(const Duration(seconds: 20));
+  }
+
+  static Map<String, dynamic>? _responseObject(http.Response response) {
+    try {
+      final data = jsonDecode(utf8.decode(response.bodyBytes));
+      return data is Map<String, dynamic> ? data : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  static AccountException _responseError(
+      int status, Map<String, dynamic>? data) {
+    final error = data?['error'];
+    final message = error is Map ? error['message'] : null;
+    return AccountException(
+      message is String && message.trim().isNotEmpty ? message : switch (status) {
+        401 => 'Zaloguj się ponownie. / Sign in again.',
+        429 => 'Za dużo prób. Spróbuj ponownie później. / Too many attempts. Try again later.',
+        _ => 'Serwer nie zrealizował żądania. Spróbuj ponownie. / The server could not complete the request. Please try again.',
+      },
+      status: status,
+    );
+  }
+
+  static Map<String, dynamic> _confirmedIdentity(Map<String, dynamic> data,
+      {String? expectedOwner}) {
+    final identity = data['account'];
+    final id = identity is Map<String, dynamic> ? identity['id'] : null;
+    if (identity is! Map<String, dynamic> || id is! String ||
+        id.trim().isEmpty || (expectedOwner != null && expectedOwner != id)) {
+      throw AccountException(
+          'Serwer nie potwierdził tożsamości konta. / The server did not confirm the account identity.');
+    }
+    return identity;
   }
 
   Future<Map<String, dynamic>> request(String method, String path,
@@ -233,11 +278,10 @@ class AccountService extends ChangeNotifier {
       if (_token != null) 'Authorization': 'Bearer $_token'
     });
     if (body != null) req.body = jsonEncode(body);
-    final response = await http.Response.fromStream(
-        await _client.send(req).timeout(const Duration(seconds: 20)));
+    final response = await _send(req);
     if (!credentials) _requireSession(revision);
-    final data = jsonDecode(response.body) as Map<String, dynamic>;
-    if (response.statusCode >= 400) {
+    final data = _responseObject(response);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
       if (response.statusCode == 401 &&
           !credentials &&
           epoch == _authEpoch &&
@@ -245,11 +289,51 @@ class AccountService extends ChangeNotifier {
           method != 'DELETE') {
         await _eraseSession();
       }
+      throw _responseError(response.statusCode, data);
+    }
+    if (data == null) {
       throw AccountException(
-          data['error']?['message'] as String? ?? 'Błąd serwera / Server error',
-          status: response.statusCode);
+          'Nie można odczytać odpowiedzi serwera. Spróbuj ponownie. / The server response could not be read. Please try again.');
     }
     return data;
+  }
+
+  /// Removes local account data only after the server confirms deletion.
+  /// A later login is never invalidated by an older deletion response.
+  Future<void> deleteAccount(
+    String password, {
+    required int expectedRevision,
+    required Future<void> Function() clearDeletedAccountMemory,
+  }) async {
+    _requireSession(expectedRevision);
+    final token = _token;
+    if (token == null) throw AccountException('Zaloguj się / Sign in');
+    final req =
+        http.Request('DELETE', Uri.parse('$_baseUrl/api/fitter/account/me'));
+    req.headers.addAll(
+        {'Content-Type': 'application/json', 'Authorization': 'Bearer $token'});
+    req.body = jsonEncode({'password': password});
+    final response = await _send(req);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw _responseError(response.statusCode, _responseObject(response));
+    }
+    final acknowledgement = _responseObject(response);
+    if (acknowledgement?['ok'] != true) {
+      throw AccountException(
+          'Nie potwierdzono usunięcia konta przez serwer. Sprawdź stan konta. / The server did not confirm account deletion. Check the account status.');
+    }
+    Object? cleanupError;
+    try {
+      await clearDeletedAccountMemory();
+    } catch (error) {
+      cleanupError = error;
+    } finally {
+      if (expectedRevision == _sessionRevision) await _eraseSession();
+    }
+    if (cleanupError != null) {
+      throw AccountException(
+          'Konto usunięto, ale nie udało się usunąć pamięci asystenta z urządzenia. / The account was deleted, but assistant memory could not be removed from this device.');
+    }
   }
 
   Future<void> signIn(String email, String password,
@@ -264,8 +348,12 @@ class AccountService extends ChangeNotifier {
         'legalVersion': kLegalVersion
       },
     });
-    final token = r['token'] as String;
-    final identity = Map<String, dynamic>.from(r['account'] as Map);
+    final token = r['token'];
+    if (token is! String || token.trim().isEmpty) {
+      throw AccountException(
+          'Serwer nie potwierdził sesji. Spróbuj ponownie. / The server did not confirm the session. Please try again.');
+    }
+    final identity = _confirmedIdentity(r);
     await _withPreparedSession(
         () => _stored(() async {
               _requireSession(revision);
@@ -274,9 +362,8 @@ class AccountService extends ChangeNotifier {
                     'Logowanie anulowane / Sign-in cancelled');
               }
               await _storage.write(key: _key, value: token);
-              final id = identity['id'];
-              await _writeOwnerCache(
-                  token, id is String && id.isNotEmpty ? id : null);
+              final id = identity['id'] as String;
+              await _writeOwnerCache(token, id);
               if (epoch != _authEpoch || revision != _sessionRevision) {
                 // This write cannot race another queued write. Restore the active
                 // session if logout/a newer sign-in superseded it while storage waited.
@@ -286,7 +373,7 @@ class AccountService extends ChangeNotifier {
                     'Logowanie anulowane / Sign-in cancelled');
               }
               _token = token;
-              _localOwnerId = id is String && id.isNotEmpty ? id : null;
+              _localOwnerId = id;
               _loaded = true;
               account = identity;
               _sessionRevision++;
@@ -299,7 +386,7 @@ class AccountService extends ChangeNotifier {
     final revision = _sessionRevision;
     final r = await request('PUT', '/profile', profile);
     _requireSession(revision);
-    account = Map<String, dynamic>.from(r['account'] as Map);
+    account = _confirmedIdentity(r, expectedOwner: _localOwnerId);
     _profileRevision++;
     notifyListeners();
   }
@@ -346,11 +433,39 @@ class AccountService extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> changePassword({
+    required String current,
+    required String replacement,
+    required int expectedRevision,
+  }) async {
+    _requireSession(expectedRevision);
+    final epoch = ++_authEpoch;
+    await _withPreparedSession(() async {
+      final result = await request('POST', '/password', {
+        'currentPassword': current,
+        'password': replacement,
+      });
+      _requireSession(expectedRevision);
+      if (result['ok'] != true) {
+        throw AccountException(
+          'Serwer nie potwierdził zmiany hasła. / The server did not confirm the password change.');
+      }
+      await _eraseSession();
+    }, validate: () => _validateTransition(epoch, expectedRevision));
+  }
+
   Future<void> signOut() async {
     final epoch = ++_authEpoch, revision = _sessionRevision;
     await _withPreparedSession(() async {
       // Flush succeeds before revoking the only server credential we hold.
-      await request('POST', '/logout');
+      try {
+        await request('POST', '/logout');
+      } on AccountException catch (error) {
+        // A rejected credential is already signed out by request(). An
+        // ordinary logout should finish cleanly in the resulting guest state.
+        if (error.status == 401 && _token == null && account == null) return;
+        rethrow;
+      }
       _validateTransition(epoch, revision);
       await _eraseSession();
     }, validate: () => _validateTransition(epoch, revision));
@@ -386,6 +501,26 @@ class AccountException implements Exception {
   final String message;
   final int? status;
   AccountException(this.message, {this.status});
+
+  String forLanguage({required bool english}) {
+    final separator = message.indexOf(' / ');
+    if (separator >= 0) {
+      return english ? message.substring(separator + 3) : message.substring(0, separator);
+    }
+    if (!english) return message;
+    return switch (message) {
+      'Nieprawidłowy e-mail lub hasło.' => 'The email address or password is incorrect.',
+      'Nieprawidłowe hasło.' => 'Incorrect password.',
+      'Nie można utworzyć konta dla tych danych.' => 'An account could not be created with these details.',
+      'Sprawdź dane formularza. Hasło musi mieć 12–128 znaków.' => 'Check the form. The password must be 12–128 characters long.',
+      'Sprawdź dane zawodowe profilu i dopuszczalne wartości.' => 'Check the values in your professional profile.',
+      'Profil zmienił się. Wczytaj go ponownie przed zmianą.' => 'Your profile changed. Reload it before editing.',
+      'Za dużo prób. Spróbuj za 15 minut.' => 'Too many attempts. Try again in 15 minutes.',
+      'Zaloguj się ponownie.' => 'Sign in again.',
+      _ => message,
+    };
+  }
+
   @override
   String toString() => message;
 }

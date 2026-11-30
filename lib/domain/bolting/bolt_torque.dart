@@ -48,8 +48,19 @@ const kBoltNutFactors = <String, double>{
 };
 
 /// Jeden rozmiar śruby kołnierzowej wraz z szeregiem gwintu.
-class FlangeBoltSize {
+abstract interface class TorqueBoltSize {
+  String get label;
+  double get diameterMm;
+  double get stressAreaMm2;
+  String get threadDesignation;
+}
+
+class FlangeBoltSize implements TorqueBoltSize {
+  @override
+  double get stressAreaMm2 => tensileStressAreaMm2(this);
+
   /// Etykieta jak w katalogu kołnierzy (`flange_catalog.dart`), np. `1-1/8`.
+  @override
   final String label;
 
   /// Średnica nominalna w calach.
@@ -69,9 +80,11 @@ class FlangeBoltSize {
   );
 
   /// Średnica nominalna w milimetrach (dokładnie: cale × 25,4).
+  @override
   double get diameterMm => diameterIn * kMmPerInch;
 
   /// Oznaczenie gwintu, np. `5/8"-11 UNC`, `1-1/2"-8 UN`.
+  @override
   String get threadDesignation =>
       '$label"-$threadsPerInch ${series == '8UN' ? 'UN' : series}';
 }
@@ -93,6 +106,44 @@ const List<FlangeBoltSize> kFlangeBoltSizes = [
   FlangeBoltSize('1-7/8', 1.875, 8, '8UN'),
   FlangeBoltSize('2', 2.0, 8, '8UN'),
 ];
+
+/// Coarse metric threads, nominal tensile areas from ISO 898-1 Table 4.
+class MetricTorqueBolt implements TorqueBoltSize {
+  final int diameter;
+  final double pitchMm;
+  @override
+  final double stressAreaMm2;
+  const MetricTorqueBolt(this.diameter, this.pitchMm, this.stressAreaMm2);
+  @override
+  String get label => 'M$diameter';
+  @override
+  double get diameterMm => diameter.toDouble();
+  @override
+  String get threadDesignation =>
+      '$label × ${pitchMm == pitchMm.truncate() ? pitchMm.toInt() : pitchMm}';
+  // Minimum Rp0.2 in MPa per ISO 898-1 Table 3.
+  Map<String, int> get grades =>
+      {'8.8': diameter <= 16 ? 640 : 660, '10.9': 940};
+}
+
+const kMetricTorqueBolts = [
+  MetricTorqueBolt(8, 1.25, 36.6),
+  MetricTorqueBolt(10, 1.5, 58),
+  MetricTorqueBolt(12, 1.75, 84.3),
+  MetricTorqueBolt(14, 2, 115),
+  MetricTorqueBolt(16, 2, 157),
+  MetricTorqueBolt(18, 2.5, 192),
+  MetricTorqueBolt(20, 2.5, 245),
+  MetricTorqueBolt(22, 2.5, 303),
+  MetricTorqueBolt(24, 3, 353),
+  MetricTorqueBolt(27, 3, 459),
+  MetricTorqueBolt(30, 3.5, 561),
+  MetricTorqueBolt(36, 4, 817),
+];
+
+TorqueBoltSize? torqueBoltSize(String label) =>
+    kMetricTorqueBolts.where((b) => b.label == label).firstOrNull ??
+    flangeBoltSize(label);
 
 /// Rozmiar po etykiecie albo `null`, gdy go nie ma w [kFlangeBoltSizes].
 FlangeBoltSize? flangeBoltSize(String label) {
@@ -147,7 +198,7 @@ class BoltTorqueResult {
 /// [nutFactor] — współczynnik K (zależny od smaru),
 /// [preloadFraction] — docelowy ułamek SMYS (0 < frac ≤ 1).
 BoltTorqueResult boltTorque({
-  required FlangeBoltSize size,
+  required TorqueBoltSize size,
   required double smysMpa,
   required double nutFactor,
   required double preloadFraction,
@@ -162,7 +213,7 @@ BoltTorqueResult boltTorque({
     throw ArgumentError.value(
         preloadFraction, 'preloadFraction', 'oczekiwane 0 < frac ≤ 1');
   }
-  final asMm2 = tensileStressAreaMm2(size);
+  final asMm2 = size.stressAreaMm2;
   final fN = smysMpa * preloadFraction * asMm2;
   final tNm = nutFactor * fN * (size.diameterMm / 1000.0);
   return BoltTorqueResult(stressAreaMm2: asMm2, preloadN: fN, torqueNm: tNm);

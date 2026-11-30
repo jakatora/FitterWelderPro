@@ -1,3 +1,4 @@
+import '../widgets/workshop_app_bar.dart';
 import '../assistant/core/calculator_result_readback.dart';
 // ignore_for_file: prefer_const_constructors
 
@@ -17,6 +18,9 @@ import '../theme/app_theme.dart' show kTextMut;
 import '../utils/clipboard_helper.dart';
 import '../widgets/help_button.dart';
 import '../widgets/number_field.dart';
+import '../widgets/workspace_body.dart';
+import '../widgets/field_pair.dart';
+import '../widgets/field_caption.dart';
 
 // Heat input + preheat calculator for arc welding (SMAW / GMAW / FCAW / GTAW / SAW).
 // All arithmetic lives in lib/domain/welding/ (heat_input.dart, preheat.dart);
@@ -836,7 +840,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
       length: 2,
       child: Scaffold(
         backgroundColor: _kBg,
-        appBar: AppBar(
+        appBar: workshopAppBar(context,
           backgroundColor: _kCard,
           // Ta sama nazwa co kafel w menu SPAWACZ. Bez znaczka „PRO" —
           // narzędzie jest darmowe, a płatne rzeczy są ukryte całkowicie.
@@ -875,13 +879,13 @@ class _HeatInputScreenState extends State<HeatInputScreen>
             ],
           ),
         ),
-        body: TabBarView(
+        body: WorkspaceBody(child: TabBarView(
           controller: _assistantTabs,
           children: [
             _heatInputTab(hi, wpsMin, wpsMax, verdict),
             _preheatTab(preheat),
           ],
-        ),
+        )),
       ),
     );
   }
@@ -1010,28 +1014,21 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                 }),
               ),
               const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: _NumField(
+              FieldPair(
+                left: _NumField(
                       label: context.tr(pl: 'Napięcie', en: 'Voltage'),
                       ctrl: _voltsCtrl,
                       suffix: 'V',
                       rejectNegative: true,
                       onChanged: () => setState(() {}),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _NumField(
+                right: _NumField(
                       label: context.tr(pl: 'Prąd', en: 'Current'),
                       ctrl: _ampsCtrl,
                       suffix: 'A',
                       rejectNegative: true,
                       onChanged: () => setState(() {}),
                     ),
-                  ),
-                ],
               ),
               const SizedBox(height: 10),
               _NumField(
@@ -1052,10 +1049,8 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                 style: const TextStyle(fontSize: 11, color: _kTextSec),
               ),
               const SizedBox(height: 6),
-              Row(
-                children: [
-                  Expanded(
-                    child: _NumField(
+              FieldPair(
+                left: _NumField(
                       label:
                           context.tr(pl: 'Długość ściegu', en: 'Bead length'),
                       ctrl: _beadLenCtrl,
@@ -1063,18 +1058,13 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                       rejectNegative: true,
                       onChanged: () => setState(() {}),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _NumField(
+                right: _NumField(
                       label: context.tr(pl: 'Czas jarzenia', en: 'Arc time'),
                       ctrl: _arcTimeCtrl,
                       suffix: 's',
                       rejectNegative: true,
                       onChanged: () => setState(() {}),
                     ),
-                  ),
-                ],
               ),
               if (_measuredSpeed != null) ...[
                 const SizedBox(height: 6),
@@ -1194,28 +1184,21 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                 ),
               ),
               const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: _NumField(
+              FieldPair(
+                left: _NumField(
                       label: context.tr(pl: 'Min', en: 'Min'),
                       ctrl: _wpsMinCtrl,
                       suffix: _unit.label,
                       rejectNegative: true,
                       onChanged: () => setState(() => _wpsSource = null),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _NumField(
+                right: _NumField(
                       label: context.tr(pl: 'Max', en: 'Max'),
                       ctrl: _wpsMaxCtrl,
                       suffix: _unit.label,
                       rejectNegative: true,
                       onChanged: () => setState(() => _wpsSource = null),
                     ),
-                  ),
-                ],
               ),
               const SizedBox(height: 6),
               Align(
@@ -1281,25 +1264,18 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                     ),
                   ),
                   const SizedBox(width: 6),
-                  // Tap-target for welders in gloves: 32 px hit, 14 px glyph.
-                  InkResponse(
-                    onTap: () => _showHeatInputFormulaDialog(context),
-                    radius: 18,
-                    child: Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: Icon(
-                        Icons.info_outline,
-                        size: 14,
-                        color: _kTextMut,
-                      ),
-                    ),
+                  IconButton(
+                    tooltip: context.tr(pl: 'Wzór na energię liniową', en: 'Heat input formula'),
+                    onPressed: () => _showHeatInputFormulaDialog(context),
+                    icon: const Icon(Icons.info_outline, size: 20),
                   ),
                 ],
               ),
               const SizedBox(height: 12),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.end,
                 children: [
                   Text(
                     // P1-16: HI to 2 decimals — matches the precision welders
@@ -1312,7 +1288,6 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                       height: 1,
                     ),
                   ),
-                  const SizedBox(width: 6),
                   Text(
                     _unit.label,
                     style: const TextStyle(
@@ -1725,9 +1700,9 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                   Icon(Icons.local_fire_department_outlined,
                       color: severity, size: 22),
                   const SizedBox(width: 8),
-                  Text(
+                  Expanded(child: Text(
                     context.tr(
-                        pl: 'Carbon Equivalent (CE)',
+                        pl: 'Równoważnik węgla (CE)',
                         en: 'Carbon Equivalent (CE)'),
                     style: const TextStyle(
                       fontSize: 12,
@@ -1735,7 +1710,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                       color: _kTextSec,
                       letterSpacing: 0.8,
                     ),
-                  ),
+                  )),
                   const SizedBox(width: 6),
                   Tooltip(
                     message: context.tr(
@@ -2505,54 +2480,56 @@ class _NumField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasError = _invalid || _negative || _zero || _tooHigh;
-    return TextField(
-      controller: ctrl,
-      // No minus key on the pad (nothing here is negative), but a field that
-      // FLAGS a negative (rejectNegative) lets a pasted '-' through, so the
-      // welder sees "must be > 0" instead of the sign silently vanishing.
-      keyboardType: numberKeyboard(),
-      inputFormatters: numberInputFormatters(signed: rejectNegative),
-      onChanged: (_) => onChanged(),
-      style: const TextStyle(color: Color(0xFFE7ECF3)),
-      decoration: InputDecoration(
-        labelText: label,
-        labelStyle: const TextStyle(color: _kTextSec, fontSize: 12),
-        suffixText: suffix,
-        suffixStyle: const TextStyle(color: _kTextMut, fontSize: 11),
-        filled: true,
-        fillColor: _kBg,
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-        helperText: helper,
-        helperMaxLines: 3,
-        helperStyle: const TextStyle(color: _kTextMut, fontSize: 10.5),
-        errorText: !hasError
-            ? null
-            : _negative || _zero
-                ? context.tr(
-                    pl: 'Wartość musi być > 0',
-                    en: 'Value must be > 0',
-                  )
-                : _tooHigh
-                    ? context.tr(
-                        pl: 'Wartość musi być ≤ ${_fmtMax(maxValue!)}',
-                        en: 'Value must be ≤ ${_fmtMax(maxValue!)}',
-                      )
-                    : context.tr(
-                        pl: 'Nieprawidłowa liczba', en: 'Invalid number'),
-        errorStyle: const TextStyle(fontSize: 10),
-        errorMaxLines: 2,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: _kBorder),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: _kBorder),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: _kAccent, width: 1.2),
+    return FieldCaption(
+      label: label,
+      helper: helper,
+      builder: (fieldLabel, fieldHelper) => TextField(
+        controller: ctrl,
+        // No minus key on the pad (nothing here is negative), but a field that
+        // FLAGS a negative (rejectNegative) lets a pasted '-' through, so the
+        // welder sees "must be > 0" instead of the sign silently vanishing.
+        keyboardType: numberKeyboard(),
+        inputFormatters: numberInputFormatters(signed: rejectNegative),
+        onChanged: (_) => onChanged(),
+        style: const TextStyle(color: Color(0xFFE7ECF3)),
+        decoration: InputDecoration(
+          labelText: fieldLabel,
+          labelStyle: const TextStyle(color: _kTextSec, fontSize: 12),
+          suffixText: suffix,
+          suffixStyle: const TextStyle(color: _kTextMut, fontSize: 11),
+          filled: true,
+          fillColor: _kBg,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 12,
+          ),
+          helperText: fieldHelper,
+          helperMaxLines: 3,
+          helperStyle: const TextStyle(color: _kTextMut, fontSize: 10.5),
+          errorText: !hasError
+              ? null
+              : _negative || _zero
+              ? context.tr(pl: 'Wartość musi być > 0', en: 'Value must be > 0')
+              : _tooHigh
+              ? context.tr(
+                  pl: 'Wartość musi być ≤ ${_fmtMax(maxValue!)}',
+                  en: 'Value must be ≤ ${_fmtMax(maxValue!)}',
+                )
+              : context.tr(pl: 'Nieprawidłowa liczba', en: 'Invalid number'),
+          errorStyle: const TextStyle(fontSize: 10),
+          errorMaxLines: 2,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide(color: _kBorder),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide(color: _kBorder),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide(color: _kAccent, width: 1.2),
+          ),
         ),
       ),
     );

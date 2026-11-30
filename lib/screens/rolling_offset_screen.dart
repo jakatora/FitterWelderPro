@@ -1,5 +1,7 @@
+import '../widgets/workshop_app_bar.dart';
 import '../assistant/core/calculator_result_readback.dart';
 import 'package:flutter/material.dart';
+import '../widgets/workspace_body.dart';
 
 import '../data/elbow_takeouts.dart';
 import '../domain/fitter/rolling_offset.dart';
@@ -369,8 +371,8 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen>
         if (discard && mounted) nav.pop();
       },
       child: Scaffold(
-        appBar: AppBar(
-          title: Text(context.tr(pl: 'Rolling Offset', en: 'Rolling Offset')),
+        appBar: workshopAppBar(context,
+          title: Text(context.tr(pl: 'Odsadzka przestrzenna', en: 'Rolling offset')),
           actions: [
             // P1-04: explicit reset of every controller + chip state. 48 dp
             // tap target via default IconButton constraints.
@@ -382,7 +384,7 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen>
             HelpButton(help: kHelpRollingOffset),
           ],
         ),
-        body: SingleChildScrollView(
+        body: WorkspaceBody(maxWidth: 760, child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -409,23 +411,21 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen>
 
               _sectionLabel(context.tr(pl: 'DANE WEJŚCIOWE', en: 'INPUT DATA')),
               const SizedBox(height: 12),
-              Row(children: [
-                Expanded(
-                    child: _field(_riseController,
-                        label: context.tr(
-                            pl: 'Rise (odchylenie pionowe)',
-                            en: 'Rise (vertical offset)'),
-                        suffix: 'mm')),
-                const SizedBox(width: 12),
-                Expanded(
-                    child: _field(_spreadController,
-                        label: context.tr(
-                            pl: 'Spread (odchylenie boczne)',
-                            en: 'Spread (lateral offset)'),
-                        suffix: 'mm',
-                        textInputAction: TextInputAction.done,
-                        onSubmitted: (_) => _calculate())),
-              ]),
+              LayoutBuilder(builder: (context, constraints) {
+                final rise = _field(_riseController,
+                    label: context.tr(pl: 'Rise (odchylenie pionowe)', en: 'Rise (vertical offset)'),
+                    suffix: 'mm');
+                final spread = _field(_spreadController,
+                    label: context.tr(pl: 'Spread (odchylenie boczne)', en: 'Spread (lateral offset)'),
+                    suffix: 'mm', textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => _calculate());
+                if (constraints.maxWidth < 500 * MediaQuery.textScalerOf(context).scale(1)) {
+                  return Column(children: [rise, const SizedBox(height: 10), spread]);
+                }
+                return Row(children: [
+                  Expanded(child: rise), const SizedBox(width: 12), Expanded(child: spread),
+                ]);
+              }),
               const SizedBox(height: 16),
 
               _sectionLabel(context.tr(
@@ -597,7 +597,7 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen>
               _guide(),
             ],
           ),
-        ),
+        )),
       ),
     );
   }
@@ -674,7 +674,13 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen>
     return TextField(
       controller: ctrl,
       readOnly: true,
+      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+        color: Theme.of(context).colorScheme.primary,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
       decoration: InputDecoration(
+        hintText: '—',
+        floatingLabelBehavior: FloatingLabelBehavior.always,
         labelText: label,
         suffixText: suffix,
         border: const OutlineInputBorder(),

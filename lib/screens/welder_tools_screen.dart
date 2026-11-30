@@ -1,8 +1,10 @@
 // ignore_for_file: prefer_const_constructors
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 
 import '../assistant/core/tool_bridge.dart';
 import '../domain/welding/purge.dart';
+import '../widgets/field_pair.dart';
 import '../domain/welding/pressure_conversion.dart';
 import '../domain/welding/welder_calculator_input.dart';
 import '../domain/welding/shielding_gas.dart';
@@ -13,6 +15,8 @@ import '../utils/clipboard_helper.dart';
 import '../utils/decimal_input_text.dart';
 import '../widgets/help_button.dart';
 import '../widgets/number_field.dart';
+import '../widgets/workspace_body.dart';
+import '../widgets/field_caption.dart';
 
 // All arithmetic of these calculators lives in lib/domain/welding/ — this
 // screen only parses the fields and renders the results.
@@ -154,7 +158,7 @@ class _WelderToolsScreenState extends State<WelderToolsScreen>
       child: Builder(builder: (tabContext) {
         _tabs = DefaultTabController.of(tabContext);
         return Scaffold(
-          appBar: AppBar(
+          appBar: workshopAppBar(context,
             title: Text(context.tr(
                 pl: 'Gaz, formowanie i timer', en: 'Gas, purge and timer')),
             actions: [HelpButton(help: kHelpWelderTools)],
@@ -168,12 +172,12 @@ class _WelderToolsScreenState extends State<WelderToolsScreen>
               ],
             ),
           ),
-          body: TabBarView(children: [
+          body: WorkspaceBody(child: TabBarView(children: [
             _GasConsumptionTab(key: _gasKey),
             _O2PurgeTab(key: _purgeKey),
             _WeldTimerTab(key: _timerKey),
             _PressureConverterTab(key: _pressureKey),
-          ]),
+          ])),
         );
       }),
     );
@@ -192,12 +196,22 @@ class _NumField extends StatelessWidget {
   final bool decimal;
   const _NumField({required this.ctrl, required this.label, this.hint, this.unit, this.helper, this.onChanged, this.decimal = true});
   @override
-  Widget build(BuildContext context) => TextField(
-    controller: ctrl,
-    keyboardType: numberKeyboard(decimal: decimal),
-    inputFormatters: numberInputFormatters(decimal: decimal),
-    decoration: InputDecoration(labelText: label, hintText: hint, suffixText: unit, helperText: helper, helperMaxLines: 3),
-    onChanged: (_) => onChanged?.call(),
+  Widget build(BuildContext context) => FieldCaption(
+    label: label,
+    helper: helper,
+    builder: (fieldLabel, fieldHelper) => TextField(
+      controller: ctrl,
+      keyboardType: numberKeyboard(decimal: decimal),
+      inputFormatters: numberInputFormatters(decimal: decimal),
+      decoration: InputDecoration(
+        labelText: fieldLabel,
+        hintText: hint,
+        suffixText: unit,
+        helperText: fieldHelper,
+        helperMaxLines: 3,
+      ),
+      onChanged: (_) => onChanged?.call(),
+    ),
   );
 }
 
@@ -231,16 +245,18 @@ class _RRow extends StatelessWidget {
       children: [
         Expanded(child: Text(label, style: const TextStyle(fontSize: 12, color: _kSec))),
         // Long-press the numeric value to copy it (gloves + small keys → no retyping).
-        CopyOnLongPress(
+        const SizedBox(width: 8),
+        Flexible(flex: 2, child: CopyOnLongPress(
           value: value,
           label: label.isEmpty ? null : label,
-          child: Text(value, style: TextStyle(
+          child: Text(value, textAlign: TextAlign.end, style: TextStyle(
+            fontFeatures: const [FontFeature.tabularFigures()],
             fontSize: primary ? 22 : 14,
             fontWeight: primary ? FontWeight.w800 : FontWeight.w600,
             color: color ?? (primary ? _kOrange : const Color(0xFFE7ECF3)),
             letterSpacing: primary ? -0.4 : 0,
           )),
-        ),
+        )),
       ],
     ),
   );
@@ -280,7 +296,7 @@ class _NoteText extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(top: 6),
-    child: Text(t, style: const TextStyle(fontSize: 11, color: _kSec, height: 1.4)),
+    child: Text(t, style: const TextStyle(fontSize: 12, color: _kSec, height: 1.45)),
   );
 }
 
@@ -317,7 +333,7 @@ class _SecLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(top: 16, bottom: 6),
-    child: Text(t.toUpperCase(), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: _kMuted, letterSpacing: 1.2)),
+    child: Text(t.toUpperCase(), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _kSec, letterSpacing: 0.6)),
   );
 }
 
@@ -400,6 +416,9 @@ class _O2PurgeTabState extends State<_O2PurgeTab>
         case PurgeInputError.target:
           _error = _tr('Cel musi być > 0 ppm — model wykładniczy nigdy nie osiąga zera',
                        'Target must be > 0 ppm — the exponential model never reaches zero'); return;
+        case PurgeInputError.outOfRange:
+          _error = _tr('Wynik poza zakresem obliczeń. Sprawdź wartości i jednostki.', 'The result is outside the calculation range. Check the values and units.');
+          return;
         case PurgeInputError.targetNotBelowInitial:
           _error = _tr('Cel musi być niższy od stężenia startowego',
                        'Target must be lower than the initial concentration'); return;
@@ -417,8 +436,9 @@ class _O2PurgeTabState extends State<_O2PurgeTab>
   }
 
   String _fmtTime(double sec) {
-    final m = (sec / 60).floor();
-    final s = (sec % 60).round();
+    final total = sec.ceil();
+    final m = total ~/ 60;
+    final s = total % 60;
     return m > 0 ? '${m}m ${s}s' : '${s}s';
   }
 
@@ -434,21 +454,19 @@ class _O2PurgeTabState extends State<_O2PurgeTab>
         'Example targets: pharma < 20 ppm O₂, industry < 100 ppm O₂ — '
         'not code limits; the project specification / WPS is binding.',
       )),
-      Row(children: [
-        Expanded(child: _NumField(ctrl: _odCtrl, label: 'OD (mm)', hint: '60.3', unit: 'mm', onChanged: _calc)),
-        const SizedBox(width: 10),
-        Expanded(child: _NumField(ctrl: _tCtrl, label: 't (mm)', hint: '2.0', unit: 'mm', onChanged: _calc)),
-      ]),
+      FieldPair(
+        left: _NumField(ctrl: _odCtrl, label: 'OD (mm)', hint: '60.3', unit: 'mm', onChanged: _calc),
+        right: _NumField(ctrl: _tCtrl, label: 't (mm)', hint: '2.0', unit: 'mm', onChanged: _calc),
+      ),
       const SizedBox(height: 10),
       _NumField(ctrl: _lCtrl, label: _tr('Długość odcinka do purge (mm)', 'Section length to purge (mm)'), hint: '1000', unit: 'mm', onChanged: _calc),
       const SizedBox(height: 10),
       _NumField(ctrl: _qCtrl, label: _tr('Przepływ gazu Q (L/min)', 'Gas flow Q (L/min)'), hint: '10', unit: 'L/min', onChanged: _calc),
       const SizedBox(height: 10),
-      Row(children: [
-        Expanded(child: _NumField(ctrl: _c0Ctrl, label: _tr('Stężenie startowe (ppm)', 'Initial concentration (ppm)'), hint: '210000', helper: _tr('Powietrze = 210 000 ppm', 'Air = 210 000 ppm'), onChanged: _calc)),
-        const SizedBox(width: 10),
-        Expanded(child: _NumField(ctrl: _targetCtrl, label: _tr('Cel (ppm O₂)', 'Target (ppm O₂)'), hint: '20', onChanged: _calc)),
-      ]),
+      FieldPair(
+        left: _NumField(ctrl: _c0Ctrl, label: _tr('Stężenie startowe (ppm)', 'Initial O₂ (ppm)'), hint: '210000', helper: _tr('Powietrze = 210 000 ppm', 'Air = 210 000 ppm'), onChanged: _calc),
+        right: _NumField(ctrl: _targetCtrl, label: _tr('Cel (ppm O₂)', 'Target (ppm O₂)'), hint: '20', onChanged: _calc),
+      ),
       const SizedBox(height: 14),
       if (_estimate != null) _ResultCard(rows: [
         _RRow(_tr('Objętość odcinka', 'Section volume'), '${_estimate!.volumeL.toStringAsFixed(3)} L'),
@@ -474,13 +492,16 @@ class _O2PurgeTabState extends State<_O2PurgeTab>
           width: double.infinity,
           height: 56,
           child: OutlinedButton.icon(
-            onPressed: () => startPurgeCountdown(context,
-                Duration(milliseconds: (_estimate!.timeSec * 1000).round())),
+            onPressed: _estimate!.timeSec <= WeldTimerService.maxPurgeSeconds
+                ? () => startPurgeCountdown(context, Duration(seconds: _estimate!.timeSec.ceil()))
+                : null,
             icon: const Icon(Icons.timer_outlined),
             label: Text(_tr('Start timera purge (${_fmtTime(_estimate!.timeSec)})',
                 'Start purge timer (${_fmtTime(_estimate!.timeSec)})')),
           ),
         ),
+        if (_estimate!.timeSec > WeldTimerService.maxPurgeSeconds)
+          _NoteText(_tr('Minutnik obsługuje czas do 24 h.', 'The timer supports durations up to 24 h.')),
       ]),
       if (_error != null) _ErrBox(_error!),
       const _Disclaimer(),
@@ -618,25 +639,27 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab>
           'gas in a cylinder ≈ water capacity × (pressure − reserve).',
         )),
         _SecLabel(_tr('Parametry spawania', 'Welding parameters')),
-        Row(children: [
-          Expanded(child: _NumField(ctrl: _nCtrl, label: _tr('Liczba spoin', 'Number of welds'), hint: '20', onChanged: _calc)),
-          const SizedBox(width: 10),
-          Expanded(child: _NumField(ctrl: _tCtrl, label: _tr('Czas na spoinę (min)', 'Time per weld (min)'), hint: '5', unit: 'min', onChanged: _calc)),
-        ]),
+        FieldPair(
+          minColumnWidth: 200,
+          left: _NumField(ctrl: _nCtrl, label: _tr('Liczba spoin', 'Number of welds'), hint: '20', onChanged: _calc),
+          right: _NumField(ctrl: _tCtrl, label: _tr('Czas na spoinę (min)', 'Time per weld (min)'), hint: '5', unit: 'min', onChanged: _calc),
+        ),
         const SizedBox(height: 10),
-        Row(children: [
-          Expanded(child: _NumField(ctrl: _torchCtrl, label: _tr('Torch Q (L/min)', 'Torch Q (L/min)'), hint: '10', unit: 'L/min', onChanged: _calc)),
-          const SizedBox(width: 10),
-          Expanded(child: _NumField(ctrl: _preCtrl, label: _tr('Pre-flow (s)', 'Pre-flow (s)'), hint: '5', unit: 's', onChanged: _calc)),
-          const SizedBox(width: 10),
-          Expanded(child: _NumField(ctrl: _postCtrl, label: _tr('Post-flow (s)', 'Post-flow (s)'), hint: '10', unit: 's', onChanged: _calc)),
-        ]),
+        _NumField(
+          ctrl: _torchCtrl,
+          label: _tr('Przepływ gazu na palnik', 'Torch gas flow'),
+          hint: '10', unit: 'L/min', onChanged: _calc,
+        ),
+        const SizedBox(height: 10),
+        FieldPair(
+          left: _NumField(ctrl: _preCtrl, label: _tr('Przed spawaniem', 'Pre-flow'), hint: '5', unit: 's', onChanged: _calc),
+          right: _NumField(ctrl: _postCtrl, label: _tr('Po spawaniu', 'Post-flow'), hint: '10', unit: 's', onChanged: _calc),
+        ),
         _SecLabel(_tr('Purge (jeśli dotyczy)', 'Purge (if applicable)')),
-        Row(children: [
-          Expanded(child: _NumField(ctrl: _purgeCtrl, label: _tr('Purge Q (L/min)', 'Purge Q (L/min)'), hint: '10', unit: 'L/min', onChanged: _calc)),
-          const SizedBox(width: 10),
-          Expanded(child: _NumField(ctrl: _purgeTCtrl, label: _tr('Czas purge (min)', 'Purge time (min)'), hint: '2', unit: 'min', onChanged: _calc)),
-        ]),
+        FieldPair(
+          left: _NumField(ctrl: _purgeCtrl, label: _tr('Purge Q (L/min)', 'Purge Q (L/min)'), hint: '10', unit: 'L/min', onChanged: _calc),
+          right: _NumField(ctrl: _purgeTCtrl, label: _tr('Czas purge (min)', 'Purge time (min)'), hint: '2', unit: 'min', onChanged: _calc),
+        ),
         if (_purgeNote != null) _NoteText(_purgeNote!),
         _SecLabel(_tr('Butla', 'Cylinder')),
         Wrap(spacing: 8, children: [
@@ -652,11 +675,10 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab>
             ),
         ]),
         const SizedBox(height: 8),
-        Row(children: [
-          Expanded(child: _NumField(ctrl: _waterCtrl, label: _tr('Pojemność wodna butli', 'Cylinder water capacity'), hint: '50', unit: 'L', onChanged: _calc)),
-          const SizedBox(width: 10),
-          Expanded(child: _NumField(ctrl: _pressureCtrl, label: _tr('Ciśnienie napełnienia', 'Fill pressure'), hint: '200', unit: 'bar', onChanged: _calc)),
-        ]),
+        FieldPair(
+          left: _NumField(ctrl: _waterCtrl, label: _tr('Pojemność wodna butli', 'Cylinder water capacity'), hint: '50', unit: 'L', onChanged: _calc),
+          right: _NumField(ctrl: _pressureCtrl, label: _tr('Ciśnienie napełnienia', 'Fill pressure'), hint: '200', unit: 'bar', onChanged: _calc),
+        ),
         const SizedBox(height: 10),
         _NumField(
           ctrl: _reserveCtrl,
@@ -791,6 +813,9 @@ Future<bool> confirmWeldTimerInterrupt(
 Future<bool> startPurgeCountdown(BuildContext context, Duration duration,
     {WeldTimerService? service}) async {
   final timer = service ?? WeldTimerService.instance;
+  if (duration <= Duration.zero || duration > const Duration(seconds: WeldTimerService.maxPurgeSeconds)) {
+    return false;
+  }
   if (timer.hasProgress && !await confirmWeldTimerInterrupt(context, timer)) {
     return false;
   }
@@ -941,11 +966,10 @@ class _WeldTimerTabState extends State<_WeldTimerTab> {
 
         // Parametry
         if (mode == WeldTimerMode.cool) ...[
-          Row(children: [
-            Expanded(child: _NumField(ctrl: _maxTempCtrl, label: _tr('Maks. temp. międzyściegowa z WPS (°C)', 'Max. interpass temp. from WPS (°C)'), hint: '150', unit: '°C', onChanged: _applyMaxTemp)),
-            const SizedBox(width: 10),
-            Expanded(child: _NumField(ctrl: _coolTimeCtrl, label: _tr('Czas chłodz. (min)', 'Cool time (min)'), hint: '2', unit: 'min', onChanged: _applyCoolTime)),
-          ]),
+          FieldPair(
+            left: _NumField(ctrl: _maxTempCtrl, label: _tr('Maks. temp. międzyściegowa z WPS (°C)', 'Max. interpass temp. from WPS (°C)'), hint: '150', unit: '°C', onChanged: _applyMaxTemp),
+            right: _NumField(ctrl: _coolTimeCtrl, label: _tr('Czas chłodz. (min)', 'Cool time (min)'), hint: '2', unit: 'min', onChanged: _applyCoolTime),
+          ),
           const SizedBox(height: 12),
         ],
         if (mode == WeldTimerMode.purge) ...[
@@ -1001,8 +1025,8 @@ class _WeldTimerTabState extends State<_WeldTimerTab> {
         const SizedBox(height: 16),
 
         // Przyciski — duże, pod rękawice.
-        Row(children: [
-          Expanded(child: SizedBox(
+        FieldPair(
+          left: SizedBox(
             height: kWeldTimerButtonHeight,
             child: ElevatedButton.icon(
               onPressed: running ? _timer.pause : _timer.start,
@@ -1014,9 +1038,8 @@ class _WeldTimerTabState extends State<_WeldTimerTab> {
                 style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
               ),
             ),
-          )),
-          const SizedBox(width: 10),
-          SizedBox(
+          ),
+          right: SizedBox(
             height: kWeldTimerButtonHeight,
             child: OutlinedButton.icon(
               onPressed: _timer.reset,
@@ -1024,7 +1047,7 @@ class _WeldTimerTabState extends State<_WeldTimerTab> {
               label: Text(_tr('Reset', 'Reset'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
             ),
           ),
-        ]),
+        ),
         if (target != null) ...[
           const SizedBox(height: 8),
           _NoteText(_tr(
@@ -1126,23 +1149,38 @@ class _PressureConverterTabState extends State<_PressureConverterTab> implements
         'Gauges show gauge pressure (barg); absolute (bara) = barg + about 1.013 bar. '
         'atm = standard atmosphere (1.01325 bar), kgf/cm² = technical atmosphere (0.980665 bar).',
       )),
-      Row(children: [
-        Expanded(child: TextField(
-          controller: _valCtrl,
-          keyboardType: numberKeyboard(),
-          inputFormatters: numberInputFormatters(),
-          decoration: InputDecoration(labelText: _tr('Wartość', 'Value')),
-          onChanged: (_) => _calc(),
-        )),
-        const SizedBox(width: 10),
-        Expanded(child: DropdownButtonFormField<String>(
-          key: ValueKey(_fromUnit),
-          initialValue: _fromUnit,
-          decoration: InputDecoration(labelText: _tr('Jednostka', 'Unit')),
-          items: _toBar.keys.map((u) => DropdownMenuItem(value: u, child: Text(u))).toList(),
-          onChanged: (v) { setState(() => _fromUnit = v ?? 'bar'); _calc(); },
-        )),
-      ]),
+      FieldPair(
+        left: FieldCaption(
+          label: _tr('Wartość', 'Value'),
+          builder: (fieldLabel, _) => TextField(
+            controller: _valCtrl,
+            keyboardType: numberKeyboard(),
+            inputFormatters: numberInputFormatters(),
+            decoration: InputDecoration(labelText: fieldLabel),
+            onChanged: (_) => _calc(),
+          ),
+        ),
+        right: FieldCaption(
+          label: _tr('Jednostka', 'Unit'),
+          builder: (fieldLabel, _) => DropdownButtonFormField<String>(
+            isDense: !FieldCaption.expandedFor(context),
+            itemHeight: FieldCaption.expandedFor(context)
+                ? null
+                : kMinInteractiveDimension,
+            isExpanded: true,
+            key: ValueKey(_fromUnit),
+            initialValue: _fromUnit,
+            decoration: InputDecoration(labelText: fieldLabel),
+            items: _toBar.keys
+                .map((u) => DropdownMenuItem(value: u, child: Text(u)))
+                .toList(),
+            onChanged: (v) {
+              setState(() => _fromUnit = v ?? 'bar');
+              _calc();
+            },
+          ),
+        ),
+      ),
       const SizedBox(height: 14),
       if (_results != null) _ResultCard(rows: [
         for (final e in _results!.entries) _RRow(e.key, e.value, primary: e.key == _fromUnit),

@@ -1,4 +1,7 @@
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
+import '../widgets/workspace_body.dart';
+import '../widgets/fitter_size_sheet.dart';
 
 import '../i18n/app_language.dart';
 import '../assistant/core/tool_bridge.dart';
@@ -32,7 +35,7 @@ class _DnMmScreenState extends State<DnMmScreen>
   final _mmCtrl = TextEditingController();
   final _mmFocus = FocusNode();
   final _searchFocus = FocusNode();
-  String _q = '';
+  final _searchCtrl = TextEditingController();
   int? _highlightedDn;
   @override
   String get toolId => 'dn_mm';
@@ -49,7 +52,7 @@ class _DnMmScreenState extends State<DnMmScreen>
     setState(() {
       _dnCtrl.text = '$dn';
       _mmCtrl.clear();
-      _q = '';
+      _searchCtrl.clear();
       _highlightedDn = dn;
     });
     return {};
@@ -67,13 +70,14 @@ class _DnMmScreenState extends State<DnMmScreen>
   void dispose() {
     _dnCtrl.dispose();
     _mmCtrl.dispose();
+    _searchCtrl.dispose();
     _mmFocus.dispose();
     _searchFocus.dispose();
     super.dispose();
   }
 
   List<NpsRow> _filter() {
-    final q = _q.trim().toLowerCase();
+    final q = _searchCtrl.text.trim().toLowerCase();
     int? dn = int.tryParse(_dnCtrl.text.trim());
     double? mm = parseDecimal(_mmCtrl.text);
 
@@ -94,7 +98,7 @@ class _DnMmScreenState extends State<DnMmScreen>
     setState(() {
       _dnCtrl.clear();
       _mmCtrl.clear();
-      _q = '';
+      _searchCtrl.clear();
       _highlightedDn = null;
     });
   }
@@ -103,8 +107,8 @@ class _DnMmScreenState extends State<DnMmScreen>
   Widget build(BuildContext context) {
     final rows = _filter();
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('DN-MM'),
+      appBar: workshopAppBar(context,
+        title: Text(context.tr(pl: 'Średnice rur', en: 'Pipe sizes')),
         actions: [
           HelpButton(help: kHelpDnMm),
           IconButton(
@@ -113,7 +117,7 @@ class _DnMmScreenState extends State<DnMmScreen>
               onPressed: _clear),
         ],
       ),
-      body: Padding(
+      body: WorkspaceBody(maxWidth: 760, child: Padding(
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 12 + MediaQuery.viewPaddingOf(context).bottom),
         child: Column(
@@ -129,7 +133,7 @@ class _DnMmScreenState extends State<DnMmScreen>
                     decoration: InputDecoration(
                         labelText: 'DN',
                         hintText: context.tr(pl: 'np. 50', en: 'e.g. 50')),
-                    onChanged: (_) => setState(() {}),
+                    onChanged: (_) => setState(() => _highlightedDn = null),
                     onSubmitted: (_) => _mmFocus.requestFocus(),
                   ),
                 ),
@@ -144,7 +148,7 @@ class _DnMmScreenState extends State<DnMmScreen>
                     decoration: InputDecoration(
                         labelText: 'OD [mm]',
                         hintText: context.tr(pl: 'np. 60,3', en: 'e.g. 60.3')),
-                    onChanged: (_) => setState(() {}),
+                    onChanged: (_) => setState(() => _highlightedDn = null),
                     onSubmitted: (_) => _searchFocus.requestFocus(),
                   ),
                 ),
@@ -152,16 +156,18 @@ class _DnMmScreenState extends State<DnMmScreen>
             ),
             const SizedBox(height: 10),
             TextField(
+              controller: _searchCtrl,
               focusNode: _searchFocus,
               textInputAction: TextInputAction.search,
               decoration: InputDecoration(
                   labelText: context.tr(
                       pl: 'Szukaj (NPS/DN/OD/R)', en: 'Search (NPS/DN/OD/R)'),
                   prefixIcon: const Icon(Icons.search)),
-              onChanged: (v) => setState(() => _q = v),
+              onChanged: (_) => setState(() => _highlightedDn = null),
               onSubmitted: (_) => FocusScope.of(context).unfocus(),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 4),
+            if (rows.isNotEmpty) const FitterTableHint(),
             Expanded(
               child: rows.isEmpty
                   ? Center(
@@ -170,7 +176,7 @@ class _DnMmScreenState extends State<DnMmScreen>
                         child: Text(
                           (_dnCtrl.text.trim().isEmpty &&
                                   _mmCtrl.text.trim().isEmpty &&
-                                  _q.trim().isEmpty)
+                                  _searchCtrl.text.trim().isEmpty)
                               ? context.tr(
                                   pl:
                                       'Wpisz DN, OD [mm] lub szukaj, aby zobaczyć wymiary.',
@@ -180,7 +186,7 @@ class _DnMmScreenState extends State<DnMmScreen>
                                   pl: 'Brak wyników dla podanych kryteriów.',
                                   en: 'No results for the given criteria.'),
                           textAlign: TextAlign.center,
-                          style: const TextStyle(color: Colors.white70),
+                          style: Theme.of(context).textTheme.bodyMedium,
                         ),
                       ),
                     )
@@ -188,7 +194,7 @@ class _DnMmScreenState extends State<DnMmScreen>
             ),
           ],
         ),
-      ),
+      )),
     );
   }
 
@@ -198,10 +204,13 @@ class _DnMmScreenState extends State<DnMmScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SingleChildScrollView(
+          LayoutBuilder(builder: (context, constraints) => SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            child: DataTable(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: constraints.maxWidth),
+              child: DataTable(
               columnSpacing: 18,
+              showCheckboxColumn: false,
               columns: [
                 const DataColumn(label: Text('NPS')),
                 const DataColumn(label: Text('DN')),
@@ -213,6 +222,20 @@ class _DnMmScreenState extends State<DnMmScreen>
                 for (final r in rows)
                   DataRow(
                     selected: _highlightedDn == r.dn,
+                    onSelectChanged: (_) => showFitterSizeSheet(context,
+                      title: 'DN ${r.dn} · NPS ${r.nps}',
+                      subtitle: _seriesLabel(context, r.series),
+                      readings: [
+                        (context.tr(pl: 'Średnica zewnętrzna (OD)', en: 'Outside diameter (OD)'), '${fmt(r.odMm)} mm'),
+                        (context.tr(pl: 'Promień kolana LR (R)', en: 'LR elbow radius (R)'), '${fmt(r.rMm)} mm'),
+                      ],
+                      note: switch (r.series) {
+                        OdSeries.en2 || OdSeries.en3 || OdSeries.other => context.tr(
+                          pl: 'Promień jest orientacyjny dla tej serii. Sprawdź kartę kolana.',
+                          en: 'The radius is indicative for this series. Check the elbow datasheet.'),
+                        _ => null,
+                      },
+                    ),
                     // Long-press a reference row to copy it as a
                     // single line (e.g. into a chat/SMS to a foreman).
                     // copyToClipboard already fires Haptic.copied().
@@ -232,6 +255,7 @@ class _DnMmScreenState extends State<DnMmScreen>
               ],
             ),
           ),
+          )),
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
             child: Text(
@@ -243,7 +267,7 @@ class _DnMmScreenState extends State<DnMmScreen>
                     'For EN s.2 / s.3 and "other" it is indicative only — check the elbow datasheet. '
                     'NPS 3 1/2" is DN90.',
               ),
-              style: const TextStyle(color: Colors.white70, fontSize: 12),
+              style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
         ],

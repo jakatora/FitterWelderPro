@@ -17,6 +17,7 @@
 //   zamknięciu ekranu;
 // * odczyty z tej samej minuty to remis — ekran mówi o nim wprost.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -37,6 +38,8 @@ import '../../widgets/local_record_scope.dart';
 import '../../widgets/number_field.dart';
 import '../quotes/quote_widgets.dart' show FieldPair, QuoteNotice, QuoteSection;
 import 'confined_space_store.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 
 /// Udostępnienie tekstu — wstrzykiwane w testach.
 typedef ConfinedSpaceShareText = Future<void> Function(
@@ -654,7 +657,7 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
     final a = _assess();
     final today = hotWorkDate(widget.now());
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(pl: 'Protokół wejścia', en: 'Entry record')),
         actions: [
           IconButton(
@@ -675,7 +678,7 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
           ),
         ],
       ),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         key: const ValueKey('cs-edit-list'),
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -722,18 +725,20 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
           QuoteSection(
             title: context.tr(pl: 'Uwagi', en: 'Notes'),
             children: [
-              TextField(
-                key: const ValueKey('cs-f-notes'),
-                controller: _notes,
-                minLines: 2,
-                maxLines: 6,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: InputDecoration(
-                  labelText: context.tr(
-                      pl: 'Dodatkowe zabezpieczenia, ustalenia',
-                      en: 'Extra precautions, arrangements'),
+              FieldCaption(
+                label: context.tr(
+                  pl: 'Dodatkowe zabezpieczenia, ustalenia',
+                  en: 'Extra precautions, arrangements',
                 ),
-                onChanged: (t) => _set((r) => r.copyWith(notes: t)),
+                builder: (fieldLabel, _) => TextField(
+                  key: const ValueKey('cs-f-notes'),
+                  controller: _notes,
+                  minLines: 2,
+                  maxLines: 6,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: InputDecoration(labelText: fieldLabel),
+                  onChanged: (t) => _set((r) => r.copyWith(notes: t)),
+                ),
               ),
             ],
           ),
@@ -745,23 +750,32 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
             text: confinedSpaceDisclaimer(en: en),
           ),
         ],
-      ),
+      )),
     );
   }
 
   Widget _text(String key, TextEditingController c, String label,
       ValueChanged<String> onChanged,
-      {int maxLines = 1, String? hint}) {
+      {int maxLines = 1, String? hint, String? helper}) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: TextField(
-        key: ValueKey('cs-f-$key'),
-        controller: c,
-        minLines: 1,
-        maxLines: maxLines,
-        textCapitalization: TextCapitalization.sentences,
-        decoration: InputDecoration(labelText: label, hintText: hint),
-        onChanged: onChanged,
+      child: FieldCaption(
+        label: label,
+        helper: helper,
+        builder: (fieldLabel, fieldHelper) => TextField(
+          key: ValueKey('cs-f-$key'),
+          controller: c,
+          minLines: 1,
+          maxLines: maxLines,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: InputDecoration(
+            labelText: fieldLabel,
+            hintText: hint,
+            helperText: fieldHelper,
+            helperMaxLines: 5,
+          ),
+          onChanged: onChanged,
+        ),
       ),
     );
   }
@@ -782,9 +796,10 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
             'location',
             _location,
             context.tr(
-                pl: 'Przestrzeń (zbiornik, aparat, rurociąg, studzienka; właz)',
-                en: 'Space (tank, vessel, pipe, manhole; entry point)'),
-            (t) => _set((r) => r.copyWith(location: t))),
+                pl: 'Przestrzeń i miejsce wejścia',
+                en: 'Space and entry point'),
+            (t) => _set((r) => r.copyWith(location: t)),
+            helper: context.tr(pl: 'Np. zbiornik T-101, właz górny.', en: 'For example, tank T-101, top manway.')),
         _text(
             'description',
             _description,
@@ -874,9 +889,10 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
             'rescue',
             _rescue,
             context.tr(
-                pl: 'Plan ratunkowy (kto, czym, numer alarmowy)',
-                en: 'Rescue plan (who, with what, emergency number)'),
+                pl: 'Plan ratunkowy',
+                en: 'Rescue plan'),
             (t) => _set((r) => r.copyWith(rescue: t)),
+            helper: context.tr(pl: 'Kto prowadzi ratunek, jakim sprzętem i pod jakim numerem wezwać pomoc?', en: 'Who leads the rescue, what equipment is available and what number should be called?'),
             maxLines: 3),
       ],
     );
@@ -986,20 +1002,24 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
 
   Widget _limitField(CsBound b, String label, bool en) {
     final unit = _limitUnit[b]!;
-    final field = TextField(
-      key: ValueKey('cs-limit-${b.name}'),
-      controller: _limit[b],
-      keyboardType: numberKeyboard(),
-      inputFormatters: numberInputFormatters(),
-      decoration: InputDecoration(
-        labelText: label,
-        suffixText: _hasUnits(b) ? null : unit.label(en: en),
-        // mg/m³ — podgląd przeliczenia, którym liczy się ocena.
-        helperText: _limitPreview(b, en),
-        errorText: _limitError(b, en),
-        errorMaxLines: 4,
+    final field = FieldCaption(
+      label: label,
+      helper: _limitPreview(b, en),
+      builder: (fieldLabel, fieldHelper) => TextField(
+        key: ValueKey('cs-limit-${b.name}'),
+        controller: _limit[b],
+        keyboardType: numberKeyboard(),
+        inputFormatters: numberInputFormatters(),
+        decoration: InputDecoration(
+          labelText: fieldLabel,
+          suffixText: _hasUnits(b) ? null : unit.label(en: en),
+          // mg/m³ — podgląd przeliczenia, którym liczy się ocena.
+          helperText: fieldHelper,
+          errorText: _limitError(b, en),
+          errorMaxLines: 4,
+        ),
+        onChanged: (t) => _onLimitText(b, t),
       ),
-      onChanged: (t) => _onLimitText(b, t),
     );
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -1019,19 +1039,23 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
 
   Widget _readingField(CsGas g, bool en) {
     final unit = _measUnit[g]!;
-    final field = TextField(
-      key: ValueKey('cs-meas-${g.name}'),
-      controller: _meas[g],
-      keyboardType: numberKeyboard(),
-      inputFormatters: numberInputFormatters(),
-      decoration: InputDecoration(
-        labelText: g.label(en: en),
-        suffixText: g.units.length > 1 ? null : unit.label(en: en),
-        // mg/m³ — podgląd przeliczenia, którym liczy się ocena.
-        helperText: _readingPreview(g, en),
-        errorText: _readingError(g, en),
+    final field = FieldCaption(
+      label: g.label(en: en),
+      helper: _readingPreview(g, en),
+      builder: (fieldLabel, fieldHelper) => TextField(
+        key: ValueKey('cs-meas-${g.name}'),
+        controller: _meas[g],
+        keyboardType: numberKeyboard(),
+        inputFormatters: numberInputFormatters(),
+        decoration: InputDecoration(
+          labelText: fieldLabel,
+          suffixText: g.units.length > 1 ? null : unit.label(en: en),
+          // mg/m³ — podgląd przeliczenia, którym liczy się ocena.
+          helperText: fieldHelper,
+          errorText: _readingError(g, en),
+        ),
+        onChanged: (_) => setState(() {}),
       ),
-      onChanged: (_) => setState(() {}),
     );
     if (g.units.length < 2) return field;
     return Row(
@@ -1082,26 +1106,32 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
             context.tr(pl: 'H₂S najwyżej', en: 'H₂S at most'), en),
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
-          child: TextField(
-            key: const ValueKey('cs-maxage'),
-            controller: _maxAge,
-            keyboardType: numberKeyboard(decimal: false),
-            inputFormatters: numberInputFormatters(decimal: false),
-            decoration: InputDecoration(
-              labelText:
-                  context.tr(pl: 'Pomiar ważny przez', en: 'Reading valid for'),
-              suffixText: 'min',
-              hintText: '$kCsMeasurementMaxAgeMin',
-              helperText: context.tr(
-                  pl: 'Puste = $kCsMeasurementMaxAgeMin min (wartość '
-                      'przyjęta w aplikacji). Starszy pomiar = brak pomiaru.',
-                  en: 'Empty = $kCsMeasurementMaxAgeMin min (value adopted by '
-                      'the app). An older reading counts as none.'),
-              helperMaxLines: 3,
-              errorText: _maxAgeError(en),
-              errorMaxLines: 3,
+          child: FieldCaption(
+            label: context.tr(pl: 'Pomiar ważny przez', en: 'Reading valid for'),
+            helper: context.tr(
+              pl:
+                  'Puste = $kCsMeasurementMaxAgeMin min (wartość '
+                  'przyjęta w aplikacji). Starszy pomiar = brak pomiaru.',
+              en:
+                  'Empty = $kCsMeasurementMaxAgeMin min (value adopted by '
+                  'the app). An older reading counts as none.',
             ),
-            onChanged: _onMaxAgeText,
+            builder: (fieldLabel, fieldHelper) => TextField(
+              key: const ValueKey('cs-maxage'),
+              controller: _maxAge,
+              keyboardType: numberKeyboard(decimal: false),
+              inputFormatters: numberInputFormatters(decimal: false),
+              decoration: InputDecoration(
+                labelText: fieldLabel,
+                suffixText: 'min',
+                hintText: '$kCsMeasurementMaxAgeMin',
+                helperText: fieldHelper,
+                helperMaxLines: 3,
+                errorText: _maxAgeError(en),
+                errorMaxLines: 3,
+              ),
+              onChanged: _onMaxAgeText,
+            ),
           ),
         ),
         for (final g in [CsGas.co, CsGas.h2s])
@@ -1159,13 +1189,15 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
         _readingField(CsGas.h2s, en),
         const SizedBox(height: 10),
         FieldPair(
-          left: TextField(
-            key: const ValueKey('cs-meas-place'),
-            controller: _measPlace,
-            decoration: InputDecoration(
-              labelText: context.tr(
-                  pl: 'Miejsce / poziom (np. dno)',
-                  en: 'Place / level (e.g. bottom)'),
+          left: FieldCaption(
+            label: context.tr(
+              pl: 'Miejsce / poziom (np. dno)',
+              en: 'Place / level (e.g. bottom)',
+            ),
+            builder: (fieldLabel, _) => TextField(
+              key: const ValueKey('cs-meas-place'),
+              controller: _measPlace,
+              decoration: InputDecoration(labelText: fieldLabel),
             ),
           ),
           right: _PickButton(

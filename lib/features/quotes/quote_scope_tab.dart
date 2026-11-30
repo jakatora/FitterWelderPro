@@ -1,5 +1,6 @@
 // Zakładka „Spoiny": pozycje złączy i pozycje dodatkowe wyceny.
 
+import '../../widgets/account_session_popup.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
@@ -37,7 +38,7 @@ class QuoteScopeTab extends StatelessWidget {
 
   Future<void> _editJoint(BuildContext context, [QuoteJoint? j]) async {
     final saved = await Navigator.of(context).push<QuoteJoint>(
-      MaterialPageRoute(builder: (_) => QuoteJointPage(quote: quote, joint: j)),
+      ownerBoundPageRoute(builder: (_) => QuoteJointPage(quote: quote, joint: j)),
     );
     if (saved == null) return;
     onUpdate((cur) {
@@ -107,7 +108,7 @@ class QuoteScopeTab extends StatelessWidget {
   }
 
   Future<void> _editExtra(BuildContext context, [QuoteExtra? e]) async {
-    final saved = await showDialog<QuoteExtra>(
+    final saved = await showOwnerBoundDialog<QuoteExtra>(
       context: context,
       builder: (_) => _ExtraDialog(extra: e),
     );

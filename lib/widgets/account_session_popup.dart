@@ -10,6 +10,14 @@ WidgetBuilder _boundBuilder(WidgetBuilder builder) {
       _SessionPopup(account: account, revision: revision, builder: builder);
 }
 
+MaterialPageRoute<T> ownerBoundPageRoute<T>({
+  required WidgetBuilder builder,
+  bool fullscreenDialog = false,
+}) => MaterialPageRoute<T>(
+      builder: _boundBuilder(builder),
+      fullscreenDialog: fullscreenDialog,
+    );
+
 Future<T?> showOwnerBoundDialog<T>(
         {required BuildContext context,
         required WidgetBuilder builder,

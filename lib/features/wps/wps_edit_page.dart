@@ -8,6 +8,8 @@
 //  • ostrzeżenie o duplikacie numeru i rewizji;
 //  • strażnik „Porzucić zmiany?” przy wyjściu.
 
+import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/workshop_form_dialog.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -25,17 +27,22 @@ import '../../services/welder_qualification_service.dart';
 import '../../theme/app_theme.dart';
 import '../qualification/form_bits.dart';
 import '../../widgets/local_record_scope.dart';
+import '../../widgets/account_session_popup.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 
 /// v33: edytor należy do konta, dla którego go otwarto — po zmianie konta
 /// dane chowają się, a zapis idzie wyłącznie do właściciela tej sesji.
 class WpsEditPage extends StatelessWidget {
   /// `null` = nowa WPS.
   final WpsRecord? wps;
+  final LocalRecordSession? originSession;
 
-  const WpsEditPage({super.key, this.wps});
+  const WpsEditPage({super.key, this.wps, this.originSession});
 
   @override
   Widget build(BuildContext context) => LocalRecordScope(
+      originSession: originSession,
       restartOnAccountChange: false,
       builder: (_, session) => _WpsEditForm(wps: wps, session: session));
 }
@@ -153,9 +160,10 @@ class _WpsEditPageState extends State<_WpsEditForm> {
       return;
     }
     _closing = true;
-    final discard = await showDialog<bool>(
+    final discard = await showOwnerBoundDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+          scrollable: true,
         title: Text(ctx.tr(pl: 'Porzucić zmiany?', en: 'Discard changes?')),
         content: Text(ctx.tr(
             pl: 'Wpisane dane WPS zostaną utracone.',
@@ -176,26 +184,30 @@ class _WpsEditPageState extends State<_WpsEditForm> {
 
   /// Nowa rewizja: pyta o oznaczenie; `null` = anulowano.
   Future<String?> _askRevision(String current) async {
-    final ctrl = TextEditingController(text: _nextRevision(current));
-    final rev = await showDialog<String>(
+    var revision = _nextRevision(current);
+    final rev = await showOwnerBoundDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(ctx.tr(pl: 'Nowa rewizja WPS', en: 'New WPS revision')),
-        content: TextField(
-          key: const ValueKey('wps-new-revision'),
-          controller: ctrl,
-          autofocus: true,
-          decoration:
-              InputDecoration(labelText: ctx.tr(pl: 'Rewizja', en: 'Revision')),
+      builder: (ctx) => WorkshopFormDialog(
+        key: const ValueKey('wps-revision-dialog'),
+        title: ctx.tr(pl: 'Nowa rewizja WPS', en: 'New WPS revision'),
+        cancelLabel: ctx.tr(pl: 'Anuluj', en: 'Cancel'),
+        submitLabel: ctx.tr(pl: 'Zapisz', en: 'Save'),
+        onClose: () => Navigator.pop(ctx),
+        onSubmit: () => Navigator.pop(ctx, revision.trim()),
+        maxWidth: 480,
+        child: SingleChildScrollView(
+          child: FieldCaption(
+            label: ctx.tr(pl: 'Rewizja', en: 'Revision'),
+            builder: (fieldLabel, _) => TextFormField(
+              key: const ValueKey('wps-new-revision'),
+              initialValue: revision,
+              autofocus: true,
+              onChanged: (value) => revision = value,
+              onFieldSubmitted: (value) => Navigator.pop(ctx, value.trim()),
+              decoration: InputDecoration(labelText: fieldLabel),
+            ),
+          ),
         ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text(ctx.tr(pl: 'Anuluj', en: 'Cancel'))),
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-              child: Text(ctx.tr(pl: 'Zapisz', en: 'Save'))),
-        ],
       ),
     );
     return rev;
@@ -247,10 +259,13 @@ class _WpsEditPageState extends State<_WpsEditForm> {
       allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png'],
     );
     final path = picked?.files.single.path;
-    if (path == null) return;
+    if (path == null || !mounted || !widget.session.isCurrent) return;
     try {
-      final stored = await persistPickedHeatPhoto(path);
-      if (!mounted) return;
+      final stored = await persistPickedHeatPhoto(path, independentCopy: true);
+      if (!mounted || !widget.session.isCurrent) {
+        await deleteUnusedHeatPhoto(stored);
+        return;
+      }
       setState(() => _attachment = stored);
     } catch (_) {
       if (!mounted) return;
@@ -263,7 +278,22 @@ class _WpsEditPageState extends State<_WpsEditForm> {
   }
 
   Future<void> _save() async {
-    if (_saving) return;
+    if (_saving || !widget.session.isCurrent) return;
+    setState(() => _saving = true);
+    try {
+      await _saveDraft();
+    } catch (_) {
+      if (!mounted || !widget.session.isCurrent) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(context.tr(
+            pl: 'Nie udało się zapisać WPS.', en: 'Could not save the WPS.')),
+      ));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _saveDraft() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     final old = widget.wps;
@@ -308,9 +338,10 @@ class _WpsEditPageState extends State<_WpsEditForm> {
     // (obie zostawiają ślad w wersjach).
     var keepOldFile = false;
     if (old != null && !old.sameContentAs(wps)) {
-      final choice = await showDialog<String>(
+      final choice = await showOwnerBoundDialog<String>(
         context: context,
         builder: (ctx) => AlertDialog(
+          scrollable: true,
           title: Text(
               ctx.tr(pl: 'Zmieniono treść WPS', en: 'The WPS content changed')),
           content: Text(ctx.tr(
@@ -336,10 +367,10 @@ class _WpsEditPageState extends State<_WpsEditForm> {
           ],
         ),
       );
-      if (choice == null || !mounted) return;
+      if (choice == null || !mounted || !widget.session.isCurrent) return;
       if (choice == 'rev') {
         final rev = await _askRevision(wps.revision);
-        if (rev == null || !mounted) return;
+        if (rev == null || !mounted || !widget.session.isCurrent) return;
         wps = WpsRecord.fromRow({
           ...wps.toRow(),
           'id': const Uuid().v4(),
@@ -350,13 +381,15 @@ class _WpsEditPageState extends State<_WpsEditForm> {
       }
     }
     // Duplikat numeru i rewizji — dziennik nie wie, którą wybrać.
-    final dups =
-        await dao.duplicatesOf(wps.wpsNo, wps.revision, exceptId: wps.id);
-    if (!mounted) return;
-    if (dups.isNotEmpty) {
-      final choice = await showDialog<String>(
+    while (true) {
+      final dups =
+          await dao.duplicatesOf(wps.wpsNo, wps.revision, exceptId: wps.id);
+      if (!mounted || !widget.session.isCurrent) return;
+      if (dups.isEmpty) break;
+      final choice = await showOwnerBoundDialog<String>(
         context: context,
         builder: (ctx) => AlertDialog(
+          scrollable: true,
           title: Text(ctx.tr(
               pl: 'Taka WPS już jest w bibliotece',
               en: 'This WPS is already in the library')),
@@ -382,7 +415,7 @@ class _WpsEditPageState extends State<_WpsEditForm> {
           ],
         ),
       );
-      if (choice == null || !mounted) return;
+      if (choice == null || !mounted || !widget.session.isCurrent) return;
       if (choice == 'replace') {
         final target = dups.first;
         wps = WpsRecord.fromRow({
@@ -391,30 +424,20 @@ class _WpsEditPageState extends State<_WpsEditForm> {
           'created_at': target.createdAt,
           'attachment_path': _attachment ?? target.attachmentPath,
         });
+        break;
       } else {
         final rev = await _askRevision(wps.revision);
-        if (rev == null || !mounted) return;
+        if (rev == null || !mounted || !widget.session.isCurrent) return;
         wps = WpsRecord.fromRow({...wps.toRow(), 'revision': rev});
       }
     }
-    setState(() => _saving = true);
-    try {
-      await dao.upsert(wps,
-          by: WelderIdentityService.instance.current?.stamp ?? '');
-      final oldFile = old?.attachmentPath;
-      if (!keepOldFile && oldFile != null && oldFile != _attachment) {
-        await WelderQualificationService.instance.deleteOwnedFile(oldFile);
-      }
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _saving = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(context.tr(
-            pl: 'Nie udało się zapisać WPS.', en: 'Could not save the WPS.')),
-      ));
-      return;
+    await dao.upsert(wps,
+        by: WelderIdentityService.instance.current?.stamp ?? '');
+    final oldFile = old?.attachmentPath;
+    if (!keepOldFile && oldFile != null && oldFile != _attachment) {
+      await WelderQualificationService.instance.deleteOwnedFile(oldFile);
     }
-    if (!mounted) return;
+    if (!mounted || !widget.session.isCurrent) return;
     Navigator.pop(context, true);
   }
 
@@ -427,7 +450,7 @@ class _WpsEditPageState extends State<_WpsEditForm> {
         if (!didPop) await _handleClose();
       },
       child: Scaffold(
-        appBar: AppBar(
+        appBar: workshopAppBar(context,
           leading: IconButton(
             tooltip: context.tr(pl: 'Wstecz', en: 'Back'),
             icon: const BackButtonIcon(),
@@ -444,68 +467,87 @@ class _WpsEditPageState extends State<_WpsEditForm> {
             ),
           ],
         ),
-        body: Form(
+        body: WorkspaceBody(child: Form(
           key: _formKey,
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
             children: [
               FormSectionTitle(context.tr(pl: 'Identyfikacja', en: 'Identity')),
               FieldPair(
-                left: TextFormField(
-                  controller: _no,
-                  decoration: InputDecoration(
-                    labelText: context.tr(pl: 'Nr WPS *', en: 'WPS no. *'),
-                    border: const OutlineInputBorder(),
+                left: FieldCaption(
+                  label: context.tr(pl: 'Nr WPS *', en: 'WPS no. *'),
+                  builder: (fieldLabel, _) => TextFormField(
+                    controller: _no,
+                    decoration: InputDecoration(
+                      labelText: fieldLabel,
+                      border: const OutlineInputBorder(),
+                    ),
+                    validator: (v) => (v ?? '').trim().isEmpty
+                        ? context.tr(pl: 'Wymagany', en: 'Required')
+                        : null,
                   ),
-                  validator: (v) => (v ?? '').trim().isEmpty
-                      ? context.tr(pl: 'Wymagany', en: 'Required')
-                      : null,
                 ),
                 right: PlainField(
                     controller: _rev,
                     label: context.tr(pl: 'Rewizja', en: 'Revision')),
               ),
               const SizedBox(height: 12),
-              DropdownButtonFormField<WpsStandard>(
-                initialValue: _standard,
-                isExpanded: true,
-                decoration: InputDecoration(
-                  labelText: context.tr(
-                      pl: 'Norma kwalifikowania', en: 'Qualification standard'),
-                  border: const OutlineInputBorder(),
+              FieldCaption(
+                label: context.tr(pl: 'Norma kwalifikowania', en: 'Qualification standard'),
+                builder: (fieldLabel, _) => DropdownButtonFormField<WpsStandard>(
+                  isDense: !FieldCaption.expandedFor(context),
+                  itemHeight: FieldCaption.expandedFor(context)
+                      ? null
+                      : kMinInteractiveDimension,
+                  initialValue: _standard,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: fieldLabel,
+                    border: const OutlineInputBorder(),
+                  ),
+                  items: [
+                    for (final s in WpsStandard.values)
+                      DropdownMenuItem(
+                        value: s,
+                        child: Text(english ? s.labelEn : s.labelPl),
+                      ),
+                  ],
+                  onChanged: (v) => setState(() => _standard = v ?? WpsStandard.iso15614_1),
                 ),
-                items: [
-                  for (final s in WpsStandard.values)
-                    DropdownMenuItem(
-                        value: s, child: Text(english ? s.labelEn : s.labelPl)),
-                ],
-                onChanged: (v) =>
-                    setState(() => _standard = v ?? WpsStandard.iso15614_1),
               ),
               const SizedBox(height: 12),
-              DropdownButtonFormField<WpsDocStatus>(
-                key: const ValueKey('wps-doc-status'),
-                initialValue: _docStatus,
-                isExpanded: true,
-                decoration: InputDecoration(
-                  labelText:
-                      context.tr(pl: 'Status dokumentu', en: 'Document status'),
-                  helperText: context.tr(
-                      pl: 'pWPS i wycofana WPS dają ostrzeżenie w dzienniku.',
-                      en: 'A pWPS or a withdrawn WPS gives a journal warning.'),
-                  border: const OutlineInputBorder(),
+              FieldCaption(
+                label: context.tr(pl: 'Status dokumentu', en: 'Document status'),
+                helper: context.tr(
+                  pl: 'pWPS i wycofana WPS dają ostrzeżenie w dzienniku.',
+                  en: 'A pWPS or a withdrawn WPS gives a journal warning.',
                 ),
-                items: [
-                  for (final st in WpsDocStatus.values)
-                    DropdownMenuItem(
-                      value: st,
-                      child: Text(st == WpsDocStatus.unknown
-                          ? context.tr(pl: 'Nie podano', en: 'Not given')
-                          : (english ? st.labelEn : st.labelPl)),
-                    ),
-                ],
-                onChanged: (v) =>
-                    setState(() => _docStatus = v ?? WpsDocStatus.unknown),
+                builder: (fieldLabel, fieldHelper) => DropdownButtonFormField<WpsDocStatus>(
+                  isDense: !FieldCaption.expandedFor(context),
+                  itemHeight: FieldCaption.expandedFor(context)
+                      ? null
+                      : kMinInteractiveDimension,
+                  key: const ValueKey('wps-doc-status'),
+                  initialValue: _docStatus,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: fieldLabel,
+                    helperText: fieldHelper,
+                    border: const OutlineInputBorder(),
+                  ),
+                  items: [
+                    for (final st in WpsDocStatus.values)
+                      DropdownMenuItem(
+                        value: st,
+                        child: Text(
+                          st == WpsDocStatus.unknown
+                              ? context.tr(pl: 'Nie podano', en: 'Not given')
+                              : (english ? st.labelEn : st.labelPl),
+                        ),
+                      ),
+                  ],
+                  onChanged: (v) => setState(() => _docStatus = v ?? WpsDocStatus.unknown),
+                ),
               ),
               const SizedBox(height: 12),
               PlainField(
@@ -607,6 +649,7 @@ class _WpsEditPageState extends State<_WpsEditForm> {
                   pl: 'Temperatury i energia liniowa',
                   en: 'Temperatures and heat input')),
               FieldPair(
+                minColumnWidth: 205,
                 left: DecimalField(
                     controller: _preheat,
                     label:
@@ -631,34 +674,51 @@ class _WpsEditPageState extends State<_WpsEditForm> {
                     unit: 'kJ/mm'),
               ),
               const SizedBox(height: 12),
-              DropdownButtonFormField<HeatInputStandard>(
-                initialValue: _hiMethod,
-                isExpanded: true,
-                decoration: InputDecoration(
-                  labelText: context.tr(
-                      pl: 'Konwencja energii liniowej',
-                      en: 'Heat input convention'),
-                  helperText: context.tr(
-                      pl: 'Ta sama, w której liczono zakres na WPS.',
-                      en: 'The one the WPS range was computed in.'),
-                  border: const OutlineInputBorder(),
+              FieldCaption(
+                label: context.tr(
+                  pl: 'Konwencja energii liniowej',
+                  en: 'Heat input convention',
                 ),
-                items: [
-                  DropdownMenuItem(
-                    value: HeatInputStandard.en1011,
-                    child: Text(context.tr(
-                        pl: 'EN 1011-1 / ISO 15614-1 (ze sprawnością k)',
-                        en: 'EN 1011-1 / ISO 15614-1 (with efficiency k)')),
-                  ),
-                  DropdownMenuItem(
-                    value: HeatInputStandard.asmeIx,
-                    child: Text(context.tr(
-                        pl: 'ASME IX QW-409.1 (bez k)',
-                        en: 'ASME IX QW-409.1 (no k)')),
-                  ),
-                ],
-                onChanged: (v) =>
-                    setState(() => _hiMethod = v ?? HeatInputStandard.en1011),
+                helper: context.tr(
+                  pl: 'Ta sama, w której liczono zakres na WPS.',
+                  en: 'The one the WPS range was computed in.',
+                ),
+                builder: (fieldLabel, fieldHelper) =>
+                    DropdownButtonFormField<HeatInputStandard>(
+                      isDense: !FieldCaption.expandedFor(context),
+                      itemHeight: FieldCaption.expandedFor(context)
+                          ? null
+                          : kMinInteractiveDimension,
+                      initialValue: _hiMethod,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        labelText: fieldLabel,
+                        helperText: fieldHelper,
+                        border: const OutlineInputBorder(),
+                      ),
+                      items: [
+                        DropdownMenuItem(
+                          value: HeatInputStandard.en1011,
+                          child: Text(
+                            context.tr(
+                              pl: 'EN 1011-1 / ISO 15614-1 (ze sprawnością k)',
+                              en: 'EN 1011-1 / ISO 15614-1 (with efficiency k)',
+                            ),
+                          ),
+                        ),
+                        DropdownMenuItem(
+                          value: HeatInputStandard.asmeIx,
+                          child: Text(
+                            context.tr(
+                              pl: 'ASME IX QW-409.1 (bez k)',
+                              en: 'ASME IX QW-409.1 (no k)',
+                            ),
+                          ),
+                        ),
+                      ],
+                      onChanged: (v) =>
+                          setState(() => _hiMethod = v ?? HeatInputStandard.en1011),
+                    ),
               ),
               const SizedBox(height: 12),
               PlainField(
@@ -705,7 +765,7 @@ class _WpsEditPageState extends State<_WpsEditForm> {
               ),
             ],
           ),
-        ),
+        )),
       ),
     );
   }

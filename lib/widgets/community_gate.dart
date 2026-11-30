@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../screens/consent_screen.dart';
 import '../screens/onboarding_name_screen.dart';
 import '../services/legal_consent.dart';
+import '../services/account_service.dart';
 import '../services/user_profile.dart';
 
 // Bramka przed wszystkim, co wysyła dane na serwer pod nazwiskiem montera
@@ -20,7 +21,8 @@ import '../services/user_profile.dart';
 /// Czy profil i zgoda na bieżącą wersję zasad są już w pamięci. Synchroniczne,
 /// do szybkiej ścieżki; `false` znaczy tylko „trzeba sprawdzić".
 bool get hasCommunityAccess =>
-    UserProfileService.instance.hasProfile && LegalConsent.instance.isAccepted;
+    (AccountService.instance.chatDisplayName != null || UserProfileService.instance.hasProfile) &&
+    LegalConsent.instance.isAccepted;
 
 /// Zwraca `true`, gdy monter może pisać na serwer: ma imię i nazwisko oraz
 /// zaakceptował bieżącą wersję zasad. W przeciwnym razie pokazuje brakujący
@@ -28,13 +30,21 @@ bool get hasCommunityAccess =>
 /// po jego ukończeniu. Cofnięcie się z tego kroku zwraca `false`.
 Future<bool> ensureCommunityAccess(BuildContext context) async {
   final profile = await UserProfileService.instance.get();
+  if (profile == null && AccountService.instance.chatDisplayName == null) {
+    try {
+      await AccountService.instance.load();
+    } catch (_) {
+      // Local guest profiles remain usable when account storage is unavailable.
+    }
+  }
+  final hasName = AccountService.instance.chatDisplayName != null || profile != null;
   await LegalConsent.instance.load();
-  if (profile != null && LegalConsent.instance.isAccepted) return true;
+  if (hasName && LegalConsent.instance.isAccepted) return true;
   if (!context.mounted) return false;
 
   final navigator = Navigator.of(context);
   final done = await navigator.push<bool>(MaterialPageRoute(
-    builder: (routeContext) => profile == null
+    builder: (routeContext) => !hasName
         // Nikt jeszcze się nie przedstawił: imię, nazwisko i zasady w jednym
         // kroku.
         ? OnboardingNameScreen(

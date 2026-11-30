@@ -10,10 +10,12 @@
 //
 // Dane: lib/data/welding_glossary.dart, wyszukiwarka: lib/domain/glossary/.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import '../../widgets/workspace_body.dart';
+import '../../utils/clipboard_helper.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../data/welding_glossary.dart';
@@ -163,15 +165,7 @@ class _GlossaryPageState extends State<GlossaryPage>
   }
 
   Future<void> _copy(String text) async {
-    await Clipboard.setData(ClipboardData(text: text));
-    unawaited(Haptic.copied());
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(context.tr(pl: 'Skopiowano: $text', en: 'Copied: $text')),
-        duration: const Duration(milliseconds: 1200),
-      ));
+    await copyToClipboard(context, text);
   }
 
   void _show(GlossaryTerm term) {
@@ -191,6 +185,7 @@ class _GlossaryPageState extends State<GlossaryPage>
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final results = weldingGlossaryIndex.search(
       _search.text,
       category: _category,
@@ -203,7 +198,7 @@ class _GlossaryPageState extends State<GlossaryPage>
     final source = _source(context);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(
             context.tr(pl: 'Słownik spawalniczy', en: 'Welding dictionary')),
         actions: [
@@ -214,7 +209,7 @@ class _GlossaryPageState extends State<GlossaryPage>
                 : context.tr(pl: 'Tylko ulubione', en: 'Favourites only'),
             isSelected: _onlyFavorites,
             icon: Icon(_onlyFavorites ? Icons.star : Icons.star_border,
-                color: _onlyFavorites ? kGold : kTextSec),
+                color: _onlyFavorites ? kGold : scheme.onSurfaceVariant),
             onPressed: () {
               unawaited(Haptic.tap());
               _scrollToTop();
@@ -226,7 +221,7 @@ class _GlossaryPageState extends State<GlossaryPage>
           ),
         ],
       ),
-      body: LayoutBuilder(
+      body: WorkspaceBody(maxWidth: 900, child: LayoutBuilder(
         builder: (context, constraints) => Column(
           children: [
             ConstrainedBox(
@@ -268,11 +263,12 @@ class _GlossaryPageState extends State<GlossaryPage>
             ),
           ],
         ),
-      ),
+      )),
     );
   }
 
   Widget _header(BuildContext context, int count) {
+    final scheme = Theme.of(context).colorScheme;
     final en = context.language == AppLanguage.en;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
@@ -305,7 +301,7 @@ class _GlossaryPageState extends State<GlossaryPage>
               Tooltip(
                 message: context.tr(
                     pl: 'Mój język docelowy', en: 'My target language'),
-                child: const Icon(Icons.translate, size: 22, color: kTextSec),
+                child: Icon(Icons.translate, size: 22, color: scheme.onSurfaceVariant),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -322,7 +318,7 @@ class _GlossaryPageState extends State<GlossaryPage>
                         showCheckmark: false,
                         selectedColor: kArc,
                         labelStyle: TextStyle(
-                          color: _target == lang ? kOnArc : kText,
+                          color: _target == lang ? kOnArc : scheme.onSurface,
                           fontWeight: FontWeight.w700,
                         ),
                         onSelected: (_) => _setTarget(lang),
@@ -349,7 +345,7 @@ class _GlossaryPageState extends State<GlossaryPage>
             child: Text(
               _countLabel(context, count),
               key: const ValueKey('glossary-count'),
-              style: const TextStyle(color: kTextMut, fontSize: 12),
+              style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
             ),
           ),
         ],
@@ -364,6 +360,7 @@ class _GlossaryPageState extends State<GlossaryPage>
   }
 
   Widget _categoryChip(BuildContext context, GlossaryCategory? c) {
+    final scheme = Theme.of(context).colorScheme;
     final selected = _category == c;
     final label = c == null
         ? context.tr(pl: 'Wszystko', en: 'All')
@@ -373,13 +370,13 @@ class _GlossaryPageState extends State<GlossaryPage>
       child: ChoiceChip(
         key: ValueKey('glossary-cat-${c?.name ?? 'all'}'),
         avatar: Icon(_categoryIcon(c),
-            size: 18, color: selected ? kOnArc : kTextSec),
+            size: 18, color: selected ? kOnArc : scheme.onSurfaceVariant),
         label: Text(label),
         selected: selected,
         showCheckmark: false,
         selectedColor: kArc,
         labelStyle: TextStyle(
-          color: selected ? kOnArc : kText,
+          color: selected ? kOnArc : scheme.onSurface,
           fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
         ),
         onSelected: (_) {
@@ -395,6 +392,7 @@ class _GlossaryPageState extends State<GlossaryPage>
   }
 
   Widget _empty(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final String text;
     if (_onlyFavorites && _favorites.isEmpty) {
       text = context.tr(
@@ -412,13 +410,13 @@ class _GlossaryPageState extends State<GlossaryPage>
     return ListView(
       padding: const EdgeInsets.all(24),
       children: [
-        const Icon(Icons.search_off, size: 40, color: kTextMut),
+        Icon(Icons.search_off, size: 40, color: scheme.onSurfaceVariant),
         const SizedBox(height: 12),
         Text(
           text,
           key: const ValueKey('glossary-empty'),
           textAlign: TextAlign.center,
-          style: const TextStyle(color: kTextSec, fontSize: 14, height: 1.4),
+          style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 14, height: 1.4),
         ),
       ],
     );
@@ -467,6 +465,8 @@ class _TermCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
     final tag = term.isoLabel ?? term.code;
+    final scheme = Theme.of(context).colorScheme;
+    final accent = Theme.of(context).brightness == Brightness.dark ? kArc : scheme.primary;
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 4),
       clipBehavior: Clip.antiAlias,
@@ -476,71 +476,44 @@ class _TermCard extends StatelessWidget {
           InkWell(
             key: ValueKey('glossary-toggle-${term.id}'),
             onTap: onToggle,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: kMinTapTarget),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(14, 10, 4, 10),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 4, 8, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            term.text(source),
-                            style: const TextStyle(
-                              color: kText,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              height: 1.25,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            term.text(target),
-                            key: ValueKey('glossary-target-text-${term.id}'),
-                            style: const TextStyle(
-                              color: kArc,
-                              fontSize: 20,
-                              fontWeight: FontWeight.w700,
-                              height: 1.2,
-                            ),
-                          ),
-                          if (tag != null) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              tag,
-                              style: const TextStyle(
-                                  color: kTextMut, fontSize: 12),
-                            ),
-                          ],
-                        ],
-                      ),
+                      child: Text(term.text(source), style: TextStyle(
+                        color: scheme.onSurface, fontSize: 15,
+                        fontWeight: FontWeight.w600, height: 1.25,
+                      )),
                     ),
                     IconButton(
                       key: ValueKey('glossary-copy-${term.id}-target'),
-                      tooltip: en
-                          ? 'Copy (${target.code})'
-                          : 'Kopiuj (${target.code})',
-                      icon: const Icon(Icons.copy_rounded, color: kTextSec),
+                      tooltip: en ? 'Copy (${target.code})' : 'Kopiuj (${target.code})',
+                      icon: Icon(Icons.copy_rounded, size: 20, color: scheme.onSurfaceVariant),
                       onPressed: () => onCopy(term.text(target)),
                     ),
                     IconButton(
                       key: ValueKey('glossary-fav-${term.id}'),
                       tooltip: favorite
-                          ? context.tr(
-                              pl: 'Usuń z ulubionych',
-                              en: 'Remove from favourites')
-                          : context.tr(
-                              pl: 'Dodaj do ulubionych',
-                              en: 'Add to favourites'),
+                          ? context.tr(pl: 'Usuń z ulubionych', en: 'Remove from favourites')
+                          : context.tr(pl: 'Dodaj do ulubionych', en: 'Add to favourites'),
                       icon: Icon(favorite ? Icons.star : Icons.star_border,
-                          color: favorite ? kGold : kTextMut),
+                          size: 22, color: favorite ? accent : scheme.onSurfaceVariant),
                       onPressed: onFavorite,
                     ),
+                  ]),
+                  Text(term.text(target),
+                    key: ValueKey('glossary-target-text-${term.id}'),
+                    style: TextStyle(color: accent, fontSize: 20,
+                      fontWeight: FontWeight.w700, height: 1.2),
+                  ),
+                  if (tag != null) ...[
+                    const SizedBox(height: 4),
+                    Text(tag, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12)),
                   ],
-                ),
+                ],
               ),
             ),
           ),
@@ -551,6 +524,7 @@ class _TermCard extends StatelessWidget {
   }
 
   Widget _details(BuildContext context, bool en) {
+    final scheme = Theme.of(context).colorScheme;
     final def = en ? (term.defEn ?? term.defPl) : (term.defPl ?? term.defEn);
     return Padding(
       key: ValueKey('glossary-details-${term.id}'),
@@ -568,14 +542,14 @@ class _TermCard extends StatelessWidget {
               child: Text(
                 def,
                 style:
-                    const TextStyle(color: kTextSec, fontSize: 13, height: 1.4),
+                    TextStyle(color: scheme.onSurfaceVariant, fontSize: 13, height: 1.4),
               ),
             ),
           ],
           if (term.isoLabel != null && term.code != null) ...[
             const SizedBox(height: 6),
             Text(term.code!,
-                style: const TextStyle(color: kTextMut, fontSize: 12)),
+                style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12)),
           ],
           const SizedBox(height: 10),
           Align(
@@ -594,6 +568,8 @@ class _TermCard extends StatelessWidget {
   }
 
   Widget _langRow(BuildContext context, GlossaryLang lang, bool en) {
+    final scheme = Theme.of(context).colorScheme;
+    final accent = Theme.of(context).brightness == Brightness.dark ? kArc : scheme.primary;
     final text = term.text(lang);
     final syn = term.synonymsFor(lang);
     final isTarget = lang == target;
@@ -605,7 +581,7 @@ class _TermCard extends StatelessWidget {
           child: Text(
             lang.code,
             style: TextStyle(
-              color: isTarget ? kArc : kTextMut,
+              color: isTarget ? accent : scheme.onSurfaceVariant,
               fontWeight: FontWeight.w700,
               fontSize: 13,
             ),
@@ -620,7 +596,7 @@ class _TermCard extends StatelessWidget {
                 Text(
                   text,
                   style: TextStyle(
-                    color: isTarget ? kArc : kText,
+                    color: isTarget ? accent : scheme.onSurface,
                     fontSize: 15,
                     fontWeight: isTarget ? FontWeight.w700 : FontWeight.w500,
                   ),
@@ -628,7 +604,7 @@ class _TermCard extends StatelessWidget {
                 if (syn.isNotEmpty)
                   Text(
                     '${context.tr(pl: 'także', en: 'also')}: ${syn.join(', ')}',
-                    style: const TextStyle(color: kTextMut, fontSize: 12),
+                    style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
                   ),
               ],
             ),
@@ -637,7 +613,7 @@ class _TermCard extends StatelessWidget {
         IconButton(
           key: ValueKey('glossary-copy-${term.id}-${lang.name}'),
           tooltip: en ? 'Copy (${lang.code})' : 'Kopiuj (${lang.code})',
-          icon: const Icon(Icons.copy_rounded, size: 20, color: kTextSec),
+          icon: Icon(Icons.copy_rounded, size: 20, color: scheme.onSurfaceVariant),
           onPressed: () => onCopy(text),
         ),
       ],

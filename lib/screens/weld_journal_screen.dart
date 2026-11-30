@@ -21,7 +21,9 @@
 //   * the PDF carries the QC remarks ("saved despite warnings") and the
 //     change history as an appendix;
 //   * a banner asks for the welder stamp when none is set (after a restore).
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
+import '../widgets/empty_state.dart';
 import '../widgets/weld_journal/journal_session_view.dart';
 import 'package:uuid/uuid.dart';
 
@@ -57,6 +59,7 @@ import '../widgets/weld_journal/weld_settings_sheet.dart';
 import '../widgets/weld_journal/weld_status_dialog.dart';
 import '../widgets/weld_journal/weld_summary_sheet.dart';
 import '../widgets/weld_journal/wj_ui.dart';
+import '../widgets/workspace_body.dart';
 
 // Kept importable from here: tests and the backup restore reach the journal
 // model, filter, DAO and last-project helpers through this screen's library.
@@ -105,7 +108,9 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
   Map<String, CouponEntry>? _coupons;
   WeldJournalFilter _filter = const WeldJournalFilter();
   String _lastWeldId = '';
+  int _loadVersion = 0;
   bool _loading = true;
+  bool _loadFailed = false;
   bool _exporting = false;
 
   String _tr(String pl, String en) => context.tr(pl: pl, en: en);
@@ -126,8 +131,8 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
   }
 
   Future<void> _load() async {
-    if (!widget.session.isCurrent) return;
-    if ((!mounted || !widget.session.isCurrent)) return;
+    if (!mounted || !widget.session.isCurrent) return;
+    final version = ++_loadVersion;
     setState(() => _loading = true);
     try {
       // Log kuponów czytany równolegle z dziennikiem (bez dodatkowego
@@ -151,6 +156,7 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
       final coupons =
           couponList == null ? null : {for (final c in couponList) c.id: c};
       if ((!mounted || !widget.session.isCurrent)) return;
+      if (version != _loadVersion) return;
       setState(() {
         _entries = all;
         _settings = settings;
@@ -158,18 +164,17 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
         _coupons = coupons;
         _lastWeldId = defaults.lastWeldId;
         _loading = false;
+        _loadFailed = false;
       });
     } catch (e) {
       // A locked DB or a half-applied migration used to strand the spinner
       // forever. Surface a retry instead.
       debugPrint('WeldJournal load error: $e');
-      if ((!mounted || !widget.session.isCurrent)) return;
-      setState(() => _loading = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(_tr('Nie udało się wczytać dziennika. Spróbuj ponownie.',
-            'Failed to load journal. Try again.')),
-        action: SnackBarAction(label: _tr('Ponów', 'Retry'), onPressed: _load),
-      ));
+      if (!mounted || !widget.session.isCurrent || version != _loadVersion) return;
+      setState(() {
+        _loading = false;
+        _loadFailed = true;
+      });
     }
   }
 
@@ -301,19 +306,19 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
     final last = _lastWeld;
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(_tr('Dziennik spoin', 'Weld journal')),
         actions: [
           HelpButton(help: kHelpWeldJournal),
           IconButton(
             icon: const Icon(Icons.table_view_outlined),
             tooltip: _tr('Eksport CSV (Excel)', 'Export CSV (Excel)'),
-            onPressed: _exporting ? null : _exportCsv,
+            onPressed: _exporting || _loading || _loadFailed ? null : _exportCsv,
           ),
           IconButton(
             icon: const Icon(Icons.picture_as_pdf_outlined),
             tooltip: _tr('Eksport PDF', 'Export PDF'),
-            onPressed: _exporting ? null : _exportPdf,
+            onPressed: _exporting || _loading || _loadFailed ? null : _exportPdf,
           ),
           PopupMenuButton<String>(
             tooltip: _tr('Więcej', 'More'),
@@ -340,168 +345,198 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
           ),
         ],
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator(color: kArc))
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (_stamp.isEmpty && _entries.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-                    child: Material(
-                      color: kWarn.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(10),
-                      child: ListTile(
-                        key: const ValueKey('weld-journal-stamp-banner'),
-                        leading: const Icon(Icons.badge_outlined, color: kWarn),
-                        title: Text(
-                          _tr(
-                            'Ustaw stempel spawacza — bez niego ciągłość ASME '
-                                'i autor zmian w historii nie działają.',
-                            'Set your welder stamp — without it ASME '
-                                'continuity and the change author do not work.',
-                          ),
-                          style: const TextStyle(fontSize: 13),
-                        ),
-                        subtitle: _likelyStamp.isEmpty
-                            ? null
-                            : Text(_tr(
-                                'Najczęstszy w dzienniku: $_likelyStamp',
-                                'Most frequent in the journal: '
-                                    '$_likelyStamp')),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: _openIdentity,
-                      ),
-                    ),
-                  ),
-                if (!_filter.deleted)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
-                    child: Row(children: [
-                      _StatBadge(
-                          _tr('Razem', 'Total'), '${scope.length}', kTextSec),
-                      const SizedBox(width: 8),
-                      _StatBadge('OK', '$ok', kPass),
-                      const SizedBox(width: 8),
-                      _StatBadge('NOK', '$nok', kFail),
-                      const SizedBox(width: 8),
-                      _StatBadge(_tr('Oczekuje', 'Pending'), '$pending', kArc),
-                    ]),
-                  ),
-                // Status chips + filters — every one ≥ 48 dp for gloves.
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: Row(children: [
-                    for (final f in [
-                      ('ALL', _tr('Wszystkie', 'All'), kArc),
-                      (WeldStatus.ok, 'OK', kPass),
-                      (WeldStatus.nok, 'NOK', kFail),
-                      (WeldStatus.pending, _tr('Oczekuje', 'Pending'), kArc),
-                    ])
+      body: WorkspaceBody(
+          maxWidth: 960,
+          child: _loading
+              ? const Center(child: CircularProgressIndicator(color: kArc))
+              : _loadFailed
+                  ? Center(child: SingleChildScrollView(child: EmptyState(
+                    icon: Icons.storage_outlined,
+                    title: context.tr(pl: 'Nie udało się wczytać dziennika', en: 'Could not load the weld journal'),
+                    actionLabel: context.tr(pl: 'Ponów odczyt', en: 'Retry loading'),
+                    onAction: _load,
+                  )))
+                  : CustomScrollView(
+                      slivers: [
+                        SliverToBoxAdapter(child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                    if (_stamp.isEmpty && _entries.isNotEmpty)
                       Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: WjChoiceChip(
-                          label: f.$2,
-                          color: f.$3,
-                          selected: _filter.status == f.$1,
-                          onTap: () => setState(
-                              () => _filter = _filter.copyWith(status: f.$1)),
+                        padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+                        child: Material(
+                          color: kWarn.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(10),
+                          child: ListTile(
+                            key: const ValueKey('weld-journal-stamp-banner'),
+                            leading:
+                                const Icon(Icons.badge_outlined, color: kWarn),
+                            title: Text(
+                              _tr(
+                                'Ustaw stempel spawacza, aby śledzić ciągłość ASME i autora zmian.',
+                                'Set your welder stamp to track ASME continuity and who made changes.',
+                              ),
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                            subtitle: _likelyStamp.isEmpty
+                                ? null
+                                : Text(_tr(
+                                    'Najczęstszy w dzienniku: $_likelyStamp',
+                                    'Most frequent in the journal: '
+                                        '$_likelyStamp')),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: _openIdentity,
+                          ),
                         ),
                       ),
-                    WjChoiceChip(
-                      icon: Icons.filter_list,
-                      label: _filter.extraFilterCount == 0
-                          ? _tr('Filtry', 'Filters')
-                          : '${_tr('Filtry', 'Filters')} '
-                              '(${_filter.extraFilterCount})',
-                      selected: _filter.extraFilterCount > 0,
-                      onTap: _openFilters,
+                    if (!_filter.deleted)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
+                        child: LayoutBuilder(builder: (context, bounds) {
+                          final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
+                          final count = bounds.maxWidth < 260 * scale ? 2 : 4;
+                          final width = (bounds.maxWidth - (count - 1) * 8) / count;
+                          return Wrap(spacing: 8, runSpacing: 8, children: [
+                            for (final (label, value, color) in [
+                              (_tr('Razem', 'Total'), scope.length, kTextSec),
+                              ('OK', ok, kPass),
+                              ('NOK', nok, kFail),
+                              (_tr('Oczekuje', 'Pending'), pending, kArc),
+                            ])
+                              SizedBox(width: width, child: _StatBadge(label, '$value', color)),
+                          ]);
+                        }),
+                      ),
+                    // Status chips + filters — every one ≥ 48 dp for gloves.
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      child: Row(children: [
+                        Expanded(
+                            child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(children: [
+                            for (final f in [
+                              ('ALL', _tr('Wszystkie', 'All'), kArc),
+                              (WeldStatus.ok, 'OK', kPass),
+                              (WeldStatus.nok, 'NOK', kFail),
+                              (
+                                WeldStatus.pending,
+                                _tr('Oczekuje', 'Pending'),
+                                kArc
+                              ),
+                            ])
+                              Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: WjChoiceChip(
+                                  label: f.$2,
+                                  color: f.$3,
+                                  selected: _filter.status == f.$1,
+                                  onTap: () => setState(() =>
+                                      _filter = _filter.copyWith(status: f.$1)),
+                                ),
+                              ),
+                          ]),
+                        )),
+                        const SizedBox(width: 8),
+                        WjChoiceChip(
+                          icon: Icons.filter_list,
+                          label: _filter.extraFilterCount == 0
+                              ? _tr('Filtry', 'Filters')
+                              : '${_tr('Filtry', 'Filters')} '
+                                  '(${_filter.extraFilterCount})',
+                          selected: _filter.extraFilterCount > 0,
+                          onTap: _openFilters,
+                        ),
+                      ]),
                     ),
-                  ]),
-                ),
-                if (describe.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
-                    child: Text(
-                      describe,
-                      style: const TextStyle(fontSize: 12, color: kArc),
-                    ),
-                  ),
-                if (!_filter.deleted && scope.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
-                    child: InkWell(
-                      onTap: () => showWeldSummarySheet(context,
-                          stats: stats, scopeDescription: describe),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Container(
-                        constraints:
-                            const BoxConstraints(minHeight: kMinTapTarget),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: kCard,
+                    if (describe.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+                        child: Text(
+                          describe,
+                          style: const TextStyle(fontSize: 12, color: kArc),
+                        ),
+                      ),
+                    if (!_filter.deleted && scope.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+                        child: InkWell(
+                          onTap: () => showWeldSummarySheet(context,
+                              stats: stats, scopeDescription: describe),
                           borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: kBorder),
-                        ),
-                        child: Row(children: [
-                          const Icon(Icons.analytics_outlined,
-                              size: 18, color: kArc),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'NDT: ${weldStatsLine(context, stats)}',
-                              style: const TextStyle(
-                                  fontSize: 12, color: kTextSec),
+                          child: Container(
+                            constraints:
+                                const BoxConstraints(minHeight: kMinTapTarget),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: kCard,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: kBorder),
                             ),
+                            child: Row(children: [
+                              const Icon(Icons.analytics_outlined,
+                                  size: 18, color: kArc),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'NDT: ${weldStatsLine(context, stats)}',
+                                  style: const TextStyle(
+                                      fontSize: 12, color: kTextSec),
+                                ),
+                              ),
+                              const Icon(Icons.chevron_right,
+                                  size: 18, color: kTextSec),
+                            ]),
                           ),
-                          const Icon(Icons.chevron_right,
-                              size: 18, color: kTextSec),
-                        ]),
+                        ),
                       ),
-                    ),
-                  ),
-                const SizedBox(height: 8),
-                Expanded(
-                  child: visible.isEmpty
-                      ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(24),
-                            child: Text(
-                              _entries.isEmpty
-                                  ? _tr('Brak spoin. Dotknij „Nowa spoina”.',
-                                      'No welds. Tap "New weld".')
-                                  : _tr('Żadna spoina nie pasuje do filtrów.',
-                                      'No weld matches the filters.'),
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(color: kTextMut),
+                    const SizedBox(height: 8),
+                          ],
+                        )),
+                        if (visible.isEmpty)
+                          SliverFillRemaining(
+                            hasScrollBody: false,
+                              child: EmptyState(
+                                icon: _entries.isEmpty
+                                    ? Icons.assignment_outlined
+                                    : Icons.search_off_outlined,
+                                title: _entries.isEmpty
+                                    ? _tr('Brak spoin', 'No welds yet')
+                                    : _tr('Żadna spoina nie pasuje do filtrów.',
+                                        'No weld matches the filters.'),
+                                subtitle: _entries.isEmpty
+                                    ? _tr(
+                                        'Dodaj pierwszą spoinę przyciskiem „Nowa spoina”.',
+                                        'Use New weld to record your first weld.')
+                                    : null,
+                              ),
+                            )
+                          else
+                            SliverPadding(
+                              padding: EdgeInsets.fromLTRB(14, 0, 14, 88 + MediaQuery.viewPaddingOf(context).bottom),
+                              sliver: SliverList.separated(
+                              itemCount: visible.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(height: 8),
+                              itemBuilder: (_, i) {
+                                final e = visible[i];
+                                return _WeldTile(
+                                  entry: e,
+                                  compliance: _compliance[e.id],
+                                  issues: e.isDeleted ? const [] : _issuesOf(e),
+                                  onTap: () => _openEditor(e, isNew: false),
+                                  onStatusTap: e.isDeleted
+                                      ? null
+                                      : () => _changeStatus(e),
+                                  onAction: (a) => _onTileAction(e, a),
+                                );
+                              },
+                              ),
                             ),
-                          ),
-                        )
-                      : ListView.separated(
-                          padding: EdgeInsets.fromLTRB(14, 0, 14,
-                              88 + MediaQuery.viewPaddingOf(context).bottom),
-                          itemCount: visible.length,
-                          separatorBuilder: (_, __) =>
-                              const SizedBox(height: 8),
-                          itemBuilder: (_, i) {
-                            final e = visible[i];
-                            return _WeldTile(
-                              entry: e,
-                              compliance: _compliance[e.id],
-                              issues: e.isDeleted ? const [] : _issuesOf(e),
-                              onTap: () => _openEditor(e, isNew: false),
-                              onStatusTap:
-                                  e.isDeleted ? null : () => _changeStatus(e),
-                              onAction: (a) => _onTileAction(e, a),
-                            );
-                          },
-                        ),
-                ),
-              ],
-            ),
-      floatingActionButton: _filter.deleted
+                      ],
+                    )),
+      floatingActionButton: _filter.deleted || _loading || _loadFailed
           ? null
           : FloatingActionButton.extended(
               onPressed: () => last == null ? _newWeld() : _nextAfter(last),
@@ -1125,8 +1160,7 @@ class _StatBadge extends StatelessWidget {
   final Color color;
   const _StatBadge(this.label, this.value, this.color);
   @override
-  Widget build(BuildContext context) => Expanded(
-        child: Container(
+  Widget build(BuildContext context) => Container(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
           decoration: BoxDecoration(
             color: color.withValues(alpha: 0.1),
@@ -1139,11 +1173,9 @@ class _StatBadge extends StatelessWidget {
                   style: TextStyle(
                       fontSize: 16, fontWeight: FontWeight.w800, color: color)),
               Text(label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
                   style: const TextStyle(fontSize: 11, color: kTextMut)),
             ],
           ),
-        ),
       );
 }

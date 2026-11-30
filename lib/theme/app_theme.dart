@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+/// Bundled typeface shared by Material text and engineering drawings.
+const kWorkshopFontFamily = 'WorkshopRoboto';
+
 // System projektowy Fitter Welder Pro — "przyrząd pomiarowy".
 //
 // Zasada: stal jest zimna, spoina jest gorąca. Neutrale mają chłodne
@@ -57,14 +60,29 @@ const double kMinTapTarget = 48;
 ThemeData buildAppTheme() {
   return ThemeData(
     useMaterial3: true,
-    colorSchemeSeed: kArc,
-    brightness: Brightness.dark,
+    fontFamily: kWorkshopFontFamily,
+    colorScheme: ColorScheme.fromSeed(
+      seedColor: kArc,
+      brightness: Brightness.dark,
+    ).copyWith(
+      primary: kArc,
+      onPrimary: kOnArc,
+      surface: kCard,
+      onSurface: kText,
+      onSurfaceVariant: kTextSec,
+      outline: kTextMut,
+      outlineVariant: kBorder,
+      error: kFail,
+    ),
+    visualDensity: VisualDensity.standard,
+    focusColor: kArc.withValues(alpha: 0.22),
     scaffoldBackgroundColor: kBg,
     appBarTheme: const AppBarTheme(
       scrolledUnderElevation: 0,
       backgroundColor: kCard,
       surfaceTintColor: Colors.transparent,
       titleTextStyle: TextStyle(
+          fontFamily: kWorkshopFontFamily,
         fontSize: 18,
         fontWeight: FontWeight.w700,
         letterSpacing: 0.3,
@@ -97,6 +115,7 @@ ThemeData buildAppTheme() {
         borderSide: const BorderSide(color: kArc, width: 1.5),
       ),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      floatingLabelStyle: const TextStyle(color: kText, fontWeight: FontWeight.w600),
       labelStyle: const TextStyle(color: kTextSec, fontSize: 14),
       hintStyle: const TextStyle(color: kTextMut, fontSize: 14),
     ),
@@ -109,6 +128,7 @@ ThemeData buildAppTheme() {
         minimumSize: const Size(0, kMinTapTarget),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         textStyle: const TextStyle(
+          fontFamily: kWorkshopFontFamily,
           fontSize: 15,
           fontWeight: FontWeight.w700,
           letterSpacing: 0.3,
@@ -123,6 +143,7 @@ ThemeData buildAppTheme() {
         minimumSize: const Size(0, kMinTapTarget),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         textStyle: const TextStyle(
+          fontFamily: kWorkshopFontFamily,
           fontSize: 15,
           fontWeight: FontWeight.w600,
           letterSpacing: 0.3,
@@ -150,7 +171,7 @@ ThemeData buildAppTheme() {
       indicatorSize: TabBarIndicatorSize.label,
       dividerColor: kBorder,
       labelStyle:
-          TextStyle(fontSize: 13, fontWeight: FontWeight.w600, letterSpacing: 0.3),
+          TextStyle(fontFamily: kWorkshopFontFamily, fontSize: 13, fontWeight: FontWeight.w600, letterSpacing: 0.3),
       unselectedLabelStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
     ),
     dividerTheme: const DividerThemeData(color: kBorder, thickness: 1, space: 0),
@@ -158,10 +179,12 @@ ThemeData buildAppTheme() {
       backgroundColor: kCard,
       side: const BorderSide(color: kBorder),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      labelStyle: const TextStyle(color: kText, fontSize: 13),
+      labelStyle: const TextStyle(fontFamily: kWorkshopFontFamily, color: kText, fontSize: 13),
       deleteIconColor: kTextSec,
     ),
     dialogTheme: DialogThemeData(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+      constraints: const BoxConstraints(minWidth: 280, maxWidth: 560),
       backgroundColor: kCard,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),

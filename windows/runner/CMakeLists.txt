@@ -38,3 +38,24 @@ target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)
+
+# Keep recognition off the Flutter UI thread and cancelable on timeout.
+add_executable(PidOcr WIN32 "pid_ocr.cpp")
+target_compile_features(PidOcr PRIVATE cxx_std_17)
+target_compile_options(PidOcr PRIVATE /EHsc)
+target_compile_definitions(PidOcr PRIVATE NOMINMAX)
+target_link_libraries(PidOcr PRIVATE windowsapp)
+add_dependencies(${BINARY_NAME} PidOcr)
+
+# Build the offline photo registration tool in isolation so its OpenCV options
+# do not change the Flutter runner or other plugins.
+include(ExternalProject)
+set(PID_MATCH_BUILD "${CMAKE_BINARY_DIR}/pid-photo-worker")
+ExternalProject_Add(pid_photo_worker
+  SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../pid_photo_match"
+  BINARY_DIR "${PID_MATCH_BUILD}"
+  CMAKE_ARGS "-DCMAKE_CONFIGURATION_TYPES=Release"
+  BUILD_COMMAND "${CMAKE_COMMAND}" --build "<BINARY_DIR>" --target PidPhotoMatch --config Release --parallel 8
+  BUILD_ALWAYS TRUE
+  INSTALL_COMMAND "")
+add_dependencies(${BINARY_NAME} pid_photo_worker)

@@ -1,4 +1,6 @@
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
+import '../widgets/workspace_body.dart';
 import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
@@ -968,7 +970,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
         if (discard && mounted) nav.pop();
       },
       child: Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         // In edit mode name the segment being corrected: the fitter arrives
         // here from a list of numbered segments and must be able to see he
         // opened the right one before he changes a dimension.
@@ -978,7 +980,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
             : _tr('Nowy segment', 'New segment')),
         actions: [HelpButton(help: kHelpSegmentBuilder)],
       ),
-      body: AbsorbPointer(absorbing: _saving, child: SingleChildScrollView(
+      body: WorkspaceBody(maxWidth: 900, child: AbsorbPointer(absorbing: _saving, child: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -988,7 +990,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
               child: ListTile(
                 dense: true,
                 leading: const Icon(Icons.info_outline, size: 18),
-                title: Text('Ø${widget.currentDiameter.toStringAsFixed(1)}  ·  t ${widget.wallThickness.toStringAsFixed(1)} mm  ·  gap ${widget.gapMm.toStringAsFixed(1)} mm'),
+                title: Text('Ø${decimalInputText(widget.currentDiameter)}  ·  t ${decimalInputText(widget.wallThickness)} mm  ·  gap ${decimalInputText(widget.gapMm)} mm'),
               ),
             ),
             const SizedBox(height: 10),
@@ -1219,7 +1221,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
           ],
         ),
       ),
-      ),
+      )),
       ),
     );
   }
@@ -1594,7 +1596,7 @@ class _RefPointSheet extends StatelessWidget {
                       style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFFE7ECF3)),
                     ),
                     Text(
-                      'Ø${component.diameterMm.toStringAsFixed(1)}  t${component.wallThicknessMm.toStringAsFixed(1)}'
+                      'Ø${decimalInputText(component.diameterMm)}  t${decimalInputText(component.wallThicknessMm)}'
                       '${compLen != null ? "  L=${compLen.toStringAsFixed(1)} mm" : ""}',
                       style: const TextStyle(fontSize: 12, color: Color(0xFF9BA3C7)),
                     ),

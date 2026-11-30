@@ -135,7 +135,8 @@ class WelderCertificateDao {
           0,
       db: db);
 
-  Future<void> upsert(WelderCertificate certificate, {DatabaseExecutor? db}) =>
+  Future<void> upsert(WelderCertificate certificate,
+          {DatabaseExecutor? db, CertificateConfirmation? firstConfirmation}) =>
       _owned((executor, owner) async {
         final existing = await executor.query(table,
             columns: ['owner_scope'],
@@ -154,6 +155,13 @@ class WelderCertificateDao {
           await executor.update(table, certificate.toRow(),
               where: 'id = ? AND owner_scope = ?',
               whereArgs: [certificate.id, owner.key]);
+        }
+        if (firstConfirmation != null) {
+          if (firstConfirmation.certificateId != certificate.id) {
+            throw ArgumentError('Confirmation belongs to a different certificate');
+          }
+          await executor.insert(confirmationsTable, firstConfirmation.toRow());
+          await _syncLastConfirmed(executor, owner, certificate.id);
         }
       }, db: db, write: true);
 

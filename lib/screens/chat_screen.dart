@@ -1,7 +1,11 @@
+import '../widgets/workshop_app_bar.dart';
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../widgets/workspace_body.dart';
 import '../config/app_links.dart';
 import '../config/backend_config.dart';
 import '../i18n/app_language.dart';
@@ -22,16 +26,10 @@ import '../theme/app_theme.dart' show kMinTapTarget, kTextMut;
 // optimistically appended so the user sees immediate feedback even before
 // the backend confirms (the next poll will dedup against id).
 
-const _kCard = Color(0xFF141821);
 const _kAccent =
     Color(0xFFAB47BC); // purple accent — distinct from premium gold
-const _kBorder = Color(0xFF2A3140);
-const _kTextSec = Color(0xFF9BA3C7);
-const _kTextMut = kTextMut;
 // P3-13 — chevron polish (brighter than _kTextMut so the affordance reads
 // under workshop fluorescents) + brighter edit-nickname icon.
-const _kChevron = Color(0xFFB0B7D4);
-const _kIconBright = Color(0xFFE0E4F2);
 
 // Kolory tekstu w dymkach — publiczne, bo pilnuje ich test kontrastu
 // (test/screens/chat_message_actions_test.dart, WCAG AA ≥ 4,5:1). Fiolet
@@ -53,10 +51,6 @@ const Color kChatTimeOnOthers = kTextMut;
 // dowolnie zmiennej ksywki — nie ma więc czego walidować. Kto chce zmienić to,
 // co widzą inni, robi to w jednym miejscu: w profilu.
 
-// P1-43 — minimum visible message length. Single-character "k" / "ok!" feels
-// like accidental keyboard mash and rate-limits faster than it informs.
-const int _kMinMessageChars = 2;
-
 // P1-42 — 30s heartbeat throttle while the app is in background. When the
 // Timer fires AppLifecycleState.paused we instead schedule a single
 // poll at most every 30s so we keep up with light traffic without
@@ -75,7 +69,9 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   List<ChatRoom>? _rooms;
   bool _loading = true;
-  String? _error;
+  bool _failed = false;
+  bool _usingStandardRooms = false;
+  int _directoryRequest = 0;
 
   @override
   void initState() {
@@ -89,23 +85,25 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _loadRooms() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    final request = ++_directoryRequest;
+    setState(() { _loading = true; _failed = false; });
     try {
-      final rooms =
-          await (widget.loadRooms?.call() ?? ChatService.instance.listRooms());
-      if (!mounted) return;
+      final rooms = await (widget.loadRooms?.call() ?? ChatService.instance.listRooms());
+      if (!mounted || request != _directoryRequest) return;
       setState(() {
         _rooms = rooms;
+        _usingStandardRooms = false;
         _loading = false;
       });
-    } catch (e) {
-      debugPrint('ChatScreen.loadRooms error: $e');
-      if (!mounted) return;
+    } catch (error) {
+      debugPrint('ChatScreen.loadRooms error: ${error.runtimeType}');
+      if (!mounted || request != _directoryRequest) return;
       setState(() {
-        _error = e.toString();
+        if (_rooms == null && widget.loadRooms == null) {
+          _rooms = ChatService.standardRooms;
+          _usingStandardRooms = true;
+        }
+        _failed = true;
         _loading = false;
       });
     }
@@ -113,63 +111,108 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     if (!BackendConfig.chatBackendLive) {
       return _ChatComingSoon();
     }
+    final identity = ListenableBuilder(
+      listenable: AccountService.instance,
+      builder: (_, __) {
+        final name = AccountService.instance.chatDisplayName;
+        if (name == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: Text(
+            context.tr(pl: 'Piszesz jako $name', en: 'Posting as $name'),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+          ),
+        );
+      },
+    );
     return Scaffold(
-      backgroundColor: const Color(0xFF0B0E13),
-      appBar: AppBar(
-        backgroundColor: _kCard,
-        title: ListenableBuilder(
-            listenable: AccountService.instance,
-            builder: (_, __) =>
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(context.tr(pl: 'Czat', en: 'Chat'),
-                      style: const TextStyle(
-                          fontSize: 20, fontWeight: FontWeight.w700)),
-                  if (AccountService.instance.account != null)
-                    Text(
-                        AccountService.instance.account!['displayName']
-                            as String,
-                        style: const TextStyle(fontSize: 12),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis),
-                ])),
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      appBar: workshopAppBar(context,
+        backgroundColor: colors.surface,
+        title: Text(context.tr(pl: 'Czat', en: 'Chat')),
         actions: [
           IconButton(
-            icon: const Icon(Icons.person_outline, color: _kIconBright),
+            icon: Icon(Icons.person_outline, color: colors.onSurface),
             tooltip: context.tr(pl: 'Twój profil', en: 'Your profile'),
             onPressed: _openProfile,
           ),
         ],
       ),
-      body: _loading
+      body: WorkspaceBody(maxWidth: 776, child: _loading && _rooms == null
           ? const Center(child: CircularProgressIndicator())
-          : _error != null
+          : _failed && (_rooms?.isEmpty ?? true)
               ? _ErrorRetry(onRetry: _loadRooms)
               : RefreshIndicator(
                   onRefresh: _loadRooms,
-                  child: ListView.builder(
-                    // P1-42 — keep pull-to-refresh active even when the
-                    // rooms list is empty (zero-rooms cold-start state).
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    itemCount: _rooms?.length ?? 0,
-                    itemBuilder: (_, i) {
-                      final r = _rooms![i];
-                      final name = context.language == AppLanguage.pl
-                          ? r.namePl
-                          : r.nameEn;
-                      final desc = context.language == AppLanguage.pl
-                          ? r.descPl
-                          : r.descEn;
-                      return _RoomTile(
-                        name: name,
-                        desc: desc,
-                        onTap: () => _openRoom(r),
-                      );
-                    },
-                  ),
-                ),
+                  child: (_rooms?.isEmpty ?? true)
+                      ? ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.all(24),
+                          children: [
+                            identity,
+                            const SizedBox(height: 48),
+                            Icon(Icons.forum_outlined,
+                                color: colors.onSurfaceVariant, size: 40),
+                            const SizedBox(height: 16),
+                            Text(
+                              context.tr(
+                                  pl: 'Brak dostępnych pokojów',
+                                  en: 'No rooms available'),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w700,
+                                  color: colors.onSurface),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              context.tr(
+                                  pl: 'Spróbuj odświeżyć listę za chwilę.',
+                                  en: 'Try refreshing the list in a moment.'),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                  fontSize: 14, color: colors.onSurfaceVariant),
+                            ),
+                            const SizedBox(height: 16),
+                            Center(
+                              child: OutlinedButton.icon(
+                                onPressed: _loadRooms,
+                                icon: const Icon(Icons.refresh),
+                                label: Text(context.tr(
+                                    pl: 'Odśwież listę', en: 'Refresh list')),
+                              ),
+                            ),
+                          ],
+                        )
+                      : ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          children: [
+                            identity,
+                            if (_failed) Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Semantics(liveRegion:true, child:Text(
+                                  _usingStandardRooms
+                                    ? context.tr(pl:'Nie udało się pobrać aktualnej listy. Widać standardowe pokoje.', en:'Could not load the current list. Showing the standard rooms.')
+                                    : context.tr(pl:'Nie udało się odświeżyć listy. Widać ostatnio pobrane pokoje.', en:'Could not refresh the list. Showing the last loaded rooms.'),
+                                  style:TextStyle(color:colors.onSurfaceVariant),
+                                )),
+                                TextButton.icon(onPressed:_loadRooms,icon:const Icon(Icons.refresh),label:Text(context.tr(pl:'Spróbuj ponownie',en:'Retry'))),
+                              ]),
+                            ),
+                            for (final room in _rooms!)
+                              _RoomTile(
+                                name: context.language == AppLanguage.pl ? room.namePl : room.nameEn,
+                                desc: context.language == AppLanguage.pl ? room.descPl : room.descEn,
+                                onTap: () => _openRoom(room),
+                              ),
+                          ],
+                        ),
+                )),
     );
   }
 
@@ -193,10 +236,12 @@ class _ChatScreenState extends State<ChatScreen> {
 class _ChatComingSoon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final actionColor = colors.brightness == Brightness.dark ? _kAccent : colors.primary;
     return Scaffold(
-      backgroundColor: const Color(0xFF0B0E13),
-      appBar: AppBar(
-        backgroundColor: _kCard,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      appBar: workshopAppBar(context,
+        backgroundColor: colors.surface,
         title: ListenableBuilder(
             listenable: AccountService.instance,
             builder: (_, __) =>
@@ -204,29 +249,29 @@ class _ChatComingSoon extends StatelessWidget {
                   Text(context.tr(pl: 'Czat', en: 'Chat'),
                       style: const TextStyle(
                           fontSize: 20, fontWeight: FontWeight.w700)),
-                  if (AccountService.instance.account != null)
+                  if (AccountService.instance.account?['displayName']
+                      case final String name when name.trim().isNotEmpty)
                     Text(
-                        AccountService.instance.account!['displayName']
-                            as String,
+                        name,
                         style: const TextStyle(fontSize: 12),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis),
                 ])),
       ),
-      body: Center(
+      body: WorkspaceBody(maxWidth: 620, child: Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.forum_outlined, size: 56, color: _kAccent),
+              Icon(Icons.forum_outlined, size: 56, color: actionColor),
               const SizedBox(height: 16),
               Text(
                 context.tr(pl: 'Czat wkrótce', en: 'Chat coming soon'),
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w700,
-                  color: Color(0xFFE7ECF3),
+                  color: colors.onSurface,
                 ),
               ),
               const SizedBox(height: 8),
@@ -235,12 +280,12 @@ class _ChatComingSoon extends StatelessWidget {
                   pl: 'Backend nie jest jeszcze włączony.',
                   en: 'Backend is not yet enabled.',
                 ),
-                style: const TextStyle(fontSize: 13, color: _kTextSec),
+                style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
               ),
             ],
           ),
         ),
-      ),
+      )),
     );
   }
 }
@@ -251,21 +296,22 @@ class _ErrorRetry extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.cloud_off, color: _kTextMut, size: 40),
+            Icon(Icons.cloud_off, color: colors.onSurfaceVariant, size: 40),
             const SizedBox(height: 12),
             Text(
               context.tr(
                   pl: 'Brak połączenia z czatem', en: 'Chat unreachable'),
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w700,
-                  color: Color(0xFFE7ECF3)),
+                  color: colors.onSurface),
             ),
             const SizedBox(height: 4),
             Text(
@@ -273,7 +319,7 @@ class _ErrorRetry extends StatelessWidget {
                 pl: 'Sprawdź połączenie internetowe i spróbuj ponownie.',
                 en: 'Check your internet connection and try again.',
               ),
-              style: const TextStyle(fontSize: 12, color: _kTextSec),
+              style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 14),
@@ -298,6 +344,8 @@ class _RoomTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final actionColor = colors.brightness == Brightness.dark ? _kAccent : colors.primary;
     // Margines NA ZEWNĄTRZ InkWell — wcześniej był w środku i rozlew
     // dotknięcia wychodził poza kartę.
     return Padding(
@@ -313,9 +361,9 @@ class _RoomTile extends StatelessWidget {
           child: Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: _kCard,
+              color: colors.surface,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: _kBorder),
+              border: Border.all(color: colors.outlineVariant),
             ),
             child: Row(
               children: [
@@ -323,10 +371,10 @@ class _RoomTile extends StatelessWidget {
                   width: 38,
                   height: 38,
                   decoration: BoxDecoration(
-                    color: _kAccent.withValues(alpha: 0.15),
+                    color: actionColor.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Icon(Icons.tag, color: _kAccent, size: 20),
+                  child: Icon(Icons.tag, color: actionColor, size: 20),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -334,19 +382,19 @@ class _RoomTile extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(name,
-                          style: const TextStyle(
+                          style: TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w700,
-                              color: Color(0xFFE7ECF3))),
+                              color: colors.onSurface)),
                       const SizedBox(height: 2),
                       Text(desc,
-                          style: const TextStyle(
-                              fontSize: 12, color: _kTextSec, height: 1.3)),
+                          style: TextStyle(
+                              fontSize: 12, color: colors.onSurfaceVariant, height: 1.3)),
                     ],
                   ),
                 ),
                 // P3-13 — brighter chevron so the affordance reads off the card.
-                const Icon(Icons.chevron_right, color: _kChevron),
+                Icon(Icons.chevron_right, color: colors.onSurfaceVariant),
               ],
             ),
           ),
@@ -376,10 +424,17 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
   final Set<String> _seenKeys = <String>{};
   bool _loading = true;
   bool _sending = false;
+  bool _supportsIdCursor = false;
+  int _lastFetchedId = 0;
 
   /// Treść i klucz idempotencji ostatniej NIEUDANEJ wysyłki — patrz [_send].
+  String? _draftOwner;
   String? _pendingText;
   String? _pendingKey;
+  AccountService? _pendingAccount;
+  int? _pendingRevision;
+  late final AccountService _observedAccount;
+  late int _observedAccountRevision;
 
   /// Bramka imienia i zasad jest właśnie na ekranie — drugie stuknięcie
   /// „Wyślij" nie może otworzyć jej drugi raz.
@@ -387,6 +442,11 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
   // P3-13 — polling loading dot in AppBar. Goes true around each poll so the
   // user can see "the app is alive and watching the channel".
   bool _polling = false;
+  int _messageRequestSequence = 0;
+  int _lastAppliedMessageRequest = 0;
+  bool _pollFailed = false;
+  bool _retentionConfirmed = false;
+  bool _hasNewMessages = false;
   String? _error;
   Timer? _poller;
   String _myDeviceId = '';
@@ -398,8 +458,40 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_onScroll);
+    _observedAccount = AccountService.instance;
+    _observedAccountRevision = _observedAccount.sessionRevision;
+    _observedAccount.addListener(_onAccountChanged);
     WidgetsBinding.instance.addObserver(this);
     _bootstrap();
+  }
+
+  void _onAccountChanged() {
+    final revision = _observedAccount.sessionRevision;
+    if (!mounted) return;
+    final owner = _observedAccount.localOwnerId;
+    if (_draftOwner != null && owner != null && _draftOwner != owner) {
+      _draftOwner = null;
+      _ctrl.clear();
+    }
+    if (revision == _observedAccountRevision) return;
+    _observedAccountRevision = revision;
+    // Discard responses and per-reader 'mine' flags from the former session.
+    _lastAppliedMessageRequest = ++_messageRequestSequence;
+    setState(() {
+      _messages.clear();
+      _seenKeys.clear();
+      _pendingText = null;
+      _pendingKey = null;
+      _pendingAccount = null;
+      _pendingRevision = null;
+      _lastFetchedId = 0;
+      _supportsIdCursor = false;
+      _retentionConfirmed = false;
+      _hasNewMessages = false;
+      _loading = true;
+    });
+    unawaited(_refresh(initial: true));
   }
 
   /// Wiadomości bez tych od zablokowanych autorów. Filtrujemy po stronie
@@ -424,15 +516,35 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
     // identyfikator — tworzymy go (jeśli trzeba) i zapisujemy od razu, żeby
     // porównanie „moje / cudze" nie trafiło na tymczasowy.
     await PremiumService.instance.ensureIdentity();
+    if (!mounted) return;
     await BlockedUsers.instance.load();
+    if (!mounted) return;
     await ReportedMessages.instance.load();
+    if (!mounted) return;
     // P1-43 — read PremiumService.deviceId (NOT nickname) so the isMine
     // check is stable across nickname edits. Guarded against empty in the
     // bubble too.
     _myDeviceId = PremiumService.instance.deviceId;
     _myAuthorId = PremiumService.instance.authorId;
     await _refresh(initial: true);
+    if (!mounted) return;
     _poller = Timer.periodic(const Duration(seconds: 8), (_) => _onTick());
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (!_scroll.hasClients) return;
+    final position = _scroll.position;
+    // Keep the newest message visible only if the user was already at the
+    // bottom. Reading older messages must not be interrupted by the keyboard.
+    if (position.extentAfter > 24 || position.isScrollingNotifier.value) return;
+    final previousPixels = position.pixels;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final current = _scroll.position;
+      if (current.isScrollingNotifier.value || current.pixels < previousPixels - 1) return;
+      _scroll.jumpTo(current.maxScrollExtent);
+    });
   }
 
   // P1-42 — pause polling on AppLifecycleState.paused, resume on resumed
@@ -467,7 +579,9 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _observedAccount.removeListener(_onAccountChanged);
     _poller?.cancel();
+    _scroll.removeListener(_onScroll);
     _scroll.dispose();
     _ctrl.dispose();
     super.dispose();
@@ -479,36 +593,80 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
   String _keyOf(ChatMessage m) =>
       '${m.id}|${m.createdAt.toUtc().millisecondsSinceEpoch}';
 
+  int _compareMessages(ChatMessage a, ChatMessage b) {
+    final byTime = a.createdAt.compareTo(b.createdAt);
+    return byTime != 0 ? byTime : a.id.compareTo(b.id);
+  }
+
   Future<void> _refresh({bool initial = false}) async {
+    final request = ++_messageRequestSequence;
+    final before = _messages.map(_keyOf).toSet();
     if (mounted) setState(() => _polling = true);
     try {
-      final msgs =
-          await ChatService.instance.listMessages(widget.room.id, limit: 100);
-      if (!mounted) return;
+      final batch = await ChatService.instance
+          .listMessageBatch(widget.room.id, limit: 100);
+      final cutoff = batch.retainedSince;
+      final msgs = batch.messages.where((m) =>
+          cutoff == null || !m.createdAt.toUtc().isBefore(cutoff)).toList();
+      if (!mounted || request < _lastAppliedMessageRequest) return;
+      _lastAppliedMessageRequest = request;
+      final firstMessages = _messages.isEmpty && msgs.isNotEmpty;
       setState(() {
+        final received = msgs.map(_keyOf).toSet();
+        final arrivedDuringRefresh = _messages.where((m) =>
+            !before.contains(_keyOf(m)) && !received.contains(_keyOf(m)) &&
+            (cutoff == null || !m.createdAt.toUtc().isBefore(cutoff))).toList();
+        _retentionConfirmed = cutoff != null;
+        _supportsIdCursor = batch.supportsIdCursor;
+        _lastFetchedId = batch.messages.fold<int>(
+            0, (highest, message) => message.id > highest ? message.id : highest);
         _messages
           ..clear()
-          ..addAll(msgs);
+          ..addAll(msgs)
+          ..addAll(arrivedDuringRefresh)
+          ..sort(_compareMessages);
         // P1-42 — rebuild the composite-key seen-set from scratch on full
         // refresh so we don't grow it unbounded across reconnects.
         _seenKeys
           ..clear()
-          ..addAll(msgs.map(_keyOf));
+          ..addAll(_messages.map(_keyOf));
         _loading = false;
         _polling = false;
+        _pollFailed = false;
         _error = null;
       });
-      if (initial) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+      if (initial || firstMessages) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_scroll.hasClients ||
+              _scroll.position.isScrollingNotifier.value) {
+            return;
+          }
+          _scrollToBottom();
+        });
       }
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || request < _lastAppliedMessageRequest) return;
       setState(() {
         _error = e.toString();
         _loading = false;
         _polling = false;
+        _pollFailed = true;
       });
     }
+  }
+
+  void _onScroll() {
+    if (!_hasNewMessages || !_scroll.hasClients ||
+        _scroll.position.extentAfter > 24) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_hasNewMessages || !_scroll.hasClients ||
+          _scroll.position.extentAfter > 24) {
+        return;
+      }
+      setState(() => _hasNewMessages = false);
+    });
   }
 
   Future<void> _pollDelta() async {
@@ -520,67 +678,124 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
       await _refresh();
       return;
     }
+    final request = ++_messageRequestSequence;
     if (mounted) setState(() => _polling = true);
-    final last = _messages.last.createdAt.toUtc().toIso8601String();
+    // The server filters with created_at > since. Re-read the last
+    // millisecond so a second message with the same timestamp is not missed;
+    // the composite seen-set below removes messages already displayed.
+    final last = _messages.last.createdAt.toUtc()
+        .subtract(const Duration(milliseconds: 1)).toIso8601String();
     try {
-      final delta = await ChatService.instance
-          .listMessages(widget.room.id, sinceIso: last, limit: 50);
-      if (!mounted) return;
-      if (delta.isEmpty) {
-        setState(() => _polling = false);
-        return;
-      }
+      final batch = await ChatService.instance.listMessageBatch(widget.room.id,
+          sinceIso: last, afterId: _supportsIdCursor ? _lastFetchedId : null,
+          limit: 100);
+      if (!mounted || request < _lastAppliedMessageRequest) return;
+      _lastAppliedMessageRequest = request;
+      final cutoff = batch.retainedSince;
       // P1-42 — dedupe on composite (id + createdAt) so identical-timestamp
       // burst posts with distinct ids still come through; identical id+ts
       // pairs (the same logical message we already have) get filtered.
-      final fresh = delta.where((m) => !_seenKeys.contains(_keyOf(m))).toList();
-      if (fresh.isEmpty) {
-        setState(() => _polling = false);
-        return;
-      }
+      final fresh = batch.messages.where((m) =>
+          !_seenKeys.contains(_keyOf(m)) &&
+          (cutoff == null || !m.createdAt.toUtc().isBefore(cutoff))).toList();
+      final position = _scroll.hasClients ? _scroll.position : null;
+      final followLatest = position == null ||
+          (position.extentAfter <= 96 && !position.isScrollingNotifier.value);
+      final previousOffset = position?.pixels;
       setState(() {
+        _retentionConfirmed = cutoff != null;
+        if (batch.supportsIdCursor) {
+          for (final message in batch.messages) {
+            if (message.id > _lastFetchedId) _lastFetchedId = message.id;
+          }
+        }
+        _supportsIdCursor = batch.supportsIdCursor;
+        if (followLatest) {
+          _hasNewMessages = false;
+        } else if (fresh.any((m) =>
+            !BlockedUsers.instance.isBlockedAny([m.authorId, m.deviceId]) &&
+            !ReportedMessages.instance.isReported(m.id))) {
+          _hasNewMessages = true;
+        }
+        if (cutoff != null) {
+          _messages.removeWhere((m) => m.createdAt.toUtc().isBefore(cutoff));
+          _seenKeys
+            ..clear()
+            ..addAll(_messages.map(_keyOf));
+        }
         _messages.addAll(fresh);
+        _messages.sort(_compareMessages);
         _seenKeys.addAll(fresh.map(_keyOf));
         _polling = false;
+        _pollFailed = false;
       });
-      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+      if (fresh.isNotEmpty && followLatest) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_scroll.hasClients) return;
+          final current = _scroll.position;
+          if (current.isScrollingNotifier.value ||
+              (previousOffset != null &&
+                  (current.pixels - previousOffset).abs() > 1)) {
+            return;
+          }
+          _scrollToBottom();
+        });
+      }
     } catch (_) {
-      // Quiet failure — next poll might succeed.
-      if (mounted) setState(() => _polling = false);
+      if (mounted && request >= _lastAppliedMessageRequest) {
+        setState(() {
+          _polling = false;
+          _pollFailed = true;
+        });
+      }
     }
   }
 
-  void _scrollToBottom() {
+  Future<void> _scrollToBottom() async {
     if (!_scroll.hasClients) return;
-    _scroll.animateTo(
-      _scroll.position.maxScrollExtent,
+    final target = _scroll.position.maxScrollExtent;
+    await _scroll.animateTo(
+      target,
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOut,
     );
+    if (!mounted || !_scroll.hasClients) return;
+    final position = _scroll.position;
+    // ListView lazily measures rows, so the estimated end may move during
+    // animation. Do not override a gesture that interrupted the animation.
+    if (!position.isScrollingNotifier.value &&
+        (position.pixels - target).abs() <= 1 && position.extentAfter > 1) {
+      _scroll.jumpTo(position.maxScrollExtent);
+    }
   }
 
-  Future<void> _send() async {
-    await AccountService.instance.load();
-    if (!mounted) return;
-    if (AccountService.instance.account == null) {
-      await Navigator.of(context)
-          .push(MaterialPageRoute<void>(builder: (_) => const AccountScreen()));
-      if (!mounted || AccountService.instance.account == null) return;
+  Future<void> _send({String? retryText, String? retryDraft, String? retryKey,
+      AccountService? retryAccount, int? retryRevision}) async {
+    bool retryIsCurrent() => retryKey == null ||
+        (identical(AccountService.instance, retryAccount) &&
+            retryAccount?.sessionRevision == retryRevision &&
+            _pendingText == retryText && _pendingKey == retryKey);
+    void notifyStaleRetry() {
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(SnackBar(content: Text(context.tr(
+        pl: 'Nie ponowiono wiadomości — konto lub oczekująca wiadomość się zmieniły.',
+        en: 'Message not retried — the account or pending message changed.',
+      ))));
     }
-
-    final text = _ctrl.text.trim();
+    if (!retryIsCurrent()) {
+      notifyStaleRetry();
+      return;
+    }
+    final draftOwner = _draftOwner;
+    final draft = retryDraft ?? _ctrl.text;
+    final text = retryText ?? draft.trim();
     if (text.isEmpty || _sending) return;
-    // P1-43 — minimum 2 visible characters. Single-character mash usually
-    // means a gloved misfire; refuse and tell the user how to fix it
-    // instead of burning a 429 budget on noise.
-    if (text.length < _kMinMessageChars) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(context.tr(
-          pl: 'Za krótka wiadomość — napisz przynajmniej $_kMinMessageChars znaki.',
-          en: 'Message too short — write at least $_kMinMessageChars characters.',
-        )),
-        duration: const Duration(seconds: 4),
-      ));
+    if (text.length > 400) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.tr(
+        pl: 'Wiadomość jest za długa. Skróć ją; niektóre emoji liczą się jako kilka znaków.',
+        en: 'The message is too long. Shorten it; some emoji count as multiple characters.',
+      ))));
       return;
     }
     // Filtr treści obraźliwych — pierwsza z trzech rzeczy, których Apple wymaga
@@ -589,15 +804,32 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
     if (ContentFilter.isObjectionable(text)) {
       Haptic.error();
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        backgroundColor: const Color(0xFFF0655A),
+        backgroundColor: Theme.of(context).colorScheme.errorContainer,
         content: Text(context.tr(
           pl: 'Ta wiadomość łamie zasady czatu. Bez wyzwisk.',
           en: 'This message breaks the chat rules. No insults.',
-        )),
+        ), style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer)),
         duration: const Duration(seconds: 4),
       ));
       return;
     }
+    await AccountService.instance.load();
+    if (!mounted) return;
+    if (!retryIsCurrent()) {
+      notifyStaleRetry();
+      return;
+    }
+    if (AccountService.instance.account == null) {
+      if (_gating) return;
+      _gating = true;
+      try {
+        await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const AccountScreen()));
+      } finally {
+        _gating = false;
+      }
+      if (!mounted || AccountService.instance.account == null) return;
+    }
+
     // Ostatnia linia obrony przed wysłaniem bez podpisu i bez zasad. Zwykle
     // przepuszcza od razu — wejście na czat (ekran główny) już przeszło
     // bramkę. Łapie wejścia z pominięciem bramki i zmianę zasad (podniesione
@@ -605,37 +837,103 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
     if (!hasCommunityAccess) {
       if (_gating) return;
       _gating = true;
-      final ok = await ensureCommunityAccess(context);
-      _gating = false;
-      if (!ok || !mounted) return;
+      try {
+        final ok = await ensureCommunityAccess(context);
+        if (!ok || !mounted) return;
+      } finally {
+        _gating = false;
+      }
     }
+    if (!retryIsCurrent()) {
+      notifyStaleRetry();
+      return;
+    }
+    if (draftOwner != null && draftOwner != AccountService.instance.localOwnerId) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.tr(
+        pl: 'Zmieniono konto. Napisz nową wiadomość z tego profilu.',
+        en: 'The account changed. Write a new message from this profile.',
+      ))));
+      return;
+    }
+    if (_sending) return;
     setState(() => _sending = true);
     // Klucz idempotencji: ta sama treść po nieudanej próbie („Ponów" albo
     // ponowne „Wyślij") idzie z TYM SAMYM kluczem. Jeśli pierwsza próba
     // jednak doszła, serwer zwróci ją zamiast zapisać drugi raz.
-    final key = (_pendingText == text ? _pendingKey : null) ??
+    final account = AccountService.instance;
+    final accountRevision = account.sessionRevision;
+    final sameSession = identical(_pendingAccount, account) &&
+        _pendingRevision == accountRevision;
+    final key = retryKey ??
+        (sameSession && _pendingText == text ? _pendingKey : null) ??
         ChatService.newIdempotencyKey();
     _pendingText = text;
     _pendingKey = key;
+    _pendingAccount = account;
+    _pendingRevision = accountRevision;
+    final offsetAtSend = _scroll.hasClients ? _scroll.position.pixels : null;
     try {
       final msg = await ChatService.instance
           .postMessage(room: widget.room.id, text: text, idempotencyKey: key);
-      _ctrl.clear();
+      if (!mounted) return;
+      if (!identical(AccountService.instance, account) ||
+          account.sessionRevision != accountRevision) {
+        throw StateError('Account changed while sending');
+      }
+      if (_ctrl.text == draft) {
+        _draftOwner = null;
+        _ctrl.clear();
+      }
       _pendingText = null;
       _pendingKey = null;
-      if (!mounted) return;
+      _pendingAccount = null;
+      _pendingRevision = null;
+      final position = _scroll.hasClients ? _scroll.position : null;
+      final movedWhileSending = position != null &&
+          (position.isScrollingNotifier.value ||
+              (offsetAtSend != null && (position.pixels - offsetAtSend).abs() > 1));
+      final offsetAtResponse = position?.pixels;
+      var added = false;
       setState(() {
         // Po ponowieniu serwer może odesłać wiadomość, którą odpytywanie
         // zdążyło już pokazać — drugi raz jej nie dokładamy.
-        if (_seenKeys.add(_keyOf(msg))) _messages.add(msg);
+        if (_seenKeys.add(_keyOf(msg))) {
+          _messages.add(msg);
+          _messages.sort(_compareMessages);
+          added = true;
+          if (movedWhileSending) _hasNewMessages = true;
+        }
         _sending = false;
       });
-      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+      if (!movedWhileSending) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_scroll.hasClients) return;
+          final current = _scroll.position;
+          if (current.isScrollingNotifier.value ||
+              (offsetAtResponse != null && (current.pixels - offsetAtResponse).abs() > 1)) {
+            if (added) setState(() => _hasNewMessages = true);
+            return;
+          }
+          _scrollToBottom();
+        });
+      }
     } catch (e) {
       // Surowy wyjątek tylko do logu — monter dostaje zrozumiały komunikat.
       debugPrint('ChatRoom.send error: $e');
       if (!mounted) return;
       setState(() => _sending = false);
+      if (!identical(AccountService.instance, account) ||
+          account.sessionRevision != accountRevision) {
+        _pendingText = null;
+        _pendingKey = null;
+        _pendingAccount = null;
+        _pendingRevision = null;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.tr(
+          pl: 'Konto zmieniło się podczas wysyłania. Sprawdź, czy wiadomość dotarła, zanim wyślesz ją ponownie.',
+          en: 'The account changed while sending. Check whether the message arrived before sending it again.',
+        ))));
+        return;
+      }
       // Map the most common reasons (rate limit, banned text, rejected
       // install secret) to actionable messages; everything else falls
       // through to a generic retry hint.
@@ -680,7 +978,9 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
         action: isRetryable
             ? SnackBarAction(
                 label: context.tr(pl: 'Ponów', en: 'Retry'),
-                onPressed: _send,
+                onPressed: () => _send(retryText: text, retryDraft: draft,
+                    retryKey: key, retryAccount: account,
+                    retryRevision: accountRevision),
               )
             : null,
       ));
@@ -692,16 +992,18 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
   /// osób — apka miała tylko to pierwsze. Monter powiedziałby prościej:
   /// „chcę tego gościa po prostu nie widzieć".
   Future<void> _messageActions(ChatMessage m) async {
+    final colors = Theme.of(context).colorScheme;
     if (_isMine(m)) return; // nie zgłasza się i nie blokuje samego siebie
 
     final action = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: _kCard,
+      backgroundColor: colors.surface,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       builder: (sctx) => SafeArea(
-        child: Column(
+        child: SingleChildScrollView(child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             const SizedBox(height: 8),
@@ -711,8 +1013,8 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
                 alignment: Alignment.centerLeft,
                 child: Text(
                   m.nickname,
-                  style: const TextStyle(
-                      color: _kTextSec,
+                  style: TextStyle(
+                      color: colors.onSurfaceVariant,
                       fontSize: 13,
                       fontWeight: FontWeight.w600),
                 ),
@@ -720,30 +1022,30 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
             ),
             ListTile(
               leading:
-                  const Icon(Icons.flag_outlined, color: Color(0xFFF5B23D)),
+                  Icon(Icons.flag_outlined, color: Theme.of(context).colorScheme.tertiary),
               title:
                   Text(context.tr(pl: 'Zgłoś wiadomość', en: 'Report message')),
               subtitle: Text(
                 context.tr(pl: 'Trafi do moderacji', en: 'Sent to moderation'),
-                style: const TextStyle(color: _kTextMut, fontSize: 12),
+                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
               ),
               onTap: () => Navigator.pop(sctx, 'report'),
             ),
             ListTile(
-              leading: const Icon(Icons.block, color: Color(0xFFF0655A)),
+              leading: Icon(Icons.block, color: Theme.of(context).colorScheme.error),
               title:
                   Text(context.tr(pl: 'Zablokuj autora', en: 'Block author')),
               subtitle: Text(
                 context.tr(
                     pl: 'Przestaniesz widzieć jego wiadomości',
                     en: 'You stop seeing their messages'),
-                style: const TextStyle(color: _kTextMut, fontSize: 12),
+                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
               ),
               onTap: () => Navigator.pop(sctx, 'block'),
             ),
             const SizedBox(height: 8),
           ],
-        ),
+        )),
       ),
     );
 
@@ -759,13 +1061,14 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
     final ok = await showDialog<bool>(
       context: context,
       builder: (dctx) => AlertDialog(
+        scrollable: true,
         title: Text(context.tr(
-            pl: 'Zablokować ${m.nickname}?', en: 'Block ${m.nickname}?')),
+            pl: 'Zablokować osobę „${m.nickname}”?', en: 'Block ${m.nickname}?')),
         content: Text(context.tr(
-          pl: 'Nie zobaczysz więcej jego wiadomości. Blokada zostaje na Twoim '
-              'telefonie — on się o niej nie dowie. Odblokujesz go w profilu.',
+          pl: 'Wiadomości tej osoby zostaną ukryte na tym urządzeniu. '
+              'Możesz ją odblokować w swoim profilu. Osoba zablokowana nie dostanie powiadomienia.',
           en: 'You will no longer see their messages. The block stays on your '
-              'phone — they are not told. Undo it in your profile.',
+              'device. They will not be notified. You can unblock them in your profile.',
         )),
         actions: [
           TextButton(
@@ -774,8 +1077,8 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFF0655A),
-                foregroundColor: Colors.white),
+                backgroundColor: Theme.of(dctx).colorScheme.error,
+                foregroundColor: Theme.of(dctx).colorScheme.onError),
             onPressed: () => Navigator.pop(dctx, true),
             child: Text(context.tr(pl: 'Zablokuj', en: 'Block')),
           ),
@@ -790,7 +1093,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
     setState(() {});
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(persisted
-          ? context.tr(pl: 'Zablokowano ${m.nickname}.', en: 'Blocked ${m.nickname}.')
+          ? context.tr(pl: 'Zablokowano osobę „${m.nickname}”.', en: 'Blocked ${m.nickname}.')
           : context.tr(
               pl: 'Zablokowano w tej sesji. Nie udało się zapisać blokady na później.',
               en: 'Blocked for this session. Could not save the block for later.')),
@@ -801,6 +1104,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (dctx) => AlertDialog(
+        scrollable: true,
         title: Text(context.tr(pl: 'Zgłoś wiadomość', en: 'Report message')),
         content: Text(context.tr(
           pl: 'U Ciebie wiadomość zniknie od razu. Zgłoszenie trafia do '
@@ -879,16 +1183,45 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final actionColor = colors.brightness == Brightness.dark ? _kAccent : colors.primary;
     final name = context.language == AppLanguage.pl
         ? widget.room.namePl
         : widget.room.nameEn;
+    final visibleMessages = _visibleMessages;
+    final notices = <Widget>[
+          if (_pollFailed && _messages.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              child: Text(
+                context.tr(
+                  pl: 'Nie udało się odświeżyć wiadomości. Ponawiam próbę automatycznie.',
+                  en: 'Could not refresh messages. Trying again automatically.',
+                ),
+                textAlign: TextAlign.center,
+                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+              ),
+            ),
+          if (_retentionConfirmed)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              child: Text(
+                context.tr(
+                  pl: 'Wiadomości są cyklicznie usuwane po miesiącu.',
+                  en: 'Messages are periodically deleted after one month.',
+                ),
+                textAlign: TextAlign.center,
+                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+              ),
+            ),
+    ];
     return Scaffold(
-      backgroundColor: const Color(0xFF0B0E13),
-      appBar: AppBar(
-        backgroundColor: _kCard,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      appBar: workshopAppBar(context,
+        backgroundColor: colors.surface,
         title: Row(
           children: [
-            Icon(Icons.tag, color: _kAccent, size: 18),
+            Icon(Icons.tag, color: actionColor, size: 18),
             const SizedBox(width: 6),
             // Nazwa pokoju przychodzi z serwera — długa nie może przepełnić
             // paska.
@@ -911,17 +1244,26 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
                 height: 12,
                 child: CircularProgressIndicator(
                   strokeWidth: 2,
-                  valueColor: AlwaysStoppedAnimation<Color>(_kAccent),
+                  valueColor: AlwaysStoppedAnimation<Color>(actionColor),
                 ),
               ),
             ],
           ],
         ),
       ),
-      body: Column(
-        children: [
+      body: WorkspaceBody(maxWidth: 920, child: LayoutBuilder(builder: (_, constraints) {
+        // When the keyboard takes most of the screen, leave space for the last
+        // message. Retention and connection notes remain in the room history.
+        final inlineNotices = notices.isNotEmpty && constraints.maxHeight < 290;
+        final scale = MediaQuery.textScalerOf(context);
+        final minimumField = scale.scale(16) * 1.5 + scale.scale(12) * 1.5 + 32;
+        final fieldHeight = math.min(constraints.maxHeight - 11,
+            math.max(minimumField, constraints.maxHeight * .52));
+        return Column(children: [
+          if (!inlineNotices) ...notices,
           Expanded(
-            child: _loading
+            child: Stack(children: [
+              Positioned.fill(child: _loading
                 ? const Center(child: CircularProgressIndicator())
                 : _error != null && _messages.isEmpty
                     ? _ErrorRetry(onRetry: () => _refresh(initial: true))
@@ -930,11 +1272,12 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
                         // P1-42 — render the empty-room CTA inside a
                         // scrollable so pull-to-refresh keeps working at
                         // zero messages.
-                        child: _visibleMessages.isEmpty
+                        child: visibleMessages.isEmpty
                             ? ListView(
                                 physics: const AlwaysScrollableScrollPhysics(),
                                 children: [
-                                  const SizedBox(height: 80),
+                                  if (inlineNotices) ...notices,
+                                  SizedBox(height: constraints.maxHeight < 290 ? 12 : 80),
                                   // Pokój nie jest pusty, jeśli wszystko
                                   // ukryły blokady i zgłoszenia — „bądź
                                   // pierwszy" wprowadzałoby w błąd.
@@ -943,31 +1286,95 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
                                 ],
                               )
                             : ListView.builder(
+                                key: const Key('chat-message-list'),
                                 controller: _scroll,
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 12, vertical: 8),
-                                itemCount: _visibleMessages.length,
-                                itemBuilder: (_, i) => _MessageBubble(
-                                  message: _visibleMessages[i],
-                                  // P1-43 — guard isMine against the race
-                                  // where _myDeviceId hasn't loaded yet
-                                  // (PremiumService init in progress); an
-                                  // empty deviceId on both sides would
-                                  // otherwise falsely flag every message
-                                  // as mine.
-                                  isMine: _isMine(_visibleMessages[i]),
-                                  onActions: () =>
-                                      _messageActions(_visibleMessages[i]),
-                                ),
+                                itemCount: visibleMessages.length + (inlineNotices ? 1 : 0),
+                                itemBuilder: (_, index) {
+                                  if (inlineNotices && index == 0) return Column(children: notices);
+                                  final i = index - (inlineNotices ? 1 : 0);
+                                  final message = visibleMessages[i];
+                                  final date = message.createdAt.toLocal();
+                                  final firstOfDay = i == 0 ||
+                                      !DateUtils.isSameDay(
+                                          date, visibleMessages[i - 1]
+                                              .createdAt.toLocal());
+                                  return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                                    if (firstOfDay)
+                                      _ChatDateSeparator(date: date),
+                                    _MessageBubble(
+                                      message: message,
+                                      // Identity is checked only after the
+                                      // current device ID is available.
+                                      isMine: _isMine(message),
+                                      onActions: () => _messageActions(message),
+                                    ),
+                                  ]);
+                                },
                               ),
-                      ),
+                      )),
+              if (_hasNewMessages && !_loading)
+                Positioned(
+                  bottom: 12,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: FilledButton.icon(
+                      key: const Key('chat-new-messages'),
+                      onPressed: () {
+                        setState(() => _hasNewMessages = false);
+                        _scrollToBottom();
+                      },
+                      icon: const Icon(Icons.arrow_downward),
+                      label: Text(context.tr(pl: 'Nowe wiadomości', en: 'New messages')),
+                    ),
+                  ),
+                ),
+            ]),
           ),
           _Composer(
             controller: _ctrl,
+            fieldHeight: math.max(0, fieldHeight),
+            onChanged: (value) {
+              _draftOwner = value.isEmpty ? null
+                  : AccountService.instance.localOwnerId ?? _draftOwner;
+            },
             sending: _sending,
             onSend: _send,
           ),
-        ],
+        ]);
+      })),
+    );
+  }
+}
+
+class _ChatDateSeparator extends StatelessWidget {
+  const _ChatDateSeparator({required this.date});
+  final DateTime date;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final day = date.day.toString().padLeft(2, '0');
+    final month = date.month.toString().padLeft(2, '0');
+    final label = context.tr(
+        pl: '$day.$month.${date.year}', en: '$month/$day/${date.year}');
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 8, 0, 16),
+      child: Center(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors.surface,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: colors.outlineVariant),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Text(label,
+                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
+          ),
+        ),
       ),
     );
   }
@@ -982,6 +1389,8 @@ class _EmptyRoomCta extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final actionColor = colors.brightness == Brightness.dark ? _kAccent : colors.primary;
     if (allHidden) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
@@ -992,7 +1401,7 @@ class _EmptyRoomCta extends StatelessWidget {
             en: 'All messages in this room are hidden (blocked authors or '
                 'your reports). You can unblock people in your profile.',
           ),
-          style: const TextStyle(fontSize: 13, color: _kTextSec, height: 1.4),
+          style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant, height: 1.4),
           textAlign: TextAlign.center,
         ),
       );
@@ -1003,17 +1412,17 @@ class _EmptyRoomCta extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.forum_outlined, size: 48, color: _kAccent),
+            Icon(Icons.forum_outlined, size: 48, color: actionColor),
             const SizedBox(height: 12),
             Text(
               context.tr(
                 pl: 'Witaj — bądź pierwszy',
                 en: 'Welcome — be the first',
               ),
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w700,
-                color: Color(0xFFE7ECF3),
+                color: colors.onSurface,
               ),
               textAlign: TextAlign.center,
             ),
@@ -1023,7 +1432,7 @@ class _EmptyRoomCta extends StatelessWidget {
                 pl: 'Napisz pierwszą wiadomość w tym kanale.',
                 en: 'Post the first message in this channel.',
               ),
-              style: const TextStyle(fontSize: 13, color: _kTextSec),
+              style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
               textAlign: TextAlign.center,
             ),
           ],
@@ -1048,21 +1457,24 @@ class _MessageBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     final time = _formatTime(message.createdAt.toLocal());
     // P3-13 — bump own-bubble alpha into 0.45-0.55 band so the welder can
     // distinguish their own posts at a glance under workshop lighting; the
     // previous 0.25 was washed-out on AMOLED panels at low brightness.
-    final color = isMine ? kChatMineBubble : _kCard;
+    final color = isMine ? (colors.brightness == Brightness.dark ? kChatMineBubble : colors.secondaryContainer) : colors.surface;
     final align = isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start;
     final bubble = ConstrainedBox(
       constraints: BoxConstraints(
-        maxWidth: MediaQuery.of(context).size.width * 0.78,
+        maxWidth: (MediaQuery.sizeOf(context).width * 0.72).clamp(0, 560),
       ),
-      child: _bubbleBody(color, align, time),
+      child: IntrinsicWidth(
+        child: _bubbleBody(context, color, align, time),
+      ),
     );
     if (isMine) {
       return Padding(
-        padding: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.only(bottom: 12),
         child: Column(crossAxisAlignment: align, children: [bubble]),
       );
     }
@@ -1074,7 +1486,7 @@ class _MessageBubble extends StatelessWidget {
       en: 'Message actions: ${message.nickname}',
     );
     return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1094,7 +1506,7 @@ class _MessageBubble extends StatelessWidget {
             key: ValueKey('chat-actions-${message.id}'),
             onPressed: onActions,
             tooltip: actionsLabel,
-            icon: const Icon(Icons.more_vert, color: _kTextSec, size: 22),
+            icon: Icon(Icons.more_vert, color: colors.onSurfaceVariant, size: 22),
             constraints: const BoxConstraints(
                 minWidth: kMinTapTarget, minHeight: kMinTapTarget),
           ),
@@ -1103,44 +1515,63 @@ class _MessageBubble extends StatelessWidget {
     );
   }
 
-  Widget _bubbleBody(Color color, CrossAxisAlignment align, String time) {
+  Widget _bubbleBody(BuildContext context, Color color, CrossAxisAlignment align, String time) {
+    final colors = Theme.of(context).colorScheme;
+    final timeColor = isMine
+        ? (colors.brightness == Brightness.dark ? kChatTimeOnMine : colors.onSecondaryContainer)
+        : colors.onSurfaceVariant;
+    final profile = message.professionalProfile;
+    final profession = profile?['profession'];
+    final processes = profile?['processes'];
+    final processLabel = processes is List
+        ? processes.whereType<String>().map((value) => value.trim())
+            .where((value) => value.isNotEmpty).join(' / ')
+        : '';
+    final parts = <String>[
+      if (profession is String && profession.trim().isNotEmpty) profession.trim(),
+      if (processLabel.isNotEmpty) processLabel,
+    ];
+    final profileLabel = parts.join(' · ');
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      key: ValueKey('chat-bubble-${message.id}'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
         color: color,
         borderRadius: BorderRadius.only(
-          topLeft: const Radius.circular(12),
-          topRight: const Radius.circular(12),
-          bottomLeft: Radius.circular(isMine ? 12 : 2),
-          bottomRight: Radius.circular(isMine ? 2 : 12),
+          topLeft: const Radius.circular(16),
+          topRight: const Radius.circular(16),
+          bottomLeft: Radius.circular(isMine ? 16 : 4),
+          bottomRight: Radius.circular(isMine ? 4 : 16),
         ),
-        border: Border.all(color: _kBorder.withValues(alpha: 0.7)),
+        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.7)),
       ),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: align,
         children: [
-          if (message.professionalProfile != null)
-            Text(
-                '${message.professionalProfile!['profession']} · ${(message.professionalProfile!['processes'] as List? ?? []).join(' / ')}',
-                style: const TextStyle(fontSize: 12, color: kChatTimeOnOthers)),
           if (!isMine)
             Padding(
               padding: const EdgeInsets.only(bottom: 3),
               child: Text(
                 message.nickname,
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  color: kChatAuthorName,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: (colors.brightness == Brightness.dark ? kChatAuthorName : colors.secondary),
                 ),
               ),
             ),
+          if (profileLabel.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(profileLabel, style: TextStyle(fontSize: 12, color: timeColor)),
+            ),
           Text(
             message.text,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 15,
-              fontWeight: FontWeight.w500,
-              color: Color(0xFFE7ECF3),
+              fontWeight: FontWeight.w400,
+              color: colors.onSurface,
               height: 1.35,
             ),
           ),
@@ -1149,7 +1580,7 @@ class _MessageBubble extends StatelessWidget {
             time,
             style: TextStyle(
               fontSize: 12,
-              color: isMine ? kChatTimeOnMine : kChatTimeOnOthers,
+              color: timeColor,
             ),
           ),
         ],
@@ -1173,33 +1604,62 @@ class _MessageBubble extends StatelessWidget {
 class _Composer extends StatelessWidget {
   final TextEditingController controller;
   final bool sending;
+  final double fieldHeight;
   final VoidCallback onSend;
+  final ValueChanged<String> onChanged;
   const _Composer({
     required this.controller,
     required this.sending,
+    required this.fieldHeight,
+    required this.onChanged,
     required this.onSend,
   });
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return SafeArea(
       top: false,
       child: Container(
         padding: const EdgeInsets.fromLTRB(8, 4, 4, 6),
         decoration: BoxDecoration(
-          color: _kCard,
+          color: colors.surface,
           border:
-              Border(top: BorderSide(color: _kBorder.withValues(alpha: 0.8))),
+              Border(top: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.8))),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             Expanded(
-              child: TextField(
+              child: ConstrainedBox(constraints: BoxConstraints(
+                minHeight: math.min(kMinTapTarget, fieldHeight),
+                maxHeight: fieldHeight,
+              ), child: TextField(
                 controller: controller,
+                onChanged: onChanged,
                 maxLines: 4,
                 minLines: 1,
                 maxLength: 400,
+                // The server counts UTF-16 code units. Keep overlong pasted
+                // text editable and explain the limit instead of discarding it.
+                maxLengthEnforcement: MaxLengthEnforcement.none,
+                buildCounter: (context, {required currentLength,
+                    required isFocused, required maxLength}) {
+                  final serverLength = controller.text.length;
+                  if (serverLength < 350 || maxLength == null) return null;
+                  final remaining = (maxLength - serverLength).clamp(0, maxLength);
+                  return Semantics(
+                    liveRegion: true,
+                    label: context.tr(
+                      pl: serverLength > maxLength ? 'Wiadomość przekracza limit $maxLength znaków' : 'Pozostało znaków: $remaining',
+                      en: serverLength > maxLength ? 'Message exceeds the $maxLength character limit' : 'Characters remaining: $remaining',
+                    ),
+                    child: ExcludeSemantics(
+                      child: Text('$serverLength / $maxLength',
+                          style: TextStyle(color: serverLength > maxLength ? colors.error : colors.onSurfaceVariant, fontSize: 12)),
+                    ),
+                  );
+                },
                 textInputAction: TextInputAction.send,
                 // P3-13 — composer font 15 → 16 for outdoor readability
                 // (sweat / tinted visor / direct sun).
@@ -1208,8 +1668,7 @@ class _Composer extends StatelessWidget {
                 decoration: InputDecoration(
                   hintText: context.tr(
                       pl: 'Napisz wiadomość…', en: 'Type a message…'),
-                  hintStyle: const TextStyle(fontSize: 16, color: _kTextMut),
-                  counterText: '',
+                  hintStyle: TextStyle(fontSize: 16, color: colors.onSurfaceVariant),
                   isDense: true,
                   border: const OutlineInputBorder(
                     borderRadius: BorderRadius.all(Radius.circular(20)),
@@ -1217,22 +1676,31 @@ class _Composer extends StatelessWidget {
                   contentPadding:
                       const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 ),
-              ),
+              )),
             ),
             const SizedBox(width: 4),
-            IconButton(
-              onPressed: sending ? null : onSend,
-              // Bez etykiety TalkBack i VoiceOver czytały samo „przycisk".
-              tooltip: context.tr(pl: 'Wyślij', en: 'Send'),
-              iconSize: 28,
-              constraints: const BoxConstraints(minWidth: 56, minHeight: 56),
-              icon: sending
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Icon(Icons.send_rounded, color: _kAccent),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: controller,
+              builder: (context, value, _) {
+                final available = value.text.trim().isNotEmpty && !sending;
+                final sendingLabel = context.tr(pl: 'Wysyłanie wiadomości', en: 'Sending message');
+                return IconButton.filled(
+                  onPressed: available ? onSend : null,
+                  tooltip: sending
+                      ? sendingLabel
+                      : context.tr(pl: 'Wyślij', en: 'Send'),
+                  constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                  icon: sending
+                      ? SizedBox.square(
+                          dimension: 19,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            semanticsLabel: sendingLabel,
+                          ),
+                        )
+                      : const Icon(Icons.send_rounded, size: 22),
+                );
+              },
             ),
           ],
         ),

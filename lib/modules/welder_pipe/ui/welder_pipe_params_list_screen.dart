@@ -1,3 +1,4 @@
+import '../../../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 
 import '../../../i18n/app_language.dart';
@@ -6,6 +7,7 @@ import '../../../widgets/help_button.dart';
 import '../local_repo.dart';
 import '../welder_pipe_param.dart';
 import 'welder_pipe_param_edit_screen.dart';
+import '../../../widgets/workspace_body.dart';
 
 class WelderPipeParamsListScreen extends StatefulWidget {
   const WelderPipeParamsListScreen({super.key});
@@ -105,7 +107,7 @@ class _WelderPipeParamsListScreenState extends State<WelderPipeParamsListScreen>
     String trL({required String pl, required String en}) => lang == AppLanguage.en ? en : pl;
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(trL(pl: 'Moje parametry – Welder (Rury)', en: 'My parameters — Welder (Pipes)')),
         actions: [HelpButton(help: kHelpWelderPipeParams)],
       ),
@@ -114,7 +116,7 @@ class _WelderPipeParamsListScreenState extends State<WelderPipeParamsListScreen>
         icon: const Icon(Icons.add),
         label: Text(trL(pl: 'Dodaj', en: 'Add')),
       ),
-      body: _loading
+      body: WorkspaceBody(child: _loading
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
               onRefresh: _load,
@@ -162,7 +164,7 @@ class _WelderPipeParamsListScreenState extends State<WelderPipeParamsListScreen>
                         );
                       },
                     ),
-            ),
+            )),
     );
   }
 }

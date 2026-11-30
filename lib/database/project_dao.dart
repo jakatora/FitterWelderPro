@@ -1,17 +1,17 @@
 import 'dart:io';
 
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../models/project.dart';
 import '../models/segment.dart';
 import '../services/account_service.dart' show AccountException;
 import '../services/prefab_engine.dart';
+import '../services/heat_photo_storage.dart' show deleteUnusedHeatPhotos;
 import '../services/bar_nesting.dart' show splitCutLengths, CutPlanTooLarge, CutSplitImpossible;
 import 'cut_mark_dao.dart';
 import 'local_record_owner.dart';
 import 'owned_table.dart';
+import 'segment_dao.dart';
 
 /// Everything a cascade delete took out, kept as raw rows so it can be put
 /// back byte for byte.
@@ -91,7 +91,11 @@ class ProjectDao {
 
   OwnedTable get _owned => _projects.table;
 
-  Future<void> insert(Project p) async {
+  Future<void> insert(Project p) => insertWithSegments(p, const []);
+
+  /// Import a verified drawing as one unit. A failed segment write also
+  /// rolls back its project, including when the user changes accounts.
+  Future<void> insertWithSegments(Project p, List<Map<String, Object?>> segments) async {
     final (owner, db) = await _projects.ownerAndDb();
     await db.transaction((txn) async {
       owner.requireCurrent();
@@ -111,6 +115,16 @@ class ProjectDao {
         'updated_at': p.updatedAt,
         ...p.identity.toRow(),
       });
+      if (segments.isNotEmpty) {
+        final batch = txn.batch();
+        for (final segment in segments) {
+          if (segment['project_id'] != p.id) {
+            throw ArgumentError('The imported segment belongs to another project.');
+          }
+          batch.insert('segments', SegmentDao.normalizeIdentity(segment));
+        }
+        await batch.commit(noResult: true);
+      }
       owner.requireCurrent();
     });
   }
@@ -123,6 +137,28 @@ class ProjectDao {
         orderBy: 'updated_at DESC');
     owner.requireCurrent();
     return rows.map(Project.fromRow).toList();
+  }
+
+  /// Counts and recent projects from one snapshot of the current owner's data.
+  Future<({int projects, int segments, List<Project> recent})> homeSummary() async {
+    final (owner, db) = await _projects.ownerAndDb();
+    final batch = db.batch()
+      ..rawQuery(
+        'SELECT (SELECT COUNT(*) FROM projects WHERE owner_scope = ?) AS projects, '
+        '(SELECT COUNT(*) FROM segments WHERE ${OwnedProjects.childOfOwnedProject}) AS segments',
+        [owner.key, owner.key],
+      )
+      ..query('projects', where: _owned.where(), whereArgs: [owner.key],
+          orderBy: 'updated_at DESC, id', limit: 3);
+    final results = await batch.commit();
+    owner.requireCurrent();
+    final counts = (results.first as List).single as Map;
+    final rows = (results.last as List).cast<Map<String, Object?>>();
+    return (
+      projects: counts['projects'] as int,
+      segments: counts['segments'] as int,
+      recent: rows.map(Project.fromRow).toList(growable: false),
+    );
   }
 
   Future<Project?> getById(String id) async {
@@ -266,40 +302,8 @@ class ProjectDao {
   /// the OS reclaims anyway; deleting them would destroy a photo the app never
   /// owned. Per-file failures are swallowed: the rows are committed, so one
   /// unremovable .jpg must not turn a successful delete into an error.
-  Future<int> purgePhotoFiles(DeletedProject deleted, {Directory? ownedRoot}) async {
-    final paths = deleted.ownedPhotoPaths;
-    if (paths.isEmpty) return 0;
-
-    Directory root;
-    try {
-      root = ownedRoot ??
-          Directory(p.join(
-            (await getApplicationDocumentsDirectory()).path,
-            'heat_photos',
-          ));
-    } catch (_) {
-      // No documents directory (plugin missing in a test host) - never guess
-      // at a root, or the containment check below stops protecting anything.
-      return 0;
-    }
-    final rootPath = p.normalize(root.path);
-
-    var removed = 0;
-    for (final raw in paths) {
-      final filePath = p.normalize(raw);
-      if (!p.isWithin(rootPath, filePath)) continue;
-      try {
-        final file = File(filePath);
-        if (await file.exists()) {
-          await file.delete();
-          removed++;
-        }
-      } catch (_) {
-        // Best effort; see the doc comment.
-      }
-    }
-    return removed;
-  }
+  Future<int> purgePhotoFiles(DeletedProject deleted, {Directory? ownedRoot}) =>
+      deleteUnusedHeatPhotos(deleted.ownedPhotoPaths, ownedRoot: ownedRoot);
 
   /// Changes the settings a project can outlive its creation with — name,
   /// stock length, saw kerf and root gap — and, when the gap changed,

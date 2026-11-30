@@ -11,6 +11,7 @@
 // w SharedPreferences (power_source_plate_store.dart), bez bazy. Puste albo
 // nieczytelne pole to komunikat, nie wynik.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -27,6 +28,8 @@ import '../../widgets/number_field.dart';
 import '../../widgets/readout.dart';
 import '../quotes/quote_widgets.dart';
 import 'power_source_plate_store.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 
 /// Udostępnienie tekstu — wstrzykiwane w testach.
 typedef PowerSourceShareText = Future<void> Function(
@@ -461,11 +464,11 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
     final sizing = sizeCable(cableInput);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
           title: Text(context.tr(
               pl: 'Spawarka: cykl pracy i przewody',
               en: 'Welder: duty cycle and cables'))),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         key: const ValueKey('ps-list'),
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -501,7 +504,7 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
             ),
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -515,25 +518,29 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
           EdgeInsetsGeometry padding = const EdgeInsets.only(bottom: 10)}) =>
       Padding(
         padding: padding,
-        child: TextField(
-          key: key,
-          controller: c,
-          keyboardType: numberKeyboard(),
-          inputFormatters: numberInputFormatters(),
-          onChanged: (_) {
-            if (onChanged != null) {
-              onChanged();
-            } else {
-              setState(() {});
-            }
-          },
-          decoration: InputDecoration(
-            labelText: label,
-            suffixText: unit,
-            helperText: helper,
-            helperMaxLines: 4,
-            isDense: true,
-            border: const OutlineInputBorder(),
+        child: FieldCaption(
+          label: label,
+          helper: helper,
+          builder: (fieldLabel, fieldHelper) => TextField(
+            key: key,
+            controller: c,
+            keyboardType: numberKeyboard(),
+            inputFormatters: numberInputFormatters(),
+            onChanged: (_) {
+              if (onChanged != null) {
+                onChanged();
+              } else {
+                setState(() {});
+              }
+            },
+            decoration: InputDecoration(
+              labelText: fieldLabel,
+              suffixText: unit,
+              helperText: fieldHelper,
+              helperMaxLines: 4,
+              isDense: true,
+              border: const OutlineInputBorder(),
+            ),
           ),
         ),
       );
@@ -623,11 +630,8 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
         for (var k = 0; k < kPlateRows; k++)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: _field(
+            child: FieldPair(
+                     left: _field(
                     _plateI[k],
                     context.tr(pl: 'Prąd ${k + 1}', en: 'Current ${k + 1}'),
                     key: ValueKey('ps-plate-i-${k + 1}'),
@@ -635,10 +639,7 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
                     onChanged: () => _plateChanged(k, true),
                     padding: EdgeInsets.zero,
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _field(
+                     right: _field(
                     _plateX[k],
                     context.tr(pl: 'Cykl ${k + 1}', en: 'Duty ${k + 1}'),
                     key: ValueKey('ps-plate-x-${k + 1}'),
@@ -646,9 +647,7 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
                     onChanged: () => _plateChanged(k, false),
                     padding: EdgeInsets.zero,
                   ),
-                ),
-              ],
-            ),
+                   ),
           ),
         _note(context.tr(
             pl: 'Pary z tabliczki dla procesu, którym spawasz (np. 200 A / '

@@ -17,10 +17,8 @@ import '../database/weld_journal_dao.dart';
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
@@ -269,8 +267,14 @@ class WelderQualificationService {
     }
   }
 
-  Future<void> save(WelderCertificate certificate) async {
-    await _dao.upsert(certificate);
+  Future<void> save(WelderCertificate certificate, {DateTime? firstConfirmation}) async {
+    final first = firstConfirmation == null ? null : CertificateConfirmation(
+      id: const Uuid().v4(),
+      certificateId: certificate.id,
+      date: firstConfirmation,
+      createdAt: certificate.updatedAt,
+    );
+    await _dao.upsert(certificate, firstConfirmation: first);
     await refresh();
   }
 
@@ -398,15 +402,7 @@ class WelderQualificationService {
   /// Kasuje plik tylko wtedy, gdy leży w `heat_photos` — nigdy oryginału
   /// z galerii, do którego ktoś kiedyś zapisał ścieżkę.
   Future<void> deleteOwnedFile(String? path) async {
-    if (path == null || path.trim().isEmpty) return;
-    try {
-      final dir = await heatPhotosDirectory();
-      if (!p.isWithin(p.normalize(dir.path), p.normalize(path))) return;
-      final file = File(path);
-      if (await file.exists()) await file.delete();
-    } catch (e) {
-      debugPrint('[qualification] photo delete failed: $e');
-    }
+    await deleteUnusedHeatPhoto(path);
   }
 
   /// Kontrola spoiny dla dziennika spoin (API dla modułu dziennika).

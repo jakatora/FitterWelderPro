@@ -1,6 +1,7 @@
 // Zakładka „Wynik": cena, rozkład kosztów, zużycie materiałów i mediów,
 // wskaźniki (zł/spoinę, zł/DI, zł/m) oraz wysyłka oferty.
 
+import '../../widgets/account_session_popup.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -51,7 +52,7 @@ class QuoteSummaryTab extends StatelessWidget {
     final empty = quote.joints.isEmpty && quote.extras.isEmpty;
     final bad = result.invalidJointCount;
     if (!empty && bad == 0) return true;
-    final ok = await showDialog<bool>(
+    final ok = await showOwnerBoundDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
         title: Text(context.tr(pl: 'Wysłać mimo to?', en: 'Send anyway?')),
@@ -108,7 +109,7 @@ class QuoteSummaryTab extends StatelessWidget {
 
   Future<void> _editPack(BuildContext context, QuoteProcess p) async {
     final c = TextEditingController(text: numText(quote.rates.packKgOf(p)));
-    final v = await showDialog<double>(
+    final v = await showOwnerBoundDialog<double>(
       context: context,
       builder: (d) => AlertDialog(
         title: Text(context.tr(

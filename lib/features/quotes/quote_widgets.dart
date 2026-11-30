@@ -8,6 +8,9 @@ import '../../i18n/app_language.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/clipboard_helper.dart';
 import '../../widgets/number_field.dart';
+import '../../widgets/field_caption.dart';
+
+export '../../widgets/field_pair.dart' show FieldPair;
 
 /// Liczba do pola: bez zbędnych zer, przecinek w PL.
 String numText(double? v, {int decimals = 2}) {
@@ -48,26 +51,29 @@ class QuoteSection extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: Padding(
           padding: padding,
-          child: _body(),
+          child: _body(context),
         ),
       ),
     );
   }
 
-  Widget _body() {
+  Widget _body(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
           children: [
             Expanded(
-              child: Text(
-                title.toUpperCase(),
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 1.2,
-                  color: kTextSec,
+              child: Semantics(
+                header: true,
+                child: Text(
+                  title.toUpperCase(),
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.7,
+                        color: kText,
+                      ),
                 ),
               ),
             ),
@@ -78,7 +84,7 @@ class QuoteSection extends StatelessWidget {
           const SizedBox(height: 4),
           Text(subtitle!,
               style:
-                  const TextStyle(fontSize: 12, color: kTextMut, height: 1.35)),
+                  const TextStyle(fontSize: 13, color: kTextSec, height: 1.4)),
         ],
         const SizedBox(height: 10),
         ...children,
@@ -169,49 +175,30 @@ class _QuoteNumberFieldState extends State<QuoteNumberField> {
         : parsed == null
             ? context.tr(pl: 'Wpisz liczbę', en: 'Enter a number')
             : widget.validate?.call(parsed);
-    return TextField(
-      controller: _c,
-      focusNode: _focus,
-      keyboardType: numberKeyboard(decimal: widget.decimal),
-      inputFormatters: numberInputFormatters(decimal: widget.decimal),
-      onChanged: (t) {
-        setState(() {});
-        widget.onChanged(parseDecimal(t));
-      },
-      decoration: InputDecoration(
-        labelText: widget.label,
-        suffixText: widget.unit,
-        helperText: widget.helper,
-        helperMaxLines: 3,
-        errorText: error,
-        isDense: true,
-        border: const OutlineInputBorder(),
+    return FieldCaption(
+      label: widget.label,
+      helper: widget.helper,
+      builder: (fieldLabel, fieldHelper) => TextField(
+        controller: _c,
+        focusNode: _focus,
+        keyboardType: numberKeyboard(decimal: widget.decimal),
+        inputFormatters: numberInputFormatters(decimal: widget.decimal),
+        onChanged: (t) {
+          setState(() {});
+          widget.onChanged(parseDecimal(t));
+        },
+        decoration: InputDecoration(
+          labelText: fieldLabel,
+          suffixText: widget.unit,
+          helperText: fieldHelper,
+          helperMaxLines: 4,
+          errorMaxLines: 3,
+          errorText: error,
+          isDense: true,
+          border: const OutlineInputBorder(),
+        ),
       ),
     );
-  }
-}
-
-/// Dwa pola obok siebie (wąski telefon → jedno pod drugim).
-class FieldPair extends StatelessWidget {
-  final Widget left;
-  final Widget right;
-  const FieldPair({super.key, required this.left, required this.right});
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, c) {
-      if (c.maxWidth < 300) {
-        return Column(children: [left, const SizedBox(height: 10), right]);
-      }
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(child: left),
-          const SizedBox(width: 10),
-          Expanded(child: right),
-        ],
-      );
-    });
   }
 }
 
@@ -321,8 +308,7 @@ class FactTile extends StatelessWidget {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(label,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+                    softWrap: true,
                     style: const TextStyle(
                         fontSize: 11.5,
                         color: kTextMut,
@@ -379,7 +365,7 @@ class QuoteNotice extends StatelessWidget {
           Expanded(
             child: Text(text,
                 style:
-                    const TextStyle(fontSize: 12.5, color: kText, height: 1.4)),
+                    const TextStyle(fontSize: 13.5, color: kText, height: 1.4)),
           ),
         ],
       ),

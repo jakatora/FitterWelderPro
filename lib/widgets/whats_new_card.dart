@@ -1,5 +1,5 @@
-// „Nowe w aplikacji” — karta na ekranie głównym po aktualizacji: poziomy
-// pasek kafli prowadzących prosto do nowych narzędzi. Zamknięta raz — nie
+// „Nowe w aplikacji” — karta na ekranie głównym po aktualizacji: otwiera
+// listę narzędzi z tej wersji. Zamknięta raz — nie
 // wraca (klucz w SharedPreferences z numerem fali nowości). Wpisy żyją
 // w rejestrze narzędzi; nieznane / ukryte flagą są pomijane.
 
@@ -9,7 +9,6 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../i18n/app_language.dart';
-import '../theme/app_theme.dart';
 import 'tool_registry.dart';
 
 /// Klucz zamknięcia karty — nowa fala nowości = nowy klucz.
@@ -100,109 +99,62 @@ class _WhatsNewCardState extends State<WhatsNewCard> {
     final tools = resolveTools(kWhatsNewToolIds);
     if (tools.isEmpty) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-      child: Material(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      child: Card(
         key: const ValueKey('whats-new'),
-        color: kCard,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: kArc.withValues(alpha: 0.45)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 10, 4, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.auto_awesome, color: kArc, size: 18),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      context.tr(
-                          pl: 'NOWE W APLIKACJI', en: 'NEW IN THE APP'),
-                      style: const TextStyle(
-                        color: kArc,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1.2,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    key: const ValueKey('whats-new-close'),
-                    tooltip: context.tr(pl: 'Zamknij', en: 'Close'),
-                    icon: const Icon(Icons.close, size: 20, color: kTextMut),
-                    onPressed: _dismiss,
-                  ),
-                ],
-              ),
-              Padding(
-                padding: const EdgeInsets.only(right: 10),
-                child: Text(
-                  context.tr(
-                    pl: 'Wyceny z ofertą PDF, dobór spoiwa, plan PWHT, odbiór '
-                        'wg ISO 5817, symbole spawalnicze, postęp robót i więcej.',
-                    en: 'Quotes with a PDF offer, filler selector, PWHT plan, '
-                        'ISO 5817 acceptance, welding symbols, work progress '
-                        'and more.',
-                  ),
-                  style: const TextStyle(
-                      fontSize: 12.5, color: kTextSec, height: 1.35),
-                ),
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                height: 64,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.only(right: 10),
-                  itemCount: tools.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 8),
-                  itemBuilder: (context, i) {
-                    final t = tools[i];
-                    return Material(
-                      color: kBg,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        side: const BorderSide(color: kBorder),
-                      ),
-                      child: InkWell(
-                        key: ValueKey('whats-new-${t.id}'),
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () => openTool(context, t),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(t.icon, color: t.color, size: 22),
-                              const SizedBox(width: 8),
-                              ConstrainedBox(
-                                constraints:
-                                    const BoxConstraints(maxWidth: 150),
-                                child: Text(
-                                  t.title(context),
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 13.5),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
+        child: ListTile(
+          leading: const Icon(Icons.new_releases_outlined),
+          title: Text(context.tr(pl: 'Nowe narzędzia', en: 'New tools')),
+          onTap: () => _showTools(tools),
+          trailing: IconButton(
+            key: const ValueKey('whats-new-close'),
+            tooltip: context.tr(
+                pl: 'Ukryj na ekranie głównym', en: 'Hide from home'),
+            icon: const Icon(Icons.close),
+            onPressed: _dismiss,
           ),
         ),
       ),
     );
+  }
+
+  Future<void> _showTools(List<ToolSpec> tools) async {
+    final tool = await showModalBottomSheet<ToolSpec>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 720),
+      builder: (sheetContext) => FractionallySizedBox(
+        heightFactor: 0.75,
+        child: Column(children: [
+          ListTile(
+            title: Text(context.tr(pl: 'Nowe narzędzia', en: 'New tools'),
+                style: Theme.of(context).textTheme.titleLarge),
+            trailing: IconButton(
+              tooltip: context.tr(pl: 'Zamknij', en: 'Close'),
+              icon: const Icon(Icons.close),
+              onPressed: () => Navigator.pop(sheetContext),
+            ),
+          ),
+          const Divider(),
+          Expanded(
+              child: ListView.builder(
+            itemCount: tools.length,
+            itemBuilder: (_, index) {
+              final item = tools[index];
+              return ListTile(
+                key: ValueKey('whats-new-${item.id}'),
+                leading: Icon(item.icon, color: item.color),
+                title: Text(item.title(context)),
+                subtitle: Text(item.subtitle(context)),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.pop(sheetContext, item),
+              );
+            },
+          )),
+        ]),
+      ),
+    );
+    if (mounted && tool != null) await openTool(context, tool);
   }
 }

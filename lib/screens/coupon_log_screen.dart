@@ -1,4 +1,6 @@
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
+import '../widgets/empty_state.dart';
 import 'package:uuid/uuid.dart';
 
 import '../data/heat_tint.dart';
@@ -13,6 +15,7 @@ import '../theme/app_theme.dart';
 import '../utils/haptic.dart';
 import '../widgets/weld_journal/coupon_editor_sheet.dart';
 import '../widgets/local_record_scope.dart';
+import '../widgets/workspace_body.dart';
 
 // The model and DAO moved to lib/domain/weld_journal/coupon_entry.dart and
 // lib/database/coupon_dao.dart; kept importable from here.
@@ -50,7 +53,9 @@ class _CouponLogScreenState extends State<_CouponLog> {
   static const _uuid = Uuid();
   final _dao = CouponDao();
   List<CouponEntry> _items = [];
+  int _loadVersion = 0;
   bool _loading = true;
+  bool _loadFailed = false;
   bool _exporting = false;
   bool _showDeleted = false;
 
@@ -73,24 +78,24 @@ class _CouponLogScreenState extends State<_CouponLog> {
 
   Future<void> _load() async {
     if (!mounted) return;
+    final version = ++_loadVersion;
     setState(() => _loading = true);
     try {
       await WelderIdentityService.instance.get();
       final all = await _dao.listAll(includeDeleted: _showDeleted);
-      if (!mounted) return;
+      if (!mounted || version != _loadVersion) return;
       setState(() {
         _items = all;
+        _loadFailed = false;
         _loading = false;
       });
     } catch (e) {
       debugPrint('CouponLog load error: $e');
-      if (!mounted) return;
-      setState(() => _loading = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(_tr('Nie udało się wczytać logu kuponów.',
-            'Failed to load the coupon log.')),
-        action: SnackBarAction(label: _tr('Ponów', 'Retry'), onPressed: _load),
-      ));
+      if (!mounted || version != _loadVersion) return;
+      setState(() {
+        _loadFailed = true;
+        _loading = false;
+      });
     }
   }
 
@@ -304,20 +309,20 @@ class _CouponLogScreenState extends State<_CouponLog> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(_tr('Log kuponów próbnych', 'Test coupon log')),
         actions: [
           IconButton(
             icon: const Icon(Icons.table_view_outlined),
             tooltip: _tr('Eksport CSV (Excel)', 'Export CSV (Excel)'),
-            onPressed: _exporting
+            onPressed: _exporting || _loadFailed || _loading
                 ? null
                 : () => _export(() => CouponLogExport.shareCsv(_exportable)),
           ),
           IconButton(
             icon: const Icon(Icons.picture_as_pdf_outlined),
             tooltip: _tr('Eksport PDF', 'Export PDF'),
-            onPressed: _exporting
+            onPressed: _exporting || _loadFailed || _loading
                 ? null
                 : () => _export(() => CouponLogExport.sharePdf(_exportable)),
           ),
@@ -337,29 +342,25 @@ class _CouponLogScreenState extends State<_CouponLog> {
           ),
         ],
       ),
-      body: _loading
+      body: WorkspaceBody(child: _loading
           ? const Center(child: CircularProgressIndicator(color: kArc))
-          : _items.isEmpty
+          : _loadFailed
+              ? Center(child: SingleChildScrollView(child: EmptyState(
+                    icon: Icons.storage_outlined,
+                    title: context.tr(pl: 'Nie udało się wczytać logu kuponów', en: 'Could not load the coupon log'),
+                    actionLabel: context.tr(pl: 'Ponów odczyt', en: 'Retry loading'),
+                    onAction: _load,
+                  )))
+              : _items.isEmpty
               ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(32),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.science_outlined,
-                            size: 48, color: kTextMut),
-                        const SizedBox(height: 12),
-                        Text(
-                          _tr(
-                            'Brak kuponów. Dotknij „Kupon”, aby dodać pierwszy '
-                                'kupon dnia.',
-                            'No coupons yet. Tap "Coupon" to add the first '
-                                'coupon of the day.',
-                          ),
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(color: kTextMut, fontSize: 13),
-                        ),
-                      ],
+                  child: SingleChildScrollView(
+                    child: EmptyState(
+                      icon: Icons.science_outlined,
+                      title: _tr('Brak kuponów', 'No test coupons yet'),
+                      subtitle: _tr(
+                        'Dodaj pierwszy kupon próbny przyciskiem „Kupon”.',
+                        'Use Coupon to record your first test coupon.',
+                      ),
                     ),
                   ),
                 )
@@ -375,9 +376,9 @@ class _CouponLogScreenState extends State<_CouponLog> {
                       _ => _delete(_items[i]),
                     },
                   ),
-                ),
+                )),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: _add,
+        onPressed: _loading || _loadFailed ? null : _add,
         icon: const Icon(Icons.add),
         label: Text(_tr('Kupon', 'Coupon')),
         backgroundColor: kArc,

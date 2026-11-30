@@ -1,28 +1,53 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../i18n/app_language.dart';
 import 'haptic.dart';
 
-/// Copies [value] to the clipboard, vibrates and shows a brief snackbar.
-/// Used on calculator result cards so a fitter can paste a number straight
-/// into a chat/SMS to a foreman without re-typing.
-Future<void> copyToClipboard(
+/// Writes the whole value but keeps feedback short for multi-line reports.
+/// Returns false when the OS denies clipboard access.
+Future<bool> copyToClipboard(
   BuildContext context,
   String value, {
   String? label,
+  String? confirmationLabel,
 }) async {
-  await Clipboard.setData(ClipboardData(text: value));
-  await Haptic.copied();
-  if (!context.mounted) return;
-  final msg = label == null ? 'Skopiowano: $value' : '$label: $value';
-  ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
+  final language = context
+          .getInheritedWidgetOfExactType<AppLanguageScope>()
+          ?.notifier
+          ?.value ??
+      AppLanguageController.current;
+  final english = language == AppLanguage.en;
+  var written = false;
+  try {
+    await Clipboard.setData(ClipboardData(text: value));
+    written = true;
+  } on PlatformException {
+    // A restricted, locked, or busy clipboard can reject the platform call.
+  } on MissingPluginException {
+    // The current platform does not expose a clipboard implementation.
+  }
+  if (written) await Haptic.copied();
+  if (!context.mounted) return written;
+
+  final compact = !value.contains('\n') && value.length <= 72;
+  final success = confirmationLabel ??
+      (compact
+          ? '${label ?? (english ? 'Copied' : 'Skopiowano')}: $value'
+          : (english ? 'Copied to clipboard' : 'Skopiowano do schowka'));
+  ScaffoldMessenger.maybeOf(context)
+    ?..hideCurrentSnackBar()
     ..showSnackBar(
       SnackBar(
-        content: Text(msg),
-        duration: const Duration(milliseconds: 900),
+        content: Text(written
+            ? success
+            : (english
+                ? 'Could not copy. The clipboard is unavailable.'
+                : 'Nie udało się skopiować. Schowek jest niedostępny.')),
+        duration: Duration(milliseconds: written ? 1400 : 3500),
       ),
     );
+  return written;
 }
 
 /// Wraps any child in an InkWell that copies [value] on long-press.
@@ -31,17 +56,20 @@ class CopyOnLongPress extends StatelessWidget {
   final String value;
   final String? label;
   final Widget child;
+  final VoidCallback? onTap;
 
   const CopyOnLongPress({
     super.key,
     required this.value,
     required this.child,
+    this.onTap,
     this.label,
   });
 
   @override
   Widget build(BuildContext context) {
     return InkWell(
+      onTap: onTap,
       onLongPress: () => copyToClipboard(context, value, label: label),
       borderRadius: BorderRadius.circular(10),
       child: child,

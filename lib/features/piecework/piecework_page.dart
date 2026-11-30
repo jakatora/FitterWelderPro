@@ -4,10 +4,12 @@
 // dzienne, zł/dzień i zł/h, porównanie z „Ile brać za godzinę". Ekran tylko
 // CZYTA dziennik; stawki trzyma w SharedPreferences.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import '../../widgets/workspace_body.dart';
 import 'package:flutter/services.dart';
 
 import '../../assistant/core/tool_bridge.dart';
@@ -382,7 +384,7 @@ class _PieceworkPageState extends State<_PieceworkBody>
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(_tr('Akord: ile zarobiłem', 'Piecework: what I earned')),
         actions: [
           const HelpButton(help: kHelpPiecework),
@@ -394,9 +396,10 @@ class _PieceworkPageState extends State<_PieceworkBody>
           ),
         ],
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator(color: kArc))
-          : (_failed ? _error() : _content(_report(), en)),
+      body: WorkspaceBody(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator(color: kArc))
+              : (_failed ? _error() : _content(_report(), en))),
     );
   }
 
@@ -521,6 +524,27 @@ class _PieceworkPageState extends State<_PieceworkBody>
   // ─── Wynik ─────────────────────────────────────────────────────────────
 
   Widget _resultSection(PieceworkReport report, bool en) {
+    if (_all.isEmpty) {
+      return QuoteSection(
+        title: _tr('Zarobek', 'Earnings'),
+        children: [
+          QuoteNotice(
+            key: const ValueKey('piecework-empty'),
+            text: _tr(
+                'Dodaj pierwszą spoinę do dziennika. Tutaj zobaczysz zarobek za wybrany okres według swoich stawek.',
+                'Add your first weld to the journal. Your earnings for the selected period will appear here using your rates.'),
+          ),
+          Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton.icon(
+                key: const ValueKey('piecework-open-empty-journal'),
+                onPressed: _openJournal,
+                icon: const Icon(Icons.menu_book_outlined),
+                label: Text(_tr('Otwórz dziennik spoin', 'Open weld journal')),
+              )),
+        ],
+      );
+    }
     final r = report.result;
     final cmp = hourlyCompareText(report, en: en);
     final perHour = report.perHourGrosze;
@@ -529,16 +553,7 @@ class _PieceworkPageState extends State<_PieceworkBody>
       title: _tr('Zarobek', 'Earnings'),
       subtitle: '${report.periodText(en: en)} · ${report.welderText(en: en)}',
       children: [
-        if (_all.isEmpty)
-          QuoteNotice(
-            key: const ValueKey('piecework-empty'),
-            text: _tr(
-                'Dziennik spoin jest pusty. Akord liczy się sam ze spoin '
-                    'wpisanych w dzienniku — tu niczego nie przepisujesz.',
-                'The weld journal is empty. Piecework is worked out from the '
-                    'welds in the journal — nothing is typed twice.'),
-          )
-        else if (r.isEmpty && r.skippedNoOd.isEmpty)
+        if (r.isEmpty && r.skippedNoOd.isEmpty)
           QuoteNotice(
             key: const ValueKey('piecework-none'),
             text: _tr(
@@ -719,8 +734,9 @@ class _PieceworkPageState extends State<_PieceworkBody>
     return QuoteSection(
       key: const ValueKey('piecework-rates'),
       title: _tr('Stawki', 'Rates'),
-      subtitle: _tr('Kwoty przed podatkiem. Zmiany zapisują się na telefonie.',
-          'Amounts before tax. Changes are saved on the phone.'),
+      subtitle: _tr(
+          'Kwoty przed podatkiem. Zmiany zapisują się na tym urządzeniu.',
+          'Amounts before tax. Changes are saved on this device.'),
       children: [
         if (_ratesReadFailed)
           QuoteNotice(

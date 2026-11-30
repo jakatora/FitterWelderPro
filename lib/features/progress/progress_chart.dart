@@ -103,6 +103,7 @@ class _DailyBarsPainter extends CustomPainter {
       text: TextSpan(
           text: s,
           style: TextStyle(
+              fontFamily: kWorkshopFontFamily,
               fontSize: size,
               color: color,
               fontWeight: weight,

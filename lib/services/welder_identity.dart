@@ -75,6 +75,10 @@ class WelderIdentity {
   /// Regex `^[A-Z0-9-]{2,12}$` enforced at the setup screen. Required.
   final String stamp;
 
+  /// Present only after the owner explicitly asked to move certificates. A
+  /// successful retry also works after closing the form or restarting the app.
+  final String? pendingCertificateTransferFrom;
+
   /// LEGACY (before v21): the number typed into the old "WPQR / WPS no" field
   /// — in practice the welder's certificate number, sometimes a WPS number.
   /// Migrated once into the certificate register; no longer edited.
@@ -105,6 +109,7 @@ class WelderIdentity {
 
   const WelderIdentity({
     required this.stamp,
+    this.pendingCertificateTransferFrom,
     this.wpqrNo,
     this.wpqrExpiry,
     this.certBody = CertificationBody.other,
@@ -132,6 +137,7 @@ class WelderIdentity {
 
   Map<String, Object?> toJson() => {
         'stamp': stamp,
+        if (pendingCertificateTransferFrom != null) 'pendingCertificateTransferFrom': pendingCertificateTransferFrom,
         'wpqrNo': wpqrNo,
         'wpqrExpiry': wpqrExpiry?.toIso8601String(),
         'certBody': certBody.name,
@@ -157,8 +163,12 @@ class WelderIdentity {
       orElse: () => CertificationBody.other,
     );
     final wpqrExpStr = json['wpqrExpiry'] as String?;
+    final pendingFrom = json['pendingCertificateTransferFrom'];
     return WelderIdentity(
       stamp: stamp,
+      pendingCertificateTransferFrom: pendingFrom is String &&
+              pendingFrom != stamp && kStampRegex.hasMatch(pendingFrom)
+          ? pendingFrom : null,
       wpqrNo: json['wpqrNo'] as String?,
       wpqrExpiry: wpqrExpStr == null ? null : DateTime.tryParse(wpqrExpStr),
       certBody: cert,
@@ -337,6 +347,29 @@ class WelderIdentityService {
   Future<bool> save(WelderIdentity identity,
           {LocalRecordOwner? expectedOwner}) =>
       _serialForOwner(expectedOwner, (owner) => _saveNow(identity, owner));
+
+  Future<bool> completeCertificateTransfer({
+    required LocalRecordOwner owner,
+    required String expectedStamp,
+  }) => _serialForOwner(owner, (owner) async {
+    final current = await _read(owner);
+    owner.requireCurrent();
+    if (current == null || current.stamp != expectedStamp) return false;
+    final from = current.pendingCertificateTransferFrom;
+    if (from == null) return true;
+    await WelderQualificationService.instance.reassignStamp(from, current.stamp, owner: owner);
+    owner.requireCurrent();
+    return _saveNow(WelderIdentity(
+      stamp: current.stamp,
+      wpqrNo: current.wpqrNo,
+      wpqrExpiry: current.wpqrExpiry,
+      certBody: current.certBody,
+      displayName: current.displayName,
+      email: current.email,
+      gdprConsentAt: current.gdprConsentAt,
+      qualificationDeclaredAt: current.qualificationDeclaredAt,
+    ), owner);
+  });
 
   Future<bool> _saveNow(WelderIdentity identity, LocalRecordOwner owner) async {
     try {

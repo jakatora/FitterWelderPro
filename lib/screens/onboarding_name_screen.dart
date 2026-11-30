@@ -1,6 +1,7 @@
-import 'package:flutter/gestures.dart';
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 
+import '../widgets/workspace_body.dart';
 import '../i18n/app_language.dart';
 import '../legal/legal_texts.dart';
 import '../services/legal_consent.dart';
@@ -18,7 +19,6 @@ import 'legal_screen.dart';
 // [onDone] zamyka ten krok i wpuszcza dalej. Purely additive — touches no
 // calculator logic.
 
-const _kErrorRed = Color(0xFFE57373);
 
 /// Komunikat dla wyniku [checkNamePart] (wspólny dla onboardingu i profilu).
 String? describeNameProblem(BuildContext context, NameProblem? problem) {
@@ -110,7 +110,7 @@ class _OnboardingNameScreenState extends State<OnboardingNameScreen> {
     // Zgoda zapisywana razem z profilem (ten sam krok) — ale dopiero PO
     // udanym zapisie. Wcześniej szła także po błędzie: monter widział „Nie
     // udało się zapisać", a zgoda już była zapisana bez profilu.
-    if (ok) await LegalConsent.instance.accept();
+    final consentSaved = ok && await LegalConsent.instance.accept();
     if (!mounted) return;
     if (!ok) {
       setState(() => _saving = false);
@@ -123,19 +123,26 @@ class _OnboardingNameScreenState extends State<OnboardingNameScreen> {
       ));
       return;
     }
+    if (!consentSaved) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.tr(
+        pl: 'Zgoda obowiązuje w tej sesji. Przy następnym uruchomieniu zapytamy ponownie.',
+        en: 'Your consent applies to this session. You will be asked again next time.',
+      ))));
+    }
     Haptic.saved();
     widget.onDone();
   }
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     final lang = context.language;
     return Scaffold(
-      backgroundColor: kBg,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       // Krok otwierany z ekranu głównego — musi dać się z niego wycofać.
       // Przełącznik języka siedzi w pasku, żeby nie zabierał miejsca formularzowi.
-      appBar: AppBar(
-        backgroundColor: kBg,
+      appBar: workshopAppBar(context,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 8),
@@ -145,7 +152,7 @@ class _OnboardingNameScreenState extends State<OnboardingNameScreen> {
           ),
         ],
       ),
-      body: SafeArea(
+      body: WorkspaceBody(maxWidth: 620, child: SafeArea(
         top: false,
         // Cały formularz budowany od razu (nie leniwie jak ListView), żeby
         // przycisk na dole istniał także na niskim ekranie.
@@ -162,18 +169,18 @@ class _OnboardingNameScreenState extends State<OnboardingNameScreen> {
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       colors: [
-                        kArc.withValues(alpha: 0.22),
-                        kGold.withValues(alpha: 0.10),
+                        colors.primary.withValues(alpha: 0.22),
+                        colors.primary.withValues(alpha: 0.10),
                       ],
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                     ),
                     borderRadius: BorderRadius.circular(18),
                     border: Border.all(
-                        color: kGold.withValues(alpha: 0.35), width: 1.5),
+                        color: colors.primary.withValues(alpha: 0.35), width: 1.5),
                   ),
                   child:
-                      const Icon(Icons.forum_outlined, color: kGold, size: 32),
+                      Icon(Icons.forum_outlined, color: colors.primary, size: 32),
                 ),
               ),
               const SizedBox(height: 16),
@@ -182,36 +189,21 @@ class _OnboardingNameScreenState extends State<OnboardingNameScreen> {
                     pl: 'Zanim napiszesz na czacie',
                     en: 'Before you post in chat'),
                 textAlign: TextAlign.center,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 24,
                   fontWeight: FontWeight.w900,
-                  color: kText,
+                  color: colors.onSurface,
                   letterSpacing: 0.2,
                 ),
               ),
               const SizedBox(height: 8),
               Text(
                 context.tr(
-                  pl: 'Podaj imię i nazwisko — będą Twoim podpisem, '
-                      'żeby na czacie było widać, że to Ty piszesz.',
-                  en: 'Enter your first and last name — it becomes your '
-                      'signature so others can see it is you on the chat.',
+                  pl: 'Podaj imię i nazwisko do lokalnego profilu społeczności. Wiadomości wyślesz po zalogowaniu na konto.',
+                  en: 'Enter your name for your local community profile. Sign in to your account to post messages.',
                 ),
                 textAlign: TextAlign.center,
-                style: const TextStyle(
-                    fontSize: 13.5, color: kTextSec, height: 1.5),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                context.tr(
-                  pl: 'Nie ma anonimowej ksywki — na budowie odpowiadasz '
-                      'za to, co mówisz.',
-                  en: 'There is no anonymous nickname — on site you answer '
-                      'for what you say.',
-                ),
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                    fontSize: 12.5, color: kTextMut, height: 1.4),
+                style: TextStyle(fontSize: 15, color: colors.onSurfaceVariant, height: 1.45),
               ),
               const SizedBox(height: 24),
               _FieldLabel(context.tr(pl: 'Imię', en: 'First name')),
@@ -221,9 +213,9 @@ class _OnboardingNameScreenState extends State<OnboardingNameScreen> {
                 focusNode: _firstFocus,
                 textInputAction: TextInputAction.next,
                 textCapitalization: TextCapitalization.words,
-                autofocus: true,
+                autofillHints: const [AutofillHints.givenName],
                 maxLength: kNamePartMaxLength,
-                style: const TextStyle(color: kText, fontSize: 16),
+                style: TextStyle(color: colors.onSurface, fontSize: 16),
                 decoration: _decoration(
                   hint: context.tr(pl: 'np. Jan', en: 'e.g. John'),
                   icon: Icons.person_outline,
@@ -240,10 +232,11 @@ class _OnboardingNameScreenState extends State<OnboardingNameScreen> {
               TextField(
                 controller: _lastCtrl,
                 focusNode: _lastFocus,
+                autofillHints: const [AutofillHints.familyName],
                 textInputAction: TextInputAction.done,
                 textCapitalization: TextCapitalization.words,
                 maxLength: kNamePartMaxLength,
-                style: const TextStyle(color: kText, fontSize: 16),
+                style: TextStyle(color: colors.onSurface, fontSize: 16),
                 decoration: _decoration(
                   hint: context.tr(pl: 'np. Kowalski', en: 'e.g. Smith'),
                   icon: Icons.badge_outlined,
@@ -258,9 +251,9 @@ class _OnboardingNameScreenState extends State<OnboardingNameScreen> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Padding(
+                  Padding(
                     padding: EdgeInsets.only(top: 1),
-                    child: Icon(Icons.lock_outline, size: 14, color: kTextMut),
+                    child: Icon(Icons.lock_outline, size: 14, color: colors.onSurfaceVariant),
                   ),
                   const SizedBox(width: 6),
                   Expanded(
@@ -268,17 +261,11 @@ class _OnboardingNameScreenState extends State<OnboardingNameScreen> {
                     // wiadomością na czacie, a nic poza tym.
                     child: Text(
                       context.tr(
-                        pl: 'Kalkulatory, projekty i obliczenia działają bez '
-                            'tego kroku i zostają na telefonie. Imię i nazwisko '
-                            'wysyłamy tylko wtedy, gdy napiszesz na czacie. '
-                            'Zmienisz je w profilu.',
-                        en: 'Calculators, projects and results work without this '
-                            'step and stay on this phone. Your name is sent only '
-                            'when you post in chat. You can change it in your '
-                            'profile.',
+                        pl: 'Do korzystania z kalkulatorów i projektów wystarczy tryb gościa.',
+                        en: 'Guest mode gives you access to calculators and projects.',
                       ),
-                      style: const TextStyle(
-                          fontSize: 12, color: kTextMut, height: 1.4),
+                      style: TextStyle(
+                          fontSize: 12, color: colors.onSurfaceVariant, height: 1.4),
                     ),
                   ),
                 ],
@@ -298,19 +285,19 @@ class _OnboardingNameScreenState extends State<OnboardingNameScreen> {
                 child: FilledButton(
                   onPressed: (_saving || !_accepted) ? null : _submit,
                   style: FilledButton.styleFrom(
-                    backgroundColor: kGold,
-                    foregroundColor: Colors.black,
-                    disabledBackgroundColor: kGold.withValues(alpha: 0.4),
+                    backgroundColor: colors.primary,
+                    foregroundColor: colors.onPrimary,
+                    disabledBackgroundColor: colors.primary.withValues(alpha: 0.4),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),
                     ),
                   ),
                   child: _saving
-                      ? const SizedBox(
+                      ? SizedBox(
                           width: 22,
                           height: 22,
                           child: CircularProgressIndicator(
-                              strokeWidth: 2.5, color: Colors.black),
+                              strokeWidth: 2.5, color: colors.onPrimary),
                         )
                       : Text(
                           context.tr(
@@ -326,7 +313,7 @@ class _OnboardingNameScreenState extends State<OnboardingNameScreen> {
             ],
           ),
         ),
-      ),
+      )),
     );
   }
 
@@ -335,31 +322,32 @@ class _OnboardingNameScreenState extends State<OnboardingNameScreen> {
     required IconData icon,
     String? error,
   }) {
+    final colors = Theme.of(context).colorScheme;
     return InputDecoration(
       hintText: hint,
       errorText: error,
       // Limit pilnuje maxLength pola; licznik pod każdym polem to szum.
       counterText: '',
-      prefixIcon: Icon(icon, color: kTextSec, size: 20),
+      prefixIcon: Icon(icon, color: colors.onSurfaceVariant, size: 20),
       filled: true,
-      fillColor: kCard,
-      hintStyle: const TextStyle(color: kTextMut),
+      fillColor: colors.surface,
+      hintStyle: TextStyle(color: colors.onSurfaceVariant),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: kBorder),
+        borderSide: BorderSide(color: colors.outlineVariant),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: kArc, width: 1.5),
+        borderSide: BorderSide(color: colors.primary, width: 1.5),
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: _kErrorRed),
+        borderSide: BorderSide(color: colors.error),
       ),
       focusedErrorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: _kErrorRed, width: 1.5),
+        borderSide: BorderSide(color: colors.error, width: 1.5),
       ),
     );
   }
@@ -385,72 +373,28 @@ class _ConsentRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const linkStyle = TextStyle(
-      fontSize: 13,
-      color: kGold,
-      height: 1.45,
-      fontWeight: FontWeight.w700,
-      decoration: TextDecoration.underline,
-      decorationColor: kGold,
-    );
-    const bodyStyle = TextStyle(fontSize: 13, color: kTextSec, height: 1.45);
-
-    return InkWell(
-      key: const ValueKey('onboarding-consent-row'),
-      borderRadius: BorderRadius.circular(10),
-      onTap: () => onChanged(!value),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: kMinTapTarget),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Checkbox(
-                value: value,
-                activeColor: kGold,
-                checkColor: Colors.black,
-                onChanged: (v) => onChanged(v ?? false),
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 12, right: 4),
-                  child: Text.rich(
-                    TextSpan(
-                      style: bodyStyle,
-                      children: [
-                        TextSpan(
-                          text: context.tr(
-                            pl: 'Mam ukończone $kMinimumAge lat i akceptuję ',
-                            en: 'I am at least $kMinimumAge years old and I '
-                                'accept the ',
-                          ),
-                        ),
-                        TextSpan(
-                          text: context.tr(pl: 'Regulamin', en: 'Terms of Use'),
-                          style: linkStyle,
-                          recognizer: TapGestureRecognizer()..onTap = onTerms,
-                        ),
-                        TextSpan(
-                            text: context.tr(pl: ' oraz ', en: ' and the ')),
-                        TextSpan(
-                          text: context.tr(
-                              pl: 'Politykę prywatności', en: 'Privacy Policy'),
-                          style: linkStyle,
-                          recognizer: TapGestureRecognizer()..onTap = onPrivacy,
-                        ),
-                        const TextSpan(text: '.'),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+    final colors = Theme.of(context).colorScheme;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      CheckboxListTile(
+        key: const ValueKey('onboarding-consent-row'),
+        value: value,
+        onChanged: (next) => onChanged(next ?? false),
+        controlAffinity: ListTileControlAffinity.leading,
+        contentPadding: EdgeInsets.zero,
+        activeColor: colors.primary,
+        checkColor: colors.onPrimary,
+        title: Text(context.tr(
+          pl: 'Mam ukończone $kMinimumAge lat i akceptuję regulamin oraz politykę prywatności.',
+          en: 'I am at least $kMinimumAge years old and accept the terms of use and privacy policy.',
+        ), style: TextStyle(color: colors.onSurface, fontSize: 14, height: 1.4)),
       ),
-    );
+      Wrap(spacing: 6, children: [
+        TextButton(onPressed: onTerms,
+            child: Text(context.tr(pl: 'Regulamin', en: 'Terms of Use'))),
+        TextButton(onPressed: onPrivacy,
+            child: Text(context.tr(pl: 'Polityka prywatności', en: 'Privacy Policy'))),
+      ]),
+    ]);
   }
 }
 
@@ -460,12 +404,13 @@ class _FieldLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Text(
       text.toUpperCase(),
-      style: const TextStyle(
+      style: TextStyle(
         fontSize: 11.5,
         fontWeight: FontWeight.w700,
-        color: kTextSec,
+        color: colors.onSurfaceVariant,
         letterSpacing: 1.2,
       ),
     );
@@ -480,23 +425,25 @@ class _LangToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Container(
       decoration: BoxDecoration(
-        color: kCard,
+        color: colors.surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: kBorder),
+        border: Border.all(color: colors.outlineVariant),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _langChip('PL', AppLanguage.pl),
-          _langChip('EN', AppLanguage.en),
+          _langChip(context, 'PL', AppLanguage.pl),
+          _langChip(context, 'EN', AppLanguage.en),
         ],
       ),
     );
   }
 
-  Widget _langChip(String label, AppLanguage value) {
+  Widget _langChip(BuildContext context, String label, AppLanguage value) {
+    final colors = Theme.of(context).colorScheme;
     final selected = lang == value;
     return Semantics(
       button: true,
@@ -513,7 +460,7 @@ class _LangToggle extends StatelessWidget {
           alignment: Alignment.center,
           padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
-            color: selected ? kArc.withValues(alpha: 0.15) : Colors.transparent,
+            color: selected ? colors.primary.withValues(alpha: 0.15) : Colors.transparent,
             borderRadius: BorderRadius.circular(11),
           ),
           child: Text(
@@ -521,7 +468,7 @@ class _LangToggle extends StatelessWidget {
             style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w800,
-              color: selected ? kArc : kTextMut,
+              color: selected ? colors.primary : colors.onSurfaceVariant,
             ),
           ),
         ),

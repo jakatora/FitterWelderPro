@@ -10,6 +10,7 @@
 // podaje WPS / procedura PWHT i specyfikacja projektu — ekran mówi to
 // na górze, na dole i w każdym udostępnionym planie.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -25,6 +26,8 @@ import '../../utils/haptic.dart';
 import '../../widgets/number_field.dart';
 import '../../widgets/readout.dart';
 import 'pwht_cycle_chart.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 
 /// Udostępnienie tekstu — wstrzykiwane w testach.
 typedef PwhtShareText = Future<void> Function(String text, String subject);
@@ -210,7 +213,7 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage>
     final en = context.language == AppLanguage.en;
     final plan = _plan;
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(pl: 'Plan PWHT', en: 'PWHT plan')),
         actions: [
           IconButton(
@@ -223,7 +226,7 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage>
           ),
         ],
       ),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
@@ -255,7 +258,7 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage>
           const SizedBox(height: 12),
           _Disclaimer(text: pwhtDisclaimer(english: en)),
         ],
-      ),
+      )),
     );
   }
 
@@ -370,20 +373,24 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage>
     required String helper,
     String? error,
   }) {
-    return TextField(
-      key: key,
-      controller: controller,
-      keyboardType: numberKeyboard(),
-      inputFormatters: numberInputFormatters(),
-      onChanged: (_) => setState(() {}),
-      style: const TextStyle(color: kText),
-      decoration: InputDecoration(
-        labelText: label,
-        suffixText: 'mm',
-        helperText: helper,
-        helperMaxLines: 3,
-        errorText: error,
-        errorMaxLines: 2,
+    return FieldCaption(
+      label: label,
+      helper: helper,
+      builder: (fieldLabel, fieldHelper) => TextField(
+        key: key,
+        controller: controller,
+        keyboardType: numberKeyboard(),
+        inputFormatters: numberInputFormatters(),
+        onChanged: (_) => setState(() {}),
+        style: const TextStyle(color: kText),
+        decoration: InputDecoration(
+          labelText: fieldLabel,
+          suffixText: 'mm',
+          helperText: fieldHelper,
+          helperMaxLines: 3,
+          errorText: error,
+          errorMaxLines: 2,
+        ),
       ),
     );
   }

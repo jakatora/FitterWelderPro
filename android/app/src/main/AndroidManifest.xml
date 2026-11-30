@@ -36,7 +36,7 @@
          z kopii systemowej na nowym telefonie; tożsamość na czacie nie
          klonuje się na drugie urządzenie. Opis w polityce prywatności. -->
     <application
-        android:label="Fitter Welder Pro"
+        android:label="${appLabel}"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="true"

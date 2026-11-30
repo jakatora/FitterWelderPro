@@ -1,5 +1,7 @@
+import '../widgets/workshop_app_bar.dart';
 import '../assistant/core/calculator_result_readback.dart';
 import 'package:flutter/material.dart';
+import '../widgets/workspace_body.dart';
 
 import '../domain/fitter/pipe_slope.dart';
 import '../i18n/app_language.dart';
@@ -159,7 +161,12 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen>
               'Brak aktualnego wyniku do skopiowania. Najpierw oblicz spadek.',
               'There is no current result to copy. Calculate the slope first.'));
     }
-    await copyToClipboard(context, text, label: label.of(context.language));
+    final copied = await copyToClipboard(context, text, label: label.of(context.language));
+    if (!copied) {
+      return const ModuleActionResult(false, AssistantText(
+        'Schowek jest niedostępny.', 'The clipboard is unavailable.',
+      ));
+    }
     return ModuleActionResult(
         true,
         AssistantText('Skopiowano: ${label.pl} — $text $unit.',
@@ -454,11 +461,11 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(pl: 'Spadek rury', en: 'Pipe slope')),
         actions: [HelpButton(help: kHelpPipeSlope)],
       ),
-      body: SingleChildScrollView(
+      body: WorkspaceBody(maxWidth: 740, child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -597,7 +604,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen>
             ),
           ],
         ),
-      ),
+      )),
     );
   }
 
@@ -753,7 +760,13 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen>
     return TextField(
       controller: ctrl,
       readOnly: true,
+      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+        color: Theme.of(context).colorScheme.primary,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
       decoration: InputDecoration(
+        hintText: '—',
+        floatingLabelBehavior: FloatingLabelBehavior.always,
         labelText: label,
         suffixText: suffix,
         border: const OutlineInputBorder(),

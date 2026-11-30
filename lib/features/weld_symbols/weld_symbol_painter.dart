@@ -47,6 +47,7 @@ class WeldSymbolPainter extends CustomPainter {
       text: TextSpan(
         text: text,
         style: TextStyle(
+          fontFamily: kWorkshopFontFamily,
           fontSize: size,
           fontWeight: weight,
           color: color,

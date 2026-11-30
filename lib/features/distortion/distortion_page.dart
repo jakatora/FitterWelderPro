@@ -12,6 +12,7 @@
 // data/distortion_tips.dart. Bez zapisu w bazie. Puste albo nieczytelne pole
 // to komunikat, nie wynik.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -29,6 +30,8 @@ import '../../widgets/number_field.dart';
 import '../../widgets/readout.dart';
 import '../flange_check/flange_check_page.dart';
 import '../quotes/quote_widgets.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 
 /// Udostępnienie tekstu — wstrzykiwane w testach.
 typedef DistortionShareText = Future<void> Function(
@@ -299,10 +302,10 @@ class _DistortionPageState extends State<DistortionPage>
     final measures = measuresFor(_element, _kind);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
           title: Text(context.tr(
               pl: 'Odkształcenia spawalnicze', en: 'Welding distortion'))),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         key: const ValueKey('dist-list'),
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -339,7 +342,7 @@ class _DistortionPageState extends State<DistortionPage>
             ),
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -352,19 +355,23 @@ class _DistortionPageState extends State<DistortionPage>
           bool decimal = true}) =>
       Padding(
         padding: const EdgeInsets.only(bottom: 10),
-        child: TextField(
-          key: key,
-          controller: c,
-          keyboardType: numberKeyboard(decimal: decimal),
-          inputFormatters: numberInputFormatters(decimal: decimal),
-          onChanged: (_) => setState(() {}),
-          decoration: InputDecoration(
-            labelText: label,
-            suffixText: unit,
-            helperText: helper,
-            helperMaxLines: 3,
-            isDense: true,
-            border: const OutlineInputBorder(),
+        child: FieldCaption(
+          label: label,
+          helper: helper,
+          builder: (fieldLabel, fieldHelper) => TextField(
+            key: key,
+            controller: c,
+            keyboardType: numberKeyboard(decimal: decimal),
+            inputFormatters: numberInputFormatters(decimal: decimal),
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: fieldLabel,
+              suffixText: unit,
+              helperText: fieldHelper,
+              helperMaxLines: 3,
+              isDense: true,
+              border: const OutlineInputBorder(),
+            ),
           ),
         ),
       );

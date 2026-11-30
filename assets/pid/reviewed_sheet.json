@@ -1,0 +1,3710 @@
+{
+ "version": 1,
+ "sha256": "a7b057d627099241a4e46cf0bfaf8dd37b3bf8168c12481432e0e0f157763466",
+ "width": 1024,
+ "height": 473,
+ "turns": 3,
+ "notes": [
+  {
+   "text": "Wetterschutzgehäuse",
+   "box": [
+    464.8,
+    43.218,
+    520.0,
+    52.822
+   ]
+  },
+  {
+   "text": "Raumtemperatur",
+   "box": [
+    381.6,
+    57.624,
+    406.4,
+    63.227
+   ]
+  }
+ ],
+ "parts": [
+  {
+   "kind": "pipe",
+   "line": [
+    178.4,
+    19.208,
+    158.4,
+    292.924
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    158.4,
+    292.924,
+    265.6,
+    295.325
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    264.0,
+    321.736,
+    260.0,
+    344.946
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    179.2,
+    347.347,
+    191.2,
+    183.277
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    191.2,
+    183.277,
+    261.5,
+    184.5
+   ],
+   "ink": "monochrome",
+   "source": "reviewed",
+   "previousLine": [
+    191.2,
+    183.277,
+    265.6,
+    184.078
+   ],
+   "changedRevision": 7
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    273.3,
+    184.5,
+    345.6,
+    184.878
+   ],
+   "ink": "red",
+   "source": "reviewed",
+   "tag": "HG01-50-ST-28",
+   "dn": "50",
+   "route": "HG01-50-ST-28",
+   "to": "B1 / N3",
+   "previousLine": [
+    267.2,
+    184.078,
+    345.6,
+    184.878
+   ],
+   "changedRevision": 7
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    345.6,
+    184.878,
+    345.6,
+    202.486
+   ],
+   "ink": "red",
+   "source": "reviewed",
+   "tag": "HG01-50-ST-28",
+   "dn": "50",
+   "route": "HG01-50-ST-28",
+   "to": "B1 / N3"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    345.6,
+    202.486,
+    365.6,
+    202.486
+   ],
+   "ink": "red",
+   "source": "reviewed",
+   "tag": "HG01-50-ST-28",
+   "dn": "50",
+   "route": "HG01-50-ST-28",
+   "to": "B1 / N3"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    365.6,
+    202.486,
+    365.6,
+    168.071
+   ],
+   "ink": "red",
+   "source": "reviewed",
+   "tag": "HG01-50-ST-28",
+   "dn": "50",
+   "route": "HG01-50-ST-28",
+   "to": "B1 / N3",
+   "flowMark": {
+    "at": 1,
+    "forward": true,
+    "source": "drawing",
+    "box": [
+     363.3,
+     163.4,
+     370.3,
+     170.4
+    ]
+   }
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    365.6,
+    168.071,
+    416.6,
+    168.4
+   ],
+   "ink": "red",
+   "source": "reviewed",
+   "tag": "HG01-50-ST-28",
+   "dn": "50",
+   "route": "HG01-50-ST-28",
+   "to": "B1 / N3",
+   "previousLine": [
+    365.6,
+    168.071,
+    437.6,
+    168.871
+   ],
+   "flowMark": {
+    "at": 0.97,
+    "forward": true,
+    "source": "drawing",
+    "box": [
+     411.6,
+     165.3,
+     418.6,
+     172.3
+    ]
+   }
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    345.6,
+    184.878,
+    420.8,
+    184.878
+   ],
+   "ink": "red",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    267.2,
+    184.078,
+    268.0,
+    225.695
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    268.0,
+    225.695,
+    290.4,
+    226.496
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    290.4,
+    226.496,
+    345.6,
+    228.096
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    345.6,
+    228.096,
+    345.6,
+    240.102
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    345.6,
+    240.102,
+    488.0,
+    243.303
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    488.0,
+    243.303,
+    592.0,
+    245.704
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    438.4,
+    200.885,
+    441.6,
+    220.893
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    441.6,
+    220.893,
+    488.8,
+    222.494
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    488.8,
+    222.494,
+    491.2,
+    208.088
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    491.2,
+    208.088,
+    592.8,
+    208.088
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    326.4,
+    121.651,
+    313.6,
+    121.651
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    389.6,
+    121.651,
+    396.0,
+    122.452
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    396.0,
+    122.452,
+    396.0,
+    143.261
+   ],
+   "ink": "ochre",
+   "source": "reviewed",
+   "flowMark": {
+    "at": 0.01,
+    "forward": false,
+    "source": "drawing",
+    "box": [
+     391.9,
+     119.1,
+     398.9,
+     126.1
+    ]
+   }
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    457.1,
+    154.0,
+    469.4,
+    153.8
+   ],
+   "ink": "red",
+   "source": "reviewed",
+   "previousLine": [
+    437.6,
+    154.465,
+    472.8,
+    154.465
+   ],
+   "route": "B1 / N5",
+   "dn": "15",
+   "dnOrigin": "nozzle",
+   "to": "B1 / N5",
+   "from": "02.00.18"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    457.6,
+    132.0,
+    463.2,
+    132.856
+   ],
+   "ink": "red",
+   "source": "reviewed",
+   "changedRevision": 4,
+   "previousLine": [
+    436.8,
+    132.856,
+    463.2,
+    132.856
+   ],
+   "route": "B1 / N1",
+   "dn": "50",
+   "dnOrigin": "nozzle",
+   "from": "B1 / N1"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    463.2,
+    132.856,
+    484.0,
+    132.856
+   ],
+   "ink": "red",
+   "source": "reviewed",
+   "changedRevision": 4,
+   "previousLine": [
+    463.2,
+    132.856,
+    484.0,
+    132.856
+   ],
+   "route": "B1 / N1",
+   "from": "B1 / N1",
+   "to": "02.00.02",
+   "flowMark": {
+    "at": 0.88,
+    "forward": true,
+    "source": "drawing",
+    "box": [
+     478.0,
+     128.8,
+     485.0,
+     135.8
+    ]
+   }
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    484.0,
+    132.856,
+    484.0,
+    120.449
+   ],
+   "ink": "red",
+   "source": "reviewed",
+   "changedRevision": 4,
+   "previousLine": [
+    484.0,
+    132.856,
+    484.0,
+    116.849
+   ],
+   "route": "B1 / N1",
+   "from": "B1 / N1",
+   "to": "02.00.02",
+   "dn": "50",
+   "dnOrigin": "label"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    487.6,
+    116.849,
+    507.2,
+    116.849
+   ],
+   "ink": "red",
+   "source": "reviewed",
+   "previousLine": [
+    484.0,
+    116.849,
+    507.2,
+    116.849
+   ],
+   "changedRevision": 4
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    507.2,
+    116.849,
+    504.0,
+    319.335
+   ],
+   "ink": "red",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    504.0,
+    319.335,
+    555.2,
+    320.936
+   ],
+   "ink": "red",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    463.2,
+    132.856,
+    463.4,
+    94.439
+   ],
+   "ink": "red",
+   "source": "reviewed",
+   "changedRevision": 4,
+   "previousLine": [
+    463.2,
+    132.856,
+    464.0,
+    91.239
+   ],
+   "route": "B1 / N1",
+   "from": "B1 / N1",
+   "to": "02.00.20"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    540.0,
+    92.039,
+    544.0,
+    92.039
+   ],
+   "ink": "red",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    544.0,
+    92.039,
+    540.0,
+    275.316
+   ],
+   "ink": "red",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    540.0,
+    275.316,
+    480.0,
+    274.516
+   ],
+   "ink": "red",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    480.0,
+    274.516,
+    474.4,
+    471.399
+   ],
+   "ink": "red",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    179.2,
+    347.347,
+    234.4,
+    347.347
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    234.4,
+    347.347,
+    260.0,
+    344.946
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    260.0,
+    344.946,
+    421.6,
+    348.147
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    421.6,
+    348.147,
+    422.4,
+    356.151
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    422.4,
+    356.151,
+    554.4,
+    359.352
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    234.4,
+    347.347,
+    234.4,
+    376.159
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    234.4,
+    376.159,
+    233.6,
+    387.364
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    264.0,
+    345.746,
+    260.0,
+    384.963
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    157.6,
+    473.0,
+    157.6,
+    412.174
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    157.6,
+    412.174,
+    203.2,
+    414.575
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    203.2,
+    414.575,
+    213.6,
+    412.975
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    268.8,
+    395.367,
+    294.4,
+    396.168
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    294.4,
+    396.168,
+    293.6,
+    370.557
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    237.6,
+    414.575,
+    238.4,
+    434.584
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    238.4,
+    434.584,
+    216.8,
+    435.384
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    216.8,
+    435.384,
+    215.2,
+    472.2
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    259.2,
+    414.575,
+    259.2,
+    432.983
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    259.2,
+    432.983,
+    310.4,
+    432.183
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    310.4,
+    432.183,
+    308.8,
+    471.399
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    268.8,
+    407.372,
+    332.8,
+    408.173
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    404.8,
+    412.174,
+    419.2,
+    412.174
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    419.2,
+    412.174,
+    420.0,
+    386.563
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    420.0,
+    386.563,
+    421.6,
+    356.151
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    600.0,
+    208.088,
+    636.0,
+    208.888
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    636.0,
+    208.888,
+    676.8,
+    210.489
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    676.8,
+    210.489,
+    704.0,
+    210.489
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    704.0,
+    210.489,
+    704.0,
+    247.305
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    704.0,
+    247.305,
+    684.5,
+    248.0
+   ],
+   "ink": "ochre",
+   "source": "reviewed",
+   "previousLine": [
+    704.0,
+    247.305,
+    678.4,
+    247.305
+   ],
+   "changedRevision": 9
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    673.5,
+    248.0,
+    603.2,
+    246.504
+   ],
+   "ink": "ochre",
+   "source": "reviewed",
+   "previousLine": [
+    678.4,
+    247.305,
+    603.2,
+    246.504
+   ],
+   "changedRevision": 9
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    704.0,
+    210.489,
+    704.8,
+    190.481
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    704.8,
+    190.481,
+    727.2,
+    189.68
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    556.8,
+    321.736,
+    620.0,
+    324.137
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    620.0,
+    324.137,
+    728.0,
+    327.338
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    728.0,
+    327.338,
+    731.2,
+    178.475
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    731.2,
+    178.475,
+    635.2,
+    180.876
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    635.2,
+    180.876,
+    634.4,
+    142.46
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    634.4,
+    142.46,
+    676.8,
+    141.66
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    676.8,
+    141.66,
+    677.6,
+    31.213
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    677.6,
+    31.213,
+    644.8,
+    28.812
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    677.6,
+    31.213,
+    728.8,
+    31.213
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    676.8,
+    141.66,
+    836.0,
+    144.061
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    836.0,
+    144.061,
+    833.6,
+    33.614
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    833.6,
+    33.614,
+    780.8,
+    31.213
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    833.6,
+    33.614,
+    875.2,
+    34.415
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    684.0,
+    89.638,
+    684.0,
+    124.853
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    684.0,
+    124.853,
+    828.0,
+    127.254
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    828.0,
+    127.254,
+    887.2,
+    128.054
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    887.2,
+    128.054,
+    888.0,
+    190.481
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    888.0,
+    190.481,
+    816.8,
+    189.68
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    816.8,
+    189.68,
+    816.0,
+    232.898
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    828.0,
+    127.254,
+    828.0,
+    90.438
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    684.0,
+    89.638,
+    668.8,
+    88.838
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    684.0,
+    89.638,
+    704.0,
+    90.438
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    828.0,
+    90.438,
+    808.0,
+    89.638
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    828.0,
+    90.438,
+    847.2,
+    91.239
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    556.0,
+    359.352,
+    620.0,
+    362.553
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    620.0,
+    362.553,
+    775.2,
+    366.555
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    775.2,
+    366.555,
+    775.0,
+    341.5
+   ],
+   "ink": "ochre",
+   "source": "reviewed",
+   "previousLine": [
+    775.2,
+    366.555,
+    774.4,
+    334.541
+   ],
+   "changedRevision": 9
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    775.0,
+    328.5,
+    773.6,
+    232.898
+   ],
+   "ink": "ochre",
+   "source": "reviewed",
+   "previousLine": [
+    774.4,
+    334.541,
+    773.6,
+    232.898
+   ],
+   "changedRevision": 9
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    773.6,
+    232.898,
+    796.0,
+    232.898
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    796.0,
+    232.898,
+    853.6,
+    234.499
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    620.0,
+    362.553,
+    620.0,
+    324.137
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    796.0,
+    232.898,
+    796.0,
+    270.514
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    796.0,
+    270.514,
+    853.6,
+    272.115
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    774.4,
+    284.12,
+    796.8,
+    283.32
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    796.8,
+    283.32,
+    797.6,
+    430.582
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    797.6,
+    430.582,
+    849.6,
+    431.382
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    849.6,
+    431.382,
+    872.8,
+    433.783
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    848.8,
+    400.169,
+    849.6,
+    431.382
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    854.4,
+    234.499,
+    917.6,
+    236.1
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    917.6,
+    236.1,
+    928.0,
+    473.0
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    854.4,
+    272.915,
+    892.0,
+    274.516
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    892.0,
+    274.516,
+    897.6,
+    387.364
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    897.6,
+    387.364,
+    937.6,
+    387.364
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    897.6,
+    473.0,
+    898.4,
+    407.372
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    898.4,
+    407.372,
+    938.4,
+    408.173
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "plateExchanger",
+   "line": [
+    582.0,
+    228.096,
+    624.4,
+    228.096
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "WT2",
+   "original": "Platten-Wärmeaustauscher",
+   "box": [
+    590.4,
+    202.486,
+    616.0,
+    253.707
+   ],
+   "to": "P2"
+  },
+  {
+   "kind": "plateExchanger",
+   "line": [
+    535.6,
+    340.944,
+    578.0,
+    340.944
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "WT3",
+   "original": "Platten-Wärmeaustauscher",
+   "box": [
+    544.0,
+    315.333,
+    569.6,
+    366.555
+   ],
+   "to": "P1"
+  },
+  {
+   "kind": "plateExchanger",
+   "line": [
+    833.2,
+    253.707,
+    875.6,
+    253.707
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "WT4",
+   "original": "Platten-Wärmeaustauscher",
+   "box": [
+    841.6,
+    228.096,
+    867.2,
+    279.318
+   ],
+   "to": "P1"
+  },
+  {
+   "kind": "shellPlate",
+   "line": [
+    204.8,
+    400.97,
+    273.6,
+    400.97
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "WT1",
+   "original": "Shell / Plate Wärmeaustauscher",
+   "box": [
+    203.2,
+    381.761,
+    272.0,
+    421.778
+   ]
+  },
+  {
+   "kind": "pump",
+   "line": [
+    775.0,
+    328.5,
+    775.0,
+    341.5
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "P1",
+   "original": "Pumpe allg.",
+   "box": [
+    768.5,
+    328.5,
+    781.5,
+    341.5
+   ],
+   "to": "WT4",
+   "from": "WT3",
+   "previousLine": [
+    762.0,
+    334.541,
+    788.4,
+    334.541
+   ],
+   "changedRevision": 9,
+   "equipmentReference": {
+    "origin": "photo",
+    "id": "P1",
+    "file": "",
+    "ports": [
+     {
+      "id": "symbolStart",
+      "tag": "",
+      "dn": "",
+      "lines": [],
+      "position": [
+       0.5,
+       0.0
+      ]
+     },
+     {
+      "id": "symbolEnd",
+      "tag": "",
+      "dn": "",
+      "lines": [],
+      "position": [
+       0.5,
+       1.0
+      ]
+     }
+    ],
+    "dimensions": []
+   }
+  },
+  {
+   "kind": "pump",
+   "line": [
+    684.5,
+    248.0,
+    673.5,
+    248.0
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "P2",
+   "original": "Pumpe allg.",
+   "box": [
+    673.5,
+    242.5,
+    684.5,
+    253.5
+   ],
+   "to": "WT2",
+   "previousLine": [
+    666.8,
+    247.305,
+    690.0,
+    247.305
+   ],
+   "changedRevision": 9,
+   "equipmentReference": {
+    "origin": "photo",
+    "id": "P2",
+    "file": "",
+    "ports": [
+     {
+      "id": "symbolStart",
+      "tag": "",
+      "dn": "",
+      "lines": [],
+      "position": [
+       1.0,
+       0.5
+      ]
+     },
+     {
+      "id": "symbolEnd",
+      "tag": "",
+      "dn": "",
+      "lines": [],
+      "position": [
+       0.0,
+       0.5
+      ]
+     }
+    ],
+    "dimensions": []
+   }
+  },
+  {
+   "kind": "oilSeparator",
+   "line": [
+    411.6,
+    165.67,
+    463.6,
+    165.67
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "B1",
+   "original": "Ölabscheider",
+   "box": [
+    420.0,
+    119.25,
+    456.0,
+    202.486
+   ],
+   "changedRevision": 5,
+   "previousLine": [
+    411.6,
+    165.67,
+    463.6,
+    165.67
+   ],
+   "equipmentReference": {
+    "file": "1000024226.jpg",
+    "id": "B1",
+    "origin": "photo",
+    "dimensions": [],
+    "ports": [
+     {
+      "id": "B1/N1",
+      "tag": "N1",
+      "dn": "50",
+      "lines": [
+       "B1 / N1"
+      ]
+     },
+     {
+      "id": "B1/N2",
+      "tag": "N2",
+      "dn": "20",
+      "lines": [
+       "B1 / N2"
+      ]
+     },
+     {
+      "id": "B1/N3",
+      "tag": "N3",
+      "dn": "50",
+      "lines": [
+       "HG01-50-ST-28"
+      ]
+     },
+     {
+      "id": "B1/N5",
+      "tag": "N5",
+      "dn": "15",
+      "lines": [
+       "B1 / N5"
+      ]
+     },
+     {
+      "id": "B1/N6",
+      "tag": "N6",
+      "dn": "15",
+      "lines": []
+     },
+     {
+      "id": "B1/N7",
+      "tag": "N7",
+      "dn": "15",
+      "lines": []
+     },
+     {
+      "id": "B1/N8b",
+      "tag": "N8b",
+      "dn": "15",
+      "lines": []
+     },
+     {
+      "id": "B1/N10",
+      "tag": "N10",
+      "dn": "32",
+      "lines": []
+     },
+     {
+      "id": "B1/N11",
+      "tag": "N11",
+      "dn": "15",
+      "lines": [
+       "B1 / N11"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "kind": "vessel",
+   "line": [
+    833.2,
+    394.567,
+    864.4,
+    394.567
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "B2",
+   "original": "Ausdehnungsgefäß",
+   "box": [
+    837.6,
+    374.558,
+    859.2,
+    414.575
+   ]
+  },
+  {
+   "kind": "screwCompressor",
+   "line": [
+    261.5,
+    184.5,
+    273.3,
+    184.5
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "original": "Schraubenverdichter",
+   "box": [
+    257.6,
+    164.87,
+    277.6,
+    194.482
+   ],
+   "previousLine": [
+    248.8,
+    184.078,
+    285.6,
+    184.078
+   ],
+   "changedRevision": 7
+  },
+  {
+   "kind": "fan",
+   "line": [
+    562.4,
+    53.623,
+    580.0,
+    53.623
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "original": "Ventilator",
+   "box": [
+    563.2,
+    43.218,
+    580.0,
+    64.027
+   ]
+  },
+  {
+   "kind": "coolerBank",
+   "line": [
+    642.4,
+    56.024,
+    730.4,
+    56.024
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "1",
+   "original": "",
+   "box": [
+    619.2,
+    4.802,
+    753.6,
+    100.843
+   ]
+  },
+  {
+   "kind": "coolerBank",
+   "line": [
+    780.8,
+    56.024,
+    868.8,
+    56.024
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "2",
+   "original": "",
+   "box": [
+    757.6,
+    4.802,
+    892.0,
+    100.843
+   ]
+  },
+  {
+   "kind": "evrb",
+   "line": [
+    325.2,
+    121.651,
+    390.0,
+    121.651
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "original": "EVRB",
+   "box": [
+    325.2,
+    112.848,
+    390.0,
+    132.056
+   ],
+   "evrbTags": [
+    {
+     "slot": "check",
+     "tag": "02.00.17"
+    },
+    {
+     "slot": "sight",
+     "tag": "02.00.16"
+    },
+    {
+     "slot": "solenoid",
+     "tag": "02.00.14"
+    },
+    {
+     "slot": "solenoid",
+     "tag": "02.00.15"
+    },
+    {
+     "slot": "filter",
+     "tag": "02.00.13"
+    },
+    {
+     "slot": "regulator",
+     "tag": "02.00.12"
+    }
+   ],
+   "changedRevision": 8,
+   "previousLine": [
+    325.2,
+    121.651,
+    390.0,
+    121.651
+   ]
+  },
+  {
+   "kind": "evrb",
+   "line": [
+    475.0,
+    91.239,
+    540.0,
+    91.239
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "original": "EVRB",
+   "box": [
+    474.0,
+    82.435,
+    540.0,
+    101.643
+   ],
+   "changedRevision": 4,
+   "previousLine": [
+    464.8,
+    91.239,
+    540.0,
+    91.239
+   ],
+   "route": "B1 / N1"
+  },
+  {
+   "kind": "evrb",
+   "line": [
+    333.6,
+    411.374,
+    404.0,
+    411.374
+   ],
+   "ink": "symbol",
+   "source": "candidate",
+   "tag": "",
+   "original": "",
+   "box": [
+    333.6,
+    402.57,
+    404.0,
+    421.778
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    404.2,
+    152.4,
+    404.2,
+    160.4
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "02.00.07",
+   "valveType": "angle",
+   "dn": "15",
+   "to": "B1 / N11",
+   "box": [
+    396.0,
+    148.9,
+    409.6,
+    165.4
+   ],
+   "previousLine": [
+    404.0,
+    154.465,
+    404.0,
+    162.469
+   ],
+   "mirrored": true,
+   "route": "B1 / N11"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    408.2,
+    156.4,
+    416.8,
+    156.4
+   ],
+   "ink": "red",
+   "source": "reviewed",
+   "previousLine": [
+    404.0,
+    162.469,
+    421.6,
+    162.469
+   ],
+   "dn": "15",
+   "dnOrigin": "nozzle",
+   "route": "B1 / N11",
+   "to": "B1 / N11",
+   "from": "02.00.07"
+  },
+  {
+   "kind": "valve",
+   "line": [
+    188.8,
+    184.078,
+    196.8,
+    184.078
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    188.0,
+    178.475,
+    197.6,
+    189.68
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    323.2,
+    184.878,
+    331.2,
+    184.878
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    322.4,
+    179.276,
+    332.0,
+    190.481
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    345.6,
+    183.277,
+    345.6,
+    191.281
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    340.8,
+    181.677,
+    350.4,
+    192.882
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    271.2,
+    225.695,
+    279.2,
+    225.695
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    270.4,
+    220.093,
+    280.0,
+    231.298
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    286.4,
+    226.496,
+    294.4,
+    226.496
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    285.6,
+    220.893,
+    295.2,
+    232.098
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    340.0,
+    228.096,
+    348.0,
+    228.096
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    339.2,
+    222.494,
+    348.8,
+    233.699
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    484.0,
+    240.902,
+    492.0,
+    240.902
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    483.2,
+    235.299,
+    492.8,
+    246.504
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    248.8,
+    320.936,
+    256.8,
+    320.936
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    248.0,
+    315.333,
+    257.6,
+    326.538
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    270.4,
+    320.936,
+    278.4,
+    320.936
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    269.6,
+    315.333,
+    279.2,
+    326.538
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    204.0,
+    346.547,
+    212.0,
+    346.547
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    203.2,
+    340.944,
+    212.8,
+    352.149
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    392.0,
+    347.347,
+    400.0,
+    347.347
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    391.2,
+    341.745,
+    400.8,
+    352.949
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    423.2,
+    345.746,
+    423.2,
+    353.75
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    418.4,
+    344.146,
+    428.0,
+    355.35
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    198.4,
+    432.183,
+    206.4,
+    432.183
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    197.6,
+    426.58,
+    207.2,
+    437.785
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    586.4,
+    324.137,
+    594.4,
+    324.137
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    585.6,
+    318.535,
+    595.2,
+    329.739
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    620.0,
+    320.936,
+    620.0,
+    328.939
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    615.2,
+    319.335,
+    624.8,
+    330.54
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    700.0,
+    319.335,
+    700.0,
+    327.338
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    695.2,
+    317.734,
+    704.8,
+    328.939
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    704.0,
+    208.088,
+    704.0,
+    216.091
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    699.2,
+    206.487,
+    708.8,
+    217.692
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    676.0,
+    188.88,
+    684.0,
+    188.88
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    675.2,
+    183.277,
+    684.8,
+    194.482
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    700.8,
+    189.68,
+    708.8,
+    189.68
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    700.0,
+    184.078,
+    709.6,
+    195.283
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    631.2,
+    208.088,
+    639.2,
+    208.088
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    630.4,
+    202.486,
+    640.0,
+    213.69
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    870.4,
+    189.68,
+    878.4,
+    189.68
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    869.6,
+    184.078,
+    879.2,
+    195.283
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    774.4,
+    250.506,
+    774.4,
+    258.509
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    769.6,
+    248.905,
+    779.2,
+    260.11
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    791.2,
+    233.699,
+    799.2,
+    233.699
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    790.4,
+    228.096,
+    800.0,
+    239.301
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    795.2,
+    296.125,
+    795.2,
+    304.129
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    790.4,
+    294.525,
+    800.0,
+    305.729
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    904.8,
+    388.164,
+    912.8,
+    388.164
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    904.0,
+    382.562,
+    913.6,
+    393.766
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    905.6,
+    406.572,
+    913.6,
+    406.572
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    904.8,
+    400.97,
+    914.4,
+    412.174
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    849.6,
+    420.178,
+    849.6,
+    428.181
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "",
+   "valveType": "unknown",
+   "box": [
+    844.8,
+    418.577,
+    854.4,
+    429.782
+   ]
+  },
+  {
+   "kind": "nozzle",
+   "line": [
+    416.6,
+    168.4,
+    419.0,
+    168.4
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "N3",
+   "dn": "50",
+   "to": "B1",
+   "previousLine": [
+    412.8,
+    168.871,
+    421.6,
+    168.871
+   ],
+   "box": [
+    414.1,
+    165.8,
+    426.1,
+    174.3
+   ]
+  },
+  {
+   "kind": "nozzle",
+   "line": [
+    416.8,
+    156.4,
+    419.4,
+    156.4
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "tag": "N11",
+   "dn": "15",
+   "to": "B1",
+   "previousLine": [
+    413.6,
+    162.469,
+    421.6,
+    162.469
+   ],
+   "box": [
+    415.2,
+    153.4,
+    425.7,
+    160.8
+   ]
+  },
+  {
+   "kind": "instrument",
+   "line": [
+    378.4,
+    167.271,
+    378.4,
+    160.868
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "original": "TIC",
+   "box": [
+    372.0,
+    147.262,
+    384.8,
+    168.871
+   ],
+   "tag": "02.00.43",
+   "to": "HG01-50-ST-28"
+  },
+  {
+   "kind": "instrument",
+   "line": [
+    643.2,
+    247.305,
+    643.2,
+    240.902
+   ],
+   "ink": "symbol",
+   "source": "candidate",
+   "original": "",
+   "box": [
+    636.8,
+    227.296,
+    649.6,
+    248.905
+   ]
+  },
+  {
+   "kind": "instrument",
+   "line": [
+    846.4,
+    189.68,
+    846.4,
+    183.277
+   ],
+   "ink": "symbol",
+   "source": "candidate",
+   "original": "",
+   "box": [
+    840.0,
+    169.672,
+    852.8,
+    191.281
+   ]
+  },
+  {
+   "kind": "instrument",
+   "line": [
+    885.6,
+    272.115,
+    885.6,
+    265.712
+   ],
+   "ink": "symbol",
+   "source": "candidate",
+   "original": "",
+   "box": [
+    879.2,
+    252.107,
+    892.0,
+    273.716
+   ]
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    592.0,
+    245.704,
+    596.8,
+    233.699
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    592.8,
+    208.088,
+    596.8,
+    222.494
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    600.0,
+    208.088,
+    596.8,
+    222.494
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    603.2,
+    246.504,
+    609.6,
+    233.699
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    555.2,
+    320.936,
+    550.4,
+    335.342
+   ],
+   "ink": "red",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    556.8,
+    321.736,
+    563.2,
+    335.342
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    554.4,
+    359.352,
+    550.4,
+    346.547
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    556.0,
+    359.352,
+    563.2,
+    346.547
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    853.6,
+    234.499,
+    860.8,
+    248.105
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    854.4,
+    234.499,
+    860.8,
+    248.105
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    853.6,
+    272.115,
+    860.8,
+    259.31
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    854.4,
+    272.915,
+    860.8,
+    259.31
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    438.4,
+    200.885,
+    438.4,
+    176.875
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    396.0,
+    143.261,
+    428.8,
+    143.261
+   ],
+   "ink": "ochre",
+   "source": "reviewed",
+   "flowMark": {
+    "at": 0,
+    "forward": false,
+    "source": "drawing",
+    "box": [
+     390.9,
+     141.0,
+     397.9,
+     148.0
+    ]
+   }
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    428.8,
+    143.261,
+    428.8,
+    160.868
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    420.8,
+    184.878,
+    432.8,
+    184.878
+   ],
+   "ink": "red",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    432.8,
+    184.878,
+    432.8,
+    174.474
+   ],
+   "ink": "red",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    265.6,
+    295.325,
+    265.6,
+    320.936
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    252.8,
+    320.936,
+    274.4,
+    320.936
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    202.4,
+    432.183,
+    238.4,
+    434.584
+   ],
+   "ink": "monochrome",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    704.8,
+    190.481,
+    680.0,
+    188.88
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    680.0,
+    188.88,
+    680.0,
+    210.489
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    795.2,
+    300.127,
+    796.8,
+    300.127
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    346.4,
+    184.878,
+    345.6,
+    187.279
+   ],
+   "ink": "red",
+   "source": "reviewed"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    466.6,
+    91.239,
+    475.0,
+    91.239
+   ],
+   "ink": "red",
+   "source": "reviewed",
+   "changedRevision": 4,
+   "previousLine": [
+    464.8,
+    91.239,
+    464.0,
+    91.239
+   ],
+   "route": "B1 / N1",
+   "dn": "15",
+   "dnOrigin": "label",
+   "from": "02.00.20",
+   "to": "EVRB"
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    265.6,
+    320.936,
+    264.0,
+    321.736
+   ],
+   "ink": "ochre",
+   "source": "reviewed"
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "reviewed",
+   "line": [
+    392.8,
+    55.223,
+    397.6,
+    55.223
+   ],
+   "box": [
+    386.4,
+    48.821,
+    404.0,
+    61.626
+   ],
+   "tag": "TIC 90.01.00",
+   "original": "Raumtemperatur"
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "reviewed",
+   "line": [
+    415.2,
+    55.223,
+    420.0,
+    55.223
+   ],
+   "box": [
+    408.8,
+    48.821,
+    426.4,
+    61.626
+   ],
+   "tag": "92.01.11",
+   "original": "1 000 ppm"
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "candidate",
+   "line": [
+    438.4,
+    55.223,
+    443.2,
+    55.223
+   ],
+   "box": [
+    432.0,
+    48.821,
+    449.6,
+    61.626
+   ]
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "candidate",
+   "line": [
+    226.4,
+    108.846,
+    231.2,
+    108.846
+   ],
+   "box": [
+    220.0,
+    102.443,
+    237.6,
+    115.249
+   ]
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "candidate",
+   "line": [
+    245.6,
+    108.846,
+    250.4,
+    108.846
+   ],
+   "box": [
+    239.2,
+    102.443,
+    256.8,
+    115.249
+   ]
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "candidate",
+   "line": [
+    267.2,
+    108.846,
+    272.0,
+    108.846
+   ],
+   "box": [
+    260.8,
+    102.443,
+    278.4,
+    115.249
+   ]
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "candidate",
+   "line": [
+    284.8,
+    108.846,
+    289.6,
+    108.846
+   ],
+   "box": [
+    278.4,
+    102.443,
+    296.0,
+    115.249
+   ]
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "candidate",
+   "line": [
+    240.8,
+    162.469,
+    245.6,
+    162.469
+   ],
+   "box": [
+    234.4,
+    156.066,
+    252.0,
+    168.871
+   ]
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "candidate",
+   "line": [
+    311.2,
+    164.069,
+    316.0,
+    164.069
+   ],
+   "box": [
+    304.8,
+    157.667,
+    322.4,
+    170.472
+   ]
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "candidate",
+   "line": [
+    335.2,
+    164.87,
+    340.0,
+    164.87
+   ],
+   "box": [
+    328.8,
+    158.467,
+    346.4,
+    171.272
+   ]
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "candidate",
+   "line": [
+    244.8,
+    196.883,
+    249.6,
+    196.883
+   ],
+   "box": [
+    238.4,
+    190.481,
+    256.0,
+    203.286
+   ]
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "candidate",
+   "line": [
+    285.6,
+    198.484,
+    290.4,
+    198.484
+   ],
+   "box": [
+    279.2,
+    192.081,
+    296.8,
+    204.887
+   ]
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "candidate",
+   "line": [
+    469.6,
+    192.081,
+    474.4,
+    192.081
+   ],
+   "box": [
+    463.2,
+    185.679,
+    480.8,
+    198.484
+   ]
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "candidate",
+   "line": [
+    399.2,
+    235.299,
+    404.0,
+    235.299
+   ],
+   "box": [
+    392.8,
+    228.897,
+    410.4,
+    241.702
+   ]
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "candidate",
+   "line": [
+    486.4,
+    256.909,
+    491.2,
+    256.909
+   ],
+   "box": [
+    480.0,
+    250.506,
+    497.6,
+    263.311
+   ]
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "candidate",
+   "line": [
+    525.6,
+    297.726,
+    530.4,
+    297.726
+   ],
+   "box": [
+    519.2,
+    291.323,
+    536.8,
+    304.129
+   ]
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "candidate",
+   "line": [
+    696.0,
+    301.728,
+    700.8,
+    301.728
+   ],
+   "box": [
+    689.6,
+    295.325,
+    707.2,
+    308.13
+   ]
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "candidate",
+   "line": [
+    592.0,
+    341.745,
+    596.8,
+    341.745
+   ],
+   "box": [
+    585.6,
+    335.342,
+    603.2,
+    348.147
+   ]
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "candidate",
+   "line": [
+    648.0,
+    339.343,
+    652.8,
+    339.343
+   ],
+   "box": [
+    641.6,
+    332.941,
+    659.2,
+    345.746
+   ]
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "candidate",
+   "line": [
+    808.8,
+    407.372,
+    813.6,
+    407.372
+   ],
+   "box": [
+    802.4,
+    400.97,
+    820.0,
+    413.775
+   ]
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "candidate",
+   "line": [
+    903.2,
+    218.492,
+    908.0,
+    218.492
+   ],
+   "box": [
+    896.8,
+    212.09,
+    914.4,
+    224.895
+   ]
+  },
+  {
+   "kind": "drawingMark",
+   "controlMark": true,
+   "ink": "symbol",
+   "source": "candidate",
+   "line": [
+    183.2,
+    361.753,
+    188.0,
+    361.753
+   ],
+   "box": [
+    176.8,
+    355.35,
+    194.4,
+    368.156
+   ]
+  },
+  {
+   "kind": "nozzle",
+   "line": [
+    455.0,
+    154.0,
+    457.1,
+    154.0
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "introducedRevision": 3,
+   "tag": "N5",
+   "dn": "15",
+   "to": "B1",
+   "box": [
+    450.2,
+    151.0,
+    459.2,
+    157.7
+   ],
+   "previousBranch": [
+    437.6,
+    154.465,
+    472.8,
+    154.465
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    473.4,
+    157.8,
+    473.4,
+    149.8
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "introducedRevision": 3,
+   "tag": "02.00.18",
+   "valveType": "angle",
+   "dn": "15",
+   "mirrored": true,
+   "route": "B1 / N5",
+   "to": "B1 / N5",
+   "box": [
+    465.8,
+    147.4,
+    478.5,
+    163.0
+   ],
+   "previousBranch": [
+    437.6,
+    154.465,
+    472.8,
+    154.465
+   ]
+  },
+  {
+   "kind": "nozzle",
+   "line": [
+    455.8,
+    132.0,
+    457.6,
+    132.0
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "introducedRevision": 4,
+   "parentLine": [
+    436.8,
+    132.856,
+    463.2,
+    132.856
+   ],
+   "tag": "N1",
+   "dn": "50",
+   "to": "B1",
+   "box": [
+    450.2,
+    127.2,
+    459.5,
+    135.2
+   ]
+  },
+  {
+   "kind": "nozzle",
+   "line": [
+    418.4,
+    134.4,
+    421.4,
+    134.4
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "introducedRevision": 4,
+   "parentLine": [
+    411.6,
+    165.67,
+    463.6,
+    165.67
+   ],
+   "tag": "N2",
+   "dn": "20",
+   "to": "B1",
+   "box": [
+    418.2,
+    130.0,
+    427.1,
+    138.0
+   ]
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    418.4,
+    134.4,
+    411.2,
+    134.4
+   ],
+   "ink": "red",
+   "source": "reviewed",
+   "introducedRevision": 4,
+   "parentLine": [
+    411.6,
+    165.67,
+    463.6,
+    165.67
+   ],
+   "route": "B1 / N2",
+   "dn": "20",
+   "dnOrigin": "nozzle",
+   "from": "B1 / N2",
+   "flowMark": {
+    "at": 0.94,
+    "forward": true,
+    "source": "drawing",
+    "box": [
+     408.1,
+     131.5,
+     415.1,
+     138.5
+    ]
+   }
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    411.2,
+    134.4,
+    411.2,
+    127.9
+   ],
+   "ink": "red",
+   "source": "reviewed",
+   "introducedRevision": 4,
+   "parentLine": [
+    411.6,
+    165.67,
+    463.6,
+    165.67
+   ],
+   "route": "B1 / N2",
+   "dn": "20",
+   "dnOrigin": "nozzle",
+   "from": "B1 / N2",
+   "flowMark": {
+    "at": 1,
+    "forward": true,
+    "source": "drawing",
+    "box": [
+     408.6,
+     124.4,
+     415.6,
+     131.4
+    ]
+   }
+  },
+  {
+   "kind": "drawingMark",
+   "line": [
+    410.2,
+    126.6,
+    412.2,
+    126.6
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "introducedRevision": 4,
+   "parentLine": [
+    411.6,
+    165.67,
+    463.6,
+    165.67
+   ],
+   "route": "B1 / N2",
+   "box": [
+    408.4,
+    122.9,
+    414.4,
+    130.0
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    484.0,
+    113.249,
+    484.0,
+    120.449
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "introducedRevision": 4,
+   "parentLine": [
+    484.0,
+    132.856,
+    484.0,
+    116.849
+   ],
+   "tag": "02.00.02",
+   "route": "B1 / N1",
+   "box": [
+    478.3,
+    110.5,
+    491.6,
+    122.7
+   ],
+   "valveType": "angle",
+   "drive": "actuator",
+   "mirrored": true
+  },
+  {
+   "kind": "drawingMark",
+   "line": [
+    446.7,
+    129.3,
+    448.7,
+    129.3
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "introducedRevision": 4,
+   "parentLine": [
+    411.6,
+    165.67,
+    463.6,
+    165.67
+   ],
+   "tag": "02.00.04",
+   "from": "B1",
+   "box": [
+    438.4,
+    123.1,
+    453.0,
+    137.1
+   ]
+  },
+  {
+   "kind": "drawingMark",
+   "line": [
+    435.9,
+    144.0,
+    437.9,
+    144.0
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "introducedRevision": 4,
+   "parentLine": [
+    411.6,
+    165.67,
+    463.6,
+    165.67
+   ],
+   "tag": "02.00.11",
+   "from": "B1",
+   "box": [
+    427.2,
+    135.7,
+    442.7,
+    150.1
+   ]
+  },
+  {
+   "kind": "valve",
+   "line": [
+    460.2,
+    91.239,
+    466.6,
+    91.239
+   ],
+   "ink": "symbol",
+   "source": "reviewed",
+   "introducedRevision": 4,
+   "parentLine": [
+    463.2,
+    132.856,
+    464.0,
+    91.239
+   ],
+   "tag": "02.00.20",
+   "route": "B1 / N1",
+   "valveType": "angle",
+   "box": [
+    457.0,
+    83.9,
+    470.2,
+    98.5
+   ]
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    313.6,
+    121.651,
+    303.9,
+    120.9
+   ],
+   "ink": "ochre",
+   "source": "reviewed",
+   "introducedRevision": 6,
+   "parentLine": [
+    326.4,
+    121.651,
+    313.6,
+    121.651
+   ],
+   "flowMark": {
+    "at": 1,
+    "forward": true,
+    "source": "drawing",
+    "box": [
+     300.4,
+     117.4,
+     307.4,
+     124.4
+    ]
+   }
+  },
+  {
+   "kind": "pipe",
+   "line": [
+    303.9,
+    120.9,
+    306.5,
+    54.0
+   ],
+   "ink": "ochre",
+   "source": "reviewed",
+   "introducedRevision": 6,
+   "parentLine": [
+    326.4,
+    121.651,
+    313.6,
+    121.651
+   ],
+   "flowMark": {
+    "at": 1,
+    "forward": true,
+    "source": "drawing",
+    "box": [
+     303.0,
+     50.5,
+     310.0,
+     57.5
+    ]
+   }
+  }
+ ],
+ "reviewRevision": 9,
+ "retiredLines": [
+  [
+   437.6,
+   132.856,
+   437.6,
+   153.665
+  ],
+  [
+   437.6,
+   154.465,
+   437.6,
+   162.469
+  ],
+  [
+   404.0,
+   158.467,
+   404.0,
+   162.469
+  ]
+ ]
+}

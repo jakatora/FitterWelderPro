@@ -1,9 +1,11 @@
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
+import '../widgets/workspace_body.dart';
 import 'package:uuid/uuid.dart';
 import '../models/project.dart';
 import '../database/project_dao.dart';
 import '../i18n/app_language.dart';
-import 'segment_builder_screen.dart';
+import 'fitter_screen.dart';
 import '../widgets/number_field.dart';
 
 class NewCutListProjectScreen extends StatefulWidget {
@@ -51,6 +53,7 @@ class _NewCutListProjectScreenState extends State<NewCutListProjectScreen> {
   ];
 
   Future<void> _createProject() async {
+    if (_isLoading) return;
     // Clear previous error
     setState(() => _errorMessage = null);
 
@@ -105,36 +108,20 @@ class _NewCutListProjectScreenState extends State<NewCutListProjectScreen> {
 
       await _projectDao.insert(project);
 
-      if (mounted) {
-        // Show success message
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(context.tr(pl: 'Projekt "$name" utworzony!', en: 'Project "$name" created!')),
-            backgroundColor: const Color(0xFF1A8A9B),
-          ),
-        );
-        // Load the project and navigate to segment builder
-        _projectDao.getById(projectId).then((project) {
-          if (project != null && mounted) {
-            Navigator.pushReplacement(
-              context,
-              MaterialPageRoute(
-                builder: (ctx) => SegmentBuilderScreen(
-                  materialGroup: project.materialGroup,
-                  currentDiameter: project.currentDiameterMm,
-                  wallThickness: project.wallThicknessMm,
-                  gapMm: project.gapMm,
-                ),
-              ),
-            );
-          } else if (mounted) {
-            Navigator.pop(context, projectId);
-          }
-        });
-      }
-    } catch (e) {
+      if (!mounted) return;
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => FitterScreen(projectId: projectId)),
+        result: projectId,
+      );
+    } catch (error) {
+      debugPrint('NewCutListProjectScreen.save: $error');
+      if (!mounted) return;
       setState(() {
-        _errorMessage = context.tr(pl: 'Błąd podczas tworzenia projektu: ${e.toString()}', en: 'Error creating project: ${e.toString()}');
+        _errorMessage = context.tr(
+          pl: 'Nie udało się zapisać projektu. Spróbuj ponownie.',
+          en: 'Could not save the project. Please try again.',
+        );
         _isLoading = false;
       });
     }
@@ -154,10 +141,10 @@ class _NewCutListProjectScreenState extends State<NewCutListProjectScreen> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(pl: 'Nowy projekt', en: 'New project')),
       ),
-      body: Form(
+      body: WorkspaceBody(maxWidth: 740, child: Form(
         key: _formKey,
         child: ListView(
           padding: const EdgeInsets.all(16),
@@ -180,6 +167,8 @@ class _NewCutListProjectScreenState extends State<NewCutListProjectScreen> {
 
             // Material
             DropdownButtonFormField<String>(
+              isExpanded: true,
+              itemHeight: null,
               initialValue: _selectedMaterial,
               key: ValueKey('material_$_selectedMaterial'),
               decoration: InputDecoration(
@@ -191,8 +180,8 @@ class _NewCutListProjectScreenState extends State<NewCutListProjectScreen> {
                   value: material,
                   child: Text(
                     material == 'SS'
-                        ? context.tr(pl: 'Stal nierdzewna (SS)', en: 'Stainless steel (SS)')
-                        : context.tr(pl: 'Stal węglowa (CS)', en: 'Carbon steel (CS)'),
+                        ? context.tr(pl: 'Nierdzewna (SS)', en: 'Stainless (SS)')
+                        : context.tr(pl: 'Węglowa (CS)', en: 'Carbon (CS)'),
                   ),
                 );
               }).toList(),
@@ -203,45 +192,29 @@ class _NewCutListProjectScreenState extends State<NewCutListProjectScreen> {
             const SizedBox(height: 16),
 
             // OD selection
-            Row(
-              children: [
-                Expanded(
-                  flex: 2,
-                  child: TextFormField(
-                    controller: _odController,
-                    decoration: InputDecoration(
-                      labelText: context.tr(pl: 'Średnica OD (mm) *', en: 'OD diameter (mm) *'),
-                      border: const OutlineInputBorder(),
-                    ),
-                    keyboardType: numberKeyboard(),
-                    inputFormatters: numberInputFormatters(),
-                    validator: (value) {
-                      if (value == null ||
-                          parseDecimal(value) == null ||
-                          parseDecimal(value)! <= 0) {
-                        return context.tr(pl: 'Wpisz poprawną średnicę', en: 'Enter a valid diameter');
-                      }
-                      return null;
-                    },
-                  ),
+            TextFormField(
+              controller: _odController,
+              decoration: InputDecoration(
+                labelText: context.tr(pl: 'Średnica OD (mm) *', en: 'OD diameter (mm) *'),
+                border: const OutlineInputBorder(),
+                suffixIcon: PopupMenuButton<String>(
+                  icon: const Icon(Icons.list),
+                  tooltip: context.tr(pl: 'Wybierz średnicę z tabeli', en: 'Choose a diameter from the table'),
+                  onSelected: (value) => _odController.text = value,
+                  itemBuilder: (context) => [
+                    for (final od in _commonOD) PopupMenuItem(value: od, child: Text('Ø $od mm')),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: PopupMenuButton<String>(
-                    icon: const Icon(Icons.list),
-                    onSelected: (value) {
-                      _odController.text = value;
-                    },
-                    itemBuilder: (context) =>
-                        _commonOD.map((od) {
-                          return PopupMenuItem(
-                            value: od,
-                            child: Text('Ø $od mm'),
-                          );
-                        }).toList(),
-                  ),
-                ),
-              ],
+              ),
+              keyboardType: numberKeyboard(),
+              inputFormatters: numberInputFormatters(),
+              validator: (value) {
+                final od = parseDecimal(value ?? '');
+                if (od == null || od <= 0) {
+                  return context.tr(pl: 'Wpisz poprawną średnicę', en: 'Enter a valid diameter');
+                }
+                return null;
+              },
             ),
             const SizedBox(height: 16),
 
@@ -249,7 +222,7 @@ class _NewCutListProjectScreenState extends State<NewCutListProjectScreen> {
             TextFormField(
               controller: _tController,
               decoration: InputDecoration(
-                labelText: context.tr(pl: 'Grubość ścianki t (mm) *', en: 'Wall thickness t (mm) *'),
+                labelText: context.tr(pl: 'Ścianka t (mm) *', en: 'Wall t (mm) *'),
                 border: const OutlineInputBorder(),
               ),
               keyboardType: numberKeyboard(),
@@ -271,6 +244,7 @@ class _NewCutListProjectScreenState extends State<NewCutListProjectScreen> {
               decoration: InputDecoration(
                 labelText: context.tr(pl: 'Długość sztangi (mm)', en: 'Stock length (mm)'),
                 border: const OutlineInputBorder(),
+                helperMaxLines: 3,
                 helperText: context.tr(pl: 'Domyślnie: 6000 mm', en: 'Default: 6000 mm'),
               ),
               keyboardType: numberKeyboard(),
@@ -284,6 +258,7 @@ class _NewCutListProjectScreenState extends State<NewCutListProjectScreen> {
               decoration: InputDecoration(
                 labelText: context.tr(pl: 'Kerf (mm)', en: 'Kerf (mm)'),
                 border: const OutlineInputBorder(),
+                helperMaxLines: 3,
                 helperText: context.tr(pl: 'Domyślnie: 1.5 mm (zakres: 1-2)', en: 'Default: 1.5 mm (range: 1–2)'),
               ),
               keyboardType: numberKeyboard(),
@@ -299,9 +274,6 @@ class _NewCutListProjectScreenState extends State<NewCutListProjectScreen> {
                 return null;
               },
             ),
-            const SizedBox(height: 24),
-
-            // Summary removed per request
             const SizedBox(height: 24),
 
             // Error message
@@ -351,7 +323,7 @@ class _NewCutListProjectScreenState extends State<NewCutListProjectScreen> {
             ),
           ],
         ),
-      ),
+      )),
     );
   }
 }

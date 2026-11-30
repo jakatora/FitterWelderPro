@@ -1,11 +1,18 @@
+import '../widgets/workshop_app_bar.dart';
+import '../widgets/workspace_body.dart';
+import '../widgets/form_validation.dart';
+import '../utils/validators.dart';
+import '../domain/qualification/weld_process.dart';
+import '../widgets/account_password_dialog.dart';
 import '../app_navigator.dart';
 import '../assistant/core/tool_bridge.dart';
+import '../assistant/correction_memory.dart';
 import '../assistant/core/skill.dart';
 import '../assistant/core/professional_profile_edit.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../i18n/app_language.dart';
 import '../services/account_service.dart';
-import '../services/ai_professional_context.dart';
 import '../legal/legal_texts.dart';
 import 'legal_screen.dart';
 import '../widgets/number_field.dart';
@@ -44,6 +51,10 @@ class _AccountScreenState extends State<AccountScreen>
   }
 
   final service = AccountService.instance;
+  var _authForm = GlobalKey<FormState>();
+  bool _showPassword = false;
+  bool _attemptedAuth = false;
+  bool _offerLocalSignOut = false;
   final email = TextEditingController();
   final password = TextEditingController();
   final name = TextEditingController();
@@ -54,10 +65,11 @@ class _AccountScreenState extends State<AccountScreen>
   final Set<String> processes = {};
   bool acceptedPolicy = false;
   bool registering = false,
-      busy = true,
+      busy = false,
       publicProfile = false,
       feedbackGranted = false;
   String? error;
+  final _errorAnchor = GlobalKey();
   int _sessionRevision = 0;
   @override
   void initState() {
@@ -116,7 +128,11 @@ class _AccountScreenState extends State<AccountScreen>
             en: 'The profile changed. Reload the current profile before saving.');
       }
       _sessionRevision = service.sessionRevision;
-      if (changedOwner) password.clear();
+      if (changedOwner) {
+        _offerLocalSignOut = false;
+        password.clear();
+        _showPassword = false;
+      }
     });
   }
 
@@ -210,11 +226,14 @@ class _AccountScreenState extends State<AccountScreen>
     }
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool retryIdentity = false}) async {
     await _run(() async {
+      // Restoring a stored token already tries /me. Only the retry button
+      // attempts it again after an interrupted connection.
       await service.load();
-      await AiProfessionalContext.instance.load();
-      if (service.needsIdentityRefresh) await service.refreshIdentity();
+      if (retryIdentity && service.needsIdentityRefresh) {
+        await service.refreshIdentity();
+      }
       feedbackGranted = await FeedbackConsent.instance.isGranted();
       _fill();
     });
@@ -235,8 +254,25 @@ class _AccountScreenState extends State<AccountScreen>
       ..addAll((a?['processes'] as List? ?? []).cast<String>());
   }
 
+  Future<void> _signOut() async {
+    final revision = service.sessionRevision;
+    await _run(() async {
+      try {
+        await service.signOut();
+      } catch (failure) {
+        if (mounted && service.sessionRevision == revision && service.account != null &&
+            (failure is! AccountException || failure.status != null)) {
+          _offerLocalSignOut = true;
+        }
+        rethrow;
+      }
+    });
+  }
+
   Future<void> _run(Future<void> Function() action) async {
+    if (busy || _profileSessionFrozen) return;
     setState(() {
+      _offerLocalSignOut = false;
       busy = true;
       error = null;
     });
@@ -245,7 +281,7 @@ class _AccountScreenState extends State<AccountScreen>
     } catch (e) {
       if (mounted) {
         error = e is AccountException
-            ? e.message
+            ? e.forLanguage(english: context.language == AppLanguage.en)
             : context.tr(
                 pl: 'Brak połączenia. Spróbuj ponownie.',
                 en: 'Connection failed. Please try again.');
@@ -253,6 +289,12 @@ class _AccountScreenState extends State<AccountScreen>
     } finally {
       if (mounted) {
         setState(() => busy = false);
+        if (error != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            final anchor = _errorAnchor.currentContext;
+            if (anchor != null) Scrollable.ensureVisible(anchor, duration: const Duration(milliseconds: 180));
+          });
+        }
         if (widget.professionalOnly) ToolBridge.instance.markReady(this);
       }
     }
@@ -277,30 +319,71 @@ class _AccountScreenState extends State<AccountScreen>
     super.dispose();
   }
 
-  Widget field(TextEditingController c, String pl, String en,
-          {bool secret = false, int max = 80, TextInputType? keyboard}) =>
-      Padding(
-        padding: const EdgeInsets.only(bottom: 16),
-        child: TextField(
-            controller: c,
-            obscureText: secret,
-            readOnly: busy || _profileSessionFrozen,
-            enableSuggestions: !secret,
-            autocorrect: !secret,
-            maxLength: max,
-            keyboardType: keyboard,
-            inputFormatters:
-                c == years ? numberInputFormatters(decimal: false) : null,
-            decoration: InputDecoration(
-                labelText: context.tr(pl: pl, en: en),
-                border: const OutlineInputBorder(),
-                counterText: '')),
-      );
+  Future<void> _authenticate() async {
+    if (busy) return;
+    setState(() => _attemptedAuth = true);
+    if (!validateAndReveal(_authForm.currentState)) return;
+    FocusScope.of(context).unfocus();
+    await _run(() async {
+      if (registering && !acceptedPolicy) {
+        throw AccountException(context.tr(
+          pl: 'Przeczytaj i zaakceptuj zasady konta.',
+          en: 'Read and accept the account terms.',
+        ));
+      }
+      await service.signIn(email.text, password.text,
+          displayName: registering ? name.text : null);
+      TextInput.finishAutofillContext();
+      password.clear();
+      _showPassword = false;
+      _fill();
+    });
+  }
+
+  Widget field(TextEditingController c, String pl, String en, {
+    bool secret = false,
+    String? helper,
+    int max = 80,
+    TextInputType? keyboard,
+    Iterable<String>? autofill,
+    String? Function(String?)? validator,
+    bool submit = false,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: TextFormField(
+      controller: c,
+      obscureText: secret && !_showPassword,
+      readOnly: busy || _profileSessionFrozen,
+      enableSuggestions: !secret && c != email,
+      autocorrect: !secret && c != email,
+      maxLength: max,
+      keyboardType: keyboard,
+      textInputAction: submit ? TextInputAction.done : TextInputAction.next,
+      onFieldSubmitted: submit ? (_) => _authenticate() : null,
+      autofillHints: autofill,
+      validator: validator,
+      inputFormatters: c == years ? numberInputFormatters(decimal: false) : null,
+      decoration: InputDecoration(
+        labelText: context.tr(pl: pl, en: en),
+        helperText: helper,
+        helperMaxLines: 3,
+        errorMaxLines: 4,
+        counterText: '',
+        suffixIcon: secret ? IconButton(
+          tooltip: _showPassword
+              ? context.tr(pl: 'Ukryj hasło', en: 'Hide password')
+              : context.tr(pl: 'Pokaż hasło', en: 'Show password'),
+          icon: Icon(_showPassword ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+          onPressed: () => setState(() => _showPassword = !_showPassword),
+        ) : null,
+      ),
+    ),
+  );
   @override
   Widget build(BuildContext _) {
     final a = service.account;
     return Scaffold(
-        appBar: AppBar(
+        appBar: workshopAppBar(context,
             title: Text(context.tr(
                 pl: widget.professionalOnly
                     ? 'Profil zawodowy'
@@ -308,24 +391,37 @@ class _AccountScreenState extends State<AccountScreen>
                 en: widget.professionalOnly
                     ? 'Professional profile'
                     : 'Account and profession'))),
-        body: AbsorbPointer(
+        body: WorkspaceBody(maxWidth: 620, child: AbsorbPointer(
             absorbing: busy || _profileSessionFrozen,
-            child: ListView(padding: const EdgeInsets.all(20), children: [
+            child: SingleChildScrollView(padding: const EdgeInsets.all(20),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               if (busy) const LinearProgressIndicator(),
               if (error != null)
                 Padding(
+                    key: _errorAnchor,
                     padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: Text(error!,
+                    child: Semantics(liveRegion: true, child: Text(error!,
                         style: TextStyle(
-                            color: Theme.of(context).colorScheme.error))),
-              SwitchListTile(
+                            color: Theme.of(context).colorScheme.error)))),
+              if (_offerLocalSignOut && a != null) ...[
+                Text(context.tr(
+                  pl: 'Możesz zakończyć sesję na tym urządzeniu. Serwer zachowa ją do wygaśnięcia.',
+                  en: 'You can sign out on this device. The server session will stay active until it expires.',
+                )),
+                Align(alignment: Alignment.centerLeft, child: OutlinedButton(
+                  onPressed: () => _run(service.forgetSession),
+                  child: Text(context.tr(pl: 'Wyloguj na tym urządzeniu', en: 'Sign out on this device')),
+                )),
+                const SizedBox(height: 12),
+              ],
+              if (feedbackGranted) SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(context.tr(
-                      pl: 'Pomóż ulepszać asystenta',
-                      en: 'Help improve the assistant')),
+                      pl: 'Zgłoszenia diagnostyczne z poprzednich wersji',
+                      en: 'Diagnostics from earlier versions')),
                   subtitle: Text(context.tr(
-                      pl: 'Wysyłaj zamaskowane zgłoszenia niezrozumianych poleceń i brakujących funkcji. Widzi je tylko administrator. Bez nagrań głosu. Zgodę możesz cofnąć.',
-                      en: 'Send redacted reports of unrecognized commands and missing features. Only the administrator can see them. No voice recordings. You can withdraw consent.')),
+                      pl: 'Możesz tutaj wycofać wcześniej udzieloną zgodę na wysyłanie zgłoszeń.',
+                      en: 'You can withdraw your previous consent to submit diagnostic reports here.')),
                   value: feedbackGranted,
                   onChanged: (v) => _run(() async {
                         if (v) {
@@ -359,7 +455,7 @@ class _AccountScreenState extends State<AccountScreen>
                 const SizedBox(height: 16),
                 OutlinedButton(
                     key: const Key('account-retry-profile'),
-                    onPressed: _load,
+                    onPressed: () => _load(retryIdentity: true),
                     child: Text(context.tr(
                         pl: 'Ponów odczyt profilu',
                         en: 'Retry loading profile'))),
@@ -367,20 +463,52 @@ class _AccountScreenState extends State<AccountScreen>
                     key: const Key('account-offline-guest'),
                     onPressed: () => _run(service.forgetSession),
                     child: Text(context.tr(
-                        pl: 'Wyloguj na tym telefonie i korzystaj jako gość',
-                        en: 'Sign out on this phone and continue as guest'))),
+                        pl: 'Wyloguj na tym urządzeniu i korzystaj jako gość',
+                        en: 'Sign out on this device and continue as guest'))),
               ] else if (a == null) ...[
-                Text(context.tr(
-                    pl: 'Konto synchronizuje Twój profil. Kalkulatory działają też bez konta.',
-                    en: 'Your account synchronizes your profile. Calculators also work without an account.')),
-                const SizedBox(height: 24),
-                field(email, 'E-mail', 'Email',
-                    max: 254, keyboard: TextInputType.emailAddress),
-                field(password, 'Hasło (minimum 12 znaków)',
-                    'Password (at least 12 characters)',
-                    secret: true, max: 128),
-                if (registering)
-                  field(name, 'Imię i nazwisko na czacie', 'Chat display name'),
+                Form(
+                  key: _authForm,
+                  autovalidateMode: _attemptedAuth
+                      ? AutovalidateMode.onUserInteraction
+                      : AutovalidateMode.disabled,
+                  child: AutofillGroup(onDisposeAction: AutofillContextAction.cancel, child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Semantics(header: true, child: Text(registering
+                          ? context.tr(pl: 'Rejestracja', en: 'Registration')
+                          : context.tr(pl: 'Logowanie', en: 'Sign in'),
+                          style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700))),
+                      const SizedBox(height: 8),
+                      Text(context.tr(
+                        pl: 'Konto synchronizuje Twój profil. Kalkulatory działają też bez konta.',
+                        en: 'Your account synchronizes your profile. Calculators also work without an account.',
+                      ), style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                      const SizedBox(height: 24),
+                      field(email, 'E-mail', 'Email', max: 254,
+                        keyboard: TextInputType.emailAddress,
+                        autofill: const [AutofillHints.email],
+                        validator: (v) => Validators.email(v, language: context.language),
+                      ),
+                      field(password, 'Hasło', 'Password',
+                        helper: registering ? context.tr(pl: 'Co najmniej 12 znaków.', en: 'At least 12 characters.') : null,
+                        secret: true, max: 128, submit: !registering,
+                        autofill: [registering ? AutofillHints.newPassword : AutofillHints.password],
+                        validator: (v) {
+                          if (v == null || v.isEmpty) return context.tr(pl: 'Podaj hasło.', en: 'Enter your password.');
+                          if (registering && v.length < 12) return context.tr(pl: 'Nowe hasło musi mieć co najmniej 12 znaków.', en: 'Use at least 12 characters for a new password.');
+                          return null;
+                        },
+                      ),
+                      if (registering)
+                        field(name, 'Imię i nazwisko na czacie', 'Chat display name',
+                          autofill: const [AutofillHints.name],
+                          validator: (v) => (v ?? '').trim().length < 2
+                              ? context.tr(pl: 'Podaj nazwę na czacie (co najmniej 2 znaki).', en: 'Enter a chat display name of at least 2 characters.')
+                              : null,
+                        ),
+                    ],
+                  )),
+                ),
                 if (registering)
                   CheckboxListTile(
                       contentPadding: EdgeInsets.zero,
@@ -402,23 +530,17 @@ class _AccountScreenState extends State<AccountScreen>
                       child: Text(context.tr(pl: 'Regulamin', en: 'Terms')))
                 ]),
                 FilledButton(
-                    onPressed: () => _run(() async {
-                          if (registering && !acceptedPolicy) {
-                            throw AccountException(context.tr(
-                                pl: 'Przeczytaj i zaakceptuj zasady konta.',
-                                en: 'Read and accept the account terms.'));
-                          }
-                          await service.signIn(email.text, password.text,
-                              displayName: registering ? name.text : null);
-                          password.clear();
-                          _fill();
-                        }),
+                    onPressed: _authenticate,
                     child: Text(registering
                         ? context.tr(pl: 'Załóż konto', en: 'Create account')
                         : context.tr(pl: 'Zaloguj się', en: 'Sign in'))),
                 TextButton(
                     onPressed: () => setState(() {
                           registering = !registering;
+                          _showPassword = false;
+                          _attemptedAuth = false;
+                          _authForm = GlobalKey<FormState>();
+                          acceptedPolicy = false;
                           error = null;
                         }),
                     child: Text(registering
@@ -428,33 +550,18 @@ class _AccountScreenState extends State<AccountScreen>
                         : context.tr(
                             pl: 'Utwórz konto', en: 'Create an account'))),
               ] else ...[
-                if (!widget.professionalOnly) Text(a['email'] as String),
+                if (!widget.professionalOnly && a['email'] is String)
+                  Text(a['email'] as String),
                 const SizedBox(height: 20),
                 field(name, 'Imię i nazwisko na czacie', 'Chat display name'),
-                field(profession, 'Zawód (np. spawacz, monter)',
-                    'Profession (e.g. welder, fitter)'),
+                field(profession, 'Zawód', 'Profession'),
                 field(years, 'Lata doświadczenia', 'Years of experience',
                     max: 2, keyboard: numberKeyboard(decimal: false)),
                 Text(context.tr(
                     pl: 'Procesy spawania', en: 'Welding processes')),
                 Wrap(spacing: 8, children: [
-                  for (final p in [
-                    '111',
-                    '114',
-                    '121',
-                    '131',
-                    '135',
-                    '136',
-                    '138',
-                    '141',
-                    '311'
-                  ])
-                    FilterChip(
-                        label: Text(p),
-                        selected: processes.contains(p),
-                        onSelected: (v) => setState(() {
-                              v ? processes.add(p) : processes.remove(p);
-                            }))
+                  for (final number in const [111, 114, 121, 131, 135, 136, 138, 141, 311])
+                    _processChip(context, number),
                 ]),
                 const SizedBox(height: 16),
                 field(qualifications, 'Uprawnienia i kwalifikacje',
@@ -468,22 +575,13 @@ class _AccountScreenState extends State<AccountScreen>
                         en: 'Show professional profile in chat')),
                     value: publicProfile,
                     onChanged: (v) => setState(() => publicProfile = v)),
-                SwitchListTile(
-                    key: const Key('account-ai-professional-context'),
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(context.tr(
-                        pl: 'Dopasuj asystenta AI do mojego zawodu',
-                        en: 'Adapt the AI assistant to my profession')),
-                    subtitle: Text(context.tr(
-                        pl:
-                            'Po włączeniu Railway i Anthropic otrzymają z zapisanego profilu zawód, procesy i lata doświadczenia. Bez nazwiska, e-maila, kwalifikacji i stempla. Ustawienie dotyczy tego konta na tym telefonie.',
-                        en:
-                            'When enabled, Railway and Anthropic receive your saved profession, processes and years of experience. Your name, email, qualifications and stamp are excluded. This setting applies to this account on this phone.')),
-                    value: AiProfessionalContext.instance.enabled,
-                    onChanged: (value) => _run(() =>
-                        AiProfessionalContext.instance.setEnabled(value))),
                 FilledButton(
                     onPressed: () => _run(() async {
+                          if (name.text.trim().length < 2) {
+                            throw AccountException(context.tr(
+                                pl: 'Podaj nazwę na czacie (co najmniej 2 znaki).',
+                                en: 'Enter a chat display name of at least 2 characters.'));
+                          }
                           final experience = int.tryParse(years.text);
                           if (experience == null ||
                               experience < 0 ||
@@ -518,18 +616,13 @@ class _AccountScreenState extends State<AccountScreen>
                       child: Text(context.tr(
                           pl: 'Zmień hasło', en: 'Change password'))),
                   TextButton(
-                      onPressed: () => _run(() async {
-                            await service.signOut();
-                            password.clear();
-                          }),
+                      onPressed: _signOut,
                       child:
                           Text(context.tr(pl: 'Wyloguj się', en: 'Sign out'))),
                   const Divider(),
-                  field(password, 'Hasło — wymagane do usunięcia konta',
-                      'Password — required to delete account',
-                      secret: true, max: 128),
                   TextButton(
-                      onPressed: () => _delete(),
+                      style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
+                      onPressed: busy ? null : _delete,
                       child: Text(
                           context.tr(pl: 'Usuń konto', en: 'Delete account'))),
                 ],
@@ -544,73 +637,58 @@ class _AccountScreenState extends State<AccountScreen>
                           pl: 'Wczytaj zapisany profil — porzuć edycję',
                           en: 'Reload saved profile — discard edits'))),
               ],
-            ])));
+            ])))));
+  }
+
+  Widget _processChip(BuildContext context, int number) {
+    final code = number.toString();
+    final family = familyOfIso4063(number)!;
+    final label = context.language == AppLanguage.pl ? family.euName : family.asmeCode;
+    return FilterChip(
+      label: Text('$code · $label'),
+      selected: processes.contains(code),
+      onSelected: (selected) => setState(() {
+        selected ? processes.add(code) : processes.remove(code);
+      }),
+    );
   }
 
   Future<void> _changePassword() async {
-    final current = TextEditingController();
-    final next = TextEditingController();
-    final values = await showDialog<List<String>>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-              title: Text(context.tr(pl: 'Zmień hasło', en: 'Change password')),
-              content: SingleChildScrollView(
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                field(current, 'Obecne hasło', 'Current password',
-                    secret: true, max: 128),
-                field(next, 'Nowe hasło (minimum 12 znaków)',
-                    'New password (at least 12 characters)',
-                    secret: true, max: 128),
-                Text(context.tr(
-                    pl: 'Zmiana wyloguje Cię na wszystkich urządzeniach.',
-                    en: 'Changing your password signs you out on all devices.')),
-              ])),
-              actions: [
-                TextButton(
-                    onPressed: () => Navigator.pop(dialogContext),
-                    child: Text(context.tr(pl: 'Anuluj', en: 'Cancel'))),
-                TextButton(
-                    onPressed: () =>
-                        Navigator.pop(dialogContext, [current.text, next.text]),
-                    child: Text(
-                        context.tr(pl: 'Zmień hasło', en: 'Change password')))
-              ],
-            ));
-    // Keep controllers alive through the dialog's closing animation.
-    await Future<void>.delayed(const Duration(milliseconds: 300));
-    current.dispose();
-    next.dispose();
-    if (!mounted || values == null) return;
-    await _run(() async {
-      await service.request('POST', '/password',
-          {'currentPassword': values[0], 'password': values[1]});
-      await service.invalidateSession();
-      password.clear();
-    });
+    final revision = service.sessionRevision;
+    final changed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AccountPasswordDialog(service: service, revision: revision),
+    );
+    if (!mounted || changed != true) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.tr(
+      pl: 'Hasło zmienione. Zaloguj się ponownie.',
+      en: 'Password changed. Sign in again.',
+    ))));
   }
 
   Future<void> _delete() async {
-    final yes = await showDialog<bool>(
-        context: context,
-        builder: (c) => AlertDialog(
-                title: Text(
-                    context.tr(pl: 'Usunąć konto?', en: 'Delete account?')),
-                content: Text(context.tr(
-                    pl: 'Profil i wszystkie sesje zostaną usunięte. Wiadomości konta na czacie również zostaną usunięte.',
-                    en: 'Your profile and all sessions will be deleted. Account chat messages will also be deleted.')),
-                actions: [
-                  TextButton(
-                      onPressed: () => Navigator.pop(c, false),
-                      child: Text(context.tr(pl: 'Anuluj', en: 'Cancel'))),
-                  TextButton(
-                      onPressed: () => Navigator.pop(c, true),
-                      child: Text(context.tr(pl: 'Usuń', en: 'Delete')))
-                ]));
-    if (yes == true && mounted) {
+    final revision = service.sessionRevision;
+    final credential = await showDialog<String>(
+      context: context,
+      builder: (_) => AccountDeletionDialog(
+        accountLabel: service.account?['email']?.toString() ?? service.chatDisplayName ?? '',
+      ),
+    );
+    if (credential != null && mounted) {
+      if (revision != service.sessionRevision) {
+        setState(() => error = context.tr(
+          pl: 'Konto zmieniło się. Otwórz potwierdzenie ponownie.',
+          en: 'The account changed. Open the confirmation again.',
+        ));
+        return;
+      }
       await _run(() async {
-        await service.request('DELETE', '/me', {'password': password.text});
-        await service.invalidateSession();
-        password.clear();
+        final clearMemory =
+            await CorrectionMemoryStore.instance.prepareAccountDeletion();
+        await service.deleteAccount(credential,
+            expectedRevision: revision, clearDeletedAccountMemory: clearMemory);
+        if (revision == service.sessionRevision) password.clear();
       });
     }
   }
@@ -627,7 +705,8 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
   int _sessionRevision = 0;
   bool _wasAdmin = false;
   int _generation = 0;
-  List<dynamic>? items;
+  List<Map<String, dynamic>>? items;
+  bool _failedPage = false;
   String? error;
   bool saving = false;
   bool fetching = false;
@@ -669,7 +748,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
   Future<void> _load({bool more = false}) async {
     if (fetching || !service.isAdmin) return;
     final generation = _generation;
-    fetching = true;
+    setState(() => fetching = true);
     try {
       final r = await service.request(
           'GET',
@@ -678,133 +757,156 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
               : '/reports');
       if (mounted && generation == _generation && service.isAdmin) {
         setState(() {
-          items =
-              more ? [...?items, ...r['items'] as List] : r['items'] as List;
-          nextBefore = r['nextBefore'] as int?;
+          final page = (r['items'] as List).whereType<Map<String, dynamic>>();
+          items = [if (more) ...?items, ...page];
+          nextBefore = int.tryParse('${r['nextBefore']}');
           error = null;
         });
       }
     } catch (_) {
       if (mounted && generation == _generation && service.isAdmin) {
+        _failedPage = more;
         setState(() => error = context.tr(
             pl: 'Nie udało się pobrać raportów. Sprawdź połączenie i uprawnienia.',
             en: 'Could not load reports. Check connection and permissions.'));
       }
     } finally {
-      if (generation == _generation) fetching = false;
+      if (mounted && generation == _generation) setState(() => fetching = false);
+    }
+  }
+
+  Future<void> _changeStatus(Object id, String status) async {
+    if (saving || !service.isAdmin) return;
+    final generation = _generation;
+    setState(() => saving = true);
+    try {
+      await service.request('PUT', '/reports/$id', {'status': status});
+      if (!mounted || generation != _generation || !service.isAdmin) return;
+      // Keep the current page and scroll position when updating an older row.
+      setState(() => items = [
+        for (final row in items ?? const <Map<String, dynamic>>[])
+          if (row['id'] == id) {...row, 'status': status} else row,
+      ]);
+    } catch (_) {
+      if (mounted && generation == _generation && service.isAdmin) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+          context.tr(pl: 'Nie zapisano statusu.', en: 'Status was not saved.'),
+        )));
+      }
+    } finally {
+      if (mounted && generation == _generation) setState(() => saving = false);
     }
   }
 
   @override
-  Widget build(BuildContext _) => Scaffold(
-      appBar: AppBar(
-          title: Text(context.tr(
-              pl: 'Raporty administratora', en: 'Administrator reports')),
-          actions: [
-            IconButton(
-                onPressed: service.isAdmin ? _load : null,
-                icon: const Icon(Icons.refresh))
-          ]),
-      body: !service.isAdmin
-          ? Center(
-              child: Text(context.tr(
-                  pl: 'Dostęp tylko dla administratora.',
-                  en: 'Administrator access only.')))
-          : error != null
-              ? Center(child: Text(error!))
-              : items == null
-                  ? const Center(child: CircularProgressIndicator())
-                  : items!.isEmpty
-                      ? Center(
-                          child: Text(context.tr(
-                              pl: 'Brak raportów', en: 'No reports')))
-                      : ListView(children: [
-                          for (final raw in items!)
-                            Builder(builder: (_) {
-                              final r = raw as Map;
-                              return Card(
-                                  margin: const EdgeInsets.all(12),
-                                  child: Padding(
-                                      padding: const EdgeInsets.all(16),
-                                      child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                                '${r['tool'] ?? r['kind']} · ${r['occurrences']}×',
-                                                style: Theme.of(context)
-                                                    .textTheme
-                                                    .titleMedium),
-                                            const SizedBox(height: 8),
-                                            SelectableText('${r['text']}'),
-                                            Text(
-                                                '${r['receivedAt']} · ${r['app']} · ${r['platform']}'),
-                                            DropdownButton<String>(
-                                                value: r['status'] as String,
-                                                items: [
-                                                  DropdownMenuItem(
-                                                      value: 'new',
-                                                      child: Text(context.tr(
-                                                          pl: 'Nowy',
-                                                          en: 'New'))),
-                                                  DropdownMenuItem(
-                                                      value: 'in_progress',
-                                                      child: Text(context.tr(
-                                                          pl: 'W realizacji',
-                                                          en: 'In progress'))),
-                                                  DropdownMenuItem(
-                                                      value: 'implemented',
-                                                      child: Text(context.tr(
-                                                          pl: 'Wdrożony',
-                                                          en: 'Implemented'))),
-                                                ],
-                                                onChanged: saving
-                                                    ? null
-                                                    : (v) async {
-                                                        if (v == null) return;
-                                                        final generation =
-                                                            _generation;
-                                                        setState(() =>
-                                                            saving = true);
-                                                        try {
-                                                          await service.request(
-                                                              'PUT',
-                                                              '/reports/${r['id']}',
-                                                              {'status': v});
-                                                          if (mounted &&
-                                                              generation ==
-                                                                  _generation &&
-                                                              service.isAdmin) {
-                                                            await _load();
-                                                          }
-                                                        } catch (_) {
-                                                          if (mounted &&
-                                                              generation ==
-                                                                  _generation &&
-                                                              service.isAdmin) {
-                                                            ScaffoldMessenger
-                                                                    .of(context)
-                                                                .showSnackBar(SnackBar(
-                                                                    content: Text(context.tr(
-                                                                        pl: 'Nie zapisano statusu.',
-                                                                        en: 'Status was not saved.'))));
-                                                          }
-                                                        } finally {
-                                                          if (mounted &&
-                                                              generation ==
-                                                                  _generation) {
-                                                            setState(() =>
-                                                                saving = false);
-                                                          }
-                                                        }
-                                                      }),
-                                          ])));
-                            }),
-                          if (nextBefore != null)
-                            TextButton(
-                                onPressed: () => _load(more: true),
-                                child: Text(context.tr(
-                                    pl: 'Starsze raporty',
-                                    en: 'Older reports'))),
-                        ]));
+  Widget build(BuildContext context) {
+    final title = context.tr(pl: 'Raporty administratora', en: 'Administrator reports');
+    return Scaffold(
+      appBar: workshopAppBar(context,title: Text(title), actions: [
+        if (service.isAdmin)
+          IconButton(
+            tooltip: context.tr(pl: 'Odśwież raporty', en: 'Refresh reports'),
+            onPressed: fetching || saving ? null : _load,
+            icon: const Icon(Icons.refresh),
+          ),
+      ]),
+      body: WorkspaceBody(child: _reportsBody(context)),
+    );
+  }
+
+  Widget _panel(IconData icon, String text, {VoidCallback? retry}) {
+    final colors = Theme.of(context).colorScheme;
+    return Center(child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 44, color: colors.primary),
+        const SizedBox(height: 14),
+        Text(text, textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleMedium),
+        if (retry != null) ...[
+          const SizedBox(height: 12),
+          OutlinedButton.icon(onPressed: retry, icon: const Icon(Icons.refresh),
+              label: Text(context.tr(pl: 'Spróbuj ponownie', en: 'Try again'))),
+        ],
+      ]),
+    ));
+  }
+
+  Widget _reportsBody(BuildContext context) {
+    if (!service.isAdmin) {
+      return _panel(Icons.lock_outline, context.tr(
+          pl: 'Dostęp tylko dla administratora.', en: 'Administrator access only.'));
+    }
+    final rows = items;
+    if (error != null && (rows == null || rows.isEmpty)) {
+      return _panel(Icons.cloud_off_outlined, error!, retry: () => _load());
+    }
+    if (rows == null) return const Center(child: CircularProgressIndicator());
+    if (rows.isEmpty) {
+      return _panel(Icons.inbox_outlined, context.tr(pl: 'Brak raportów', en: 'No reports'));
+    }
+    return ListView(padding: const EdgeInsets.fromLTRB(12, 8, 12, 24), children: [
+      if (error != null)
+        ListTile(title: Text(error!), trailing: IconButton(
+          tooltip: context.tr(pl: 'Spróbuj ponownie', en: 'Try again'),
+          icon: const Icon(Icons.refresh),
+          onPressed: fetching ? null : () => _load(more: _failedPage),
+        )),
+      for (final row in rows) _reportCard(context, row),
+      if (nextBefore != null)
+        TextButton(onPressed: fetching || saving ? null : () => _load(more: true),
+            child: Text(context.tr(pl: 'Starsze raporty', en: 'Older reports'))),
+    ]);
+  }
+
+  Widget _reportCard(BuildContext context, Map<String, dynamic> row) {
+    final textTheme = Theme.of(context).textTheme;
+    final colors = Theme.of(context).colorScheme;
+    final statuses = {
+      'new': context.tr(pl: 'Nowy', en: 'New'),
+      'in_progress': context.tr(pl: 'W realizacji', en: 'In progress'),
+      'implemented': context.tr(pl: 'Wdrożony', en: 'Implemented'),
+    };
+    final date = DateTime.tryParse(row['receivedAt']?.toString() ?? '');
+    final details = [
+      if (date != null) MaterialLocalizations.of(context).formatMediumDate(date.toLocal()),
+      for (final key in ['app', 'platform'])
+        if (row[key] is String && (row[key] as String).isNotEmpty) row[key] as String,
+    ];
+    final status = row['status'];
+    final occurrences = int.tryParse(row['occurrences'].toString()) ?? 1;
+    final label = row['tool'] ?? row['kind'] ?? context.tr(pl: 'Raport', en: 'Report');
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 5),
+      child: Padding(padding: const EdgeInsets.all(16), child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(occurrences > 1 ? '$label · $occurrences×' : '$label',
+              style: textTheme.titleMedium),
+          const SizedBox(height: 8),
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: SelectableText(row['text']?.toString() ?? ''),
+          ),
+          if (details.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(details.join(' · '), style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
+          ],
+          const Divider(height: 22),
+          Text(context.tr(pl: 'Status raportu', en: 'Report status'), style: textTheme.labelMedium),
+          DropdownButton<String>(
+            isExpanded: true,
+            hint: Text(context.tr(pl: 'Wybierz status', en: 'Select status')),
+            value: statuses.containsKey(status) ? status as String : null,
+            items: [
+              for (final entry in statuses.entries)
+                DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+            ],
+            onChanged: saving || fetching || row['id'] == null ? null : (next) {
+              if (next != null) _changeStatus(row['id'] as Object, next);
+            },
+          ),
+        ],
+      )),
+    );
+  }
 }

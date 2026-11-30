@@ -1,9 +1,11 @@
+import '../../../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 
 import '../../../i18n/app_language.dart';
 import '../../../widgets/help_button.dart';
 import '../../../database/tandem_amp_param_dao.dart';
 import '../../../models/tandem_amp_param.dart';
+import '../../../widgets/workspace_body.dart';
 
 class TandemLibraryScreen extends StatefulWidget {
   final String position;
@@ -26,15 +28,16 @@ class _TandemLibraryScreenState extends State<TandemLibraryScreen> {
         ? context.tr(pl: 'Tandem PION – Biblioteka', en: 'Tandem VERTICAL — Library')
         : context.tr(pl: 'Tandem POZIOM – Biblioteka', en: 'Tandem HORIZONTAL — Library');
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(title),
         actions: [HelpButton(help: kHelpTandemLibrary)],
       ),
-      body: Column(
+      body: WorkspaceBody(child: Column(
         children: [
           Padding(
             padding: const EdgeInsets.all(12),
             child: DropdownButtonFormField<String>(
+              isExpanded: true,
               key: ValueKey('tempo_${_tempo ?? "ALL"}'),
               initialValue: _tempo,
               items: [
@@ -72,7 +75,7 @@ class _TandemLibraryScreenState extends State<TandemLibraryScreen> {
             ),
           ),
         ],
-      ),
+      )),
     );
   }
 

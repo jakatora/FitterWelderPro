@@ -72,7 +72,18 @@ final _negatedCommand = RegExp(
     r'(?:nie\s+(?:oblicz\w*|policz\w*|przelicz\w*|otwier\w*|otworz\w*|pokaz\w*|'
     r'wybier\w*|wybierz\w*|wyczys\w*|czys\w*|skopi\w*|kopi\w*|uruch\w*|wlacz\w*|rozpocz\w*|wznow\w*|zatrzy\w*|pauz\w*|wyzer\w*|odlicz\w*|znajdz\w*|szukaj\w*|wyszuk\w*|sprawdz\w*|dobierz\w*|dobier\w*|skroc\w*|skrac\w*|przytn\w*|wylicz\w*|podlicz\w*|licz\w*|tnij\w*|rysuj\w*|narysuj\w*|zapis\w*|dodaw\w*|dodaj\w*|usun\w*|ustaw\w*|zmien\w*|wpis\w*)'
     r'|(?:do not|dont|don t)\s+(?:copy|choose|clear|start|stop|pause|resume|reset|find|lookup|look up|check|size|select|pick|calculate|compute|convert|trim|cut|open|show|draw|save|add|delete|set|change|insert)\b)');
-bool isNegatedCommand(Utterance u) => _negatedCommand.hasMatch(u.folded);
+// A user can withdraw a command in the same utterance after a short pause.
+// Require an explicit imperative at the start and an unambiguous withdrawal
+// at the end; quoted instructions and ordinary questions remain questions.
+final _withdrawnCommand = RegExp(
+    r'^(?:(?:prosze|please|hej|hey|asystencie|asystent)\s+)*'
+    r'(?:otworz|pokaz|uruchom|wlacz|przejdz|zapisz|dodaj|dopisz|usun|'
+    r'ustaw|zmien|oblicz|policz|przelicz|narysuj|wybierz|wyczysc|skopiuj|'
+    r'open|show|launch|save|add|delete|set|change|calculate|compute|convert|draw|select|clear|copy)\b'
+    r'.*\b(?:jednak nie|wlasciwie nie|w sumie nie|actually never mind|never mind|cancel that)$');
+
+bool isNegatedCommand(Utterance u) => _negatedCommand.hasMatch(u.folded) ||
+    (!referencesInstruction(u) && _withdrawnCommand.hasMatch(u.folded));
 
 /// A relation or correction is not a literal scalar, even if a native parser
 /// can find a number in it. Use AI instead of silently taking that number.

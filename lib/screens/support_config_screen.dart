@@ -1,4 +1,6 @@
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
+import '../widgets/workspace_body.dart';
 
 import '../assistant/core/tool_bridge.dart';
 import '../data/support_spacing.dart';
@@ -27,7 +29,7 @@ class SupportConfigScreen extends StatelessWidget {
     return DefaultTabController(
       length: 4,
       child: Scaffold(
-        appBar: AppBar(
+        appBar: workshopAppBar(context,
           title: Text(context.tr(
               pl: 'Konfiguracja podpór', en: 'Support configuration')),
           bottom: TabBar(
@@ -40,14 +42,14 @@ class SupportConfigScreen extends StatelessWidget {
             ],
           ),
         ),
-        body: const TabBarView(
+        body: WorkspaceBody(child: const TabBarView(
           children: [
             _CalcTab(),
             _TableTab(),
             _TypesTab(),
             _RulesTab(),
           ],
-        ),
+        )),
       ),
     );
   }
@@ -169,6 +171,8 @@ class _CalcTabState extends State<_CalcTab>
           // Klucz z wartością: zmiana DN z asystenta przebudowuje pole.
           key: ValueKey('support-dn-$_dn'),
           initialValue: _dn,
+          isExpanded: true,
+          itemHeight: null,
           items: kSupportSpans
               .map((s) => DropdownMenuItem(
                     value: s.dn,

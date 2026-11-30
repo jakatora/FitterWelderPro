@@ -1,6 +1,9 @@
+import '../widgets/workshop_app_bar.dart';
+import '../utils/decimal_input_text.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../widgets/workspace_body.dart';
 
 import '../i18n/app_language.dart';
 import '../database/project_dao.dart';
@@ -97,7 +100,7 @@ class _ProjectsScreenState extends State<_ProjectsList> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(pl: 'Projekty', en: 'Projects')),
         actions: [
           HelpButton(help: kHelpProjects),
@@ -114,7 +117,7 @@ class _ProjectsScreenState extends State<_ProjectsList> {
           )
         ],
       ),
-      body: _loading
+      body: WorkspaceBody(maxWidth: 880, child: _loading
           // Skeleton placeholder reads like a list of greyed-out rows so
           // the user sees the screen shape immediately on tap; perceived
           // load time drops vs. a centred spinner over an empty viewport.
@@ -196,7 +199,7 @@ class _ProjectsScreenState extends State<_ProjectsList> {
                   if (created == true) await _load();
                 },
               )
-              : _buildList(context),
+              : _buildList(context)),
     );
   }
 
@@ -252,9 +255,10 @@ class _ProjectsScreenState extends State<_ProjectsList> {
                   separatorBuilder: (_, __) => const Divider(height: 0),
                   itemBuilder: (context, i) {
                     final p = visible[i];
+                    final shortId = p.id.length > 6 ? p.id.substring(0, 6) : p.id;
                     final name = p.name?.isNotEmpty == true
                         ? p.name!
-                        : context.tr(pl: 'Projekt ${p.id.substring(0, 6)}', en: 'Project ${p.id.substring(0, 6)}');
+                        : context.tr(pl: 'Projekt $shortId', en: 'Project $shortId');
                     // Line / ISO under the name (schema v22): what the pipe
                     // and the drawing are marked with.
                     final ident = p.identity.shortSummary(english: english);
@@ -371,7 +375,7 @@ class _ProjectsScreenState extends State<_ProjectsList> {
                         subtitle: Text(
                           [
                             if (ident.isNotEmpty) ident,
-                            'Ø${p.diameterMm.toStringAsFixed(1)} | t=${p.wallThicknessMm.toStringAsFixed(1)} | ${p.materialGroup} | gap ${p.gapMm.toStringAsFixed(1)}',
+                            'Ø${decimalInputText(p.diameterMm)} | t=${decimalInputText(p.wallThicknessMm)} | ${p.materialGroup} | gap ${decimalInputText(p.gapMm)}',
                           ].join('\n'),
                         ),
                         isThreeLine: ident.isNotEmpty,

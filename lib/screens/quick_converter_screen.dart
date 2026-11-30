@@ -1,3 +1,4 @@
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 import '../assistant/core/tool_bridge.dart';
 import '../domain/fitter/unit_conversion.dart';
@@ -73,7 +74,7 @@ class _QuickConverterScreenState extends State<QuickConverterScreen>
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
+        appBar: workshopAppBar(context,
           title:
               Text(context.tr(pl: 'Konwerter jednostek', en: 'Unit converter')),
           bottom: TabBar(controller: _tabs, isScrollable: true, tabs: [

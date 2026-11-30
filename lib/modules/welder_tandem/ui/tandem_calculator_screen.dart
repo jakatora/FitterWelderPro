@@ -1,3 +1,4 @@
+import '../../../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 
 import '../../../i18n/app_language.dart';
@@ -6,6 +7,8 @@ import '../../../database/tandem_amp_param_dao.dart';
 import '../../../models/tandem_amp_param.dart';
 import '../tandem_calc.dart';
 import '../../../widgets/number_field.dart';
+import '../../../widgets/workspace_body.dart';
+import '../../../widgets/field_pair.dart';
 
 class TandemCalculatorScreen extends StatefulWidget {
   final String position; // HORIZONTAL/VERTICAL
@@ -43,11 +46,11 @@ class _TandemCalculatorScreenState extends State<TandemCalculatorScreen> {
     final t2 = _parse(_t2Ctrl.text);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(title),
         actions: [HelpButton(help: kHelpTandemCalc)],
       ),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         padding: const EdgeInsets.all(12),
         children: [
           Card(
@@ -58,28 +61,21 @@ class _TandemCalculatorScreenState extends State<TandemCalculatorScreen> {
                 children: [
                   Text(context.tr(pl: 'Wejście', en: 'Input'), style: const TextStyle(fontWeight: FontWeight.w700)),
                   const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
+                  FieldPair(
+                    left: TextField(
                           controller: _t1Ctrl,
                           keyboardType: numberKeyboard(),
                           inputFormatters: numberInputFormatters(),
                           decoration: InputDecoration(labelText: context.tr(pl: 'Ścianka t1 [mm]', en: 'Wall t1 [mm]')),
                           onChanged: (_) => setState(() {}),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TextField(
+                    right: TextField(
                           controller: _t2Ctrl,
                           keyboardType: numberKeyboard(),
                           inputFormatters: numberInputFormatters(),
                           decoration: InputDecoration(labelText: context.tr(pl: 'Ścianka t2 [mm]', en: 'Wall t2 [mm]')),
                           onChanged: (_) => setState(() {}),
                         ),
-                      ),
-                    ],
                   ),
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String>(
@@ -144,7 +140,7 @@ class _TandemCalculatorScreenState extends State<TandemCalculatorScreen> {
             },
           ),
         ],
-      ),
+      )),
     );
   }
 

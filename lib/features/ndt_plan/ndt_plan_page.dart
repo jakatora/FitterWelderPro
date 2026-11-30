@@ -3,6 +3,7 @@
 // czy linia jest gotowa do próby ciśnieniowej. Ekran tylko CZYTA dziennik;
 // reguły trzyma w SharedPreferences, osobno dla każdego projektu.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -27,6 +28,7 @@ import '../../widgets/number_field.dart';
 import '../quotes/quote_widgets.dart';
 import 'ndt_plan_help.dart';
 import 'ndt_plan_store.dart';
+import '../../widgets/workspace_body.dart';
 
 /// Źródło spoin (domyślnie dziennik spoin) — wstrzykiwane w testach.
 typedef NdtWeldSource = Future<List<WeldEntry>> Function();
@@ -505,7 +507,7 @@ class _NdtPlanPageState extends State<_NdtPlanBody>
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(_tr('Plan badań NDT', 'NDT plan')),
         actions: [
           const HelpButton(help: kHelpNdtPlan),
@@ -517,11 +519,11 @@ class _NdtPlanPageState extends State<_NdtPlanBody>
           ),
         ],
       ),
-      body: _loading
+      body: WorkspaceBody(maxWidth: 960, child: _loading
           ? const Center(child: CircularProgressIndicator(color: kArc))
           : (_failed
               ? _error()
-              : (_all.isEmpty ? _empty() : _content(_plan(), en))),
+              : (_all.isEmpty ? _empty() : _content(_plan(), en)))),
     );
   }
 

@@ -13,11 +13,13 @@
 //   • Linia i strony — system A i B, strona strzałki / przeciwna;
 //   • Wymiary — a i z (z przelicznikiem), s, przerywana, przestawna.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 
 import '../../i18n/app_language.dart';
 import 'weld_symbol_builder.dart';
 import 'weld_symbols_reference.dart';
+import '../../widgets/workspace_body.dart';
 
 class WeldSymbolsPage extends StatelessWidget {
   const WeldSymbolsPage({super.key});
@@ -27,7 +29,7 @@ class WeldSymbolsPage extends StatelessWidget {
     return DefaultTabController(
       length: 5,
       child: Scaffold(
-        appBar: AppBar(
+        appBar: workshopAppBar(context,
           title: Text(
               context.tr(pl: 'Symbole spawalnicze', en: 'Welding symbols')),
           bottom: TabBar(
@@ -42,7 +44,7 @@ class WeldSymbolsPage extends StatelessWidget {
             ],
           ),
         ),
-        body: const TabBarView(
+        body: WorkspaceBody(maxWidth: 960, child: const TabBarView(
           children: [
             WeldSymbolBuilderView(),
             BasicSymbolsView(),
@@ -50,7 +52,7 @@ class WeldSymbolsPage extends StatelessWidget {
             ReferenceLineView(),
             DimensionsView(),
           ],
-        ),
+        )),
       ),
     );
   }

@@ -1,3 +1,4 @@
+import '../widgets/workshop_app_bar.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -11,6 +12,9 @@ import '../theme/app_theme.dart' show kTextMut;
 import '../utils/haptic.dart';
 import '../widgets/help_button.dart';
 import '../widgets/number_field.dart';
+import '../widgets/workspace_body.dart';
+import '../widgets/field_pair.dart';
+import '../widgets/field_caption.dart';
 
 const _kCard = Color(0xFF141821);
 const _kBorder = Color(0xFF2A3140);
@@ -358,22 +362,25 @@ class _TungstenScreenState extends State<TungstenScreen>
                           color: _kSec, fontSize: 12, height: 1.4),
                     ),
                   const SizedBox(height: 12),
-                  TextField(
-                    controller: ctrl,
-                    autofocus: true,
-                    maxLength: 80,
-                    textInputAction: TextInputAction.done,
-                    inputFormatters: [
-                      FilteringTextInputFormatter.deny(RegExp(r'[\r\n]')),
-                    ],
-                    decoration: InputDecoration(
-                      labelText: context.tr(pl: 'Powód', en: 'Reason'),
-                      hintText: context.tr(
-                          pl: 'np. stożek za zimny', en: 'e.g. cone too cold'),
-                      isDense: true,
-                      counterText: '',
+                  FieldCaption(
+                    label: context.tr(pl: 'Powód', en: 'Reason'),
+                    builder: (fieldLabel, _) => TextField(
+                      controller: ctrl,
+                      autofocus: true,
+                      maxLength: 80,
+                      textInputAction: TextInputAction.done,
+                      inputFormatters: [FilteringTextInputFormatter.deny(RegExp(r'[\r\n]'))],
+                      decoration: InputDecoration(
+                        labelText: fieldLabel,
+                        hintText: context.tr(
+                          pl: 'np. stożek za zimny',
+                          en: 'e.g. cone too cold',
+                        ),
+                        isDense: true,
+                        counterText: '',
+                      ),
+                      onChanged: (_) => setS(() {}),
                     ),
-                    onChanged: (_) => setS(() {}),
                   ),
                   const SizedBox(height: 8),
                   Wrap(
@@ -498,7 +505,7 @@ class _TungstenScreenState extends State<TungstenScreen>
           );
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(
             context.tr(pl: 'Elektroda wolframowa', en: 'Tungsten electrode')),
         actions: [
@@ -510,22 +517,28 @@ class _TungstenScreenState extends State<TungstenScreen>
           HelpButton(help: _kHelpTungsten),
         ],
       ),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         padding: EdgeInsets.fromLTRB(
             16, 16, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
-          TextField(
-            controller: _amps,
-            keyboardType: numberKeyboard(),
-            inputFormatters: numberInputFormatters(),
-            decoration: InputDecoration(
-              labelText: context.tr(
-                  pl: 'Prąd spawania (A, DC-)', en: 'Welding current (A, DC-)'),
-              hintText: '90',
-              helperText: ampsHelper,
-              helperMaxLines: 2,
+          FieldCaption(
+            label: context.tr(
+              pl: 'Prąd spawania (A, DC-)',
+              en: 'Welding current (A, DC-)',
             ),
-            onChanged: (_) => setState(() {}),
+            helper: ampsHelper,
+            builder: (fieldLabel, fieldHelper) => TextField(
+              controller: _amps,
+              keyboardType: numberKeyboard(),
+              inputFormatters: numberInputFormatters(),
+              decoration: InputDecoration(
+                labelText: fieldLabel,
+                hintText: '90',
+                helperText: fieldHelper,
+                helperMaxLines: 2,
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
           ),
           const SizedBox(height: 6),
           Text(
@@ -539,39 +552,36 @@ class _TungstenScreenState extends State<TungstenScreen>
           const SizedBox(height: 10),
 
           // ── Optional joint identity (notes only, no backend wire) ─────────
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _jointId,
-                  textInputAction: TextInputAction.next,
-                  decoration: InputDecoration(
-                    labelText: context.tr(
-                        pl: 'Nr złącza (opcj.)', en: 'Joint ID (optional)'),
-                    hintText: 'W-001',
-                    isDense: true,
-                  ),
-                  onChanged: (_) => setState(() {}),
+          FieldPair(
+            left: FieldCaption(
+              label: context.tr(pl: 'Nr złącza (opcj.)', en: 'Joint ID (optional)'),
+              builder: (fieldLabel, _) => TextField(
+                controller: _jointId,
+                textInputAction: TextInputAction.next,
+                decoration: InputDecoration(
+                  labelText: fieldLabel,
+                  hintText: 'W-001',
+                  isDense: true,
                 ),
+                onChanged: (_) => setState(() {}),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: TextField(
-                  controller: _jointStamp,
-                  textCapitalization: TextCapitalization.characters,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9\-]')),
-                  ],
-                  decoration: InputDecoration(
-                    labelText: context.tr(
-                        pl: 'Stempel (opcj.)', en: 'Stamp (optional)'),
-                    hintText: 'JK-12',
-                    isDense: true,
-                  ),
-                  onChanged: (_) => setState(() {}),
+            ),
+            right: FieldCaption(
+              label: context.tr(pl: 'Stempel (opcj.)', en: 'Stamp (optional)'),
+              builder: (fieldLabel, _) => TextField(
+                controller: _jointStamp,
+                textCapitalization: TextCapitalization.characters,
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9\-]')),
+                ],
+                decoration: InputDecoration(
+                  labelText: fieldLabel,
+                  hintText: 'JK-12',
+                  isDense: true,
                 ),
+                onChanged: (_) => setState(() {}),
               ),
-            ],
+            ),
           ),
 
           const SizedBox(height: 14),
@@ -678,7 +688,10 @@ class _TungstenScreenState extends State<TungstenScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             if (hit)
                               const Padding(
@@ -693,11 +706,9 @@ class _TungstenScreenState extends State<TungstenScreen>
                                         : const Color(0xFFE7ECF3),
                                     fontSize: 15,
                                     fontWeight: FontWeight.w800)),
-                            const SizedBox(width: 8),
                             Text('(${s.diaImp})',
                                 style: const TextStyle(
                                     color: _kMuted, fontSize: 12)),
-                            const Spacer(),
                             if (inStock) ...[
                               Tooltip(
                                 message: context.tr(
@@ -902,7 +913,10 @@ class _TungstenScreenState extends State<TungstenScreen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Container(
                           width: 14,
@@ -912,7 +926,6 @@ class _TungstenScreenState extends State<TungstenScreen>
                               shape: BoxShape.circle,
                               border: Border.all(color: _kBorder)),
                         ),
-                        const SizedBox(width: 8),
                         Text(
                             t.isoCode == t.code
                                 ? t.code
@@ -921,12 +934,9 @@ class _TungstenScreenState extends State<TungstenScreen>
                                 color: Color(0xFFE7ECF3),
                                 fontSize: 14,
                                 fontWeight: FontWeight.w800)),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
+                        Text(
                             isPl ? t.namePl : t.nameEn,
                             style: const TextStyle(color: _kSec, fontSize: 12),
-                          ),
                         ),
                         if (t.bestForSs)
                           Tooltip(
@@ -965,7 +975,7 @@ class _TungstenScreenState extends State<TungstenScreen>
                 ),
               )),
         ],
-      ),
+      )),
     );
   }
 }

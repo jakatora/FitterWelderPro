@@ -408,6 +408,16 @@ class HydrotestExport {
     final preset = hydrotestPreset(record);
     final minHold = preset.minHoldMinutes;
     final notesText = record.notes.trim();
+    final notes = <String>[
+      for (final n in [
+        hydrotestStartPressureNote(record),
+        hydrotestHoldNote(record),
+        hydrotestDropNote(record),
+        hydrotestCalibrationNote(record),
+        hydrotestMissingNote(record),
+      ])
+        if (n != null) n,
+    ];
 
     doc.addPage(pw.MultiPage(
       pageFormat: PdfPageFormat.a4,
@@ -427,7 +437,8 @@ class HydrotestExport {
         ),
       ),
       build: (_) => [
-        _resultBanner(record),
+        _resultBanner(record, hasNotes: notes.isNotEmpty),
+        ..._notes(notes),
         pw.SizedBox(height: 12),
         _section('PROJEKT / PROJECT', [
           _row('Firma — Company', meta?.company ?? ''),
@@ -504,7 +515,6 @@ class HydrotestExport {
           pw.SizedBox(height: 10),
           _section('UWAGI / NOTES', [_freeText(notesText)]),
         ],
-        ..._notes(record),
         pw.SizedBox(height: 18),
         _signatures(),
         pw.SizedBox(height: 12),
@@ -601,13 +611,13 @@ class HydrotestExport {
   // Loudest element on the page on purpose: this is the one line a foreman
   // looks for, and a protocol whose verdict has to be hunted for gets read
   // wrong.
-  static pw.Widget _resultBanner(HydrotestRecord r) {
+  static pw.Widget _resultBanner(HydrotestRecord r, {required bool hasNotes}) {
     // PASS at a pressure below Pt (or a pneumatic test above 1.33·P) is not a
     // pass of the code test: the banner says so in the verdict colour of a
     // FAIL, next to the recorded verdict — the recorded PASS stays visible,
     // it is the engineer's, but nobody can read it as compliant.
     final notCompliant = hydrotestPassNotCompliant(r);
-    final ink = r.passed && !notCompliant ? _kPassInk : _kFailInk;
+    final ink = !r.passed || notCompliant ? _kFailInk : (hasNotes ? _kWarnInk : _kPassInk);
     return pw.Container(
       width: double.infinity,
       padding: const pw.EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -622,7 +632,7 @@ class HydrotestExport {
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             crossAxisAlignment: pw.CrossAxisAlignment.center,
             children: [
-              pw.Text('WYNIK PRÓBY / TEST RESULT',
+              pw.Text('WPISANY WYNIK / RECORDED RESULT',
                   style: pw.TextStyle(
                       fontSize: 10,
                       fontWeight: pw.FontWeight.bold,
@@ -652,32 +662,35 @@ class HydrotestExport {
 
   // ── Labelled section ──────────────────────────────────────────────────────
   static pw.Widget _section(String title, List<pw.Widget> rows) {
-    return pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-        children: [
-          pw.Container(
-            width: double.infinity,
-            padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            color: _kHeadFill,
-            child: pw.Text(title,
-                style: pw.TextStyle(
-                    fontSize: 8,
-                    fontWeight: pw.FontWeight.bold,
-                    color: _kInk,
-                    letterSpacing: 0.6)),
-          ),
-          pw.Container(
-            decoration: pw.BoxDecoration(
-              border: pw.Border.all(color: _kRule, width: 0.5),
-            ),
-            // stretch, not the default centre: every row must span the full
-            // width so the label column starts at the same x on every line and
-            // the hairline separators reach both edges.
-            child: pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-              children: rows,
-            ),
-          ),
-        ]);
+    final heading = pw.Container(
+      width: double.infinity,
+      padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      color: _kHeadFill,
+      child: pw.Text(title, style: pw.TextStyle(
+          fontSize: 8, fontWeight: pw.FontWeight.bold,
+          color: _kInk, letterSpacing: 0.6)),
+    );
+    if (rows.isEmpty) return heading;
+    pw.Widget outlined(pw.Widget row) => pw.Container(
+      width: double.infinity,
+      decoration: pw.BoxDecoration(border: pw.Border(
+        left: pw.BorderSide(color: _kRule, width: 0.5),
+        right: pw.BorderSide(color: _kRule, width: 0.5),
+        bottom: pw.BorderSide(color: _kRule, width: 0.25),
+      )),
+      child: row,
+    );
+    // Keep the heading with its first row, allowing later rows to paginate.
+    return pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+      children: [
+        pw.Container(child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+          children: [heading, outlined(rows.first)],
+        )),
+        for (final row in rows.skip(1)) outlined(row),
+      ],
+    );
   }
 
   /// One label/value line. The label column is fixed so every value in the
@@ -687,9 +700,6 @@ class HydrotestExport {
     final shown = value.trim().isEmpty ? '—' : value.trim();
     return pw.Container(
       padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-      decoration: pw.BoxDecoration(
-        border: pw.Border(bottom: pw.BorderSide(color: _kRule, width: 0.25)),
-      ),
       child: pw.Row(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
@@ -718,17 +728,7 @@ class HydrotestExport {
       );
 
   /// The audit notes, printed only when they apply.
-  static List<pw.Widget> _notes(HydrotestRecord r) {
-    final notes = <String>[
-      for (final n in [
-        hydrotestStartPressureNote(r),
-        hydrotestHoldNote(r),
-        hydrotestDropNote(r),
-        hydrotestCalibrationNote(r),
-        hydrotestMissingNote(r),
-      ])
-        if (n != null) n,
-    ];
+  static List<pw.Widget> _notes(List<String> notes) {
     if (notes.isEmpty) return const [];
     return [
       pw.SizedBox(height: 10),
@@ -742,6 +742,12 @@ class HydrotestExport {
         child: pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [
+            pw.Padding(
+              padding: const pw.EdgeInsets.only(bottom: 4),
+              child: pw.Text('Do sprawdzenia / Items to review: ${notes.length}',
+                  style: pw.TextStyle(fontSize: 9, color: _kWarnInk,
+                      fontWeight: pw.FontWeight.bold)),
+            ),
             for (final n in notes)
               pw.Padding(
                 padding: const pw.EdgeInsets.only(bottom: 3),

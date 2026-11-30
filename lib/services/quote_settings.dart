@@ -36,7 +36,9 @@ class HourlyRateStore {
 
   Future<void> save(HourlyRateInput i) async {
     final prefs = await OwnedPrefs.instance();
-    await prefs.setString(key, jsonEncode(i.toJson()));
+    if (!await prefs.setString(key, jsonEncode(i.toJson()))) {
+      throw StateError('Preferences write failed');
+    }
   }
 }
 
@@ -263,6 +265,8 @@ class QuoteSettingsStore {
 
   Future<void> save(QuoteSettings s) async {
     final prefs = await OwnedPrefs.instance();
-    await prefs.setString(key, jsonEncode(s.toJson()));
+    if (!await prefs.setString(key, jsonEncode(s.toJson()))) {
+      throw StateError('Preferences write failed');
+    }
   }
 }

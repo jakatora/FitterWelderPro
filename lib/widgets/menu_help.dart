@@ -9,47 +9,48 @@ const kFitterMenuHelp = ScreenHelp(
   titleEn: 'Fitter menu',
   bodyPl: 'Narzędzia montera rur, pogrupowane według pracy: cięcie i projekty, '
       'kolana i kształtki, odgałęzienia, trasa i spadki, tabele, podpory i '
-      'kołnierze. Wszystko działa bez internetu.',
+      'kołnierze. Lokalne kalkulatory działają bez internetu; skaner rysunków '
+      'wymaga połączenia.',
   bodyEn: 'Pipe fitter tools grouped by job: cutting and projects, elbows and '
       'fittings, branches, route and slope, tables, supports and flanges. '
-      'Everything works offline.',
+      'Local calculators work offline; the drawing scanner needs an internet '
+      'connection.',
   stepsPl: [
     HelpStep('📋', 'Lista cięć — projekty, segmenty i długości do cięcia.'),
     HelpStep(
         '📐', 'Kolana i kształtki — wymiary kolan, cięcie i obrót kolanka.'),
     HelpStep(
-        '📌', 'Przytrzymaj narzędzie, żeby przypiąć je na ekranie głównym.'),
-    HelpStep('🔍', 'Na ekranie głównym wpisz nazwę albo słowo, np. „kolano".'),
+        '📌', 'Dotknij pinezki obok narzędzia, żeby dodać skrót na ekran główny.'),
+    HelpStep('🔍', 'Wyszukaj narzędzie w tym dziale, np. „kolano”.'),
   ],
   stepsEn: [
     HelpStep('📋', 'Cut list — projects, segments and cut lengths.'),
     HelpStep('📐', 'Elbows and fittings — takeouts, elbow cut and rotation.'),
-    HelpStep('📌', 'Long-press a tool to pin it to the home screen.'),
-    HelpStep('🔍', 'On the home screen, type a name or a word, e.g. "elbow".'),
+    HelpStep('📌', 'Tap the pin beside a tool to add it to the home screen.'),
+    HelpStep('🔍', 'Search this section for a tool, such as “elbow”.'),
   ],
 );
 
 const kWelderMenuHelp = ScreenHelp(
   titlePl: 'Menu Spawacz',
   titleEn: 'Welder menu',
-  bodyPl: 'Narzędzia spawacza: parametry dla rur i zbiorników, kalkulatory '
-      '(heat input i CE, gaz, formowanie, timer), kontrola i dokumentacja '
-      'spoin oraz wykończenie stali nierdzewnej.',
-  bodyEn:
-      'Welder tools: parameters for pipes and tanks, calculators (heat input '
-      'and CE, gas, purge, timer), weld inspection and records, and stainless '
-      'finishing.',
+  bodyPl: 'Wyszukaj narzędzie lub przewiń listę grup: Parametry spawania, '
+      'Kalkulatory, Kontrola i badania, Bezpieczeństwo pracy, Dokumentacja i '
+      'uprawnienia, Wykończenie nierdzewki albo Wyceny i koszty.',
+  bodyEn: 'Search for a tool or browse the groups: Welding parameters, Calculators, '
+      'Inspection and testing, Work safety, Records and qualifications, '
+      'Stainless finishing, or Quotes and costs.',
   stepsPl: [
     HelpStep(
         '🔥', 'Heat input i CE — energia liniowa i podgrzewanie z chemii.'),
-    HelpStep('📝', 'Dziennik spoin — numeracja, weld map, stempel spawacza.'),
+    HelpStep('📝', 'Dokumentacja i uprawnienia — znajdziesz tu dziennik spoin i bibliotekę WPS.'),
     HelpStep(
-        '📌', 'Przytrzymaj narzędzie, żeby przypiąć je na ekranie głównym.'),
+        '📌', 'Dotknij pinezki obok narzędzia, żeby dodać skrót na ekran główny.'),
   ],
   stepsEn: [
     HelpStep(
         '🔥', 'Heat input and CE — arc energy and preheat from chemistry.'),
-    HelpStep('📝', 'Weld journal — numbering, weld map, welder stamp.'),
-    HelpStep('📌', 'Long-press a tool to pin it to the home screen.'),
+    HelpStep('📝', 'Records and qualifications — find the weld journal and WPS library here.'),
+    HelpStep('📌', 'Tap the pin beside a tool to add it to the home screen.'),
   ],
 );

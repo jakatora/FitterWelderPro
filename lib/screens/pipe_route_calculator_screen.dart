@@ -1,4 +1,6 @@
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
+import '../widgets/workspace_body.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/elbow_takeouts.dart';
@@ -447,7 +449,7 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(pl: 'Trasa rur – 2 kolana 90°', en: 'Pipe route – 2 × 90° elbows')),
         actions: [
           IconButton(
@@ -459,7 +461,7 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
           HelpButton(help: kHelpPipeRoute),
         ],
       ),
-      body: SingleChildScrollView(
+      body: WorkspaceBody(maxWidth: 1120, child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: LayoutBuilder(builder: (_, constraints) {
           // P1-33: narrow phones (< 380 dp) get a single-column stack so the
@@ -711,7 +713,7 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
             ],
           );
         }),
-      ),
+      )),
     );
   }
 

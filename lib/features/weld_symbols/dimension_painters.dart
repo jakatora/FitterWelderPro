@@ -13,6 +13,7 @@ TextPainter _label(String text, {double size = 15, Color color = kText}) =>
       text: TextSpan(
         text: text,
         style: TextStyle(
+            fontFamily: kWorkshopFontFamily,
             fontSize: size,
             color: color,
             fontWeight: FontWeight.w700,

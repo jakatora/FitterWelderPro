@@ -12,6 +12,7 @@
 // czego kontrola nie poszerzy, ograniczenia na początku notatki.
 // Udostępnianie (tekst, PDF) wstrzykiwane w testach.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -26,6 +27,8 @@ import '../../utils/haptic.dart';
 import '../../widgets/number_field.dart';
 import '../qualification/certificate_edit_page.dart';
 import '../quotes/quote_widgets.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 
 /// Udostępnienie tekstu — wstrzykiwane w testach.
 typedef QualificationRangeShareText = Future<void> Function(
@@ -326,12 +329,12 @@ class _QualificationRangePageState extends State<QualificationRangePage>
     final evaluation = evaluateIso9606(sample);
     final range = evaluation.range;
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(
             pl: 'Zakres uprawnień z próbki',
             en: 'Range of qualification from a test piece')),
       ),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         key: const ValueKey('qr-list'),
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -364,7 +367,7 @@ class _QualificationRangePageState extends State<QualificationRangePage>
             ),
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -405,19 +408,23 @@ class _QualificationRangePageState extends State<QualificationRangePage>
 
   Widget _numberField(TextEditingController c, String label,
           {required Key key, String? helper}) =>
-      TextField(
-        key: key,
-        controller: c,
-        keyboardType: numberKeyboard(),
-        inputFormatters: numberInputFormatters(),
-        onChanged: (_) => setState(() {}),
-        decoration: InputDecoration(
-          labelText: label,
-          suffixText: 'mm',
-          helperText: helper,
-          helperMaxLines: 4,
-          isDense: true,
-          border: const OutlineInputBorder(),
+      FieldCaption(
+        label: label,
+        helper: helper,
+        builder: (fieldLabel, fieldHelper) => TextField(
+          key: key,
+          controller: c,
+          keyboardType: numberKeyboard(),
+          inputFormatters: numberInputFormatters(),
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            labelText: fieldLabel,
+            suffixText: 'mm',
+            helperText: fieldHelper,
+            helperMaxLines: 4,
+            isDense: true,
+            border: const OutlineInputBorder(),
+          ),
         ),
       );
 
@@ -566,8 +573,8 @@ class _QualificationRangePageState extends State<QualificationRangePage>
             pl: 'Grubość materiału próbki t', en: 'Test piece material thickness t')
         : (!_two
             ? context.tr(
-                pl: 'Grubość próbki t (= grubość stopiwa s)',
-                en: 'Test piece thickness t (= deposited thickness s)')
+                pl: 'Grubość próbki t',
+                en: 'Test piece thickness t')
             : (n == 1
                 ? context.tr(
                     pl: 'Grubość stopiwa grani s₁',
@@ -617,7 +624,16 @@ class _QualificationRangePageState extends State<QualificationRangePage>
           ]),
         ],
         const SizedBox(height: 12),
-        _numberField(s.thickness, thicknessLabel, key: ValueKey('qr-s$n')),
+        _numberField(
+          s.thickness,
+          thicknessLabel,
+          key: ValueKey('qr-s$n'),
+          helper: _butt && !_two
+              ? context.tr(
+                  pl: 'Dla jednego procesu t = grubość stopiwa s.',
+                  en: 'For one process, t = deposited weld thickness s.')
+              : null,
+        ),
         if (n == 1 && _butt)
           _switch(
             'qr-second',
@@ -659,29 +675,39 @@ class _QualificationRangePageState extends State<QualificationRangePage>
         ],
         if (needsParent) ...[
           const SizedBox(height: 12),
-          TextField(
-            key: const ValueKey('qr-parent'),
-            controller: _parent,
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              labelText: context.tr(
-                  pl: 'Grupa materiału rodzimego próby (ISO/TR 15608)',
-                  en: 'Test parent material group (ISO/TR 15608)'),
-              helperText: allNone
-                  ? context.tr(
-                      pl: 'np. 1.1, 8.1 — bez spoiwa tylko ta grupa (§5.6).',
-                      en: 'e.g. 1.1, 8.1 — without filler only this group '
-                          '(cl. 5.6).')
-                  : context.tr(
-                      pl: 'np. 1.1, 8.1 — jak na certyfikacie (§5.1). '
-                          'Spawanie bez spoiwa (142…) tylko na tej grupie '
-                          '(§5.6).',
-                      en: 'e.g. 1.1, 8.1 — as on the certificate (cl. 5.1). '
-                          'Welding without filler (142…) only on this group '
-                          '(cl. 5.6).'),
-              helperMaxLines: 3,
-              isDense: true,
-              border: const OutlineInputBorder(),
+          FieldCaption(
+            label: context.tr(
+              pl: 'Grupa materiału rodzimego próby',
+              en: 'Test parent material group',
+            ),
+            helper: allNone
+                ? context.tr(
+                    pl: 'ISO/TR 15608, np. 1.1, 8.1 — bez spoiwa tylko ta grupa (§5.6).',
+                    en:
+                        'ISO/TR 15608, e.g. 1.1, 8.1 — without filler only this group '
+                        '(cl. 5.6).',
+                  )
+                : context.tr(
+                    pl:
+                        'ISO/TR 15608, np. 1.1, 8.1 — jak na certyfikacie (§5.1). '
+                        'Spawanie bez spoiwa (142…) tylko na tej grupie '
+                        '(§5.6).',
+                    en:
+                        'ISO/TR 15608, e.g. 1.1, 8.1 — as on the certificate (cl. 5.1). '
+                        'Welding without filler (142…) only on this group '
+                        '(cl. 5.6).',
+                  ),
+            builder: (fieldLabel, fieldHelper) => TextField(
+              key: const ValueKey('qr-parent'),
+              controller: _parent,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: fieldLabel,
+                helperText: fieldHelper,
+                helperMaxLines: 3,
+                isDense: true,
+                border: const OutlineInputBorder(),
+              ),
             ),
           ),
         ],

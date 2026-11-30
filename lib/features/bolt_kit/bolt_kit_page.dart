@@ -5,9 +5,11 @@
 //
 // Liczby i źródła tabel: lib/domain/bolting/stud_length.dart i bolt_kit.dart.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../widgets/workspace_body.dart';
 
 import '../../assistant/core/tool_bridge.dart';
 import '../../domain/bolting/bolt_kit.dart';
@@ -364,7 +366,7 @@ class _BoltKitPageState extends State<_BoltKitBody>
   Widget build(BuildContext context) {
     final total = _joints.fold<int>(0, (s, j) => s + j.count);
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(
           context.tr(pl: 'Śruby do kołnierzy', en: 'Flange bolting'),
           maxLines: 1,
@@ -385,10 +387,10 @@ class _BoltKitPageState extends State<_BoltKitBody>
           ],
         ),
       ),
-      body: TabBarView(
+      body: WorkspaceBody(maxWidth: 880, child: TabBarView(
         controller: _tabs,
         children: [_lengthTab(), _kitTab()],
-      ),
+      )),
     );
   }
 

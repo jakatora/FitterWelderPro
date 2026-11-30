@@ -1,6 +1,9 @@
+import '../widgets/workshop_app_bar.dart';
+import '../widgets/fitter_measurement_diagram.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import '../widgets/workspace_body.dart';
 
 import '../assistant/core/tool_bridge.dart';
 import '../i18n/app_language.dart';
@@ -414,7 +417,7 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: _kBg,
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         backgroundColor: _kCard,
         title: Text(context.tr(pl: 'Szablon siodła do druku', en: 'Printable saddle template'),
             maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -427,7 +430,7 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen>
           ),
         ],
       ),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         padding: const EdgeInsets.all(12),
         children: [
           // First-time coaching: brand-new user sees default 114.3 / 60.3 / 90°
@@ -446,16 +449,17 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen>
             title: context.tr(pl: 'Wymiary rur', en: 'Pipe dimensions'),
             child: Column(
               children: [
+                FitterMeasurementDiagram(FitterMeasurement.saddle, branchAngle: _angleDeg),
                 _NumField(
                   label: context.tr(
-                      pl: 'OD rury głównej (header)', en: 'Header pipe OD'),
+                      pl: 'OD rury głównej', en: 'Header pipe OD'),
                   ctrl: _headerCtrl,
                   suffix: 'mm',
                 ),
                 const SizedBox(height: 10),
                 _NumField(
                   label: context.tr(
-                      pl: 'OD rury bocznej (branch)', en: 'Branch pipe OD'),
+                      pl: 'OD odgałęzienia', en: 'Branch pipe OD'),
                   ctrl: _branchCtrl,
                   suffix: 'mm',
                 ),
@@ -676,7 +680,7 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen>
             ),
           ),
         ],
-      ),
+      )),
     );
   }
 }
@@ -1114,23 +1118,16 @@ class _TrySomethingCallout extends StatelessWidget {
             children: [
               const Icon(Icons.lightbulb_outline, size: 14, color: _kAccent),
               const SizedBox(width: 6),
-              Text(
-                isEn ? 'Try this' : 'Spróbuj tego',
+              Expanded(child: Text(
+                isEn ? 'Load example dimensions' : 'Wczytaj przykładowe wymiary',
                 style: const TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w800,
                   color: _kAccent,
                   letterSpacing: 0.8,
                 ),
-              ),
+              )),
             ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            isEn
-                ? 'Tap a common tie-in to load the dimensions and watch the cut profile change:'
-                : 'Stuknij typowy króciec, by wczytać wymiary i zobaczyć zmianę profilu:',
-            style: const TextStyle(fontSize: 11, color: _kTextSec, height: 1.4),
           ),
           const SizedBox(height: 8),
           Wrap(

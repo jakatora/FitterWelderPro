@@ -1,12 +1,15 @@
 // ignore_for_file: prefer_const_constructors
 
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../config/feature_flags.dart';
+import '../widgets/workspace_body.dart';
+import '../widgets/form_validation.dart';
+import '../utils/validators.dart';
 import '../i18n/app_language.dart';
-import '../models/job_listing.dart';
 import '../services/jobs_service.dart';
-import '../theme/app_theme.dart' show kTextMut;
 
 // Form for adding a new job listing. Posting costs 49 PLN one-time via Stripe
 // — there is no free tier (even Premium subscribers pay per posting). Flow:
@@ -16,17 +19,10 @@ import '../theme/app_theme.dart' show kTextMut;
 //   4. Stripe webhook flips the draft to is_paid=1 and sets expires_at=+30d
 //   5. JobsScreen picks the listing up on next refresh
 
-const _kBg = Color(0xFF0B0E13);
-const _kCard = Color(0xFF141821);
-const _kBorder = Color(0xFF2A3140);
 const _kAccent = Color(0xFFE57373); // matches the home "PRACA" tile colour
-const _kTextSec = Color(0xFF9BA3C7);
-const _kTextMut = kTextMut; // token motywu (kontrast ≥ 4,5:1)
 
 class JobAddScreen extends StatefulWidget {
-  /// Edit mode is signalled by passing an existing listing; null = create new.
-  final JobListing? existing;
-  const JobAddScreen({super.key, this.existing});
+  const JobAddScreen({super.key});
 
   @override
   State<JobAddScreen> createState() => _JobAddScreenState();
@@ -43,17 +39,9 @@ class _JobAddScreenState extends State<JobAddScreen> {
   final _emailCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
   bool _saving = false;
-  // Snapshot of field values at entry time — used by PopScope to detect that
-  // the welder/fitter has typed something they would lose by backing out
-  // (a 5-line job description retyped on a phone in gloves is misery).
-  late final List<String> _initialSnapshot;
-  // Cache for the 14 requirement-chip widgets. Tapping a chip calls setState
-  // (line ~161) which rebuilds the form — without this cache we'd reallocate
-  // 14 Tooltips + 14 ActionChips + 14 Text widgets and re-run context.tr 14
-  // times on every chip tap. Invalidated on locale switch.
-  List<Widget>? _chipCache;
-  AppLanguage? _chipCacheLang;
-
+  bool _dirty = false;
+  bool _discardDialogOpen = false;
+  static const _requirementsLimit = 500;
   static const _commonReqs = [
     'TIG 141',
     'MMA 111',
@@ -77,40 +65,24 @@ class _JobAddScreenState extends State<JobAddScreen> {
   @override
   void initState() {
     super.initState();
-    final e = widget.existing;
-    if (e != null) {
-      _titleCtrl.text = e.title;
-      _companyCtrl.text = e.company;
-      _locationCtrl.text = e.location;
-      _rateCtrl.text = e.rate ?? '';
-      _descriptionCtrl.text = e.description;
-      _requirementsCtrl.text = e.requirementsCsv;
-      _emailCtrl.text = e.contactEmail ?? '';
-      _phoneCtrl.text = e.contactPhone ?? '';
+    for (final controller in _fields) {
+      controller.addListener(_updateDirty);
     }
-    _initialSnapshot = _currentSnapshot();
   }
 
-  List<String> _currentSnapshot() => [
-        _titleCtrl.text,
-        _companyCtrl.text,
-        _locationCtrl.text,
-        _rateCtrl.text,
-        _descriptionCtrl.text,
-        _requirementsCtrl.text,
-        _emailCtrl.text,
-        _phoneCtrl.text,
-      ];
+  List<TextEditingController> get _fields => [
+    _titleCtrl, _companyCtrl, _locationCtrl, _rateCtrl, _descriptionCtrl,
+    _requirementsCtrl, _emailCtrl, _phoneCtrl,
+  ];
 
-  bool get _isDirty {
-    final now = _currentSnapshot();
-    for (var i = 0; i < now.length; i++) {
-      if (now[i] != _initialSnapshot[i]) return true;
-    }
-    return false;
+  void _updateDirty() {
+    final dirty = _fields.any((field) => field.text.isNotEmpty);
+    if (dirty != _dirty) setState(() => _dirty = dirty);
   }
 
   Future<bool> _confirmDiscard() async {
+    final colors = Theme.of(context).colorScheme;
+    final actionColor = colors.brightness == Brightness.dark ? _kAccent : colors.primary;
     // P3-07: PL copy switched from "Porzucić zmiany?" to "Odrzucić wpisane
     // dane?" (welder-friendly, plain language); "Wróć do edycji" → "Anuluj".
     // P1-29: naked English "Discard" replaced with localised "Porzuć zmiany"
@@ -119,20 +91,20 @@ class _JobAddScreenState extends State<JobAddScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: _kCard,
+        backgroundColor: colors.surface,
         title: Text(
           context.tr(
             pl: 'Odrzucić wpisane dane?',
             en: 'Discard changes?',
           ),
-          style: const TextStyle(color: Color(0xFFE7ECF3)),
+          style: TextStyle(color: colors.onSurface),
         ),
         content: Text(
           context.tr(
             pl: 'Wpisane dane ogłoszenia zostaną utracone.',
             en: 'The data you entered will be lost.',
           ),
-          style: const TextStyle(color: _kTextSec),
+          style: TextStyle(color: colors.onSurfaceVariant),
         ),
         actions: [
           TextButton(
@@ -141,7 +113,7 @@ class _JobAddScreenState extends State<JobAddScreen> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: TextButton.styleFrom(foregroundColor: _kAccent),
+            style: TextButton.styleFrom(foregroundColor: actionColor),
             child: Text(
               context.tr(pl: 'Porzuć zmiany', en: 'Discard changes'),
             ),
@@ -165,17 +137,21 @@ class _JobAddScreenState extends State<JobAddScreen> {
     super.dispose();
   }
 
-  void _addRequirement(String tag) {
-    final current = _requirementsCtrl.text.trim();
-    if (current.isEmpty) {
-      _requirementsCtrl.text = tag;
-    } else {
-      // Don't duplicate.
-      final parts = current.split(',').map((s) => s.trim()).toList();
-      if (parts.contains(tag)) return;
-      _requirementsCtrl.text = '$current, $tag';
+  void _toggleRequirement(String tag) {
+    final parts = _requirementsCtrl.text.split(',').map((part) => part.trim())
+        .where((part) => part.isNotEmpty).toList();
+    if (!parts.remove(tag)) parts.add(tag);
+    final next = parts.join(', ');
+    if (next.length > _requirementsLimit) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.tr(
+        pl: 'Brak miejsca na kolejną kwalifikację. Skróć opis wymagań.',
+        en: 'There is no room for another qualification. Shorten the requirements.',
+      ))));
+      return;
     }
-    setState(() {});
+    _requirementsCtrl.value = TextEditingValue(
+      text: next, selection: TextSelection.collapsed(offset: next.length),
+    );
   }
 
   Future<void> _save() async {
@@ -184,7 +160,7 @@ class _JobAddScreenState extends State<JobAddScreen> {
     // early-return a second tap during the createCheckout await creates a
     // parallel Stripe Checkout session, billing the welder 49 PLN twice.
     if (_saving) return;
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (!validateAndReveal(_formKey.currentState)) return;
     setState(() => _saving = true);
 
     try {
@@ -216,10 +192,7 @@ class _JobAddScreenState extends State<JobAddScreen> {
         setState(() => _saving = false);
         return;
       }
-      // Pop with `true` so the previous screen knows to refresh — the actual
-      // listing won't be visible until Stripe webhook fires + user pulls to
-      // refresh JobsScreen.
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) Navigator.pop(context, session.listingId);
     } catch (e) {
       debugPrint('JobAddScreen.save error: $e');
       if (!mounted) return;
@@ -246,45 +219,46 @@ class _JobAddScreenState extends State<JobAddScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isEdit = widget.existing != null;
+    final colors = Theme.of(context).colorScheme;
+    final actionColor = colors.brightness == Brightness.dark ? _kAccent : colors.primary;
     return PopScope(
-      canPop: !_isDirty || _saving,
-      onPopInvokedWithResult: (didPop, result) async {
-        if (didPop) return;
-        final nav = Navigator.of(context);
-        final discard = await _confirmDiscard();
-        if (discard && mounted) nav.pop();
+      canPop: !_dirty && !_saving,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop || _saving || _discardDialogOpen) return;
+        _discardDialogOpen = true;
+        try {
+          final discard = await _confirmDiscard();
+          if (discard && context.mounted) Navigator.of(context).pop();
+        } finally {
+          _discardDialogOpen = false;
+        }
       },
       child: Scaffold(
-      backgroundColor: _kBg,
-      appBar: AppBar(
-        backgroundColor: _kCard,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      appBar: workshopAppBar(context,
+        backgroundColor: colors.surface,
         // P1-29: standardise AppBar title — "Nowe ogłoszenie" →
         // "Nowe ogłoszenie pracy" (matches the "ogłoszenie pracy"
         // phrasing the rest of the jobs flow uses, less ambiguous for
         // welders coming in from the home tile).
-        title: Text(
-          isEdit
-              ? context.tr(
-                  pl: 'Edytuj ogłoszenie pracy',
-                  en: 'Edit job listing',
-                )
-              : context.tr(
-                  pl: 'Nowe ogłoszenie pracy',
-                  en: 'New job listing',
-                ),
-        ),
+        title: Text(context.tr(
+          pl: 'Nowe ogłoszenie pracy',
+          en: 'New job listing',
+        )),
       ),
-      body: Form(
+      body: WorkspaceBody(maxWidth: 688, child: Form(
         key: _formKey,
-        child: ListView(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _SectionLabel(context.tr(pl: 'Stanowisko', en: 'Job')),
             const SizedBox(height: 8),
             _Field(
               label: context.tr(pl: 'Tytuł ogłoszenia *', en: 'Title *'),
               ctrl: _titleCtrl,
+              limit: 120,
               // P1-29: spell out "SS" (stainless steel / INOX) — the SS
               // abbreviation also denotes Single-Side on bevel prep, so the
               // hint was ambiguous to a welder skim-reading.
@@ -293,25 +267,28 @@ class _JobAddScreenState extends State<JobAddScreen> {
                 pl: 'np. Spawacz TIG 141 - rurociągi INOX',
                 en: 'e.g. TIG 141 welder - stainless steel piping',
               ),
-              validator: _req,
+              validator: (v) => _minimumLength(v, 3),
             ),
             const SizedBox(height: 10),
             _Field(
               label: context.tr(pl: 'Firma *', en: 'Company *'),
               ctrl: _companyCtrl,
-              validator: _req,
+              limit: 120,
+              validator: (v) => _minimumLength(v, 2),
             ),
             const SizedBox(height: 10),
             _Field(
               label: context.tr(pl: 'Lokalizacja *', en: 'Location *'),
               ctrl: _locationCtrl,
+              limit: 120,
               hint: context.tr(pl: 'Miasto / kraj', en: 'City / country'),
-              validator: _req,
+              validator: (v) => _minimumLength(v, 2),
             ),
             const SizedBox(height: 10),
             _Field(
               label: context.tr(pl: 'Stawka', en: 'Rate'),
               ctrl: _rateCtrl,
+              limit: 64,
               hint: context.tr(pl: 'np. 150 PLN/h netto', en: 'e.g. 150 PLN/h net'),
             ),
             const SizedBox(height: 16),
@@ -319,8 +296,9 @@ class _JobAddScreenState extends State<JobAddScreen> {
             _SectionLabel(context.tr(pl: 'Wymagania', en: 'Requirements')),
             const SizedBox(height: 8),
             _Field(
-              label: context.tr(pl: 'Kwalifikacje (csv)', en: 'Qualifications (csv)'),
+              label: context.tr(pl: 'Kwalifikacje', en: 'Qualifications'),
               ctrl: _requirementsCtrl,
+              limit: _requirementsLimit,
               hint: context.tr(
                 pl: 'np. TIG 141, P-1, 6G, NACE',
                 en: 'e.g. TIG 141, P-1, 6G, NACE',
@@ -329,25 +307,35 @@ class _JobAddScreenState extends State<JobAddScreen> {
             const SizedBox(height: 8),
             Row(
               children: [
-                const Icon(Icons.touch_app_outlined,
-                    size: 13, color: _kTextMut),
+                Icon(Icons.touch_app_outlined,
+                    size: 13, color: colors.onSurfaceVariant),
                 const SizedBox(width: 4),
                 Expanded(
                   child: Text(
                     context.tr(
-                      pl: 'Stuknij chip aby dodać do wymagań (bez duplikatów):',
-                      en: 'Tap a chip to add it to requirements (no duplicates):',
+                      pl: 'Wybierz wymagane kwalifikacje lub wpisz własne.',
+                      en: 'Select the required qualifications or enter your own.',
                     ),
-                    style: const TextStyle(fontSize: 11, color: _kTextMut),
+                    style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: _buildReqChips(context),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _requirementsCtrl,
+              builder: (context, value, _) => Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final tag in _commonReqs)
+                    FilterChip(
+                      label: Text(tag),
+                      selected: value.text.split(',').any((part) => part.trim() == tag),
+                      onSelected: _saving ? null : (_) => _toggleRequirement(tag),
+                    ),
+                ],
+              ),
             ),
             const SizedBox(height: 16),
 
@@ -356,6 +344,7 @@ class _JobAddScreenState extends State<JobAddScreen> {
             _Field(
               label: context.tr(pl: 'Opis stanowiska *', en: 'Description *'),
               ctrl: _descriptionCtrl,
+              limit: 4000,
               maxLines: 5,
               // P3-04 / P3-07: drop the trailing ellipsis on the description
               // hint (ASCII-clean source). The trailing comma already signals
@@ -364,37 +353,40 @@ class _JobAddScreenState extends State<JobAddScreen> {
                 pl: 'Zakres prac, obiekt, czas trwania zlecenia, zakwaterowanie',
                 en: 'Scope, site, contract length, accommodation',
               ),
-              validator: _req,
+              validator: (v) => _minimumLength(v, 10),
             ),
             const SizedBox(height: 16),
 
             _SectionLabel(context.tr(pl: 'Kontakt', en: 'Contact')),
             const SizedBox(height: 8),
             _Field(
-              label: 'Email',
+              label: context.tr(pl: 'E-mail', en: 'Email'),
               ctrl: _emailCtrl,
+              validator: (v) => (v ?? '').trim().isEmpty ? null : Validators.email(v, language: context.language),
               keyboardType: TextInputType.emailAddress,
             ),
             const SizedBox(height: 10),
             _Field(
               label: context.tr(pl: 'Telefon', en: 'Phone'),
               ctrl: _phoneCtrl,
+              limit: 32,
               keyboardType: TextInputType.phone,
             ),
             const SizedBox(height: 16),
 
+            if (kJobsEnabled) ...[
             _SectionLabel(context.tr(pl: 'Płatność', en: 'Payment')),
             const SizedBox(height: 8),
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: _kAccent.withValues(alpha: 0.10),
+                color: actionColor.withValues(alpha: 0.10),
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: _kAccent.withValues(alpha: 0.35)),
+                border: Border.all(color: actionColor.withValues(alpha: 0.35)),
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.payments_outlined, color: _kAccent),
+                  Icon(Icons.payments_outlined, color: actionColor),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(
@@ -405,20 +397,20 @@ class _JobAddScreenState extends State<JobAddScreen> {
                             pl: '49 PLN za 30 dni publikacji',
                             en: '49 PLN for 30 days listed',
                           ),
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w800,
-                            color: Color(0xFFE7ECF3),
+                            color: colors.onSurface,
                           ),
                         ),
                         const SizedBox(height: 2),
                         Text(
                           context.tr(
-                            pl: 'Stripe (karta, BLIK, Apple/Google Pay). Po opłaceniu pojawi się dla wszystkich.',
-                            en: 'Stripe (card, BLIK, Apple/Google Pay). Goes live for everyone once paid.',
+                            pl: 'Płatność otworzy się w przeglądarce. Oferta pojawi się po potwierdzeniu płatności.',
+                            en: 'Payment opens in your browser. The listing appears after payment is confirmed.',
                           ),
-                          style: const TextStyle(
-                              fontSize: 11, color: _kTextMut, height: 1.35),
+                          style: TextStyle(
+                              fontSize: 11, color: colors.onSurfaceVariant, height: 1.35),
                         ),
                       ],
                     ),
@@ -427,11 +419,12 @@ class _JobAddScreenState extends State<JobAddScreen> {
               ),
             ),
             const SizedBox(height: 22),
+            ],
 
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
-                onPressed: _saving ? null : _save,
+                onPressed: _saving || !kJobsEnabled ? null : _save,
                 icon: _saving
                     ? const SizedBox(
                         width: 16,
@@ -440,77 +433,43 @@ class _JobAddScreenState extends State<JobAddScreen> {
                           strokeWidth: 2, color: Colors.white,
                         ),
                       )
-                    : const Icon(Icons.payments_outlined),
+                    : const Icon(kJobsEnabled ? Icons.payments_outlined : Icons.lock_outline),
                 label: Text(
                   _saving
                       ? context.tr(pl: 'Tworzę sesję…', en: 'Creating session…')
                       : context.tr(
-                          pl: 'Opłać 49 PLN i opublikuj',
-                          en: 'Pay 49 PLN and publish',
+                          pl: kJobsEnabled ? 'Opłać 49 PLN i opublikuj' : 'Publikowanie jest wyłączone',
+                          en: kJobsEnabled ? 'Pay 49 PLN and publish' : 'Publishing is disabled',
                         ),
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
                 style: FilledButton.styleFrom(
-                  backgroundColor: _kAccent,
+                  backgroundColor: actionColor,
+                  foregroundColor: colors.brightness == Brightness.dark ? Colors.black : colors.onPrimary,
                   padding: const EdgeInsets.symmetric(vertical: 14),
                 ),
               ),
             ),
             const SizedBox(height: 8),
-            // P3-07: soften the roadmap footer — "pojawią się" was an
-            // overcommitted promise (we cannot guarantee sync ships next
-            // update); "mogą pojawić się" matches the EN "may arrive" and
-            // protects against revenue dispute if a paying user takes the
-            // copy literally.
             Text(
-              context.tr(
-                pl: '* Pola wymagane. Ogłoszenie jest zapisywane lokalnie '
-                    '(MVP). Synchronizacja między urządzeniami i płatne wyróżnienia '
-                    'mogą pojawić się w kolejnej aktualizacji.',
-                en: '* Required fields. Listing is saved locally (MVP). '
-                    'Cross-device sync and paid highlighting may arrive in the next update.',
-              ),
-              style: const TextStyle(fontSize: 11, color: _kTextMut, height: 1.4),
+              context.tr(pl: '* Pola wymagane', en: '* Required fields'),
+              style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant, height: 1.4),
               textAlign: TextAlign.center,
             ),
           ],
+          ),
         ),
-      ),
+      )),
       ),
     );
   }
 
-  List<Widget> _buildReqChips(BuildContext context) {
-    final lang = context.language;
-    final cached = _chipCache;
-    if (cached != null && _chipCacheLang == lang) return cached;
-    final built = _commonReqs
-        .map((tag) => Tooltip(
-              // P1-29: quote the tag in tooltip — tags like "P-1 (CS)" or
-              // "6G" otherwise blur into the surrounding sentence ("Dodaj
-              // 6G do wymagań" reads as garble in gloves).
-              message: context.tr(
-                pl: 'Dodaj "$tag" do wymagań',
-                en: 'Add "$tag" to requirements',
-              ),
-              child: ActionChip(
-                label: Text(tag, style: const TextStyle(fontSize: 11)),
-                onPressed: () => _addRequirement(tag),
-                backgroundColor: _kCard,
-                side: const BorderSide(color: _kBorder),
-                visualDensity: VisualDensity.compact,
-              ),
-            ))
-        .toList(growable: false);
-    _chipCache = built;
-    _chipCacheLang = lang;
-    return built;
-  }
-
-  String? _req(String? v) {
-    if (v == null || v.trim().isEmpty) {
+  String? _minimumLength(String? value, int min) {
+    final length = value?.trim().length ?? 0;
+    if (length == 0) {
       return context.tr(pl: 'Pole wymagane', en: 'Required');
     }
+    if (length < min) return context.tr(pl: 'Wymagana liczba znaków to co najmniej $min.', en: 'Enter at least $min characters.');
     return null;
   }
 }
@@ -521,12 +480,13 @@ class _SectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Text(
       text.toUpperCase(),
-      style: const TextStyle(
+      style: TextStyle(
         fontSize: 11,
         fontWeight: FontWeight.w800,
-        color: _kTextMut,
+        color: colors.onSurfaceVariant,
         letterSpacing: 1.2,
       ),
     );
@@ -538,6 +498,7 @@ class _Field extends StatelessWidget {
   final TextEditingController ctrl;
   final String? hint;
   final int maxLines;
+  final int? limit;
   final TextInputType? keyboardType;
   final String? Function(String?)? validator;
 
@@ -546,36 +507,42 @@ class _Field extends StatelessWidget {
     required this.ctrl,
     this.hint,
     this.maxLines = 1,
+    this.limit,
     this.keyboardType,
     this.validator,
   });
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final actionColor = colors.brightness == Brightness.dark ? _kAccent : colors.primary;
     return TextFormField(
       controller: ctrl,
       maxLines: maxLines,
+      maxLength: limit,
       keyboardType: keyboardType,
       validator: validator,
-      style: const TextStyle(color: Color(0xFFE7ECF3)),
+      style: TextStyle(color: colors.onSurface),
       decoration: InputDecoration(
         labelText: label,
-        labelStyle: const TextStyle(color: _kTextSec, fontSize: 12),
+        counterText: '',
+        errorMaxLines: 3,
+        labelStyle: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
         hintText: hint,
-        hintStyle: const TextStyle(color: _kTextMut, fontSize: 12),
+        hintStyle: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
         filled: true,
-        fillColor: _kCard,
+        fillColor: colors.surface,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: _kBorder),
+          borderSide: BorderSide(color: colors.outlineVariant),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: _kBorder),
+          borderSide: BorderSide(color: colors.outlineVariant),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: _kAccent, width: 1.2),
+          borderSide: BorderSide(color: actionColor, width: 1.2),
         ),
       ),
     );

@@ -8,7 +8,7 @@ publish_to: "none"
 # (zalecenia Play Console). R8 przetestować na ścieżce testowej przed produkcją.
 # iOS CFBundleVersion NIE bierze się stąd — codemagic.yaml wylicza go z licznika
 # builda Codemagic (+1000), więc nie trzeba go tu podbijać.
-version: 0.5.29+48
+version: 0.5.30+49
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -19,6 +19,8 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   cupertino_icons: ^1.0.8
+  ffi: ^2.1.3
+  record: ^7.1.2
   sqflite: ^2.3.0
   sqflite_common_ffi: ^2.3.3
   # BEZ TEGO APLIKACJA NA WINDOWSIE NIE WSTAJE. `sqflite_common_ffi` sam nie dostarcza
@@ -37,6 +39,8 @@ dependencies:
   # Dart; był już w projekcie jako zależność `pdf` (ta sama wersja w lock) —
   # tu tylko jawnie, żeby wolno go było importować.
   image: ^4.10.1
+  archive: ^4.0.9
+  xml: ^6.6.1
   crypto: ^3.0.6
   pdf: ^3.10.7
   # 10.x (nie 9.x): speech_to_text 7 wymaga `web` ^1.0, a share_plus 9 trzymał
@@ -58,8 +62,11 @@ dependencies:
   timezone: ^0.11.0
   # Asystent głosowy (lib/assistant/speech_io.dart). 6.x NIE kompiluje się na
   # Androidzie z Flutter 3.47 (usunięty v1 `Registrar`, sprawdzone buildem).
-  speech_to_text: ^7.5.0
-  flutter_tts: ^4.2.5
+  # Local Android patch: wait until stop/cancel reaches SpeechRecognizer.
+  speech_to_text:
+    path: third_party/speech_to_text
+  flutter_tts:
+    path: third_party/flutter_tts
   # Tylko po to, żeby podniesienie `web` do 1.x nie wciągnęło sqlite3 3.x
   # (natywne build hooks zamiast sqlite3_flutter_libs) — to osobna migracja.
   sqlite3: ">=2.7.0 <3.0.0"
@@ -76,8 +83,12 @@ dependencies:
   # Czysty Dart, już był w lock (przechodnio).
   clock: ^1.1.1
   flutter_secure_storage: ^10.3.4
+  pdfrx_engine: 0.9.3
+  pdfium_dart: 0.4.3
+  pdfium_flutter: 0.4.3
 
 dev_dependencies:
+  speech_to_text_platform_interface: ^2.5.0
   shared_preferences_platform_interface: ^2.4.2
   flutter_test:
     sdk: flutter
@@ -88,6 +99,20 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: WorkshopRoboto
+      fonts:
+        - asset: assets/fonts/Roboto-Regular.ttf
+        - asset: assets/fonts/Roboto-Bold.ttf
+          weight: 700
   assets:
+    - assets/pid/reviewed_sheet.json
+    - assets/pid/reviewed_bg27.json
+    - assets/pid/reviewed_legend.json
+    - assets/pid/read_labels.ps1
+    - assets/pid/render_pdf.ps1
     - assets/fonts/Roboto-Regular.ttf
     - assets/fonts/Roboto-Bold.ttf
+    - assets/fonts/WorkshopMath.ttf
+    - assets/fonts/WorkshopSymbols.ttf
+    - assets/fonts/WorkshopSymbols-LICENSE.txt

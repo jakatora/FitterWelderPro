@@ -1,3 +1,4 @@
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 
 import '../i18n/app_language.dart';
@@ -17,7 +18,7 @@ class FitterMenuScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(pl: 'Monter', en: 'Fitter')),
         actions: const [HelpButton(help: kFitterMenuHelp)],
       ),

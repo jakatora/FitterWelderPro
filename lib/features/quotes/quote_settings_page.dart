@@ -1,7 +1,10 @@
 // „Moje stawki i firma": szablon nowych wycen (stawki, ceny, VAT, dane
 // firmy do nagłówka oferty, warunki). Nie zmienia wycen już zapisanych.
 
+import '../../widgets/account_session_popup.dart';
+import '../../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
+import '../../widgets/workspace_body.dart';
 
 import '../../domain/quotes/quote_process.dart';
 import '../../domain/quotes/weld_quote.dart';
@@ -36,6 +39,7 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
   late final _person = TextEditingController(text: _s.company.person);
   late final _terms = TextEditingController(text: _s.terms);
   bool _dirty = false;
+  bool _saving = false;
 
   /// Zmieniany, gdy stawka przychodzi z kalkulatora — pola dostają nowe
   /// klucze i pokazują nową wartość.
@@ -59,6 +63,8 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
   void _rates(QuoteRates r) => _set(_s.copyWith(baseRates: r));
 
   Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
     final s = _s.copyWith(
       company: QuoteCompany(
         name: _name.text.trim(),
@@ -70,7 +76,17 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
       ),
       terms: _terms.text.trim(),
     );
-    await widget.store.save(s);
+    try {
+      await widget.store.save(s);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(context.tr(pl: 'Nie udało się zapisać danych firmy i stawek.', en: 'Could not save the company details and rates.')),
+        action: SnackBarAction(label: context.tr(pl: 'Ponów', en: 'Retry'), onPressed: _save),
+      ));
+      return;
+    }
     Haptic.saved();
     if (!mounted) return;
     Navigator.of(context).pop(s);
@@ -116,7 +132,7 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
       canPop: !_dirty,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
-        final discard = await showDialog<bool>(
+        final discard = await showOwnerBoundDialog<bool>(
           context: context,
           builder: (d) => AlertDialog(
             title: Text(
@@ -136,20 +152,20 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
         if (discard == true && context.mounted) Navigator.of(context).pop();
       },
       child: Scaffold(
-        appBar: AppBar(
+        appBar: workshopAppBar(context,
           title: Text(context.tr(
               pl: 'Moje stawki i firma', en: 'My rates and company')),
           actions: [
             TextButton(
               key: const ValueKey('settings-save'),
-              onPressed: _save,
+              onPressed: _saving ? null : _save,
               child: Text(context.tr(pl: 'Zapisz', en: 'Save'),
                   style: const TextStyle(
                       color: kArc, fontWeight: FontWeight.w800)),
             ),
           ],
         ),
-        body: ListView(
+        body: WorkspaceBody(child: ListView(
           padding: EdgeInsets.fromLTRB(
               16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
           children: [
@@ -196,7 +212,7 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
                         minimumSize: const Size(kMinTapTarget, kMinTapTarget)),
                     onPressed: () async {
                       final rate = await Navigator.of(context).push<double>(
-                        MaterialPageRoute(
+                        ownerBoundPageRoute(
                             builder: (_) =>
                                 const HourlyRatePage(pickMode: true)),
                       );
@@ -380,13 +396,13 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
                 backgroundColor: kArc,
                 foregroundColor: kOnArc,
               ),
-              onPressed: _save,
+              onPressed: _saving ? null : _save,
               icon: const Icon(Icons.check),
               label: Text(context.tr(pl: 'Zapisz', en: 'Save'),
                   style: const TextStyle(fontWeight: FontWeight.w800)),
             ),
           ],
-        ),
+        )),
       ),
     );
   }

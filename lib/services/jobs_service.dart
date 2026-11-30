@@ -1,4 +1,5 @@
 import '../config/backend_config.dart';
+import '../config/feature_flags.dart';
 import '../models/job_listing.dart';
 import 'api_client.dart';
 import 'premium_service.dart';
@@ -33,11 +34,12 @@ class JobsService {
   /// Listings owned by this device — paid + draft (un-paid).
   Future<List<JobListing>> listMine() async {
     if (!BackendConfig.stripeBackendLive) return const [];
-    await PremiumService.instance.init();
-    final deviceId = PremiumService.instance.deviceId;
+    final headers = await PremiumService.instance.authHeaders();
+    final deviceId = headers[kDeviceIdHeader]!;
     final body = await ApiClient.instance.getJson(
       '${BackendConfig.jobsList}/mine',
       query: {'device_id': deviceId},
+      headers: headers,
     );
     final raw = body['listings'] as List<dynamic>? ?? const [];
     return raw.map((j) => _fromBackendRow(j as Map<String, dynamic>)).toList();
@@ -57,8 +59,11 @@ class JobsService {
     String? contactEmail,
     String? contactPhone,
   }) async {
-    await PremiumService.instance.init();
-    final deviceId = PremiumService.instance.deviceId;
+    if (!kJobsEnabled || !BackendConfig.stripeBackendLive) {
+      throw StateError('Job publishing is disabled');
+    }
+    final headers = await PremiumService.instance.authHeaders();
+    final deviceId = headers[kDeviceIdHeader]!;
     final body = <String, dynamic>{
       'device_id': deviceId,
       'title': title,
@@ -75,6 +80,7 @@ class JobsService {
     final j = await ApiClient.instance.postJson(
       '${BackendConfig.jobsList}/checkout',
       body: body,
+      headers: headers,
     );
     return (
       listingId: j['listing_id'] as String,
@@ -104,7 +110,7 @@ class JobsService {
       contactPhone: row['contact_phone'] as String?,
       createdAt: parseMs(row['created_at']),
       expiresAt: row['expires_at'] == null ? null : parseMs(row['expires_at']),
-      isPaid: (row['is_paid'] as int? ?? 0) == 1,
+      isPaid: row['is_paid'] == 1 || row['is_paid'] == true,
     );
   }
 }

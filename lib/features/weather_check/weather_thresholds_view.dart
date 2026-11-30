@@ -11,6 +11,7 @@
 //    blokuje zapis z błędem przy polu;
 //  • próg łagodniejszy od domyślnego (z norm) dostaje ostrzeżenie przy polu.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 
 import '../../domain/welding/weather_conditions.dart';
@@ -18,6 +19,8 @@ import '../../i18n/app_language.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/number_field.dart';
 import '../quotes/quote_widgets.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 
 class WeatherThresholdsView extends StatefulWidget {
   const WeatherThresholdsView({super.key, required this.initial});
@@ -111,10 +114,10 @@ class _WeatherThresholdsViewState extends State<WeatherThresholdsView> {
     final looser =
         _composed == null ? const <String>[] : looserThanDefaults(_composed!);
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(pl: 'Ustawienia progów', en: 'Thresholds')),
       ),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         key: const ValueKey('wx-th-list'),
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -158,7 +161,7 @@ class _WeatherThresholdsViewState extends State<WeatherThresholdsView> {
             ],
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -198,25 +201,30 @@ class _WeatherThresholdsViewState extends State<WeatherThresholdsView> {
         : '';
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
-      child: TextField(
-        key: ValueKey('wx-th-$f'),
-        controller: c,
-        keyboardType: numberKeyboard(signed: _signed(f)),
-        inputFormatters: numberInputFormatters(signed: _signed(f)),
-        onChanged: (_) => _edited(f),
-        decoration: InputDecoration(
-          labelText: thresholdLabel(f, english: _en),
-          suffixText: unit,
-          errorText: error,
-          errorMaxLines: 3,
-          helperText: '${context.tr(pl: 'Domyślnie', en: 'Default')} '
-              '${weatherNumAuto(def, english: _en)} $unit$kmh$looserNote · '
-              '${_basis(f).text(_en)}',
-          helperMaxLines: 7,
-          helperStyle:
-              TextStyle(fontSize: 12, color: looser ? kFail : kTextMut),
-          isDense: true,
-          border: const OutlineInputBorder(),
+      child: FieldCaption(
+        helperStyle: TextStyle(fontSize: 12, color: looser ? kFail : kTextMut),
+        label: thresholdLabel(f, english: _en),
+        helper:
+            '${context.tr(pl: 'Domyślnie', en: 'Default')} '
+            '${weatherNumAuto(def, english: _en)} $unit$kmh$looserNote · '
+            '${_basis(f).text(_en)}',
+        builder: (fieldLabel, fieldHelper) => TextField(
+          key: ValueKey('wx-th-$f'),
+          controller: c,
+          keyboardType: numberKeyboard(signed: _signed(f)),
+          inputFormatters: numberInputFormatters(signed: _signed(f)),
+          onChanged: (_) => _edited(f),
+          decoration: InputDecoration(
+            labelText: fieldLabel,
+            suffixText: unit,
+            errorText: error,
+            errorMaxLines: 3,
+            helperText: fieldHelper,
+            helperMaxLines: 7,
+            helperStyle: TextStyle(fontSize: 12, color: looser ? kFail : kTextMut),
+            isDense: true,
+            border: const OutlineInputBorder(),
+          ),
         ),
       ),
     );

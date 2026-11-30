@@ -10,6 +10,7 @@
 // wpisane liczby (długość dokładnie, wydajność w dół). Ostatnie wejścia
 // (bez listy kontrolnej) w SharedPreferences.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -30,6 +31,7 @@ import '../quotes/quote_widgets.dart';
 import 'fume_input_store.dart';
 import '../../assistant/core/tool_bridge.dart';
 import '../../domain/fume/fume_reference.dart';
+import '../../widgets/workspace_body.dart';
 
 class FumePage extends StatelessWidget {
   const FumePage({super.key, this.store});
@@ -320,11 +322,11 @@ class _FumePageState extends State<_FumeBody> with ToolHandleHost<_FumeBody> {
     );
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
           title: Text(context.tr(
               pl: 'Dymy spawalnicze i odciąg',
               en: 'Welding fume and extraction'))),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         key: const ValueKey('fume-list'),
         controller: _scroll,
         padding: EdgeInsets.fromLTRB(
@@ -414,7 +416,7 @@ class _FumePageState extends State<_FumeBody> with ToolHandleHost<_FumeBody> {
           _notesSection(),
           _sourcesSection(),
         ],
-      ),
+      )),
     );
   }
 
@@ -837,14 +839,14 @@ class _FumePageState extends State<_FumeBody> with ToolHandleHost<_FumeBody> {
       _field(
         _distance,
         context.tr(
-            pl: 'Odległość ssawki od łuku X — teraz, na stanowisku',
-            en: 'Hood-to-arc distance X — now, at the workplace'),
+            pl: 'Odległość ssawki od łuku X',
+            en: 'Hood-to-arc distance X'),
         key: const ValueKey('fume-distance'),
         unit: lu,
         helper: context.tr(
-            pl: 'Zmierz, jak daleko ssawka stoi od łuku. Bez tego nie ma '
+            pl: 'Zmierz na stanowisku, jak daleko ssawka stoi teraz od łuku. Bez tego nie ma '
                 'oceny — sam zasięg to tylko informacja.',
-            en: 'Measure how far the hood is from the arc. Without it there '
+            en: 'Measure the current distance at the workplace. Without it there '
                 'is no verdict — the reach alone is just information.'),
         error: distanceError,
       ),
@@ -1607,12 +1609,12 @@ class _FumePageState extends State<_FumeBody> with ToolHandleHost<_FumeBody> {
               pl: 'Zbiornik, kanał, wnętrze kadłuba albo skrzyni: dym '
                   'i gazy osłonowe zbierają się, a tlenu ubywa. Najpierw '
                   'moduł „Przestrzeń zamknięta: wejście i spawanie” (Spawacz '
-                  '→ Kontrola i dokumentacja): pozwolenie, pomiar O₂/DGW/CO, '
+                  '→ Bezpieczeństwo pracy): pozwolenie, pomiar O₂/DGW/CO, '
                   'asekuracja, nawiew — dopiero potem ten ekran.',
               en: 'Tank, sewer, inside a hull or box section: fume and '
                   'shielding gas build up and oxygen runs short. First the '
                   '“Confined space: entry and welding” module (Welder → '
-                  'Inspection and records): permit, O₂/LEL/CO readings, '
+                  'Work safety): permit, O₂/LEL/CO readings, '
                   'attendant, forced air — only then this screen.'),
         ),
         _note(

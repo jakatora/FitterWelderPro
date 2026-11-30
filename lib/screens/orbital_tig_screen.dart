@@ -1,3 +1,4 @@
+import '../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -10,6 +11,9 @@ import '../theme/app_theme.dart' show kTextMut;
 import '../utils/clipboard_helper.dart';
 import '../widgets/help_button.dart';
 import '../widgets/number_field.dart';
+import '../widgets/workspace_body.dart';
+import '../widgets/field_pair.dart';
+import '../widgets/field_caption.dart';
 
 const _kCard   = Color(0xFF141821);
 const _kBorder = Color(0xFF2A3140);
@@ -289,7 +293,7 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen>
   Widget build(BuildContext context) {
     final e = _est;
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(
             pl: 'Orbital TIG — parametry', en: 'Orbital TIG — parameters')),
         actions: [
@@ -305,7 +309,7 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen>
           HelpButton(help: _kHelpOrbital),
         ],
       ),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         padding: EdgeInsets.fromLTRB(
             16, 16, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
@@ -378,26 +382,19 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen>
           const SizedBox(height: 16),
 
           // ── INPUTS ──────────────────────────────────────────────────────
-          Row(
-            children: [
-              Expanded(
-                child: _field(
+          FieldPair(
+            left: _field(
                   _od,
                   context.tr(pl: 'OD rury (mm)', en: 'Tube OD (mm)'),
                   hint: '25.4',
                   errorText: _odError,
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _field(
+            right: _field(
                   _wall,
                   context.tr(pl: 'Ścianka (mm)', en: 'Wall (mm)'),
                   hint: '1.65',
                   errorText: _wallError,
                 ),
-              ),
-            ],
           ),
           const SizedBox(height: 10),
           _field(
@@ -407,26 +404,26 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen>
             errorText: _voltsError,
           ),
           const SizedBox(height: 10),
-          TextField(
-            controller: _trace,
-            textCapitalization: TextCapitalization.characters,
-            // P1-13: cap stamp/WPS at 40 chars and deny newlines so the line
-            // pasted into clipboard/PDF stays single-line and predictable —
-            // a welder pasting a 200-char dump into the foreman chat would
-            // break the parameter trace block in the messenger.
-            maxLength: 40,
-            inputFormatters: [
-              FilteringTextInputFormatter.deny(RegExp(r'[\r\n]')),
-            ],
-            decoration: InputDecoration(
-              labelText: context.tr(
-                  pl: 'Stempel spawacza / WPS (opc.)',
-                  en: 'Welder stamp / WPS (opt.)'),
-              hintText: context.tr(
-                  pl: 'np. PL-217 · WPS-316L-04',
-                  en: 'e.g. PL-217 · WPS-316L-04'),
-              hintStyle: const TextStyle(color: _kMuted),
-              counterText: '',
+          FieldCaption(
+            label: context.tr(
+              pl: 'Stempel spawacza / WPS (opc.)',
+              en: 'Welder stamp / WPS (opt.)',
+            ),
+            builder: (fieldLabel, _) => TextField(
+              controller: _trace,
+              textCapitalization: TextCapitalization.characters,
+              // P1-13: cap stamp/WPS at 40 chars and deny newlines so the line
+              // pasted into clipboard/PDF stays single-line and predictable —
+              // a welder pasting a 200-char dump into the foreman chat would
+              // break the parameter trace block in the messenger.
+              maxLength: 40,
+              inputFormatters: [FilteringTextInputFormatter.deny(RegExp(r'[\r\n]'))],
+              decoration: InputDecoration(
+                labelText: fieldLabel,
+                hintText: context.tr(pl: 'QA-12 · WPS-04', en: 'QA-12 · WPS-04'),
+                hintStyle: const TextStyle(color: _kMuted),
+                counterText: '',
+              ),
             ),
           ),
           const SizedBox(height: 8),
@@ -560,34 +557,37 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen>
             ),
           ],
         ],
-      ),
+      )),
     );
   }
 
   Widget _field(TextEditingController c, String label,
       {String? hint, String? errorText}) {
-    return TextField(
-      controller: c,
-      keyboardType: numberKeyboard(),
-      // P1-30: only digits + decimal separator allowed — no minus sign, so the
-      // hardware keyboard cannot inject a negative OD/wall/V in the first
-      // place. Defence-in-depth: _calc still rejects negatives in case the
-      // controller is mutated programmatically.
-      inputFormatters: numberInputFormatters(),
-      decoration: InputDecoration(
-        labelText: label,
-        hintText: hint == null
-            ? null
-            : context.tr(pl: 'np. $hint', en: 'e.g. $hint'),
-        hintStyle: const TextStyle(color: _kMuted),
-        // P1-30: per-field error surfaced inline (parse failure / out-of-band
-        // / negative) so the welder sees WHICH field is the problem without
-        // hunting through a single cross-field banner.
-        errorText: errorText,
+    return FieldCaption(
+      label: label,
+      builder: (fieldLabel, _) => TextField(
+        controller: c,
+        keyboardType: numberKeyboard(),
+        // P1-30: only digits + decimal separator allowed — no minus sign, so the
+        // hardware keyboard cannot inject a negative OD/wall/V in the first
+        // place. Defence-in-depth: _calc still rejects negatives in case the
+        // controller is mutated programmatically.
+        inputFormatters: numberInputFormatters(),
+        decoration: InputDecoration(
+          labelText: fieldLabel,
+          hintText: hint == null
+              ? null
+              : context.tr(pl: 'np. $hint', en: 'e.g. $hint'),
+          hintStyle: const TextStyle(color: _kMuted),
+          // P1-30: per-field error surfaced inline (parse failure / out-of-band
+          // / negative) so the welder sees WHICH field is the problem without
+          // hunting through a single cross-field banner.
+          errorText: errorText,
+        ),
+        // P1-19: debounced — coalesces a burst of digits into a single calc on
+        // the trailing edge so the wall>OD/2 banner can't flash mid-typing.
+        onChanged: (_) => _scheduleCalc(),
       ),
-      // P1-19: debounced — coalesces a burst of digits into a single calc on
-      // the trailing edge so the wall>OD/2 banner can't flash mid-typing.
-      onChanged: (_) => _scheduleCalc(),
     );
   }
 }

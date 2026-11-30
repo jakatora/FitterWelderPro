@@ -13,6 +13,7 @@
 // Dane ze źródłami: lib/data/weld_defects.dart. Logika:
 // lib/domain/defects/defect_advice.dart.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -23,6 +24,8 @@ import '../../i18n/app_language.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/haptic.dart';
 import '../iso5817/iso5817_page.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 
 /// Udostępnienie tekstu (podmieniane w testach).
 typedef WeldDefectsShareFn = Future<void> Function(String text, String subject);
@@ -342,13 +345,13 @@ class _WeldDefectsPageState extends State<WeldDefectsPage>
             material: _material, position: _position);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(
           pl: 'Wady spoin: przyczyny i naprawa',
           en: 'Weld defects: causes and repair',
         )),
       ),
-      body: ListView(
+      body: WorkspaceBody(child: ListView(
         key: const ValueKey('defects-list'),
         padding: EdgeInsets.fromLTRB(
             16, 16, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -473,7 +476,7 @@ class _WeldDefectsPageState extends State<WeldDefectsPage>
             _SourcesFootnote(advice: advice, en: en),
           ],
         ],
-      ),
+      )),
     );
   }
 
@@ -489,8 +492,8 @@ class _WeldDefectsPageState extends State<WeldDefectsPage>
         decoration: InputDecoration(
           prefixIcon: const Icon(Icons.search, color: kTextSec),
           hintText: context.tr(
-              pl: 'Szukaj: nazwa lub nr ISO 6520-1',
-              en: 'Search: name or ISO 6520-1 no.'),
+              pl: 'Nazwa / nr ISO',
+              en: 'Name / ISO no.'),
           suffixIcon: query.isEmpty
               ? null
               : IconButton(
@@ -607,33 +610,37 @@ class _WeldDefectsPageState extends State<WeldDefectsPage>
   }
 
   Widget _positionDropdown(BuildContext context, bool en) {
-    return DropdownButtonFormField<DefectPosition?>(
-      key: const ValueKey('defects-position'),
-      initialValue: _position,
-      isExpanded: true,
-      decoration: InputDecoration(
-        labelText:
-            context.tr(pl: 'Pozycja (ISO 6947)', en: 'Position (ISO 6947)'),
-      ),
-      items: [
-        DropdownMenuItem<DefectPosition?>(
-          value: null,
-          child: Text(context.tr(pl: 'Dowolna', en: 'Any')),
-        ),
-        for (final p in DefectPosition.values)
+    return FieldCaption(
+      label: context.tr(pl: 'Pozycja (ISO 6947)', en: 'Position (ISO 6947)'),
+      builder: (fieldLabel, _) => DropdownButtonFormField<DefectPosition?>(
+        isDense: !FieldCaption.expandedFor(context),
+        itemHeight: FieldCaption.expandedFor(context)
+            ? null
+            : kMinInteractiveDimension,
+        key: const ValueKey('defects-position'),
+        initialValue: _position,
+        isExpanded: true,
+        decoration: InputDecoration(labelText: fieldLabel),
+        items: [
           DropdownMenuItem<DefectPosition?>(
-            value: p,
-            child: Text(
-              '${p.code} · ${en ? p.en : p.pl}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
+            value: null,
+            child: Text(context.tr(pl: 'Dowolna', en: 'Any')),
           ),
-      ],
-      onChanged: (p) {
-        Haptic.tap();
-        setState(() => _position = p);
-      },
+          for (final p in DefectPosition.values)
+            DropdownMenuItem<DefectPosition?>(
+              value: p,
+              child: Text(
+                '${p.code} · ${en ? p.en : p.pl}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+        ],
+        onChanged: (p) {
+          Haptic.tap();
+          setState(() => _position = p);
+        },
+      ),
     );
   }
 

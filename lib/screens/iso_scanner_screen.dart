@@ -1,9 +1,13 @@
+import '../widgets/account_session_popup.dart';
+import '../widgets/local_record_scope.dart';
+import '../widgets/workshop_app_bar.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import '../widgets/workspace_body.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16,6 +20,8 @@ import '../services/heat_photo_storage.dart';
 import '../services/iso_scanner_ai.dart';
 import '../theme/app_theme.dart' show kTextMut;
 import '../utils/haptic.dart';
+import '../utils/decimal_input_text.dart';
+import '../utils/decimal_parse.dart';
 import '../widgets/premium_gate.dart';
 import '../widgets/scan_consent_gate.dart';
 import 'scan_review_screen.dart';
@@ -114,7 +120,7 @@ class _ScanBudget {
   }
 }
 
-class IsoScannerScreen extends StatefulWidget {
+class IsoScannerScreen extends StatelessWidget {
   /// Scan result to start from.
   ///
   /// Production always leaves this null and gets its result from the network.
@@ -126,10 +132,23 @@ class IsoScannerScreen extends StatefulWidget {
   const IsoScannerScreen({super.key, this.initialScan});
 
   @override
-  State<IsoScannerScreen> createState() => _IsoScannerScreenState();
+  Widget build(BuildContext context) => LocalRecordScope(
+        restartOnAccountChange: false,
+        builder: (_, session) => _IsoScannerBody(initialScan: initialScan, session: session),
+      );
 }
 
-class _IsoScannerScreenState extends State<IsoScannerScreen> {
+class _IsoScannerBody extends StatefulWidget {
+  const _IsoScannerBody({required this.session, this.initialScan});
+  final LocalRecordSession session;
+  final AiScanResult? initialScan;
+  @override
+  State<_IsoScannerBody> createState() => _IsoScannerScreenState();
+}
+
+class _IsoScannerScreenState extends State<_IsoScannerBody> {
+  late final _scans = IsoScanDao(captureOwner: widget.session.captureOwner);
+  bool _readingSaved = false;
   String? _imagePath;
   final _projectName = TextEditingController();
 
@@ -158,7 +177,7 @@ class _IsoScannerScreenState extends State<IsoScannerScreen> {
 
   Future<void> _loadSavedScans() async {
     try {
-      final list = await IsoScanDao().listRecent(limit: 10);
+      final list = await _scans.listRecent(limit: 10);
       if (!mounted) return;
       setState(() => _savedScans = list);
     } catch (e) {
@@ -176,23 +195,28 @@ class _IsoScannerScreenState extends State<IsoScannerScreen> {
     String? kept;
     if (photoPath != null) {
       try {
-        kept = await persistPickedHeatPhoto(photoPath);
+        kept = await persistPickedHeatPhoto(photoPath, independentCopy: true);
       } catch (e) {
         debugPrint('ISO scanner: keeping the photo failed: $e');
       }
     }
     try {
       final name = _projectName.text.trim();
-      await IsoScanDao().insert(IsoScanRecord(
+      await _scans.insert(IsoScanRecord(
         id: const Uuid().v4(),
         name: name.isEmpty ? result.titleBlock.lineNumber : name,
         imagePath: kept,
         envelopeJson: jsonEncode(envelope),
         createdAt: DateTime.now().millisecondsSinceEpoch,
       ));
-      if (kept != null && mounted) setState(() => _imagePath = kept);
+      if (!mounted || !widget.session.isCurrent) return;
+      setState(() {
+        _readingSaved = true;
+        if (kept != null) _imagePath = kept;
+      });
       await _loadSavedScans();
     } catch (e) {
+      if (kept != null) await deleteUnusedHeatPhoto(kept);
       debugPrint('ISO scanner: storing the scan failed: $e');
     }
   }
@@ -209,11 +233,12 @@ class _IsoScannerScreenState extends State<IsoScannerScreen> {
     final photo = r.imagePath;
     setState(() {
       _lastScan = scan;
+      _readingSaved = true;
       _imagePath = (photo != null && File(photo).existsSync()) ? photo : null;
       _aiStatus = null;
-      if (_projectName.text.trim().isEmpty && (r.name ?? '').isNotEmpty) {
-        _projectName.text = r.name!;
-      }
+      final storedName = (r.name ?? '').trim();
+      _projectName.text = _lineName(storedName.isEmpty ? scan.titleBlock.lineNumber : storedName);
+      _viewer.value = Matrix4.identity();
     });
   }
 
@@ -224,7 +249,7 @@ class _IsoScannerScreenState extends State<IsoScannerScreen> {
       _toast(_tr('Nie ma zapisanych skanów.', 'There are no stored scans.'));
       return;
     }
-    final picked = await showModalBottomSheet<IsoScanRecord>(
+    final picked = await showOwnerBoundBottomSheet<IsoScanRecord>(
       context: context,
       backgroundColor: _kCard,
       builder: (ctx) => SafeArea(
@@ -343,8 +368,11 @@ class _IsoScannerScreenState extends State<IsoScannerScreen> {
       }
 
       setState(() {
+        if (_lastScan != null) _projectName.clear();
+        _viewer.value = Matrix4.identity();
         _imagePath = path;
         _aiStatus = null;
+        _readingSaved = false;
         _lastScan = null; // a new photo invalidates the previous AI read
       });
     } catch (_) {
@@ -470,7 +498,8 @@ class _IsoScannerScreenState extends State<IsoScannerScreen> {
       await _persistScan(result, path);
       if (!mounted) return;
 
-      await Haptic.saved();
+      if (_readingSaved) await Haptic.saved();
+      if (!mounted || !widget.session.isCurrent) return;
       setState(() {
         _aiBusy = false;
         _aiStatus = _tr(
@@ -483,6 +512,10 @@ class _IsoScannerScreenState extends State<IsoScannerScreen> {
         );
       });
 
+      if (!_readingSaved) {
+        _toast(_tr('Odczyt jest dostępny na ekranie, ale nie udało się go zapisać w historii.',
+            'The reading is on screen but could not be saved to history.'));
+      }
       // If there are uncertainties or missing inputs, prompt the user.
       if (result.needsUserInput.isNotEmpty || result.uncertainty.isNotEmpty) {
         await _showAiReview(result);
@@ -536,18 +569,12 @@ class _IsoScannerScreenState extends State<IsoScannerScreen> {
     _toast(message);
   }
 
-  /// The one error the rest of this app never produces.
-  ///
-  /// Every other tool works in flight mode, so "no connection" has to be
-  /// said in full here — otherwise a fitter in a cellar reads a failed scan
-  /// as a broken app and stops trusting the numbers it does have.
+  /// Explain the connection requirement and the available manual alternative.
   String _offlineMessage() => _tr(
-        'Brak połączenia z internetem. Skan rysunku to jedyna funkcja, która '
-            'go wymaga — reszta aplikacji działa offline. Wpisz wymiary '
-            'ręcznie albo spróbuj w zasięgu.',
-        'No internet connection. Scanning a drawing is the only feature that '
-            'needs one — the rest of the app works offline. Type the '
-            'dimensions in by hand, or try again in coverage.',
+        'Brak połączenia z internetem. Analiza rysunku wymaga połączenia. '
+            'Wpisz wymiary ręcznie albo spróbuj ponownie w zasięgu.',
+        'No internet connection. Drawing analysis needs a connection. '
+            'Enter the dimensions manually or try again when connected.',
       );
 
   /// Turns an HTTP failure into something a fitter can act on.
@@ -610,15 +637,19 @@ class _IsoScannerScreenState extends State<IsoScannerScreen> {
     // P1-13: AI-returned line numbers occasionally carry embedded CR/LF from
     // multi-line OCR. Strip them and clamp to the same 80-char ceiling the
     // _projectName field enforces so the auto-fill stays within bounds.
-    final tbLineRaw = result.titleBlock.lineNumber;
-    final tbLine = tbLineRaw?.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
-    if ((tbLine ?? '').isNotEmpty && _projectName.text.trim().isEmpty) {
-      final clamped = tbLine!.length > 80 ? tbLine.substring(0, 80) : tbLine;
-      _projectName.text = clamped;
+    final name = _lineName(result.titleBlock.lineNumber);
+    if (name.isNotEmpty && _projectName.text.trim().isEmpty) {
+      _projectName.text = name;
     }
     setState(() {
+      _readingSaved = false;
       _lastScan = result;
     });
+  }
+
+  String _lineName(String? value) {
+    final name = (value ?? '').replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+    return name.length > 80 ? name.substring(0, 80) : name;
   }
 
   /// Bottom-sheet review of AI findings — the key UX moment.
@@ -629,7 +660,7 @@ class _IsoScannerScreenState extends State<IsoScannerScreen> {
   /// with one-tap accept. Hygienic / BPE drawings get a hint about
   /// orbital welds skipping the take-out catalogue entirely.
   Future<void> _showAiReview(AiScanResult result) async {
-    await showModalBottomSheet<void>(
+    await showOwnerBoundBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: _kCard,
@@ -836,8 +867,8 @@ class _IsoScannerScreenState extends State<IsoScannerScreen> {
   }
 
   Future<bool> _confirmDiscard() async {
-    final stored = _lastScan?.envelope != null;
-    final ok = await showDialog<bool>(
+    final stored = _readingSaved;
+    final ok = await showOwnerBoundDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(_tr('Wyjść ze skanera?', 'Leave the scanner?')),
@@ -880,7 +911,7 @@ class _IsoScannerScreenState extends State<IsoScannerScreen> {
     Haptic.tap();
     final name = _projectName.text.trim();
     Navigator.of(context).push(
-      MaterialPageRoute(
+      ownerBoundPageRoute(
         builder: (_) => ScanReviewScreen(
           scan: scan,
           suggestedName: name.isEmpty ? null : name,
@@ -932,12 +963,9 @@ class _IsoScannerScreenState extends State<IsoScannerScreen> {
                       'Today\'s scan budget is used up — it resets after '
                           'midnight. Stored scans reopen without it.',
                     )
-                  : _tr(
-                      'Skan wymaga internetu (reszta aplikacji działa '
-                          'offline).',
-                      'Scanning needs internet (the rest of the app works '
-                          'offline).',
-                    ),
+                  : _lastScan != null
+                      ? _tr('Ten odczyt jest dostępny offline.', 'This reading is available offline.')
+                      : _tr('Analiza nowego rysunku wymaga internetu.', 'Analysing a new drawing needs the internet.'),
               style: TextStyle(
                 fontSize: 11.5,
                 color: exhausted ? _kRed : _kSec,
@@ -1115,7 +1143,7 @@ class _IsoScannerScreenState extends State<IsoScannerScreen> {
         if (discard && mounted) nav.pop();
       },
       child: Scaffold(
-        appBar: AppBar(
+        appBar: workshopAppBar(context,
           title: Text(_tr('Skaner izometryku', 'Isometric scanner')),
           actions: [
             // The big one: ask Claude Vision to read the drawing.
@@ -1151,11 +1179,22 @@ class _IsoScannerScreenState extends State<IsoScannerScreen> {
             ),
           ],
         ),
-        body: LayoutBuilder(
+        body: WorkspaceBody(maxWidth: 1280, child: LayoutBuilder(
             builder: (context, viewport) => SingleChildScrollView(
                   child: Column(
                     children: [
                       // ── Image viewer / pick button ─────────────────────────────────
+                      if (_lastScan != null && _imagePath == null)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                          child: Row(children: [
+                            const Icon(Icons.description_outlined, color: _kBlue, size: 20),
+                            const SizedBox(width: 8),
+                            Expanded(child: Text(_tr('Odczyt bez zdjęcia', 'Reading without a photo'))),
+                            TextButton(onPressed: _pickImage, child: Text(_tr('Nowy skan','New scan'))),
+                          ]),
+                        )
+                      else
                       SizedBox(
                         height: (viewport.maxHeight * .4).clamp(180.0, 500.0),
                         child: Container(
@@ -1290,7 +1329,7 @@ class _IsoScannerScreenState extends State<IsoScannerScreen> {
                       ),
                     ],
                   ),
-                )),
+                ))),
       ),
     );
   }
@@ -1323,22 +1362,6 @@ class _PickEmpty extends StatelessWidget {
             onPressed: onPick,
             icon: const Icon(Icons.photo_camera_outlined),
             label: Text(tr('Wybierz zdjęcie', 'Choose photo')),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            tr(
-                'Zoom dwoma palcami • przeciągaj jednym palcem',
-                'Pinch to zoom • drag with one finger'),
-            style: const TextStyle(color: _kMuted, fontSize: 11),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            tr(
-                'Analiza AI wymaga internetu — reszta aplikacji działa offline.',
-                'AI analysis needs internet — the rest of the app works offline.'),
-            style: const TextStyle(color: _kBlue, fontSize: 11),
-            textAlign: TextAlign.center,
           ),
         ],
       ),
@@ -1379,6 +1402,27 @@ class _ImageViewer extends StatelessWidget {
                 // duzo mniej pamieci, a zoom (do 8x) nadal ostry. (Play:
                 // "probkowanie w dol bitmap")
                 cacheWidth: 2048,
+                semanticLabel: tr('Zdjęcie izometryku', 'Isometric drawing photo'),
+                errorBuilder: (context, error, stack) => Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.broken_image_outlined, color: _kMuted, size: 36),
+                      const SizedBox(height: 10),
+                      Text(
+                        tr('Nie udało się odczytać tego zdjęcia.',
+                            'This photo could not be opened.'),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: _kSec),
+                      ),
+                      TextButton(
+                        onPressed: onChange,
+                        child: Text(tr('Wybierz inne zdjęcie', 'Choose another photo')),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -1430,49 +1474,30 @@ class _TitleBlockStrip extends StatelessWidget {
     ];
     if (chips.isEmpty) return const SizedBox.shrink();
     return Container(
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
       decoration: const BoxDecoration(
         color: _kCard,
         border: Border(top: BorderSide(color: _kBorder)),
       ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            const Icon(Icons.fact_check_outlined,
-                size: 14, color: _kOrange),
-            const SizedBox(width: 6),
-            for (final c in chips)
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: _kBlue.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(
-                        color: _kBlue.withValues(alpha: 0.35)),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text('${c.$1}: ',
-                          style: const TextStyle(
-                              color: _kSec,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700)),
-                      Text(c.$2,
-                          style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700)),
-                    ],
-                  ),
-                ),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        children: [
+          for (final entry in chips)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: _kBlue.withValues(alpha: .12),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: _kBlue.withValues(alpha: .35)),
               ),
-          ],
-        ),
+              child: Text.rich(TextSpan(children: [
+                TextSpan(text: '${entry.$1}: ', style: const TextStyle(color: _kSec)),
+                TextSpan(text: entry.$2, style: const TextStyle(color: Colors.white)),
+              ]), style: const TextStyle(fontSize: 12,fontWeight: FontWeight.w700)),
+            ),
+        ],
       ),
     );
   }
@@ -1617,9 +1642,13 @@ class _ReadDimensionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final raw = segment.rawDimension?.trim();
     final mm = segment.dimensionMm;
-    final shown = (raw != null && raw.isNotEmpty)
-        ? raw
-        : (mm != null ? '${mm.toStringAsFixed(mm == mm.roundToDouble() ? 0 : 1)} mm' : '—');
+    final hasRaw = raw != null && raw.isNotEmpty;
+    final hasMm = mm != null && mm.isFinite;
+    final normalized = hasMm ? decimalInputText(mm).replaceFirst(RegExp(r'\.0$'), '') : null;
+    final samePlainMm = hasRaw && hasMm && parseDecimal(raw) == mm;
+    final showConversion = hasRaw && hasMm && !samePlainMm &&
+        !RegExp(r'\bmm\b',caseSensitive:false).hasMatch(raw);
+    final shown = hasRaw ? raw : normalized ?? '—';
     final (Color c, String conf) = switch (segment.confidence) {
       AiConfidence.high => (_kSec, tr('pewny', 'sure')),
       AiConfidence.medium => (const Color(0xFFFFC44D), tr('średnio pewny', 'medium')),
@@ -1643,14 +1672,17 @@ class _ReadDimensionRow extends StatelessWidget {
           Text('ISO ',
               style: const TextStyle(
                   color: _kSec, fontSize: 12, fontWeight: FontWeight.w700)),
-          Expanded(
-            child: Text(shown,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800)),
-          ),
+          Expanded(child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 4, children: [
+                Text(shown, style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w800)),
+                if (samePlainMm || (!hasRaw && hasMm)) const Text('mm', style: TextStyle(color: _kSec, fontSize: 13)),
+              ]),
+              if (showConversion) Text('$normalized mm', style: const TextStyle(color: _kSec, fontSize: 13)),
+            ],
+          )),
+          const SizedBox(width: 6),
           Text(conf,
               style: TextStyle(
                   color: c, fontSize: 12, fontWeight: FontWeight.w700)),

@@ -1,3 +1,4 @@
+import '../utils/decimal_input_text.dart';
 import '../database/component_heat_dao.dart';
 import '../database/component_library_dao.dart';
 import '../database/project_dao.dart';
@@ -188,8 +189,8 @@ class MaterialListBuilder {
       for (final g in summary.groups)
         MaterialItem(
           category: 'PIPE',
-          description: 'Pipe Ø${g.diameterMm.toStringAsFixed(1)} x '
-              '${g.wallMm.toStringAsFixed(1)}',
+          description: 'Pipe Ø${decimalInputText(g.diameterMm)} x '
+              '${decimalInputText(g.wallMm)}',
           totalLengthMm: g.cutsMm
               .where((c) => c.isFinite && c > 0)
               .fold<double>(0, (s, c) => s + c),
@@ -211,7 +212,7 @@ class MaterialListBuilder {
     required bool libraryEntryMissing,
   }) {
     final axial = kind == 'axial';
-    final dia = diameterMm == null ? '' : ' Ø${diameterMm.toStringAsFixed(1)}';
+    final dia = diameterMm == null ? '' : ' Ø${decimalInputText(diameterMm)}';
     final takeout = axial && takeoutMm != null && takeoutMm > 0
         ? ' · C-E ${takeoutMm.toStringAsFixed(1)} mm'
         : '';

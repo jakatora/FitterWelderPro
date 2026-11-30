@@ -2,9 +2,12 @@
 // i godzin, które naprawdę da się zafakturować. Otwarta z wyceny zwraca
 // stawkę (Navigator.pop) do pola „Stawka spawacza".
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/local_record_scope.dart';
 
 import '../../assistant/core/tool_bridge.dart';
 import '../../domain/quotes/hourly_rate.dart';
@@ -17,7 +20,7 @@ import '../../utils/haptic.dart';
 import '../../widgets/readout.dart';
 import 'quote_widgets.dart';
 
-class HourlyRatePage extends StatefulWidget {
+class HourlyRatePage extends StatelessWidget {
   /// `true` — strona otwarta z wyceny / ustawień: pokazuje „Użyj tej
   /// stawki" i zwraca ją przez Navigator.pop.
   final bool pickMode;
@@ -30,27 +33,41 @@ class HourlyRatePage extends StatefulWidget {
   });
 
   @override
-  State<HourlyRatePage> createState() => _HourlyRatePageState();
+  Widget build(BuildContext context) => LocalRecordScope(
+        restartOnAccountChange: !pickMode,
+        builder: (_, session) =>
+            _HourlyRateForm(store: store, pickMode: pickMode, session: session),
+      );
 }
 
-class _HourlyRatePageState extends State<HourlyRatePage>
-    with ToolHandleHost<HourlyRatePage>
+class _HourlyRateForm extends StatefulWidget {
+  const _HourlyRateForm(
+      {required this.store, required this.pickMode, required this.session});
+  final HourlyRateStore store;
+  final bool pickMode;
+  final LocalRecordSession session;
+
+  @override
+  State<_HourlyRateForm> createState() => _HourlyRatePageState();
+}
+
+class _HourlyRatePageState extends State<_HourlyRateForm>
+    with ToolHandleHost<_HourlyRateForm>
     implements InputToolHandle {
   HourlyRateInput _in = const HourlyRateInput();
   bool _loading = true;
+  bool _loadFailed = false;
+  int _revision = 0;
+  int _enqueued = 0;
+  Future<void> _writes = Future.value();
   Timer? _save;
   int _gen = 0;
 
   @override
   String get toolId => 'hourly_rate';
   @override
-  Set<String> get supportedFields => const {
-        'net_income',
-        'tax_base',
-        'tax_pct',
-        'work_days',
-        'hours_per_day'
-      };
+  Set<String> get supportedFields =>
+      const {'net_income', 'tax_base', 'tax_pct', 'work_days', 'hours_per_day'};
   @override
   Map<String, Object?> get inputFields => Map.unmodifiable({
         'net_income': _in.netIncome,
@@ -68,7 +85,7 @@ class _HourlyRatePageState extends State<HourlyRatePage>
   @override
   Future<Set<String>> apply(Map<String, Object?> fields) async {
     if (!mounted ||
-        _loading ||
+        (_loading || _loadFailed) ||
         fields.keys.any((k) => !supportedFields.contains(k))) {
       return fields.keys.toSet();
     }
@@ -77,9 +94,8 @@ class _HourlyRatePageState extends State<HourlyRatePage>
             (fields[key] as num) >= 0
         ? (fields[key] as num).toDouble()
         : null;
-    final base = TaxBase.values
-        .where((b) => b.name == fields['tax_base'])
-        .firstOrNull;
+    final base =
+        TaxBase.values.where((b) => b.name == fields['tax_base']).firstOrNull;
     final rejected = <String>{
       for (final key in const [
         'net_income',
@@ -111,31 +127,61 @@ class _HourlyRatePageState extends State<HourlyRatePage>
   @override
   void dispose() {
     _save?.cancel();
-    unawaited(widget.store.save(_in));
+    _saveLatest();
     super.dispose();
   }
 
   Future<void> _load() async {
-    HourlyRateInput i;
     try {
-      i = await widget.store.load();
+      final value = await widget.store.load();
+      if (!mounted || !widget.session.isCurrent) return;
+      setState(() {
+        _in = value;
+        _loading = false;
+        _loadFailed = false;
+        _gen++;
+      });
+      markReady();
     } catch (_) {
-      i = const HourlyRateInput();
+      if (!mounted || !widget.session.isCurrent) return;
+      setState(() {
+        _loading = false;
+        _loadFailed = true;
+      });
     }
-    if (!mounted) return;
-    setState(() {
-      _in = i;
-      _loading = false;
-      _gen++;
+  }
+
+  void _saveLatest() {
+    final revision = _revision, session = widget.session;
+    if (_enqueued == revision || !session.isCurrent) return;
+    final value = _in, store = widget.store;
+    _enqueued = revision;
+    _writes = _writes.then((_) async {
+      if (!session.isCurrent || revision != _revision) return;
+      try {
+        await store.save(value);
+      } catch (_) {
+        if (!mounted || !session.isCurrent || revision != _revision) return;
+        _enqueued = -1;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(context.tr(
+              pl: 'Nie udało się zapisać stawki.',
+              en: 'Could not save the rate.')),
+          action: SnackBarAction(
+              label: context.tr(pl: 'Ponów', en: 'Retry'),
+              onPressed: _saveLatest),
+        ));
+      }
     });
-    markReady();
   }
 
   void _set(HourlyRateInput i) {
-    setState(() => _in = i);
+    setState(() {
+      _in = i;
+      _revision++;
+    });
     _save?.cancel();
-    _save = Timer(const Duration(milliseconds: 500),
-        () => unawaited(widget.store.save(_in)));
+    _save = Timer(const Duration(milliseconds: 500), _saveLatest);
   }
 
   Key _k(String id) => ValueKey('hr-$id-$_gen');
@@ -163,12 +209,32 @@ class _HourlyRatePageState extends State<HourlyRatePage>
   @override
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
-    if (_loading) {
+    if (_loading || _loadFailed) {
       return Scaffold(
-        appBar: AppBar(
+        appBar: workshopAppBar(context,
             title: Text(context.tr(
                 pl: 'Ile brać za godzinę?', en: 'What to charge per hour?'))),
-        body: const Center(child: CircularProgressIndicator(color: kArc)),
+        body: WorkspaceBody(
+            child: Center(
+                child: _loading
+                    ? const CircularProgressIndicator(color: kArc)
+                    : Padding(
+                        padding: const EdgeInsets.all(20),
+                        child:
+                            Column(mainAxisSize: MainAxisSize.min, children: [
+                          Text(context.tr(
+                              pl: 'Nie udało się odczytać zapisanych stawek.',
+                              en: 'Could not load the saved rates.')),
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                              icon: const Icon(Icons.refresh),
+                              onPressed: () {
+                                setState(() => _loading = true);
+                                unawaited(_load());
+                              },
+                              label: Text(context.tr(
+                                  pl: 'Spróbuj ponownie', en: 'Try again'))),
+                        ])))),
       );
     }
     final r = computeHourlyRate(_in);
@@ -177,11 +243,13 @@ class _HourlyRatePageState extends State<HourlyRatePage>
         ? const [12.0, 19.0, 32.0]
         : const [5.5, 8.5, 12.0, 15.0];
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(
+        context,
         title: Text(context.tr(
             pl: 'Ile brać za godzinę?', en: 'What to charge per hour?')),
       ),
-      body: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
@@ -435,7 +503,7 @@ class _HourlyRatePageState extends State<HourlyRatePage>
                 const TextStyle(fontSize: 11.5, color: kTextMut, height: 1.4),
           ),
         ],
-      ),
+      )),
     );
   }
 }

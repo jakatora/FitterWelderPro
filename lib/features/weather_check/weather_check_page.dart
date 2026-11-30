@@ -5,6 +5,7 @@
 // Logika i źródła: lib/domain/welding/weather_conditions.dart. Dane wpisuje
 // spawacz — ekran nie pobiera pogody z internetu.
 
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -25,6 +26,8 @@ import '../quotes/quote_widgets.dart';
 import 'weather_check_store.dart';
 import 'weather_history_view.dart';
 import 'weather_thresholds_view.dart';
+import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 
 /// Udostępnienie tekstu — wstrzykiwane w testach.
 typedef WeatherShareText = Future<void> Function(String text, String subject);
@@ -525,7 +528,7 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody>
     final a =
         read.input == null ? null : assessWeather(read.input!, _thresholds);
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(
             context.tr(pl: 'Warunki do spawania', en: 'Welding conditions')),
         actions: [
@@ -558,7 +561,7 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody>
       bottomNavigationBar: _verdictBar(a),
       // Ekran jest krótki — budujemy go całego (nie ListView), żeby
       // „Szczegóły” z paska zawsze miały dokąd przewinąć.
-      body: SingleChildScrollView(
+      body: WorkspaceBody(child: SingleChildScrollView(
         key: const ValueKey('wx-list'),
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -618,7 +621,7 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody>
             ),
           ],
         ),
-      ),
+      )),
     );
   }
 
@@ -651,9 +654,9 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody>
         ? (
             kTextSec,
             Icons.edit_note,
-            context.tr(
-                pl: 'Uzupełnij pomiar, żeby zobaczyć werdykt',
-                en: 'Complete the measurement to see the verdict'),
+            FieldCaption.expandedFor(context)
+                ? context.tr(pl: 'Uzupełnij pomiar', en: 'Complete the measurement')
+                : context.tr(pl: 'Uzupełnij pomiar, żeby zobaczyć werdykt', en: 'Complete the measurement to see the verdict'),
           )
         : switch (a.verdict) {
             WeatherVerdict.go => (
@@ -761,20 +764,24 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody>
     bool signed = false,
     VoidCallback? onChanged,
   }) =>
-      TextField(
-        key: key,
-        controller: c,
-        keyboardType: numberKeyboard(signed: signed),
-        inputFormatters: numberInputFormatters(signed: signed),
-        onChanged: (_) => (onChanged ?? _changed)(),
-        decoration: InputDecoration(
-          labelText: label,
-          suffixText: unit,
-          helperText: helper,
-          hintText: hint,
-          helperMaxLines: 4,
-          isDense: true,
-          border: const OutlineInputBorder(),
+      FieldCaption(
+        label: label,
+        helper: helper,
+        builder: (fieldLabel, fieldHelper) => TextField(
+          key: key,
+          controller: c,
+          keyboardType: numberKeyboard(signed: signed),
+          inputFormatters: numberInputFormatters(signed: signed),
+          onChanged: (_) => (onChanged ?? _changed)(),
+          decoration: InputDecoration(
+            labelText: fieldLabel,
+            suffixText: unit,
+            helperText: fieldHelper,
+            hintText: hint,
+            helperMaxLines: 4,
+            isDense: true,
+            border: const OutlineInputBorder(),
+          ),
         ),
       );
 
@@ -830,8 +837,8 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody>
         _field(
           _surface,
           context.tr(
-              pl: 'Temperatura powierzchni materiału (opcjonalnie)',
-              en: 'Base metal surface temperature (optional)'),
+              pl: 'Temperatura powierzchni materiału',
+              en: 'Base metal surface temperature'),
           key: const ValueKey('wx-surface'),
           unit: '°C',
           signed: true,
@@ -1044,8 +1051,8 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody>
         _field(
           _wps,
           context.tr(
-              pl: 'Minimalne podgrzewanie z WPS (opcjonalnie)',
-              en: 'Minimum preheat from the WPS (optional)'),
+              pl: 'Min. podgrzewanie z WPS',
+              en: 'Minimum WPS preheat'),
           key: const ValueKey('wx-wps'),
           unit: '°C',
           signed: true,
@@ -1333,20 +1340,25 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody>
   Widget _saveSection(WeatherAssessment a) => QuoteSection(
         title: context.tr(pl: 'Zapis i udostępnianie', en: 'Save and share'),
         children: [
-          TextField(
-            key: const ValueKey('wx-place'),
-            controller: _place,
-            textCapitalization: TextCapitalization.sentences,
-            maxLength: 120,
-            decoration: InputDecoration(
-              labelText: context.tr(
-                  pl: 'Miejsce / opis (opcjonalnie)',
-                  en: 'Location / description (optional)'),
-              hintText: context.tr(
+          FieldCaption(
+            label: context.tr(
+              pl: 'Miejsce / opis (opcjonalnie)',
+              en: 'Location / description (optional)',
+            ),
+            builder: (fieldLabel, _) => TextField(
+              key: const ValueKey('wx-place'),
+              controller: _place,
+              textCapitalization: TextCapitalization.sentences,
+              maxLength: 120,
+              decoration: InputDecoration(
+                labelText: fieldLabel,
+                hintText: context.tr(
                   pl: 'np. Estakada E-3, spoina 12',
-                  en: 'e.g. Pipe rack E-3, weld 12'),
-              isDense: true,
-              border: const OutlineInputBorder(),
+                  en: 'e.g. Pipe rack E-3, weld 12',
+                ),
+                isDense: true,
+                border: const OutlineInputBorder(),
+              ),
             ),
           ),
           const SizedBox(height: 8),

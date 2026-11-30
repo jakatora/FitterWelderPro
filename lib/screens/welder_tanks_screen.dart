@@ -1,3 +1,4 @@
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 
 import '../assistant/core/tool_bridge.dart';
@@ -9,6 +10,10 @@ import '../services/tandem_tig_estimate.dart';
 import 'welder_pipes_screen.dart';
 import '../widgets/help_button.dart';
 import '../widgets/number_field.dart';
+import '../widgets/workspace_body.dart';
+import '../widgets/field_pair.dart';
+import '../widgets/empty_state.dart';
+import '../widgets/field_caption.dart';
 
 /// WELDER -> Zbiorniki
 ///
@@ -30,7 +35,6 @@ class _WelderTanksScreenState extends State<WelderTanksScreen> with SingleTicker
   void initState() {
     super.initState();
     _tab = TabController(length: 2, vsync: this);
-    _tab.addListener(() => setState(() {}));
   }
 
   @override
@@ -42,8 +46,8 @@ class _WelderTanksScreenState extends State<WelderTanksScreen> with SingleTicker
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text(_tr('ZBIORNIKI', 'TANKS')),
+      appBar: workshopAppBar(context,
+        title: Text(_tr('Parametry zbiorników', 'Tank parameters')),
         actions: [
           HelpButton(help: kHelpWelderTanks),
           IconButton(
@@ -60,13 +64,13 @@ class _WelderTanksScreenState extends State<WelderTanksScreen> with SingleTicker
           ],
         ),
       ),
-      body: TabBarView(
+      body: WorkspaceBody(child: TabBarView(
         controller: _tab,
         children: const [
           _TandemTab(),
           _ApprovedTab(),
         ],
-      ),
+      )),
     );
   }
 }
@@ -82,6 +86,8 @@ class _TandemTabState extends State<_TandemTab>
     with ToolHandleHost<_TandemTab>
     implements InputToolHandle {
   final _dao = TandemTigParamDao();
+  (double, double, String, String, double?, double?)? _lastInput;
+  Future<TandemEstimate>? _estimate;
 
   @override
   String get toolId => 'welder_tanks';
@@ -160,8 +166,7 @@ class _TandemTabState extends State<_TandemTab>
   Widget build(BuildContext context) {
     final t1 = _parseD(_t1Ctrl.text);
     final t2 = _parseD(_t2Ctrl.text);
-    final tEff = (t1 > t2 ? t1 : t2);
-    final gap = _parseD(_gapCtrl.text);
+    final gap = parseDecimal(_gapCtrl.text);
 
     return ListView(
       padding: EdgeInsets.fromLTRB(12, 12, 12, 12 + MediaQuery.viewPaddingOf(context).bottom),
@@ -172,7 +177,7 @@ class _TandemTabState extends State<_TandemTab>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(_tr('Tandem TIG (SS) - 2 osoby', 'Tandem TIG (SS) - 2 people'), style: const TextStyle(fontWeight: FontWeight.w600)),
+                Text(_tr('Tandem TIG · stal nierdzewna', 'Tandem TIG · stainless steel'), style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
                 const SizedBox(height: 10),
                 SegmentedButton<String>(
                   segments: [
@@ -188,73 +193,98 @@ class _TandemTabState extends State<_TandemTab>
                   ),
                 ),
                 const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _t1Ctrl,
-                        keyboardType: numberKeyboard(),
-                        inputFormatters: numberInputFormatters(),
-                        decoration: InputDecoration(labelText: _tr('Ścianka 1 (t1) [mm]', 'Wall 1 (t1) [mm]')),
-                        onChanged: (_) => setState(() {}),
-                      ),
+                FieldPair(
+                  left: FieldCaption(
+                    label: _tr('Ścianka 1 (t1) [mm]', 'Wall 1 (t1) [mm]'),
+                    builder: (fieldLabel, _) => TextField(
+                      controller: _t1Ctrl,
+                      keyboardType: numberKeyboard(),
+                      inputFormatters: numberInputFormatters(),
+                      decoration: InputDecoration(labelText: fieldLabel),
+                      onChanged: (_) => setState(() {}),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextField(
-                        controller: _t2Ctrl,
-                        keyboardType: numberKeyboard(),
-                        inputFormatters: numberInputFormatters(),
-                        decoration: InputDecoration(labelText: _tr('Ścianka 2 (t2) [mm]', 'Wall 2 (t2) [mm]')),
-                        onChanged: (_) => setState(() {}),
-                      ),
+                  ),
+                  right: FieldCaption(
+                    label: _tr('Ścianka 2 (t2) [mm]', 'Wall 2 (t2) [mm]'),
+                    builder: (fieldLabel, _) => TextField(
+                      controller: _t2Ctrl,
+                      keyboardType: numberKeyboard(),
+                      inputFormatters: numberInputFormatters(),
+                      decoration: InputDecoration(labelText: fieldLabel),
+                      onChanged: (_) => setState(() {}),
                     ),
-                  ],
+                  ),
                 ),
                 const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  key: ValueKey('tandem-joint-$_jointType'),
-                  initialValue: _jointType,
-                  isExpanded: true,
-                  items: [
-                    DropdownMenuItem(value: 'BUTT', child: Text(_tr('Na styk (bez szczeliny)', 'Butt joint (no gap)'))),
-                    DropdownMenuItem(value: 'GAP', child: Text(_tr('Na szczelinę', 'Gap joint'))),
-                    DropdownMenuItem(value: 'BEVEL', child: Text(_tr('Fazowane (land)', 'Bevelled (land)'))),
-                  ],
-                  onChanged: (v) => setState(() {
-                    _jointType = v ?? 'BUTT';
-                    if (_jointType == 'GAP' && _parseD(_gapCtrl.text) <= 0) {
-                      _gapCtrl.text = '3.0';
-                    }
-                    if (_jointType == 'BUTT') {
-                      _gapCtrl.text = '0.0';
-                    }
-                  }),
-                  decoration: InputDecoration(labelText: _tr('Typ złącza', 'Joint type')),
+                FieldCaption(
+                  label: _tr('Typ złącza', 'Joint type'),
+                  builder: (fieldLabel, _) => DropdownButtonFormField<String>(
+                    isDense: !FieldCaption.expandedFor(context),
+                    itemHeight: FieldCaption.expandedFor(context)
+                        ? null
+                        : kMinInteractiveDimension,
+                    key: ValueKey('tandem-joint-$_jointType'),
+                    initialValue: _jointType,
+                    isExpanded: true,
+                    items: [
+                      DropdownMenuItem(
+                        value: 'BUTT',
+                        child: Text(_tr('Na styk (bez szczeliny)', 'Butt joint (no gap)')),
+                      ),
+                      DropdownMenuItem(
+                        value: 'GAP',
+                        child: Text(_tr('Na szczelinę', 'Gap joint')),
+                      ),
+                      DropdownMenuItem(
+                        value: 'BEVEL',
+                        child: Text(_tr('Fazowane (land)', 'Bevelled (land)')),
+                      ),
+                    ],
+                    onChanged: (v) => setState(() {
+                      _jointType = v ?? 'BUTT';
+                      if (_jointType == 'GAP' && _parseD(_gapCtrl.text) <= 0) {
+                        _gapCtrl.text = '3.0';
+                      }
+                      if (_jointType == 'BUTT') {
+                        _gapCtrl.text = '0.0';
+                      }
+                    }),
+                    decoration: InputDecoration(labelText: fieldLabel),
+                  ),
                 ),
                 if (_jointType != 'BUTT') ...[
                   const SizedBox(height: 10),
-                  TextField(
-                    controller: _gapCtrl,
-                    keyboardType: numberKeyboard(),
-                    inputFormatters: numberInputFormatters(),
-                    decoration: InputDecoration(labelText: _tr('Szczelina [mm]', 'Gap [mm]')),
-                    onChanged: (_) => setState(() {}),
+                  FieldCaption(
+                    label: _tr('Szczelina [mm]', 'Gap [mm]'),
+                    builder: (fieldLabel, _) => TextField(
+                      controller: _gapCtrl,
+                      keyboardType: numberKeyboard(),
+                      inputFormatters: numberInputFormatters(),
+                      decoration: InputDecoration(labelText: fieldLabel),
+                      onChanged: (_) => setState(() {}),
+                    ),
                   ),
                 ],
                 if (_jointType == 'BEVEL') ...[
                   const SizedBox(height: 10),
-                  DropdownButtonFormField<double>(
-                    key: ValueKey('tandem-land-$_land'),
-                    initialValue: _land,
-                    isExpanded: true,
-                    items: const [
-                      DropdownMenuItem(value: 1.0, child: Text('Land 1 mm')),
-                      DropdownMenuItem(value: 2.0, child: Text('Land 2 mm')),
-                      DropdownMenuItem(value: 3.0, child: Text('Land 3 mm')),
-                    ],
-                    onChanged: (v) => setState(() => _land = v ?? 3.0),
-                    decoration: InputDecoration(labelText: _tr('Land (mm)', 'Land (mm)')),
+                  FieldCaption(
+                    label: _tr('Land (mm)', 'Land (mm)'),
+                    builder: (fieldLabel, _) => DropdownButtonFormField<double>(
+                      isDense: !FieldCaption.expandedFor(context),
+                      itemHeight: FieldCaption.expandedFor(context)
+                          ? null
+                          : kMinInteractiveDimension,
+                      key: ValueKey('tandem-land-$_land'),
+                      initialValue: _land,
+                      isExpanded: true,
+                      items: const [
+                        DropdownMenuItem(value: 1.0, child: Text('Land 1 mm')),
+                        DropdownMenuItem(value: 2.0, child: Text('Land 2 mm')),
+                        DropdownMenuItem(value: 3.0, child: Text('Land 3 mm')),
+                      ],
+                      onChanged: (v) => setState(() => _land = v ?? 3.0),
+                      decoration: InputDecoration(labelText: fieldLabel),
+                    ),
                   ),
                 ],
               ],
@@ -263,43 +293,64 @@ class _TandemTabState extends State<_TandemTab>
         ),
         const SizedBox(height: 12),
 
-        FutureBuilder<_TandemResult>(
-          future: (tEff > 0)
-              ? _calcTandem(
-                  t1: t1,
-                  t2: t2,
-                  position: _position,
-                  jointType: _jointType,
-                  landMm: _jointType == 'BEVEL' ? _land : null,
-                  gapMm: gap,
-                )
-              : Future.value(_TandemResult.none(_tr('Podaj grubości ścianek.', 'Enter wall thicknesses.'))),
-          builder: (context, snap) {
-            final r = snap.data ?? const _TandemResult.none('...');
-            return _TandemResultCard(result: r);
-          },
-        ),
+        _resultView(t1, t2, gap),
       ],
     );
   }
 
-  Future<_TandemResult> _calcTandem({
-    required double t1,
-    required double t2,
-    required String position,
-    required String jointType,
-    required double? landMm,
-    required double? gapMm,
-  }) async {
-    final est = await estimateTandemFromApproved(
+  Widget _resultView(double t1, double t2, double? gap) {
+    final requiresGap = _jointType == 'GAP';
+    final validGap = _jointType == 'BUTT' ||
+        (gap != null && gap.isFinite && (requiresGap ? gap > 0 : gap >= 0));
+    if (!(t1.isFinite && t1 > 0 && t2.isFinite && t2 > 0) || !validGap) {
+      final message = !validGap
+          ? _tr(
+              requiresGap ? 'Podaj szczelinę większą od zera.' : 'Podaj szczelinę w milimetrach (może wynosić 0).',
+              requiresGap ? 'Enter a gap greater than zero.' : 'Enter the gap in millimetres (zero is allowed).',
+            )
+          : _tr('Podaj grubości obu ścianek większe od zera.', 'Enter positive thicknesses for both walls.');
+      return _TandemResultCard(result: _TandemResult.none(message));
+    }
+    final land = _jointType == 'BEVEL' ? _land : null;
+    final effectiveGap = _jointType == 'BUTT' ? null : gap;
+    final input = (t1, t2, _position, _jointType, land, effectiveGap);
+    if (_lastInput != input) {
+      _lastInput = input;
+      _estimate = estimateTandemFromApproved(
         dao: _dao,
         t1: t1,
         t2: t2,
-        position: position,
-        jointType: jointType,
-        landMm: landMm,
-        gapMm: gapMm);
-    return _TandemResult(est: est, source: describeTandem(est));
+        position: _position,
+        jointType: _jointType,
+        landMm: land,
+        gapMm: effectiveGap,
+      );
+    }
+    return FutureBuilder<TandemEstimate>(
+      future: _estimate,
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return LinearProgressIndicator(
+            semanticsLabel: _tr('Obliczanie prądów', 'Calculating currents'),
+          );
+        }
+        if (snap.hasError) {
+          return Card(
+            child: EmptyState(
+              icon: Icons.sync_problem,
+              title: _tr('Nie udało się odczytać punktów startowych.', 'Could not load the starting points.'),
+              actionLabel: _tr('Spróbuj ponownie', 'Try again'),
+              actionIcon: Icons.refresh,
+              onAction: () => setState(() => _lastInput = null),
+            ),
+          );
+        }
+        final estimate = snap.requireData;
+        return _TandemResultCard(
+          result: _TandemResult(est: estimate, source: describeTandem(estimate)),
+        );
+      },
+    );
   }
 
   static String _trStatic(String pl, String en) => AppLanguageController.isEnglish ? en : pl;
@@ -384,6 +435,7 @@ class _ApprovedTab extends StatefulWidget {
 class _ApprovedTabState extends State<_ApprovedTab> {
   final _dao = TandemTigParamDao();
   final _q = TextEditingController();
+  late Future<List<TandemTigParam>> _points = _dao.listApproved(materialGroup: 'SS');
 
   String _tr(String pl, String en) => context.tr(pl: pl, en: en);
 
@@ -396,30 +448,45 @@ class _ApprovedTabState extends State<_ApprovedTab> {
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<List<TandemTigParam>>(
-      future: _dao.listApproved(materialGroup: 'SS'),
+      future: _points,
       builder: (context, snap) {
         final items = snap.data ?? const <TandemTigParam>[];
         final query = _q.text.trim().toLowerCase();
+        final normalizedQuery = query.replaceAll(',', '.');
         final filtered = items.where((p) {
           if (query.isEmpty) return true;
           final landTxt = (p.landMm ?? 0).toStringAsFixed(0);
           final gapTxt = (p.gapMm ?? 0).toStringAsFixed(1);
-          final hay = '${p.position} ${p.jointType} land=$landTxt gap=$gapTxt ${p.wallThicknessMm} ${p.wallThickness2Mm ?? p.wallThicknessMm} ${p.outsideAmps} ${p.insideAmps} ${p.note ?? ''}'.toLowerCase();
-          return hay.contains(query);
+          final hay = '${_pos(p.position)} ${_jt(p)} ${p.position} ${p.jointType} land=$landTxt gap=$gapTxt ${p.wallThicknessMm} ${p.wallThickness2Mm ?? p.wallThicknessMm} ${p.outsideAmps} ${p.insideAmps} ${p.note ?? ''}'.toLowerCase();
+          return hay.replaceAll(',', '.').contains(normalizedQuery);
         }).toList();
 
         return ListView(
           padding: EdgeInsets.fromLTRB(12, 12, 12, 12 + MediaQuery.viewPaddingOf(context).bottom),
           children: [
-            TextField(
-              controller: _q,
-              decoration: InputDecoration(prefixIcon: const Icon(Icons.search), labelText: _tr('Szukaj (punkty startowe) - tylko odczyt', 'Search (starting points) - read only')),
-              onChanged: (_) => setState(() {}),
+            FieldCaption(
+              label: _tr('Szukaj punktu startowego', 'Search starting points'),
+              builder: (fieldLabel, _) => TextField(
+                controller: _q,
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.search),
+                  labelText: fieldLabel,
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
             ),
             const SizedBox(height: 12),
             if (snap.connectionState != ConnectionState.done)
-              const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator())),
-            if (snap.connectionState == ConnectionState.done && filtered.isEmpty)
+              const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
+            else if (snap.hasError)
+              EmptyState(
+                icon: Icons.sync_problem,
+                title: _tr('Nie udało się odczytać punktów startowych.', 'Could not load the starting points.'),
+                actionLabel: _tr('Spróbuj ponownie', 'Try again'),
+                actionIcon: Icons.refresh,
+                onAction: () => setState(() { _points = _dao.listApproved(materialGroup: 'SS'); }),
+              )
+            else if (filtered.isEmpty)
               Center(
                 child: Padding(
                   padding: const EdgeInsets.all(24),
@@ -443,7 +510,7 @@ class _ApprovedTabState extends State<_ApprovedTab> {
                       Text(
                         query.isEmpty
                             ? _tr('Punkty startowe są tylko do odczytu (to nie WPS). Użyj zakładki "Tandem", aby policzyć prądy z grubości ścianek.', 'Starting points are read-only (not a WPS). Use the "Tandem" tab to calculate amps from wall thicknesses.')
-                            : _tr('Wyczyść pole wyszukiwania lub spróbuj innych słów (np. "Pion", "BUTT", "3.0").', 'Clear the search field or try other terms (e.g. "Vertical", "BUTT", "3.0").'),
+                            : _tr('Wyszukaj po pozycji (np. pion), grubości (np. 3,0) lub prądzie.', 'Clear the search field or try other terms (e.g. "Vertical", "BUTT", "3.0").'),
                         textAlign: TextAlign.center,
                         style: TextStyle(color: Theme.of(context).colorScheme.outline),
                       ),
@@ -549,21 +616,11 @@ class _TandemResultCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      has
-                          ? '${context.tr(pl: 'Zewnętrzny', en: 'Outside')}: ${e.outsideA!.toStringAsFixed(0)} A   |   ${context.tr(pl: 'Wewnętrzny', en: 'Inside')}: ${e.insideA!.toStringAsFixed(0)} A'
-                          : '${context.tr(pl: 'Zewnętrzny', en: 'Outside')}: —   |   ${context.tr(pl: 'Wewnętrzny', en: 'Inside')}: —',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        color: has ? null : scheme.outline,
-                      ),
-                    ),
+                  child: Text(
+                    context.tr(pl: 'Prądy palników', en: 'Torch currents'),
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
                   ),
                 ),
                 IconButton(
@@ -573,7 +630,25 @@ class _TandemResultCard extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 4),
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: FieldPair(
+                minColumnWidth: 124,
+                left: _CurrentReading(
+                  key: const ValueKey('tandem-out'),
+                  side: context.tr(pl: 'Zewnętrzny', en: 'Outside'),
+                  feed: context.tr(pl: 'z drutem', en: 'with wire'),
+                  amps: has ? e.outsideA : null,
+                ),
+                right: _CurrentReading(
+                  key: const ValueKey('tandem-in'),
+                  side: context.tr(pl: 'Wewnętrzny', en: 'Inside'),
+                  feed: context.tr(pl: 'bez drutu', en: 'without wire'),
+                  amps: has ? e.insideA : null,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
             Padding(
               padding: const EdgeInsets.only(right: 8),
               child: Text(
@@ -592,10 +667,48 @@ class _TandemResultCard extends StatelessWidget {
                   pl: 'Wartości startowe z danych użytkownika, nie kwalifikacja. Wiąże WPS — sprawdź na próbce.',
                   en: 'Starting values from user data, not a qualification. The WPS is binding — check on a test piece.',
                 ),
-                style: TextStyle(fontSize: 12, color: scheme.outline),
+                style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CurrentReading extends StatelessWidget {
+  final String side;
+  final String feed;
+  final double? amps;
+  const _CurrentReading({super.key, required this.side, required this.feed, required this.amps});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final display = amps == null ? '—' : '${amps!.toStringAsFixed(0)} A';
+    return Semantics(
+      label: '$side, $feed, $display',
+      excludeSemantics: true,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surface,
+          border: Border.all(color: theme.colorScheme.outlineVariant),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(side, style: theme.textTheme.labelLarge),
+              Text(display, style: theme.textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: amps == null ? theme.colorScheme.onSurfaceVariant : theme.colorScheme.primary,
+              )),
+              Text(feed, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+            ],
+          ),
         ),
       ),
     );

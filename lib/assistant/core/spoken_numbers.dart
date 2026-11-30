@@ -334,8 +334,22 @@ List<SpokenItem> spokenItems(String folded,
       i++;
       continue;
     }
-    // „trzy czwarte" (cala)
-    if (i < t.length && _quarterWords.contains(t[i]) && raw == null) {
+    // Explicit decimal fractions must not be interpreted as whole numbers:
+    // "cztery dziesiąte" is 0.4, not 4.
+    const decimalFractions = {
+      'dziesiata': 10, 'dziesiate': 10, 'dziesiatych': 10,
+      'setna': 100, 'setne': 100, 'setnych': 100,
+      'tysieczna': 1000, 'tysieczne': 1000, 'tysiecznych': 1000,
+    };
+    if (i < t.length && decimalFractions.containsKey(t[i])) {
+      value /= decimalFractions[t[i]]!;
+      raw = null;
+      // Decimal fractions behave like spoken decimal values, unlike inch
+      // fractions that require special unit handling.
+      fraction = false;
+      i++;
+    } else if (i < t.length && _quarterWords.contains(t[i]) && raw == null) {
+      // „trzy czwarte" (cala)
       value = value / 4;
       fraction = true;
       i++;
@@ -362,16 +376,27 @@ List<SpokenItem> spokenItems(String folded,
       raw = null;
       i += 2;
     } else if (i + 2 < t.length &&
-        _andWords.contains(t[i]) &&
-        _plainNumberWords.containsKey(t[i + 1]) &&
+        (_andWords.contains(t[i]) || t[i] == 'calych' || t[i] == 'cale' ||
+            (t[i] == 'cala' && w == 'jedna')) &&
+        (_plainNumberWords.containsKey(t[i + 1]) || RegExp(r'^\d+$').hasMatch(t[i + 1])) &&
         !notNumbers.contains(t[i + 1])) {
-      // „jeden i trzy czwarte", „dwa i jedna czwarta", „one and three
-      // quarters" — tylko gdy za liczbą stoi słowo ćwierci.
-      final (n, next) = _readNumberWords(t, i + 1, notNumbers);
-      if (next < t.length && _quarterWords.contains(t[next]) && n > 0 && n < 4) {
+      // "jedna cała cztery dziesiąte" and "2 i 25 setnych".
+      // Treat "cała" as a whole marker only after feminine "jedna", so
+      // ordinary mentions of an inch remain units.
+      final (n, next) = RegExp(r'^\d+$').hasMatch(t[i + 1])
+          ? (double.parse(t[i + 1]), i + 2)
+          : _readNumberWords(t, i + 1, notNumbers);
+      if (_andWords.contains(t[i]) && next < t.length &&
+          _quarterWords.contains(t[next]) && n > 0 && n < 4) {
         value += n / 4;
         raw = null;
         fraction = true;
+        i = next + 1;
+      } else if (next < t.length && decimalFractions.containsKey(t[next]) &&
+          n >= 0 && n < decimalFractions[t[next]]!) {
+        value += n / decimalFractions[t[next]]!;
+        raw = null;
+        fraction = false;
         i = next + 1;
       }
     } else if (i + 1 < t.length && _decimalWords.contains(t[i])) {

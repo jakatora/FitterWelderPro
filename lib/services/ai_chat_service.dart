@@ -1,4 +1,5 @@
 import '../assistant/ai_clarification.dart';
+import '../assistant/correction_memory.dart';
 import '../assistant/calculator_question_context.dart';
 import '../security/credential_text.dart';
 import '../domain/iso_notebook/sketch_summary.dart';
@@ -86,6 +87,15 @@ class ChatMessage {
   final DateTime timestamp;
   final AiReplyKind kind;
 
+  /// Whether repeating this request can reasonably resolve the failure.
+  final bool retryable;
+
+  /// Saved corrections were sent but the server did not acknowledge them.
+  final bool memoryUnsupported;
+
+  /// Input origin used locally when interpreting a conversation turn.
+  final bool byVoice;
+
   /// Optional citation list — populated in Phase 5b when retrieval is wired up.
   /// Each entry is the heading of the knowledge-base section the response
   /// drew from (e.g. "Iteration 75 — P91 welding").
@@ -98,6 +108,9 @@ class ChatMessage {
     DateTime? timestamp,
     this.citations = const [],
     this.kind = AiReplyKind.demo,
+    this.retryable = true,
+    this.memoryUnsupported = false,
+    this.byVoice = false,
     this.needsClarification = false,
   }) : timestamp = timestamp ?? DateTime.now();
 }
@@ -152,6 +165,8 @@ class AiChatService {
     SketchSummary? isoSummary,
     CalculatorQuestionContext? calculatorContext,
     AiClarification? questionClarification,
+    bool speechTranscript = false,
+    bool useRememberedCorrections = true,
   }) async {
     final trimmed = userText.trim();
     if (containsCredentialValue(trimmed) ||
@@ -202,6 +217,17 @@ class AiChatService {
       // instalacji (tryb strict) i aktywnego Premium.
       final identity = await PremiumService.instance.authHeaders();
       final profile = await AiProfessionalContext.instance.capture();
+      CorrectionMemorySnapshot? memory;
+      if (useRememberedCorrections) {
+        try {
+          memory = await CorrectionMemoryStore.instance.capture(trimmed,
+              priorUserTurns: questionClarification?.userTurns ?? const []);
+        } catch (_) {
+          // An unreadable memory is never sent as context or silently rewritten.
+        }
+      }
+      profile.requireCurrent();
+      memory?.requireCurrent();
       final resp = await http
           .post(
             url,
@@ -218,9 +244,12 @@ class AiChatService {
                   'user_turns': questionClarification.userTurns
                 },
               'conversation_mode': true,
+              if (speechTranscript) 'speech_transcript': true,
               if (isoSummary != null) 'iso_summary': isoSummary.toJson(),
               if (calculatorContext != null)
                 'calculator_context': calculatorContext.toJson(),
+              if (memory != null && memory.records.isNotEmpty)
+                'remembered_corrections': memory.records.map((r) => r.toJson()).toList(),
               'history': chatHistoryForRequest(history)
                   .map((m) => {
                         'role': m.role.name,
@@ -235,6 +264,7 @@ class AiChatService {
           // Grounded answer plus one bounded research request (25 s each).
           .timeout(const Duration(seconds: 60));
       profile.requireCurrent();
+      memory?.requireCurrent();
       if (resp.statusCode != 200) {
         debugPrint('AiChatService: backend ${resp.statusCode}');
         final failure = AiFailure.fromHttp(resp.statusCode, resp.bodyBytes);
@@ -252,6 +282,19 @@ class AiChatService {
             }
             return _notice(AiReplyKind.dailyLimit);
           case 503:
+            if (failure.code == 'AI_BUSY' ||
+                failure.code == 'AI_BUDGET_EXCEEDED' ||
+                failure.code == 'AI_DEPLOYMENT_HOLD') {
+              final help = offlineReply(fallbackQuestion, serviceUnavailable: true);
+              if (help.citations.isNotEmpty) {
+                return ChatMessage(
+                  role: ChatRole.assistant,
+                  text: '${failure.message(AppLanguageController.current)}\n\n${help.text}',
+                  citations: help.citations,
+                  kind: AiReplyKind.offlineHelp,
+                );
+              }
+            }
             return ChatMessage(
                 role: ChatRole.assistant,
                 text: failure.message(AppLanguageController.current),
@@ -292,6 +335,17 @@ class AiChatService {
                 : 'Nie udało się uwzględnić wcześniejszych szczegółów. Zadaj całe pytanie ponownie.',
             kind: AiReplyKind.localDialogue);
       }
+      if (memory != null && memory.records.isNotEmpty &&
+          body['remembered_corrections_received'] != true) {
+        return ChatMessage(
+            role: ChatRole.assistant,
+            text: AppLanguageController.isEnglish
+                ? 'The server could not confirm that it used your saved corrections. You can review them in Assistant memory or choose to ask without saved corrections.'
+                : 'Serwer nie potwierdził uwzględnienia zapisanych poprawek. Możesz je sprawdzić w Pamięci asystenta lub wybrać pytanie bez zapisanych poprawek.',
+            kind: AiReplyKind.unavailable,
+            retryable: false,
+            memoryUnsupported: true);
+      }
       if (calculatorContext != null &&
           body['calculator_context_used'] != true) {
         return ChatMessage(
@@ -299,7 +353,8 @@ class AiChatService {
             text: AppLanguageController.isEnglish
                 ? 'The server has not confirmed calculator context support. Ask again after the backend update.'
                 : 'Serwer nie potwierdził obsługi danych kalkulatora. Zapytaj ponownie po aktualizacji backendu.',
-            kind: AiReplyKind.unavailable);
+            kind: AiReplyKind.unavailable,
+            retryable: false);
       }
       if (isoSummary != null && body['iso_summary_used'] != true) {
         return ChatMessage(
@@ -307,11 +362,17 @@ class AiChatService {
             text: AppLanguageController.isEnglish
                 ? 'The server has not confirmed ISO drawing context support. Update the backend or use the native drawing summary.'
                 : 'Serwer nie potwierdził obsługi kontekstu rysunku ISO. Zaktualizuj backend lub użyj podsumowania rysunku w aplikacji.',
-            kind: AiReplyKind.unavailable);
+            kind: AiReplyKind.unavailable,
+            retryable: false);
       }
       final cites = rawCitations == null
           ? const <String>[]
-          : (rawCitations as List).cast<String>().toList();
+          // App context labels are not web sources. Keep them on one line so
+          // a newline followed by a URL cannot be mistaken for a web citation.
+          : (rawCitations as List).cast<String>()
+              .map((label) => label.replaceAll(RegExp(r'\s+'), ' ').trim())
+              .where((label) => label.isNotEmpty)
+              .toList();
       final sources = <String>[];
       final rawSources = body['web_sources'];
       if (rawSources != null) {
@@ -331,10 +392,17 @@ class AiChatService {
               uri.userInfo.isNotEmpty) {
             throw const FormatException('Invalid source URL');
           }
-          sources.add('[${sources.length + 1}] ${source['title']}\n$uri');
+          final label = (source['title'] as String)
+              .replaceAll(RegExp(r'\s+'), ' ').trim();
+          sources.add('[${sources.length + 1}] ${label.isEmpty ? uri.host : label}\n$uri');
         }
       }
       final researchStatus = body['research_status'];
+      // A link alone is not evidence that the server verified the answer.
+      // Older ordinary answers without web sources remain compatible.
+      if (sources.isNotEmpty && researchStatus != 'verified_sources') {
+        throw const FormatException('Unverified web sources');
+      }
       if (researchStatus != null &&
           (researchStatus != 'verified_sources' &&
                   researchStatus != 'unverified' ||
@@ -354,12 +422,18 @@ class AiChatService {
       }
       return ChatMessage(
         role: ChatRole.assistant,
-        text: sources.isEmpty
-            ? text
-            : '$text\n\n${AppLanguageController.isEnglish ? 'External sources' : 'Źródła internetowe'}:\n${sources.join('\n\n')}',
+        text: text,
         citations: [...cites, ...sources],
         kind: AiReplyKind.live,
         needsClarification: needsClarification == true,
+      );
+    } on CorrectionMemoryChanged {
+      return ChatMessage(
+        role: ChatRole.assistant,
+        text: AppLanguageController.isEnglish
+            ? 'Assistant memory changed while preparing the answer. Please ask again.'
+            : 'Pamięć asystenta zmieniła się podczas przygotowywania odpowiedzi. Zapytaj ponownie.',
+        kind: AiReplyKind.unavailable,
       );
     } on FormatException {
       return ChatMessage(
@@ -399,12 +473,14 @@ class AiChatService {
 
   /// Odpowiedź bez serwera: najlepiej pasujący wpis z pomocy w aplikacji
   /// (help_entries.dart), wyraźnie opisany jako pomoc offline, nie AI.
-  ChatMessage offlineReply(String userText) {
+  ChatMessage offlineReply(String userText, {bool serviceUnavailable = false}) {
     final lang = AppLanguageController.current;
     final en = lang == AppLanguage.en;
-    final prefix = en
-        ? '(Offline mode — in-app help, not an AI answer.)'
-        : '(Tryb offline — pomoc z aplikacji, nie odpowiedź AI.)';
+    final prefix = serviceUnavailable
+        ? (en ? '(In-app help, not an AI answer.)'
+              : '(Pomoc z aplikacji, nie odpowiedź AI.)')
+        : (en ? '(Offline mode — in-app help, not an AI answer.)'
+              : '(Tryb offline — pomoc z aplikacji, nie odpowiedź AI.)');
     // Generic question words alone must not select an unrelated help entry.
     const questionWords = {
       'jak', 'jaka', 'jakie', 'jaki', 'czy', 'co', 'czym', 'dlaczego', 'czemu', 'kiedy', 'ile', 'jest', 'sa',

@@ -1,3 +1,4 @@
+import '../../widgets/workshop_app_bar.dart';
 import '../../assistant/core/skill.dart' show PreparedModuleRecord, ModuleRecordUndo, AssistantText, ModuleActionResult;
 // Ciężar stali — profile, blachy, pręty.
 //
@@ -19,6 +20,7 @@ import '../../database/local_record_owner.dart';
 import '../../services/account_service.dart';
 
 import 'package:flutter/material.dart';
+import '../../widgets/workspace_body.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../domain/quotes/quote_calculator.dart' show formatPln;
@@ -869,8 +871,8 @@ class _SteelWeightPageState extends State<SteelWeightPage>
     final title = context.tr(pl: 'Ciężar stali', en: 'Steel weight');
     if (_loading || _loadError || _sessionFrozen) {
       return _protectBack(Scaffold(
-        appBar: AppBar(title: Text(title)),
-        body: Center(
+        appBar: workshopAppBar(context,title: Text(title)),
+        body: WorkspaceBody(maxWidth: 860, child: Center(
             child: _loadError
                 ? Column(mainAxisSize: MainAxisSize.min, children: [
                     Text(context.tr(
@@ -887,12 +889,12 @@ class _SteelWeightPageState extends State<SteelWeightPage>
                         child: Text(
                             context.tr(pl: 'Spróbuj ponownie', en: 'Retry'))),
                   ])
-                : const CircularProgressIndicator(color: kArc)),
+                : const CircularProgressIndicator(color: kArc))),
       ));
     }
     final n = _order.items.length;
     return _protectBack(Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(title),
         actions: [
           IconButton(
@@ -919,7 +921,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
           ],
         ),
       ),
-      body: Column(children: [
+      body: WorkspaceBody(maxWidth: 860, child: Column(children: [
         if (_saveError)
           MaterialBanner(
               content: Text(context.tr(
@@ -949,7 +951,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
             _listTab()
           ],
         )),
-      ]),
+      ])),
     ));
   }
 
@@ -1750,6 +1752,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
             FieldPair(
               left: QuoteNumberField(
                 key: ValueKey('sw-price-$_listGen'),
+                allowEmpty: true,
                 label: context.tr(pl: 'Cena stali', en: 'Steel price'),
                 value: _order.pricePerKg,
                 unit: 'zł/kg',
@@ -1950,6 +1953,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
                 const SizedBox(height: 10),
                 QuoteNumberField(
                   key: const ValueKey('sw-edit-price'),
+                  allowEmpty: true,
                   label: context.tr(
                       pl: 'Cena tej pozycji', en: 'Price of this item'),
                   value: price,

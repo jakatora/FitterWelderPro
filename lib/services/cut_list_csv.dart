@@ -202,9 +202,12 @@ Future<void> shareCutListCsvFile({
   required String csv,
   required String projectName,
   String? subject,
+  bool Function()? canShare,
   Rect? sharePositionOrigin,
   DateTime? now,
 }) async {
+  bool current() => canShare?.call() ?? true;
+  if (!current()) return;
   final name = cutListCsvFileName(projectName, now ?? DateTime.now());
   final tempDir = await getTemporaryDirectory();
   final dir = await tempDir.createTemp('fwp_cutlist_csv_');
@@ -213,6 +216,11 @@ Future<void> shareCutListCsvFile({
     fileName: name,
     csv: csv,
   );
+  if (!current()) {
+    await file.delete();
+    await dir.delete();
+    return;
+  }
   await Share.shareXFiles(
     [XFile(file.path, mimeType: 'text/csv', name: name)],
     subject: subject ?? 'CUT LIST — $projectName',

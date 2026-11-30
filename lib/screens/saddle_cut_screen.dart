@@ -1,3 +1,5 @@
+import '../widgets/workshop_app_bar.dart';
+import '../widgets/fitter_measurement_diagram.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
@@ -209,7 +211,7 @@ class _SaddleCutScreenState extends State<SaddleCutScreen>
           en: '360° closes the circumference at 0°. Values rounded to 0.1 mm.'))
       ..writeln(_limits);
     await copyToClipboard(context, buffer.toString(),
-        label: context.tr(
+        confirmationLabel: context.tr(
             pl: 'Skopiowano profil siodła', en: 'Saddle profile copied'));
   }
 
@@ -225,7 +227,7 @@ class _SaddleCutScreenState extends State<SaddleCutScreen>
     final result = _result;
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(
+      appBar: workshopAppBar(context,
         title: Text(context.tr(pl: 'Wycięcie siodłowe', en: 'Saddle cut')),
         actions: [
           HelpButton(help: kHelpSaddleCut),
@@ -250,7 +252,8 @@ class _SaddleCutScreenState extends State<SaddleCutScreen>
                         pl: 'Centralne połączenie T • 90°',
                         en: 'Centred T-junction • 90°'),
                     style: theme.textTheme.titleSmall),
-                const SizedBox(height: 16),
+                const SizedBox(height: 8),
+                const FitterMeasurementDiagram(FitterMeasurement.saddle),
                 LayoutBuilder(builder: (context, constraints) {
                   final fields = [
                     _field(_headerOdController,

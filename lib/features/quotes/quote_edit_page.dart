@@ -2,10 +2,13 @@
 // dole każdej zakładki. Zapis automatyczny (z opóźnieniem) — monter nie
 // traci wyceny, gdy telefon zadzwoni w połowie.
 
+import '../../widgets/account_session_popup.dart';
+import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
+import '../../widgets/workspace_body.dart';
 
 import '../../database/weld_quote_dao.dart';
 import '../../domain/quotes/quote_calculator.dart';
@@ -171,7 +174,7 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
   Future<bool> _onWillPop() async {
     await _saveNow();
     if (!_saveFailed || !mounted) return true;
-    final leave = await showDialog<bool>(
+    final leave = await showOwnerBoundDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
         title: Text(context.tr(
@@ -209,7 +212,7 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
         if (leave && context.mounted) Navigator.of(context).pop(true);
       },
       child: Scaffold(
-        appBar: AppBar(
+        appBar: workshopAppBar(context,
           title: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -253,7 +256,7 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
             ],
           ),
         ),
-        body: TabBarView(
+        body: WorkspaceBody(child: TabBarView(
           controller: _tabs,
           children: [
             _DetailsTab(quote: _q, settings: _settings, onChanged: _change),
@@ -279,7 +282,7 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
               beforeExport: _saveNow,
             ),
           ],
-        ),
+        )),
         bottomNavigationBar: _tabs.index == 3
             ? null
             : _TotalBar(result: result, onTap: () => _tabs.animateTo(3)),
@@ -405,7 +408,7 @@ class _DetailsTabState extends State<_DetailsTab>
     final standard = widget.settings.ratesFor(q.material).fillerPrices;
     final customized = !mapEquals(q.rates.fillerPrices, standard);
     if (customized) {
-      final ok = await showDialog<bool>(
+      final ok = await showOwnerBoundDialog<bool>(
         context: context,
         builder: (d) => AlertDialog(
           title: Text(context.tr(

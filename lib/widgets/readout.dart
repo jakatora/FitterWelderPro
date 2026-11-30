@@ -8,7 +8,7 @@ import '../utils/clipboard_helper.dart';
 // Każda wartość policzona przez aplikację podawana jest w tej formie:
 //   • liczba cyframi TABULARNYMI — kolumny wyników wyrównują się co do piksela,
 //     a monter czyta je w rękawicy zamiast odcyfrowywać;
-//   • jednostka kapitalikami, wygaszona — nie konkuruje z liczbą;
+//   • jednostka z zachowaną wielkością liter, np. kW i mm — nie konkuruje z liczbą;
 //   • pod spodem kreska z gradientem ciepła (bursztyn → nic), echo strefy
 //     wpływu ciepła z ikony aplikacji.
 //
@@ -75,12 +75,11 @@ class Readout extends StatelessWidget {
         if (unit != null) ...[
           const SizedBox(height: 4),
           Text(
-            unit!.toUpperCase(),
+            unit!,
             style: const TextStyle(
-              fontSize: 11,
+              fontSize: 13,
               fontWeight: FontWeight.w600,
-              color: kTextMut,
-              letterSpacing: 1.2,
+              color: kTextSec,
             ),
           ),
         ],

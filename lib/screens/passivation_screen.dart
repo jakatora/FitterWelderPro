@@ -1,3 +1,4 @@
+import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
@@ -10,6 +11,7 @@ import '../services/welder_identity.dart';
 import '../theme/app_theme.dart' show kTextMut, kArc, kOnArc, kPass, kFail;
 import '../widgets/number_field.dart';
 import '../widgets/local_record_scope.dart';
+import '../widgets/workspace_body.dart';
 
 const _kCard = Color(0xFF141821);
 const _kBorder = Color(0xFF2A3140);
@@ -83,7 +85,7 @@ class PassivationScreen extends StatelessWidget {
     return DefaultTabController(
       length: 3,
       child: Scaffold(
-        appBar: AppBar(
+        appBar: workshopAppBar(context,
           title: Text(context.tr(
               pl: 'Trawienie i pasywacja', en: 'Pickling & passivation')),
           bottom: TabBar(
@@ -94,7 +96,7 @@ class PassivationScreen extends StatelessWidget {
             ],
           ),
         ),
-        body: TabBarView(
+        body: WorkspaceBody(child: TabBarView(
           children: [
             _StepList(
               intro: context.tr(
@@ -119,7 +121,7 @@ class PassivationScreen extends StatelessWidget {
             // v34: rejestr należy do konta — po zmianie konta od nowa.
             LocalRecordScope(builder: (_, __) => const PassivationRegister()),
           ],
-        ),
+        )),
       ),
     );
   }

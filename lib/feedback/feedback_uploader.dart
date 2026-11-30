@@ -194,6 +194,18 @@ class FeedbackUploader {
     }
   }
 
+  /// Keep the stored feedback ID stable while an installation deletion is
+  /// being confirmed by the server. Existing uploads finish first.
+  Future<T> withUploadsPaused<T>(Future<T> Function() operation) async {
+    _erasingCount++;
+    try {
+      await waitIdle();
+      return await operation();
+    } finally {
+      _erasingCount--;
+    }
+  }
+
   static const UploadOutcome _erasingOutcome =
       UploadOutcome(status: UploadStatus.erasing);
 
@@ -245,8 +257,9 @@ class FeedbackUploader {
         }
       }
       final localOk = await _store.clear();
+      if (!localOk) return FeedbackEraseResult.localFailed;
       if (!serverOk) return FeedbackEraseResult.serverFailed;
-      if (!localOk || !await _consent.clearAll()) {
+      if (!await _consent.clearAll()) {
         return FeedbackEraseResult.localFailed;
       }
       return id == null

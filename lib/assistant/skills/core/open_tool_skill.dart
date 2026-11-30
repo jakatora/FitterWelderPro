@@ -9,6 +9,7 @@ import '../../../services/help_search.dart' show normalizeForSearch;
 import '../../../widgets/tool_registry.dart';
 import '../../core/skill.dart';
 import '../../core/tool_lookup.dart';
+import '../../knowledge_question.dart' show withoutPolishVoiceFillers;
 import 'skill_words.dart';
 
 final _whereRe = RegExp(r'^(?:(?:a|i|hej|hey|ok|okej|asystencie|asystent)\s+)*'
@@ -35,6 +36,10 @@ const Set<String> _generic = {
   'tool',
   'screen',
   'module',
+  'grupa',
+  'grupe',
+  'grupy',
+  'group',
   'app',
   'okno',
   'zakladke',
@@ -54,7 +59,7 @@ const Set<String> _generic = {
 
 /// Zapytanie po czasowniku „otwórz/gdzie jest", bez słów ogólnych.
 String? openQuery(Utterance u) {
-  final f = u.folded;
+  final f = withoutPolishVoiceFillers(u);
   final m = kOpenVerbAtStartRe.firstMatch(f) ?? _whereRe.firstMatch(f);
   if (m == null) return null;
   final words = f
@@ -66,22 +71,58 @@ String? openQuery(Utterance u) {
 }
 
 String? _navigationQuery(Utterance u) {
-  if (referencesInstruction(u) || isNegatedCommand(u)) return null;
+  final normalized = u.withRaw(withoutPolishVoiceFillers(u));
+  if (referencesInstruction(normalized) || isNegatedCommand(normalized)) return null;
   final direct = openQuery(u);
   if (direct != null) return direct;
   final natural = RegExp(
           r'^(?:(?:prosze|please|hej|hey) )?(?:przejdzmy (?:teraz )?do|wejdzmy (?:teraz )?(?:do|w)|przenies mnie (?:teraz )?do|chce (?:teraz )?(?:przejsc do|wejsc w|otworzyc)|(?:czy )?mozesz (?:mi )?(?:otworzyc|pokazac)|let s (?:now )?go to|take me (?:now )?to|i (?:want|would like) to (?:open|go to)|(?:could|can|would) you (?:please )?(?:open|show)) (.+)$')
-      .firstMatch(u.folded);
+      .firstMatch(normalized.folded);
   return natural == null ? null : openQuery(u.withRaw('open ${natural[1]}'));
 }
 
 ToolSpec? _uniqueNavigationTarget(String? query, AppLanguage lang) {
   if (query == null || query.isEmpty) return null;
+  // A group is not a request for whichever tool happens to score highest.
+  if (_exactGroup(query, lang) != null) return null;
   final hits = findTools(query, lang);
   if (hits.isEmpty || hits.length > 1 && hits[1].score == hits.first.score) {
     return null;
   }
   return hits.first.tool;
+}
+
+ToolGroup? _exactGroup(String? query, AppLanguage lang) {
+  if (query == null || query.isEmpty) return null;
+  final folded = normalizeForSearch(query);
+  if (lang == AppLanguage.pl) {
+    final inflected = switch (folded) {
+      'bezpieczenstwa pracy' => ToolGroup.safety,
+      'ciecia i projektow' => ToolGroup.cutProjects,
+      'kolan i ksztaltek' => ToolGroup.elbowsFittings,
+      // Zaobserwowana transkrypcja mowy: pominięte „t” w słowie kształtki.
+      'kolana i ksztalki' => ToolGroup.elbowsFittings,
+      'odgalezien i siodel' => ToolGroup.branches,
+      'dokumentacje i uprawnienia' => ToolGroup.documentation,
+      'dokumentacji i uprawnien' => ToolGroup.documentation,
+      'kontrole i badania' => ToolGroup.inspection,
+      'kontroli i badan' => ToolGroup.inspection,
+      'trase i spadki' => ToolGroup.routeSlope,
+      'trasy i spadkow' => ToolGroup.routeSlope,
+      'tabel i przelicznikow' => ToolGroup.tables,
+      'podpor i kolnierzy' => ToolGroup.supportsFlanges,
+      'parametrow spawania' => ToolGroup.weldParams,
+      'kalkulatorow' => ToolGroup.weldCalculators,
+      'wykonczenia nierdzewki' => ToolGroup.stainlessFinish,
+      'wycen i kosztow' => ToolGroup.costing,
+      _ => null,
+    };
+    if (inflected != null && toolsInGroup(inflected).isNotEmpty) return inflected;
+  }
+  return ToolGroup.values.where((group) =>
+      toolsInGroup(group).isNotEmpty &&
+      normalizeForSearch(lang == AppLanguage.en ? group.titleEn : group.titlePl) == folded)
+      .firstOrNull;
 }
 
 class OpenToolSkill extends AssistantSkill {
@@ -144,9 +185,13 @@ class OpenToolSkill extends AssistantSkill {
 
   @override
   SkillMatch? match(Utterance u, AssistantContext ctx) {
+    final group = _exactGroup(_navigationQuery(u), u.lang);
+    if (group != null) {
+      return SkillMatch(this, 0.9, slots: {'group': group.name}, utterance: u);
+    }
     final q = openQuery(u);
     if (q == null) return null;
-    final where = !kOpenVerbAtStartRe.hasMatch(u.folded);
+    final where = !kOpenVerbAtStartRe.hasMatch(withoutPolishVoiceFillers(u));
     if (q.isEmpty) {
       return SkillMatch(this, 0.6, missing: const ['tool'], utterance: u);
     }
@@ -205,6 +250,18 @@ class OpenToolSkill extends AssistantSkill {
 
   @override
   Future<SkillResult> run(SkillMatch m, AssistantContext ctx) async {
+    final groupName = m.slots['group'];
+    if (groupName is String) {
+      final group = toolGroupForNavigationId('tool_group:$groupName');
+      if (group == null) {
+        return const FailedResult(AssistantText('Ta grupa jest niedostępna.', 'This group is unavailable.'));
+      }
+      return AnswerResult(
+        AssistantAnswer(text: AssistantText(
+            'Otwieram grupę „${group.titlePl}”.', 'Opening the "${group.titleEn}" group.')),
+        show: ShowInModule(toolGroupNavigationId(group)),
+      );
+    }
     final id = m.slots['tool'] as String?;
     final tied = (m.slots['tied'] as List?)?.cast<String>();
     if (id == null) {
