@@ -798,6 +798,14 @@ class PidStore {
       expectedParts = jsonEncode(parts.map((p) => p.toJson()).toList());
     }
     final notes = (jsonDecode(r['notes'] as String) as List).cast<Map>().map(PidNote.read).toList();
+    if (id == '$reviewedPumpGroupHash-sheet-v1' && r['origin'] == 'reviewed') {
+      // Supply newly verified labels to saved copies without changing any local edits.
+      final sheet = jsonDecode(await rootBundle.loadString('assets/pid/reviewed_bg27.json')) as Map;
+      final curatedNotes = (sheet['notes'] as List).cast<Map>().map(PidNote.read);
+      for (final note in curatedNotes) {
+        if (!notes.any((saved) => saved.box.contains(note.box.center))) notes.add(note);
+      }
+    }
     if (r['markScan'] == 0) {
       final before = parts;
       if (id == '$reviewedSheetHash-sheet-v1') {

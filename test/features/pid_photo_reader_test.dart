@@ -1,0 +1,180 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:cut_list_app/features/pid_model/pid_guide.dart';
+import 'package:cut_list_app/features/pid_model/pid_info.dart';
+import 'package:cut_list_app/features/pid_model/pid_photo_reader.dart';
+import 'package:cut_list_app/features/pid_model/pid_project.dart';
+import 'package:cut_list_app/features/pid_model/pid_reader.dart';
+import 'package:cut_list_app/i18n/app_language.dart';
+import 'package:cut_list_app/theme/app_theme.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+      'matches complete codes, distinguishes the reference drawing and covers every legend row',
+      () async {
+    final entries = await GuideEntry.load();
+    final schema = jsonDecode(
+        await rootBundle.loadString('assets/pid/reviewed_legend.json')) as Map;
+    final legends = entries.where((e) => e.source == 'legend').toList();
+    expect(legends.map((e) => e.original),
+        (schema['rows'] as List).map((r) => (r['label'] as List).join(' ')));
+    for (final e in legends) {
+      expect(
+          (await rootBundle.load('assets/pid/guide/${e.image}')).lengthInBytes,
+          greaterThan(30));
+      expect(e.title(true), isNotEmpty);
+      expect(e.body(false), isNotEmpty);
+    }
+    expect(guideForMark('PIC 27.04.05', entries)?.original, 'PIC');
+    expect(guideForMark('P', entries)?.body(true), contains('pompę'));
+    expect(guideForMark('XPI-12', entries), isNull);
+    expect(guideForMark('P-101', entries), isNull);
+    expect(guideForMark('27.04.03', entries), isNull);
+    expect(guideForMark('DN 150', entries)?.original, 'DN');
+    expect(
+        guideForPart(
+                const PidInfo(kind: PidKind.pump, source: PidSource.reviewed),
+                entries)
+            ?.original,
+        'Pumpe allg.');
+    expect(guideForPart(const PidInfo(kind: PidKind.pump), entries), isNull);
+  });
+  test(
+      'letter boxes take precedence over crossing pipes; empty areas stay unknown',
+      () {
+    final n = PidNote('P', const Rect.fromLTWH(10, 10, 12, 12));
+    const p = PipeTrace(1, 15, 40, 15, TraceInk.red);
+    expect(markAt(const Offset(15, 15), [n], [p], 2)?.note, same(n));
+    expect(markAt(const Offset(35, 15), [n], [p], 2)?.part, same(p));
+    expect(markAt(const Offset(37, 32), [n], [p], 2), isNull);
+    final equipmentTag = PidNote('P-101', n.box);
+    const pump = PipeTrace(20, 25, 40, 25, TraceInk.symbol,
+        PidInfo(tag: 'P-101', kind: PidKind.pump, source: PidSource.reviewed));
+    expect(markAt(n.box.center, [equipmentTag], [pump], 2)?.part, same(pump));
+    expect(markAt(n.box.center, [equipmentTag], [pump, pump], 2)?.part, isNull);
+  });
+  testWidgets('BG 27.04 hover, tap, zoom and look up a mark', (t) async {
+    const photo = String.fromEnvironment('PID_QA_PHOTO');
+    const qa = String.fromEnvironment('PID_QA_DIR');
+    final bytes = photo.isNotEmpty
+        ? File(photo).readAsBytesSync()
+        : base64Decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAGAAAABICAIAAACGBWc0AAABGklEQVR4nO3cwY6CQBAGYTX73uR/cjx4cXeFUhScma46kTCnL01fJuE8z/PJlrusvDOBOCcIEggSCBIIEggSCBIIEggSCBIIEggSCBIIEggSCBIIEggSCBIIEggSCBIIEggSCBIIEggSCBIIEggSCBIIEggSCBIIEggSCBIIEggSCBLocUluDz8LB0qj3FcdKL9Rpmn6c6AoUO5c/qMUBQoNS0WgbEIZHChvowwIlI+ijAOUp3dtIaDsNiwdA+VYlD6A8j2UpoGy/1rpDyiNoTQBlDa+oLaA0gnKoUDpEOUIoDS8Vr4GlM6HZRegjIjyLlBGR9kClEooLwBllF37SaCyw7IGJApPUPFJWersP8zW8+oZEggS6LTeFc7JUD7i8dghAAAAAElFTkSuQmCC');
+    final schema =
+        jsonDecode(await rootBundle.loadString('assets/pid/reviewed_bg27.json'))
+            as Map;
+    final parts =
+        (schema['parts'] as List).cast<Map>().map(PipeTrace.read).toList();
+    final notes =
+        (schema['notes'] as List).cast<Map>().map(PidNote.read).toList();
+    await (FontLoader('WorkshopRoboto')
+          ..addFont(rootBundle.load('assets/fonts/Roboto-Regular.ttf'))
+          ..addFont(rootBundle.load('assets/fonts/Roboto-Bold.ttf')))
+        .load();
+    await (FontLoader('MaterialIcons')
+          ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf')))
+        .load();
+    final language = AppLanguageController();
+    final shotKey = GlobalKey();
+    PipeTrace? inspected;
+    final draw = PidDrawing(1024, 768, bytes, parts);
+    final sheet = PidPhotoReader(
+        drawing: draw,
+        parts: parts,
+        notes: notes,
+        onPart: (p) => inspected = p,
+        onUnknown: (_) {},
+        onNote: (_) {});
+    await t.binding.setSurfaceSize(const Size(415, 820));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(AppLanguageScope(
+        controller: language,
+        child: RepaintBoundary(
+            key: shotKey,
+            child: MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: buildAppTheme(),
+                home: Scaffold(
+                    appBar: AppBar(title: const Text('Czytnik P&ID')),
+                    body: ListView(
+                        padding: const EdgeInsets.all(14),
+                        children: [sheet]))))));
+    await t.pumpAndSettle();
+    Future<void> capture(String name) async {
+      if (qa.isEmpty) return;
+      await t.runAsync(() async {
+        final image = await (shotKey.currentContext!.findRenderObject()
+                as RenderRepaintBoundary)
+            .toImage(pixelRatio: 1.5);
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        File('$qa/$name.png').writeAsBytesSync(data!.buffer.asUint8List());
+        image.dispose();
+      });
+    }
+
+    await t.runAsync(() async {
+      await precacheImage(
+          MemoryImage(bytes), t.element(find.byType(PidPhotoReader)));
+    });
+    await t.pumpAndSettle();
+    final viewer = find.byType(InteractiveViewer);
+    final rect = t.getRect(viewer);
+    final pic = parts.firstWhere(
+        (p) => p.info.tag == '27.04.05' && p.info.kind == PidKind.instrument);
+    final point = pic.info.evidence!.center;
+    final target = rect.topLeft + point * (rect.width / 1024);
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(target);
+    await t.pumpAndSettle();
+    await t.runAsync(() async {
+      await GuideEntry.load();
+    });
+    await t.pumpAndSettle();
+    expect(find.text('PIC 27.04.05'), findsOneWidget);
+    expect(find.text('Regulator ciśnienia ze wskazaniem'), findsOneWidget);
+    await mouse.removePointer();
+    await t.pumpAndSettle();
+    await t.tapAt(target);
+    await t.pumpAndSettle();
+    await capture('Czytnik-flutter');
+    final pumpLabel = notes.firstWhere((note) => note.text == 'P ..');
+    await t.tapAt(rect.topLeft + pumpLabel.box.center * (rect.width / 1024));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Dokładne znaczenie sprawdź'), findsWidgets);
+    await t.tapAt(target);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Szczegóły'));
+    expect(inspected, same(pic));
+    final ctrl = t.widget<InteractiveViewer>(viewer).transformationController!;
+    ctrl.value = Matrix4.identity()..scaleByDouble(1.5, 1.5, 1, 1);
+    await t.pumpAndSettle();
+    await t.tapAt(rect.topLeft + point * (1.5 * rect.width / 1024));
+    await t.pumpAndSettle();
+    expect(find.text('PIC 27.04.05'), findsOneWidget);
+    await t.tap(find.text('Słownik oznaczeń'));
+    await t.pumpAndSettle();
+    expect(find.text('Oznaczenia P&ID'), findsOneWidget);
+    await t.enterText(find.byType(TextField), 'Kugelhahn');
+    await t.pumpAndSettle();
+    await t.tap(find.text('Zawór kulowy'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('kula z otworem'), findsOneWidget);
+    await t.runAsync(() async {
+      await precacheImage(const AssetImage('assets/pid/guide/symbol_11.png'),
+          t.element(find.byType(PidGuidePage)));
+    });
+    await t.pumpAndSettle();
+    await capture('Slownik-flutter');
+    await t.enterText(find.byType(TextField), 'zzzz');
+    await t.pumpAndSettle();
+    expect(find.textContaining('Brak wpisu'), findsOneWidget);
+  });
+}

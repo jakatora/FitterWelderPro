@@ -31,7 +31,10 @@
         190.4,
         77.6
       ]
-    }
+    },
+    {"text": "P ..", "box": [297.6, 444.8, 330.4, 467.2], "translations": {"pl": "Pole P przy pompie. Na tym arkuszu brak wartości i jednostki. Dokładne znaczenie sprawdź w wykazie urządzeń.", "en": "P field next to the pump. The sheet gives no value or unit. Consult the equipment list for its meaning."}},
+    {"text": "P ..", "box": [424.8, 434.4, 456.8, 454.4], "translations": {"pl": "Pole P przy pompie. Na tym arkuszu brak wartości i jednostki. Dokładne znaczenie sprawdź w wykazie urządzeń.", "en": "P field next to the pump. The sheet gives no value or unit. Consult the equipment list for its meaning."}},
+    {"text": "P ..", "box": [549.6, 424.8, 579.2, 445.6], "translations": {"pl": "Pole P przy pompie. Na tym arkuszu brak wartości i jednostki. Dokładne znaczenie sprawdź w wykazie urządzeń.", "en": "P field next to the pump. The sheet gives no value or unit. Consult the equipment list for its meaning."}}
   ],
   "parts": [
     {"kind":"pipe","line":[76.0,207.2,88.8,206.4],"ink":"red","source":"reviewed","route":"HV00-200-VA-6 · A","dn":"200","dnOrigin":"label","original":"HV00-200-VA-6"},

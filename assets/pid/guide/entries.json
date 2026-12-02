@@ -1,0 +1,787 @@
+[
+ {
+  "group": "equipment",
+  "labels": [
+   "Pumpe allg."
+  ],
+  "bodyPl": "Przetłacza medium. Kierunek sprawdź na strzałce i oznaczeniach króćców.",
+  "bodyEn": "Moves the process fluid. Read the arrow and nozzle identifiers for direction.",
+  "source": "legend",
+  "image": "symbol_0.png"
+ },
+ {
+  "group": "equipment",
+  "labels": [
+   "Ventilator"
+  ],
+  "bodyPl": "Wymusza przepływ powietrza lub gazu przez instalację.",
+  "bodyEn": "Moves air or gas through the system.",
+  "source": "legend",
+  "image": "symbol_1.png"
+ },
+ {
+  "group": "equipment",
+  "labels": [
+   "Kolbenverdichter"
+  ],
+  "bodyPl": "Spręża gaz ruchem tłoka. Króćce ssania i tłoczenia odczytaj z dokumentacji urządzenia.",
+  "bodyEn": "Compresses gas by piston movement. Identify suction and discharge in the equipment documents.",
+  "source": "legend",
+  "image": "symbol_2.png"
+ },
+ {
+  "group": "equipment",
+  "labels": [
+   "Schraubenverdichter"
+  ],
+  "bodyPl": "Spręża gaz za pomocą współpracujących wirników śrubowych.",
+  "bodyEn": "Compresses gas using meshing screw rotors.",
+  "source": "legend",
+  "image": "symbol_3.png"
+ },
+ {
+  "group": "equipment",
+  "labels": [
+   "Ölabscheider"
+  ],
+  "bodyPl": "Oddziela olej od strumienia medium. Prześledź osobno odejście oleju.",
+  "bodyEn": "Separates oil from the process stream. Trace the oil outlet separately.",
+  "source": "legend",
+  "image": "symbol_4.png"
+ },
+ {
+  "group": "equipment",
+  "labels": [
+   "Schwimmerschalter"
+  ],
+  "bodyPl": "Zmiana poziomu porusza pływakiem i przełącza styk.",
+  "bodyEn": "A change in level moves a float and changes a switch state.",
+  "source": "legend",
+  "image": "symbol_5.png"
+ },
+ {
+  "group": "equipment",
+  "labels": [
+   "Ausdehnungsgefäß"
+  ],
+  "bodyPl": "Przejmuje zmiany objętości cieczy w obiegu.",
+  "bodyEn": "Accommodates changes in liquid volume in a circuit.",
+  "source": "legend",
+  "image": "symbol_6.png"
+ },
+ {
+  "group": "equipment",
+  "labels": [
+   "Platten-Wärmeaustauscher"
+  ],
+  "bodyPl": "Dwa obiegi wymieniają ciepło przez płyty. Prześledź króćce każdej strony osobno.",
+  "bodyEn": "Two circuits exchange heat across plates. Follow the connections of each side separately.",
+  "source": "legend",
+  "image": "symbol_7.png"
+ },
+ {
+  "group": "equipment",
+  "labels": [
+   "Rohrbündel-Wärmeaustauscher"
+  ],
+  "bodyPl": "Jeden strumień płynie rurkami, drugi po stronie płaszcza.",
+  "bodyEn": "One stream flows through the tubes and the other through the shell.",
+  "source": "legend",
+  "image": "symbol_8.png"
+ },
+ {
+  "group": "equipment",
+  "labels": [
+   "Shell / Plate Wärmeaustauscher"
+  ],
+  "bodyPl": "Pakiet płyt znajduje się wewnątrz płaszcza. Odczytaj przypisanie obu obiegów.",
+  "bodyEn": "A plate pack is enclosed in a shell. Identify the two circuits.",
+  "source": "legend",
+  "image": "symbol_9.png"
+ },
+ {
+  "group": "valves",
+  "labels": [
+   "Absperrventil"
+  ],
+  "bodyPl": "Otwiera lub odcina przepływ w danej gałęzi.",
+  "bodyEn": "Opens or shuts off flow in a branch.",
+  "source": "legend",
+  "image": "symbol_10.png"
+ },
+ {
+  "group": "valves",
+  "labels": [
+   "Kugelhahn"
+  ],
+  "bodyPl": "Elementem zamykającym jest kula z otworem przelotowym.",
+  "bodyEn": "A bored ball turns to open or close the passage.",
+  "source": "legend",
+  "image": "symbol_11.png"
+ },
+ {
+  "group": "valves",
+  "labels": [
+   "Gewindeflanschklappe"
+  ],
+  "bodyPl": "Dysk obraca się w przewodzie. Legenda wskazuje odmianę z gwintowanym mocowaniem kołnierzowym.",
+  "bodyEn": "A disc rotates in the flow passage. This legend specifies a threaded flange connection.",
+  "source": "legend",
+  "image": "symbol_12.png"
+ },
+ {
+  "group": "valves",
+  "labels": [
+   "Absperrbares Regelventil"
+  ],
+  "bodyPl": "Zmienia przepływ i może zamknąć przelot.",
+  "bodyEn": "Modulates flow and can also shut it off.",
+  "source": "legend",
+  "image": "symbol_13.png"
+ },
+ {
+  "group": "valves",
+  "labels": [
+   "Schmutzfänger/Schmutzsammler"
+  ],
+  "bodyPl": "Zatrzymuje zanieczyszczenia stałe. Ten znak na rysunku opisano jako filtr siatkowy.",
+  "bodyEn": "Retains solids. The drawing identifies this symbol as a strainer.",
+  "source": "legend",
+  "image": "symbol_14.png"
+ },
+ {
+  "group": "valves",
+  "labels": [
+   "Rückschlagventil"
+  ],
+  "bodyPl": "Ogranicza przepływ wsteczny. Kierunek sprawdź z oznaczeniem na korpusie.",
+  "bodyEn": "Restricts reverse flow. Check the direction marking on the body.",
+  "source": "legend",
+  "image": "symbol_15.png"
+ },
+ {
+  "group": "valves",
+  "labels": [
+   "Schauglas"
+  ],
+  "bodyPl": "Umożliwia obserwację medium przez okienko w przewodzie.",
+  "bodyEn": "Provides a window to observe the fluid in the line.",
+  "source": "legend",
+  "image": "symbol_16.png"
+ },
+ {
+  "group": "valves",
+  "labels": [
+   "Kondensatableiter"
+  ],
+  "bodyPl": "Odprowadza kondensat. Właściwy typ i warunki pracy odczytaj z karty elementu.",
+  "bodyEn": "Discharges condensate. Consult the equipment sheet for the type and service conditions.",
+  "source": "legend",
+  "image": "symbol_17.png"
+ },
+ {
+  "group": "valves",
+  "labels": [
+   "Kappenventil, Durchgang",
+   "ohne Spindelverlängerung"
+  ],
+  "bodyPl": "Przelot jest prosty, a trzpień ma kołpak bez przedłużenia.",
+  "bodyEn": "Straight flow path with a capped spindle and no extension.",
+  "source": "legend",
+  "image": "symbol_18.png"
+ },
+ {
+  "group": "valves",
+  "labels": [
+   "Kappenventil, Durchgang",
+   "mit Spindelverlängerung"
+  ],
+  "bodyPl": "Przelot jest prosty, a przedłużenie zapewnia dostęp do trzpienia.",
+  "bodyEn": "Straight flow path with an extension for spindle access.",
+  "source": "legend",
+  "image": "symbol_19.png"
+ },
+ {
+  "group": "valves",
+  "labels": [
+   "Kappenventil, Eck",
+   "ohne Spindelverlängerung"
+  ],
+  "bodyPl": "Króćce zaworu leżą pod kątem. Ten wariant ma trzpień bez przedłużenia.",
+  "bodyEn": "The valve ports meet at an angle. This version has no spindle extension.",
+  "source": "legend",
+  "image": "symbol_20.png"
+ },
+ {
+  "group": "valves",
+  "labels": [
+   "Kappenventil, Eck",
+   "mit Spindelverlängerung"
+  ],
+  "bodyPl": "Króćce leżą pod kątem, a trzpień ma przedłużenie.",
+  "bodyEn": "The ports meet at an angle and the spindle has an extension.",
+  "source": "legend",
+  "image": "symbol_21.png"
+ },
+ {
+  "group": "valves",
+  "labels": [
+   "Serviceventil"
+  ],
+  "bodyPl": "Zapewnia punkt dostępu serwisowego. Funkcję króćca sprawdź na rysunku.",
+  "bodyEn": "Provides service access. Check the connection purpose on the drawing.",
+  "source": "legend",
+  "image": "symbol_22.png"
+ },
+ {
+  "group": "valves",
+  "labels": [
+   "Sicherheitsventil"
+  ],
+  "bodyPl": "Otwiera drogę upustu przy zadanych warunkach ciśnieniowych. Nastawę odczytaj z dokumentacji.",
+  "bodyEn": "Opens a relief path at specified pressure conditions. Read the set pressure from project records.",
+  "source": "legend",
+  "image": "symbol_23.png"
+ },
+ {
+  "group": "valves",
+  "labels": [
+   "Schnellschlußventil"
+  ],
+  "bodyPl": "Służy do szybkiego odcięcia przepływu. Sposób wyzwolenia określa projekt.",
+  "bodyEn": "Provides rapid shut-off. The project defines how it is triggered.",
+  "source": "legend",
+  "image": "symbol_24.png"
+ },
+ {
+  "group": "valves",
+  "labels": [
+   "Wechselventil"
+  ],
+  "bodyPl": "Przełącza połączenie między gałęziami. Ustal drogi przepływu dla każdego położenia.",
+  "bodyEn": "Switches between flow paths. Identify which ports communicate in each position.",
+  "source": "legend",
+  "image": "symbol_25.png"
+ },
+ {
+  "group": "valves",
+  "labels": [
+   "Filtertrockner"
+  ],
+  "bodyPl": "Zatrzymuje wilgoć i zanieczyszczenia w obiegu czynnika.",
+  "bodyEn": "Removes moisture and contaminants from the refrigerant circuit.",
+  "source": "legend",
+  "image": "symbol_26.png"
+ },
+ {
+  "group": "drives",
+  "labels": [
+   "handbetätigt"
+  ],
+  "bodyPl": "Operator przestawia element ręcznie.",
+  "bodyEn": "An operator moves the element by hand.",
+  "source": "legend",
+  "image": "symbol_27.png"
+ },
+ {
+  "group": "drives",
+  "labels": [
+   "Elektromagnet"
+  ],
+  "bodyPl": "Cewka elektromagnetyczna uruchamia element wykonawczy.",
+  "bodyEn": "An electromagnetic coil operates the mechanism.",
+  "source": "legend",
+  "image": "symbol_28.png"
+ },
+ {
+  "group": "drives",
+  "labels": [
+   "federbelastet"
+  ],
+  "bodyPl": "Sprężyna wywiera siłę na mechanizm. Kierunek działania ustal z pełnego symbolu.",
+  "bodyEn": "A spring acts on the mechanism. Read the full symbol to determine the direction.",
+  "source": "legend",
+  "image": "symbol_29.png"
+ },
+ {
+  "group": "drives",
+  "labels": [
+   "pneumatisch Federkraft, schließend"
+  ],
+  "bodyPl": "Ciśnienie powietrza porusza napęd, a sprężyna działa w kierunku zamknięcia.",
+  "bodyEn": "Air pressure operates the actuator and the spring acts towards closure.",
+  "source": "legend",
+  "image": "symbol_30.png"
+ },
+ {
+  "group": "drives",
+  "labels": [
+   "Kolben"
+  ],
+  "bodyPl": "Ciśnienie działa na tłok napędu.",
+  "bodyEn": "Pressure acts on the actuator piston.",
+  "source": "legend",
+  "image": "symbol_31.png"
+ },
+ {
+  "group": "drives",
+  "labels": [
+   "Elektromotor"
+  ],
+  "bodyPl": "Ruch mechanizmu zapewnia silnik elektryczny.",
+  "bodyEn": "An electric motor drives the mechanism.",
+  "source": "legend",
+  "image": "symbol_32.png"
+ },
+ {
+  "group": "misc",
+  "labels": [
+   "Pfeil für Ein- bzw. Ausgang"
+  ],
+  "bodyPl": "Wskazuje wejście lub wyjście na granicy przedstawionego obwodu.",
+  "bodyEn": "Indicates an inlet or outlet at the boundary of the depicted circuit.",
+  "source": "legend",
+  "image": "symbol_33.png"
+ },
+ {
+  "group": "misc",
+  "labels": [
+   "Grenze allgemein"
+  ],
+  "bodyPl": "Oznacza granicę wyznaczoną w projekcie. Jej zakres odczytaj z opisu arkusza.",
+  "bodyEn": "Marks a project boundary. Consult the sheet description for its scope.",
+  "source": "legend",
+  "image": "symbol_34.png"
+ },
+ {
+  "group": "misc",
+  "labels": [
+   "elektrisch beheizt"
+  ],
+  "bodyPl": "Na tym odcinku pokazano ogrzewanie elektryczne.",
+  "bodyEn": "Electric heating is shown on this section.",
+  "source": "legend",
+  "image": "symbol_35.png"
+ },
+ {
+  "group": "misc",
+  "labels": [
+   "Verschlußboden allgemein"
+  ],
+  "bodyPl": "Zamyka koniec elementu lub odcinka rurociągu.",
+  "bodyEn": "Closes the end of a component or pipe section.",
+  "source": "legend",
+  "image": "symbol_36.png"
+ },
+ {
+  "group": "misc",
+  "labels": [
+   "Verschlußstopfen"
+  ],
+  "bodyPl": "Korek zamyka otwór przyłączeniowy.",
+  "bodyEn": "A plug closes a connection opening.",
+  "source": "legend",
+  "image": "symbol_37.png"
+ },
+ {
+  "group": "misc",
+  "labels": [
+   "Reduzierung"
+  ],
+  "bodyPl": "Przejście między dwoma rozmiarami. Oznaczenie 150/80 opisuje parę wielkości; kierunek ustal osobno.",
+  "bodyEn": "A transition between sizes. A 150/80 label gives two sizes. Determine flow direction separately.",
+  "source": "legend",
+  "image": "symbol_38.png"
+ },
+ {
+  "group": "misc",
+  "labels": [
+   "Rohr gedämmt mit Angabe der Isolierstärke"
+  ],
+  "bodyPl": "Liczba przy oznaczeniu izolacji opisuje jej grubość. Jednostkę sprawdź w legendzie projektu.",
+  "bodyEn": "The number at the insulation mark gives its thickness. Verify the units in the project legend.",
+  "source": "legend",
+  "image": "symbol_39.png"
+ },
+ {
+  "group": "misc",
+  "labels": [
+   "Armatur ROT dargestellt offen verplombt"
+  ],
+  "bodyPl": "Na tej konkretnej legendzie czerwony symbol oznacza armaturę zaplombowaną w pozycji otwartej.",
+  "bodyEn": "In this particular legend a red valve symbol denotes a valve sealed open.",
+  "source": "legend",
+  "image": "symbol_40.png"
+ },
+ {
+  "group": "joints",
+  "labels": [
+   "Verbindung geflanscht"
+  ],
+  "bodyPl": "Połączenie rozłączne na kołnierzach. Klasę i uszczelkę dobierz według specyfikacji linii.",
+  "bodyEn": "A removable flanged joint. Obtain rating and gasket details from the line specification.",
+  "source": "legend",
+  "image": "symbol_41.png"
+ },
+ {
+  "group": "joints",
+  "labels": [
+   "Verbindung geschraubt"
+  ],
+  "bodyPl": "Elementy łączą się przez gwint. Rodzaj i rozmiar gwintu określa dokumentacja.",
+  "bodyEn": "The components join by a thread. The documentation identifies the type and size.",
+  "source": "legend",
+  "image": "symbol_42.png"
+ },
+ {
+  "group": "joints",
+  "labels": [
+   "Verbindung geschweißt"
+  ],
+  "bodyPl": "Złącze wykonuje się przez spawanie. Szczegóły wykonania podaje dokumentacja spawalnicza.",
+  "bodyEn": "The joint is made by welding. Welding documentation gives the execution details.",
+  "source": "legend",
+  "image": "symbol_43.png"
+ },
+ {
+  "group": "instrument",
+  "labels": [
+   "P"
+  ],
+  "titlePl": "Ciśnienie w kodzie aparatury",
+  "titleEn": "Pressure in an instrument tag",
+  "bodyPl": "W oznaczeniu aparatury pierwsza litera P opisuje ciśnienie. W identyfikatorze urządzenia P może według legendy oznaczać pompę. Sprawdź kształt symbolu i pełny tag.",
+  "bodyEn": "As the first letter of an instrument tag, P denotes pressure. In an equipment tag, P can denote a pump under project conventions. Check the symbol and full tag.",
+  "source": "isa"
+ },
+ {
+  "group": "instrument",
+  "labels": [
+   "PIC"
+  ],
+  "titlePl": "Regulator ciśnienia ze wskazaniem",
+  "titleEn": "Pressure indicating controller",
+  "bodyPl": "P oznacza ciśnienie, I wskazanie, a C regulację. Na BG 27.04 jeden z takich przyrządów ma numer 27.04.05.",
+  "bodyEn": "P identifies pressure, I indication and C control. One example on BG 27.04 is 27.04.05.",
+  "source": "isa"
+ },
+ {
+  "group": "instrument",
+  "labels": [
+   "PI"
+  ],
+  "titlePl": "Wskaźnik ciśnienia",
+  "titleEn": "Pressure indicator",
+  "bodyPl": "Pokazuje wartość ciśnienia. Przykład na arkuszu BG 27.04 to PI 27.04.33.",
+  "bodyEn": "Indicates pressure. PI 27.04.33 is an example on sheet BG 27.04.",
+  "source": "isa"
+ },
+ {
+  "group": "instrument",
+  "labels": [
+   "PT"
+  ],
+  "titlePl": "Przetwornik ciśnienia",
+  "titleEn": "Pressure transmitter",
+  "bodyPl": "Przekazuje sygnał reprezentujący zmierzone ciśnienie.",
+  "bodyEn": "Transmits a signal representing the measured pressure.",
+  "source": "isa"
+ },
+ {
+  "group": "instrument",
+  "labels": [
+   "TIC"
+  ],
+  "titlePl": "Regulator temperatury ze wskazaniem",
+  "titleEn": "Temperature indicating controller",
+  "bodyPl": "Pokazuje temperaturę i pełni funkcję regulacji. Numer identyfikuje funkcję lub pętlę zgodnie z numeracją projektu.",
+  "bodyEn": "Indicates temperature and provides control. The number identifies the function or loop under project conventions.",
+  "source": "isa"
+ },
+ {
+  "group": "instrument",
+  "labels": [
+   "TI"
+  ],
+  "titlePl": "Wskaźnik temperatury",
+  "titleEn": "Temperature indicator",
+  "bodyPl": "Pokazuje temperaturę w oznaczonym punkcie.",
+  "bodyEn": "Indicates temperature at the identified point.",
+  "source": "isa"
+ },
+ {
+  "group": "instrument",
+  "labels": [
+   "TT"
+  ],
+  "titlePl": "Przetwornik temperatury",
+  "titleEn": "Temperature transmitter",
+  "bodyPl": "Przesyła sygnał pomiarowy temperatury.",
+  "bodyEn": "Transmits the temperature measurement signal.",
+  "source": "isa"
+ },
+ {
+  "group": "instrument",
+  "labels": [
+   "TE"
+  ],
+  "titlePl": "Element pomiarowy temperatury",
+  "titleEn": "Temperature element",
+  "bodyPl": "Oznacza element stykający się z procesem lub mierzący jego temperaturę. Budowę określa specyfikacja.",
+  "bodyEn": "Identifies the primary temperature element. The specification defines its construction.",
+  "source": "isa"
+ },
+ {
+  "group": "instrument",
+  "labels": [
+   "FI"
+  ],
+  "titlePl": "Wskaźnik przepływu",
+  "titleEn": "Flow indicator",
+  "bodyPl": "Pokazuje wartość przepływu medium.",
+  "bodyEn": "Indicates process flow.",
+  "source": "isa"
+ },
+ {
+  "group": "instrument",
+  "labels": [
+   "FT"
+  ],
+  "titlePl": "Przetwornik przepływu",
+  "titleEn": "Flow transmitter",
+  "bodyPl": "Przekazuje sygnał odpowiadający przepływowi.",
+  "bodyEn": "Transmits a signal corresponding to flow.",
+  "source": "isa"
+ },
+ {
+  "group": "instrument",
+  "labels": [
+   "FIC"
+  ],
+  "titlePl": "Regulator przepływu ze wskazaniem",
+  "titleEn": "Flow indicating controller",
+  "bodyPl": "Pokazuje przepływ i steruje jego regulacją.",
+  "bodyEn": "Indicates flow and provides flow control.",
+  "source": "isa"
+ },
+ {
+  "group": "instrument",
+  "labels": [
+   "LI"
+  ],
+  "titlePl": "Wskaźnik poziomu",
+  "titleEn": "Level indicator",
+  "bodyPl": "Pokazuje poziom medium w aparacie.",
+  "bodyEn": "Indicates the level of material in a vessel.",
+  "source": "isa"
+ },
+ {
+  "group": "instrument",
+  "labels": [
+   "LT"
+  ],
+  "titlePl": "Przetwornik poziomu",
+  "titleEn": "Level transmitter",
+  "bodyPl": "Przekazuje sygnał odpowiadający poziomowi medium.",
+  "bodyEn": "Transmits a signal representing level.",
+  "source": "isa"
+ },
+ {
+  "group": "instrument",
+  "labels": [
+   "LIC"
+  ],
+  "titlePl": "Regulator poziomu ze wskazaniem",
+  "titleEn": "Level indicating controller",
+  "bodyPl": "Pokazuje poziom i pełni funkcję regulacji poziomu.",
+  "bodyEn": "Indicates level and provides level control.",
+  "source": "isa"
+ },
+ {
+  "group": "instrument",
+  "labels": [
+   "LSH / LSL"
+  ],
+  "titlePl": "Sygnalizator poziomu wysokiego lub niskiego",
+  "titleEn": "High or low level switch",
+  "bodyPl": "L na początku oznacza poziom, S funkcję przełączającą, a H lub L na końcu próg wysoki lub niski.",
+  "bodyEn": "The first L denotes level, S a switch, and the final H or L the high or low threshold.",
+  "source": "isa"
+ },
+ {
+  "group": "instrument",
+  "labels": [
+   "PAH / PAL"
+  ],
+  "titlePl": "Alarm wysokiego lub niskiego ciśnienia",
+  "titleEn": "High or low pressure alarm",
+  "bodyPl": "P oznacza ciśnienie, A alarm, a końcowa litera określa próg. Wartość progu sprawdź w wykazie alarmów.",
+  "bodyEn": "P denotes pressure and A an alarm. The last letter specifies the threshold. Consult the alarm list for the value.",
+  "source": "isa"
+ },
+ {
+  "group": "lines",
+  "labels": [
+   "DN"
+  ],
+  "titlePl": "Średnica nominalna",
+  "titleEn": "Nominal size",
+  "bodyPl": "DN 80 oznacza rozmiar nominalny. Do ustalenia średnicy zewnętrznej i grubości ścianki potrzebne są norma i specyfikacja rury.",
+  "bodyEn": "DN 80 denotes nominal size. Consult the pipe standard and specification for outside diameter and wall thickness.",
+  "source": "project"
+ },
+ {
+  "group": "lines",
+  "labels": [
+   "150/80"
+  ],
+  "titlePl": "Para rozmiarów na redukcji",
+  "titleEn": "Reducer size pair",
+  "bodyPl": "Na przykładzie z BG 27.04 są to dwa nominalne rozmiary przy przejściu. Kierunek przepływu wynika ze strzałek i króćców.",
+  "bodyEn": "On BG 27.04 these are two nominal sizes at a transition. Follow arrows and ports for flow direction.",
+  "source": "project"
+ },
+ {
+  "group": "lines",
+  "labels": [
+   "HV00-200-VA-6"
+  ],
+  "titlePl": "Identyfikator linii",
+  "titleEn": "Line identifier",
+  "bodyPl": "Na BG 27.04 ta linia jest opisana jako DN 200. Znaczenie pozostałych członów sprawdź w wykazie linii tego projektu.",
+  "bodyEn": "On BG 27.04 this line is identified as DN 200. Decode its other fields using this project's line list.",
+  "source": "project"
+ },
+ {
+  "group": "lines",
+  "labels": [
+   "AF 32"
+  ],
+  "titlePl": "Opis przy znaku izolacji",
+  "titleEn": "Annotation by the insulation mark",
+  "bodyPl": "Na BG 27.04 opis występuje przy znaku izolacji. Znaczenie AF i jednostkę liczby 32 potwierdź w specyfikacji izolacji.",
+  "bodyEn": "On BG 27.04 this annotation appears at insulation marks. Confirm AF and the unit of 32 in the insulation specification.",
+  "source": "project"
+ },
+ {
+  "group": "lines",
+  "labels": [
+   "DL · ÖL · TW · VO · SW · GAS · KON"
+  ],
+  "titlePl": "Oznaczenia mediów na legendzie",
+  "titleEn": "Media codes in the drawing legend",
+  "bodyPl": "Na tej legendzie DL oznacza sprężone powietrze, ÖL olej, TW wodę pitną, VO istniejący rurociąg, SW ścieki, GAS gaz, a KON kondensat. Na innym projekcie sprawdź opisy od nowa.",
+  "bodyEn": "On this legend DL means compressed air, ÖL oil, TW drinking water, VO existing pipework, SW wastewater, GAS gas and KON condensate. Read the legend again on a different project.",
+  "source": "project"
+ },
+ {
+  "group": "lines",
+  "labels": [
+   "FU"
+  ],
+  "titlePl": "Opis przy pompie",
+  "titleEn": "Pump annotation",
+  "bodyPl": "Na schemacie BG 27.04 FU widnieje przy pompach. W języku niemieckim może odnosić się do przemiennika częstotliwości. Potwierdź to w dokumentacji napędu.",
+  "bodyEn": "FU appears at the pumps on BG 27.04. In German documentation it can refer to a frequency converter. Confirm using the drive documentation.",
+  "source": "project"
+ },
+ {
+  "group": "lines",
+  "labels": [
+   "EVRB · 032F3282"
+  ],
+  "titlePl": "Zespół zaworowy chłodniczy",
+  "titleEn": "Refrigeration valve station",
+  "bodyPl": "Kilka funkcji mieści się w jednym korpusie. Traktuj EVRB jako jeden zespół i sprawdzaj wykonanie według numeru katalogowego.",
+  "bodyEn": "Several functions share one housing. Treat EVRB as one assembly and check its configuration by product number.",
+  "source": "danfoss"
+ },
+ {
+  "group": "lines",
+  "labels": [
+   "27.04.03"
+  ],
+  "titlePl": "Numer pozycji na schemacie",
+  "titleEn": "Drawing item identifier",
+  "bodyPl": "Na BG 27.04 ten numer należy do pompy. W udokumentowanym przykładzie króciec ssawny ma DN 80, a tłoczny DN 65. Inne pozycje sprawdzaj osobno.",
+  "bodyEn": "On BG 27.04 this tag belongs to a pump with DN 80 suction and DN 65 discharge ports. Check other items individually.",
+  "source": "project"
+ },
+ {
+  "group": "lines",
+  "labels": [
+   "Lokale Bedienoberfläche"
+  ],
+  "titlePl": "Lokalny interfejs operatorski",
+  "titleEn": "Local operator interface",
+  "bodyPl": "Na dostarczonej legendzie owal bez poziomej kreski opisuje lokalną obsługę.",
+  "bodyEn": "On the supplied legend an oval without a horizontal line marks a local operator interface.",
+  "source": "project"
+ },
+ {
+  "group": "lines",
+  "labels": [
+   "Zentraler Leitstand"
+  ],
+  "titlePl": "Centralna sterownia",
+  "titleEn": "Central control room",
+  "bodyPl": "Na dostarczonej legendzie owal z jedną poziomą kreską opisuje centralną sterownię.",
+  "bodyEn": "On the supplied legend an oval with one horizontal line indicates the central control room.",
+  "source": "project"
+ },
+ {
+  "group": "lines",
+  "labels": [
+   "Lokales Schaltpult"
+  ],
+  "titlePl": "Lokalny pulpit sterowniczy",
+  "titleEn": "Local control panel",
+  "bodyPl": "Na dostarczonej legendzie owal z dwiema poziomymi kreskami wskazuje lokalny pulpit sterowniczy.",
+  "bodyEn": "On the supplied legend an oval with two horizontal lines indicates a local control panel.",
+  "source": "project"
+ },
+ {
+  "group": "lines",
+  "labels": [
+   "A · B · C · D (pierwsza litera)"
+  ],
+  "titlePl": "Wielkość według tabeli tego projektu",
+  "titleEn": "Quantity in this project's letter table",
+  "bodyPl": "W widocznym fragmencie niemieckiej tabeli A oznacza analizę, B kontrolę płomienia, C przewodność, a D gęstość. To odczyt pierwszej kolumny tej legendy.",
+  "bodyEn": "In the visible portion of the German project table A denotes analysis, B flame monitoring, C conductivity and D density. These are first-column meanings on this sheet.",
+  "source": "project"
+ },
+ {
+  "group": "lines",
+  "labels": [
+   "A · B · C · D · F (funkcja)"
+  ],
+  "titlePl": "Funkcje w nagłówku legendy",
+  "titleEn": "Functions in the legend header",
+  "bodyPl": "Na tej legendzie kolejne litery funkcyjne oznaczają A alarm lub komunikat, B ograniczenie, C regulację, D różnicę i F stosunek. Pozycja litery zmienia interpretację.",
+  "bodyEn": "On this legend the function letters are A alarm or message, B limitation, C control, D difference and F ratio. Letter position matters.",
+  "source": "project"
+ },
+ {
+  "group": "lines",
+  "labels": [
+   "H · I · L · O (funkcja)"
+  ],
+  "titlePl": "Progi, wskazania i stany",
+  "titleEn": "Thresholds, indications and states",
+  "bodyPl": "W tej tabeli H to górny próg, załączone lub otwarte; I to wskazanie analogowe; L to dolny próg, wyłączone lub zamknięte; O oznacza lokalne lub systemowe wskazanie stanu sygnałów binarnych.",
+  "bodyEn": "In this table H indicates upper threshold, on or open; I analogue indication; L lower threshold, off or closed; O local or control-system status indication for binary signals.",
+  "source": "project"
+ },
+ {
+  "group": "lines",
+  "labels": [
+   "Q · R · S · Y · Z (funkcja)"
+  ],
+  "titlePl": "Rejestracja i funkcje logiczne",
+  "titleEn": "Recording and logic functions",
+  "bodyPl": "Q oznacza całkę lub sumę, R wartość rejestrowaną, Y obliczenie. W tej legendzie S opisuje sterowanie binarne poza funkcją bezpieczeństwa, a Z funkcję binarną związaną z bezpieczeństwem.",
+  "bodyEn": "Q denotes integral or sum, R a recorded value and Y calculation. In this legend S denotes non-safety-related binary control and Z safety-related binary control.",
+  "source": "project"
+ }
+]

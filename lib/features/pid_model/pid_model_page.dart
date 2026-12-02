@@ -5,6 +5,8 @@ import 'pid_photo_path_view.dart';
 import 'pid_pipe_flow_mark.dart';
 import 'pid_photo_ports.dart';
 import 'pid_legend_index.dart';
+import 'pid_guide.dart';
+import 'pid_photo_reader.dart';
 import 'dart:ui' as ui;
 import 'pid_product_reference.dart';
 import 'dart:convert';
@@ -177,7 +179,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
           p.id.endsWith('-sheet-v1') || p.id.contains('-dexpi-') || p.origin == 'dexpi';
       fitVector = true;
       if (fullSheet || mesh.vectorBounds != null) selected = null;
-      model = traces.isNotEmpty;
+      model = p.origin == 'dexpi' && traces.isNotEmpty;
       overlay = true;
       showCaptions = true;
       editingDrawing = false;
@@ -265,7 +267,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                           t.x2 == current.x2 &&
                           t.y2 == current.y2)))
               .firstOrNull;
-      if (traces.isNotEmpty) model = true;
+      model = updated.origin == 'dexpi' && traces.isNotEmpty;
     });
     loadingProject = false;
     await loadSchedules(updated);
@@ -2681,7 +2683,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
             label: Text(tr('Zrób zdjęcie', 'Take photo')))
     ]);
     return Scaffold(
-        appBar: workshopAppBar(context,title: Text(tr('Schemat P&ID w 3D', 'P&ID drawing in 3D'))),
+        appBar: workshopAppBar(context,title: Text(tr('Czytnik P&ID', 'P&ID reader')), actions: [IconButton(tooltip: tr('Oznaczenia P&ID','P&ID symbols'), icon: const Icon(Icons.menu_book_outlined), onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const PidGuidePage())))]),
         body: SafeArea(
             child: LayoutBuilder(
                 builder: (context, box) => ListView(padding: const EdgeInsets.all(16), children: [
@@ -2714,6 +2716,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
                                           upload,
+                                          TextButton.icon(icon: const Icon(Icons.menu_book_outlined), label: Text(tr('Oznaczenia i nauka P&ID','P&ID symbols and learning')), onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const PidGuidePage()))),
                                           const SizedBox(height: 12),
                                           Text(tr('Wybierz rurę lub zawór na schemacie, aby sprawdzić jego oznaczenie i połączenia.',
                                               'Select a pipe or valve on the drawing to inspect its tag and connections.')),
@@ -2750,6 +2753,10 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                         upload
                                       ]),
                                   const SizedBox(height: 12),
+                                  if(project?.origin!='dexpi')
+                                    PidPhotoReader(key: ValueKey(('photo-reader',project?.id)),drawing:d,notes:project?.notes??const [],parts:traces,onPart:inspectPart,onNote:openDrawingNote,onUnknown:inspectUnmodeled),
+                                  ExpansionTile(key:ValueKey(('analysis-views',project?.id)),initiallyExpanded:project?.origin=='dexpi',
+                                    title:Text(tr('Edycja i widoki pomocnicze','Editing and reference views')),children:[
                                   Wrap(
                                       crossAxisAlignment: WrapCrossAlignment.center,
                                       spacing: 10,
@@ -2797,8 +2804,8 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                   ],
                                   const SizedBox(height: 12),
                                   Text(
-                                      tr('W modelu: ${traces.length} · odcinki rur: $pipes · inne elementy: $others · znaczniki na schemacie: $marks',
-                                          'In model: ${traces.length} · pipe sections: $pipes · other elements: $others · drawing markers: $marks'),
+                                      tr('Na schemacie: ${traces.length} · odcinki rur: $pipes · inne elementy: $others · znaczniki na schemacie: $marks',
+                                          'On drawing: ${traces.length} · pipe sections: $pipes · other elements: $others · drawing markers: $marks'),
                                       style: theme.textTheme.titleSmall),
                                   if (project?.coverage case final report?
                                       when report.unplaced + report.artworkSkipped > 0)
@@ -2819,6 +2826,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                         child: Text(tr(
                                             'Jeśli oznaczenie jest rozmyte, dodaj ostre zdjęcie tego fragmentu. Porównasz je z oryginałem na karcie części.',
                                             'If a tag is blurry, add a clear close-up. You can compare it with the original on the part card.'))),
+                                  ]),
                                   Wrap(spacing: 8, children: [
                                     if(project?.origin!='dexpi' && projectOwner!=null)
                                       TextButton.icon(key:const ValueKey('recognize-area'),onPressed:busy?null:readMoreParts,
@@ -2895,8 +2903,8 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                   notesPanel(),
                                   if (traces.isEmpty)
                                     Text(tr(
-                                        'Wybierz „Dorysuj” i wskaż dwa punkty, aby rozpocząć model.',
-                                        'Choose “Trace by hand” and tap two points to start the model.')),
+                                        'Dotknij nieodczytanego miejsca na zdjęciu, aby oznaczyć je ręcznie.',
+                                        'Tap an unreadable area on the photo to mark it manually.')),
                                 ],
                                 if (recent.isNotEmpty)
                                   ExpansionTile(
