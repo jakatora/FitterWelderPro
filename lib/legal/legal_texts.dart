@@ -142,6 +142,11 @@ LegalDocument privacyPolicy(BuildContext c) => LegalDocument(
           ),
         ),
         LegalSection(
+          c.tr(pl:'Tablica fachowców i prywatne zgłoszenia',en:'Trade board and private feedback'),
+          c.tr(pl:'Wpisy i komentarze z nazwą z konta są publiczne. Przy wpisie widać liczbę polubień. Możesz cofnąć swoją reakcję, zgłosić treść lub zablokować autora. Usunięcie wpisu usuwa komentarze. Formularz „Pomysł lub problem” przekazuje treść, kategorię, wersję aplikacji, platformę i numer zgłoszenia prywatnie właścicielowi, również e-mailem przez Resend. Aby usunąć dostarczoną kopię e-mailową, skontaktuj się z właścicielem.',
+            en:'Posts and comments are public under your account name. Like counts are public. You can undo a like, report content or block its author. Deleting a post removes its comments. Ideas and issues sends your text, category, app version, platform and reference privately to the owner, including by email via Resend. To remove an already delivered email copy, contact the owner.'),
+        ),
+        LegalSection(
           c.tr(
               pl: 'Kiedy aplikacja łączy się z serwerem',
               en: 'When the app contacts the server'),

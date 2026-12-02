@@ -18,6 +18,7 @@ import '../widgets/tool_registry.dart';
 import '../widgets/tool_tiles.dart';
 import '../widgets/whats_new_card.dart';
 import 'chat_screen.dart';
+import 'product_feedback_screen.dart';
 import 'fitter_menu_screen.dart';
 import 'fitter_screen.dart';
 import 'help_screen.dart';
@@ -429,6 +430,16 @@ class _HomeScreenState extends State<_HomeDashboard> {
         child: TwoColumnTiles(children: _sectionTiles()),
       ),
 
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+        child: _SectionTile(
+          icon: Icons.lightbulb_outline,
+          title: context.tr(pl: 'Pomysł lub problem', en: 'Ideas and issues'),
+          subtitle: context.tr(pl: 'Napisz do twórcy aplikacji', en: 'Send feedback to the app owner'),
+          accent: kArc,
+          onTap: () => _push(const ProductFeedbackScreen()),
+        ),
+      ),
       // ── OSTATNIE PROJEKTY ───────────────────────────────────────────────
       _Label(context.tr(pl: 'Ostatnie projekty', en: 'Recent projects')),
       if (_loading)
@@ -501,10 +512,10 @@ class _HomeScreenState extends State<_HomeDashboard> {
       if (kCommunityEnabled)
         _SectionTile(
           icon: Icons.forum_outlined,
-          title: context.tr(pl: 'CZAT', en: 'CHAT'),
-          subtitle: context.tr(pl: 'Rozmowy z fachowcami', en: 'Talk to pros'),
+          title: context.tr(pl: 'SPOŁECZNOŚĆ', en: 'COMMUNITY'),
+          subtitle: context.tr(pl: 'Wpisy, komentarze i czat', en: 'Posts, comments and chat'),
           accent: _kPurple,
-          onTap: () => _openBehindGate(const ChatScreen()),
+          onTap: () => _openBehindGate(const CommunityBoardScreen()),
         ),
       // ── Płatne / metered — ukryte całkowicie, nie "wkrótce" ───────────
       if (kJobsEnabled)

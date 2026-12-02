@@ -10,6 +10,7 @@ import '../config/app_links.dart';
 import '../config/backend_config.dart';
 import '../i18n/app_language.dart';
 import '../services/blocked_users.dart';
+import '../services/api_client.dart' show ApiException;
 import '../services/chat_service.dart';
 import '../services/content_filter.dart';
 import '../services/premium_service.dart';
@@ -18,6 +19,8 @@ import '../widgets/community_gate.dart';
 import 'account_screen.dart';
 import '../services/account_service.dart';
 import '../theme/app_theme.dart' show kMinTapTarget, kTextMut;
+
+part 'community_board_screen.dart';
 
 // Public chat (Fitter Welder Pro). Two-screen flow:
 //   1. ChatScreen — list of rooms
@@ -408,7 +411,8 @@ class _RoomTile extends StatelessWidget {
 
 class _RoomView extends StatefulWidget {
   final ChatRoom room;
-  const _RoomView({required this.room});
+  final ChatMessage? post;
+  const _RoomView({required this.room, this.post});
 
   @override
   State<_RoomView> createState() => _RoomViewState();
@@ -647,6 +651,10 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
     } catch (e) {
       if (!mounted || request < _lastAppliedMessageRequest) return;
       setState(() {
+        if (widget.post != null && e is ApiException && e.statusCode == 404) {
+          _messages.clear();
+          _seenKeys.clear();
+        }
         _error = e.toString();
         _loading = false;
         _polling = false;
@@ -741,9 +749,14 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
           _scrollToBottom();
         });
       }
-    } catch (_) {
+     } catch (error) {
       if (mounted && request >= _lastAppliedMessageRequest) {
         setState(() {
+          if (widget.post != null && error is ApiException && error.statusCode == 404) {
+            _messages.clear();
+            _seenKeys.clear();
+            _error = context.tr(pl:'Wpis jest już niedostępny.',en:'This post is no longer available.');
+          }
           _polling = false;
           _pollFailed = true;
         });
@@ -1190,6 +1203,10 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
         : widget.room.nameEn;
     final visibleMessages = _visibleMessages;
     final notices = <Widget>[
+          if (widget.post case final post? when !_pollFailed)
+            ListTile(dense:true, title:Text(post.nickname,maxLines:1,overflow:TextOverflow.ellipsis),
+              subtitle:Text(post.text,maxLines:1,overflow:TextOverflow.ellipsis),
+              onTap:()=>showDialog<void>(context:context,builder:(c)=>AlertDialog(title:Text(post.nickname),content:SingleChildScrollView(child:SelectableText(post.text)),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:Text(MaterialLocalizations.of(c).closeButtonLabel))]))),
           if (_pollFailed && _messages.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
@@ -1281,7 +1298,9 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
                                   // Pokój nie jest pusty, jeśli wszystko
                                   // ukryły blokady i zgłoszenia — „bądź
                                   // pierwszy" wprowadzałoby w błąd.
-                                  _EmptyRoomCta(
+                                  if (widget.post != null && _messages.isEmpty)
+                                    Center(child:Text(context.tr(pl:'Napisz pierwszy komentarz.',en:'Write the first comment.')))
+                                  else _EmptyRoomCta(
                                       allHidden: _messages.isNotEmpty),
                                 ],
                               )
@@ -1335,6 +1354,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
           ),
           _Composer(
             controller: _ctrl,
+            hint:widget.post==null?null:context.tr(pl:'Napisz komentarz…',en:'Write a comment…'),
             fieldHeight: math.max(0, fieldHeight),
             onChanged: (value) {
               _draftOwner = value.isEmpty ? null
@@ -1607,7 +1627,9 @@ class _Composer extends StatelessWidget {
   final double fieldHeight;
   final VoidCallback onSend;
   final ValueChanged<String> onChanged;
+  final String? hint;
   const _Composer({
+    this.hint,
     required this.controller,
     required this.sending,
     required this.fieldHeight,
@@ -1666,7 +1688,7 @@ class _Composer extends StatelessWidget {
                 style: const TextStyle(fontSize: 16),
                 onSubmitted: (_) => onSend(),
                 decoration: InputDecoration(
-                  hintText: context.tr(
+                  hintText: hint ?? context.tr(
                       pl: 'Napisz wiadomość…', en: 'Type a message…'),
                   hintStyle: TextStyle(fontSize: 16, color: colors.onSurfaceVariant),
                   isDense: true,

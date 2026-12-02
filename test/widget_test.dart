@@ -111,7 +111,7 @@ void main() {
 
     // Bramka czatu: sam ekran zasad (imię już jest).
     expect(find.byType(ConsentScreen), findsOneWidget);
-    expect(find.byType(ChatScreen), findsNothing);
+    expect(find.byType(CommunityBoardScreen), findsNothing);
 
     await tester.tap(find.byType(Checkbox));
     await settle(tester);
@@ -119,7 +119,7 @@ void main() {
     await settle(tester);
 
     expect(LegalConsent.instance.isAccepted, isTrue);
-    expect(find.byType(ChatScreen), findsOneWidget);
+    expect(find.byType(CommunityBoardScreen), findsOneWidget);
 
     // Domknij żądania czatu (odpowiedź 400 z atrapy HTTP, limit czasu 8 s).
     await tester.pump(const Duration(seconds: 10));

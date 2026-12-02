@@ -1,0 +1,48 @@
+import 'dart:convert';
+import 'package:cut_list_app/feedback/feedback_uploader.dart';
+import 'package:cut_list_app/screens/product_feedback_screen.dart';
+import 'package:cut_list_app/i18n/app_language.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  testWidgets('a private report survives failed delivery and reopening; retry uses the same ID', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final ids = <String>[];
+    final client = MockClient((req) async {
+      final item = (jsonDecode(req.body)['items'] as List).single;
+      expect(req.url.path, '/api/fitter/feedback');
+      expect(item['tool'], 'home.problem');
+      expect(item['text'], 'Zapis projektu nie działa.');
+      ids.add(item['id'] as String);
+      return ids.length == 1 ? http.Response('{}',503) : http.Response('{"accepted":1,"duplicates":0}',200);
+    });
+    final lang = AppLanguageController(AppLanguage.pl);
+    Future<void> open() async {
+      await tester.pumpWidget(AppLanguageScope(controller:lang,child:MaterialApp(
+        home:ProductFeedbackScreen(sendReport:(id)=>FeedbackUploader.instance.sendExplicit(id,client:client)))));
+      await tester.pumpAndSettle();
+    }
+    await open();
+    await tester.tap(find.text('Wyślij prywatnie'));
+    await tester.pumpAndSettle();
+    expect(find.text('Wpisz treść zgłoszenia.'),findsOneWidget);
+    await tester.tap(find.text('Problem'));
+    await tester.enterText(find.byType(TextFormField),'Zapis projektu nie działa.');
+    await tester.tap(find.text('Wyślij prywatnie'));
+    await tester.pumpAndSettle();
+    expect(find.text('Oczekujące na wysłanie'),findsOneWidget);
+    expect(find.text('Zgłoszenie przyjęte'),findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await open();
+    await tester.tap(find.byTooltip('Ponów wysyłkę'));
+    await tester.pumpAndSettle();
+    expect(find.text('Zgłoszenie przyjęte'),findsOneWidget);
+    expect(find.text('Oczekujące na wysłanie'),findsNothing);
+    expect(ids.length,2);
+    expect(ids[1],ids[0]);
+  });
+}

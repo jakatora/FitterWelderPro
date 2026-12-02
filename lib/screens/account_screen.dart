@@ -875,7 +875,11 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
     ];
     final status = row['status'];
     final occurrences = int.tryParse(row['occurrences'].toString()) ?? 1;
-    final label = row['tool'] ?? row['kind'] ?? context.tr(pl: 'Raport', en: 'Report');
+    final label = switch(row['tool']) {
+      'home.idea' => context.tr(pl:'Pomysł użytkownika',en:'User idea'),
+      'home.problem' => context.tr(pl:'Problem w aplikacji',en:'App issue'),
+      _ => row['tool'] ?? row['kind'] ?? context.tr(pl:'Raport',en:'Report'),
+    };
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 5),
       child: Padding(padding: const EdgeInsets.all(16), child: Column(

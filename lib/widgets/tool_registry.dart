@@ -50,6 +50,7 @@ import '../i18n/app_language.dart';
 import '../legal/legal_texts.dart';
 import '../screens/bolt_torque_screen.dart';
 import '../screens/chat_screen.dart';
+import '../screens/product_feedback_screen.dart';
 import '../screens/component_library_screen.dart';
 import '../screens/coupon_log_screen.dart';
 import '../screens/dn_mm_screen.dart';
@@ -3008,6 +3009,14 @@ Future<void> _pushScreen(BuildContext context, Widget screen) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
 
 final List<NavEntry> kNavEntries = [
+  NavEntry(id:'product_feedback',titlePl:'Pomysł lub problem',titleEn:'Ideas and issues',
+    subtitlePl:'Prywatne zgłoszenie do twórcy',subtitleEn:'Private feedback to the owner',
+    icon:Icons.lightbulb_outline,color:const Color(0xFFCE93D8),keywordsPl:const ['blad','brakuje','opinia','sugestia','ulepszenie'],keywordsEn:const ['feedback','bug','suggestion'],
+    open:(context)=>_pushScreen(context,const ProductFeedbackScreen())),
+  NavEntry(id:'community_board',titlePl:'Tablica społeczności',titleEn:'Community board',
+    subtitlePl:'Wpisy i komentarze fachowców',subtitleEn:'Trade posts and comments',
+    icon:Icons.forum_outlined,color:const Color(0xFFCE93D8),available:kCommunityEnabled,keywordsPl:const ['tablica','wpis','komentarz'],keywordsEn:const ['feed','post','comment'],
+    open:(context) async {if(await ensureCommunityAccess(context) && context.mounted) await _pushScreen(context,const CommunityBoardScreen());}),
   NavEntry(
     id: 'chat',
     titlePl: 'Czat',

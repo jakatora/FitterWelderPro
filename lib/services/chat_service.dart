@@ -83,6 +83,9 @@ class ChatMessage {
   final String text;
   final DateTime createdAt;
   final int flags;
+  final int likes;
+  final int comments;
+  final bool liked;
   const ChatMessage({
     required this.id,
     required this.room,
@@ -91,6 +94,7 @@ class ChatMessage {
     required this.text,
     required this.createdAt,
     required this.flags,
+    this.likes=0, this.comments=0, this.liked=false,
     this.authorId,
     this.professionalProfile,
     this.mine,
@@ -113,8 +117,15 @@ class ChatMessage {
       createdAt:
           DateTime.tryParse(j['created_at'] as String? ?? '') ?? DateTime.now(),
       flags: j['flags'] as int? ?? 0,
+      likes:j['likes'] as int? ?? 0, comments:j['comments'] as int? ?? 0, liked:j['liked'] == true,
     );
   }
+
+  ChatMessage withActivity(Map<String,dynamic> activity) => ChatMessage(
+    id:id,room:room,deviceId:deviceId,nickname:nickname,text:text,createdAt:createdAt,flags:flags,
+    authorId:authorId,mine:mine,professionalProfile:professionalProfile,
+    likes:activity['likes'] as int,comments:activity['comments'] as int,liked:activity['liked'] as bool,
+  );
 
   /// Klucz blokady: `author_id`, a na starym backendzie device_id.
   String get blockKey => authorId ?? deviceId;
@@ -287,7 +298,7 @@ class ChatService {
       (await listMessageBatch(room, sinceIso: sinceIso, limit: limit)).messages;
 
   Future<ChatMessageBatch> listMessageBatch(String room,
-      {String? sinceIso, int? afterId, int limit = 100}) async {
+      {String? sinceIso, int? afterId, int? beforeId, int limit = 100}) async {
     if (!BackendConfig.chatBackendLive) return const ChatMessageBatch([]);
     final account = AccountService.instance;
     final revision = account.sessionRevision;
@@ -309,6 +320,7 @@ class ChatService {
             'limit': '${math.min(limit, 200)}',
             if (sinceIso != null) 'since': sinceIso,
             if (afterId != null) 'after_id': '$afterId',
+            if (beforeId != null) 'before_id': '$beforeId',
           },
           headers: headers,
           timeout: const Duration(seconds: 8),
@@ -375,6 +387,25 @@ class ChatService {
         .catchError((Object error) => _accountError(error, account, revision));
     _requireChatSession(account, revision);
     return ChatMessage.fromJson(body['message'] as Map<String, dynamic>);
+  }
+
+  Future<Map<String,dynamic>> setPostLike(int id, bool liked) async {
+    final account = AccountService.instance;
+    final revision = account.sessionRevision;
+    final headers = await account.headers();
+    _requireChatSession(account, revision);
+    final result=await ApiClient.instance.postJson('/api/fitter/chat/board/$id/like',body:{'liked':liked},headers:headers);
+    _requireChatSession(account, revision);
+    return result;
+  }
+
+  Future<void> deletePost(int id) async {
+    final account = AccountService.instance;
+    final revision = account.sessionRevision;
+    final headers = {...await PremiumService.instance.authHeaders(), ...await account.headers()};
+    _requireChatSession(account, revision);
+    await ApiClient.instance.deleteJson('${BackendConfig.chatMessages}/$id',headers:headers);
+    _requireChatSession(account, revision);
   }
 
   /// Zgłasza wiadomość do moderacji. Rzuca przy niepowodzeniu — ekran mówi

@@ -2,6 +2,7 @@
 // powitanie imieniem, przełącznik języka i bramka dopiero przed czatem.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -14,6 +15,7 @@ import 'package:cut_list_app/screens/elbow_takeout_screen.dart';
 import 'package:cut_list_app/screens/fitter_menu_screen.dart';
 import 'package:cut_list_app/screens/help_screen.dart';
 import 'package:cut_list_app/screens/home_screen.dart';
+import 'package:cut_list_app/screens/fitter_screen.dart';
 import 'package:cut_list_app/screens/onboarding_name_screen.dart';
 import 'package:cut_list_app/services/legal_consent.dart';
 import 'package:cut_list_app/services/tool_usage.dart';
@@ -49,6 +51,49 @@ void main() {
   }
 
   group('start bez bramki', () {
+    testWidgets('ostatni zapisany projekt otwiera właściwą listę cięć', (tester) async {
+      seedFreshInstall();
+      await tester.runAsync(() => insertTestProject('recent-fitter-project'));
+      await boot(tester);
+      final project = find.text('Test recent-fitter-project');
+      await tester.ensureVisible(project);
+      await tester.tap(project);
+      await settle(tester);
+      expect(tester.widget<FitterScreen>(find.byType(FitterScreen)).projectId, 'recent-fitter-project');
+    });
+
+    testWidgets('kafel montera jest przyciskiem dla czytnika ekranu', (tester) async {
+      final semantics = tester.ensureSemantics();
+      seedFreshInstall();
+      await boot(tester);
+      final tile = tester.getSemantics(find.text('MONTER')).getSemanticsData();
+      expect(tile.label, contains('MONTER'));
+      expect(tile.flagsCollection.isButton, isTrue);
+      expect(tile.hasAction(SemanticsAction.tap), isTrue);
+      semantics.dispose();
+    });
+    testWidgets('kafle działów prowadzą do narzędzi', (tester) async {
+      seedFreshInstall();
+      await boot(tester);
+      expect(find.text('MONTER'), findsOneWidget);
+      expect(find.text('SPAWACZ'), findsOneWidget);
+      await tester.tap(find.text('MONTER'));
+      await settle(tester);
+      expect(find.byType(FitterMenuScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('kafelki działów mieszczą się na wąskim ekranie',
+        (tester) async {
+      seedFreshInstall();
+      await boot(tester);
+      tester.view.physicalSize = const Size(320, 800);
+      await settle(tester);
+      expect(find.text('MONTER'), findsOneWidget);
+      expect(find.text('SPAWACZ'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('świeża instalacja: ekran główny od razu, powitanie ogólne',
         (tester) async {
       seedFreshInstall();
@@ -85,7 +130,7 @@ void main() {
       seedOutdatedConsent();
       await boot(tester);
 
-      await tester.tap(find.byIcon(Icons.handyman_outlined)); // MONTER
+      await tester.tap(find.text('MONTER')); // MONTER
       await settle(tester);
       expect(find.byType(FitterMenuScreen), findsOneWidget);
       await back(tester);
@@ -94,7 +139,7 @@ void main() {
       await settle(tester);
       expect(find.byType(ConsentScreen), findsOneWidget);
       expect(find.textContaining('Zmieniliśmy zasady'), findsOneWidget);
-      expect(find.byType(ChatScreen), findsNothing);
+      expect(find.byType(CommunityBoardScreen), findsNothing);
     });
 
     testWidgets('cofnięcie się z kroku imienia nie otwiera czatu',
@@ -109,7 +154,7 @@ void main() {
       await back(tester);
 
       expect(find.byType(HomeScreen), findsOneWidget);
-      expect(find.byType(ChatScreen), findsNothing);
+      expect(find.byType(CommunityBoardScreen), findsNothing);
       expect(UserProfileService.instance.current, isNull);
       expect(LegalConsent.instance.isAccepted, isFalse);
     });
@@ -137,7 +182,7 @@ void main() {
       await tester.tap(find.byType(FilledButton));
       await settle(tester);
 
-      expect(find.byType(ChatScreen), findsOneWidget);
+      expect(find.byType(CommunityBoardScreen), findsOneWidget);
       expect(UserProfileService.instance.current?.fullName,
           "Anna-Maria O'Brien");
       expect(LegalConsent.instance.isAccepted, isTrue);
@@ -196,7 +241,7 @@ void main() {
       await settle(tester);
       expect(key('tool-row-elbow_takeouts'), findsOneWidget);
       // Wyniki zastępują resztę ekranu (kafle działów znikają).
-      expect(find.byIcon(Icons.handyman_outlined), findsNothing);
+      expect(find.text('Cięcie, kolana, trasy'), findsNothing);
 
       await tester.tap(key('tool-row-elbow_takeouts'));
       await settle(tester);
@@ -269,14 +314,34 @@ void main() {
       expect(prefs.getStringList(ToolUsageStore.favoritesKey), isEmpty);
     });
 
+    testWidgets('Spawacz wyszukuje narzędzia w swoim dziale i wraca do listy', (tester) async {
+      seedFreshInstall();
+      await boot(tester);
+      await tester.tap(find.text('SPAWACZ'));
+      await settle(tester);
+      final search = find.widgetWithText(TextField, 'Szukaj w tym dziale');
+      await tester.enterText(search, 'rolling offset');
+      await settle(tester);
+      expect(key('tool-row-rolling_offset'), findsNothing);
+      expect(find.text('Brak pasujących narzędzi w tym dziale.'), findsOneWidget);
+      await tester.enterText(search, 'dziennik spoin');
+      await settle(tester);
+      expect(key('tool-row-weld_journal'), findsOneWidget);
+      await tester.tap(find.byTooltip('Wyczyść'));
+      await settle(tester);
+      expect(key('tool-group-weldParams'), findsOneWidget);
+    });
+
     testWidgets('przypięte w menu montera pojawia się na ekranie głównym',
         (tester) async {
       seedOnboardedUser();
       await boot(tester);
 
-      await tester.tap(find.byIcon(Icons.handyman_outlined));
+      await tester.tap(find.text('MONTER'));
       await settle(tester);
-      await tester.longPress(key('tool-row-rolling_offset'));
+      await tester.enterText(find.widgetWithText(TextField, 'Szukaj w tym dziale'), 'rolling offset');
+      await settle(tester);
+      await tester.tap(key('pin-rolling_offset'));
       await settle(tester);
       expect(find.byIcon(Icons.push_pin), findsOneWidget);
 

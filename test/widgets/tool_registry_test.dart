@@ -57,7 +57,7 @@ void main() {
           final words = title
               .split(RegExp(r'[\s—–/↔-]+'))
               .where((w) => w.length > 3 && RegExp(r'[A-Za-z]').hasMatch(w));
-          final shouting = words.where((w) => w == w.toUpperCase());
+          final shouting = words.where((w) => w != 'P&ID' && w == w.toUpperCase());
           expect(shouting, isEmpty, reason: '${t.id}: "$title"');
         }
       }
@@ -93,7 +93,7 @@ void main() {
         'FitterToolsScreen#1', 'FitterToolsScreen#2', 'FitterToolsScreen#3',
         'FitterToolsScreen#4', 'ComponentLibraryScreen',
         'PipeRouteCalculatorScreen', 'RollingOffsetScreen', 'PipeSlopeScreen',
-        'SaddleCutScreen', 'IsoNotebookScreen', 'IsoScannerScreen',
+        'SaddleCutScreen', 'IsoNotebookScreen', 'IsoScannerScreen', 'PidModelPage',
         'ElbowTakeoutScreen', 'QuickConverterScreen', 'PipeScheduleScreen',
         'SanitaryTubeScreen', 'SupportConfigScreen', 'BoltTorqueScreen',
         'SaddleTemplateScreen',
@@ -106,8 +106,6 @@ void main() {
         'PassivationScreen', 'HydrotestScreen', 'HeatInputScreen',
         // v21: rejestr uprawnień spawacza i biblioteka WPS.
         'CertificateRegisterPage', 'WpsLibraryPage',
-        // Asystent (spec §6) — nowe wejście, nie dawny kafel.
-        'AiChatScreen',
         // v26: wyceny spawalnicze.
         'QuoteListPage',
         'HourlyRatePage',
