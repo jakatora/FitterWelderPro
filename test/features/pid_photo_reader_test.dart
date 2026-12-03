@@ -60,6 +60,35 @@ void main() {
     expect(markAt(n.box.center, [equipmentTag], [pump], 2)?.part, same(pump));
     expect(markAt(n.box.center, [equipmentTag], [pump, pump], 2)?.part, isNull);
   });
+  testWidgets('powtórzony napis na zdjęciu bez geometrii wskazuje wybrane wystąpienie',
+      (t) async {
+    final bytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=');
+    final notes = [
+      PidNote('P-17', const Rect.fromLTWH(10, 10, 20, 10)),
+      PidNote('P-17', const Rect.fromLTWH(225, 160, 20, 10)),
+    ];
+    PidNote? opened;
+    await t.pumpWidget(AppLanguageScope(controller: AppLanguageController(),
+        child: MaterialApp(home: Scaffold(body: ListView(children: [
+          PidPhotoReader(drawing: PidDrawing(300, 225, bytes, const []),
+              notes: notes, parts: const [], onPart: (_) {}, onUnknown: (_) {},
+              onNote: (n) => opened = n),
+        ])))));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('pid-photo-search')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), 'p17');
+    await t.pumpAndSettle();
+    expect(find.widgetWithText(ListTile, 'P-17'), findsNWidgets(2));
+    await t.tap(find.text('dół po prawej'));
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Szczegóły'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Szczegóły'));
+    expect(opened, same(notes.last));
+  });
+
   testWidgets('BG 27.04 hover, tap, zoom and look up a mark', (t) async {
     const photo = String.fromEnvironment('PID_QA_PHOTO');
     const qa = String.fromEnvironment('PID_QA_DIR');
@@ -159,6 +188,27 @@ void main() {
     await t.tapAt(rect.topLeft + point * (1.5 * rect.width / 1024));
     await t.pumpAndSettle();
     expect(find.text('PIC 27.04.05'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('pid-photo-search')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), 'PIC270405');
+    await t.pumpAndSettle();
+    expect(find.widgetWithText(ListTile, 'PIC 27.04.05'), findsOneWidget);
+    await capture('PID-wyszukiwanie');
+    await t.enterText(find.byType(TextField), 'zzzz');
+    await t.pumpAndSettle();
+    expect(find.text('Brak takiego odczytu na zdjęciu.'), findsOneWidget);
+    await t.enterText(find.byType(TextField), 'pic 27 04 05');
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(ListTile, 'PIC 27.04.05'));
+    await t.pumpAndSettle();
+    expect(ctrl.value.getMaxScaleOnAxis(), greaterThan(1.5));
+    expect(find.text('Regulator ciśnienia ze wskazaniem'), findsOneWidget);
+    final local = MatrixUtils.transformPoint(ctrl.value, point * (rect.width / 1024));
+    expect((local - rect.size.center(Offset.zero)).distance, lessThan(1));
+    await capture('PID-odnaleziony-PIC');
+    await t.tap(find.text('Cały arkusz'));
+    await t.pumpAndSettle();
+    expect(ctrl.value.getMaxScaleOnAxis(), 1);
     await t.tap(find.text('Słownik oznaczeń'));
     await t.pumpAndSettle();
     expect(find.text('Oznaczenia P&ID'), findsOneWidget);

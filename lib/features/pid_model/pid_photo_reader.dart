@@ -2,11 +2,15 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import '../../i18n/app_language.dart';
+import '../../widgets/local_record_scope.dart';
+import '../../services/help_search.dart' show normalizeForSearch;
 import 'pid_guide.dart';
 import 'pid_info.dart';
 import 'pid_project.dart';
 import 'pid_reader.dart';
 import 'pid_viewport.dart' show drawingRect;
+
+part 'pid_photo_search.dart';
 
 typedef PhotoMark = ({PidNote? note, PipeTrace? part});
 
@@ -83,6 +87,7 @@ class PidPhotoReader extends StatefulWidget {
 
 class _PidPhotoReaderState extends State<PidPhotoReader> {
   final transform = TransformationController();
+  final viewerKey = GlobalKey();
   List<GuideEntry> guide = [];
   PhotoMark? pinned, hover;
   Offset? unknown;
@@ -113,6 +118,40 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
   }
 
   String tr(String p, String e) => context.tr(pl: p, en: e);
+
+  Future<void> searchSheet() async {
+    final drawing = widget.drawing;
+    final session = LocalRecordSession.capture();
+    final hits = _photoHits(drawing, widget.notes, widget.parts,
+        context.language == AppLanguage.pl);
+    final hit = await Navigator.of(context).push<_PhotoHit>(
+      MaterialPageRoute(builder: (_) => LocalRecordScope(
+          originSession: session, restartOnAccountChange: false,
+          builder: (context, session) => _PhotoSearch(hits, drawing))),
+    );
+    if (!mounted || !session.isCurrent || hit == null || !identical(widget.drawing, drawing)) return;
+    final viewSize = viewerKey.currentContext?.size;
+    if (viewSize == null || viewSize.isEmpty) return;
+    final page = drawingRect(viewSize, drawing);
+    final scale = page.width / drawing.width;
+    final centre = page.topLeft + hit.region.center * scale;
+    final zoom = math.min(
+      viewSize.width / math.max(1, hit.region.width * scale * 2.5),
+      viewSize.height / math.max(1, hit.region.height * scale * 2.5),
+    ).clamp(1.0, 7.0);
+    final x = (viewSize.width / 2 - centre.dx * zoom)
+        .clamp(viewSize.width * (1 - zoom), 0.0);
+    final y = (viewSize.height / 2 - centre.dy * zoom)
+        .clamp(viewSize.height * (1 - zoom), 0.0);
+    transform.value = Matrix4.identity()
+      ..translateByDouble(x, y, 0, 1)
+      ..scaleByDouble(zoom, zoom, 1, 1);
+    setState(() {
+      pinned = hit.mark;
+      hover = null;
+      unknown = null;
+    });
+  }
   @override
   Widget build(BuildContext context) {
     final d = widget.drawing, pl = context.language == AppLanguage.pl;
@@ -163,7 +202,28 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                 ? null
                 : Rect.fromPoints(Offset(p.x1, p.y1), Offset(p.x2, p.y2))
                     .inflate(2));
-        return SizedBox.fromSize(
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Wrap(spacing: 8, children: [
+            if (widget.notes.any((n) => n.text.trim().isNotEmpty) ||
+                widget.parts.any((p) => p.info.tag.isNotEmpty ||
+                    p.info.route.isNotEmpty || p.info.original.isNotEmpty))
+              TextButton.icon(
+                key: const ValueKey('pid-photo-search'),
+                onPressed: searchSheet,
+                icon: const Icon(Icons.search),
+                label: Text(tr('Szukaj na zdjęciu', 'Search photo')),
+              ),
+            ListenableBuilder(listenable: transform, builder: (context, _) {
+              if (transform.value.getMaxScaleOnAxis() < 1.01) return const SizedBox.shrink();
+              return TextButton.icon(
+                onPressed: () => transform.value = Matrix4.identity(),
+                icon: const Icon(Icons.fit_screen_outlined),
+                label: Text(tr('Cały arkusz', 'Fit sheet')),
+              );
+            }),
+          ]),
+          SizedBox.fromSize(
+            key: viewerKey,
             size: size,
             child: ClipRRect(
                 borderRadius: BorderRadius.circular(12),
@@ -199,25 +259,21 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                                         'Oryginalny schemat instalacji',
                                         'Original process drawing')),
                                 if (highlight != null)
-                                  Positioned.fromRect(
-                                      rect: Rect.fromLTWH(
-                                              rect.left +
-                                                  highlight.left * scale,
-                                              rect.top + highlight.top * scale,
-                                              math.max(
-                                                  3, highlight.width * scale),
-                                              math.max(
-                                                  3, highlight.height * scale))
-                                          .inflate(2),
-                                      child: IgnorePointer(
-                                          child: DecoratedBox(
-                                              decoration: BoxDecoration(
-                                                  border: Border.all(
-                                                      color: Colors.deepOrange,
-                                                      width: 1.6),
-                                                  borderRadius:
-                                                      BorderRadius.circular(
-                                                          2)))))
+                                  ListenableBuilder(listenable: transform, builder: (context, child) {
+                                    final zoom = transform.value.getMaxScaleOnAxis();
+                                    final box = Rect.fromLTWH(
+                                        rect.left + highlight.left * scale,
+                                        rect.top + highlight.top * scale,
+                                        math.max(3 / zoom, highlight.width * scale),
+                                        math.max(3 / zoom, highlight.height * scale));
+                                    return Positioned.fromRect(rect: box.inflate(2 / zoom),
+                                        child: IgnorePointer(child: DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            border: Border.all(color: Colors.deepOrange, width: 2 / zoom),
+                                            borderRadius: BorderRadius.circular(3 / zoom),
+                                          ),
+                                        )));
+                                  }),
                               ])))),
                   if (focused)
                     ListenableBuilder(
@@ -266,7 +322,8 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                                                       fontWeight: FontWeight
                                                           .w500)))))));
                         }),
-                ])));
+                ]))),
+        ]);
       }),
       if (focused)
         Card(
