@@ -2904,12 +2904,16 @@ class _IsoState extends State<_IsoNotebookContent>
             // final saved value.
             debugPrint('_askCalc live ISO parse failed: $e');
           }
+          final hasDimension = isoCtrl.text.trim().isNotEmpty;
+          final invalidDimension =
+              hasDimension && (isoMm == null || !isoMm.isFinite || isoMm <= 0);
+          final needsReference = chooseReference && freeReference == null;
           double deductSum = 0;
           // Rows whose value does not parse ("3+" — an operator key pressed
           // last). They block OK: a row the fitter typed and the arithmetic
           // skipped would leave the pipe long by exactly that row.
           final badRows = <int>{};
-          for (var i = 0; i < rows.length; i++) {
+          for (var i = 0; calcMode && i < rows.length; i++) {
             final r = rows[i];
             if (r.$2.text.trim().isEmpty) continue;
             try {
@@ -2920,13 +2924,14 @@ class _IsoState extends State<_IsoNotebookContent>
               badRows.add(i);
             }
           }
-          final blockedByRows = calcMode && badRows.isNotEmpty;
+          final blockedByRows = badRows.isNotEmpty;
           _CutCalc previewCalc(SideStop a, SideStop b) => _CutCalc(
                 isoCtrl.text,
                 deducts: [
-                  for (final r in rows)
-                    if (r.$2.text.trim().isNotEmpty)
-                      _Deduct(r.$1.text, r.$2.text),
+                  if (calcMode)
+                    for (final r in rows)
+                      if (r.$2.text.trim().isNotEmpty)
+                        _Deduct(r.$1.text, r.$2.text),
                 ],
                 ref: refFor(a, b),
                 stopA: showStops ? a : null,
@@ -2947,7 +2952,7 @@ class _IsoState extends State<_IsoNotebookContent>
           // The sketch's weld gap, shown as its own row so the fittings row
           // keeps meaning "fittings".
           double gapDeduct = 0;
-          if (isoMm != null) {
+          if (isoMm != null && !invalidDimension && !needsReference && !blockedByRows) {
             final pa = segA;
             final pb = segB;
             if (pa != null && pb != null) {
@@ -2967,14 +2972,12 @@ class _IsoState extends State<_IsoNotebookContent>
               // row: that is "no cut", not a number.
               cutMm = v.isFinite
                   ? v
-                  : (blockedByRows ? null : isoMm - deductSum);
+                  : isoMm - deductSum;
               if (v.isFinite && _gapMm > 0) {
                 gapDeduct = _gapMm *
                     sketchWeldCount(preview, compsNow, tol, pipes: pipesNow);
               }
-              if (cutMm != null) {
-                autoDeduct = isoMm - deductSum - cutMm - gapDeduct;
-              }
+              autoDeduct = isoMm - deductSum - cutMm - gapDeduct;
             } else {
               cutMm = isoMm - deductSum;
             }
@@ -3104,6 +3107,9 @@ class _IsoState extends State<_IsoNotebookContent>
                             height: 1.1),
                       ),
                     ),
+                    if (needsReference && hasDimension && !invalidDimension)
+                      Text(_tr('Wybierz poniżej oś–oś lub czoło–czoło.',
+                          'Choose centre-to-centre or face-to-face below.')),
                     if (missingTakeout)
                       Text(_tr('Uzupełnij wymiar oś–czoło kształtki.',
                           'Enter the centre-to-end dimension of the fitting.')),
@@ -3212,6 +3218,11 @@ class _IsoState extends State<_IsoNotebookContent>
                       decoration: InputDecoration(
                         hintText: _tr('np. 1200', 'e.g. 1200'),
                         suffixText: 'mm',
+                        errorText: invalidDimension
+                            ? _tr('Wpisz długość większą od zera lub dokończ działanie.',
+                                'Enter a positive length or complete the expression.')
+                            : null,
+                        errorMaxLines: 3,
                       ),
                       onTap: () => setLocal(() => activeExpr = -1),
                       onChanged: (_) => rebuild(),
@@ -3499,7 +3510,7 @@ class _IsoState extends State<_IsoNotebookContent>
               ElevatedButton(
                 // An unreadable deduct row blocks OK — it must be fixed or
                 // removed, never saved to be skipped by the arithmetic.
-                onPressed: blockedByRows || (chooseReference && freeReference == null && isoCtrl.text.trim().isNotEmpty)
+                onPressed: invalidDimension || blockedByRows || (needsReference && hasDimension)
                     ? null
                     : () {
                         final iso = isoCtrl.text.trim();

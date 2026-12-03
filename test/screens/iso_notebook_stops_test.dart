@@ -201,6 +201,28 @@ void main() {
     expect(find.text('Suma CUT: 842.0 mm'), findsOneWidget);
   });
 
+  testWidgets('ukryte odliczenie znika z podglądu oraz zapisu wymiaru', (tester) async {
+    await boot(tester, _sketch(deducts: <Object?>[
+      <String, Object?>{'name': 'Uszczelka', 'value': '3'},
+    ]));
+    await openDimension(tester);
+    expect(find.text('763.0 mm'), findsOneWidget);
+    await tester.tap(find.text('Wymiar'));
+    await tester.pumpAndSettle();
+    expect(find.text('766.0 mm'), findsOneWidget);
+    expect(find.text('763.0 mm'), findsNothing);
+    await tester.tap(find.text('Oblicz cięcie'));
+    await tester.pumpAndSettle();
+    expect(find.text('763.0 mm'), findsOneWidget);
+    await tester.tap(find.text('Wymiar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('Suma CUT: 766.0 mm'), findsOneWidget);
+    await openDimension(tester);
+    expect(find.text('766.0 mm'), findsOneWidget);
+  });
+
   testWidgets(
       'nieczytelny wiersz odliczenia „3+” blokuje OK i nie daje cięcia '
       '(sonda A)', (tester) async {

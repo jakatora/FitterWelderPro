@@ -220,9 +220,20 @@ void main() {
     await tester.pumpAndSettle();
     final ok = find.widgetWithText(ElevatedButton, 'OK');
     expect(tester.widget<ElevatedButton>(ok).onPressed, isNull);
+    expect(find.text('Wybierz poniżej oś–oś lub czoło–czoło.'), findsOneWidget);
+    // Only the input ISO is known at this point.
+    expect(find.text('825.0 mm'), findsOneWidget);
     final faces = find.byKey(const ValueKey('iso-measure-FTF'));
     await tester.ensureVisible(faces);
     await tester.tap(faces);
+    await tester.pumpAndSettle();
+    for (final invalid in ['825+', '0', '2-7']) {
+      await tester.enterText(find.byType(TextField).first, invalid);
+      await tester.pumpAndSettle();
+      expect(tester.widget<ElevatedButton>(ok).onPressed, isNull);
+      expect(find.text('Wpisz długość większą od zera lub dokończ działanie.'), findsOneWidget);
+    }
+    await tester.enterText(find.byType(TextField).first, '800+25');
     await tester.pumpAndSettle();
     await tester.tap(ok);
     await tester.pumpAndSettle();
