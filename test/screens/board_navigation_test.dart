@@ -95,6 +95,18 @@ void main() {
     expect(find.text('Zapisane wpisy'), findsOneWidget);
     expect(reads, isEmpty);
   });
+  testWidgets('prywatny formularz otwiera się z tablicy obok publicznych wpisów', (t) async {
+    await t.pumpWidget(app(const CommunityBoardScreen()));
+    await t.pumpAndSettle();
+    expect(find.text('Przykładowy wpis o kołnierzu'), findsOneWidget);
+    await t.tap(find.text('Pomysł lub problem'));
+    await t.pumpAndSettle();
+    expect(find.text('Wyślij prywatnie'), findsOneWidget);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(find.text('Przykładowy wpis o kołnierzu'), findsOneWidget);
+  });
+
   testWidgets('zakładka pobiera aktualny wpis i usuwa zapis', (t) async {
     await t.pumpWidget(app(const CommunityBoardScreen()));
     await t.pumpAndSettle();

@@ -6,6 +6,21 @@ import '../feedback/feedback_uploader.dart';
 import '../i18n/app_language.dart';
 import '../widgets/workshop_app_bar.dart';
 
+class ProductFeedbackTile extends StatelessWidget {
+  const ProductFeedbackTile({super.key});
+
+  @override
+  Widget build(BuildContext context) => Card(
+        child: ListTile(
+          leading: const Icon(Icons.lightbulb_outline),
+          title: Text(context.tr(pl: 'Pomysł lub problem', en: 'Ideas and issues')),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.push(context,
+              MaterialPageRoute(builder: (_) => const ProductFeedbackScreen())),
+        ),
+      );
+}
+
 class ProductFeedbackScreen extends StatefulWidget {
   const ProductFeedbackScreen({super.key, this.sendReport});
 

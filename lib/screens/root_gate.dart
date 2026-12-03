@@ -298,18 +298,7 @@ class _BoardWelcomeState extends State<_BoardWelcome> {
                                               en: 'Open community'))),
                                     ])),
                           ])),
-                  Card(
-                      child: ListTile(
-                          leading: const Icon(Icons.lightbulb_outline),
-                          title: Text(tr(
-                              pl: 'Pomysł lub problem',
-                              en: 'Ideas and issues')),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) =>
-                                      const ProductFeedbackScreen())))),
+                  const ProductFeedbackTile(),
                 ]))));
   }
 }

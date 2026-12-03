@@ -521,6 +521,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                                       tr(pl: 'Dodaj wpis', en: 'Create post'))),
                           ]),
                       const SizedBox(height: 14),
+                      if (feed) const ProductFeedbackTile(),
                       if (people) ...[
                         Card(
                             child: ListTile(
