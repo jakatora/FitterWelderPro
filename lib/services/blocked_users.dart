@@ -196,6 +196,8 @@ class ReportedMessages {
     return result;
   }
 
+  bool get hasReports => _ids.isNotEmpty;
+
   bool isReported(int messageId) => _ids.contains(messageId);
 
   Future<void> load() {

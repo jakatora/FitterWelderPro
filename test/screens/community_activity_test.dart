@@ -82,7 +82,8 @@ void main() {
               opened = id;
             }))));
     await t.pumpAndSettle();
-    expect(find.text('Jan Kowal wysyła zaproszenie do kontaktów'), findsOneWidget);
+    expect(
+        find.text('Jan Kowal wysyła zaproszenie do kontaktów'), findsOneWidget);
     await t.tap(find.text('Anna Mazur komentuje Twój wpis'));
     await t.pumpAndSettle();
     expect(opened, 17);
@@ -102,5 +103,65 @@ void main() {
                 find.widgetWithText(SwitchListTile, 'Polubienia moich wpisów'))
             .value,
         false);
+  });
+  testWidgets('filtr i odczyt do granicy zachowują nowe powiadomienie',
+      (t) async {
+    SharedPreferences.setMockInitialValues({});
+    BlockedUsers.instance.resetForTest();
+    ReportedMessages.instance.resetForTest();
+    await seedSignedInAccount();
+    var marked = false;
+    ApiClient.instance.debugSetClient(MockClient((r) async {
+      if (r.url.path.endsWith('/read-through')) {
+        expect(jsonDecode(r.body)['through'], 7);
+        marked = true;
+        return http.Response('{}', 200);
+      }
+      final onlyUnread = r.url.queryParameters['filter'] == 'unread';
+      final rows = [
+        if (marked) (8, 'Nowy', false),
+        (7, 'Starszy', marked),
+        (6, 'Dawny', true),
+      ];
+      return http.Response.bytes(
+          utf8.encode(jsonEncode({
+            'unread': 1,
+            'through': marked ? 8 : 7,
+            'items': [
+              for (final (id, name, seen) in rows)
+                if (!onlyUnread || !seen)
+                  {
+                    'id': id,
+                    'name': name,
+                    'author_id': name,
+                    'created_at': 1,
+                    'kind': 'comment',
+                    'seen': seen,
+                    'post_id': 3
+                  }
+            ],
+          })),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+    }));
+    addTearDown(() => ApiClient.instance.debugSetClient(null));
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(
+            theme: buildAppTheme(),
+            home: CommunityActivityScreen(openPost: (_) async {}))));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Dawny komentuje'), findsOneWidget);
+    await t.tap(find.text('Nieprzeczytane (1)'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Dawny komentuje'), findsNothing);
+    await t.tap(find.text('Odczytaj wszystkie'));
+    await t.pumpAndSettle();
+    expect(marked, isTrue);
+    expect(find.textContaining('Starszy komentuje'), findsNothing);
+    expect(find.textContaining('Nowy komentuje'), findsOneWidget);
+    await t.tap(find.text('Wszystkie'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Starszy komentuje'), findsOneWidget);
   });
 }

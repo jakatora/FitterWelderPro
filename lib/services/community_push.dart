@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -12,7 +12,10 @@ import 'premium_service.dart';
 class CommunityPush {
   static final instance = CommunityPush._();
   CommunityPush._();
-  static bool get supported => Platform.isAndroid || Platform.isIOS;
+  static bool get supported =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
   static const _ownerKey = 'community_push_owner_v1';
   final _opened = StreamController<void>.broadcast();
   final _received = StreamController<void>.broadcast();
@@ -75,7 +78,7 @@ class CommunityPush {
 
   Future<String> _token() async {
     final fcm = FirebaseMessaging.instance;
-    if (Platform.isIOS) {
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
       for (var i = 0; i < 8 && await fcm.getAPNSToken() == null; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 400));
       }
@@ -106,10 +109,11 @@ class CommunityPush {
           await _disable(owner, prefs);
           return;
         }
-        await _register(await _token(), owner);
         final first = await FirebaseMessaging.instance.getInitialMessage();
         if (_owner == owner && first?.data['screen'] == 'activity')
           _opened.add(null);
+        _requireOwner(owner);
+        await _register(await _token(), owner);
       });
 
   /// Returns false only when the system has declined notification permission.

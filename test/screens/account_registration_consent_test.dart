@@ -51,7 +51,7 @@ void main() {
     Finder field(String label) => find.byWidgetPredicate(
         (w) => w is TextField && w.decoration?.labelText == label);
     await t.enterText(field('E-mail'), 'fixture@example.com');
-    await t.enterText(field('Hasło (minimum 12 znaków)'), 'fixture-password');
+    await t.enterText(field('Hasło'), 'fixture-password');
     await t.enterText(field('Imię i nazwisko na czacie'), 'Fixture user');
     final create = find.widgetWithText(FilledButton, 'Załóż konto');
     await t.ensureVisible(create);

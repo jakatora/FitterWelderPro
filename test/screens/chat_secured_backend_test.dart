@@ -169,6 +169,7 @@ void main() {
       (tester) async {
     await openRoom(tester);
     await tester.enterText(find.byType(TextField), 'Dzień dobry');
+    await tester.pump();
     await tester.tap(find.byIcon(Icons.send_rounded));
     await pumpFor(tester, 6);
 

@@ -10,6 +10,7 @@
 //    pozycje PA, PE, PF, PH, procesy 141 (S), 142 (nm), 143 (M), 145 (S);
 //  • 141 s₁ 3 + 111 B s₂ 9 → 3–6, 3–18, złącze 3–24 mm.
 
+import '../../support/workshop_fonts.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -127,6 +128,7 @@ Future<void> _fillPipe141(WidgetTester tester, {String d = '60,3'}) async {
 }
 
 void main() {
+  setUpAll(loadWorkshopFonts);
   testWidgets('wpisanie próbki → zakres z punktami normy', (tester) async {
     await _pump(tester);
     await _fillPipe141(tester);

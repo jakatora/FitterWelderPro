@@ -4,6 +4,7 @@
 // zapamiętywanie danych, uszkodzony zapis, EN, wąski ekran z dużą czcionką,
 // cele dotyku.
 
+import '../../support/workshop_fonts.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -120,6 +121,7 @@ String _verdictText(WidgetTester tester, RiggingVerdict v) => tester
     .join('\n');
 
 void main() {
+  setUpAll(loadWorkshopFonts);
   testWidgets('błąd zapisu ustawień i skuteczne ponowienie', (tester) async {
     final store = _FailingStore();
     await _pump(tester, store: store);

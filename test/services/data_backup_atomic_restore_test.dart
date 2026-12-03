@@ -471,8 +471,16 @@ void main() {
     await _insertProject('a-project', 'Dane telefonu A');
     await _insertModuleProject('Moduł telefonu A');
     await phoneA.heatPhotos.create(recursive: true);
-    await File(p.join(phoneA.heatPhotos.path, 'shared.jpg'))
-        .writeAsBytes(const [0xA, 0xA, 0xA]);
+    final attachment = File(p.join(phoneA.heatPhotos.path, 'shared.jpg'));
+    await attachment.writeAsBytes(const [0xA, 0xA, 0xA]);
+    await (await AppDatabase.get()).insert('component_heats', {
+      'id': 'heat-phone-a',
+      'project_id': 'a-project',
+      'component_key': 'S001_END',
+      'heat_no': 'A',
+      'image_path': attachment.path,
+      'created_at': 1000,
+    });
   }
 
   test(
@@ -534,8 +542,14 @@ void main() {
     expect(commits, ['cutlist.db', 'cut_list_app.db']);
     expect(await _projectNames(), ['Dane telefonu A']);
     expect(await _moduleProjectNames(), ['Moduł telefonu A']);
-    expect(await File(p.join(phoneB.heatPhotos.path, 'shared.jpg')).readAsBytes(),
-        const [0xA, 0xA, 0xA]);
+    final original = File(p.join(phoneB.heatPhotos.path, 'shared.jpg'));
+    expect(await original.readAsBytes(), const [0xB, 0xB, 0xB]);
+    final imported = phoneB.heatPhotos.listSync().whereType<File>()
+        .where((file) => file.path != original.path).single;
+    expect(await imported.readAsBytes(), const [0xA, 0xA, 0xA]);
+    final heat = (await (await AppDatabase.get()).query('component_heats',
+        where: 'id = ?', whereArgs: ['heat-phone-a'])).single;
+    expect(p.normalize(heat['image_path']! as String), p.normalize(imported.path));
   });
 
   for (final version in const [17, 18]) {

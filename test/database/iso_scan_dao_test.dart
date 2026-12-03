@@ -11,6 +11,7 @@ import 'package:cut_list_app/database/iso_scan_dao.dart';
 import 'package:cut_list_app/services/iso_scanner_ai.dart';
 
 import '../support/test_database.dart';
+import 'package:cut_list_app/services/heat_photo_storage.dart';
 
 void main() {
   useTestDatabase();
@@ -56,6 +57,8 @@ void main() {
       () async {
     final dir = await Directory.systemTemp.createTemp('fwp_iso_scans_');
     addTearDown(() => dir.delete(recursive: true));
+    debugHeatPhotosDirectoryOverride = dir;
+    addTearDown(() => debugHeatPhotosDirectoryOverride = null);
     final oldest = File('${dir.path}/oldest.jpg')..writeAsStringSync('x');
     await IsoScanDao().insert(IsoScanRecord(
       id: 'old',

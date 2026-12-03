@@ -69,7 +69,8 @@ class _ActivityState extends State<CommunityActivityScreen> {
   List<ActivityItem> items = [];
   final read = <int>{};
   bool busy = true, failed = false, opening = false;
-  int? next;
+  bool unreadOnly = false, marking = false;
+  int? next, unreadCount, through;
   int request = 0;
   @override
   void initState() {
@@ -87,12 +88,19 @@ class _ActivityState extends State<CommunityActivityScreen> {
     try {
       await Future.wait(
           [BlockedUsers.instance.load(), ReportedMessages.instance.load()]);
-      final page = await CommunityActivity.page(older ? next : null);
+      final page = await CommunityActivity.page(older ? next : null,
+          unreadOnly: unreadOnly);
       if (!mounted || request != sequence) return;
       setState(() {
+        if (!older) {
+          read.clear();
+          unreadCount = page.unread;
+          through = page.through;
+        }
         items = [
           if (older) ...items,
           ...page.items.where((e) =>
+              (!unreadOnly || !e.seen) &&
               !BlockedUsers.instance.isBlockedAny([e.author]) &&
               (e.postId == null ||
                   !ReportedMessages.instance.isReported(e.postId!)))
@@ -107,13 +115,17 @@ class _ActivityState extends State<CommunityActivityScreen> {
   }
 
   Future<void> open(ActivityItem item) async {
-    if (opening) return;
+    if (opening || marking) return;
     opening = true;
     try {
       if (!item.seen && !read.contains(item.id)) {
         await CommunityActivity.read([item.id]);
         if (!mounted) return;
-        setState(() => read.add(item.id));
+        setState(() {
+          read.add(item.id);
+          if ((unreadCount ?? 0) > 0) unreadCount = unreadCount! - 1;
+          if (unreadOnly) items.removeWhere((e) => e.id == item.id);
+        });
       }
       if (item.postId != null) {
         await widget.openPost(item.postId!);
@@ -132,9 +144,42 @@ class _ActivityState extends State<CommunityActivityScreen> {
     }
   }
 
+  void filter(bool value) {
+    if (unreadOnly == value) return;
+    setState(() {
+      unreadOnly = value;
+      items = [];
+      next = null;
+    });
+    load();
+  }
+
+  Future<void> markAll() async {
+    final cutoff = through;
+    if (cutoff == null || marking || opening) return;
+    setState(() => marking = true);
+    try {
+      await CommunityActivity.readThrough(cutoff);
+      if (mounted) await load();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(context.tr(
+                pl: 'Nie udało się oznaczyć powiadomień. Spróbuj ponownie.',
+                en: 'Could not mark notifications as read. Try again.'))));
+      }
+    } finally {
+      if (mounted) setState(() => marking = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final tr = context.tr, theme = Theme.of(context);
+    final showCount = unreadCount != null &&
+        !ReportedMessages.instance.hasReports &&
+        BlockedUsers.instance.count == 0;
+    final unreadLabel = tr(pl: 'Nieprzeczytane', en: 'Unread');
     return Scaffold(
         appBar: workshopAppBar(context,
             title: Text(tr(pl: 'Powiadomienia', en: 'Notifications')),
@@ -158,7 +203,30 @@ class _ActivityState extends State<CommunityActivityScreen> {
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
                     children: [
-                      if (busy) const LinearProgressIndicator(),
+                      Wrap(spacing: 8, runSpacing: 4, children: [
+                        ChoiceChip(
+                            label: Text(tr(pl: 'Wszystkie', en: 'All')),
+                            selected: !unreadOnly,
+                            onSelected: marking ? null : (_) => filter(false)),
+                        ChoiceChip(
+                            label: Text(showCount
+                                ? '$unreadLabel ($unreadCount)'
+                                : unreadLabel),
+                            selected: unreadOnly,
+                            onSelected: marking ? null : (_) => filter(true)),
+                      ]),
+                      if ((unreadCount ?? 0) > 0 &&
+                          through != null &&
+                          items.isNotEmpty)
+                        Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton(
+                                onPressed: busy || marking ? null : markAll,
+                                child: Text(tr(
+                                    pl: 'Odczytaj wszystkie',
+                                    en: 'Mark all as read')))),
+                      const SizedBox(height: 8),
+                      if (busy || marking) const LinearProgressIndicator(),
                       if (failed)
                         ListTile(
                             title: Text(tr(
@@ -177,27 +245,26 @@ class _ActivityState extends State<CommunityActivityScreen> {
                               const SizedBox(height: 12),
                               Text(
                                   tr(
-                                      pl: 'Brak nowych powiadomień',
-                                      en: 'No notifications yet'),
+                                      pl: unreadOnly
+                                          ? 'Wszystkie powiadomienia odczytane'
+                                          : 'Brak powiadomień',
+                                      en: unreadOnly
+                                          ? 'All notifications read'
+                                          : 'No notifications yet'),
                                   style: theme.textTheme.titleMedium)
                             ])),
-                      for (final item in items)
+                      if (items.isNotEmpty)
                         Card(
-                            child: ListTile(
-                                onTap: () => open(item),
-                                leading: Icon(
-                                    _kinds[item.kind]?.$1 ??
-                                        Icons.notifications_none,
-                                    color: theme.colorScheme.primary),
-                                title: Text(_action(context, item),
-                                    style: TextStyle(
-                                        fontWeight:
-                                            item.seen || read.contains(item.id)
-                                                ? FontWeight.w400
-                                                : FontWeight.w700)),
-                                subtitle: Text(
-                                    '${MaterialLocalizations.of(context).formatShortDate(item.at)} · ${TimeOfDay.fromDateTime(item.at).format(context)}'),
-                                trailing: const Icon(Icons.chevron_right))),
+                            clipBehavior: Clip.antiAlias,
+                            child: Column(children: [
+                              for (final (index, item) in items.indexed) ...[
+                                if (index > 0) const Divider(height: 1),
+                                _ActivityRow(
+                                    item: item,
+                                    seen: item.seen || read.contains(item.id),
+                                    onTap: () => open(item)),
+                              ],
+                            ])),
                       if (next != null)
                         OutlinedButton(
                             onPressed: busy ? null : () => load(older: true),
@@ -205,6 +272,47 @@ class _ActivityState extends State<CommunityActivityScreen> {
                                 pl: 'Starsze powiadomienia',
                                 en: 'Older notifications')))
                     ]))));
+  }
+}
+
+class _ActivityRow extends StatelessWidget {
+  const _ActivityRow(
+      {required this.item, required this.seen, required this.onTap});
+  final ActivityItem item;
+  final bool seen;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final initials = item.name
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((word) => word.isNotEmpty)
+        .take(2)
+        .map((word) => word.characters.first.toUpperCase())
+        .join();
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      onTap: onTap,
+      leading: ExcludeSemantics(
+          child: CircleAvatar(
+              backgroundColor: colors.primaryContainer,
+              foregroundColor: colors.onPrimaryContainer,
+              child: initials.isEmpty || item.kind == 'published'
+                  ? Icon(_kinds[item.kind]?.$1 ?? Icons.notifications_none)
+                  : Text(initials))),
+      title: Text(_action(context, item),
+          style:
+              TextStyle(fontWeight: seen ? FontWeight.w400 : FontWeight.w700)),
+      subtitle: Text(
+          '${MaterialLocalizations.of(context).formatShortDate(item.at)} · ${TimeOfDay.fromDateTime(item.at).format(context)}'),
+      trailing: seen
+          ? null
+          : Semantics(
+              label: context.tr(pl: 'Nieprzeczytane', en: 'Unread'),
+              child: Icon(Icons.circle, size: 10, color: colors.primary)),
+    );
   }
 }
 

@@ -4,6 +4,8 @@
 // pozycje w wycenie (i w bazie po autozapisie). Także pusty stan, EN
 // i wąski ekran 320 px z czcionką 130 %.
 
+import '../../support/workshop_fonts.dart';
+import 'package:cut_list_app/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -155,6 +157,7 @@ Future<void> _openEditor(WidgetTester tester, WeldQuote quote) async {
   await tester.pumpWidget(AppLanguageScope(
     controller: AppLanguageController(AppLanguage.pl),
     child: MaterialApp(
+      theme: buildAppTheme(),
       home: QuoteEditPage(
         quote: quote,
         settings: const QuoteSettings(),
@@ -180,6 +183,7 @@ Future<void> _openSheet(
   await tester.pumpWidget(AppLanguageScope(
     controller: AppLanguageController(language),
     child: MaterialApp(
+      theme: buildAppTheme(),
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context)
             .copyWith(textScaler: TextScaler.linear(textScale)),
@@ -242,6 +246,7 @@ Future<void> _seedBroken() async {
 }
 
 void main() {
+  setUpAll(loadWorkshopFonts);
   useTestDatabase();
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -502,9 +507,8 @@ void main() {
 
     final source = find.byKey(const ValueKey('import-source-cut'));
     // Trzecie źródło jest pod krawędzią wąskiego ekranu.
-    await tester.drag(find.byType(ListView), const Offset(0, -400));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(source);
+    await tester.scrollUntilVisible(source, 140,
+        scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first);
     await tester.pumpAndSettle();
     expect(tester.getSize(source).height, greaterThanOrEqualTo(48));
     await tester.tap(source);

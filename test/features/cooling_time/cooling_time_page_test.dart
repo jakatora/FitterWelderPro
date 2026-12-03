@@ -8,6 +8,8 @@
 //  • dodatkowo d 10 mm → 2D, 0,9 · 11,3636 = 10,23 s → w oknie;
 //  • okno max 8 s → za długo.
 
+import '../../support/workshop_fonts.dart';
+import 'package:cut_list_app/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -17,6 +19,7 @@ import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/widgets/readout.dart';
 
 void main() {
+  setUpAll(loadWorkshopFonts);
   Future<void> pump(WidgetTester tester,
       {AppLanguage lang = AppLanguage.pl,
       double textScale = 1.0,
@@ -27,6 +30,7 @@ void main() {
     await tester.pumpWidget(AppLanguageScope(
       controller: AppLanguageController(lang),
       child: MaterialApp(
+        theme: buildAppTheme(),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context)
               .copyWith(textScaler: TextScaler.linear(textScale)),
@@ -130,7 +134,9 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.tap(find.byKey(const ValueKey('cool-mode-params')));
     await tester.pump();
-    await tester.drag(find.byType(ListView), const Offset(0, -3000));
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('cool-chart')), 200,
+        scrollable: find.descendant(of: find.byKey(const ValueKey('cool-list')),
+            matching: find.byType(Scrollable)).first);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.byKey(const ValueKey('cool-chart')), findsOneWidget);
