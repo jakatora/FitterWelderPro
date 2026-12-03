@@ -534,11 +534,14 @@ class _ToolGroupScreenState extends State<ToolGroupScreen> {
                     onOpen: () => _open(tool),
                   ),
               ];
-              return SingleChildScrollView(
+              return ListView(
                 padding: const EdgeInsets.all(16),
-                child: constraints.maxWidth >= 700
-                    ? TwoColumnTiles(gap: 12, children: rows)
-                    : Column(children: rows),
+                children: [
+                  if (constraints.maxWidth >= 700)
+                    TwoColumnTiles(gap: 12, children: rows)
+                  else
+                    Column(children: rows),
+                ],
               );
             }),
           ),

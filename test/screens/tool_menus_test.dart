@@ -158,6 +158,7 @@ void main() {
         size: portrait);
     final row = find.byKey(const ValueKey('tool-row-cooling_time'));
     await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
     await tester.tap(row);
     await tester.pumpAndSettle();
     tester.view.physicalSize = const Size(780, 360);

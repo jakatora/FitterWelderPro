@@ -258,39 +258,47 @@ List<BarPlan> nestPiecesToBars({
       final byLength = b.$2.lengthMm.compareTo(a.$2.lengthMm);
       return byLength != 0 ? byLength : a.$1.compareTo(b.$1);
     });
-  final queue = [for (final e in indexed) e.$2];
+  // Keep the next (largest) item at the tail so opening a bar is O(1).
+  final queue = [for (final e in indexed.reversed) e.$2];
 
   final plans = <BarPlan>[];
   while (queue.isNotEmpty) {
     final pieces = <BarPiece>[];
     // Take first (largest)
-    final first = queue.removeAt(0);
+    final first = queue.removeLast();
     pieces.add(first);
 
     var packedLength = first.lengthMm;
 
     // Best-fit fill
-    while (true) {
+    while (queue.isNotEmpty) {
+      final count = pieces.length + 1;
+      // If the shortest piece cannot fit even with
+      // its end at the stock end, no later cut can be packed on this bar.
+      final minimum = packedLength + queue.first.lengthMm;
+      if (sawKerfMm >= 0 &&
+          stockLengthMm - minimum - (count - 1) * sawKerfMm < -1e-6) {
+        break;
+      }
       int pickedIndex = -1;
-      double pickedValue = 0;
-      for (var i = 0; i < queue.length; i++) {
+      for (var i = queue.length - 1; i >= 0; i--) {
         final v = queue[i].lengthMm;
-        final count = pieces.length + 1;
         final sum = packedLength + v;
         // The last piece can end at the stock's existing end: only the
         // separating cuts consume kerf. Otherwise cut it off from the scrap.
         final endsAtStockEnd =
             (stockLengthMm - sum - (count - 1) * sawKerfMm).abs() < 1e-6;
         final fitsWithScrap = sum + count * sawKerfMm <= stockLengthMm;
-        if ((endsAtStockEnd || fitsWithScrap) && v > pickedValue) {
-          pickedValue = v;
+        if (endsAtStockEnd || fitsWithScrap) {
           pickedIndex = i;
+          break;
         }
       }
       if (pickedIndex == -1) break;
 
-      pieces.add(queue.removeAt(pickedIndex));
-      packedLength += pickedValue;
+      final picked = queue.removeAt(pickedIndex);
+      pieces.add(picked);
+      packedLength += picked.lengthMm;
     }
 
     // Recompute using kerf-per-cut rules.
