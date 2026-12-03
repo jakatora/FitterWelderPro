@@ -8,12 +8,12 @@ uprawnień spawacza, Biblioteka WPS), nie każdy wewnętrzny serwis aplikacji.
 
 ## Podsumowanie manifestu
 
-Moduły: 119
+Moduły: 120
 
 | Status | Liczba |
 |---|---:|
 | unverified | 56 |
-| passed | 62 |
+| passed | 63 |
 | simplify | 0 |
 | broken | 0 |
 | domainReview | 1 |
@@ -43,6 +43,7 @@ własności wyników, a nie zgodność z zatwierdzonym projektem/WPS.
 | `activity` | CommunityActivityScreen | lib/screens/community_activity_screen.dart | social | medium | unverified | Pobranie aktywności, odczyt konkretnego wpisu i zapis ustawień odbiorcy. | test/screens/community_activity_test.dart |
 | `trade-board` | CommunityBoardScreen | lib/screens/community_board_screen.dart | social | medium | unverified | Otwieranie tablicy, publicznego profilu, zdjęcia oraz zapisanych wpisów. | test/screens/board_navigation_test.dart |
 | `feedback-form` | ProductFeedbackScreen | lib/screens/product_feedback_screen.dart | social | medium | unverified | Otwarcie prywatnego formularza i wpisanie sugestii. | Brak dowodu scenariusza |
+| `trade-following` | TradeFollowingScreen | lib/screens/trade_following_screen.dart | social | medium | passed | Obserwowanie z profilu, odczyt prywatnej listy i zakończenie obserwowania. | test/screens/board_navigation_test.dart |
 | `trade-contacts` | TradeContactsScreen | lib/screens/trade_contacts_screen.dart | social | medium | unverified | Rozdzielenie kontaktów i zaproszeń oraz potwierdzenie przyjęcia i wycofania. | test/screens/trade_contacts_test.dart |
 | `pid-reader` | PidModelPage | lib/features/pid_model/pid_model_page.dart | fitter | medium | unverified | Import schematu oraz zaznaczenie i objaśnienie oznaczenia. | test/features/pid_photo_reader_test.dart |
 | `legacy-corrections` | CorrectionMemoryScreen | lib/screens/correction_memory_screen.dart | ai | medium | unverified | Kontrola widoku historycznego poza bieżącą nawigacją. | Brak dowodu scenariusza |

@@ -1,3 +1,4 @@
+import 'package:cut_list_app/screens/trade_following_screen.dart';
 import 'package:cut_list_app/screens/trade_contacts_screen.dart';
 import 'package:cut_list_app/screens/product_feedback_screen.dart';
 import 'package:cut_list_app/screens/community_activity_screen.dart';
@@ -191,6 +192,7 @@ Widget buildAuditedScreen(String entryPoint) => switch (entryPoint) {
       'CommunityActivityScreen' => CommunityActivityScreen(openPost: (_) async {}),
       'CommunityBoardScreen' => const CommunityBoardScreen(),
       'ProductFeedbackScreen' => const ProductFeedbackScreen(),
+      'TradeFollowingScreen' => const TradeFollowingScreen(),
       'TradeContactsScreen' => const TradeContactsScreen(),
       'AiChatScreen' => const AiChatScreen(),
       'CorrectionMemoryScreen' => CorrectionMemoryScreen(store: CorrectionMemoryStore()),

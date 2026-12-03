@@ -52,6 +52,12 @@ const moduleManifest = <ModuleAuditEntry>[
       risk: AuditRisk.medium, status: AuditStatus.unverified,
       scenario: 'Otwarcie prywatnego formularza i wpisanie sugestii.'),
   ModuleAuditEntry(
+      id: 'trade-following', entryPoint: 'TradeFollowingScreen',
+      sourcePath: 'lib/screens/trade_following_screen.dart', category: AuditCategory.social,
+      risk: AuditRisk.medium, status: AuditStatus.passed,
+      scenario: 'Obserwowanie z profilu, odczyt prywatnej listy i zakończenie obserwowania.',
+      evidence: ['test/screens/board_navigation_test.dart']),
+  ModuleAuditEntry(
       id: 'trade-contacts', entryPoint: 'TradeContactsScreen',
       sourcePath: 'lib/screens/trade_contacts_screen.dart', category: AuditCategory.social,
       risk: AuditRisk.medium, status: AuditStatus.unverified,
