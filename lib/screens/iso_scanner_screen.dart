@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import '../widgets/workspace_body.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
@@ -25,6 +26,25 @@ import '../utils/decimal_parse.dart';
 import '../widgets/premium_gate.dart';
 import '../widgets/scan_consent_gate.dart';
 import 'scan_review_screen.dart';
+
+String scanRecognitionMessage(AppLanguage language, int segments, int components,
+    {int? tookMs}) {
+  final String message;
+  if (language == AppLanguage.pl) {
+    final segmentWord = Intl.pluralLogic(segments, locale: 'pl',
+        one: 'odcinek', few: 'odcinki', many: 'odcinków', other: 'odcinków');
+    final componentWord = Intl.pluralLogic(components, locale: 'pl',
+        one: 'element', few: 'elementy', many: 'elementów', other: 'elementów');
+    message = 'AI rozpoznała $segments $segmentWord i $components $componentWord';
+  } else {
+    final segmentWord = segments == 1 ? 'segment' : 'segments';
+    final componentWord = components == 1 ? 'component' : 'components';
+    message = 'AI found $segments $segmentWord and $components $componentWord';
+  }
+  if (tookMs == null) return '$message.';
+  final seconds = NumberFormat('0.0', language.name).format(tookMs / 1000);
+  return '$message ($seconds s).';
+}
 
 const _kCard   = Color(0xFFFFFFFF);
 const _kBorder = Color(0xFFD8E3DD);
@@ -502,13 +522,9 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
       if (!mounted || !widget.session.isCurrent) return;
       setState(() {
         _aiBusy = false;
-        _aiStatus = _tr(
-          'AI rozpoznała ${result.segments.length} odcinków '
-              'i ${result.components.length} elementów'
-              '${result.tookMs != null ? " (${(result.tookMs! / 1000).toStringAsFixed(1)} s)" : ""}.',
-          'AI found ${result.segments.length} segments '
-              'and ${result.components.length} components'
-              '${result.tookMs != null ? " (${(result.tookMs! / 1000).toStringAsFixed(1)} s)" : ""}.',
+        _aiStatus = scanRecognitionMessage(
+          context.language, result.segments.length, result.components.length,
+          tookMs: result.tookMs,
         );
       });
 

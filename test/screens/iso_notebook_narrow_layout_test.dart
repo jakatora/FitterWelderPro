@@ -8,6 +8,9 @@ import 'package:cut_list_app/services/account_service.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:cut_list_app/theme/app_theme.dart';
+import '../support/workshop_fonts.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -21,9 +24,10 @@ import '../support/iso_sketch_fixture.dart';
 
 const _openButton = 'Otwórz zeszyt';
 
-Widget _launcher(double textScale) => AppLanguageScope(
-      controller: AppLanguageController(),
+Widget _launcher(double textScale, {AppLanguage language = AppLanguage.pl}) => AppLanguageScope(
+      controller: AppLanguageController(language),
       child: MaterialApp(
+        theme: buildAppTheme(),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context)
               .copyWith(textScaler: TextScaler.linear(textScale)),
@@ -99,6 +103,7 @@ void main() {
     // Resolve the guest identity outside the widget fake-async clock.
     FlutterSecureStorage.setMockInitialValues({});
     await AccountService.instance.load();
+    await loadWorkshopFonts();
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfiNoIsolate;
     await AppDatabase.configureForTesting(inMemoryDatabasePath);
@@ -110,6 +115,36 @@ void main() {
     final db = await AppDatabase.get();
     await db.delete(IsoDrawingDao.table);
   });
+
+  for (final language in AppLanguage.values) {
+    for (final (width, scale) in [(390.0, 1.0), (320.0, 1.5)]) {
+      testWidgets('pełny edytowalny tytuł: $language, $width dp, skala $scale',
+          (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(width, 844);
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(_launcher(scale, language: language));
+        await tester.tap(find.text(_openButton));
+        await tester.pumpAndSettle();
+        final title = find.text(language == AppLanguage.pl ? 'Zeszyt ISO' : 'ISO Notebook');
+        final text = tester.renderObject<RenderParagraph>(title);
+        expect(text.didExceedMaxLines, isFalse);
+        final glyphs = text.getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: text.text.toPlainText().length),
+        );
+        final toolbar = tester.getRect(find.byType(AppBar));
+        for (final box in glyphs) {
+          final bottom = text.localToGlobal(box.toRect().bottomCenter).dy;
+          expect(bottom, lessThanOrEqualTo(toolbar.bottom),
+              reason: 'text bounds ${tester.getRect(title)}, toolbar $toolbar');
+        }
+        await tester.tap(title);
+        await tester.pumpAndSettle();
+        expect(find.byType(TextField), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
 
   for (final (size, scale) in const [
     (Size(360, 640), 1.3),

@@ -1,4 +1,3 @@
-import '../widgets/workshop_app_bar.dart';
 import '../assistant/core/skill.dart' show ModuleActionResult, AssistantText;
 import '../services/account_service.dart';
 import '../database/local_record_owner.dart';
@@ -6421,7 +6420,7 @@ class _IsoState extends State<_IsoNotebookContent>
     );
   }
 
-  List<Widget> _barActions({required int pipeCount, required bool hasComp}) {
+  List<Widget> _barActions({required int pipeCount, required bool hasComp, required int slots}) {
     _BarAction plain({
       required int rank,
       required IconData icon,
@@ -6571,16 +6570,6 @@ class _IsoState extends State<_IsoNotebookContent>
             unawaited(_showSubmenu(anchor, _viewMenuItems(), _onViewMenu)),
       ),
     ];
-    return _fitBarActions(all);
-  }
-
-  /// All actions when they fit; otherwise the best-ranked ones (in bar
-  /// order) plus „Więcej” holding the rest (in bar order).
-  List<Widget> _fitBarActions(List<_BarAction> all) {
-    const slot = 48.0; // an IconButton
-    // Back button 56 dp, the title's two 16 dp gutters, a 72 dp title.
-    final width = MediaQuery.sizeOf(context).width;
-    final slots = ((width - 56 - 32 - 72) / slot).floor();
     if (all.length <= slots) return [for (final a in all) a.button];
     final byRank = [...all]..sort((a, b) => a.rank.compareTo(b.rank));
     final shown = <_BarAction>{
@@ -6593,6 +6582,57 @@ class _IsoState extends State<_IsoNotebookContent>
         if (shown.contains(a)) a.button,
       if (hidden.isNotEmpty) _moreButton(hidden),
     ];
+  }
+
+  AppBar _notebookBar({required int pipeCount, required bool hasComp}) {
+    final defaultTitle = _tr('Zeszyt ISO', 'ISO Notebook');
+    final media = MediaQuery.of(context);
+    final theme = Theme.of(context);
+    final title = TextPainter(
+      text: TextSpan(
+        text: defaultTitle,
+        style: theme.appBarTheme.titleTextStyle ?? theme.textTheme.titleLarge,
+      ),
+      textScaler: media.textScaler,
+      textDirection: Directionality.of(context),
+      maxLines: _projectName.isEmpty ? 2 : 1,
+    )..layout();
+    // Back, title gutters, edit pencil and its gap. The other actions can
+    // move into More, leaving the canvas as tall as possible.
+    final space = media.size.width - media.padding.horizontal - 56 - 32 - 16 - 6;
+    const slot = kMinInteractiveDimension;
+    final slots = ((space - title.width.ceil()) / slot).floor();
+    final actions = _barActions(pipeCount: pipeCount, hasComp: hasComp, slots: slots);
+    title.layout(maxWidth: math.max(1.0, space - actions.length * slot));
+    final height = math.max(kToolbarHeight, title.height.ceilToDouble() + 8);
+    title.dispose();
+    return AppBar(
+        toolbarHeight: height,
+        title: Tooltip(
+          message: _tr(
+              'Dotknij, aby zmienić nazwę projektu',
+              'Tap to rename the project'),
+          child: GestureDetector(
+            onTap: _editName,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    _projectName.isEmpty ? defaultTitle : _projectName,
+                    maxLines: _projectName.isEmpty ? 2 : 1,
+                    softWrap: _projectName.isEmpty,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Icon(Icons.edit_outlined, size: 16, color: theme.colorScheme.onSurfaceVariant),
+              ],
+            ),
+          ),
+        ),
+        actions: actions,
+    );
   }
 
   Widget _moreButton(List<_BarAction> hidden) => Builder(
@@ -6673,32 +6713,7 @@ class _IsoState extends State<_IsoNotebookContent>
         unawaited(_handleLeave());
       },
       child: Scaffold(
-      appBar: workshopAppBar(context,
-        title: Tooltip(
-          message: _tr(
-              'Dotknij, aby zmienić nazwę projektu',
-              'Tap to rename the project'),
-          child: GestureDetector(
-            onTap: _editName,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(
-                  child: Text(
-                    _projectName.isEmpty
-                        ? _tr('Zeszyt ISO', 'ISO Notebook')
-                        : _projectName,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Icon(Icons.edit_outlined, size: 16, color: cs.onSurfaceVariant),
-              ],
-            ),
-          ),
-        ),
-        actions: _barActions(pipeCount: pipeCount, hasComp: hasComp),
-      ),
+      appBar: _notebookBar(pipeCount: pipeCount, hasComp: hasComp),
       body: Column(
         children: [
           if (_exportingPdf)

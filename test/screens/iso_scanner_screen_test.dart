@@ -93,6 +93,26 @@ class _DelayedScanPrefs extends InMemorySharedPreferencesStore {
 }
 
 void main() {
+  test('komunikat skanera odmienia osobno odcinki i elementy', () {
+    for (final (segments, parts, expected) in const [
+      (1, 2, '1 odcinek i 2 elementy'),
+      (0, 1, '0 odcinków i 1 element'),
+      (2, 4, '2 odcinki i 4 elementy'),
+      (12, 14, '12 odcinków i 14 elementów'),
+      (21, 22, '21 odcinków i 22 elementy'),
+      (24, 25, '24 odcinki i 25 elementów'),
+      (101, 112, '101 odcinków i 112 elementów'),
+    ]) {
+      expect(scanRecognitionMessage(AppLanguage.pl, segments, parts),
+          'AI rozpoznała $expected.');
+    }
+    expect(scanRecognitionMessage(AppLanguage.pl, 1, 1, tookMs: 7700),
+        'AI rozpoznała 1 odcinek i 1 element (7,7 s).');
+    expect(scanRecognitionMessage(AppLanguage.en, 1, 2, tookMs: 7700),
+        'AI found 1 segment and 2 components (7.7 s).');
+    expect(scanRecognitionMessage(AppLanguage.en, 0, 1),
+        'AI found 0 segments and 1 component.');
+  });
   useTestDatabase();
 
   setUp(() async {
