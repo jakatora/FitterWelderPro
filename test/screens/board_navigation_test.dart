@@ -133,9 +133,34 @@ void main() {
       'kontakty bez wpisu są wyszukiwalne, przyjęcie zaproszenia odświeża widok',
       (t) async {
     await seedSignedInAccount();
+    var following = false;
     var accepted = false;
     ApiClient.instance.debugSetClient(MockClient((r) async {
       final path = r.url.path;
+      if (path.endsWith('/following/f1') && r.method == 'DELETE') {
+        following = false;
+        return http.Response('{}', 200);
+      }
+      if (path.endsWith('/following')) {
+        if (r.method == 'POST') {
+          expect(jsonDecode(r.body)['post_id'], 17);
+          following = true;
+          return http.Response('{"id":"f1"}', 201);
+        }
+        return http.Response(
+            jsonEncode({
+              'following': [
+                if (following)
+                  {
+                    'id': 'f1',
+                    'author_id': 'test-author',
+                    'name': 'Anna Mazur',
+                    'profession': 'Monterka'
+                  }
+              ]
+            }),
+            200);
+      }
       if (path.endsWith('/reply')) {
         expect(jsonDecode(r.body)['action'], 'accept');
         accepted = true;
@@ -172,6 +197,26 @@ void main() {
     expect(find.text('Anna Mazur'), findsOneWidget);
     expect(find.text('Jan Lis'), findsOneWidget);
     expect(find.text('Ola Wrona'), findsNothing);
+    await t.tap(find.text('Anna Mazur'));
+    await t.pumpAndSettle();
+    expect(find.text('Profil fachowca'), findsOneWidget);
+    await t.tap(find.text('Obserwuj'));
+    await t.pumpAndSettle();
+    expect(find.text('Przestań obserwować'), findsOneWidget);
+    await t.tap(find.byTooltip(
+        MaterialLocalizations.of(t.element(find.text('Profil fachowca')))
+            .backButtonTooltip));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Obserwowani'));
+    await t.pumpAndSettle();
+    expect(find.text('Anna Mazur'), findsOneWidget);
+    await t.tap(find.byTooltip('Przestań obserwować'));
+    await t.pumpAndSettle();
+    expect(find.text('Jeszcze nikogo nie obserwujesz.'), findsOneWidget);
+    await t.tap(find.byTooltip(MaterialLocalizations.of(
+            t.element(find.text('Jeszcze nikogo nie obserwujesz.')))
+        .backButtonTooltip));
+    await t.pumpAndSettle();
     await t.tap(find.text('Moje kontakty'));
     await t.pumpAndSettle();
     expect(find.text('Anna Mazur'), findsNothing);

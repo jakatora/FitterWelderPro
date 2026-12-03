@@ -1,3 +1,4 @@
+import '../services/account_service.dart';
 import '../widgets/trade_avatar.dart';
 import 'package:flutter/material.dart';
 import '../services/trade_contacts.dart';
@@ -235,5 +236,115 @@ class _TradeContactsState extends State<TradeContactsScreen> {
                                         ])))
                         ]
                     ]))));
+  }
+}
+
+class AuthorContactButton extends StatefulWidget {
+  const AuthorContactButton(
+      {super.key,
+      required this.postId,
+      required this.authorId,
+      required this.ensureAccount});
+  final int postId;
+  final String authorId;
+  final Future<bool> Function() ensureAccount;
+  @override
+  State<AuthorContactButton> createState() => _AuthorContactState();
+}
+
+class _AuthorContactState extends State<AuthorContactButton> {
+  late Future<TradeContact?> relationship;
+  bool busy = false;
+  final account = AccountService.instance;
+  late int revision;
+
+  @override
+  void initState() {
+    super.initState();
+    revision = account.sessionRevision;
+    account.addListener(identityChanged);
+    relationship = lookup();
+  }
+
+  @override
+  void dispose() {
+    account.removeListener(identityChanged);
+    super.dispose();
+  }
+
+  void identityChanged() {
+    if (revision == account.sessionRevision) return;
+    revision = account.sessionRevision;
+    setState(() {
+      busy = false;
+      relationship = lookup();
+    });
+  }
+
+  Future<TradeContact?> lookup() async {
+    if (account.account == null) return null;
+    return (await TradeContacts.load())
+        .where((c) => c.authorId == widget.authorId)
+        .firstOrNull;
+  }
+
+  Future<void> change(TradeContact? contact) async {
+    if (busy || !await widget.ensureAccount() || !mounted) return;
+    final session = revision;
+    setState(() => busy = true);
+    try {
+      if (contact == null) {
+        await TradeContacts.invite(widget.postId);
+      } else {
+        await TradeContacts.reply(contact.id, true);
+      }
+    } catch (_) {
+      if (mounted && session == revision)
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(context.tr(
+                pl: 'Nie udało się potwierdzić zaproszenia.',
+                en: 'Could not confirm the invitation.'))));
+    } finally {
+      if (mounted && session == revision)
+        setState(() {
+          busy = false;
+          relationship = lookup();
+        });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tr = context.tr;
+    return FutureBuilder<TradeContact?>(
+        future: relationship,
+        builder: (context, snap) {
+          if (snap.hasError)
+            return OutlinedButton.icon(
+                onPressed: () => setState(() => relationship = lookup()),
+                icon: const Icon(Icons.refresh),
+                label: Text(tr(
+                    pl: 'Ponów odczyt kontaktu', en: 'Retry contact status')));
+          final row = snap.data;
+          final done = row != null && (row.accepted || row.outgoing);
+          final label = row == null
+              ? tr(pl: 'Zaproś do kontaktów', en: 'Invite to contacts')
+              : row.accepted
+                  ? tr(pl: 'W kontaktach', en: 'In contacts')
+                  : row.outgoing
+                      ? tr(pl: 'Zaproszenie wysłane', en: 'Invitation sent')
+                      : tr(pl: 'Przyjmij zaproszenie', en: 'Accept invitation');
+          if (done)
+            return Chip(
+                avatar:
+                    Icon(row.accepted ? Icons.check : Icons.schedule, size: 18),
+                label: Text(label));
+          return OutlinedButton.icon(
+              onPressed: busy || snap.connectionState != ConnectionState.done
+                  ? null
+                  : () => change(row),
+              icon: const Icon(Icons.person_add_alt),
+              label: Text(label));
+        });
   }
 }

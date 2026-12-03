@@ -35,8 +35,8 @@ const _kinds = {
   ),
   'contact_post': (
     Icons.article_outlined,
-    'Nowe wpisy moich kontaktów',
-    'Posts from my contacts'
+    'Wpisy kontaktów i obserwowanych osób',
+    'Posts from contacts and people I follow'
   ),
 };
 

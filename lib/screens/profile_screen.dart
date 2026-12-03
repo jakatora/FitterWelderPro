@@ -1,3 +1,4 @@
+import '../widgets/trade_avatar.dart';
 import '../services/board_bookmarks.dart';
 import '../widgets/workshop_app_bar.dart';
 import 'dart:async';
@@ -1473,7 +1474,7 @@ class _Identity extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Card(margin: EdgeInsets.zero,clipBehavior:Clip.antiAlias,child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      Image.asset('assets/workshop/profil.png',height:68,fit:BoxFit.cover,excludeFromSemantics:true),
+      const TradeProfileCover(height:68),
       Padding(padding:const EdgeInsets.fromLTRB(16,12,16,16),child:Row(
       children: [
         Container(

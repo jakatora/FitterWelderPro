@@ -1,3 +1,5 @@
+import '../widgets/field_caption.dart';
+import 'trade_following_screen.dart';
 import '../widgets/trade_avatar.dart';
 import 'community_activity_screen.dart';
 import 'trade_contacts_screen.dart';

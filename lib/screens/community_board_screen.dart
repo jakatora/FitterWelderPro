@@ -222,27 +222,6 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
     if (mounted) await _load();
   }
 
-  Future<void> _invite(ChatMessage m) async {
-    if (!await _contactAccount() || !mounted) return;
-    try {
-      final result = await TradeContacts.invite(m.id);
-      if (!mounted) return;
-      final tr = context.tr;
-      final msg = result['state'] == 'accepted'
-          ? tr(
-              pl: 'Ta osoba jest w Twoich kontaktach.',
-              en: 'Already in your contacts.')
-          : result['outgoing'] == true
-              ? tr(pl: 'Zaproszenie wysłane.', en: 'Invitation sent.')
-              : tr(
-                  pl: 'Ta osoba już Cię zaprosiła. Otwórz Moje kontakty.',
-                  en: 'This person already invited you. Open My contacts.');
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-    } catch (_) {
-      _error('Nie udało się wysłać zaproszenia.', 'Could not send invitation.');
-    }
-  }
-
   Future<void> _author(ChatMessage m) async {
     final tr = context.tr;
     final list =
@@ -251,89 +230,105 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
     final methods = _methods(m);
     final qualifications = profile?['qualifications'];
     final years = profile?['experienceYears'];
-    final selected = await showModalBottomSheet<ChatMessage>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      constraints: const BoxConstraints(maxWidth: 620),
-      builder: (c) {
-        final theme = Theme.of(c);
-        return ConstrainedBox(
-          constraints:
-              BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * .8),
-          child: ListView(
-            shrinkWrap: true,
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-            children: [
-              Row(children: [
-                _avatar(m),
-                const SizedBox(width: 14),
-                Expanded(
+    final selected = await Navigator.push<ChatMessage>(context,
+        MaterialPageRoute(builder: (c) {
+      final theme = Theme.of(c);
+      return Scaffold(
+        appBar: workshopAppBar(c,
+            title: Text(tr(pl: 'Profil fachowca', en: 'Trade profile'))),
+        body: WorkspaceBody(
+            maxWidth: 720,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+              children: [
+                Card(
+                    clipBehavior: Clip.antiAlias,
                     child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                      Text(m.nickname, style: theme.textTheme.titleLarge),
-                      if (_profession(m).isNotEmpty) Text(_profession(m)),
-                    ])),
-                IconButton(
-                    tooltip: MaterialLocalizations.of(c).closeButtonTooltip,
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.pop(c)),
-              ]),
-              if (m.mine != true)
-                Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: OutlinedButton.icon(
-                        icon: const Icon(Icons.person_add_alt),
-                        label: Text(tr(
-                            pl: 'Zaproś do kontaktów',
-                            en: 'Invite to contacts')),
-                        onPressed: () {
-                          Navigator.pop(c);
-                          _invite(m);
-                        })),
-              if (methods.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                Text(tr(pl: 'Metody pracy', en: 'Processes'),
-                    style: theme.textTheme.labelLarge),
-                Wrap(spacing: 8, runSpacing: 4, children: [
-                  for (final method in methods) Chip(label: Text(method)),
-                ]),
+                          const TradeProfileCover(),
+                          Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(children: [
+                                      _avatar(m),
+                                      const SizedBox(width: 14),
+                                      Expanded(
+                                          child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                            Text(m.nickname,
+                                                style:
+                                                    theme.textTheme.titleLarge),
+                                            if (_profession(m).isNotEmpty)
+                                              Text(_profession(m)),
+                                          ])),
+                                    ]),
+                                    if (m.mine != true) ...[
+                                      const SizedBox(height: 12),
+                                      Wrap(
+                                          spacing: 8,
+                                          runSpacing: 6,
+                                          children: [
+                                            FollowAuthorButton(
+                                                authorId: m.blockKey,
+                                                postId: m.id,
+                                                ensureAccount: _contactAccount),
+                                            AuthorContactButton(
+                                                postId: m.id,
+                                                authorId: m.blockKey,
+                                                ensureAccount: _contactAccount),
+                                          ]),
+                                    ],
+                                  ])),
+                        ])),
+                if (methods.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  Text(tr(pl: 'Metody pracy', en: 'Processes'),
+                      style: theme.textTheme.labelLarge),
+                  Wrap(spacing: 8, runSpacing: 4, children: [
+                    for (final method in methods) Chip(label: Text(method)),
+                  ]),
+                ],
+                if (years is int && years > 0)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.work_outline),
+                    title: Text(tr(
+                        pl: 'Doświadczenie w latach',
+                        en: 'Years of experience')),
+                    subtitle: Text('$years'),
+                  ),
+                if (qualifications is String &&
+                    qualifications.trim().isNotEmpty)
+                  ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.workspace_premium_outlined),
+                      title: Text(tr(pl: 'Kwalifikacje', en: 'Qualifications')),
+                      subtitle: Text(qualifications.trim())),
+                const Divider(height: 24),
+                Text(tr(pl: 'Wpisy na tablicy', en: 'Board posts'),
+                    style: theme.textTheme.titleMedium),
+                for (final p in list)
+                  ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                          p.text.isEmpty && p.hasPhoto
+                              ? tr(pl: 'Zdjęcie', en: 'Photo')
+                              : p.text,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis),
+                      trailing: const Icon(Icons.chat_bubble_outline),
+                      onTap: () => Navigator.pop(c, p)),
               ],
-              if (years is int && years > 0)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.work_outline),
-                  title: Text(tr(
-                      pl: 'Doświadczenie w latach', en: 'Years of experience')),
-                  subtitle: Text('$years'),
-                ),
-              if (qualifications is String && qualifications.trim().isNotEmpty)
-                ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.workspace_premium_outlined),
-                    title: Text(tr(pl: 'Kwalifikacje', en: 'Qualifications')),
-                    subtitle: Text(qualifications.trim())),
-              const Divider(height: 24),
-              Text(tr(pl: 'Wpisy na tablicy', en: 'Board posts'),
-                  style: theme.textTheme.titleMedium),
-              for (final p in list)
-                ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                        p.text.isEmpty && p.hasPhoto
-                            ? tr(pl: 'Zdjęcie', en: 'Photo')
-                            : p.text,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis),
-                    trailing: const Icon(Icons.chat_bubble_outline),
-                    onTap: () => Navigator.pop(c, p)),
-            ],
-          ),
-        );
-      },
-    );
+            )),
+      );
+    }));
+    if (mounted && widget.section == BoardSection.people)
+      unawaited(_loadContacts());
     if (selected != null && mounted && _visible(selected)) {
       await _thread(selected);
     }
@@ -543,16 +538,18 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                           onTap: () => _openContacts(),
                         )),
                         const SizedBox(height: 12),
-                        TextField(
-                          key: ValueKey(_revision),
-                          onChanged: (value) =>
-                              setState(() => _query = value.trim()),
-                          decoration: InputDecoration(
-                              prefixIcon: const Icon(Icons.search),
-                              labelText: tr(
-                                  pl: 'Osoba, zawód lub metoda',
-                                  en: 'Name, trade or process')),
-                        ),
+                        FieldCaption(
+                            label: tr(
+                                pl: 'Osoba, zawód lub metoda',
+                                en: 'Name, trade or process'),
+                            builder: (label, _) => TextField(
+                                  key: ValueKey(_revision),
+                                  onChanged: (value) =>
+                                      setState(() => _query = value.trim()),
+                                  decoration: InputDecoration(
+                                      prefixIcon: const Icon(Icons.search),
+                                      labelText: label),
+                                )),
                         const SizedBox(height: 10),
                         Wrap(spacing: 8, runSpacing: 4, children: [
                           for (final own in [false, true])
@@ -569,6 +566,18 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                                   if (mounted)
                                     setState(() => _onlyContacts = own);
                                 }),
+                          ActionChip(
+                              label:
+                                  Text(tr(pl: 'Obserwowani', en: 'Following')),
+                              onPressed: () async {
+                                if (!await _contactAccount() || !mounted)
+                                  return;
+                                await Navigator.push(
+                                    this.context,
+                                    MaterialPageRoute(
+                                        builder: (_) =>
+                                            const TradeFollowingScreen()));
+                              }),
                         ]),
                         const SizedBox(height: 10),
                         if (_contactsFailed)

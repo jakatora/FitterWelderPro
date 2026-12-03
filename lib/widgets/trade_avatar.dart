@@ -27,3 +27,25 @@ class TradeAvatar extends StatelessWidget {
     ));
   }
 }
+
+class TradeProfileCover extends StatelessWidget {
+  const TradeProfileCover({super.key, this.height = 80});
+  final double height;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: height,
+        width: double.infinity,
+        child: FittedBox(
+            fit: BoxFit.cover,
+            clipBehavior: Clip.hardEdge,
+            child: ClipRect(
+                child: Align(
+                    alignment: Alignment.topCenter,
+                    heightFactor: 0.72,
+                    child: Image.asset('assets/workshop/profil.png',
+                        width: 1040,
+                        height: 210,
+                        excludeFromSemantics: true)))),
+      );
+}
