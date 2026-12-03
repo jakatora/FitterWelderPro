@@ -101,6 +101,28 @@ void main() {
     }
   });
 
+  test('pozostały gaz i zapotrzebowanie używają tego samego czasu przedmuchu', () {
+    final remaining = cylinderRemaining(
+      waterCapacityL: 50, currentPressureBar: 60, reserveBar: 10,
+      torchLpm: 10, weldMinutes: 5, postFlowS: 900,
+    )!;
+    final one = estimateGasConsumption(
+      welds: 1, weldMinutes: 5, torchLpm: 10, postFlowS: 900,
+    )!;
+    expect(remaining.gasL, 2500);
+    expect(one.totalL, 200);
+    expect(remaining.welds, remaining.gasL / one.totalL);
+    expect(remaining.welds!.floor(), 12);
+  });
+
+  test('przepełnienie nie trafia do wyniku ani do liczby butli', () {
+    expect(estimateGasConsumption(welds: 1e300, weldMinutes: 1e50, torchLpm: 10), isNull);
+    expect(usableCylinderGasL(waterCapacityL: 1e300, fillPressureBar: 1e50), isNull);
+    expect(cylindersNeeded(totalGasL: 1e300, usableGasPerCylinderL: 1e-50), isNull);
+    expect(cylinderRemaining(waterCapacityL: 50, currentPressureBar: 200,
+      torchLpm: 10, weldMinutes: 5, postFlowS: -5), isNull);
+  });
+
   group('estimatePurge', () {
     test('OD 60,3 × 2,0, 1 m, 10 L/min, 210 000 → 20 ppm ≈ 138,3 s', () {
       final r = estimatePurge(

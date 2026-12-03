@@ -60,11 +60,11 @@ String _result(WidgetTester tester, String label) =>
 
 const _rise = 'Rise (odchylenie pionowe)';
 const _spread = 'Spread (odchylenie boczne)';
-const _travel = 'Travel = True Offset × Multiplier';
+const _travel = 'Między osiami kolan (Travel)';
 const _rollV = 'Obrót kolana od pionu = atan(Spread / Rise)';
 const _rollH = 'Obrót od poziomu = atan(Rise / Spread)';
 const _takeout = 'Take-out kolana T';
-const _cut = 'Długość cięcia = Travel − 2×T − 2×szczelina';
+const _cut = 'Rura do cięcia';
 
 Future<void> _pickDn(WidgetTester tester, String item) async {
   await _tap(tester, find.byType(DropdownButtonFormField<int>));
@@ -117,6 +117,22 @@ void main() {
     expect(_result(tester, _rollH), '22.6');
   });
 
+  testWidgets('jedna płaszczyzna: jawne 0 działa, brak pomiaru wymaga wpisu', (tester) async {
+    await tester.pumpWidget(_app(const RollingOffsetScreen()));
+    await _enter(tester, _rise, '0');
+    await _enter(tester, _spread, '400');
+    await _tap(tester, find.text('OBLICZ'));
+    expect(_result(tester, _travel), '565.7');
+    expect(_result(tester, _rollV), '90.0');
+    await _enter(tester, _rise, '400');
+    await _enter(tester, _spread, '0');
+    await _tap(tester, find.text('OBLICZ'));
+    expect(_result(tester, _rollV), '0.0');
+    await _enter(tester, _spread, '');
+    await _tap(tester, find.text('OBLICZ'));
+    expect(_result(tester, _travel), isEmpty);
+  });
+
   testWidgets('DN100, 45°, szczelina 3 → cięcie 573.1 (T = B = 64)',
       (tester) async {
     await tester.pumpWidget(_app(const RollingOffsetScreen()));
@@ -128,6 +144,19 @@ void main() {
     expect(_result(tester, _takeout), '64.0');
     expect(_result(tester, _cut), '573.1');
     expect(find.textContaining('tab. 6.1-1'), findsOneWidget);
+  });
+
+  testWidgets('zbyt mała odsadzka nie podaje ujemnej rury do skopiowania', (tester) async {
+    await tester.pumpWidget(_app(const RollingOffsetScreen()));
+    await _enter(tester, _rise, '30');
+    await _enter(tester, _spread, '40');
+    await _pickDn(tester, 'DN100 (4")');
+    await _tap(tester, find.text('OBLICZ'));
+    expect(_result(tester, _travel), '70.7');
+    expect(_result(tester, _cut), isEmpty);
+    expect(find.textContaining('Kolana nachodzą'), findsOneWidget);
+    final copy = find.descendant(of: _field(_cut, readOnly: true), matching: find.byType(IconButton));
+    expect(tester.widget<IconButton>(copy).onPressed, isNull);
   });
 
   testWidgets('DN100, 30° → T = 152·tan15° = 40.7, cięcie 1218.5',

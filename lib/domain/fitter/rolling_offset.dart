@@ -88,14 +88,14 @@ class RollingOffsetResult {
 }
 
 /// Rolling offset for [riseMm] (vertical) and [spreadMm] (lateral) with
-/// elbows of [angleDeg]. `null` unless rise and spread are finite and > 0,
+/// elbows of [angleDeg]. `null` unless rise and spread are finite, non-negative and not both zero,
 /// the angle passes [rollingOffsetAngleValid] and every result is finite.
 RollingOffsetResult? rollingOffset({
   required double riseMm,
   required double spreadMm,
   required double angleDeg,
 }) {
-  if (!riseMm.isFinite || !spreadMm.isFinite || riseMm <= 0 || spreadMm <= 0) {
+  if (!riseMm.isFinite || !spreadMm.isFinite || riseMm < 0 || spreadMm < 0 || (riseMm == 0 && spreadMm == 0)) {
     return null;
   }
   if (!rollingOffsetAngleValid(angleDeg)) return null;
@@ -146,7 +146,7 @@ class RollingOffsetCut {
 
 /// Cut length for a rolling offset of [travelMm] built from two ASME B16.9 LR
 /// elbows of nominal size [dn] bent through [angleDeg], with weld [gapMm] at
-/// each end. `null` when [travelMm] is not finite and > 0, when B16.9 has no
+/// each end. `null` when [travelMm] is not finite, non-negative and not both zero, when B16.9 has no
 /// take-out for that DN / angle, or when the gap is not finite or negative.
 RollingOffsetCut? rollingOffsetCut({
   required double travelMm,
@@ -178,15 +178,15 @@ class RollingOffsetInput {
     if (fields.keys.any((k) => !keys.contains(k))) {
       throw const FormatException('fields');
     }
-    double positive(String key) {
+    double dimension(String key) {
       final n = fields[key];
-      if (n is! num || !n.isFinite || n <= 0) throw FormatException(key);
+      if (n is! num || !n.isFinite || n < 0) throw FormatException(key);
       return n.toDouble();
     }
 
-    final rise = positive('rise_mm'),
-        spread = positive('spread_mm'),
-        angle = positive('angle_deg');
+    final rise = dimension('rise_mm'),
+        spread = dimension('spread_mm'),
+        angle = dimension('angle_deg');
     if (!rollingOffsetAngleValid(angle)) {
       throw const FormatException('angle_deg');
     }

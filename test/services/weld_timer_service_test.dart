@@ -97,6 +97,80 @@ void main() {
 
   tearDown(() => timer.dispose());
 
+  group('powrót po zamknięciu procesu', () {
+    WeldTimerService newProcess(FakeEffects effects) {
+      final next = WeldTimerService(now: () => now, effects: effects,
+          startTicker: (_) => null, observeLifecycle: false);
+      addTearDown(next.dispose);
+      return next;
+    }
+
+    test('biegnące chłodzenie odzyskuje pozostały czas oraz temperaturę z WPS', () async {
+      await timer.restoreLocalRun();
+      timer.setMode(WeldTimerMode.cool);
+      timer.setCoolTime(const Duration(minutes: 8));
+      timer.setMaxInterpass(135);
+      timer.start();
+      await pumpEventQueue();
+      now = now.add(const Duration(minutes: 3, seconds: 17));
+      final effects = FakeEffects();
+      final next = newProcess(effects);
+      await next.restoreLocalRun();
+      expect(next.mode, WeldTimerMode.cool);
+      expect(next.maxInterpassC, 135);
+      expect(next.running, isTrue);
+      expect(next.remaining, const Duration(minutes: 4, seconds: 43));
+      expect(effects.alarms, isEmpty);
+      expect(effects.permissionRequests, 0);
+    });
+
+    test('przeterminowane formowanie czeka na potwierdzenie tylko raz', () async {
+      await timer.restoreLocalRun();
+      timer.startPurge(const Duration(seconds: 45));
+      await pumpEventQueue();
+      now = now.add(const Duration(minutes: 10));
+      final effects = FakeEffects();
+      final next = newProcess(effects);
+      await next.restoreLocalRun();
+      expect(next.finished, isTrue);
+      expect(next.alarmActive, isTrue);
+      expect(next.remaining, Duration.zero);
+      expect(effects.alarms, isEmpty);
+      next.acknowledgeAlarm();
+      await pumpEventQueue();
+      final again = newProcess(FakeEffects());
+      await again.restoreLocalRun();
+      expect(again.alarmActive, isFalse);
+      expect(again.running, isFalse);
+    });
+
+    test('pauza zachowuje stoper, a reset usuwa zapis', () async {
+      await timer.restoreLocalRun();
+      timer.start();
+      now = now.add(const Duration(seconds: 17));
+      timer.pause();
+      await pumpEventQueue();
+      now = now.add(const Duration(hours: 2));
+      final next = newProcess(FakeEffects());
+      await next.restoreLocalRun();
+      expect(next.elapsed, const Duration(seconds: 17));
+      expect(next.running, isFalse);
+      next.reset();
+      await pumpEventQueue();
+      final again = newProcess(FakeEffects());
+      await again.restoreLocalRun();
+      expect(again.elapsed, Duration.zero);
+    });
+
+    test('pauza po końcu między taktami utrzymuje alarm', () {
+      timer.startPurge(const Duration(seconds: 20));
+      now = now.add(const Duration(seconds: 21));
+      timer.pause();
+      expect(timer.finished, isTrue);
+      expect(timer.alarmActive, isTrue);
+      expect(timer.elapsed, const Duration(seconds: 20));
+    });
+  });
   group('liczenie czasu z zegara, nie z taktów', () {
     test('spawanie: stoper liczy w górę, bez alarmu', () {
       timer.start();

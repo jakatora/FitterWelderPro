@@ -62,11 +62,12 @@ GasConsumption? estimateGasConsumption({
   final purge = (purgeLpm > 0 && purgeMinutes > 0)
       ? welds * purgeMinutes * purgeLpm
       : 0.0;
-  return GasConsumption(
+  final result = GasConsumption(
     torchL: welds * weldMinutes * torchLpm,
     prePostFlowL: welds * (preFlowS + postFlowS) / 60.0 * torchLpm,
     purgeL: purge,
   );
+  return result.totalL.isFinite ? result : null;
 }
 
 /// Użyteczna ilość gazu w jednej butli [L przy ~1 bar], przybliżenie gazu
@@ -81,7 +82,8 @@ double? usableCylinderGasL({
   if (!fillPressureBar.isFinite || fillPressureBar <= 0) return null;
   if (!reserveBar.isFinite || reserveBar < 0) return null;
   if (reserveBar >= fillPressureBar) return null;
-  return waterCapacityL * (fillPressureBar - reserveBar);
+  final litres = waterCapacityL * (fillPressureBar - reserveBar);
+  return litres.isFinite ? litres : null;
 }
 
 /// Na ile starczy butli, z której manometr pokazuje [currentPressureBar]:
@@ -104,10 +106,19 @@ double? usableCylinderGasL({
   );
   if (gas == null) return null;
   final minutes = gas / torchLpm;
+  if (!minutes.isFinite ||
+      !preFlowS.isFinite ||
+      preFlowS < 0 ||
+      !postFlowS.isFinite ||
+      postFlowS < 0) {
+    return null;
+  }
   double? welds;
   if (weldMinutes != null && weldMinutes.isFinite && weldMinutes > 0) {
-    final perWeld = weldMinutes + (preFlowS.clamp(0, 600) + postFlowS.clamp(0, 600)) / 60;
+    final perWeld = weldMinutes + (preFlowS + postFlowS) / 60;
+    if (!perWeld.isFinite) return null;
     welds = minutes / perWeld;
+    if (!welds.isFinite) return null;
   }
   return (gasL: gas, flowMinutes: minutes, welds: welds);
 }
@@ -121,5 +132,6 @@ double? cylindersNeeded({
   if (!usableGasPerCylinderL.isFinite || usableGasPerCylinderL <= 0) {
     return null;
   }
-  return totalGasL / usableGasPerCylinderL;
+  final count = totalGasL / usableGasPerCylinderL;
+  return count.isFinite ? count : null;
 }

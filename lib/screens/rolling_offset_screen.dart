@@ -11,6 +11,8 @@ import '../utils/clipboard_helper.dart';
 import '../widgets/help_button.dart';
 import '../widgets/calculation_guide.dart';
 import '../widgets/number_field.dart';
+import '../widgets/field_caption.dart';
+import '../widgets/fitter_measurement_diagram.dart';
 import '../assistant/core/tool_bridge.dart';
 
 // The geometry lives in lib/domain/fitter/rolling_offset.dart. These two
@@ -58,7 +60,7 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen>
       rollHorizontalDeg: parseDecimal(_rollHController.text),
       takeoutMm: parseDecimal(_takeoutController.text),
       cutMm: parseDecimal(_cutController.text),
-      cutElbowsOverlap: _cutController.text.isEmpty ? null : _cutNegative,
+      cutElbowsOverlap: _takeoutController.text.isEmpty ? null : _cutNegative,
     );
   }
 
@@ -147,8 +149,8 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen>
     return CalculationGuide(
       hasResult: _lastCalculation != null,
       inputs: context.tr(
-          pl: 'Rise to przesunięcie pionowe osi rur. Spread to przesunięcie boczne osi, mierzone prostopadle do Rise. Wpisz oba wymiary w mm i wybierz kąt kolan.',
-          en: 'Rise is the vertical offset of the pipe centrelines. Spread is the lateral offset, measured perpendicular to Rise. Enter both in mm and select the elbow angle.'),
+          pl: 'Rise to przesunięcie pionowe osi rur. Spread to przesunięcie boczne osi, mierzone prostopadle do Rise. Wpisz oba wymiary w mm. Przy przesunięciu w jednej płaszczyźnie wpisz 0 dla drugiej.',
+          en: 'Rise is the vertical offset of the pipe centrelines. Spread is the lateral offset, measured perpendicular to Rise. Enter both in mm. For an offset in one plane enter 0 for the other.'),
       steps: [
         context.tr(
             pl: 'Rzeczywiste odsunięcie osi:\n√(${guideNumber(rise)}² + ${guideNumber(spread)}²) = $offset mm',
@@ -163,7 +165,7 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen>
     );
   }
 
-  double _parse(String v) => parseDecimal(v) ?? 0;
+  double _parse(String v) => parseDecimal(v) ?? double.nan;
 
   // P1-04: Wyczyść — reset all controllers + selected angle back to 45°
   // default. Multi-job shift = 3-4 calcs back-to-back; manual field clearing
@@ -210,7 +212,7 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen>
         ? _parse(_customAngleController.text)
         : _parse(_selectedAngle);
 
-    if (!rise.isFinite || !spread.isFinite || rise <= 0 || spread <= 0) {
+    if (!rise.isFinite || !spread.isFinite || rise < 0 || spread < 0 || (rise == 0 && spread == 0)) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Row(
           children: [
@@ -219,8 +221,8 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen>
             const SizedBox(width: 10),
             Expanded(
               child: Text(context.tr(
-                  pl: 'Wpisz Rise i Spread > 0',
-                  en: 'Enter Rise and Spread > 0')),
+                  pl: 'Podaj oba przesunięcia w mm. Jedno może wynosić 0.',
+                  en: 'Enter both offsets in mm. One can be zero.')),
             ),
           ],
         ),
@@ -284,7 +286,7 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen>
       if (cut != null) {
         final t = cut.takeout;
         _takeoutController.text = t.mm.toStringAsFixed(1);
-        _cutController.text = cut.cutMm.toStringAsFixed(1);
+        _cutController.text = cut.elbowsOverlap ? '' : cut.cutMm.toStringAsFixed(1);
         _cutNegative = cut.elbowsOverlap;
         final half = (angleDeg / 2).toStringAsFixed(angleDeg % 2 == 0 ? 0 : 1);
         _takeoutSource = switch (t.basis) {
@@ -389,6 +391,10 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Text(context.tr(pl: 'Dwie równoległe rury, dwa jednakowe kolana.',
+                  en: 'Two parallel pipes joined by two equal elbows.')),
+              const SizedBox(height: 12),
+              const FitterMeasurementDiagram(FitterMeasurement.rollingOffset),
               _sectionLabel(context.tr(pl: 'KĄT KOLAN', en: 'ELBOW ANGLE')),
               const SizedBox(height: 8),
               Row(children: [
@@ -446,8 +452,8 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen>
                     value: null,
                     child: Text(
                       context.tr(
-                          pl: '— bez kolan (tylko Travel)',
-                          en: '— no elbows (Travel only)'),
+                          pl: 'Bez podania DN',
+                          en: 'No DN selected'),
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
@@ -517,6 +523,47 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen>
                 ),
                 const SizedBox(height: 12),
               ],
+              _result(_travelController,
+                  label: context.tr(
+                    pl: 'Między osiami kolan (Travel)',
+                    en: 'Elbow centre to centre (Travel)',
+                  )),
+              const SizedBox(height: 12),
+              if (_dn != null) ...[
+                _result(_cutController,
+                    label: context.tr(
+                      pl: 'Rura do cięcia',
+                      en: 'Pipe cut length',
+                    )),
+                const SizedBox(height: 12),
+                if (_cutNegative)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      context.tr(
+                        pl: 'Kolana nachodzą na siebie — odsadzka za mała dla tego DN i kąta.',
+                        en: 'The elbows overlap — the offset is too small for this DN and angle.',
+                      ),
+                      style:
+                          Theme.of(context).textTheme.bodyMedium?.copyWith(color: cs.error),
+                    ),
+                  ),
+                if (_cutNegative) const SizedBox(height: 12),
+                _result(_takeoutController,
+                    label: context.tr(
+                        pl: 'Take-out kolana T', en: 'Elbow take-out T')),
+                if (_takeoutSource != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, left: 4),
+                    child: Text(
+                      _takeoutSource!,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                const SizedBox(height: 12),
+              ],
+              const SizedBox(height: 16),
+
               _result(_trueOffsetController,
                   label: context.tr(
                       pl: 'True Offset = √(Rise²+Spread²)',
@@ -526,12 +573,6 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen>
                   label: context.tr(
                       pl: 'Multiplier = 1/sin(θ)', en: 'Multiplier = 1/sin(θ)'),
                   suffix: '×'),
-              const SizedBox(height: 12),
-              _result(_travelController,
-                  label: context.tr(
-                    pl: 'Travel = True Offset × Multiplier',
-                    en: 'Travel = True Offset × Multiplier',
-                  )),
               const SizedBox(height: 12),
               _result(_runController,
                   label: context.tr(
@@ -552,40 +593,6 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen>
                     en: 'Roll from horizontal = atan(Rise / Spread)',
                   ),
                   suffix: '°'),
-              if (_dn != null) ...[
-                const SizedBox(height: 12),
-                _result(_takeoutController,
-                    label: context.tr(
-                        pl: 'Take-out kolana T', en: 'Elbow take-out T')),
-                if (_takeoutSource != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4, left: 4),
-                    child: Text(
-                      _takeoutSource!,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                const SizedBox(height: 12),
-                _result(_cutController,
-                    label: context.tr(
-                      pl: 'Długość cięcia = Travel − 2×T − 2×szczelina',
-                      en: 'Cut length = Travel − 2×T − 2×gap',
-                    )),
-                if (_cutNegative)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text(
-                      context.tr(
-                        pl: 'Kolana nachodzą na siebie — odsadzka za mała dla tego DN i kąta.',
-                        en: 'The elbows overlap — the offset is too small for this DN and angle.',
-                      ),
-                      style:
-                          const TextStyle(color: Colors.orange, fontSize: 13),
-                    ),
-                  ),
-              ],
-              const SizedBox(height: 16),
-
               Text(
                 context.tr(
                   pl: 'Travel to wymiar osiowy między kolanami, nie długość cięcia. Run to rzut wzdłuż kierunku początkowej rury.',
@@ -651,7 +658,7 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen>
       String? suffix,
       TextInputAction textInputAction = TextInputAction.next,
       ValueChanged<String>? onSubmitted}) {
-    return TextField(
+    return FieldCaption(label: label, builder: (caption, _) => TextField(
       controller: ctrl,
       onChanged: (_) => setState(_clearComputed),
       // Positive decimal only: digits and '.' / ','. The shared formatter
@@ -662,16 +669,16 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen>
       textInputAction: textInputAction,
       onSubmitted: onSubmitted ?? (_) => FocusScope.of(context).nextFocus(),
       decoration: InputDecoration(
-        labelText: label,
+        labelText: caption,
         suffixText: suffix,
         border: const OutlineInputBorder(),
       ),
-    );
+    ));
   }
 
   Widget _result(TextEditingController ctrl,
       {required String label, String suffix = 'mm'}) {
-    return TextField(
+    return FieldCaption(label: label, builder: (caption, _) => TextField(
       controller: ctrl,
       readOnly: true,
       style: Theme.of(context).textTheme.titleLarge?.copyWith(
@@ -681,7 +688,7 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen>
       decoration: InputDecoration(
         hintText: '—',
         floatingLabelBehavior: FloatingLabelBehavior.always,
-        labelText: label,
+        labelText: caption,
         suffixText: suffix,
         border: const OutlineInputBorder(),
         filled: true,
@@ -693,6 +700,6 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen>
               : () => copyToClipboard(context, ctrl.text, label: label),
         ),
       ),
-    );
+    ));
   }
 }

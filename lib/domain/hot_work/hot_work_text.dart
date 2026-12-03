@@ -26,6 +26,11 @@ String hotWorkDisclaimer({required bool en}) => en
         'i zezwolenie wystawione przez zakład. Odległości, dopuszczalne '
         'stężenia i czas dozoru — zawsze wg zezwolenia.';
 
+String hotWorkPermitSummary({required bool en}) => en
+    ? 'Use the site hot work permit for distances, gas limits and fire watch times.'
+    : 'Do pracy potrzebne jest zezwolenie zakładu. Z niego odczytaj odległości, progi gazów i czas dozoru.';
+
+
 /// Liczba % DGW do tekstu („0,5 % DGW” / „0.5 % LEL”).
 String hotWorkDgw(double v, {required bool en}) =>
     '${formatHotWorkNumber(v, en: en)} % ${en ? 'LEL' : 'DGW'}';

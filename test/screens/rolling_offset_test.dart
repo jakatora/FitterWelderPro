@@ -92,19 +92,16 @@ void main() {
       await tester.pumpWidget(_wrap(const RollingOffsetScreen()));
       await tester.pumpAndSettle();
 
-      // Successful calc at 45°, rise=500, spread=500 → travel=707.1.
+      // At 45°, a 500 × 500 offset gives 707.1 mm true offset and 1000 mm travel.
       await _typeRiseSpread(tester, rise: '500', spread: '500');
       await _tapCalculate(tester);
       await tester.pumpAndSettle();
-      expect(
-        find.textContaining('707'),
-        findsWidgets,
-        reason: 'expected initial Travel result around 707.1 mm',
-      );
+      final travel = find.byWidgetPredicate((w) => w is TextField &&
+          w.decoration?.labelText == 'Elbow centre to centre (Travel)');
+      expect(tester.widget<TextField>(travel).controller!.text, '1000.0');
 
-      // Mistype rise=0 — validation early-returns. Without the P0-05
-      // setState-around-clear fix, the stale 707.1 would remain visible.
-      await _typeRiseSpread(tester, rise: '0', spread: '500');
+      // Remove one measurement. The old travel must no longer be available.
+      await _typeRiseSpread(tester, rise: '', spread: '500');
       await tester.ensureVisible(_calculateButton());
       await tester.pumpAndSettle();
       await tester.tap(_calculateButton());
@@ -113,14 +110,7 @@ void main() {
 
       expect(find.byType(SnackBar), findsOneWidget);
 
-      expect(
-        find.textContaining('707'),
-        findsNothing,
-        reason:
-            'P0-05 regression: stale 707.1 must NOT remain after '
-            'validation early-return. Welder would copy stale value '
-            'to the saw and wrong-cut.',
-      );
+      expect(tester.widget<TextField>(travel).controller!.text, isEmpty);
     },
   );
 }

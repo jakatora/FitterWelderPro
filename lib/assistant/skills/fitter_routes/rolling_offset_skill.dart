@@ -290,7 +290,8 @@ class RollingOffsetSkill extends AssistantSkill {
       final n = fields[key];
       if (n is! num ||
           !n.isFinite ||
-          n <= 0 ||
+          n < 0 ||
+          key == 'spread_mm' && n == 0 && fields['rise_mm'] == 0 ||
           key == 'angle_deg' && !rollingOffsetAngleValid(n.toDouble())) {
         return _ask(key, m);
       }

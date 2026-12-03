@@ -577,7 +577,7 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
             ),
           QuoteNotice(
             icon: Icons.gavel_outlined,
-            text: hotWorkDisclaimer(en: en),
+            text: hotWorkPermitSummary(en: en),
           ),
           _permitSection(en),
           _phaseSection(HotWorkPhase.before, en),

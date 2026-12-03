@@ -378,7 +378,7 @@ class _HotWorkPageState extends State<_HotWorkBody>
             ),
           QuoteNotice(
             icon: Icons.gavel_outlined,
-            text: hotWorkDisclaimer(en: en),
+            text: hotWorkPermitSummary(en: en),
           ),
           QuoteSection(
             title: context.tr(pl: 'Nowa praca', en: 'New job'),
@@ -416,6 +416,14 @@ class _HotWorkPageState extends State<_HotWorkBody>
                 ),
               ],
             ],
+          ),
+          ExpansionTile(
+            key: const ValueKey('hw-permit-rules'),
+            leading: const Icon(Icons.gavel_outlined),
+            title: Text(context.tr(pl: 'Wymagania i podstawa prawna', en: 'Requirements and legal basis')),
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            children: [Text(hotWorkDisclaimer(en: en))],
           ),
           QuoteSection(
             title: context.tr(

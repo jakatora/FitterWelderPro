@@ -67,9 +67,9 @@ void main() {
     expect(() => r['cut_mm'] = 0, throwsUnsupportedError);
     AssistantPanelController.instance.setExpanded(false);
     await settle(t);
-    await t.scrollUntilVisible(output('Travel'), 300,
+    await t.scrollUntilVisible(output('Między osiami kolan'), 300,
         scrollable: vertical(RollingOffsetScreen));
-    expect(t.widget<TextField>(output('Travel')).controller!.text,
+    expect(t.widget<TextField>(output('Między osiami kolan')).controller!.text,
         r['travel_mm'].toString());
   });
   testWidgets(
@@ -91,7 +91,7 @@ void main() {
         true);
   });
   testWidgets(
-      'manual rolling overlap remains an explicit native warning and negative CUT',
+      'manual rolling overlap reports an explicit warning with no cut length',
       (t) async {
     await mount(t, interpret: (_) async => throw StateError('No AI expected'));
     expect(await ToolBridge.instance.current!.apply(rollingFields), isEmpty);
@@ -108,7 +108,7 @@ void main() {
     await settle(t);
     final r = CalculatorQuestionContext.capture(ToolBridge.instance)!.results!;
     expect(r['cut_elbows_overlap'], true);
-    expect(r['cut_mm'], lessThan(0));
+    expect(r['cut_mm'], isNull);
   });
   for (final mode in ['length_to_rise', 'rise_to_length', 'slope_from_lr']) {
     testWidgets(

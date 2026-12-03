@@ -23,6 +23,11 @@ String confinedSpaceDisclaimer({required bool en}) => en
         'instrukcja zakładu i pozwolenie wydane przez pracodawcę. Progi '
         'gazów, sprzęt i ratunek — zawsze wg pozwolenia.';
 
+String confinedSpacePermitSummary({required bool en}) => en
+    ? 'Entry requires a written permit from the employer. Follow its gas limits, equipment and rescue arrangements.'
+    : 'Wejście wymaga pisemnego pozwolenia pracodawcy. Obowiązują podane w nim progi gazów, sprzęt i sposób ratunku.';
+
+
 /// Liczba ppm do „≈”: dwa miejsca po przecinku („≈ 4,94 ppm”), bez
 /// zbędnych zer.
 String _approxPpm(double ppm, {required bool en}) {

@@ -24,6 +24,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
@@ -200,6 +201,99 @@ class WeldTimerService extends ChangeNotifier with WidgetsBindingObserver {
   Future<void>? _permission;
   bool _disposed = false;
 
+  static const _runKey = 'weld_timer_run_v1';
+  SharedPreferences? _runPrefs;
+  final _runWrites = _OrderedTimerEffects();
+
+  /// Called before the first screen. A process killed in the background has
+  /// no periodic ticker, so reconstruct elapsed time from the saved start.
+  Future<void> restoreLocalRun() async {
+    if (_runPrefs != null || _disposed) return;
+    final revision = _controlRevision;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (_disposed) return;
+      _runPrefs = prefs;
+      if (_controlRevision != revision || hasProgress) {
+        _saveRun();
+        return;
+      }
+      final raw = prefs.getString(_runKey);
+      if (raw == null) return;
+      final data = jsonDecode(raw);
+      if (data is! Map<String, dynamic>) return;
+      final mode = WeldTimerMode.values.byName(data['mode'] as String);
+      final accumulated = data['elapsed'] as int;
+      final cool = data['cool'] as int;
+      final purge = data['purge'] as int;
+      final maxC = (data['maxC'] as num?)?.toDouble();
+      final sinceMs = data['since'] as int?;
+      final done = data['done'] as bool;
+      if (accumulated < 0 || accumulated > 8640000000000000 ||
+          cool < 0 || cool > maxCoolTime.inMilliseconds ||
+          purge < 0 || purge > maxPurgeSeconds ||
+          (maxC != null && (!maxC.isFinite || maxC <= 0)) ||
+          (done && (sinceMs != null || mode == WeldTimerMode.weld))) {
+        return;
+      }
+      final since = sinceMs == null ? null : DateTime.fromMillisecondsSinceEpoch(sinceMs, isUtc: true);
+      _mode = mode;
+      _coolTime = Duration(milliseconds: cool);
+      _purgeSeconds = purge;
+      _maxInterpassC = maxC;
+      _accumulated = Duration(milliseconds: accumulated);
+      _runningSince = since;
+      _finished = done;
+      _alarmActive = done;
+      _controlRevision++;
+      final limit = target;
+      // The OS notification may still exist after a restart. In foreground
+      // the app owns the alarm again and uses the same fixed notification ID.
+      if (isCountdown && _effects.backgroundNotificationsSupported && (running || done)) {
+        _notificationScheduled = true;
+        _cancelNotification();
+      }
+      if (running && limit != null && _rawElapsed >= limit) {
+        _accumulated = limit;
+        _runningSince = null;
+        _finished = true;
+        _alarmActive = true;
+        _saveRun();
+      } else if (running) {
+        _ensureObserving();
+        _ticker = _startTicker(tick);
+        _setKeepScreenOn(true);
+      }
+      notifyListeners();
+    } catch (e) {
+      debugPrint('[weld timer] local session unavailable: ${e.runtimeType}');
+    }
+  }
+
+  /// Persist only control changes. Clock ticks do not write to storage.
+  void _saveRun() {
+    final prefs = _runPrefs;
+    if (prefs == null) return;
+    final active = hasProgress || _alarmActive;
+    if (!active && !prefs.containsKey(_runKey) && !_hasQueuedRun) return;
+    _hasQueuedRun = active;
+    final record = active ? jsonEncode({
+      'mode': _mode.name, 'elapsed': _accumulated.inMilliseconds,
+      'cool': _coolTime.inMilliseconds, 'purge': _purgeSeconds,
+      'maxC': _maxInterpassC, 'since': _runningSince?.millisecondsSinceEpoch,
+      'done': _finished,
+    }) : null;
+    _safe(() => _runWrites.run(() async {
+      if (record == null) {
+        await prefs.remove(_runKey);
+      } else {
+        await prefs.setString(_runKey, record);
+      }
+    }));
+  }
+
+  bool _hasQueuedRun = false;
+
   // ── Stan ────────────────────────────────────────────────────────────────
   WeldTimerMode get mode => _mode;
   Duration get coolTime => _coolTime;
@@ -230,9 +324,9 @@ class WeldTimerService extends ChangeNotifier with WidgetsBindingObserver {
 
   Duration get _rawElapsed {
     final since = _runningSince;
-    return since == null
-        ? _accumulated
-        : _accumulated + _now().difference(since);
+    if (since == null) return _accumulated;
+    final interval = _now().difference(since);
+    return interval.isNegative ? _accumulated : _accumulated + interval;
   }
 
   /// Upłynęło — dla odliczania nigdy ponad cel.
@@ -284,6 +378,7 @@ class WeldTimerService extends ChangeNotifier with WidgetsBindingObserver {
     _resetState();
     _controlRevision++;
     _mode = mode;
+    _saveRun();
     notifyListeners();
   }
 
@@ -294,13 +389,16 @@ class WeldTimerService extends ChangeNotifier with WidgetsBindingObserver {
     if (v == _coolTime) return;
     _controlRevision++;
     _coolTime = v;
+    _saveRun();
     notifyListeners();
   }
 
   void setMaxInterpass(double? celsius) {
+    if (celsius != null && (!celsius.isFinite || celsius <= 0)) return;
     if (celsius == _maxInterpassC) return;
     _controlRevision++;
     _maxInterpassC = celsius;
+    _saveRun();
     notifyListeners();
   }
 
@@ -309,6 +407,7 @@ class WeldTimerService extends ChangeNotifier with WidgetsBindingObserver {
     if (v == _purgeSeconds) return;
     _controlRevision++;
     _purgeSeconds = v;
+    _saveRun();
     notifyListeners();
   }
 
@@ -329,6 +428,7 @@ class WeldTimerService extends ChangeNotifier with WidgetsBindingObserver {
     _ticker = _startTicker(tick);
     _setKeepScreenOn(true);
     if (isCountdown) unawaited(_ensurePermission());
+    _saveRun();
     notifyListeners();
     // Cel skrócony do już upłyniętego czasu — koniec od razu.
     if (t != null && _rawElapsed >= t) tick();
@@ -336,15 +436,22 @@ class WeldTimerService extends ChangeNotifier with WidgetsBindingObserver {
 
   void pause() {
     if (!running) return;
+    final limit = target;
+    if (limit != null && _rawElapsed >= limit) {
+      _finish();
+      return;
+    }
     _controlRevision++;
     _accumulated = _rawElapsed;
     _runningSince = null;
     _stopRunningSideEffects();
+    _saveRun();
     notifyListeners();
   }
 
   void reset() {
     _resetState();
+    _saveRun();
     notifyListeners();
   }
 
@@ -358,6 +465,7 @@ class WeldTimerService extends ChangeNotifier with WidgetsBindingObserver {
   void acknowledgeAlarm() {
     if (!_alarmActive) return;
     _alarmActive = false;
+    _saveRun();
     notifyListeners();
   }
 
@@ -389,6 +497,7 @@ class WeldTimerService extends ChangeNotifier with WidgetsBindingObserver {
       final alarm = currentAlarm;
       _safe(() => _effects.alarm(alarm));
     }
+    _saveRun();
     notifyListeners();
   }
 

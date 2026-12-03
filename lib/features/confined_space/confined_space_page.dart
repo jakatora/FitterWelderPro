@@ -389,7 +389,7 @@ class _ConfinedSpacePageState extends State<_ConfinedSpaceBody>
             ),
           QuoteNotice(
             icon: Icons.gavel_outlined,
-            text: confinedSpaceDisclaimer(en: en),
+            text: confinedSpacePermitSummary(en: en),
           ),
           QuoteSection(
             title: context.tr(pl: 'Nowe wejście', en: 'New entry'),
@@ -430,6 +430,14 @@ class _ConfinedSpacePageState extends State<_ConfinedSpaceBody>
                 ),
               ],
             ],
+          ),
+          ExpansionTile(
+            key: const ValueKey('cs-permit-rules'),
+            leading: const Icon(Icons.gavel_outlined),
+            title: Text(context.tr(pl: 'Wymagania i podstawa prawna', en: 'Requirements and legal basis')),
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            children: [Text(confinedSpaceDisclaimer(en: en))],
           ),
           QuoteSection(
             title: context.tr(

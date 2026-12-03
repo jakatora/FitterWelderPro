@@ -714,7 +714,7 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
             ),
           QuoteNotice(
             icon: Icons.gavel_outlined,
-            text: confinedSpaceDisclaimer(en: en),
+            text: confinedSpacePermitSummary(en: en),
           ),
           _permitSection(en),
           _warningsSection(en),

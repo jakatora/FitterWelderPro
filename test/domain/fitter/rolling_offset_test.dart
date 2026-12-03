@@ -207,7 +207,9 @@ void main() {
 
   group('dane nieprawidłowe → null', () {
     test('zero, ujemne, NaN, nieskończoność, kąt poza zakresem', () {
-      for (final bad in [0.0, -1.0, double.nan, double.infinity]) {
+      expect(rollingOffset(riseMm: 0, spreadMm: 0, angleDeg: 45), isNull);
+      expect(rollingOffset(riseMm: 1, spreadMm: 2, angleDeg: 0), isNull);
+      for (final bad in [-1.0, double.nan, double.infinity]) {
         expect(rollingOffset(riseMm: bad, spreadMm: 400, angleDeg: 45), isNull,
             reason: 'rise $bad');
         expect(rollingOffset(riseMm: 300, spreadMm: bad, angleDeg: 45), isNull,
@@ -225,9 +227,11 @@ void main() {
     });
   });
 
-  test('zgodność z dawnym ekranem (bit w bit)', () {
+  test('zgodność z dawnym ekranem poza nowymi przypadkami jednej płaszczyzny', () {
     for (final rise in _sizes) {
       for (final spread in _sizes) {
+        if ((rise == 0 && spread.isFinite && spread > 0) ||
+            (spread == 0 && rise.isFinite && rise > 0)) continue;
         for (final angle in _angles) {
           expect(
               _tuple(rollingOffset(

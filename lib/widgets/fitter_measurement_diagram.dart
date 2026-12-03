@@ -9,6 +9,7 @@ enum FitterMeasurement {
   elbowCut,
   rotation,
   offset,
+  rollingOffset,
   reducer,
   pipeMass,
   bevel,
@@ -43,6 +44,9 @@ class FitterMeasurementDiagram extends StatelessWidget {
       FitterMeasurement.offset => context.tr(
           pl: 'Dwie równoległe osie oddalone o H. Skośny odcinek łączy dwa jednakowe kolana. CUT jest długością między ich czołami.',
           en: 'Parallel axes separated by H. The inclined piece joins two equal elbows. CUT is the length between their faces.'),
+      FitterMeasurement.rollingOffset => context.tr(
+          pl: 'Widok wzdłuż dwóch równoległych rur. Rise mierzy się pionowo między osiami, a Spread poziomo. Przekątna łączy środki rur w tym rzucie.',
+          en: 'End view along two parallel pipes. Measure Rise vertically and Spread horizontally between centres. The diagonal joins the centres in this view.'),
       FitterMeasurement.reducer => context.tr(
           pl: 'Przekrój redukcji. L to długość części stożkowej, D1 i D2 to średnice jej końców. Od dużego końca do miejsca cięcia mierzy się x.',
           en: 'Reducer section. L is the conical length and D1 and D2 are its end diameters. Measure x from the large end to the cut.'),
@@ -189,6 +193,23 @@ class _MeasurementPainter extends CustomPainter {
         canvas.drawCircle(end, 3, _solid(dimension));
         _text(canvas, 'θ', const Offset(165, 43));
         _leader(canvas, const Offset(176, 26), const Offset(210, 20), 's');
+      case FitterMeasurement.rollingOffset:
+        const lower = Offset(86, 73), upper = Offset(215, 25);
+        for (final centre in [lower, upper]) {
+          canvas.drawCircle(centre, 12, _solid(wall));
+          canvas.drawCircle(centre, 12, _line(outline));
+          canvas.drawCircle(centre, 8, _solid(background));
+          canvas.drawCircle(centre, 8, _line(outline));
+          canvas.drawCircle(centre, 1.8, _solid(dimension));
+        }
+        _dash(canvas, lower, upper);
+        _extension(canvas, const Offset(86, 86), const Offset(86, 100));
+        _extension(canvas, const Offset(215, 40), const Offset(215, 100));
+        _measure(canvas, const Offset(86, 93), const Offset(215, 93), 'Spread', const Offset(0, -8));
+        _extension(canvas, const Offset(58, 25), const Offset(201, 25));
+        _extension(canvas, const Offset(58, 73), const Offset(72, 73));
+        _measure(canvas, const Offset(64, 25), const Offset(64, 73), 'Rise', const Offset(-18, 0));
+        _text(canvas, english ? 'End view' : 'Widok od czoła', const Offset(255, 67));
       case FitterMeasurement.offset:
         final route = Path()
           ..moveTo(35, 78)

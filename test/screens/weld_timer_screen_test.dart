@@ -235,7 +235,7 @@ void main() {
   // („2m 19s”); przycisk startuje odliczanie w serwisie (alarm jak Timer).
   testWidgets('O₂ Purge: „Start timera purge” uruchamia serwis', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.widgetWithText(Tab, 'O₂ Purge'));
+    await tester.tap(find.widgetWithText(Tab, 'Pipe purge'));
     await tester.pumpAndSettle();
     await tester.enterText(_field('OD (mm)'), '60.3');
     await tester.enterText(_field('t (mm)'), '2');

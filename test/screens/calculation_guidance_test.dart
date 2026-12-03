@@ -127,7 +127,7 @@ void main() {
     await enter(tester, 'Rise (odchylenie pionowe)', '900');
     expect(find.textContaining('√(600² + 800²) = 1000.0 mm'), findsNothing);
     expect(find.text('Przykład obliczenia'), findsOneWidget);
-    expect(result(tester, 'Travel = True Offset × Multiplier'), isEmpty);
+    expect(result(tester, 'Między osiami kolan (Travel)'), isEmpty);
   });
 
   for (final digits in [200, 310]) {
@@ -137,7 +137,7 @@ void main() {
       await enter(tester, 'Rise (odchylenie pionowe)', '9' * digits);
       await enter(tester, 'Spread (odchylenie boczne)', '400');
       await tap(tester, find.text('OBLICZ'));
-      expect(result(tester, 'Travel = True Offset × Multiplier'), isEmpty);
+      expect(result(tester, 'Między osiami kolan (Travel)'), isEmpty);
       expect(find.byType(SnackBar), findsOneWidget);
     });
   }

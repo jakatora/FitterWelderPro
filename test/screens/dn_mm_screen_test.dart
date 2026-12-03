@@ -9,6 +9,27 @@ import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/screens/dn_mm_screen.dart';
 
 void main() {
+  testWidgets('pomiar taśmą, zmiana sposobu pomiaru i dwie bliskie serie', (tester) async {
+    await tester.pumpWidget(AppLanguageScope(
+      controller: AppLanguageController(AppLanguage.pl),
+      child: const MaterialApp(home: DnMmScreen(initialDn: 100)),
+    ));
+    await tester.tap(find.text('Obwód')); await tester.pumpAndSettle();
+    final input = find.byType(TextField);
+    expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+    await tester.enterText(input, '189,44'); await tester.pumpAndSettle();
+    expect(find.text('60.30'), findsOneWidget);
+    expect(find.text('114.30'), findsNothing);
+    await tester.enterText(input, '84,2'); await tester.pumpAndSettle();
+    expect(find.text('26.70'), findsOneWidget);
+    expect(find.text('26.90'), findsOneWidget);
+    expect(find.textContaining('Sprawdź serię'), findsOneWidget);
+    await tester.tap(find.text('OD')); await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+    await tester.enterText(input, '99999'); await tester.pumpAndSettle();
+    expect(find.textContaining('Brak'), findsOneWidget);
+  });
+
   testWidgets('malformed inch marks do not silently match another diameter', (tester) async {
     tester.view.physicalSize = const Size(900, 1800);
     tester.view.devicePixelRatio = 1;
@@ -17,7 +38,7 @@ void main() {
       controller: AppLanguageController(AppLanguage.pl),
       child: const MaterialApp(home: DnMmScreen()),
     ));
-    final search = find.byType(TextField).at(2);
+    final search = find.byType(TextField);
     await tester.enterText(search, '1"2"');
     await tester.pumpAndSettle();
     expect(find.text('323.90'), findsNothing);
@@ -34,7 +55,7 @@ void main() {
       controller: AppLanguageController(AppLanguage.pl),
       child: const MaterialApp(home: DnMmScreen()),
     ));
-    final search = find.byType(TextField).at(2);
+    final search = find.byType(TextField);
     await tester.enterText(search, '99999999999999999999/2"');
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
@@ -75,7 +96,9 @@ void main() {
       controller: AppLanguageController(AppLanguage.pl),
       child: const MaterialApp(home: DnMmScreen()),
     ));
-    await tester.enterText(find.byType(TextField).at(1), '101,6');
+    await tester.tap(find.text('OD'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '101,6');
     await tester.pumpAndSettle();
     expect(find.text('3 1/2"'), findsOneWidget);
     expect(find.text('90'), findsOneWidget);
@@ -92,10 +115,10 @@ void main() {
       controller: AppLanguageController(AppLanguage.pl),
       child: const MaterialApp(home: DnMmScreen()),
     ));
-    await tester.enterText(find.byType(TextField).at(2), '60,3');
+    await tester.enterText(find.byType(TextField), '60,3');
     await tester.pumpAndSettle();
     expect(find.text('60.30'), findsOneWidget);
-    await tester.enterText(find.byType(TextField).at(2), '2"');
+    await tester.enterText(find.byType(TextField), '2"');
     await tester.pumpAndSettle();
     expect(find.text('60.30'), findsOneWidget);
     expect(find.text('21.30'), findsNothing);

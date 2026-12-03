@@ -52,7 +52,7 @@ void main() {
       {'gap_mm': null},
       {'gap_mm': -1},
       {'gap_mm': double.infinity},
-      {'rise_mm': 0},
+      {'rise_mm': 0, 'spread_mm': 0},
       {'angle_deg': 89},
       {'spread_mm': double.nan},
       {'unexpected': 1},

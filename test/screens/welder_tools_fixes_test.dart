@@ -125,6 +125,27 @@ void main() {
   });
 
   group('Gaz', () {
+    testWidgets('manometr → czas ciągłego wypływu, pełne spoiny i rezerwa', (tester) async {
+      await _pump(tester);
+      await _enter(tester, 'Cylinder water capacity', '20');
+      await _enter(tester, 'Torch gas flow', '10');
+      await _enter(tester, 'Residual reserve', '10');
+      await _enter(tester, 'Time per weld (min)', '4.75');
+      await _enter(tester, 'Cylinder gauge now', '69.9');
+      // 20 × (69.9 − 10) = 1198 litres; 119.8 min; each weld takes
+      // 4.75 min plus 15 s of pre/post flow, so 23 whole welds.
+      expect(find.text('1198 L'), findsOneWidget);
+      expect(find.text('Enter number of welds'), findsNothing);
+      expect(find.text('2 h 0 min'), findsOneWidget);
+      expect(find.text('≈ 23'), findsOneWidget);
+      await _enter(tester, 'Cylinder gauge now', '10');
+      expect(find.text('Cylinder at reserve'), findsOneWidget);
+      expect(find.text('2 h 0 min'), findsNothing);
+      await _enter(tester, 'Cylinder gauge now', '69.9');
+      await _enter(tester, 'Torch gas flow', '');
+      expect(find.text('2 h 0 min'), findsNothing);
+    });
+
     testWidgets('1050 L przy butli 50 L × 200 bar to ~0,1 butli, nie 21',
         (tester) async {
       await _pump(tester);
@@ -187,7 +208,7 @@ void main() {
     testWidgets('cel 0 ppm i cel ≥ C₀: komunikat zamiast wyjątku',
         (tester) async {
       await _pump(tester);
-      await _openTab(tester, 'O₂ Purge');
+      await _openTab(tester, 'Pipe purge');
 
       await _enter(tester, 'OD (mm)', '60,3');
       await _enter(tester, 't (mm)', '2');
@@ -238,7 +259,7 @@ void main() {
 
   testWidgets('każda z 4 zakładek ma zdanie „wiąże WPS”', (tester) async {
     await _pump(tester);
-    for (final tab in ['Gas', 'O₂ Purge', 'Timer', 'Pressure']) {
+    for (final tab in ['Gas', 'Pipe purge', 'Timer', 'Pressure']) {
       await _openTab(tester, tab);
       expect(find.textContaining(_disclaimer), findsOneWidget, reason: tab);
     }

@@ -166,7 +166,7 @@ class _WelderToolsScreenState extends State<WelderToolsScreen>
               isScrollable: true,
               tabs: [
                 Tab(text: context.tr(pl: 'Gaz', en: 'Gas')),
-                Tab(text: 'O₂ Purge'),
+                Tab(text: context.tr(pl: 'Formowanie rur', en: 'Pipe purge')),
                 Tab(text: 'Timer'),
                 Tab(text: context.tr(pl: 'Ciśnienie', en: 'Pressure')),
               ],
@@ -238,28 +238,37 @@ class _RRow extends StatelessWidget {
   final Color? color;
   const _RRow(this.label, this.value, {this.primary = false, this.color});
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 3),
-    child: Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Expanded(child: Text(label, style: const TextStyle(fontSize: 12, color: _kSec))),
-        // Long-press the numeric value to copy it (gloves + small keys → no retyping).
-        const SizedBox(width: 8),
-        Flexible(flex: 2, child: CopyOnLongPress(
-          value: value,
-          label: label.isEmpty ? null : label,
-          child: Text(value, textAlign: TextAlign.end, style: TextStyle(
-            fontFeatures: const [FontFeature.tabularFigures()],
-            fontSize: primary ? 22 : 14,
-            fontWeight: primary ? FontWeight.w800 : FontWeight.w600,
-            color: color ?? (primary ? _kOrange : const Color(0xFF203039)),
-            letterSpacing: primary ? -0.4 : 0,
-          )),
-        )),
-      ],
-    ),
-  );
+  Widget build(BuildContext context) {
+    final caption = Text(label, style: const TextStyle(fontSize: 12, color: _kSec));
+    final reading = CopyOnLongPress(
+      value: value,
+      label: label.isEmpty ? null : label,
+      child: Text(value, style: TextStyle(
+        fontFeatures: const [FontFeature.tabularFigures()],
+        fontSize: primary ? 22 : 14,
+        fontWeight: primary ? FontWeight.w800 : FontWeight.w600,
+        color: color ?? (primary ? _kOrange : const Color(0xFF203039)),
+        letterSpacing: primary ? -0.4 : 0,
+      )),
+    );
+    final stack = FieldCaption.expandedFor(context);
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: stack ? 6 : 3),
+      child: stack
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [caption, reading],
+            )
+          : Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(flex: 3, child: caption),
+                const SizedBox(width: 8),
+                Flexible(flex: 2, child: reading),
+              ],
+            ),
+    );
+  }
 }
 
 class _ErrBox extends StatelessWidget {
@@ -590,14 +599,20 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab>
       _error = null; _totalL = null; _bottles = null; _gasPerCylinderL = null; _purgeNote = null;
       final n  = _num(_nCtrl);
       final t  = _num(_tCtrl);
+      if (_nCtrl.text.trim().isEmpty) return;
+      final torch = _num(_torchCtrl);
+      if (torch == null || torch <= 0) {
+        _error = _tr('Wpisz przepływ palnika w L/min.', 'Enter the torch flow in L/min.');
+        return;
+      }
       if (n == null || n <= 0) { _error = _tr('Podaj liczbę spoin', 'Enter number of welds'); return; }
       if (t == null || t <= 0) { _error = _tr('Podaj czas spawania na spoinę (min)', 'Enter weld time per joint (min)'); return; }
       final g = estimateGasConsumption(
         welds: n,
         weldMinutes: t,
-        torchLpm: _num(_torchCtrl) ?? 10,
-        preFlowS: _num(_preCtrl) ?? 5,
-        postFlowS: _num(_postCtrl) ?? 10,
+        torchLpm: torch,
+        preFlowS: _num(_preCtrl) ?? 0,
+        postFlowS: _num(_postCtrl) ?? 0,
         purgeLpm: _num(_purgeCtrl) ?? 0,
         purgeMinutes: _num(_purgeTCtrl) ?? 0,
       );
@@ -611,9 +626,16 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab>
                 'Purge: enter both the flow Q and the time — without the pair the purge gas counts as 0 L.')
           : null;
       _totalL = g.totalL;
+      final water = _num(_waterCtrl);
+      final fill = _num(_pressureCtrl);
+      if (water == null || fill == null) {
+        _error = _tr('Wpisz pojemność i ciśnienie napełnienia butli.',
+            'Enter cylinder capacity and fill pressure.');
+        return;
+      }
       final perCylinder = usableCylinderGasL(
-        waterCapacityL: _num(_waterCtrl) ?? 50,
-        fillPressureBar: _num(_pressureCtrl) ?? 200,
+        waterCapacityL: water,
+        fillPressureBar: fill,
         reserveBar: _num(_reserveCtrl) ?? 0,
       );
       if (perCylinder == null) {
@@ -652,8 +674,8 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab>
         ),
         const SizedBox(height: 10),
         FieldPair(
-          left: _NumField(ctrl: _preCtrl, label: _tr('Przed spawaniem', 'Pre-flow'), hint: '5', unit: 's', onChanged: _calc),
-          right: _NumField(ctrl: _postCtrl, label: _tr('Po spawaniu', 'Post-flow'), hint: '10', unit: 's', onChanged: _calc),
+          left: _NumField(ctrl: _preCtrl, label: _tr('Przed spawaniem', 'Pre-flow'), hint: '0', unit: 's', onChanged: _calc),
+          right: _NumField(ctrl: _postCtrl, label: _tr('Po spawaniu', 'Post-flow'), hint: '0', unit: 's', onChanged: _calc),
         ),
         _SecLabel(_tr('Purge (jeśli dotyczy)', 'Purge (if applicable)')),
         FieldPair(
@@ -724,14 +746,24 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab>
   List<Widget> _remainingCard() {
     final now = _num(_nowCtrl);
     if (now == null) return const [];
+    final capacity = _num(_waterCtrl);
+    final flow = _num(_torchCtrl);
+    final reserve = _reserveCtrl.text.trim().isEmpty ? 0.0 : _num(_reserveCtrl);
+    if (capacity == null || capacity <= 0 || flow == null || flow <= 0 || reserve == null) {
+      return [_ErrBox(_tr('Sprawdź pojemność butli, przepływ palnika i rezerwę.',
+          'Check cylinder capacity, torch flow and reserve.'))];
+    }
+    if (now <= reserve) {
+      return [_NoteText(_tr('Osiągnięto rezerwę butli', 'Cylinder at reserve'))];
+    }
     final r = cylinderRemaining(
-      waterCapacityL: _num(_waterCtrl) ?? 50,
+      waterCapacityL: capacity,
       currentPressureBar: now,
-      torchLpm: _num(_torchCtrl) ?? 10,
-      reserveBar: _num(_reserveCtrl) ?? 0,
+      torchLpm: flow,
+      reserveBar: reserve,
       weldMinutes: _num(_tCtrl),
-      preFlowS: _num(_preCtrl) ?? 5,
-      postFlowS: _num(_postCtrl) ?? 10,
+      preFlowS: _num(_preCtrl) ?? 0,
+      postFlowS: _num(_postCtrl) ?? 0,
     );
     if (r == null) {
       return [
@@ -739,21 +771,22 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab>
             'The pressure must be above the reserve and the flow > 0.')),
       ];
     }
-    final h = r.flowMinutes ~/ 60;
-    final m = (r.flowMinutes % 60).round();
+    final wholeMinutes = r.flowMinutes.round();
+    final h = wholeMinutes ~/ 60;
+    final m = wholeMinutes % 60;
     final time = h > 0 ? '$h h $m min' : '$m min';
     return [
       _ResultCard(rows: [
-        _RRow(_tr('Czas łuku do rezerwy', 'Arc time to the reserve'), time, primary: true),
+        _RRow(_tr('Ciągły wypływ z palnika', 'Continuous torch flow'), time, primary: true),
         _RRow(_tr('Gaz do rezerwy', 'Gas to the reserve'), '${r.gasL.toStringAsFixed(0)} L'),
         if (r.welds != null)
-          _RRow(_tr('Spoin (przy czasie na spoinę z góry)', 'Welds (at the time per weld above)'),
+          _RRow(_tr('Pełne spoiny z przedmuchem palnika', 'Whole welds including torch pre/post-flow'),
               '≈ ${r.welds!.floor()}', color: _kOrange),
         _NoteText(_tr(
-          'Gaz doskonały — wynik lekko zachowawczy. Nie licz do zera: przy niskim ciśnieniu '
-          'reduktor przestaje trzymać przepływ.',
-          'Ideal gas — slightly conservative. Do not count to zero: at low pressure the '
-          'regulator stops holding the flow.',
+          'Szacunek dla gazu sprężonego, np. argonu. Obejmuje tylko palnik. '
+          'Zapas czystego CO₂ w butli z fazą ciekłą określa się przez ważenie.',
+          'Estimate for compressed gas such as argon. Covers the torch only. '
+          'Determine the remaining pure CO₂ in a cylinder containing liquid by weight.',
         )),
       ]),
     ];

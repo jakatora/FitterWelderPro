@@ -16,6 +16,7 @@ import 'services/electrode_reminders.dart';
 import 'services/premium_service.dart';
 import 'services/user_profile.dart';
 import 'services/welder_identity.dart';
+import 'services/weld_timer_service.dart';
 import 'services/welder_qualification_service.dart';
 import 'screens/database_recovery_screen.dart';
 import 'theme/app_theme.dart';
@@ -110,6 +111,7 @@ Future<void> main([List<String> arguments = const []]) async {
   // czytany statycznie poza drzewem (formatowanie liczb, komunikaty po await).
   // Zapisany wybór, a bez niego język telefonu. Nigdy nie rzuca.
   await AppLanguageController.restore();
+  await WeldTimerService.instance.restoreLocalRun();
 
   // Powiadomienia o elektrodach starego konta znikają także wtedy, gdy
   // użytkownik przełączy konto poza ekranem dziennika elektrod.
