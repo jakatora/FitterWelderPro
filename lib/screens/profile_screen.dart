@@ -1,3 +1,4 @@
+import '../widgets/app_language_button.dart';
 import '../widgets/trade_avatar.dart';
 import '../services/board_bookmarks.dart';
 import '../widgets/workshop_app_bar.dart';
@@ -982,7 +983,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     return Scaffold(
       appBar: workshopAppBar(context,
-          title: Text(context.tr(pl: 'Twój profil', en: 'Your profile'))),
+          title: Text(context.tr(pl: 'Twój profil', en: 'Your profile')),
+          actions: const [AppLanguageButton(key: ValueKey('profile-language'))]),
       body: WorkspaceBody(maxWidth: 744, child: _loading
           ? Center(child: CircularProgressIndicator(color: colors.primary))
           : ListView(

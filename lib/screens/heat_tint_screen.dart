@@ -467,6 +467,8 @@ class _LimitCard extends StatelessWidget {
                 max: 10,
                 divisions: 9,
                 label: '$limit',
+                semanticFormatterCallback: (v) => context.tr(
+                    pl: 'Poziom ${v.round()} z 10', en: 'Level ${v.round()} of 10'),
                 onChanged: (v) => onChanged(v.round()),
               ),
             ),

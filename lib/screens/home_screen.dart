@@ -1,3 +1,4 @@
+import '../widgets/app_language_button.dart';
 import '../widgets/workshop_app_bar.dart';
 import '../utils/decimal_input_text.dart';
 import 'dart:async';
@@ -238,7 +239,7 @@ class _HomeScreenState extends State<_HomeDashboard> {
             onPressed: () => _push(const HelpScreen()),
           ),
           ],
-          _LanguageButton(lang: lang),
+          const AppLanguageButton(key: ValueKey('home-language')),
         ],
       ),
       body: RefreshIndicator(
@@ -529,64 +530,6 @@ class _HomeScreenState extends State<_HomeDashboard> {
           onTap: () => _openBehindGate(const PremiumScreen()),
         ),
     ];
-  }
-}
-
-// ─── PRZEŁĄCZNIK JĘZYKA ───────────────────────────────────────────────────────
-// Cel dotyku co najmniej 48 dp — wcześniej ok. 30 dp, nie do trafienia w
-// rękawicy.
-class _LanguageButton extends StatelessWidget {
-  final AppLanguage lang;
-  const _LanguageButton({required this.lang});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 4),
-      child: PopupMenuButton<AppLanguage>(
-        key: const ValueKey('home-language'),
-        tooltip: context.tr(pl: 'Zmień język', en: 'Change language'),
-        initialValue: lang,
-        onSelected: context.setLanguage,
-        itemBuilder: (_) => const [
-          PopupMenuItem(value: AppLanguage.pl, child: Text('Polski')),
-          PopupMenuItem(value: AppLanguage.en, child: Text('English')),
-        ],
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            minWidth: kMinTapTarget + 8,
-            minHeight: kMinTapTarget,
-          ),
-          child: Center(
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(10, 7, 8, 7),
-              decoration: BoxDecoration(
-                color: kBg,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: kBorder),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.language, size: 15, color: kArc),
-                  const SizedBox(width: 6),
-                  Text(
-                    lang == AppLanguage.en ? 'EN' : 'PL',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13.5,
-                      color: kArc,
-                    ),
-                  ),
-                  const SizedBox(width: 2),
-                  const Icon(Icons.expand_more, size: 16, color: kArc),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
   }
 }
 

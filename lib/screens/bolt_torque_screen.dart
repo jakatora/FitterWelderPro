@@ -541,6 +541,7 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen>
                   min: 0.30,
                   max: 0.75,
                   divisions: 9,
+                  semanticFormatterCallback: (v) => '${(v * 100).round()} % SMYS',
                   activeColor: _kAccent,
                   inactiveColor: _kBorder,
                   onChanged: (v) {
@@ -778,8 +779,8 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen>
                 _StepLine(
                     num: '1',
                     text: context.tr(
-                        pl: 'Smaruj gwinty + powierzchnię nakrętki',
-                        en: 'Lube threads + nut bearing face')),
+                        pl: 'Sprawdź w procedurze złącza stan gwintów i powierzchni oporowej. W obliczeniu przyjęto: ${_lubeName(_lube, context)}.',
+                        en: 'Check the joint procedure for the thread and bearing surface condition. This calculation uses: ${_lubeName(_lube, context)}.')),
                 _StepLine(
                     num: '2',
                     text: context.tr(

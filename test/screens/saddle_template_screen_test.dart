@@ -26,6 +26,8 @@ void main() {
       'programmatic invalid diameter cannot leave an exportable old template',
       (tester) async {
     await tester.pumpWidget(app());
+    final angle = tester.widget<Slider>(find.byType(Slider));
+    expect(angle.semanticFormatterCallback!(angle.value), '90°');
     final field = tester.widget<TextField>(find.byType(TextField).first);
     await showExport(tester);
     expect(tester.widget<FilledButton>(export).onPressed, isNotNull);

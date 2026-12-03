@@ -488,6 +488,7 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen>
                   min: 15,
                   max: 90,
                   divisions: 15,
+                  semanticFormatterCallback: (v) => '${v.round()}°',
                   activeColor: _kAccent,
                   inactiveColor: _kBorder,
                   onChanged: (v) {

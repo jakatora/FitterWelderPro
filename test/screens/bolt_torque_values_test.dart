@@ -53,6 +53,8 @@ void main() {
     await _pumpScreen(tester);
     expect(find.textContaining('M16'), findsWidgets);
     expect(find.text('129'), findsOneWidget);
+    final slider = tester.widget<Slider>(find.byType(Slider));
+    expect(slider.semanticFormatterCallback!(slider.value), '50 % SMYS');
   });
 
   testWidgets('wybrane M20 i warunki montażu wracają razem po wyjściu',
@@ -71,6 +73,7 @@ void main() {
     await tester.tap(find.textContaining('Dry  •').last);
     await tester.pumpAndSettle();
     expect(find.text('323'), findsOneWidget);
+    expect(find.textContaining('This calculation uses: Dry.'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await _pumpScreen(tester);
     expect(find.text('Bolt $m20 · 8.8'), findsOneWidget);
