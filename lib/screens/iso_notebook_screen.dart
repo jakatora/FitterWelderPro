@@ -217,6 +217,8 @@ class _Seg implements _Item, SketchPipe, SketchSpatialPipe {
 /// drawing label ("DN50 · 2" 90° LR") and the auto CTE subtraction in the
 /// CUT-list math: a pipe segment that touches an elbow at either endpoint
 /// has that elbow's `cteMm` deducted from the ISO before showing CUT.
+enum _CutListAction { dimensions, project }
+
 enum _ElbowSubtype { lr90, sr90, lr45, sr45 }
 
 extension _ElbowSubtypeX on _ElbowSubtype {
@@ -509,7 +511,7 @@ class _Comp implements _Item, SketchComponent, SketchSpatialTee {
   /// (tee, olet). Separate from [withElbowSpec] because `elbowSubtype` is
   /// meaningless here and must stay null — a tee carrying "90° LR" would
   /// print a nonsense spec label on the drawing.
-  _Comp withAxialSpec({required int dn, int? cte, String? label}) => _Comp(
+  _Comp withAxialSpec({required int? dn, int? cte, String? label}) => _Comp(
         pos,
         t,
         dir: dir,
@@ -570,7 +572,7 @@ class _Comp implements _Item, SketchComponent, SketchSpatialTee {
   /// no args would clear them — caller is responsible for passing the full
   /// captured spec).
   _Comp withPhysicalSpec({
-    required int dn,
+    required int? dn,
     int? dnOut,
     int? physicalLengthMm,
     EndConnection? endA,
@@ -2470,6 +2472,92 @@ class _IsoState extends State<_IsoNotebookContent>
     return best + 1;
   }
 
+  Future<void> _editPipeDimension(_Seg seg, {bool newPipe = false}) async {
+    final res = await _askCalc(seg.calc,
+        slope: seg.slope, insulated: seg.insulated, segA: seg.a, segB: seg.b, newPipe: newPipe);
+    if (res == null || !mounted || _sessionFrozen) return;
+    final index = _items.indexOf(seg);
+    if (index < 0) return;
+    _push();
+    final updated = res.remove
+        ? seg.withCalc(null).withSlope('').withInsulated(false)
+        : seg.withCalc(res.calc).withSlope(res.slope).withInsulated(res.insulated);
+    _mutate(() => _items[index] = updated);
+  }
+
+  Future<void> _addGuidedPipe() async {
+    await _voice.ready;
+    if (!mounted || _sessionFrozen || ModalRoute.of(context)?.isCurrent != true) return;
+    final owner = await _drawingOwner;
+    if (!mounted || !owner.isCurrent || ModalRoute.of(context)?.isCurrent != true) return;
+    final revision = _version;
+    final next = _pipes.length + 1;
+    final dir = await showOwnerBoundBottomSheet<IsoDir>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_tr('Kierunek rury R$next', 'Direction of pipe R$next'),
+                  style: Theme.of(ctx).textTheme.titleLarge),
+              const SizedBox(height: 4),
+              Text(next == 1
+                  ? _tr('Wybierz kierunek, potem podaj wymiar.',
+                      'Choose a direction, then enter the measurement.')
+                  : _tr('Od końca rury R${next - 1}.', 'From the end of pipe R${next - 1}.')),
+              const SizedBox(height: 12),
+              for (final pair in const [
+                [IsoDir.left, IsoDir.right],
+                [IsoDir.up, IsoDir.down],
+                [IsoDir.forward, IsoDir.back],
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(children: [
+                    for (final direction in pair) ...[
+                      if (direction == pair.last) const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          key: ValueKey('iso-direction-${direction.name}'),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 48),
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                          ),
+                          icon: Transform.rotate(
+                            angle: -_gridDirOf(direction, _currentMapping) * math.pi / 3,
+                            child: const Icon(Icons.arrow_forward, size: 20),
+                          ),
+                          label: Text(_tr(_dirPl(direction), _dirEn(direction))),
+                          onPressed: () => Navigator.pop(ctx, direction),
+                        ),
+                      ),
+                    ],
+                  ]),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (dir == null || !mounted || !owner.isCurrent || revision != _version || _sessionFrozen) return;
+    final report = await _voice.draw([IsoPipe(dir: dir)], stepDelay: Duration.zero);
+    if (!mounted || !owner.isCurrent) return;
+    if (report.problem != null) {
+      final (pl, en) = _problemText(report.problem!);
+      _snack(report.problem == IsoDrawProblem.reversal
+          ? _tr('Wybierz inny kierunek. Ten prowadzi z powrotem po ostatniej rurze.',
+              'Choose another direction. This one goes back along the last pipe.')
+          : _tr(report.problemPl ?? pl, report.problemEn ?? en));
+      return;
+    }
+    final pipes = _pipes;
+    if (pipes.length == next) await _editPipeDimension(pipes.last, newPipe: true);
+  }
+
   // ── tap ─────────────────────────────────────────────────────────────────────
   Future<void> _tapUp(TapUpDetails d) async {
     _voice._finishNow();
@@ -2478,26 +2566,7 @@ class _IsoState extends State<_IsoNotebookContent>
 
     if (_tool.isLine) {
       final hit = _nearestSeg(raw);
-      if (hit >= 0) {
-        final seg = _items[hit] as _Seg;
-        final res = await _askCalc(seg.calc,
-            slope: seg.slope,
-            insulated: seg.insulated,
-            segA: seg.a,
-            segB: seg.b);
-        if (res != null && mounted) {
-          _push();
-          if (res.remove) {
-            _mutate(() => _items[hit] =
-                seg.withCalc(null).withSlope('').withInsulated(false));
-          } else {
-            _mutate(() => _items[hit] = seg
-                .withCalc(res.calc)
-                .withSlope(res.slope)
-                .withInsulated(res.insulated));
-          }
-        }
-      }
+      if (hit >= 0) await _editPipeDimension(_items[hit] as _Seg);
       return;
     }
 
@@ -2737,7 +2806,8 @@ class _IsoState extends State<_IsoNotebookContent>
       {String slope = '',
       bool insulated = false,
       Offset? segA,
-      Offset? segB}) async {
+      Offset? segB,
+      bool newPipe = false}) async {
     final isoCtrl = TextEditingController(text: current?.iso ?? '');
     final slopeCtrl = TextEditingController(text: slope);
     bool insulFlag = insulated;
@@ -2787,8 +2857,12 @@ class _IsoState extends State<_IsoNotebookContent>
         }
       }
     }
+    final freePipe = kindA == SketchEndKind.free && kindB == SketchEndKind.free;
+    final chooseReference = freePipe && (newPipe ||
+        current?.ref == DimRef.centreToCentre || current?.ref == DimRef.faceToFace);
+    DimRef? freeReference = chooseReference ? current?.ref : null;
     DimRef refFor(SideStop a, SideStop b) =>
-        _dimRefForStops(a, b) ?? current?.ref ?? DimRef.centreToCentre;
+        freeReference ?? _dimRefForStops(a, b) ?? current?.ref ?? DimRef.centreToCentre;
 
     final rows = <(TextEditingController name, TextEditingController value)>[];
     for (final d in current?.deducts ?? const <_Deduct>[]) {
@@ -2866,6 +2940,7 @@ class _IsoState extends State<_IsoNotebookContent>
           // the take-out lookups are positional, so an uncommitted segment
           // resolves exactly as the committed one will.
           double? cutMm;
+          bool missingTakeout = false;
           // Take-outs the engine read off the drawing itself, i.e. the part
           // of the reduction the typed rows do NOT explain.
           double autoDeduct = 0;
@@ -2882,7 +2957,9 @@ class _IsoState extends State<_IsoNotebookContent>
                 _Tool.pipe,
                 calc: previewCalc(stopA, stopB),
               );
-              final v = _resolvedCut(preview);
+              final breakdown = _breakdown(preview);
+              missingTakeout = breakdown != null && breakdown.axial.missing.isNotEmpty;
+              final v = breakdown?.cutMm ?? double.nan;
               // NaN means the engine rejected it (unreadable / non-positive).
               // Fall back to the raw subtraction so the card can still show
               // the negative number and its "components longer than ISO"
@@ -3014,7 +3091,7 @@ class _IsoState extends State<_IsoNotebookContent>
                     const SizedBox(height: 6),
                     Center(
                       child: Text(
-                        cutMm == null
+                        missingTakeout || cutMm == null
                             ? '—'
                             : '${cutMm.toStringAsFixed(1)} mm',
                         style: TextStyle(
@@ -3027,6 +3104,9 @@ class _IsoState extends State<_IsoNotebookContent>
                             height: 1.1),
                       ),
                     ),
+                    if (missingTakeout)
+                      Text(_tr('Uzupełnij wymiar oś–czoło kształtki.',
+                          'Enter the centre-to-end dimension of the fitting.')),
                     if (cutMm != null && cutMm < 0)
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
@@ -3091,6 +3171,23 @@ class _IsoState extends State<_IsoNotebookContent>
                     ),
                     const SizedBox(height: 14),
 
+                    if (chooseReference) ...[
+                      Text(_tr('Między którymi punktami mierzysz?', 'Which points are you measuring between?'),
+                          style: Theme.of(dctx).textTheme.labelLarge),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          for (final ref in const [DimRef.centreToCentre, DimRef.faceToFace])
+                            ChoiceChip(
+                              key: ValueKey('iso-measure-${ref.code}'),
+                              label: Text(_tr(ref.labelPl, ref.labelEn)),
+                              selected: freeReference == ref,
+                              onSelected: (_) => setLocal(() => freeReference = ref),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                     // ── ISO field (used in both modes) ───────────────────────
                     Text(
                       calcMode
@@ -3113,8 +3210,7 @@ class _IsoState extends State<_IsoNotebookContent>
                       keyboardType: numberKeyboard(),
                       inputFormatters: isoExpressionInputFormatters(),
                       decoration: InputDecoration(
-                        hintText: _tr('np. 1500 lub 3000+525-80',
-                            'e.g. 1500 or 3000+525-80'),
+                        hintText: _tr('np. 1200', 'e.g. 1200'),
                         suffixText: 'mm',
                       ),
                       onTap: () => setLocal(() => activeExpr = -1),
@@ -3398,12 +3494,12 @@ class _IsoState extends State<_IsoNotebookContent>
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(dctx, null),
-                child: Text(_tr('Anuluj', 'Cancel')),
+                child: Text(newPipe ? _tr('Wymiar później', 'Measure later') : _tr('Anuluj', 'Cancel')),
               ),
               ElevatedButton(
                 // An unreadable deduct row blocks OK — it must be fixed or
                 // removed, never saved to be skipped by the arithmetic.
-                onPressed: blockedByRows
+                onPressed: blockedByRows || (chooseReference && freeReference == null && isoCtrl.text.trim().isNotEmpty)
                     ? null
                     : () {
                         final iso = isoCtrl.text.trim();
@@ -4811,6 +4907,10 @@ class _IsoState extends State<_IsoNotebookContent>
     _mutate(() => _gapMm = v);
   }
 
+  SketchProjectPlan _planCuts(List<_Seg> pipes) => planProjectFromSketch(
+    pipes: pipes, components: _comps.toList(growable: false), gapMm: _gapMm, tol: _s * 0.45,
+  );
+
   /// "Utwórz projekt CUT": the dimensioned pipes of the sketch become the
   /// segments of a new project (see sketch_to_project.dart), with exactly the
   /// CUTs shown here; then the project opens.
@@ -4820,12 +4920,7 @@ class _IsoState extends State<_IsoNotebookContent>
       _snack(_tr('Na szkicu nie ma rur.', 'There are no pipes on the sketch.'));
       return;
     }
-    final plan = planProjectFromSketch(
-      pipes: pipes,
-      components: _comps.toList(growable: false),
-      gapMm: _gapMm,
-      tol: _s * 0.45,
-    );
+    final plan = _planCuts(pipes);
     final settings = await showSketchProjectDialog(context,
         plan: plan, sketchName: _projectName);
     if (settings == null || !mounted) return;
@@ -4902,11 +4997,17 @@ class _IsoState extends State<_IsoNotebookContent>
     return '${pl ? "Koniec" : "End"} ${isA ? "A" : "B"} — $what';
   }
 
+  String _cutTotalText(double value) => value.isFinite
+      ? '${value.toStringAsFixed(1)} mm'
+      : _tr('do uzupełnienia', 'incomplete');
+
   double get _totalMm {
     double sum = 0;
     for (final s in _pipes) {
       if (s.calc == null) continue;
-      final v = _resolvedCut(s);
+      final b = _breakdown(s);
+      if (b != null && b.axial.missing.isNotEmpty) return double.nan;
+      final v = b?.cutMm ?? double.nan;
       // Mirror the P0-03 guard from iso_scanner_screen: drop non-finite
       // AND negative cuts so a deduct typo / AI-misread ISO doesn't
       // silently shrink the total. The headline mm value is then
@@ -5005,7 +5106,9 @@ class _IsoState extends State<_IsoNotebookContent>
       final unreadable = b?.unreadableDeducts ?? const <SketchDeduct>[];
       final cutStr = c.isReference
           ? (isPl ? '(wymiar odniesienia)' : '(reference dimension)')
-          : cut.isFinite
+          : axial.missing.isNotEmpty
+              ? _tr('(brak wymiaru kształtki)', '(missing fitting dimension)')
+              : cut.isFinite
               ? '${cut.toStringAsFixed(1)} mm'
               : (isPl ? '(nieczytelne)' : '(unreadable)');
       final inferredDn = _inferredDnFor(s);
@@ -5060,7 +5163,7 @@ class _IsoState extends State<_IsoNotebookContent>
     }
     lines.add('  ${'-' * 24}');
     lines.add('  ${isPl ? "Suma CUT" : "Total CUT"}: '
-        '${_totalMm.toStringAsFixed(1)} mm');
+        '${_cutTotalText(_totalMm)}');
     // Stick-nesting hint: stockyards stock pipe in 6 m and 12 m sticks, so a
     // ceil(total / stick) tells the fitter at a glance how much raw stock to
     // pull off the rack before the saw starts. Lower bound (no kerf, no
@@ -5163,7 +5266,8 @@ class _IsoState extends State<_IsoNotebookContent>
         final active = nextPipe;
         visited.add(active);
         final other = (active.a - current).distance < tol ? active.b : active.a;
-        final cut = _resolvedCut(active);
+        final b = _breakdown(active);
+        final cut = b == null || b.axial.missing.isNotEmpty ? double.nan : b.cutMm;
         final dn = _inferredDnFor(active);
         final cutStr = cut.isFinite && cut >= 0 ? '${_fmtMm(cut)} mm' : '—';
         out.add('    ${isPl ? "Rura" : "Pipe"} ${sequenceNumbers[active]}'
@@ -5316,7 +5420,7 @@ class _IsoState extends State<_IsoNotebookContent>
     return rows;
   }
 
-  (Map<_Seg, double>, Set<_Seg>) _drawingDimensions() {
+  (Map<_Seg, double>, Set<_Seg>, bool) _drawingDimensions() {
     // The CUT of every dimensioned segment, computed ONCE per frame and
     // shared with the painter. The painter cannot reach `_items`-wide context
     // (DimRef, automatic take-outs, mid-run bodies), so handing it finished
@@ -5331,16 +5435,18 @@ class _IsoState extends State<_IsoNotebookContent>
     // reference never picked at a flange / valve, a header drawn in two at an
     // olet. Painted with "?" so the fitter does not saw from them.
     final doubtful = <_Seg>{};
+    var missingTakeout = false;
     for (final it in _items) {
       if (it is! _Seg || it.calc == null) continue;
       final b = _breakdown(it);
       cutBySeg[it] = b?.cutMm ?? double.nan;
+      if (it.t == _Tool.pipe && b != null && b.axial.missing.isNotEmpty) missingTakeout = true;
       if (b != null &&
-          (b.refUnconfirmed || b.axial.oletHeaderEnds.isNotEmpty)) {
+          (b.refUnconfirmed || b.axial.oletHeaderEnds.isNotEmpty || b.axial.missing.isNotEmpty)) {
         doubtful.add(it);
       }
     }
-    return (cutBySeg, doubtful);
+    return (cutBySeg, doubtful, missingTakeout);
   }
 
   /// Render the complete drawing independently of the zoom, pan and phone size.
@@ -5367,11 +5473,11 @@ class _IsoState extends State<_IsoNotebookContent>
     final drawing = bounds.inflate(64);
     const size = Size(1060, 650);
     final scale = math.min(size.width / drawing.width, size.height / drawing.height);
-    final (cuts, doubtful) = _drawingDimensions();
+    final (cuts, doubtful, missingTakeout) = _drawingDimensions();
     final painter = _Painter(
       items: _items, version: _version, dragA: null, dragB: null, tool: _tool, s: _s,
       cs: const ColorScheme.light(primary: Color(0xFF184A70), secondary: Color(0xFF39566D)),
-      mapping: _currentMapping, projectName: _projectName, cutBySeg: cuts, doubtful: doubtful,
+      mapping: _currentMapping, projectName: _projectName, cutBySeg: cuts, doubtful: doubtful, missingTakeout: missingTakeout,
       missingDimLabel: _tr('brak wymiaru', 'no dimension'),
       paperMode: true, printMode: true, showStatusBox: false, showColorLegend: false,
       viewScale: scale, viewOffset: size.center(Offset.zero) - drawing.center * scale,
@@ -5501,10 +5607,13 @@ class _IsoState extends State<_IsoNotebookContent>
           // number while the "Suma CUT" line right below it came from
           // `_totalMm` (the engine). The two disagreed by every automatic
           // take-out on the drawing.
-          final cut = _resolvedCut(s);
+          final breakdown = _breakdown(s);
+          final cut = breakdown?.cutMm ?? double.nan;
           final cutStr = c.isReference
               ? _tr('(wymiar odniesienia)', '(reference dimension)')
-              : cut.isFinite
+              : breakdown != null && breakdown.axial.missing.isNotEmpty
+                  ? _tr('(brak wymiaru kształtki)', '(missing fitting dimension)')
+                  : cut.isFinite
                   ? '${cut.toStringAsFixed(1)} mm'
                   : _tr('(nieczytelne)', '(unreadable)');
           if (c.hasDeducts) {
@@ -5521,7 +5630,7 @@ class _IsoState extends State<_IsoNotebookContent>
         }
         buf.writeln('  ${'─' * 24}');
         buf.writeln('  ${_tr('Suma CUT', 'Total CUT')}: '
-            '${_totalMm.toStringAsFixed(1)} mm');
+            '${_cutTotalText(_totalMm)}');
         // P0r-01: Surface the count of excluded segments so the welder
         // knows the headline total is exclusive — without this the missing
         // rows look like the math just disagrees with the visible drawing.
@@ -5888,14 +5997,14 @@ class _IsoState extends State<_IsoNotebookContent>
             final idx = _items.indexOf(entry.key);
             if (idx < 0) continue;
             final c = entry.key;
-            final dn = _dnForComp(c) ?? 50;
+            final dn = _dnForComp(c);
             // Cache the value so any other same-(type, DN) components
             // placed later in this session pre-fill with it.
-            _rememberCompDim(c.t, dn, v);
+            if (dn != null) _rememberCompDim(c.t, dn, v);
             if (c.isElbow) {
               _items[idx] = c.withElbowSpec(
                 dn: dn,
-                subtype: c.elbowSubtype ?? _ElbowSubtype.lr90,
+                subtype: c.elbowSubtype,
                 cte: v,
               );
             } else if (_isAxialTool(c.t)) {
@@ -5934,7 +6043,21 @@ class _IsoState extends State<_IsoNotebookContent>
   Future<void> _showCutListResult() async {
     final lines = _cutListLines();
     if (lines.isEmpty) return;
-    await showOwnerBoundBottomSheet<void>(
+    final plan = _planCuts(_pipes);
+    final reviewed = [
+      for (final pipe in plan.segments)
+        '${pipe.label} · ISO ${_fmtMm(pipe.isoMm)} mm · CUT ${_fmtMm(pipe.cutMm)} mm',
+    ];
+    final missingByReason = <String, List<String>>{};
+    for (final pipe in plan.skipped) {
+      final reason = _tr(pipe.reason.pl, pipe.reason.en);
+      (missingByReason[reason] ??= []).add(pipe.label);
+    }
+    final pending = [
+      for (final entry in missingByReason.entries) '${entry.value.join(', ')} · ${entry.key}',
+    ];
+    final pendingTitle = _tr('Do uzupełnienia przed cięciem', 'Complete before cutting');
+    final action = await showOwnerBoundBottomSheet<_CutListAction>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) {
@@ -5945,11 +6068,9 @@ class _IsoState extends State<_IsoNotebookContent>
           minChildSize: 0.4,
           expand: false,
           builder: (ctx2, scroll) {
-            return Container(
-              decoration: BoxDecoration(
-                color: cs.surface,
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-              ),
+            return Material(
+              color: cs.surface,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
               child: Column(
                 children: [
                   const SizedBox(height: 8),
@@ -5969,7 +6090,7 @@ class _IsoState extends State<_IsoNotebookContent>
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            _tr('Lista cięć (CUT LIST)', 'Cut list'),
+                            _tr('Lista cięć', 'Cut list'),
                             style: Theme.of(ctx2).textTheme.titleMedium,
                           ),
                         ),
@@ -5978,7 +6099,7 @@ class _IsoState extends State<_IsoNotebookContent>
                           tooltip: _tr('Kopiuj', 'Copy'),
                           onPressed: () async {
                             await Clipboard.setData(
-                              ClipboardData(text: lines.join('\n')),
+                              ClipboardData(text: (pending.isEmpty ? lines : [...reviewed, pendingTitle, ...pending]).join('\n')),
                             );
                             if (!ctx2.mounted) return;
                             ScaffoldMessenger.of(ctx2).showSnackBar(SnackBar(
@@ -5997,20 +6118,47 @@ class _IsoState extends State<_IsoNotebookContent>
                       controller: scroll,
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                       children: [
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: cs.surfaceContainerHigh,
-                            borderRadius: BorderRadius.circular(10),
+                        for (final pipe in plan.segments)
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text('${pipe.label} · ${_tr("Do cięcia", "Cut length")} '
+                                '${_fmtMm(pipe.cutMm)} mm', style: Theme.of(ctx2).textTheme.titleMedium),
+                            subtitle: Text('${_tr("Wymiar ISO", "ISO measurement")} '
+                                '${_fmtMm(pipe.isoMm)} mm'),
                           ),
-                          child: SelectableText(
+                        if (pending.isNotEmpty) ...[
+                          Text(pendingTitle,
+                              style: Theme.of(ctx2).textTheme.titleSmall),
+                          for (final row in pending) Text(row),
+                          Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: TextButton.icon(
+                              onPressed: () => Navigator.pop(ctx2, _CutListAction.dimensions),
+                              icon: const Icon(Icons.edit_outlined),
+                              label: Text(_tr('Uzupełnij wymiary', 'Enter missing dimensions')),
+                            ),
+                          ),
+                        ],
+                        if (plan.segments.isNotEmpty)
+                          Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: TextButton.icon(
+                              onPressed: () => Navigator.pop(ctx2, _CutListAction.project),
+                              icon: const Icon(Icons.folder_open_outlined),
+                              label: Text(_tr('Utwórz projekt CUT', 'Create CUT project')),
+                            ),
+                          ),
+                        ExpansionTile(
+                          title: Text(_tr('Szczegóły szkicu', 'Sketch details')),
+                          childrenPadding: const EdgeInsets.all(12),
+                          children: [SelectableText(
                             lines.join('\n'),
                             style: const TextStyle(
                               fontFamily: 'monospace',
                               fontSize: 12,
                               height: 1.4,
                             ),
-                          ),
+                          )],
                         ),
                       ],
                     ),
@@ -6035,7 +6183,14 @@ class _IsoState extends State<_IsoNotebookContent>
         );
       },
     );
-  }
+
+    if (!mounted || _sessionFrozen || action == null) return;
+    switch (action) {
+      case _CutListAction.dimensions:
+        await _enterAllDimensions();
+      case _CutListAction.project:
+        await _createProjectFromSketch();
+    }  }
 
   // Prefix catalogue — kept in sync with the early-return branches in _drawNote.
   // Order matches the painting precedence (HT- before HT, etc.).
@@ -6689,7 +6844,7 @@ class _IsoState extends State<_IsoNotebookContent>
     // so calling all three in build() used to be quadratic-ish on every frame.
     final pipes = _pipes;
     final pipeCount = pipes.length;
-    final (cutBySeg, doubtful) = _drawingDimensions();
+    final (cutBySeg, doubtful, missingTakeout) = _drawingDimensions();
     int dimensioned = 0;
     double totalMm = 0;
     for (final s in pipes) {
@@ -6780,6 +6935,7 @@ class _IsoState extends State<_IsoNotebookContent>
                                   projectName: _projectName,
                                   cutBySeg: cutBySeg,
                                   doubtful: doubtful,
+                                  missingTakeout: missingTakeout,
                                   missingDimLabel: _tr('brak wymiaru', 'no dimension'),
                                   // Ghost extension shows which iso axis the snap is
                                   // locked to — only meaningful for the pipe tool with
@@ -6834,82 +6990,26 @@ class _IsoState extends State<_IsoNotebookContent>
                       child: _AxisCompass(cs: cs, mapping: mapping),
                     ),
                   ),
-                // Empty-state hint — only shows when the canvas is bare so
-                // the first-time user knows what to do; disappears on first
-                // pipe so it never gets in the way of real work. Users can
-                // dismiss it via the ×; preference persists across sessions
-                // and is re-enabled from the app bar Help button.
-                if (_items.isEmpty && _hintLoaded && !_hintHidden)
+                if (_items.isEmpty && _hintLoaded && !_hintHidden && !_fullscreen)
                   Positioned(
-                    bottom: 16,
-                    left: 16,
-                    right: 16,
-                    child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: cs.surface.withValues(alpha: 0.92),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                              color: cs.primary.withValues(alpha: 0.4), width: 1),
+                    bottom: 12, left: 16, right: 16,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Flexible(child: FilledButton.icon(
+                          key: const ValueKey('iso-first-pipe'),
+                          icon: const Icon(Icons.add),
+                          label: Text(_tr('Dodaj pierwszy odcinek', 'Add first pipe')),
+                          onPressed: _addGuidedPipe,
+                        )),
+                        IconButton(
+                          tooltip: _tr('Ukryj podpowiedź', 'Hide hint'),
+                          onPressed: () => _setHintHidden(true),
+                          icon: const Icon(Icons.close, size: 18),
                         ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Icon(Icons.touch_app_outlined, color: cs.primary, size: 16),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    _tr('Jak narysować rurociąg',
-                                        'How to draw a route'),
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w900,
-                                      color: cs.primary,
-                                      letterSpacing: 1.0,
-                                    ),
-                                  ),
-                                ),
-                                InkWell(
-                                  onTap: () => _setHintHidden(true),
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(4),
-                                    child: Icon(Icons.close,
-                                        size: 16, color: cs.onSurfaceVariant),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              _tr(
-                                '1. Wybierz "Rura" z paska narzędzi\n'
-                                '2. Przeciągnij palcem po siatce\n'
-                                '3. Kolanka wstawiają się automatycznie\n'
-                                '4. Dotknij linii, by wpisać wymiar\n'
-                                '5. Przytrzymaj element, by go usunąć (z Cofnij)\n'
-                                'Szkic zapisuje się sam. Ikona folderu: nowy szkic i zapisane szkice.\n'
-                                'Wskazówka: pasek KSZTAŁTKI przewija się w bok — przeciągnij, by zobaczyć resztę',
-                                '1. Pick "Pipe" from the toolbar\n'
-                                '2. Drag across the grid\n'
-                                '3. Elbows auto-insert at corners\n'
-                                '4. Tap a line to enter its dimension\n'
-                                '5. Long-press an element to delete it (with Undo)\n'
-                                'The sketch saves itself. Folder icon: new sketch and saved sketches.\n'
-                                'Tip: the FITTINGS row scrolls sideways — drag to see the rest',
-                              ),
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                height: 1.45,
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                      ],
                     ),
+                  ),
               ],
             ),
           ),
@@ -6920,8 +7020,12 @@ class _IsoState extends State<_IsoNotebookContent>
             _SummaryBar(
               tool: _tool,
               pipeCount: pipeCount,
+              onAddPipe: _addGuidedPipe,
+              onCutList: _showCutListResult,
+              showAdd: pipeCount > 0 || _items.isNotEmpty || _hintHidden,
               dimensioned: dimensioned,
-              totalMm: totalMm,
+              totalCut: missingTakeout
+                  ? _tr('do uzupełnienia', 'incomplete') : _cutTotalText(totalMm),
               cs: cs,
             ),
         ],
@@ -7273,14 +7377,20 @@ class _BarAction {
 class _SummaryBar extends StatelessWidget {
   final _Tool tool;
   final int pipeCount;
+  final VoidCallback onAddPipe;
+  final VoidCallback onCutList;
+  final bool showAdd;
   final int dimensioned;
-  final double totalMm;
+  final String totalCut;
   final ColorScheme cs;
   const _SummaryBar({
     required this.tool,
     required this.pipeCount,
+    required this.onAddPipe,
+    required this.onCutList,
+    required this.showAdd,
     required this.dimensioned,
-    required this.totalMm,
+    required this.totalCut,
     required this.cs,
   });
 
@@ -7356,7 +7466,7 @@ class _SummaryBar extends StatelessWidget {
                     ),
                     Text(
                       '${context.tr(pl: 'Suma CUT', en: 'Total CUT')}: '
-                      '${totalMm.toStringAsFixed(1)} mm',
+                      '$totalCut',
                       style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w800,
@@ -7366,6 +7476,25 @@ class _SummaryBar extends StatelessWidget {
                 ),
               ),
             ),
+          if (showAdd)
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              children: [
+                TextButton.icon(
+                  onPressed: onAddPipe,
+                  icon: const Icon(Icons.add, size: 18),
+                  label: Text(context.tr(pl: 'Dodaj odcinek', en: 'Add pipe')),
+                ),
+                if (pipeCount > 0)
+                  TextButton.icon(
+                    onPressed: onCutList,
+                    icon: const Icon(Icons.content_cut, size: 18),
+                    label: Text(context.tr(pl: 'Lista cięć', en: 'Cut list')),
+                  ),
+              ],
+            ),
+          if (!showAdd || !tool.isLine)
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
             Icon(
               tool.isComp ? Icons.info_outline : Icons.touch_app_outlined,
@@ -7493,6 +7622,7 @@ class _Painter extends CustomPainter {
   /// never picked at a flange / valve, a header drawn in two at an olet):
   /// painted in the warning colour with a "?".
   final Set<_Seg> doubtful;
+  final bool missingTakeout;
 
   /// Localised "no dimension" tag for a fitting whose take-out is unknown.
   /// Painters have no BuildContext, so the string is resolved by the caller.
@@ -7510,6 +7640,7 @@ class _Painter extends CustomPainter {
     required this.projectName,
     required this.cutBySeg,
     this.doubtful = const {},
+    this.missingTakeout = false,
     required this.missingDimLabel,
     this.axisLock = false,
     this.showStatusBox = true,
@@ -7669,7 +7800,7 @@ class _Painter extends CustomPainter {
       (projectName.isEmpty ? 'ISO' : 'LINE', projectName.isEmpty ? '—' : projectName),
       ('DATE', dateStamp),
       ('SEG', '$dimensioned / $pipeCount'),
-      ('CUT', '${total.toStringAsFixed(0)} mm'),
+      ('CUT', missingTakeout ? '—' : '${total.toStringAsFixed(0)} mm'),
       ('BOM', '$compCount'),
     ];
 
@@ -10331,7 +10462,7 @@ class _DimensionsSheetState extends State<_DimensionsSheet> {
                             Icon(Icons.settings_input_composite,
                                 color: cs.secondary, size: 18),
                             const SizedBox(width: 8),
-                            Text(
+                            Expanded(child: Text(
                               widget.tr(
                                   'Komponenty — wymiary do osi (mm)',
                                   'Components — centre-to-end dim (mm)'),
@@ -10341,7 +10472,7 @@ class _DimensionsSheetState extends State<_DimensionsSheet> {
                                 color: cs.onSurfaceVariant,
                                 letterSpacing: 0.4,
                               ),
-                            ),
+                            )),
                           ]),
                         );
                       }

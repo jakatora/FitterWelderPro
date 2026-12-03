@@ -116,6 +116,122 @@ void main() {
     await db.delete(IsoDrawingDao.table);
   });
 
+  testWidgets('monter dodaje dwa odcinki z kolanem i sprawdza listę cięć', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(_launcher(1));
+    await tester.tap(find.text(_openButton));
+    await tester.pumpAndSettle();
+    final first = find.byKey(const ValueKey('iso-first-pipe'));
+    await tester.tap(first);
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(IsoNotebookController.active!.summary!.pipeCount, 0);
+    Future<void> add(Finder trigger, String dir, String dim) async {
+      await tester.tap(trigger);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('iso-direction-$dir')));
+      await tester.pumpAndSettle();
+      final reference = find.byKey(const ValueKey('iso-measure-CTC'));
+      if (reference.evaluate().isNotEmpty) {
+        await tester.ensureVisible(reference);
+        await tester.tap(reference);
+        await tester.pumpAndSettle();
+      }
+      await tester.enterText(find.byType(TextField).first, dim);
+      await tester.tap(find.widgetWithText(ElevatedButton, 'OK'));
+      await tester.pumpAndSettle();
+    }
+    await add(first, 'right', '1200');
+    await tester.tap(find.text('Lista cięć'));
+    await tester.pumpAndSettle();
+    expect(find.text('R1 · Do cięcia 1200 mm'), findsOneWidget);
+    await tester.tap(find.text('Zamknij'));
+    await tester.pumpAndSettle();
+    await add(find.text('Dodaj odcinek'), 'up', '800');
+    expect(IsoNotebookController.active!.summary!.pipeCount, 2);
+    expect(find.text('Suma CUT: do uzupełnienia'), findsOneWidget);
+    await tester.tap(find.text('Lista cięć'));
+    await tester.pumpAndSettle();
+    expect(find.text('Do uzupełnienia przed cięciem'), findsOneWidget);
+    expect(find.textContaining('R1, R2 ·'), findsOneWidget);
+    await tester.tap(find.text('Uzupełnij wymiary'));
+    await tester.pumpAndSettle();
+    final takeout = find.byWidgetPredicate((w) =>
+        w is TextField && w.controller!.text.isEmpty);
+    await tester.ensureVisible(takeout);
+    await tester.enterText(takeout, '76');
+    await tester.tap(find.text('Oblicz cut list'));
+    await tester.pumpAndSettle();
+    expect(find.text('R1 · Do cięcia 1124 mm'), findsOneWidget);
+    expect(find.text('R2 · Do cięcia 724 mm'), findsOneWidget);
+    expect(find.text('Do uzupełnienia przed cięciem'), findsNothing);
+    expect(find.text('Wymiar ISO 1200 mm'), findsOneWidget);
+    await tester.tap(find.text('Utwórz projekt CUT'));
+    await tester.pumpAndSettle();
+    expect(find.text('Utwórz projekt CUT ze szkicu'), findsOneWidget);
+    await tester.tap(find.text('Anuluj'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 600));
+    final id = IsoNotebookController.active!.sketchId!;
+    final saved = await IsoDrawingDao().getById(id);
+    final items = jsonDecode(saved!.json)['items'] as List;
+    final elbow = items.singleWhere((i) => i['tool'] == 'elbow90');
+    expect(elbow['cteMm'], 76);
+    expect(elbow['dn'], isNull, reason: 'Wpisanie odsadzenia nie ustala średnicy');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('pomiar można odłożyć, a czoło–czoło zapisać bez zmiany odniesienia',
+      (tester) async {
+    await tester.pumpWidget(_launcher(1));
+    await tester.tap(find.text(_openButton));
+    await tester.pumpAndSettle();
+    Future<void> start() async {
+      await tester.tap(find.text('Dodaj odcinek'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('iso-direction-right')));
+      await tester.pumpAndSettle();
+    }
+    await start();
+    await tester.tap(find.text('Wymiar później'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lista cięć'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('R1 · brak wymiaru'), findsOneWidget);
+    expect(find.text('Utwórz projekt CUT'), findsNothing);
+    await tester.tap(find.text('Zamknij'));
+    await tester.pumpAndSettle();
+    final undo = find.byTooltip('Cofnij');
+    if (undo.evaluate().isEmpty) {
+      await tester.tap(find.byTooltip('Więcej'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cofnij'));
+    } else {
+      await tester.tap(undo);
+    }
+    await tester.pumpAndSettle();
+    expect(IsoNotebookController.active!.summary!.pipeCount, 0);
+    await start();
+    await tester.enterText(find.byType(TextField).first, '825');
+    await tester.pumpAndSettle();
+    final ok = find.widgetWithText(ElevatedButton, 'OK');
+    expect(tester.widget<ElevatedButton>(ok).onPressed, isNull);
+    final faces = find.byKey(const ValueKey('iso-measure-FTF'));
+    await tester.ensureVisible(faces);
+    await tester.tap(faces);
+    await tester.pumpAndSettle();
+    await tester.tap(ok);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 600));
+    final saved = await IsoDrawingDao().getById(IsoNotebookController.active!.sketchId!);
+    final items = jsonDecode(saved!.json)['items'] as List;
+    expect(items.single['calc']['ref'], 'faceToFace');
+  });
+
   for (final language in AppLanguage.values) {
     for (final (width, scale) in [(390.0, 1.0), (320.0, 1.5)]) {
       testWidgets('pełny edytowalny tytuł: $language, $width dp, skala $scale',
