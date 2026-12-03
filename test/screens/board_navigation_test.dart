@@ -2,6 +2,7 @@ import 'package:cut_list_app/services/premium_service.dart';
 import 'package:cut_list_app/services/blocked_users.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -52,6 +53,30 @@ void main() {
   Widget app(Widget child) => AppLanguageScope(
       controller: AppLanguageController(AppLanguage.pl),
       child: MaterialApp(theme: buildAppTheme(), home: child));
+  testWidgets('podpisy dolnego paska mieszczą się na wąskim ekranie',
+      (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(320, 640);
+    t.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(t.view.reset);
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    await t.pumpWidget(app(const RootGate()));
+    await t.pumpAndSettle();
+    for (final label in [
+      'Tablica',
+      'Narzędzia',
+      'Ludzie',
+      'Zapisane',
+      'Profil'
+    ]) {
+      final finder = find.descendant(
+          of: find.byType(NavigationBar), matching: find.text(label));
+      final paragraph = t.renderObject<RenderParagraph>(finder);
+      final boxes = paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: label.length));
+      expect(boxes.map((box) => box.top).toSet(), hasLength(1), reason: label);
+    }
+  });
   testWidgets('Narzędzia dostępne z dołu bez zgody na społeczność', (t) async {
     await t.pumpWidget(app(const RootGate()));
     await t.pumpAndSettle();

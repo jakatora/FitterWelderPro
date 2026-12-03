@@ -115,6 +115,22 @@ class _RootGateState extends State<RootGate> {
       (Icons.bookmark_border, tr(pl: 'Zapisane', en: 'Saved')),
       (Icons.person_outline, tr(pl: 'Profil', en: 'Profile')),
     ];
+    final tabWidth = MediaQuery.sizeOf(context).width / destinations.length;
+    final labelStyle = Theme.of(context)
+            .navigationBarTheme
+            .labelTextStyle
+            ?.resolve({WidgetState.selected}) ??
+        Theme.of(context).textTheme.labelMedium!;
+    var maxLabelScale = 1.5;
+    for (final destination in destinations) {
+      final painter = TextPainter(
+        text: TextSpan(text: destination.$2, style: labelStyle),
+        textDirection: Directionality.of(context),
+      )..layout();
+      maxLabelScale = maxLabelScale.clamp(
+          0.0, (tabWidth - 8).clamp(1.0, double.infinity) / painter.width);
+      painter.dispose();
+    }
     return Scaffold(
       body: IndexedStack(index: tab, children: [
         for (int i = 0; i < destinations.length; i++)
@@ -148,13 +164,16 @@ class _RootGateState extends State<RootGate> {
             border: Border(
                 top: BorderSide(
                     color: Theme.of(context).colorScheme.outlineVariant))),
-        child: NavigationBar(
-          selectedIndex: tab,
-          onDestinationSelected: select,
-          destinations: [
-            for (final d in destinations)
-              NavigationDestination(icon: Icon(d.$1), label: d.$2)
-          ],
+        child: MediaQuery.withClampedTextScaling(
+          maxScaleFactor: maxLabelScale,
+          child: NavigationBar(
+            selectedIndex: tab,
+            onDestinationSelected: select,
+            destinations: [
+              for (final d in destinations)
+                NavigationDestination(icon: Icon(d.$1), label: d.$2)
+            ],
+          ),
         ),
       ),
     );
