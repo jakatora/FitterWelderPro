@@ -91,7 +91,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), '2"');
       await tester.pumpAndSettle();
-      expect(find.text('DN50  · 2"', findRichText: true), findsOneWidget);
+      expect(find.text('DN50'), findsOneWidget);
+      expect(find.text('NPS 2"'), findsOneWidget);
       expect(find.text('76'), findsOneWidget);
     });
 

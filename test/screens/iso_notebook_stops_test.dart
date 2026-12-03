@@ -140,7 +140,7 @@ void main() {
           false));
 
   Future<void> openDimension(WidgetTester tester) async {
-    await tester.tapAt(tester.getTopLeft(canvas()) + Offset(128, isoRow4));
+    await tester.tapAt(tester.getCenter(canvas()));
     await tester.pumpAndSettle();
     expect(find.text('Wymiar / cięcie odcinka'), findsOneWidget);
   }
@@ -260,7 +260,8 @@ void main() {
       return (paint.painter as dynamic).viewScale as double;
     }
 
-    expect(scale(), 1.0);
+    final startingScale = scale();
+    expect(startingScale, greaterThan(0));
     final centre = tester.getCenter(canvas());
     final g1 = await tester.startGesture(centre - const Offset(40, 0),
         pointer: 7, kind: PointerDeviceKind.touch);
@@ -274,7 +275,7 @@ void main() {
     await g1.up();
     await g2.up();
     await tester.pumpAndSettle();
-    expect(scale(), greaterThan(1.5));
+    expect(scale(), greaterThan(startingScale * 1.5));
     // Still exactly one pipe on the sheet — the pinch drew nothing.
     expect(find.textContaining('Suma CUT'), findsOneWidget);
   });

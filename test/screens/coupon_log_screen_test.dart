@@ -101,7 +101,8 @@ void main() {
     await tester.enterText(_field('Odczyt O₂ (ppm)'), '40');
     await tester.pump();
     // Podpowiedź poziomu z O₂ (AWS D18.2: 50 ppm ≈ próbka 3).
-    expect(find.textContaining('≈ poziom 3'), findsOneWidget);
+    expect(find.textContaining('Wzorzec nr 3 wykonano przy'), findsOneWidget);
+    expect(find.textContaining('porównując jego kolor ze wzorcem'), findsOneWidget);
     await tester.ensureVisible(find.byKey(const ValueKey('heat-tint-3')));
     await tester.tap(find.byKey(const ValueKey('heat-tint-3')));
     await tester.pump();

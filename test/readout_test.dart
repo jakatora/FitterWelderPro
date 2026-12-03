@@ -21,7 +21,7 @@ void main() {
 
     expect(find.text('TAKEOUT LR 45°'), findsOneWidget);
     expect(find.text('64'), findsOneWidget);
-    expect(find.text('MM · DN100'), findsOneWidget);
+    expect(find.text('mm · DN100'), findsOneWidget);
   });
 
   testWidgets('cyfry są tabularne — kolumny wyników muszą się wyrównywać',

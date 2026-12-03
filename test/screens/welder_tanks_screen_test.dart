@@ -40,6 +40,13 @@ Future<void> _setWalls(WidgetTester tester, String t1, String t2) async {
   await _settle(tester);
 }
 
+void expectCurrents(String outside, String inside) {
+  expect(find.descendant(of: find.byKey(const ValueKey('tandem-out')),
+      matching: find.text(outside)), findsOneWidget);
+  expect(find.descendant(of: find.byKey(const ValueKey('tandem-in')),
+      matching: find.text(inside)), findsOneWidget);
+}
+
 void main() {
   useTestDatabase();
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -48,14 +55,14 @@ void main() {
     await _pump(tester);
     expect(find.text('Startowe'), findsOneWidget);
     expect(find.text('Zatwierdzone'), findsNothing);
-    expect(find.text('Zewnętrzny: 140 A   |   Wewnętrzny: 72 A'), findsOneWidget);
+    expectCurrents('140 A', '72 A');
     expect(find.textContaining('Wiąże WPS'), findsOneWidget);
   });
 
   testWidgets('1,5/1,5 poza zakresem danych → brak liczby', (tester) async {
     await _pump(tester);
     await _setWalls(tester, '1,5', '1,5');
-    expect(find.text('Zewnętrzny: —   |   Wewnętrzny: —'), findsOneWidget);
+    expectCurrents('—', '—');
     expect(find.textContaining('Brak danych dla tej grubości'), findsOneWidget);
     expect(find.textContaining('140 A'), findsNothing);
   });
@@ -64,7 +71,7 @@ void main() {
       (tester) async {
     await _pump(tester);
     await _setWalls(tester, '4,5', '4,5');
-    expect(find.text('Zewnętrzny: 185 A   |   Wewnętrzny: 95 A'), findsOneWidget);
+    expectCurrents('185 A', '95 A');
     expect(find.textContaining('prąd maleje przy rosnącej grubości'),
         findsOneWidget);
   });
@@ -75,6 +82,6 @@ void main() {
     await _settle(tester);
     await _setWalls(tester, '3,5', '3,5');
     // 165·70/140 = 82,5 → „83”; 86·40/72 = 47,8 → „48”
-    expect(find.text('Zewnętrzny: 83 A   |   Wewnętrzny: 48 A'), findsOneWidget);
+    expectCurrents('83 A', '48 A');
   });
 }

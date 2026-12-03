@@ -199,12 +199,12 @@ void main() {
   testWidgets('pole ISO zeszytu: klawiatura liczbowa + pasek operatorów',
       (tester) async {
     await boot(tester, _sketch(gap: 0));
-    // Tap the dimensioned pipe (world = canvas-local coordinates at 1:1).
+    // The saved, symmetric pipe is centred when the drawing is opened.
     final canvas = find.byWidgetPredicate((w) =>
         w is Semantics &&
         (w.properties.label?.startsWith('Płótno szkicu izometrycznego') ??
             false));
-    await tester.tapAt(tester.getTopLeft(canvas) + Offset(128, isoRow4));
+    await tester.tapAt(tester.getCenter(canvas));
     await tester.pumpAndSettle();
     expect(find.text('Wymiar / cięcie odcinka'), findsOneWidget);
 

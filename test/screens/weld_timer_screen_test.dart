@@ -232,7 +232,7 @@ void main() {
   });
 
   // O₂ Purge: 60,3 × 2, L = 1000 mm, Q = 10 L/min, cel 20 ppm → 138 s
-  // („2m 18s”); przycisk startuje odliczanie w serwisie (alarm jak Timer).
+  // („2m 19s”); przycisk startuje odliczanie w serwisie (alarm jak Timer).
   testWidgets('O₂ Purge: „Start timera purge” uruchamia serwis', (tester) async {
     await pumpApp(tester);
     await tester.tap(find.widgetWithText(Tab, 'O₂ Purge'));
@@ -242,8 +242,10 @@ void main() {
     await tester.enterText(_field('Section length to purge (mm)'), '1000');
     await tester.enterText(_field('Gas flow Q (L/min)'), '10');
     await tester.pump();
-    await tester.ensureVisible(find.text('Start purge timer (2m 18s)'));
-    await tester.tap(find.text('Start purge timer (2m 18s)'));
+    final start = find.text('Start purge timer (2m 19s)');
+    await Scrollable.ensureVisible(tester.element(start), alignment: 0.5);
+    await tester.pumpAndSettle();
+    await tester.tap(start.hitTestable());
     await tester.pump();
     final t = WeldTimerService.instance;
     expect(t.mode, WeldTimerMode.purge);

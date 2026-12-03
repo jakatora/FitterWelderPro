@@ -224,7 +224,7 @@ void main() {
     ));
     await _settle(tester);
     await tester.pumpAndSettle();
-    expect(find.text('Ile kosztuje ta robota?'), findsOneWidget);
+    expect(find.text('Pierwsza wycena'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('new-quote')));
     await _settle(tester);
@@ -301,7 +301,7 @@ void main() {
     await tester.pumpAndSettle();
     final rows = (await tester.runAsync(() => WeldQuoteDao().listAll()))!;
     expect(rows, isEmpty);
-    expect(find.text('Ile kosztuje ta robota?'), findsOneWidget);
+    expect(find.text('Pierwsza wycena'), findsOneWidget);
   });
 
   testWidgets(
