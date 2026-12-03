@@ -1,5 +1,7 @@
 // ignore_for_file: prefer_const_constructors
 
+import 'dart:convert';
+
 import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 import '../widgets/workspace_body.dart';
@@ -83,13 +85,14 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen>
   Future<Set<String>> apply(Map<String, Object?> fields) async {
     final rejected = fields.keys.toSet().difference(supportedFields);
     final size = fields['bolt_size'] is String
-        ? flangeBoltSize(fields['bolt_size'] as String)
+        ? torqueBoltSize(fields['bolt_size'] as String)
         : null;
     final grade = fields['grade'],
         lube = fields['lube'],
         frac = fields['preload_fraction'];
     if (size == null) rejected.add('bolt_size');
-    if (!kBoltGradeSmysMpa.containsKey(grade)) rejected.add('grade');
+    final grades = size is MetricTorqueBolt ? size.grades : kBoltGradeSmysMpa;
+    if (!grades.containsKey(grade)) rejected.add('grade');
     if (!kBoltNutFactors.containsKey(lube)) rejected.add('lube');
     if (frac is! num || !frac.isFinite || frac < .30 || frac > .75) {
       rejected.add('preload_fraction');
@@ -97,8 +100,7 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen>
     final dn = fields['flange_dn'], cls = fields['flange_class'];
     final preset =
         dn is int && cls is int ? FlangeCatalog.lookup(dn, cls) : null;
-    if ((fields.containsKey('flange_dn') ||
-            fields.containsKey('flange_class')) &&
+    if ((dn != null || cls != null) &&
         (preset == null || preset.boltSize != size?.label)) {
       rejected.addAll({'flange_dn', 'flange_class'});
     }
@@ -243,9 +245,25 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen>
   static const _kPrefFlangeDn = 'bolt_torque.flange_dn';
   static const _kPrefFlangeClass = 'bolt_torque.flange_class';
 
+  static const _setupKey = 'bolt_torque.setup_v2';
+  static Future<void>? _pendingSave;
+  bool _edited = false;
+
   Future<void> _loadPrefs() async {
+    final pending = _pendingSave;
+    if (pending != null) await pending;
     final prefs = await SharedPreferences.getInstance();
-    if (!mounted) return;
+    if (!mounted || _edited) return;
+    final stored = prefs.get(_setupKey);
+    if (stored is String) {
+      try {
+        final data = jsonDecode(stored);
+        if (data is Map<String, dynamic> && (await apply(data)).isEmpty) return;
+      } on FormatException {
+        // Earlier versions stored each field separately.
+      }
+    }
+    if (!mounted || _edited) return;
     final boltSize = prefs.getString(_kPrefBoltSize);
     final grade = prefs.getString(_kPrefGrade);
     final lube = prefs.getString(_kPrefLube);
@@ -276,24 +294,28 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen>
     }
   }
 
-  Future<void> _savePrefs() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kPrefBoltSize, _boltSize);
-    await prefs.setString(_kPrefGrade, _grade);
-    await prefs.setString(_kPrefLube, _lube);
-    await prefs.setDouble(_kPrefPreload, _preloadFraction);
-    if (_flangeDn != null && _flangeClass != null) {
-      await prefs.setInt(_kPrefFlangeDn, _flangeDn!);
-      await prefs.setInt(_kPrefFlangeClass, _flangeClass!);
-    } else {
-      await prefs.remove(_kPrefFlangeDn);
-      await prefs.remove(_kPrefFlangeClass);
+  void _savePrefs() {
+    _edited = true;
+    final snapshot = jsonEncode(inputFields);
+    Future<void> write() async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_setupKey, snapshot);
     }
+    final previous = _pendingSave;
+    final next = (previous == null ? write() : previous.then((_) => write()))
+        .catchError((Object error) {
+      debugPrint('bolt torque preferences: $error');
+    });
+    _pendingSave = next;
+    next.whenComplete(() {
+      if (identical(_pendingSave, next)) _pendingSave = null;
+    });
   }
 
   @override
   void initState() {
     super.initState();
+    _recalculate(persist: false);
     _loadPrefs().catchError((Object error) {
       debugPrint('bolt torque preferences: $error');
     }).whenComplete(markReady);
@@ -679,17 +701,18 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen>
                                     '${_flangeBoltCount != null ? ' (${_flangeBoltCount}x)' : ''}\n'
                                 : '';
                             final lubeLine = _lubeName(_lube, context);
+                            final factor = kBoltNutFactors[_lube]!.toStringAsFixed(2);
                             final msg = context.tr(
                               pl: '$flangeLine' 'Śruba: $_threadDesignation $_grade\n'
-                                  'Smar: $lubeLine\n'
+                                  'Smar: $lubeLine · K=${factor.replaceAll('.', ',')}\n'
                                   'Naprężenie: ${(_preloadFraction * 100).toStringAsFixed(0)}% SMYS\n'
-                                  'MOMENT: ${_torqueNm!.toStringAsFixed(0)} N·m '
+                                  'Moment obliczeniowy: ${_torqueNm!.toStringAsFixed(0)} N·m '
                                   '(${_torqueFtLb!.toStringAsFixed(0)} ft·lb)\n'
                                   '${pcc1ShareLines(_torqueNm!, english: false)}',
                               en: '${flangeLine}Bolt: $_threadDesignation $_grade\n'
-                                  'Lube: $lubeLine\n'
+                                  'Lube: $lubeLine · K=$factor\n'
                                   'Preload: ${(_preloadFraction * 100).toStringAsFixed(0)}% SMYS\n'
-                                  'TORQUE: ${_torqueNm!.toStringAsFixed(0)} N·m '
+                                  'Calculated torque: ${_torqueNm!.toStringAsFixed(0)} N·m '
                                   '(${_torqueFtLb!.toStringAsFixed(0)} ft·lb)\n'
                                   '${pcc1ShareLines(_torqueNm!, english: true)}',
                             );

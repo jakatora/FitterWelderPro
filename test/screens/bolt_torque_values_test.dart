@@ -24,6 +24,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:cut_list_app/domain/bolting/bolt_torque.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/screens/bolt_torque_screen.dart';
 import 'package:cut_list_app/services/flange_catalog.dart';
@@ -52,6 +53,40 @@ void main() {
     await _pumpScreen(tester);
     expect(find.textContaining('M16'), findsWidgets);
     expect(find.text('129'), findsOneWidget);
+  });
+
+  testWidgets('wybrane M20 i warunki montażu wracają razem po wyjściu',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await _pumpScreen(tester);
+    final m16 = torqueBoltSize('M16')!.threadDesignation;
+    final m20 = torqueBoltSize('M20')!.threadDesignation;
+    await tester.tap(find.text(m16).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(m20).last);
+    await tester.pumpAndSettle();
+    expect(find.text('259'), findsOneWidget);
+    await tester.tap(find.textContaining('Cu anti-seize  •').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Dry  •').last);
+    await tester.pumpAndSettle();
+    expect(find.text('323'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await _pumpScreen(tester);
+    expect(find.text('Bolt $m20 · 8.8'), findsOneWidget);
+    expect(find.text('323'), findsOneWidget);
+    expect(find.textContaining('Dry  •'), findsOneWidget);
+  });
+
+  testWidgets('uszkodzony zapis zestawu nie usuwa poprzedniego rozmiaru',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'bolt_torque.setup_v2': '{',
+      'bolt_torque.bolt_size': '5/8',
+    });
+    await _pumpScreen(tester);
+    expect(find.text('134'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('zapamiętana śruba 5/8" B7, pasta Cu, 50% SMYS daje 134 N·m',
