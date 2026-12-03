@@ -68,12 +68,12 @@ void main() {
       final file = File('docs/audits/2026-08-30-module-audit.md');
       expect(file.existsSync(), isTrue);
       expect(file.readAsStringSync().replaceAll('\r\n', '\n'),
-          renderAuditReport(moduleManifest));
-      expect(renderAuditReport(moduleManifest), isNot(endsWith('\n\n')));
+          renderAuditReport(august2026ModuleManifest));
+      expect(renderAuditReport(august2026ModuleManifest), isNot(endsWith('\n\n')));
     });
 
     test('kolejka oddziela pilność weryfikacji według ryzyka', () {
-      final markdown = renderAuditReport(moduleManifest);
+      final markdown = renderAuditReport(august2026ModuleManifest);
       final p0 =
           markdown.split('### P0 — weryfikacja').last.split('### P1').first;
       final p1 =
@@ -93,10 +93,10 @@ void main() {
     });
 
     test('nie pomija ani nie powiela wpisów i zachowuje wszystkie pola', () {
-      final markdown = renderAuditReport(moduleManifest);
+      final markdown = renderAuditReport(august2026ModuleManifest);
       final rows = markdown.split('\n').where((line) => line.startsWith('| `'));
-      expect(rows.length, moduleManifest.length);
-      for (final entry in moduleManifest) {
+      expect(rows.length, august2026ModuleManifest.length);
+      for (final entry in august2026ModuleManifest) {
         final row =
             rows.singleWhere((line) => line.startsWith('| `${entry.id}` |'));
         expect(row, contains(entry.entryPoint));
@@ -118,19 +118,19 @@ void main() {
     test(
         'podaje dokładne liczby i jawnie wymienia niezweryfikowane scenariusze',
         () {
-      final markdown = renderAuditReport(moduleManifest);
-      expect(markdown, contains('Moduły: 120'));
-      expect(markdown, contains('| passed | 63 |'));
-      expect(markdown, contains('| unverified | 56 |'));
+      final markdown = renderAuditReport(august2026ModuleManifest);
+      expect(markdown, contains('Moduły: 114'));
+      expect(markdown, contains('| passed | 62 |'));
+      expect(markdown, contains('| unverified | 51 |'));
       expect(markdown, contains('| domainReview | 1 |'));
       expect(markdown, contains('| broken | 0 |'));
       expect(markdown, contains('| simplify | 0 |'));
       final queued = markdown
           .split('\n')
           .where((line) => line.startsWith('- [unverified]'));
-      expect(queued.length, 56);
+      expect(queued.length, 51);
       for (final entry
-          in moduleManifest.where((e) => e.status == AuditStatus.unverified)) {
+          in august2026ModuleManifest.where((e) => e.status == AuditStatus.unverified)) {
         expect(
             queued.where(
                 (line) => line.startsWith('- [unverified] `${entry.id}`:')),
@@ -142,7 +142,7 @@ void main() {
     });
 
     test('liczy dostarczony zakres zamiast drukować stałe wyniki audytu', () {
-      final markdown = renderAuditReport([moduleManifest.first]);
+      final markdown = renderAuditReport([august2026ModuleManifest.first]);
       expect(markdown, contains('Moduły: 1'));
       expect(markdown, contains('| passed | 0 |'));
       expect(markdown, contains('| unverified | 1 |'));

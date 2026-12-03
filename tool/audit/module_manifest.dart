@@ -35,43 +35,7 @@ class ModuleAuditEntry {
   });
 }
 
-const moduleManifest = <ModuleAuditEntry>[
-  ModuleAuditEntry(
-      id: 'activity', entryPoint: 'CommunityActivityScreen',
-      sourcePath: 'lib/screens/community_activity_screen.dart', category: AuditCategory.social,
-      risk: AuditRisk.medium, status: AuditStatus.unverified,
-      scenario: 'Pobranie aktywności, odczyt konkretnego wpisu i zapis ustawień odbiorcy.', evidence: ['test/screens/community_activity_test.dart']),
-  ModuleAuditEntry(
-      id: 'trade-board', entryPoint: 'CommunityBoardScreen',
-      sourcePath: 'lib/screens/community_board_screen.dart', category: AuditCategory.social,
-      risk: AuditRisk.medium, status: AuditStatus.unverified,
-      scenario: 'Otwieranie tablicy, publicznego profilu, zdjęcia oraz zapisanych wpisów.', evidence: ['test/screens/board_navigation_test.dart']),
-  ModuleAuditEntry(
-      id: 'feedback-form', entryPoint: 'ProductFeedbackScreen',
-      sourcePath: 'lib/screens/product_feedback_screen.dart', category: AuditCategory.social,
-      risk: AuditRisk.medium, status: AuditStatus.unverified,
-      scenario: 'Otwarcie prywatnego formularza i wpisanie sugestii.'),
-  ModuleAuditEntry(
-      id: 'trade-following', entryPoint: 'TradeFollowingScreen',
-      sourcePath: 'lib/screens/trade_following_screen.dart', category: AuditCategory.social,
-      risk: AuditRisk.medium, status: AuditStatus.passed,
-      scenario: 'Obserwowanie z profilu, odczyt prywatnej listy i zakończenie obserwowania.',
-      evidence: ['test/screens/board_navigation_test.dart']),
-  ModuleAuditEntry(
-      id: 'trade-contacts', entryPoint: 'TradeContactsScreen',
-      sourcePath: 'lib/screens/trade_contacts_screen.dart', category: AuditCategory.social,
-      risk: AuditRisk.medium, status: AuditStatus.unverified,
-      scenario: 'Rozdzielenie kontaktów i zaproszeń oraz potwierdzenie przyjęcia i wycofania.', evidence: ['test/screens/trade_contacts_test.dart']),
-  ModuleAuditEntry(
-      id: 'pid-reader', entryPoint: 'PidModelPage',
-      sourcePath: 'lib/features/pid_model/pid_model_page.dart', category: AuditCategory.fitter,
-      risk: AuditRisk.medium, status: AuditStatus.unverified,
-      scenario: 'Import schematu oraz zaznaczenie i objaśnienie oznaczenia.', evidence: ['test/features/pid_photo_reader_test.dart']),
-  ModuleAuditEntry(
-      id: 'legacy-corrections', entryPoint: 'CorrectionMemoryScreen',
-      sourcePath: 'lib/screens/correction_memory_screen.dart', category: AuditCategory.ai,
-      risk: AuditRisk.medium, status: AuditStatus.unverified,
-      scenario: 'Kontrola widoku historycznego poza bieżącą nawigacją.'),
+const august2026ModuleManifest = <ModuleAuditEntry>[
   ModuleAuditEntry(
       id: 'railway-account',
       entryPoint: 'AccountScreen',
@@ -99,6 +63,19 @@ const moduleManifest = <ModuleAuditEntry>[
       status: AuditStatus.unverified,
       scenario:
           'Użytkownik wysyła pytanie o spawanie i otrzymuje odpowiedź bez uruchamiania płatnej funkcji.'),
+  ModuleAuditEntry(
+      id: 'assistant-correction-memory',
+      entryPoint: 'CorrectionMemoryScreen',
+      sourcePath: 'lib/screens/correction_memory_screen.dart',
+      category: AuditCategory.ai,
+      risk: AuditRisk.high,
+      status: AuditStatus.unverified,
+      scenario:
+          'Wyświetlenie zapamiętanych poprawek właściwego konta, usunięcie jednej lub wszystkich oraz sprawdzenie izolacji po zmianie konta i restarcie aplikacji.',
+      evidence: [
+        'test/assistant/correction_memory_screen_test.dart: lista i usuwanie poprawek w testowym magazynie',
+        'test/assistant/correction_memory_test.dart: izolacja kont i obsługa błędów magazynu',
+      ]),
   ModuleAuditEntry(
       id: 'database-recovery',
       entryPoint: 'DatabaseRecoveryScreen',
@@ -1682,4 +1659,46 @@ const moduleManifest = <ModuleAuditEntry>[
       risk: AuditRisk.high,
       status: AuditStatus.unverified,
       scenario: 'Użytkownik widzi własne zapisane parametry tandemowe.'),
+];
+
+/// Current screen inventory. The dated report remains reproducible from its
+/// original manifest even when new public screens ship.
+const moduleManifest = <ModuleAuditEntry>[
+  ...august2026ModuleManifest,
+  ModuleAuditEntry(
+      id: 'activity', entryPoint: 'CommunityActivityScreen',
+      sourcePath: 'lib/screens/community_activity_screen.dart', category: AuditCategory.social,
+      risk: AuditRisk.medium, status: AuditStatus.unverified,
+      scenario: 'Pobranie aktywności, odczyt konkretnego wpisu i zapis ustawień odbiorcy.', evidence: ['test/screens/community_activity_test.dart']),
+  ModuleAuditEntry(
+      id: 'trade-board', entryPoint: 'CommunityBoardScreen',
+      sourcePath: 'lib/screens/community_board_screen.dart', category: AuditCategory.social,
+      risk: AuditRisk.medium, status: AuditStatus.unverified,
+      scenario: 'Otwieranie tablicy, publicznego profilu, zdjęcia oraz zapisanych wpisów.', evidence: ['test/screens/board_navigation_test.dart']),
+  ModuleAuditEntry(
+      id: 'feedback-form', entryPoint: 'ProductFeedbackScreen',
+      sourcePath: 'lib/screens/product_feedback_screen.dart', category: AuditCategory.social,
+      risk: AuditRisk.medium, status: AuditStatus.unverified,
+      scenario: 'Otwarcie prywatnego formularza i wpisanie sugestii.'),
+  ModuleAuditEntry(
+      id: 'trade-following', entryPoint: 'TradeFollowingScreen',
+      sourcePath: 'lib/screens/trade_following_screen.dart', category: AuditCategory.social,
+      risk: AuditRisk.medium, status: AuditStatus.passed,
+      scenario: 'Obserwowanie z profilu, odczyt prywatnej listy i zakończenie obserwowania.',
+      evidence: ['test/screens/board_navigation_test.dart']),
+  ModuleAuditEntry(
+      id: 'trade-contacts', entryPoint: 'TradeContactsScreen',
+      sourcePath: 'lib/screens/trade_contacts_screen.dart', category: AuditCategory.social,
+      risk: AuditRisk.medium, status: AuditStatus.unverified,
+      scenario: 'Rozdzielenie kontaktów i zaproszeń oraz potwierdzenie przyjęcia i wycofania.', evidence: ['test/screens/trade_contacts_test.dart']),
+  ModuleAuditEntry(
+    id: 'pid-model',
+    entryPoint: 'PidModelPage',
+    sourcePath: 'lib/features/pid_model/pid_model_page.dart',
+    category: AuditCategory.fitter,
+    risk: AuditRisk.high,
+    status: AuditStatus.domainReview,
+    scenario: 'Otworzenie P&ID, wskazanie rury lub armatury i porównanie oznaczenia z arkuszem źródłowym.',
+    evidence: ['test/pid_details_test.dart', 'test/pid_pump_flow_test.dart', 'test/audit/catalog_navigation_test.dart'],
+  ),
 ];

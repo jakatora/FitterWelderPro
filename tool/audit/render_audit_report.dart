@@ -182,7 +182,7 @@ void main(List<String> args) {
   }
   final file = File(args[1]);
   file.parent.createSync(recursive: true);
-  file.writeAsStringSync(renderAuditReport(moduleManifest));
+  file.writeAsStringSync(renderAuditReport(august2026ModuleManifest));
   stdout.writeln(
-      'Raport częściowy: ${file.path} (${moduleManifest.length} modułów)');
+      'Raport częściowy: ${file.path} (${august2026ModuleManifest.length} modułów)');
 }
