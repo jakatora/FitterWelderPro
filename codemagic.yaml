@@ -176,3 +176,8 @@ workflows:
         auth: integration
         submit_to_testflight: false
         submit_to_app_store: false
+
+  ios-signed-check:
+    <<: *ios_testflight
+    name: iOS signed archive for verification
+    publishing: {}
