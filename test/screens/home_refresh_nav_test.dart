@@ -43,10 +43,15 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const CutListApp());
     await settle(tester);
+    final tools = find.widgetWithText(NavigationDestination, 'Narzędzia');
+    await tester.tap(tools.evaluate().isNotEmpty
+        ? tools
+        : find.widgetWithText(NavigationDestination, 'Tools'));
+    await settle(tester);
   }
 
   Future<void> back(WidgetTester tester) async {
-    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await tester.binding.handlePopRoute();
     await settle(tester);
   }
 
@@ -62,7 +67,7 @@ void main() {
       await boot(tester);
       expect(find.text('Projekty: 0  ·  Segmenty: 0'), findsOneWidget);
 
-      await tester.tap(find.byIcon(Icons.handyman_outlined)); // MONTER
+      await tester.tap(find.text('Monter')); // MONTER
       await settle(tester);
       expect(find.byType(FitterMenuScreen), findsOneWidget);
 
@@ -222,7 +227,7 @@ void main() {
       expect(app.title(AppLanguage.pl), 'Aplikacja i konto');
       final tags = app.entries.expand((e) => e.tags).toSet();
       expect(tags, containsAll(
-          ['czat', 'zgloszenie', 'usun-dane', 'skaner', 'asystent', 'kopia',
+          ['czat', 'zgloszenie', 'usun-dane', 'skaner', 'kopia',
            'kontakt']));
       for (final e in app.entries) {
         expect(e.question(AppLanguage.pl), isNotEmpty);

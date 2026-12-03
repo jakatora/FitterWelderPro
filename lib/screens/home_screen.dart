@@ -835,15 +835,35 @@ class _SectionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if(artwork!=null) {
-      return Card(margin:EdgeInsets.zero,clipBehavior:Clip.antiAlias, child:InkWell(onTap:onTap,child:Container(
-        padding:const EdgeInsets.fromLTRB(14,8,14,12),color:kArc.withValues(alpha:.055),
-        child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          SizedBox(height:58,width:double.infinity,child:Image.asset('assets/workshop/$artwork.png',fit:BoxFit.contain,excludeFromSemantics:true)),
-          const SizedBox(height:4),Text(title,style:Theme.of(context).textTheme.titleMedium),
-          Text(subtitle,style:Theme.of(context).textTheme.bodySmall),
-        ]),
-      )));
+    if (artwork != null) {
+      return Card(
+        margin: EdgeInsets.zero,
+        clipBehavior: Clip.antiAlias,
+        child: Semantics(
+          button: true,
+          child: InkWell(
+            onTap: onTap,
+            child: Container(
+              color: kArc.withValues(alpha: .055),
+              padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    height: 58,
+                    width: double.infinity,
+                    child: Image.asset('assets/workshop/$artwork.png',
+                        fit: BoxFit.contain, excludeFromSemantics: true),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(title, style: Theme.of(context).textTheme.titleMedium),
+                  Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
     }
     return Material(
       color: kCard,

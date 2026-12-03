@@ -112,6 +112,7 @@ void main() {
     await tester.pumpWidget(AppLanguageScope(
       controller: AppLanguageController(AppLanguage.en),
       child: MaterialApp(
+        theme: buildAppTheme(),
         home: ChatScreen(
           loadRooms: () async => const [
             ChatRoom(
@@ -234,29 +235,21 @@ void main() {
     await close(tester);
   });
 
-  group('kontrast w dymkach (WCAG AA 4,5:1)', () {
-    // Własny dymek to fiolet 50% na tle ekranu — kolor, który naprawdę widać.
-    final mineBubble = Color.alphaBlend(kChatMineBubble, kBg);
-
-    test('podpis autora na cudzym dymku', () {
-      expect(_contrast(kChatAuthorName, kCard), greaterThanOrEqualTo(4.5));
-    });
-
-    test('godzina we własnym dymku', () {
-      expect(_contrast(kChatTimeOnMine, mineBubble), greaterThanOrEqualTo(4.5));
-    });
-
-    test('godzina w cudzym dymku', () {
-      expect(_contrast(kChatTimeOnOthers, kCard), greaterThanOrEqualTo(4.5));
-    });
-
-    test('treść we własnym dymku', () {
-      expect(_contrast(kText, mineBubble), greaterThanOrEqualTo(4.5));
-    });
-
-    test('stare wartości były za słabe (3,7:1 i 3,3:1)', () {
-      expect(_contrast(const Color(0xFFAB47BC), kCard), lessThan(4.5));
-      expect(_contrast(kTextMut, mineBubble), lessThan(4.5));
-    });
+  testWidgets('teksty w obu dymkach mają kontrast co najmniej 4,5:1',
+      (tester) async {
+    await openRoom(tester);
+    for (final id in [1, 2]) {
+      final bubble = find.byKey(ValueKey('chat-bubble-$id'));
+      final container = tester.widget<Container>(bubble);
+      final background = (container.decoration! as BoxDecoration).color!;
+      final labels = tester.widgetList<Text>(
+          find.descendant(of: bubble, matching: find.byType(Text)));
+      expect(labels.length, greaterThanOrEqualTo(2));
+      for (final label in labels) {
+        expect(_contrast(label.style!.color!, background),
+            greaterThanOrEqualTo(4.5), reason: label.data);
+      }
+    }
+    await close(tester);
   });
 }

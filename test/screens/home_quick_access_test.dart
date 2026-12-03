@@ -40,13 +40,18 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const CutListApp());
     await settle(tester);
+    final tools = find.widgetWithText(NavigationDestination, 'Narzędzia');
+    await tester.tap(tools.evaluate().isNotEmpty
+        ? tools
+        : find.widgetWithText(NavigationDestination, 'Tools'));
+    await settle(tester);
   }
 
   Finder key(String k) => find.byKey(ValueKey(k));
 
   /// Systemowe „wstecz" — jak przycisk Androida albo gest iOS.
   Future<void> back(WidgetTester tester) async {
-    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await tester.binding.handlePopRoute();
     await settle(tester);
   }
 
@@ -66,8 +71,8 @@ void main() {
       final semantics = tester.ensureSemantics();
       seedFreshInstall();
       await boot(tester);
-      final tile = tester.getSemantics(find.text('MONTER')).getSemanticsData();
-      expect(tile.label, contains('MONTER'));
+      final tile = tester.getSemantics(find.text('Monter')).getSemanticsData();
+      expect(tile.label, contains('Monter'));
       expect(tile.flagsCollection.isButton, isTrue);
       expect(tile.hasAction(SemanticsAction.tap), isTrue);
       semantics.dispose();
@@ -75,9 +80,9 @@ void main() {
     testWidgets('kafle działów prowadzą do narzędzi', (tester) async {
       seedFreshInstall();
       await boot(tester);
-      expect(find.text('MONTER'), findsOneWidget);
-      expect(find.text('SPAWACZ'), findsOneWidget);
-      await tester.tap(find.text('MONTER'));
+      expect(find.text('Monter'), findsOneWidget);
+      expect(find.text('Spawacz'), findsOneWidget);
+      await tester.tap(find.text('Monter'));
       await settle(tester);
       expect(find.byType(FitterMenuScreen), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -89,8 +94,8 @@ void main() {
       await boot(tester);
       tester.view.physicalSize = const Size(320, 800);
       await settle(tester);
-      expect(find.text('MONTER'), findsOneWidget);
-      expect(find.text('SPAWACZ'), findsOneWidget);
+      expect(find.text('Monter'), findsOneWidget);
+      expect(find.text('Spawacz'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -130,12 +135,12 @@ void main() {
       seedOutdatedConsent();
       await boot(tester);
 
-      await tester.tap(find.text('MONTER')); // MONTER
+      await tester.tap(find.text('Monter')); // MONTER
       await settle(tester);
       expect(find.byType(FitterMenuScreen), findsOneWidget);
       await back(tester);
 
-      await tester.tap(find.byIcon(Icons.forum_outlined)); // CZAT
+      await tester.tap(find.text('Społeczność')); // CZAT
       await settle(tester);
       expect(find.byType(ConsentScreen), findsOneWidget);
       expect(find.textContaining('Zmieniliśmy zasady'), findsOneWidget);
@@ -147,7 +152,7 @@ void main() {
       seedFreshInstall();
       await boot(tester);
 
-      await tester.tap(find.byIcon(Icons.forum_outlined)); // CZAT
+      await tester.tap(find.text('Społeczność')); // CZAT
       await settle(tester);
       expect(find.byType(OnboardingNameScreen), findsOneWidget);
 
@@ -164,7 +169,7 @@ void main() {
       seedFreshInstall();
       await boot(tester);
 
-      await tester.tap(find.byIcon(Icons.forum_outlined));
+      await tester.tap(find.text('Społeczność'));
       await settle(tester);
 
       final fields = find.byType(TextField);
@@ -235,7 +240,7 @@ void main() {
         'używanych', (tester) async {
       seedOnboardedUser();
       await boot(tester);
-      expect(find.text('OSTATNIO UŻYWANE'), findsNothing);
+      expect(find.text('Ostatnio używane'), findsNothing);
 
       await tester.enterText(key('home-tool-search'), 'kolan');
       await settle(tester);
@@ -251,7 +256,7 @@ void main() {
       await tester.tap(find.byTooltip('Wyczyść'));
       await settle(tester);
 
-      expect(find.text('OSTATNIO UŻYWANE'), findsOneWidget);
+      expect(find.text('Ostatnio używane'), findsOneWidget);
       expect(key('recent-elbow_takeouts'), findsOneWidget);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getStringList(ToolUsageStore.recentKey), ['elbow_takeouts']);
@@ -296,11 +301,11 @@ void main() {
         ToolUsageStore.recentKey: ['dn_mm', 'pipe_slope'],
       });
       await boot(tester);
-      expect(find.text('PRZYPIĘTE'), findsNothing);
+      expect(find.text('Przypięte'), findsNothing);
 
       await tester.longPress(key('recent-dn_mm'));
       await settle(tester);
-      expect(find.text('PRZYPIĘTE'), findsOneWidget);
+      expect(find.text('Przypięte'), findsOneWidget);
       expect(key('pinned-dn_mm'), findsOneWidget);
       // Przypięte nie dublują się w ostatnio używanych.
       expect(key('recent-dn_mm'), findsNothing);
@@ -310,14 +315,14 @@ void main() {
 
       await tester.longPress(key('pinned-dn_mm'));
       await settle(tester);
-      expect(find.text('PRZYPIĘTE'), findsNothing);
+      expect(find.text('Przypięte'), findsNothing);
       expect(prefs.getStringList(ToolUsageStore.favoritesKey), isEmpty);
     });
 
     testWidgets('Spawacz wyszukuje narzędzia w swoim dziale i wraca do listy', (tester) async {
       seedFreshInstall();
       await boot(tester);
-      await tester.tap(find.text('SPAWACZ'));
+      await tester.tap(find.text('Spawacz'));
       await settle(tester);
       final search = find.widgetWithText(TextField, 'Szukaj w tym dziale');
       await tester.enterText(search, 'rolling offset');
@@ -337,7 +342,7 @@ void main() {
       seedOnboardedUser();
       await boot(tester);
 
-      await tester.tap(find.text('MONTER'));
+      await tester.tap(find.text('Monter'));
       await settle(tester);
       await tester.enterText(find.widgetWithText(TextField, 'Szukaj w tym dziale'), 'rolling offset');
       await settle(tester);
@@ -365,8 +370,8 @@ void main() {
       await tester.tap(find.text('English').last);
       await settle(tester);
 
-      expect(find.text('FITTER'), findsOneWidget);
-      expect(find.text('WELDER'), findsOneWidget);
+      expect(find.text('Fitter'), findsOneWidget);
+      expect(find.text('Welder'), findsOneWidget);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString(AppLanguageController.prefsKey), 'en');
 
@@ -377,6 +382,8 @@ void main() {
           deviceLocale: const Locale('pl', 'PL')));
       expect(AppLanguageController.current, AppLanguage.en);
       await tester.pumpWidget(const CutListApp());
+      await settle(tester);
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Tools'));
       await settle(tester);
       expect(find.text('Hi, Marek'), findsOneWidget);
     });

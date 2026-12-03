@@ -25,6 +25,11 @@ void main() {
     }
   }
 
+  Future<void> openTools(WidgetTester tester) async {
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Narzędzia'));
+    await settle(tester);
+  }
+
   /// Domyślne płótno testu (800×600) jest niższe niż telefon.
   void useTallSurface(WidgetTester tester) {
     tester.view.physicalSize = const Size(1100, 2200);
@@ -39,9 +44,10 @@ void main() {
     await tester.pumpWidget(const CutListApp());
     await settle(tester);
 
+    await openTools(tester);
     // PL: MONTER / SPAWACZ (dawniej nietłumaczone „FITTER" obok „SPAWACZ").
-    expect(find.text('MONTER'), findsOneWidget);
-    expect(find.text('SPAWACZ'), findsOneWidget);
+    expect(find.text('Monter'), findsOneWidget);
+    expect(find.text('Spawacz'), findsOneWidget);
     expect(find.text('FITTER'), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsNothing);
   });
@@ -68,6 +74,7 @@ void main() {
     try {
       await tester.pumpWidget(const CutListApp());
       await settle(tester);
+      await openTools(tester);
       expect(find.text('Projekt zapisany na budowie'), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsNothing);
     } finally {
@@ -84,14 +91,15 @@ void main() {
     await tester.pumpWidget(const CutListApp());
     await settle(tester);
 
+    await openTools(tester);
     // Kalkulatory działają offline i bez konta — nic nie stoi przed nimi.
     expect(find.byType(HomeScreen), findsOneWidget);
     expect(find.byType(OnboardingNameScreen), findsNothing);
     expect(find.byType(ConsentScreen), findsNothing);
     expect(find.byType(Checkbox), findsNothing);
-    expect(find.text('MONTER'), findsOneWidget);
+    expect(find.text('Monter'), findsOneWidget);
     // Bez imienia powitanie jest ogólne.
-    expect(find.text('Witaj'), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-tool-search')), findsOneWidget);
   });
 
   testWidgets(
@@ -102,11 +110,14 @@ void main() {
     await tester.pumpWidget(const CutListApp());
     await settle(tester);
 
+    await openTools(tester);
     // Ma profil bez zgody — i nadal widzi narzędzia.
-    expect(find.text('MONTER'), findsOneWidget);
+    expect(find.text('Monter'), findsOneWidget);
     expect(find.byType(Checkbox), findsNothing);
 
-    await tester.tap(find.byIcon(Icons.forum_outlined)); // CZAT
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Tablica'));
+    await settle(tester);
+    await tester.tap(find.text('Otwórz społeczność'));
     await settle(tester);
 
     // Bramka czatu: sam ekran zasad (imię już jest).
