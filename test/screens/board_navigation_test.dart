@@ -28,7 +28,12 @@ void main() {
     'nickname': 'Anna Mazur',
     'text': 'Przykładowy wpis o kołnierzu',
     'created_at': '2026-12-01T10:00:00Z',
-    'professional_profile': {'profession': 'Monterka'}
+    'professional_profile': {
+      'profession': 'Monterka',
+      'processes': ['TIG', 'MIG'],
+      'experienceYears': 7,
+      'qualifications': 'Spawanie rur'
+    }
   };
   setUp(() {
     reads = [];
@@ -114,10 +119,13 @@ void main() {
     await t.pumpWidget(
         app(const CommunityBoardScreen(section: BoardSection.people)));
     await t.pumpAndSettle();
-    await t.enterText(find.byType(TextField), 'monterka');
+    await t.enterText(find.byType(TextField), 'tig');
     await t.pump();
     await t.tap(find.text('Anna Mazur'));
     await t.pumpAndSettle();
+    expect(find.text('Spawanie rur'), findsOneWidget);
+    expect(find.text('7'), findsOneWidget);
+    expect(find.text('TIG'), findsOneWidget);
     expect(find.text('Przykładowy wpis o kołnierzu'), findsOneWidget);
   });
 }

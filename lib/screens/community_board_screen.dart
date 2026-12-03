@@ -101,11 +101,13 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final active=TickerMode.of(context);
-    if(active && _wasActive==false) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted) _load();});
+    final active = TickerMode.of(context);
+    if (active && _wasActive == false) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _load();
+      });
     }
-    _wasActive=active;
+    _wasActive = active;
   }
 
   Future<void> _bookmarkChanged() async {
@@ -143,6 +145,17 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
     return value is String ? value.trim() : '';
   }
 
+  Iterable<String> _methods(ChatMessage m) {
+    final values = m.professionalProfile?['processes'];
+    return values is List
+        ? values
+            .whereType<String>()
+            .map((v) => v.trim())
+            .where((v) => v.isNotEmpty)
+            .toSet()
+        : const <String>[];
+  }
+
   Widget _avatar(ChatMessage m) {
     final initials = m.nickname
         .trim()
@@ -162,31 +175,77 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
     final tr = context.tr;
     final list =
         _posts.where((p) => p.blockKey == m.blockKey && _visible(p)).toList();
+    final profile = m.professionalProfile;
+    final methods = _methods(m);
+    final qualifications = profile?['qualifications'];
+    final years = profile?['experienceYears'];
     final selected = await showModalBottomSheet<ChatMessage>(
-        context: context,
-        showDragHandle: true,
-        useSafeArea: true,
-        builder: (c) => ListView(
-                shrinkWrap: true,
-                padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
-                children: [
-                  ListTile(
-                      leading: _avatar(m),
-                      title: Text(m.nickname),
-                      subtitle:
-                          _profession(m).isEmpty ? null : Text(_profession(m))),
-                  const Divider(),
-                  Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      child: Text(tr(pl: 'Wpisy na tablicy', en: 'Board posts'),
-                          style: Theme.of(c).textTheme.titleMedium)),
-                  for (final p in list)
-                    ListTile(
-                        title: Text(p.text,
-                            maxLines: 3, overflow: TextOverflow.ellipsis),
-                        trailing: const Icon(Icons.chat_bubble_outline),
-                        onTap: () => Navigator.pop(c, p)),
-                ]));
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      constraints: const BoxConstraints(maxWidth: 620),
+      builder: (c) {
+        final theme = Theme.of(c);
+        return ConstrainedBox(
+          constraints:
+              BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * .8),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+            children: [
+              Row(children: [
+                _avatar(m),
+                const SizedBox(width: 14),
+                Expanded(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                      Text(m.nickname, style: theme.textTheme.titleLarge),
+                      if (_profession(m).isNotEmpty) Text(_profession(m)),
+                    ])),
+                IconButton(
+                    tooltip: MaterialLocalizations.of(c).closeButtonTooltip,
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(c)),
+              ]),
+              if (methods.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Text(tr(pl: 'Metody pracy', en: 'Processes'),
+                    style: theme.textTheme.labelLarge),
+                Wrap(spacing: 8, runSpacing: 4, children: [
+                  for (final method in methods) Chip(label: Text(method)),
+                ]),
+              ],
+              if (years is int && years > 0)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.work_outline),
+                  title: Text(tr(
+                      pl: 'Doświadczenie w latach', en: 'Years of experience')),
+                  subtitle: Text('$years'),
+                ),
+              if (qualifications is String && qualifications.trim().isNotEmpty)
+                ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.workspace_premium_outlined),
+                    title: Text(tr(pl: 'Kwalifikacje', en: 'Qualifications')),
+                    subtitle: Text(qualifications.trim())),
+              const Divider(height: 24),
+              Text(tr(pl: 'Wpisy na tablicy', en: 'Board posts'),
+                  style: theme.textTheme.titleMedium),
+              for (final p in list)
+                ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(p.text,
+                        maxLines: 3, overflow: TextOverflow.ellipsis),
+                    trailing: const Icon(Icons.chat_bubble_outline),
+                    onTap: () => Navigator.pop(c, p)),
+            ],
+          ),
+        );
+      },
+    );
     if (selected != null && mounted && _visible(selected)) {
       await _thread(selected);
     }
@@ -304,9 +363,10 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
       for (final m in rows.reversed) m.blockKey: m
     }
         .values
-        .where((m) => ('${m.nickname} ${_profession(m)}')
-            .toLowerCase()
-            .contains(_query.toLowerCase()))
+        .where((m) =>
+            ('${m.nickname} ${_profession(m)} ${_methods(m).join(' ')}')
+                .toLowerCase()
+                .contains(_query.toLowerCase()))
         .toList()
       ..sort((a, b) => a.nickname.compareTo(b.nickname));
     return Scaffold(
@@ -361,8 +421,8 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                             decoration: InputDecoration(
                                 prefixIcon: const Icon(Icons.search),
                                 labelText: tr(
-                                    pl: 'Osoba lub specjalizacja',
-                                    en: 'Name or trade'))),
+                                    pl: 'Osoba, zawód lub metoda',
+                                    en: 'Name, trade or process'))),
                       if (people) ...[
                         const SizedBox(height: 12),
                         for (final m in authors)
