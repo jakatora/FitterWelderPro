@@ -34,9 +34,10 @@ void main() {
       expect(ids, contains('dn_mm'));
       expect(ids, isNot(contains('pipe_supports')));
     });
-    test('AI finds the assistant without matching stainless: $language', () {
+    test('AI finds the available AI tools without matching stainless: $language', () {
       final ids = searchTools('AI', language).map((h) => h.tool.id).toList();
-      expect(ids, contains('assistant'));
+      expect(ids, containsAll(['iso_scanner', 'weld_defects']));
+      expect(ids, isNot(contains('assistant')));
       expect(ids, isNot(contains('filler_selector')));
     });
   }

@@ -16,6 +16,10 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
   int? _cursor;
   List<int> _saved = [];
   String _query = '';
+  bool _onlyContacts = false, _contactsFailed = false, _contactsLoading = false;
+  List<TradeContact> _contacts = [];
+  int _contactRequest = 0;
+
   bool _saving = false;
   int _request = 0;
   bool _loading = true, _failed = false;
@@ -34,6 +38,12 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
     if (_revision == _account.sessionRevision) return;
     _revision = _account.sessionRevision;
     _posts = [];
+    _contacts = [];
+    _onlyContacts = false;
+    _contactsFailed = false;
+    _contactsLoading = false;
+    _query = '';
+    _contactRequest++;
     _saved = [];
     _cursor = null;
     _load();
@@ -48,6 +58,9 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
 
   Future<void> _load({bool older = false}) async {
     if (older && (_loading || _cursor == null)) return;
+    if (!older && widget.section == BoardSection.people) {
+      unawaited(_loadContacts());
+    }
     final req = ++_request;
     setState(() {
       _loading = true;
@@ -156,20 +169,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
         : const <String>[];
   }
 
-  Widget _avatar(ChatMessage m) {
-    final initials = m.nickname
-        .trim()
-        .split(RegExp(r'\s+'))
-        .where((s) => s.isNotEmpty)
-        .take(2)
-        .map((s) => s.characters.first)
-        .join();
-    return CircleAvatar(
-        backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-        foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
-        child: Text(initials,
-            style: const TextStyle(fontWeight: FontWeight.w700)));
-  }
+  Widget _avatar(ChatMessage m) => TradeAvatar(m.nickname);
 
   Future<bool> _contactAccount() async {
     if (_account.account == null) {
@@ -177,6 +177,39 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
           context, MaterialPageRoute(builder: (_) => const AccountScreen()));
     }
     return mounted && _account.account != null;
+  }
+
+  Future<void> _loadContacts() async {
+    final request = ++_contactRequest;
+    if (_account.account == null) return;
+    setState(() => _contactsLoading = true);
+    try {
+      await BlockedUsers.instance.load();
+      final contacts = await TradeContacts.load();
+      if (!mounted || request != _contactRequest) return;
+      setState(() {
+        _contacts = contacts
+            .where((c) => !BlockedUsers.instance.isBlockedAny([c.authorId]))
+            .toList();
+        _contactsFailed = false;
+      });
+    } catch (_) {
+      if (mounted && request == _contactRequest)
+        setState(() => _contactsFailed = true);
+    } finally {
+      if (mounted && request == _contactRequest)
+        setState(() => _contactsLoading = false);
+    }
+  }
+
+  Future<void> _openContacts({String? contactId}) async {
+    if (!await _contactAccount() || !mounted) return;
+    await Navigator.push(
+        context,
+        MaterialPageRoute(
+            builder: (_) => TradeContactsScreen(
+                invitationsOnly: contactId == null, contactId: contactId)));
+    if (mounted) await _loadContacts();
   }
 
   Future<void> _activity() async {
@@ -414,16 +447,36 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
     final colors = Theme.of(context).colorScheme;
     final people = widget.section == BoardSection.people;
     final feed = widget.section == BoardSection.feed;
-    final authors = <String, ChatMessage>{
-      for (final m in rows.reversed) m.blockKey: m
+    final authors = {for (final post in rows.reversed) post.blockKey: post};
+    final accepted = {
+      for (final c in _contacts.where((c) => c.accepted)) c.authorId: c
+    };
+    final incoming = _contacts.where((c) => !c.accepted && !c.outgoing).length;
+    final peopleRows =
+        <({String name, String profession, VoidCallback open})>[];
+    if (people) {
+      final keys = {if (!_onlyContacts) ...authors.keys, ...accepted.keys};
+      for (final id in keys) {
+        final post = authors[id];
+        final contact = accepted[id];
+        final name = contact?.name ?? post!.nickname;
+        final profession =
+            post == null ? contact!.profession : _profession(post);
+        final methods = post == null ? '' : _methods(post).join(' ');
+        if (!('$name $profession $methods')
+            .toLowerCase()
+            .contains(_query.toLowerCase())) continue;
+        peopleRows.add((
+          name: name,
+          profession: profession,
+          open: () => _onlyContacts || post == null
+              ? _openContacts(contactId: contact!.id)
+              : _author(post)
+        ));
+      }
+      peopleRows
+          .sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     }
-        .values
-        .where((m) =>
-            ('${m.nickname} ${_profession(m)} ${_methods(m).join(' ')}')
-                .toLowerCase()
-                .contains(_query.toLowerCase()))
-        .toList()
-      ..sort((a, b) => a.nickname.compareTo(b.nickname));
     return Scaffold(
         appBar: workshopAppBar(context,
             title: const Text('Fitter Welder Pro'),
@@ -473,51 +526,96 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                                       tr(pl: 'Dodaj wpis', en: 'Create post'))),
                           ]),
                       const SizedBox(height: 14),
-                      if (people)
-                        ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: const Icon(Icons.people_outline),
-                            title: Text(
-                                tr(pl: 'Moje kontakty', en: 'My contacts')),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: () async {
-                              if (await _contactAccount() && context.mounted) {
-                                await Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                        builder: (_) =>
-                                            const TradeContactsScreen()));
-                              }
-                            }),
-                      if (people)
-                        TextField(
-                            onChanged: (value) =>
-                                setState(() => _query = value.trim()),
-                            decoration: InputDecoration(
-                                prefixIcon: const Icon(Icons.search),
-                                labelText: tr(
-                                    pl: 'Osoba, zawód lub metoda',
-                                    en: 'Name, trade or process'))),
                       if (people) ...[
+                        Card(
+                            child: ListTile(
+                          leading: const Icon(Icons.mail_outline),
+                          title: Text(tr(pl: 'Zaproszenia', en: 'Invitations')),
+                          trailing:
+                              Row(mainAxisSize: MainAxisSize.min, children: [
+                            if (incoming > 0)
+                              Badge.count(
+                                  count: incoming,
+                                  backgroundColor: colors.primaryContainer,
+                                  textColor: colors.onPrimaryContainer),
+                            const Icon(Icons.chevron_right),
+                          ]),
+                          onTap: () => _openContacts(),
+                        )),
                         const SizedBox(height: 12),
-                        for (final m in authors)
+                        TextField(
+                          key: ValueKey(_revision),
+                          onChanged: (value) =>
+                              setState(() => _query = value.trim()),
+                          decoration: InputDecoration(
+                              prefixIcon: const Icon(Icons.search),
+                              labelText: tr(
+                                  pl: 'Osoba, zawód lub metoda',
+                                  en: 'Name, trade or process')),
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(spacing: 8, runSpacing: 4, children: [
+                          for (final own in [false, true])
+                            ChoiceChip(
+                                showCheckmark: false,
+                                selected: _onlyContacts == own,
+                                label: Text(own
+                                    ? tr(pl: 'Moje kontakty', en: 'My contacts')
+                                    : tr(pl: 'Wszyscy', en: 'Everyone')),
+                                onSelected: (_) async {
+                                  if (own &&
+                                      (!await _contactAccount() || !mounted))
+                                    return;
+                                  if (mounted)
+                                    setState(() => _onlyContacts = own);
+                                }),
+                        ]),
+                        const SizedBox(height: 10),
+                        if (_contactsFailed)
+                          ListTile(
+                              title: Text(tr(
+                                  pl: 'Nie udało się odświeżyć kontaktów.',
+                                  en: 'Could not refresh contacts.')),
+                              trailing: IconButton(
+                                  tooltip: tr(pl: 'Ponów', en: 'Retry'),
+                                  icon: const Icon(Icons.refresh),
+                                  onPressed: _loadContacts)),
+                        if (peopleRows.isNotEmpty)
                           Card(
-                              child: ListTile(
-                                  leading: _avatar(m),
-                                  title: Text(m.nickname),
-                                  subtitle: _profession(m).isEmpty
+                              child: Column(children: [
+                            for (final (index, person)
+                                in peopleRows.indexed) ...[
+                              if (index > 0) const Divider(height: 1),
+                              ListTile(
+                                  leading: TradeAvatar(person.name),
+                                  title: Text(person.name,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleMedium),
+                                  subtitle: person.profession.isEmpty
                                       ? null
-                                      : Text(_profession(m)),
+                                      : Text(person.profession),
                                   trailing: const Icon(Icons.chevron_right),
-                                  onTap: () => _author(m))),
-                        if (!_loading && !_failed && authors.isEmpty)
+                                  onTap: person.open),
+                            ]
+                          ])),
+                        if (!_loading &&
+                            !_failed &&
+                            !_contactsLoading &&
+                            !_contactsFailed &&
+                            peopleRows.isEmpty)
                           Padding(
                               padding: const EdgeInsets.all(16),
-                              child: Text(tr(
-                                  pl: 'Brak pasujących autorów w odczytanych wpisach.',
-                                  en: 'No matching authors in the loaded posts.'))),
+                              child: Text(_onlyContacts && _query.isEmpty
+                                  ? tr(
+                                      pl: 'Nie masz jeszcze kontaktów.',
+                                      en: 'No contacts yet.')
+                                  : tr(
+                                      pl: 'Brak pasujących osób.',
+                                      en: 'No matching people.'))),
                       ],
-                      if (_loading) const LinearProgressIndicator(),
+                      if (_loading || (people && _contactsLoading))
+                        const LinearProgressIndicator(),
                       if (_failed)
                         ListTile(
                             title: Text(tr(
@@ -656,7 +754,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                                                   '${tr(pl: "Komentarze", en: "Comments")} · ${m.comments}'))
                                         ])
                                       ]))),
-                      if (_cursor != null)
+                      if (_cursor != null && (!people || !_onlyContacts))
                         OutlinedButton(
                             onPressed:
                                 _loading ? null : () => _load(older: true),

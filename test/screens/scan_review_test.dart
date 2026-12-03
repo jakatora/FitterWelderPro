@@ -372,10 +372,10 @@ void main() {
     // Czekamy, az cut lista sie pojawi, zamiast zakladac stale opoznienie:
     // pod obciazeniem calej suity (wspoldzielona baza sqflite_ffi) przejscie
     // trwa dluzej niz przy uruchomieniu tego pliku osobno.
-    for (var i = 0; i < 40 && find.text('CUT LIST').evaluate().isEmpty; i++) {
+    for (var i = 0; i < 40 && find.text('Lista cięć').evaluate().isEmpty; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
-    expect(find.text('CUT LIST'), findsOneWidget,
+    expect(find.text('Lista cięć'), findsOneWidget,
         reason: 'monter mial wyladowac na cut liscie po zapisie');
     await _settle(tester);
     expect(find.text('Sprawdź skan'), findsNothing);

@@ -224,6 +224,10 @@ void main() {
       // Po usunięciu danych aplikacja wraca na ekran główny, a nie do
       // formularza imienia: kalkulatory działają bez konta, o imię i zasady
       // zapyta dopiero czat.
+      await tester.tap(find.text('Got it'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tools'));
+      await tester.pumpAndSettle();
       expect(find.byType(HomeScreen), findsOneWidget);
       expect(find.byType(OnboardingNameScreen), findsNothing);
     });

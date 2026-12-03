@@ -236,7 +236,7 @@ void main() {
         (tester) async {
       await _pumpTall(tester, const WelderPipesScreen());
       await _openGasTab(tester);
-      await tester.tap(find.text('Set Q (golden middle)'));
+      await tester.tap(find.text('Use calculated flow'));
       await tester.pumpAndSettle();
       expect(
           tester.widget<TextField>(_field('Internal gas flow Q [L/min]'))

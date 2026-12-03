@@ -1,3 +1,4 @@
+import '../widgets/trade_avatar.dart';
 import 'community_activity_screen.dart';
 import 'trade_contacts_screen.dart';
 import '../services/trade_contacts.dart';

@@ -83,7 +83,8 @@ void main() {
     await _settle(tester);
     await tester.pumpAndSettle();
 
-    expect(find.text('Zmiana stempla JK-014 → JK-015'), findsOneWidget);
+    expect(find.text('Zmienić stempel?'), findsOneWidget);
+    expect(find.textContaining('Obecny: JK-014\nNowy: JK-015'), findsOneWidget);
     expect(find.textContaining('Certyfikatów ze stemplem JK-014: 1'),
         findsOneWidget);
     expect(find.textContaining('Spoin w dzienniku ze stemplem JK-014: 1'),

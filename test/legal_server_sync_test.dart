@@ -31,11 +31,9 @@ String _all(LegalDocument d) =>
     [d.intro, for (final s in d.sections) '${s.heading}\n${s.body}'].join('\n');
 
 void main() {
-  test('wersja zasad podniesiona do 6 z datą zmiany (skaner + asystent)', () {
-    expect(kLegalVersion, 6);
-    // 2026-09-26: doprecyzowania bez ponownej akceptacji (imię na czacie,
-    // kopia Androida, moderacja) — patrz nagłówek legal_texts.dart.
-    expect(kLegalUpdated, '2026-10-22');
+  test('wersja i data zasad przekazywanych przy rejestracji', () {
+    expect(kLegalVersion, 7);
+    expect(kLegalUpdated, '2026-11-03');
   });
 
   testWidgets('polityka PL: skaner rysunków — serwer, Anthropic, bez zapisu',
@@ -49,38 +47,24 @@ void main() {
     expect(text, isNot(contains('skaner rysunków są w tej wersji WYŁĄCZONE')));
   });
 
-  testWidgets(
-      'polityka PL: asystent — Wykonaj lokalnie, Odpowiedz przez serwer',
-      (tester) async {
+  testWidgets('polityka PL opisuje widoczność wpisów i powiadomienia', (tester) async {
     final text = _all(await _build(tester, AppLanguage.pl, privacyPolicy));
-    expect(text, contains('Asystent AI'));
-    expect(text, contains('udostępnione pola widocznego kalkulatora'));
-    expect(text, contains('natywny wynik wyświetlony'));
-    expect(text, contains('mogą zostać dołączone do pytania'));
-    expect(text, contains('„Wykonaj"'));
-    expect(text, contains('„Odpowiedz"'));
-    expect(text, contains('rozpoznaje polecenia na telefonie'));
-    expect(text, contains('Google'));
-    expect(text, contains('Apple'));
-    expect(text, contains('tylko po naciśnięciu'));
-    expect(text, contains('Nie zapisujemy treści pytań'));
+    expect(text, contains('Wpisy, dołączone zdjęcia i komentarze z nazwą z konta są publiczne'));
+    expect(text, contains('Powiadomienia i zaproszenia są widoczne na Twoim koncie'));
+    expect(text, contains('Jeśli włączysz powiadomienia telefonu, serwer zapisze token urządzenia'));
+    expect(text, contains('wyłączenie powiadomień'));
+    expect(text, contains('prywatnie właścicielowi'));
   });
 
-  testWidgets('polityka EN: scanner and assistant say the same',
-      (tester) async {
+  testWidgets('polityka EN opisuje skaner, widoczność zdjęć i dobrowolny push', (tester) async {
     final text = _all(await _build(tester, AppLanguage.en, privacyPolicy));
-    expect(text, contains('Drawing scanner'));
     expect(text, contains('The server does not store the photo or the result'));
     expect(text, contains('daily limit'));
-    expect(text, contains('AI assistant'));
-    expect(text, contains('shared inputs of the visible calculator'));
-    expect(text, contains('native result displayed'));
-    expect(text, contains('may be included in the question'));
-    expect(text, contains('"Do"'));
-    expect(text, contains('"Answer"'));
-    expect(text, contains('Google'));
-    expect(text, contains('only when you press'));
-    expect(text, contains('Anthropic'));
+    expect(text, contains('Posts, attached photos and comments are public'));
+    expect(text, contains('Notifications and contact invitations appear in your account'));
+    expect(text, contains('If you enable phone notifications, the server stores a device token'));
+    expect(text, contains('turn off phone notifications'));
+    expect(text, contains('privately to the owner'));
   });
 
   testWidgets('regulamin: wyniki skanera i asystenta trzeba sprawdzić',

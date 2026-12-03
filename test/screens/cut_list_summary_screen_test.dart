@@ -245,7 +245,7 @@ void main() {
     expect(paths, hasLength(1));
     expect(paths.single, matches(RegExp(r'CutList_Lacznik_zolc_\d{8}-\d{4}\.csv$')));
     expect(args['mimeTypes'], ['text/csv']);
-    expect(args['subject'], 'CUT LIST — Łącznik żółć');
+    expect(args['subject'], 'Lista cięć — Łącznik żółć');
 
     late List<int> bytes;
     await tester.runAsync(() async {

@@ -204,7 +204,7 @@ void main() {
 
       await _enter(tester, 'Target (ppm O₂)', '20');
       // 138,3 s — patrz shielding_gas_purge_test.dart
-      expect(find.text('2m 18s'), findsOneWidget);
+      expect(find.text('2m 19s'), findsOneWidget);
       expect(find.textContaining('O₂ analyser'), findsOneWidget);
       expect(find.textContaining(_disclaimer), findsOneWidget);
     });

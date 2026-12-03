@@ -1,3 +1,4 @@
+import '../widgets/trade_avatar.dart';
 import 'package:flutter/material.dart';
 import '../services/trade_contacts.dart';
 import '../services/blocked_users.dart';
@@ -6,7 +7,10 @@ import '../widgets/workspace_body.dart';
 import '../i18n/app_language.dart';
 
 class TradeContactsScreen extends StatefulWidget {
-  const TradeContactsScreen({super.key});
+  const TradeContactsScreen(
+      {super.key, this.invitationsOnly = false, this.contactId});
+  final bool invitationsOnly;
+  final String? contactId;
   @override
   State<TradeContactsScreen> createState() => _TradeContactsState();
 }
@@ -86,20 +90,25 @@ class _TradeContactsState extends State<TradeContactsScreen> {
   @override
   Widget build(BuildContext context) {
     final tr = context.tr, theme = Theme.of(context);
+    final visible = contacts.where((c) =>
+        (!widget.invitationsOnly || !c.accepted) &&
+        (widget.contactId == null || c.id == widget.contactId));
     final groups = [
       (
         tr(pl: 'Otrzymane zaproszenia', en: 'Received invitations'),
-        contacts.where((c) => !c.accepted && !c.outgoing)
+        visible.where((c) => !c.accepted && !c.outgoing)
       ),
-      (tr(pl: 'Kontakty', en: 'Contacts'), contacts.where((c) => c.accepted)),
+      (tr(pl: 'Kontakty', en: 'Contacts'), visible.where((c) => c.accepted)),
       (
         tr(pl: 'Wysłane zaproszenia', en: 'Sent invitations'),
-        contacts.where((c) => !c.accepted && c.outgoing)
+        visible.where((c) => !c.accepted && c.outgoing)
       )
     ];
     return Scaffold(
         appBar: workshopAppBar(context,
-            title: Text(tr(pl: 'Moje kontakty', en: 'My contacts'))),
+            title: Text(widget.invitationsOnly
+                ? tr(pl: 'Zaproszenia', en: 'Invitations')
+                : tr(pl: 'Moje kontakty', en: 'My contacts'))),
         body: WorkspaceBody(
             maxWidth: 720,
             child: RefreshIndicator(
@@ -118,7 +127,7 @@ class _TradeContactsState extends State<TradeContactsScreen> {
                                 tooltip: tr(pl: 'Ponów', en: 'Retry'),
                                 icon: const Icon(Icons.refresh),
                                 onPressed: load)),
-                      if (!failed && !loading && contacts.isEmpty)
+                      if (!failed && !loading && visible.isEmpty)
                         Padding(
                             padding: const EdgeInsets.symmetric(vertical: 32),
                             child: Column(children: [
@@ -126,9 +135,13 @@ class _TradeContactsState extends State<TradeContactsScreen> {
                                   size: 42, color: theme.colorScheme.primary),
                               const SizedBox(height: 12),
                               Text(
-                                  tr(
-                                      pl: 'Nie masz jeszcze kontaktów',
-                                      en: 'No contacts yet'),
+                                  widget.invitationsOnly
+                                      ? tr(
+                                          pl: 'Brak zaproszeń',
+                                          en: 'No invitations')
+                                      : tr(
+                                          pl: 'Nie masz jeszcze kontaktów',
+                                          en: 'No contacts yet'),
                                   style: theme.textTheme.titleMedium),
                               const SizedBox(height: 6),
                               Text(
@@ -152,12 +165,7 @@ class _TradeContactsState extends State<TradeContactsScreen> {
                                             CrossAxisAlignment.start,
                                         children: [
                                           Row(children: [
-                                            CircleAvatar(
-                                                child: Text(c.name
-                                                    .trim()
-                                                    .characters
-                                                    .take(1)
-                                                    .toString())),
+                                            TradeAvatar(c.name),
                                             const SizedBox(width: 12),
                                             Expanded(
                                                 child: Column(

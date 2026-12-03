@@ -22,15 +22,15 @@ void main() {
         },
       ),
     ));
-    await tester.tap(find.text('Użyj tej bazy / Use this database').first);
+    await tester.tap(find.text('Użyj tej bazy').first);
     await tester.pumpAndSettle();
     expect(chosen, isNull);
-    await tester.tap(find.text('Anuluj / Cancel'));
+    await tester.tap(find.text('Anuluj'));
     await tester.pumpAndSettle();
     expect(chosen, isNull);
-    await tester.tap(find.text('Użyj tej bazy / Use this database').last);
+    await tester.tap(find.text('Użyj tej bazy').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Wybierz / Select'));
+    await tester.tap(find.text('Wybierz'));
     await tester.pumpAndSettle();
     expect(chosen, 'C:/second');
     expect(acknowledged, ['C:/first', 'C:/second']);
@@ -53,15 +53,15 @@ void main() {
       ),
     ));
     expect(find.text('Baza nie została rozpoznana'), findsOneWidget);
-    await tester.tap(find.text('Znajdź plik bazy / Find database file'));
+    await tester.tap(find.text('Znajdź plik bazy'));
     await tester.pumpAndSettle();
-    expect(find.text('Wybierz plik cutlist.db. / Select the cutlist.db file.'),
+    expect(find.text('Wybierz plik cutlist.db.'),
         findsOneWidget);
     expect(selected, isNull);
     file = p.join(moved, 'cutlist.db');
-    await tester.tap(find.text('Znajdź plik bazy / Find database file'));
+    await tester.tap(find.text('Znajdź plik bazy'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Wybierz / Select'));
+    await tester.tap(find.text('Wybierz'));
     await tester.pumpAndSettle();
     expect(selected, moved);
   });

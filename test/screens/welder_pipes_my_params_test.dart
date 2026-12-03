@@ -7,6 +7,7 @@
 //    „Zatwierdzone".
 
 import 'package:flutter/material.dart';
+import 'package:cut_list_app/widgets/workshop_form_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -129,18 +130,18 @@ void main() {
     await tester.tap(find.text('MMA (elektroda otulona) | CS | Ø— × t5.00'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.text('Moje parametry - podgląd/edycja'), findsOneWidget);
+    expect(find.text('Edytuj parametry rury'), findsOneWidget);
     // Metoda w oknie edycji to nadal MMA, nie „TIG z drutem".
     expect(
         find.descendant(
-            of: find.byType(AlertDialog),
+            of: find.byType(WorkshopFormDialog),
             matching: find.text('MMA (elektroda otulona)')),
         findsOneWidget);
 
     // Uzupełnienie średnicy i zapis — metoda i puste gazy zostają.
     await tester.enterText(
         find.descendant(
-            of: find.byType(AlertDialog),
+            of: find.byType(WorkshopFormDialog),
             matching: find.byWidgetPredicate((w) =>
                 w is TextField &&
                 w.decoration?.labelText == 'Średnica rury OD [mm]')),

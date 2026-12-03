@@ -160,7 +160,7 @@ void main() {
           summary: s,
           english: false,
         ),
-        'CUT LIST — Linia DN100\n'
+        'Lista cięć — Linia DN100\n'
         'Materiał: CS  Sztanga: 6000 mm  Rzaz: 3.0 mm\n'
         '\n'
         'Ø114.3 × 6.02:\n'
@@ -180,7 +180,7 @@ void main() {
           summary: s,
           english: true,
         ),
-        'CUT LIST — Line 7\n'
+        'Cut list — Line 7\n'
         'Material: SS  Stock: 6000 mm  Kerf: 3.0 mm\n'
         '\n'
         'WARNING: S01: piece 7000 mm is longer than the 6000 mm stock bar — '
@@ -227,7 +227,7 @@ void main() {
           identity: const ProjectIdentity(
               lineNo: 'DN100-CWS-1234', isoNo: 'ISO-7', isoRev: 'B'),
         ),
-        'CUT LIST — Linia DN100\n'
+        'Lista cięć — Linia DN100\n'
         'Linia: DN100-CWS-1234 · ISO: ISO-7 rew. B\n'
         'Materiał: CS  Sztanga: 6000 mm  Rzaz: 3.0 mm\n'
         '\n'

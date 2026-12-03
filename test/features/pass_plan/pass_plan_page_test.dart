@@ -150,7 +150,7 @@ void main() {
     await _pump(tester);
     await _reveal(tester, 'pp-passes');
     expect(_in('pp-passes', '4'), findsOneWidget);
-    expect(_inContaining('pp-passes', 'CZAS ZŁĄCZA 44 MIN'), findsOneWidget);
+    expect(_inContaining('pp-passes', 'czas złącza 44 min'), findsOneWidget);
     await _reveal(tester, 'pp-layer-root');
     expect(_inContaining('pp-layer-root', 'Grań · TIG, pręt Ø2,4'),
         findsOneWidget);

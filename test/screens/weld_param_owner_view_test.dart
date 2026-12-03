@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:cut_list_app/widgets/workshop_form_dialog.dart';
 import 'package:cut_list_app/app_navigator.dart';
 import 'package:cut_list_app/database/db.dart';
 import 'package:cut_list_app/database/weld_param_dao.dart';
@@ -110,10 +111,11 @@ void main() {
         await tester.tap(find.byTooltip('Usuń'));
       }
       await settle(tester);
-      expect(find.byType(AlertDialog), findsOneWidget);
+      final dialog = find.byType(mode == 'delete' ? AlertDialog : WorkshopFormDialog);
+      expect(dialog, findsOneWidget);
       await tester.runAsync(() => account.signIn('B', 'fixture-password'));
       await settle(tester);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(dialog, findsNothing);
       expect(find.textContaining('private-a'), findsNothing);
       expect(find.textContaining('private-b'), findsOneWidget);
       expect(

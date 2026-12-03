@@ -130,8 +130,11 @@ class _ActivityState extends State<CommunityActivityScreen> {
       if (item.postId != null) {
         await widget.openPost(item.postId!);
       } else {
-        await Navigator.push(context,
-            MaterialPageRoute(builder: (_) => const TradeContactsScreen()));
+        await Navigator.push(
+            context,
+            MaterialPageRoute(
+                builder: (_) => TradeContactsScreen(
+                    invitationsOnly: item.kind == 'invite')));
       }
     } catch (_) {
       if (mounted)

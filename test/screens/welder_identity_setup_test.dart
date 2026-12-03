@@ -68,7 +68,7 @@ void main() {
     // Stare pola zniknęły z formularza; nazwa jest poprawna.
     expect(find.textContaining('WPQR'), findsNothing);
     expect(
-        find.text('Uprawnienia spawacza (ISO 9606-1 / ASME WPQ)'), findsOneWidget);
+        find.text('Uprawnienia spawacza'), findsOneWidget);
     expect(find.byKey(const ValueKey('identity-open-qualifications')),
         findsOneWidget);
 

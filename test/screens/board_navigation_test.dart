@@ -1,6 +1,7 @@
 import 'package:cut_list_app/services/premium_service.dart';
 import 'package:cut_list_app/services/blocked_users.dart';
 import 'dart:convert';
+import '../support/test_account.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -127,5 +128,70 @@ void main() {
     expect(find.text('7'), findsOneWidget);
     expect(find.text('TIG'), findsOneWidget);
     expect(find.text('Przykładowy wpis o kołnierzu'), findsOneWidget);
+  });
+  testWidgets(
+      'kontakty bez wpisu są wyszukiwalne, przyjęcie zaproszenia odświeża widok',
+      (t) async {
+    await seedSignedInAccount();
+    var accepted = false;
+    ApiClient.instance.debugSetClient(MockClient((r) async {
+      final path = r.url.path;
+      if (path.endsWith('/reply')) {
+        expect(jsonDecode(r.body)['action'], 'accept');
+        accepted = true;
+        return http.Response('{}', 200);
+      }
+      final data = path.endsWith('/contacts')
+          ? {
+              'contacts': [
+                {
+                  'id': 'c1',
+                  'author_id': 'u2',
+                  'name': 'Jan Lis',
+                  'profession': 'Spawacz TIG',
+                  'state': 'accepted'
+                },
+                {
+                  'id': 'c2',
+                  'author_id': 'u3',
+                  'name': 'Ola Wrona',
+                  'profession': 'Kontrolerka jakości',
+                  'state': accepted ? 'accepted' : 'pending'
+                },
+              ]
+            }
+          : {
+              'messages': [post]
+            };
+      return http.Response.bytes(utf8.encode(jsonEncode(data)), 200,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+    }));
+    await t.pumpWidget(
+        app(const CommunityBoardScreen(section: BoardSection.people)));
+    await t.pumpAndSettle();
+    expect(find.text('Anna Mazur'), findsOneWidget);
+    expect(find.text('Jan Lis'), findsOneWidget);
+    expect(find.text('Ola Wrona'), findsNothing);
+    await t.tap(find.text('Moje kontakty'));
+    await t.pumpAndSettle();
+    expect(find.text('Anna Mazur'), findsNothing);
+    await t.enterText(find.byType(TextField), 'TIG');
+    await t.pump();
+    expect(find.text('Jan Lis'), findsOneWidget);
+    await t.enterText(find.byType(TextField), '');
+    await t.tap(find.text('Zaproszenia'));
+    await t.pumpAndSettle();
+    expect(find.text('Jan Lis'), findsNothing);
+    expect(find.text('Ola Wrona'), findsOneWidget);
+    await t.tap(find.text('Akceptuj'));
+    await t.pumpAndSettle();
+    expect(find.text('Brak zaproszeń'), findsOneWidget);
+    await t.tap(find.byTooltip(
+        MaterialLocalizations.of(t.element(find.text('Brak zaproszeń')))
+            .backButtonTooltip));
+    await t.pumpAndSettle();
+    expect(find.text('Ola Wrona'), findsOneWidget);
+    expect(find.text('Jan Lis'), findsOneWidget);
+    expect(accepted, isTrue);
   });
 }

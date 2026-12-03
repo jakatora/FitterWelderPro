@@ -63,10 +63,9 @@ void main() {
   testWidgets('treść P-No 8 odsyła do WPS, nie zakazuje N₂', (tester) async {
     await _pump(tester);
     await tester.scrollUntilVisible(find.text('316 / 316L'), 150,
-        scrollable: find
-            .ancestor(
-                of: find.text('A106 B'), matching: find.byType(Scrollable))
-            .first);
+        scrollable: find.descendant(
+            of: find.byKey(const ValueKey('checklist-material-options')),
+            matching: find.byType(Scrollable)));
     await tester.pumpAndSettle();
     await tester.tap(find.text('316 / 316L'));
     await tester.pumpAndSettle();
