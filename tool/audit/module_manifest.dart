@@ -37,6 +37,36 @@ class ModuleAuditEntry {
 
 const moduleManifest = <ModuleAuditEntry>[
   ModuleAuditEntry(
+      id: 'activity', entryPoint: 'CommunityActivityScreen',
+      sourcePath: 'lib/screens/community_activity_screen.dart', category: AuditCategory.social,
+      risk: AuditRisk.medium, status: AuditStatus.unverified,
+      scenario: 'Pobranie aktywności, odczyt konkretnego wpisu i zapis ustawień odbiorcy.', evidence: ['test/screens/community_activity_test.dart']),
+  ModuleAuditEntry(
+      id: 'trade-board', entryPoint: 'CommunityBoardScreen',
+      sourcePath: 'lib/screens/community_board_screen.dart', category: AuditCategory.social,
+      risk: AuditRisk.medium, status: AuditStatus.unverified,
+      scenario: 'Otwieranie tablicy, publicznego profilu, zdjęcia oraz zapisanych wpisów.', evidence: ['test/screens/board_navigation_test.dart']),
+  ModuleAuditEntry(
+      id: 'feedback-form', entryPoint: 'ProductFeedbackScreen',
+      sourcePath: 'lib/screens/product_feedback_screen.dart', category: AuditCategory.social,
+      risk: AuditRisk.medium, status: AuditStatus.unverified,
+      scenario: 'Otwarcie prywatnego formularza i wpisanie sugestii.'),
+  ModuleAuditEntry(
+      id: 'trade-contacts', entryPoint: 'TradeContactsScreen',
+      sourcePath: 'lib/screens/trade_contacts_screen.dart', category: AuditCategory.social,
+      risk: AuditRisk.medium, status: AuditStatus.unverified,
+      scenario: 'Rozdzielenie kontaktów i zaproszeń oraz potwierdzenie przyjęcia i wycofania.', evidence: ['test/screens/trade_contacts_test.dart']),
+  ModuleAuditEntry(
+      id: 'pid-reader', entryPoint: 'PidModelPage',
+      sourcePath: 'lib/features/pid_model/pid_model_page.dart', category: AuditCategory.fitter,
+      risk: AuditRisk.medium, status: AuditStatus.unverified,
+      scenario: 'Import schematu oraz zaznaczenie i objaśnienie oznaczenia.', evidence: ['test/features/pid_photo_reader_test.dart']),
+  ModuleAuditEntry(
+      id: 'legacy-corrections', entryPoint: 'CorrectionMemoryScreen',
+      sourcePath: 'lib/screens/correction_memory_screen.dart', category: AuditCategory.ai,
+      risk: AuditRisk.medium, status: AuditStatus.unverified,
+      scenario: 'Kontrola widoku historycznego poza bieżącą nawigacją.'),
+  ModuleAuditEntry(
       id: 'railway-account',
       entryPoint: 'AccountScreen',
       sourcePath: 'lib/screens/account_screen.dart',

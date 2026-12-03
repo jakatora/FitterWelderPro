@@ -178,6 +178,46 @@ workflows:
         submit_to_app_store: false
 
   ios-signed-check:
-    <<: *ios_testflight
     name: iOS signed archive for verification
-    publishing: {}
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      flutter: 3.47.5
+      xcode: latest
+      cocoapods: default
+      groups:
+        - fitter_push_archive
+    scripts:
+      - name: Resolve dependencies and check version
+        script: |
+          set -eu
+          flutter pub get --enforce-lockfile
+          flutter test --no-pub test/config/app_version_test.dart
+          cp ios/Flutter/AppStore.xcconfig.example ios/Flutter/AppStore.xcconfig
+      - name: Install app signing profile and certificate
+        script: |
+          set -eu
+          umask 077
+          signing_dir=$(mktemp -d)
+          trap 'rm -rf "$signing_dir"' EXIT
+          printf %s "$FITTER_SIGN_P12" | base64 -D > "$signing_dir/distribution.p12"
+          printf %s "$FITTER_SIGN_PROFILE" | base64 -D > "$signing_dir/app.mobileprovision"
+          security cms -D -i "$signing_dir/app.mobileprovision" > "$signing_dir/profile.plist"
+          uuid=$(/usr/libexec/PlistBuddy -c 'Print UUID' "$signing_dir/profile.plist")
+          profile_dir="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$profile_dir"
+          cp "$signing_dir/app.mobileprovision" "$profile_dir/$uuid.mobileprovision"
+          keychain initialize
+          keychain add-certificates --certificate "$signing_dir/distribution.p12" --certificate-password "$FITTER_SIGN_P12_PASSWORD"
+          xcode-project use-profiles --export-options-plist "$CM_BUILD_DIR/export_options.plist"
+      - name: Build and verify signed push entitlement
+        script: |
+          set -eu
+          flutter build ipa --release --no-pub --export-options-plist="$CM_BUILD_DIR/export_options.plist"
+          app=build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app
+          codesign --verify --deep --strict "$app"
+          codesign -d --entitlements :- "$app" > "$TMPDIR/fitter-entitlements.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print aps-environment' "$TMPDIR/fitter-entitlements.plist")" = production
+          test "$(/usr/libexec/PlistBuddy -c 'Print BUNDLE_ID' "$app/GoogleService-Info.plist")" = com.jakatora.fitterwelderpro
+    artifacts:
+      - build/ios/ipa/*.ipa

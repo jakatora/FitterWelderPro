@@ -1,3 +1,6 @@
+import 'package:cut_list_app/screens/trade_contacts_screen.dart';
+import 'package:cut_list_app/screens/product_feedback_screen.dart';
+import 'package:cut_list_app/screens/community_activity_screen.dart';
 import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -185,6 +188,10 @@ class _OfflineHttpClient implements HttpClient {
 }
 
 Widget buildAuditedScreen(String entryPoint) => switch (entryPoint) {
+      'CommunityActivityScreen' => CommunityActivityScreen(openPost: (_) async {}),
+      'CommunityBoardScreen' => const CommunityBoardScreen(),
+      'ProductFeedbackScreen' => const ProductFeedbackScreen(),
+      'TradeContactsScreen' => const TradeContactsScreen(),
       'AiChatScreen' => const AiChatScreen(),
       'CorrectionMemoryScreen' => CorrectionMemoryScreen(store: CorrectionMemoryStore()),
       'DatabaseRecoveryScreen' => DatabaseRecoveryScreen(

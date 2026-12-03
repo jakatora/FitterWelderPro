@@ -8,11 +8,11 @@ uprawnień spawacza, Biblioteka WPS), nie każdy wewnętrzny serwis aplikacji.
 
 ## Podsumowanie manifestu
 
-Moduły: 113
+Moduły: 119
 
 | Status | Liczba |
 |---|---:|
-| unverified | 50 |
+| unverified | 56 |
 | passed | 62 |
 | simplify | 0 |
 | broken | 0 |
@@ -40,6 +40,12 @@ własności wyników, a nie zgodność z zatwierdzonym projektem/WPS.
 
 | ID | Punkt wejścia | Plik | Kategoria | Ryzyko | Status | Scenariusz | Dowód |
 |---|---|---|---|---|---|---|---|
+| `activity` | CommunityActivityScreen | lib/screens/community_activity_screen.dart | social | medium | unverified | Pobranie aktywności, odczyt konkretnego wpisu i zapis ustawień odbiorcy. | test/screens/community_activity_test.dart |
+| `trade-board` | CommunityBoardScreen | lib/screens/community_board_screen.dart | social | medium | unverified | Otwieranie tablicy, publicznego profilu, zdjęcia oraz zapisanych wpisów. | test/screens/board_navigation_test.dart |
+| `feedback-form` | ProductFeedbackScreen | lib/screens/product_feedback_screen.dart | social | medium | unverified | Otwarcie prywatnego formularza i wpisanie sugestii. | Brak dowodu scenariusza |
+| `trade-contacts` | TradeContactsScreen | lib/screens/trade_contacts_screen.dart | social | medium | unverified | Rozdzielenie kontaktów i zaproszeń oraz potwierdzenie przyjęcia i wycofania. | test/screens/trade_contacts_test.dart |
+| `pid-reader` | PidModelPage | lib/features/pid_model/pid_model_page.dart | fitter | medium | unverified | Import schematu oraz zaznaczenie i objaśnienie oznaczenia. | test/features/pid_photo_reader_test.dart |
+| `legacy-corrections` | CorrectionMemoryScreen | lib/screens/correction_memory_screen.dart | ai | medium | unverified | Kontrola widoku historycznego poza bieżącą nawigacją. | Brak dowodu scenariusza |
 | `railway-account` | AccountScreen | lib/screens/account_screen.dart | account | high | unverified | Rejestracja na Railway, ponowne logowanie, prywatny profil zawodowy, wylogowanie i usunięcie konta. | Brak dowodu scenariusza |
 | `admin-reports` | AdminReportsScreen | lib/screens/account_screen.dart | account | high | unverified | Administrator widzi raporty i zmienia status; zwykłe konto otrzymuje odmowę także bezpośrednio z API. | Brak dowodu scenariusza |
 | `ai-chat` | AiChatScreen | lib/screens/ai_chat_screen.dart | ai | high | unverified | Użytkownik wysyła pytanie o spawanie i otrzymuje odpowiedź bez uruchamiania płatnej funkcji. | Brak dowodu scenariusza |
@@ -225,6 +231,12 @@ zmienić status. Nie kupować ani nie publikować w ramach testu.
 
 ### P2 — weryfikacja
 
+- [unverified] `activity`: Pobranie aktywności, odczyt konkretnego wpisu i zapis ustawień odbiorcy. (ryzyko: medium).
+- [unverified] `trade-board`: Otwieranie tablicy, publicznego profilu, zdjęcia oraz zapisanych wpisów. (ryzyko: medium).
+- [unverified] `feedback-form`: Otwarcie prywatnego formularza i wpisanie sugestii. (ryzyko: medium).
+- [unverified] `trade-contacts`: Rozdzielenie kontaktów i zaproszeń oraz potwierdzenie przyjęcia i wycofania. (ryzyko: medium).
+- [unverified] `pid-reader`: Import schematu oraz zaznaczenie i objaśnienie oznaczenia. (ryzyko: medium).
+- [unverified] `legacy-corrections`: Kontrola widoku historycznego poza bieżącą nawigacją. (ryzyko: medium).
 - [unverified] `chat`: Zalogowany użytkownik otwiera rozmowę i widzi historię wiadomości. (ryzyko: medium).
 - [unverified] `component-library`: Użytkownik filtruje bibliotekę komponentów po średnicy 100 mm. (ryzyko: medium).
 - [unverified] `coupon-log`: Użytkownik widzi historię wykorzystanych kuponów. (ryzyko: medium).
