@@ -1,3 +1,4 @@
+import '../services/board_photo.dart';
 import '../widgets/workshop_app_bar.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -1207,8 +1208,8 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
     final notices = <Widget>[
           if (widget.post case final post? when !_pollFailed)
             ListTile(dense:true, title:Text(post.nickname,maxLines:1,overflow:TextOverflow.ellipsis),
-              subtitle:Text(post.text,maxLines:1,overflow:TextOverflow.ellipsis),
-              onTap:()=>showDialog<void>(context:context,builder:(c)=>AlertDialog(title:Text(post.nickname),content:SingleChildScrollView(child:SelectableText(post.text)),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:Text(MaterialLocalizations.of(c).closeButtonLabel))]))),
+              subtitle:Text(post.text.isEmpty && post.hasPhoto ? context.tr(pl: 'Zdjęcie', en: 'Photo') : post.text,maxLines:1,overflow:TextOverflow.ellipsis),
+              onTap:()=>showDialog<void>(context:context,builder:(c)=>AlertDialog(title:Text(post.nickname),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[if(post.hasPhoto) _BoardPhoto(post.id),if(post.text.isNotEmpty) SelectableText(post.text)])),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:Text(MaterialLocalizations.of(c).closeButtonLabel))]))),
           if (_pollFailed && _messages.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),

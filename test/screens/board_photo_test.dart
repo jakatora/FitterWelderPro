@@ -1,0 +1,94 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:cut_list_app/i18n/app_language.dart';
+import 'package:cut_list_app/screens/chat_screen.dart';
+import 'package:cut_list_app/services/api_client.dart';
+import 'package:cut_list_app/services/board_photo.dart';
+import 'package:cut_list_app/services/legal_consent.dart';
+import 'package:cut_list_app/services/premium_service.dart';
+import 'package:cut_list_app/theme/app_theme.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:image/image.dart' as img;
+import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../support/test_account.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets(
+      'zdjęcie bez opisu: podgląd, usunięcie, zachowanie po błędzie, ponowienie tym samym kluczem',
+      (t) async {
+    SharedPreferences.setMockInitialValues({});
+    PremiumService.instance.resetForTest();
+    await seedSignedInAccount();
+    await LegalConsent.instance.accept();
+    final converted = await t.runAsync(() => prepareBoardPhoto(
+        XFile(File('assets/workshop/kolnierz.jpg').absolute.path)));
+    expect(converted, isNotNull);
+    final jpeg = converted!;
+    final decoded = img.decodeJpg(jpeg)!;
+    expect(decoded.width, lessThanOrEqualTo(1400));
+    expect(decoded.height, lessThanOrEqualTo(1400));
+    expect(jpeg.length, lessThanOrEqualTo(360000));
+    final keys = <String?>[];
+    ApiClient.instance.debugSetClient(MockClient((request) async {
+      expect(request.url.path, '/api/fitter/chat/board/photo-posts');
+      final body = jsonDecode(request.body);
+      expect(body['text'], '');
+      expect(base64Decode(body['photo']), jpeg);
+      keys.add(request.headers['Idempotency-Key']);
+      if (keys.length == 1) return http.Response('{}', 400);
+      return http.Response(
+          jsonEncode({
+            'message': {
+              'id': 8,
+              'room': 'board',
+              'device_id': 'test',
+              'nickname': 'Jan',
+              'text': '',
+              'has_photo': true
+            }
+          }),
+          200);
+    }));
+    addTearDown(() => ApiClient.instance.debugSetClient(null));
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(
+            theme: buildAppTheme(),
+            home: Builder(
+                builder: (c) => Scaffold(
+                    body: TextButton(
+                        child: const Text('Otwórz'),
+                        onPressed: () => Navigator.push(
+                            c,
+                            MaterialPageRoute(
+                                builder: (_) => BoardPostComposer(
+                                    choosePhoto: () async => jpeg)))))))));
+    await t.tap(find.text('Otwórz'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Dodaj zdjęcie'));
+    await t.pumpAndSettle();
+    expect(find.text('Usuń zdjęcie'), findsOneWidget);
+    await t.tap(find.text('Usuń zdjęcie'));
+    await t.pumpAndSettle();
+    expect(find.text('Dodaj zdjęcie'), findsOneWidget);
+    await t.tap(find.text('Dodaj zdjęcie'));
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Opublikuj'));
+    await t.tap(find.text('Opublikuj'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Nie potwierdzono publikacji'), findsOneWidget);
+    expect(find.text('Usuń zdjęcie'), findsOneWidget);
+    await t.ensureVisible(find.text('Opublikuj'));
+    await t.tap(find.text('Opublikuj'));
+    await t.pumpAndSettle();
+    expect(find.text('Otwórz'), findsOneWidget);
+    expect(keys, hasLength(2));
+    expect(keys.first, isNotEmpty);
+    expect(keys.last, keys.first);
+  });
+}

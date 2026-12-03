@@ -101,7 +101,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final active = TickerMode.of(context);
+    final active = TickerMode.valuesOf(context).enabled;
     if (active && _wasActive == false) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _load();
@@ -237,8 +237,12 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
               for (final p in list)
                 ListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text(p.text,
-                        maxLines: 3, overflow: TextOverflow.ellipsis),
+                    title: Text(
+                        p.text.isEmpty && p.hasPhoto
+                            ? tr(pl: 'Zdjęcie', en: 'Photo')
+                            : p.text,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis),
                     trailing: const Icon(Icons.chat_bubble_outline),
                     onTap: () => Navigator.pop(c, p)),
             ],
@@ -348,7 +352,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
       if (!mounted || _account.account == null) return;
     }
     final posted = await Navigator.push<bool>(
-        context, MaterialPageRoute(builder: (_) => const _NewBoardPost()));
+        context, MaterialPageRoute(builder: (_) => const BoardPostComposer()));
     if (posted == true && mounted) await _load();
   }
 
@@ -551,10 +555,13 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                                                     ]
                                                   ])
                                         ]),
-                                        Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                                vertical: 12),
-                                            child: SelectableText(m.text)),
+                                        if (m.hasPhoto) _BoardPhoto(m.id),
+                                        if (m.text.isNotEmpty)
+                                          Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      vertical: 12),
+                                              child: SelectableText(m.text)),
                                         const Divider(height: 1),
                                         Wrap(spacing: 4, children: [
                                           TextButton.icon(
@@ -588,15 +595,59 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
   }
 }
 
-class _NewBoardPost extends StatefulWidget {
-  const _NewBoardPost();
+class _BoardPhoto extends StatelessWidget {
+  const _BoardPhoto(this.id);
+  final int id;
   @override
-  State<_NewBoardPost> createState() => _NewBoardPostState();
+  Widget build(BuildContext context) {
+    final tr = context.tr;
+    final label = tr(pl: 'Zdjęcie we wpisie', en: 'Post photo');
+    final url = '${BackendConfig.baseUrl}/api/fitter/chat/board/$id/photo';
+    Widget photo(BoxFit fit) => Image.network(url,
+        fit: fit,
+        semanticLabel: label,
+        errorBuilder: (_, __, ___) => Center(
+            child:
+                Text(tr(pl: 'Zdjęcie niedostępne', en: 'Photo unavailable'))));
+    return Padding(
+        padding: const EdgeInsets.only(top: 8, bottom: 8),
+        child: ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: Semantics(
+                button: true,
+                label: tr(pl: 'Powiększ zdjęcie', en: 'Enlarge photo'),
+                child: InkWell(
+                    onTap: () => showDialog<void>(
+                        context: context,
+                        builder: (c) => Dialog(
+                                child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                  Flexible(
+                                      child: InteractiveViewer(
+                                          maxScale: 5,
+                                          child: photo(BoxFit.contain))),
+                                  TextButton(
+                                      onPressed: () => Navigator.pop(c),
+                                      child: Text(MaterialLocalizations.of(c)
+                                          .closeButtonLabel))
+                                ]))),
+                    child: AspectRatio(
+                        aspectRatio: 1.65, child: photo(BoxFit.cover))))));
+  }
 }
 
-class _NewBoardPostState extends State<_NewBoardPost> {
+class BoardPostComposer extends StatefulWidget {
+  const BoardPostComposer({super.key, this.choosePhoto = pickBoardPhoto});
+  final Future<Uint8List?> Function() choosePhoto;
+  @override
+  State<BoardPostComposer> createState() => _BoardPostComposerState();
+}
+
+class _BoardPostComposerState extends State<BoardPostComposer> {
   final text = TextEditingController();
   String? key, sentText, error;
+  Uint8List? photo;
   bool busy = false;
   late final int revision;
   @override
@@ -611,13 +662,39 @@ class _NewBoardPostState extends State<_NewBoardPost> {
     super.dispose();
   }
 
+  Future<void> pickPhoto() async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final data = await widget.choosePhoto();
+      if (data == null) return;
+      if (mounted) {
+        setState(() {
+          photo = data;
+          key = null;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => error = context.tr(
+            pl: 'Nie udało się otworzyć zdjęcia. Wybierz inny plik.',
+            en: 'Could not open this photo. Choose another file.'));
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> send() async {
     if (busy) return;
     final value = text.text.trim();
-    if (value.isEmpty || value.length > 400) {
+    if ((value.isEmpty && photo == null) || value.length > 400) {
       setState(() => error = context.tr(
-          pl: 'Wpis musi mieć od 1 do 400 znaków.',
-          en: 'Write a post between 1 and 400 characters.'));
+          pl: 'Dodaj zdjęcie lub wpisz treść (do 400 znaków).',
+          en: 'Add a photo or write up to 400 characters.'));
       return;
     }
     setState(() {
@@ -632,12 +709,12 @@ class _NewBoardPostState extends State<_NewBoardPost> {
       if (revision != AccountService.instance.sessionRevision) {
         throw StateError('session');
       }
-      if (sentText != value) {
+      if (key == null || sentText != value) {
         key = ChatService.newIdempotencyKey();
         sentText = value;
       }
-      await ChatService.instance
-          .postMessage(room: 'board', text: value, idempotencyKey: key);
+      await ChatService.instance.postMessage(
+          room: 'board', text: value, photo: photo, idempotencyKey: key);
       if (mounted) Navigator.pop(context, true);
     } catch (_) {
       if (mounted) {
@@ -675,6 +752,28 @@ class _NewBoardPostState extends State<_NewBoardPost> {
                       hintText: tr(
                           pl: 'O co chcesz zapytać innych fachowców?',
                           en: 'What would you like to ask other tradespeople?'))),
+              if (photo != null) ...[
+                ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child:
+                        Image.memory(photo!, height: 180, fit: BoxFit.contain)),
+                TextButton.icon(
+                    onPressed: busy
+                        ? null
+                        : () => setState(() {
+                              photo = null;
+                              key = null;
+                            }),
+                    icon: const Icon(Icons.delete_outline),
+                    label: Text(tr(pl: 'Usuń zdjęcie', en: 'Remove photo'))),
+              ],
+              OutlinedButton.icon(
+                  onPressed: busy ? null : pickPhoto,
+                  icon: const Icon(Icons.add_photo_alternate_outlined),
+                  label: Text(photo == null
+                      ? tr(pl: 'Dodaj zdjęcie', en: 'Add photo')
+                      : tr(pl: 'Zmień zdjęcie', en: 'Change photo'))),
+              const SizedBox(height: 12),
               if (error != null)
                 Text(error!,
                     style:

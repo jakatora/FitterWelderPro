@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:typed_data';
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
@@ -86,6 +88,7 @@ class ChatMessage {
   final int likes;
   final int comments;
   final bool liked;
+  final bool hasPhoto;
   const ChatMessage({
     required this.id,
     required this.room,
@@ -94,6 +97,7 @@ class ChatMessage {
     required this.text,
     required this.createdAt,
     required this.flags,
+    this.hasPhoto=false,
     this.likes=0, this.comments=0, this.liked=false,
     this.authorId,
     this.professionalProfile,
@@ -117,13 +121,14 @@ class ChatMessage {
       createdAt:
           DateTime.tryParse(j['created_at'] as String? ?? '') ?? DateTime.now(),
       flags: j['flags'] as int? ?? 0,
+      hasPhoto:j['has_photo'] == true,
       likes:j['likes'] as int? ?? 0, comments:j['comments'] as int? ?? 0, liked:j['liked'] == true,
     );
   }
 
   ChatMessage withActivity(Map<String,dynamic> activity) => ChatMessage(
     id:id,room:room,deviceId:deviceId,nickname:nickname,text:text,createdAt:createdAt,flags:flags,
-    authorId:authorId,mine:mine,professionalProfile:professionalProfile,
+    hasPhoto:hasPhoto,authorId:authorId,mine:mine,professionalProfile:professionalProfile,
     likes:activity['likes'] as int,comments:activity['comments'] as int,liked:activity['liked'] as bool,
   );
 
@@ -347,6 +352,7 @@ class ChatService {
   Future<ChatMessage> postMessage({
     required String room,
     required String text,
+    Uint8List? photo,
     String? idempotencyKey,
   }) async {
     final account = AccountService.instance;
@@ -371,18 +377,19 @@ class ChatService {
     _requireChatSession(account, revision);
     final body = await ApiClient.instance
         .postJson(
-          BackendConfig.chatMessages,
+          photo == null ? BackendConfig.chatMessages : '/api/fitter/chat/board/photo-posts',
           body: {
             'room': room,
             'device_id': deviceId,
             'nickname': nick,
             'text': text,
+            if (photo != null) 'photo': base64Encode(photo),
           },
           headers: {
             ...headers,
             kIdempotencyKeyHeader: idempotencyKey ?? newIdempotencyKey(),
           },
-          timeout: const Duration(seconds: 8),
+          timeout: Duration(seconds: photo == null ? 8 : 35),
         )
         .catchError((Object error) => _accountError(error, account, revision));
     _requireChatSession(account, revision);
