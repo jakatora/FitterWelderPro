@@ -171,6 +171,35 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
             style: const TextStyle(fontWeight: FontWeight.w700)));
   }
 
+  Future<bool> _contactAccount() async {
+    if (_account.account == null) {
+      await Navigator.push(
+          context, MaterialPageRoute(builder: (_) => const AccountScreen()));
+    }
+    return mounted && _account.account != null;
+  }
+
+  Future<void> _invite(ChatMessage m) async {
+    if (!await _contactAccount() || !mounted) return;
+    try {
+      final result = await TradeContacts.invite(m.id);
+      if (!mounted) return;
+      final tr = context.tr;
+      final msg = result['state'] == 'accepted'
+          ? tr(
+              pl: 'Ta osoba jest w Twoich kontaktach.',
+              en: 'Already in your contacts.')
+          : result['outgoing'] == true
+              ? tr(pl: 'Zaproszenie wysłane.', en: 'Invitation sent.')
+              : tr(
+                  pl: 'Ta osoba już Cię zaprosiła. Otwórz Moje kontakty.',
+                  en: 'This person already invited you. Open My contacts.');
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    } catch (_) {
+      _error('Nie udało się wysłać zaproszenia.', 'Could not send invitation.');
+    }
+  }
+
   Future<void> _author(ChatMessage m) async {
     final tr = context.tr;
     final list =
@@ -209,6 +238,18 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                     icon: const Icon(Icons.close),
                     onPressed: () => Navigator.pop(c)),
               ]),
+              if (m.mine != true)
+                Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: OutlinedButton.icon(
+                        icon: const Icon(Icons.person_add_alt),
+                        label: Text(tr(
+                            pl: 'Zaproś do kontaktów',
+                            en: 'Invite to contacts')),
+                        onPressed: () {
+                          Navigator.pop(c);
+                          _invite(m);
+                        })),
               if (methods.isNotEmpty) ...[
                 const SizedBox(height: 16),
                 Text(tr(pl: 'Metody pracy', en: 'Processes'),
@@ -418,6 +459,22 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                                       tr(pl: 'Dodaj wpis', en: 'Create post'))),
                           ]),
                       const SizedBox(height: 14),
+                      if (people)
+                        ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.people_outline),
+                            title: Text(
+                                tr(pl: 'Moje kontakty', en: 'My contacts')),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () async {
+                              if (await _contactAccount() && context.mounted) {
+                                await Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                        builder: (_) =>
+                                            const TradeContactsScreen()));
+                              }
+                            }),
                       if (people)
                         TextField(
                             onChanged: (value) =>
