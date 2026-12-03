@@ -45,7 +45,8 @@ class EmptyState extends StatelessWidget {
     final ac = accent ?? cs.primary;
 
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
+        primary: false,
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,

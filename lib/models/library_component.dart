@@ -1,4 +1,16 @@
 import '../utils/decimal_input_text.dart';
+
+/// Drawing and database codes stay stable even when the displayed name changes.
+const libraryComponentNames = <String, (String, String)>{
+  'ELB90': ('Kolano 90°', 'Elbow 90°'),
+  'ELB45': ('Kolano 45°', 'Elbow 45°'),
+  'TEE': ('Trójnik', 'Tee'),
+  'REDUCER': ('Redukcja', 'Reducer'),
+  'VALVE': ('Zawór', 'Valve'),
+  'FLANGE': ('Kołnierz', 'Flange'),
+  'OTHER': ('Inne', 'Other'),
+};
+
 class LibraryComponent {
   final String id;
   final String materialGroup; // SS / CS
@@ -76,8 +88,8 @@ class LibraryComponent {
     return measurementMode == isoRef;
   }
 
-  String displayLabel() {
-    final base = '$type Ø${decimalInputText(diameterMm)} x ${decimalInputText(wallThicknessMm)}';
+  String displayLabel({String? typeName}) {
+    final base = '${typeName ?? type} Ø${decimalInputText(diameterMm)} x ${decimalInputText(wallThicknessMm)}';
     if (isAxial) {
       return '$base | A=${(axisMm ?? 0).toStringAsFixed(1)}';
     }

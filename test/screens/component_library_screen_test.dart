@@ -14,6 +14,7 @@ import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/models/library_component.dart';
 import 'package:cut_list_app/screens/component_library_screen.dart';
 import 'package:cut_list_app/widgets/help_button.dart';
+import 'package:cut_list_app/services/account_service.dart';
 
 import '../support/test_database.dart';
 
@@ -65,8 +66,62 @@ void main() {
   test('filtr: typ i średnica z przecinkiem', () {
     final red = _reducer();
     expect(libraryEntryMatches(red, 'reducer 114,3'), isTrue);
+    expect(libraryEntryMatches(red, 'redukcja nierdzewna 114,3'), isTrue);
+    expect(libraryEntryMatches(red.copyWith(type: 'FLANGE'), 'kolnierz SS'), isTrue);
+    expect(libraryEntryMatches(red.copyWith(type: 'VALVE'), 'zawor'), isTrue);
+    expect(libraryEntryMatches(red, '114,7'), isFalse);
     expect(libraryEntryMatches(red, 'elb'), isFalse);
     expect(libraryEntryMatches(red, ''), isTrue);
+  });
+
+  testWidgets('formularz biblioteki należy do sesji, w której go otwarto',
+      (tester) async {
+    await tester.pumpWidget(_wrap(const ComponentLibraryScreen()));
+    await _pumpUntil(tester, () => find.text('Library is empty').evaluate().isNotEmpty);
+    await tester.tap(find.byTooltip('Add component'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('lib-diameter')), '60,3');
+    await tester.runAsync(AccountService.instance.invalidateSession);
+    await _pumpUntil(tester, () => find.text('Close').evaluate().isNotEmpty &&
+        find.byType(CircularProgressIndicator).evaluate().isEmpty);
+    expect(find.text('The account changed. Reopen the record.'), findsOneWidget);
+    expect(find.byType(ComponentEditDialog), findsNothing);
+    await tester.tap(find.text('Close'));
+    await _pumpUntil(tester, () => find.text('Library is empty').evaluate().isNotEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('usunięcie wpisu podczas edycji nie daje potwierdzenia zapisu',
+      (tester) async {
+    await tester.runAsync(() => ComponentLibraryDao().insert(_reducer(length: 102)));
+    await tester.pumpWidget(_wrap(const ComponentLibraryScreen()));
+    final row = find.byKey(const ValueKey('library-red'));
+    await _pumpUntil(tester, () => row.evaluate().isNotEmpty);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => ComponentLibraryDao().deleteIfUnused('red'));
+    await tester.tap(find.text('Save'));
+    final error = find.text('This entry no longer exists. Reopen the library.');
+    await _pumpUntil(tester, () => error.evaluate().isNotEmpty);
+    expect(error, findsOneWidget);
+  });
+
+  testWidgets('wyszukiwanie zwraca nazwę i wymiary, pusty filtr można wyczyścić',
+      (tester) async {
+    await tester.runAsync(() => ComponentLibraryDao().insert(_reducer(length: 102)));
+    await tester.pumpWidget(_wrap(const ComponentLibraryScreen()));
+    final row = find.byKey(const ValueKey('library-red'));
+    await _pumpUntil(tester, () => row.evaluate().isNotEmpty);
+    final field = find.byKey(const ValueKey('library-search'));
+    await tester.enterText(field, 'redukcja 114,3');
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: row, matching: find.textContaining('Reducer Ø114.3')), findsOneWidget);
+    await tester.enterText(field, 'flange');
+    await tester.pumpAndSettle();
+    expect(find.text('No matching components'), findsOneWidget);
+    await tester.tap(find.text('Clear filter'));
+    await tester.pumpAndSettle();
+    expect(row, findsOneWidget);
   });
 
   testWidgets('dotknięcie wpisu → poprawka H redukcji zapisuje się',
@@ -96,9 +151,9 @@ void main() {
 
     await tester.tap(find.byTooltip('Add component'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('ELB90 (axial)'));
+    await tester.tap(find.text('Elbow 90°'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('REDUCER (length H)').last);
+    await tester.tap(find.text('Reducer').last);
     await tester.pumpAndSettle();
     // Wpisane odwrotnie (mały koniec pierwszy) — to ta sama kształtka.
     await tester.enterText(find.byKey(const ValueKey('lib-diameter')), '60,3');

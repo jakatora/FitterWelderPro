@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import '../database/component_library_dao.dart';
 import '../i18n/app_language.dart';
 import '../models/library_component.dart';
+import '../services/help_search.dart' show normalizeForSearch;
 import '../utils/clipboard_helper.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/help_button.dart';
@@ -18,8 +19,22 @@ import '../widgets/reducer_spec_dialog.dart' show suggestedReducerLength;
 bool libraryEntryMatches(LibraryComponent c, String query) {
   final q = query.trim().toLowerCase().replaceAll(',', '.');
   if (q.isEmpty) return true;
-  final hay = '${c.type} ${c.materialGroup} ${c.displayLabel()}'.toLowerCase();
-  return q.split(RegExp(r'\s+')).every(hay.contains);
+  final names = libraryComponentNames[c.type];
+  final material = switch (c.materialGroup) {
+    'SS' => 'stal nierdzewna stainless steel',
+    'CS' => 'stal węglowa carbon steel',
+    _ => '',
+  };
+  final metadata = normalizeForSearch(
+      '${names?.$1 ?? ''} ${names?.$2 ?? ''} $material');
+  // Keep the decimal point in dimensions. Splitting 114.3 into separate
+  // numbers could find a different diameter and wall by accident.
+  final dimensions = '${c.materialGroup} ${c.displayLabel()}'.toLowerCase();
+  return q.split(RegExp(r'\s+')).every((word) {
+    if (dimensions.contains(word)) return true;
+    final folded = normalizeForSearch(word);
+    return folded.isNotEmpty && metadata.contains(folded);
+  });
 }
 
 /// "Rack 7 S03, Rack 7 S05, …" — where a library entry is used.
@@ -40,11 +55,12 @@ class ComponentLibraryScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LocalRecordScope(
       builder: (_, session) => _ComponentLibrary(
-          dao: ComponentLibraryDao(captureOwner: session.captureOwner)));
+          session: session, dao: ComponentLibraryDao(captureOwner: session.captureOwner)));
 }
 
 class _ComponentLibrary extends StatefulWidget {
-  const _ComponentLibrary({required this.dao});
+  const _ComponentLibrary({required this.dao, required this.session});
+  final LocalRecordSession session;
   final ComponentLibraryDao dao;
 
   @override
@@ -56,6 +72,7 @@ class _ComponentLibraryScreenState extends State<_ComponentLibrary> {
   final _search = TextEditingController();
   List<LibraryComponent> _items = [];
   bool _loading = true;
+  bool _loadFailed = false;
 
   @override
   void dispose() {
@@ -72,21 +89,16 @@ class _ComponentLibraryScreenState extends State<_ComponentLibrary> {
       if (!mounted) return;
       setState(() {
         _items = list;
+        _loadFailed = false;
         _loading = false;
       });
     } catch (e) {
       debugPrint('ComponentLibrary load failed: $e');
       if (!mounted) return;
       setState(() {
-        _items = [];
+        _loadFailed = true;
         _loading = false;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.tr(
-          pl: 'Nie udało się wczytać biblioteki.',
-          en: 'Could not load the library.',
-        ))),
-      );
     }
   }
 
@@ -97,11 +109,17 @@ class _ComponentLibraryScreenState extends State<_ComponentLibrary> {
   }
 
   Future<void> _openDialog({LibraryComponent? existing}) async {
+    final session = widget.session;
+    final dao = widget.dao;
     final result = await showDialog<_SaveResult>(
       context: context,
-      builder: (_) => ComponentEditDialog(existing: existing),
+      builder: (_) => LocalRecordScope(
+        originSession: session,
+        restartOnAccountChange: false,
+        builder: (_, __) => ComponentEditDialog(existing: existing, dao: dao),
+      ),
     );
-    if (result == null) return;
+    if (!mounted || result == null) return;
     await _load();
     if (!mounted || result.usages.isEmpty) return;
     // A corrected take-off does not rewrite cuts that are already saved: each
@@ -190,6 +208,14 @@ class _ComponentLibraryScreenState extends State<_ComponentLibrary> {
       ),
       body: WorkspaceBody(maxWidth: 900, child: _loading
           ? const Center(child: CircularProgressIndicator())
+          : _loadFailed
+              ? EmptyState(
+                  icon: Icons.refresh,
+                  title: context.tr(pl: 'Nie udało się wczytać biblioteki.', en: 'Could not load the library.'),
+                  onAction: _load,
+                  actionIcon: Icons.refresh,
+                  actionLabel: context.tr(pl: 'Spróbuj ponownie', en: 'Try again'),
+                )
           : _items.isEmpty
               ? EmptyState(
                   icon: Icons.inventory_2_outlined,
@@ -218,12 +244,21 @@ class _ComponentLibraryScreenState extends State<_ComponentLibrary> {
                       ),
                     ),
                     Expanded(
-                      child: ListView.separated(
+                      child: visible.isEmpty
+                          ? EmptyState(
+                              icon: Icons.search_off,
+                              title: context.tr(pl: 'Brak pasujących komponentów', en: 'No matching components'),
+                              onAction: () => setState(_search.clear),
+                              actionIcon: Icons.close,
+                              actionLabel: context.tr(pl: 'Wyczyść filtr', en: 'Clear filter'),
+                            )
+                          : ListView.separated(
                         itemCount: visible.length,
                         separatorBuilder: (_, __) => const Divider(height: 0),
                         itemBuilder: (context, i) {
                           final c = visible[i];
-                          final label = c.displayLabel();
+                          final names = libraryComponentNames[c.type];
+                          final label = c.displayLabel(typeName: names == null ? c.type : context.tr(pl: names.$1, en: names.$2));
                           return ListTile(
                             key: ValueKey('library-${c.id}'),
                             title: Text(label),
@@ -258,7 +293,8 @@ class _SaveResult {
 
 /// Add ([existing] null) or correct a library entry.
 class ComponentEditDialog extends StatefulWidget {
-  const ComponentEditDialog({super.key, this.existing});
+  const ComponentEditDialog({super.key, this.existing, required this.dao});
+  final ComponentLibraryDao dao;
 
   final LibraryComponent? existing;
 
@@ -267,7 +303,7 @@ class ComponentEditDialog extends StatefulWidget {
 }
 
 class _ComponentEditDialogState extends State<ComponentEditDialog> {
-  final _dao = ComponentLibraryDao();
+  ComponentLibraryDao get _dao => widget.dao;
 
   late final LibraryComponent? _e = widget.existing;
   late final _diameter = TextEditingController(text: _num(_e?.diameterMm));
@@ -301,6 +337,7 @@ class _ComponentEditDialogState extends State<ComponentEditDialog> {
   }
 
   void _fail(String pl, String en) {
+    if (!mounted) return;
     setState(() {
       _error = context.tr(pl: pl, en: en);
       _saving = false;
@@ -369,6 +406,7 @@ class _ComponentEditDialogState extends State<ComponentEditDialog> {
   }
 
   Future<void> _save({bool overwriteDuplicate = false}) async {
+    if (_saving) return;
     setState(() {
       _error = null;
       _saving = true;
@@ -395,7 +433,11 @@ class _ComponentEditDialogState extends State<ComponentEditDialog> {
         }
       }
       if (_e != null || overwriteDuplicate) {
-        await _dao.update(c);
+        if (await _dao.update(c) == 0) {
+          _fail('Wpis już nie istnieje. Otwórz bibliotekę ponownie.',
+              'This entry no longer exists. Reopen the library.');
+          return;
+        }
       } else {
         await _dao.insert(c);
       }
@@ -443,13 +485,11 @@ class _ComponentEditDialogState extends State<ComponentEditDialog> {
               itemHeight: null,
               initialValue: _type,
               items: [
-                DropdownMenuItem(value: 'ELB90', child: Text(context.tr(pl: 'ELB90 (osiowy)', en: 'ELB90 (axial)'))),
-                DropdownMenuItem(value: 'ELB45', child: Text(context.tr(pl: 'ELB45 (osiowy)', en: 'ELB45 (axial)'))),
-                DropdownMenuItem(value: 'TEE', child: Text(context.tr(pl: 'TEE (osiowy)', en: 'TEE (axial)'))),
-                DropdownMenuItem(value: 'REDUCER', child: Text(context.tr(pl: 'REDUCER (długość H)', en: 'REDUCER (length H)'))),
-                DropdownMenuItem(value: 'VALVE', child: Text(context.tr(pl: 'VALVE (długość L)', en: 'VALVE (length L)'))),
-                DropdownMenuItem(value: 'FLANGE', child: Text(context.tr(pl: 'FLANGE (długość L)', en: 'FLANGE (length L)'))),
-                DropdownMenuItem(value: 'OTHER', child: Text(context.tr(pl: 'Inne (długość L)', en: 'Other (length L)'))),
+                for (final entry in libraryComponentNames.entries)
+                  DropdownMenuItem(
+                    value: entry.key,
+                    child: Text(context.tr(pl: entry.value.$1, en: entry.value.$2)),
+                  ),
               ],
               onChanged: (v) => setState(() {
                 _type = v ?? 'ELB90';

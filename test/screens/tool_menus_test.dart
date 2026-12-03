@@ -149,6 +149,26 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
   });
 
+  testWidgets('po obrocie telefonu wracam do użytego narzędzia w grupie',
+      (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    const portrait = Size(390, 740);
+    await _pump(tester, const ToolGroupScreen(group: ToolGroup.weldCalculators),
+        size: portrait);
+    final row = find.byKey(const ValueKey('tool-row-cooling_time'));
+    await tester.ensureVisible(row);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(780, 360);
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = portrait;
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(row.hitTestable(), findsOneWidget);
+  });
+
   testWidgets('tablet: wiersze w dwóch kolumnach', (tester) async {
     await _pump(tester, const FitterMenuScreen(), size: const Size(1200, 3000));
     await _openGroup(tester, ToolGroup.cutProjects);

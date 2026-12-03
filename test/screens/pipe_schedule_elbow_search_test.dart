@@ -85,6 +85,29 @@ void main() {
   });
 
   group('Wymiary kolan', () {
+    testWidgets('wyszukiwanie i odczyt na telefonie poziomo z otwartą klawiaturą', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(780, 360);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 165);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(_app(const ElbowTakeoutScreen()));
+      final field = find.byType(TextField);
+      await tester.enterText(field, 'DN50');
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -180));
+      await tester.pumpAndSettle();
+      expect(find.text('76'), findsOneWidget);
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 250));
+      await tester.pumpAndSettle();
+      await tester.enterText(field, '7"');
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -180));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('Brak wyników'), findsOneWidget);
+    });
+
     testWidgets('2" → DN50 (LR 76)', (tester) async {
       await _big(tester);
       await tester.pumpWidget(_app(const ElbowTakeoutScreen()));

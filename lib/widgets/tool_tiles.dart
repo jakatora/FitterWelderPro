@@ -73,10 +73,12 @@ class ToolRow extends StatelessWidget {
   /// wyszukiwania mieszają monter i spawacz).
   final bool showSection;
 
+  final VoidCallback? onOpen;
   final Map<String, Object?> fields;
   const ToolRow(
       {super.key,
       required this.tool,
+      this.onOpen,
       this.showSection = false,
       this.fields = const {}});
 
@@ -100,7 +102,7 @@ class ToolRow extends StatelessWidget {
               onLongPressHint: _pinHint(context, pinned),
               child: InkWell(
                 key: ValueKey('tool-row-${tool.id}'),
-                onTap: () => openTool(context, tool, fields: fields),
+                onTap: onOpen ?? () => openTool(context, tool, fields: fields),
                 onLongPress: () => toggleToolPin(context, tool),
                 splashColor: tool.color.withValues(alpha: 0.10),
                 highlightColor: tool.color.withValues(alpha: 0.05),
@@ -492,48 +494,51 @@ class _GroupLink extends StatelessWidget {
   }
 }
 
-class _WideGroup extends StatelessWidget {
-  final List<ToolSpec> tools;
-  const _WideGroup({required this.tools});
-
-  @override
-  Widget build(BuildContext context) {
-    // ToolRow ma własny odstęp od dołu — tu tylko odstęp między kolumnami.
-    return TwoColumnTiles(
-      gap: 0,
-      children: [
-        for (var i = 0; i < tools.length; i++)
-          Padding(
-            padding:
-                EdgeInsets.only(left: i.isOdd ? 6 : 0, right: i.isEven ? 6 : 0),
-            child: ToolRow(tool: tools[i]),
-          ),
-      ],
-    );
-  }
-}
-
-// Zachowany dla istniejących wewnętrznych odwołań do grup narzędzi.
-class ToolGroupScreen extends StatelessWidget {
+/// Remembers the selected row when a fitter turns the phone inside a tool.
+/// Groups are short and the rows stay mounted in either column arrangement.
+class ToolGroupScreen extends StatefulWidget {
   final ToolGroup group;
   const ToolGroupScreen({super.key, required this.group});
 
   @override
+  State<ToolGroupScreen> createState() => _ToolGroupScreenState();
+}
+
+class _ToolGroupScreenState extends State<ToolGroupScreen> {
+  final _anchors = <String, GlobalKey>{};
+
+  Future<void> _open(ToolSpec tool) async {
+    await openTool(context, tool);
+    if (!mounted) return;
+    final row = _anchors[tool.id]?.currentContext;
+    if (row == null || !row.mounted) return;
+    await Scrollable.ensureVisible(row,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+    if (!row.mounted) return;
+    await Scrollable.ensureVisible(row,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart);
+  }
+
+  @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: workshopAppBar(context,title: Text(group.title(context))),
+        appBar: workshopAppBar(context, title: Text(widget.group.title(context))),
         body: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1040),
             child: LayoutBuilder(builder: (context, constraints) {
-              final tools = toolsInGroup(group);
-              return ListView(
+              final rows = [
+                for (final tool in toolsInGroup(widget.group))
+                  ToolRow(
+                    key: _anchors.putIfAbsent(tool.id, () => GlobalKey()),
+                    tool: tool,
+                    onOpen: () => _open(tool),
+                  ),
+              ];
+              return SingleChildScrollView(
                 padding: const EdgeInsets.all(16),
-                children: [
-                  if (constraints.maxWidth >= 700)
-                    _WideGroup(tools: tools)
-                  else
-                    for (final tool in tools) ToolRow(tool: tool),
-                ],
+                child: constraints.maxWidth >= 700
+                    ? TwoColumnTiles(gap: 12, children: rows)
+                    : Column(children: rows),
               );
             }),
           ),

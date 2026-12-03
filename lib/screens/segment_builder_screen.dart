@@ -199,15 +199,8 @@ double builderCutMm({
 
 // ─── Label dla typu komponentu ─────────────────────────────────────────────
 String _typeLabel(BuildContext ctx, String type) {
-  switch (type) {
-    case 'ELB90':   return ctx.tr(pl: 'Kolano 90°', en: 'Elbow 90°');
-    case 'ELB45':   return ctx.tr(pl: 'Kolano 45°', en: 'Elbow 45°');
-    case 'TEE':     return ctx.tr(pl: 'Trójnik',    en: 'Tee');
-    case 'REDUCER': return ctx.tr(pl: 'Redukcja',   en: 'Reducer');
-    case 'FLANGE':  return ctx.tr(pl: 'Kołnierz',   en: 'Flange');
-    case 'VALVE':   return ctx.tr(pl: 'Zawór',      en: 'Valve');
-    default:        return type;
-  }
+  final names = libraryComponentNames[type];
+  return names == null ? type : ctx.tr(pl: names.$1, en: names.$2);
 }
 
 // ─── Tagi elementów logicznych ────────────────────────────────────────────
