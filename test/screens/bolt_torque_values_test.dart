@@ -47,9 +47,16 @@ Future<void> _pumpScreen(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('domyślnie 5/8" B7, pasta Cu, 50% SMYS daje 134 N·m',
-      (tester) async {
+  testWidgets('nowa instalacja zaczyna od śruby metrycznej M16', (tester) async {
     SharedPreferences.setMockInitialValues({});
+    await _pumpScreen(tester);
+    expect(find.textContaining('M16'), findsWidgets);
+    expect(find.text('129'), findsOneWidget);
+  });
+
+  testWidgets('zapamiętana śruba 5/8" B7, pasta Cu, 50% SMYS daje 134 N·m',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'bolt_torque.bolt_size': '5/8'});
     await _pumpScreen(tester);
 
     expect(find.text('134'), findsOneWidget);

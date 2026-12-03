@@ -49,6 +49,9 @@ void main() {
     await tester.pumpWidget(const CutListApp());
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Narzędzia'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
   }
 
   /// Discrete pumps rather than pumpAndSettle: the home screen keeps an
@@ -69,11 +72,11 @@ void main() {
     await settle(tester);
 
     // Kalkulatory działają offline i bez konta — ekran główny od razu.
-    expect(find.text('MONTER'), findsOneWidget); // MONTER
+    expect(find.text('Monter'), findsOneWidget); // MONTER
     expect(find.byType(OnboardingNameScreen), findsNothing);
 
     // Dopiero czat pyta o imię, nazwisko i zasady.
-    await tester.tap(find.byIcon(Icons.forum_outlined)); // CZAT
+    await tester.tap(find.text('Społeczność')); // CZAT
     await settle(tester);
     expect(find.byType(OnboardingNameScreen), findsOneWidget);
 
@@ -108,9 +111,9 @@ void main() {
 
     // Widoczne: MONTER, SPAWACZ, CZAT (ikony są niezależne od języka).
     // Kafla POMOC nie ma — pomoc jest pod ikoną „?" w pasku.
-    expect(find.text('MONTER'), findsOneWidget); // MONTER
-    expect(find.text('SPAWACZ'), findsOneWidget); // SPAWACZ
-    expect(find.byIcon(Icons.forum_outlined), findsOneWidget); // CZAT
+    expect(find.text('Monter'), findsOneWidget); // MONTER
+    expect(find.text('Spawacz'), findsOneWidget); // SPAWACZ
+    expect(find.text('Społeczność'), findsOneWidget); // CZAT
 
     // Skaner działa w darmowym trybie z dziennym limitem — kafel jest.
     expect(kAiScannerReachable, isTrue);
@@ -168,7 +171,7 @@ void main() {
 
     // SPAWACZ → „Heat input i CE" — jedyne wejście do podgrzewania (dawna
     // zakładka „Temperatura" w kalkulatorach spawacza dublowała ten ekran).
-    await tester.tap(find.text('SPAWACZ'));
+    await tester.tap(find.text('Spawacz'));
     await settle(tester);
     await tester.tap(find.byKey(const Key('tool-group-weldCalculators')));
     await settle(tester);
@@ -213,14 +216,14 @@ void main() {
       (tester) async {
     await boot(tester, withProfile: true);
 
-    await tester.tap(find.text('MONTER')); // MONTER
+    await tester.tap(find.text('Monter')); // MONTER
     await settle(tester);
 
     // Skaner jest w grupie cięć i projektów.
     await tester.tap(find.byKey(const Key('tool-group-cutProjects')));
     await settle(tester);
     expect(find.byKey(const Key('tool-row-iso_scanner')), findsOneWidget);
-    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await tester.binding.handlePopRoute();
     await settle(tester);
 
     // "Wymiary kolan" — tabela takeoutów.
