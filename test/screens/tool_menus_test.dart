@@ -29,6 +29,18 @@ Future<void> _pump(WidgetTester tester, Widget screen,
   }
 }
 
+Future<void> _openGroup(WidgetTester tester, ToolGroup group) async {
+  final link = find.byKey(ValueKey('tool-group-${group.name}'));
+  await tester.ensureVisible(link);
+  await tester.tap(link);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _backToGroups(WidgetTester tester) async {
+  await tester.pageBack();
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUp(seedFreshInstall);
 
@@ -39,13 +51,18 @@ void main() {
     testWidgets('$name: każde narzędzie z sekcji jest w menu, wiersz ≥ 56 dp',
         (tester) async {
       await _pump(tester, screen);
-      final tools = [for (final g in groupsOf(section)) ...toolsInGroup(g)];
-      expect(find.byType(ToolRow), findsNWidgets(tools.length));
-      for (final t in tools) {
-        final row = find.byKey(ValueKey('tool-row-${t.id}'));
-        expect(row, findsOneWidget, reason: t.id);
-        expect(tester.getSize(row).height, greaterThanOrEqualTo(56),
-            reason: t.id);
+      expect(find.byType(ToolRow), findsNothing);
+      for (final group in groupsOf(section)) {
+        await _openGroup(tester, group);
+        final tools = toolsInGroup(group);
+        expect(find.byType(ToolRow), findsNWidgets(tools.length));
+        for (final tool in tools) {
+          final row = find.byKey(ValueKey('tool-row-${tool.id}'));
+          expect(row, findsOneWidget, reason: tool.id);
+          expect(tester.getSize(row).height, greaterThanOrEqualTo(56),
+              reason: tool.id);
+        }
+        await _backToGroups(tester);
       }
     });
 
@@ -53,7 +70,7 @@ void main() {
       await _pump(tester, screen);
       double? lastY;
       for (final g in groupsOf(section)) {
-        final header = find.text(g.titlePl.toUpperCase());
+        final header = find.text(g.titlePl);
         expect(header, findsOneWidget, reason: g.name);
         final y = tester.getTopLeft(header).dy;
         if (lastY != null) expect(y, greaterThan(lastY));
@@ -65,6 +82,8 @@ void main() {
   testWidgets('monter: „Wymiary kolan" w drugiej grupie, nie na 15. miejscu',
       (tester) async {
     await _pump(tester, const FitterMenuScreen());
+    expect(groupsOf(ToolSection.fitter).elementAt(1), ToolGroup.elbowsFittings);
+    await _openGroup(tester, ToolGroup.elbowsFittings);
     final rows = find.byType(ToolRow);
     final ys = [
       for (var i = 0; i < rows.evaluate().length; i++)
@@ -77,18 +96,22 @@ void main() {
 
   testWidgets('monter: nazwy odróżniają spadki i siodła', (tester) async {
     await _pump(tester, const FitterMenuScreen());
-    expect(find.text('Spadek rury'), findsOneWidget);
-    expect(find.text('Cięcie pod spadek'), findsOneWidget);
-    expect(find.text('Siodło 90° — tabela'), findsOneWidget);
-    expect(find.text('Szablon siodła do druku'), findsOneWidget);
-    // Dawne duplikaty zniknęły.
-    expect(find.text('Saddle Cut'), findsNothing);
-    expect(find.text('Saddle / Coping'), findsNothing);
-    expect(find.text('Spadek'), findsNothing);
-    // Zakładki bez dawnego kafla są w menu.
-    expect(find.text('Ciężar rury'), findsOneWidget);
-    expect(find.text('Fazowanie'), findsOneWidget);
-    expect(find.text('Dylatacja'), findsOneWidget);
+    const distinctNames = {
+      ToolGroup.routeSlope: ['Spadek rury', 'Cięcie pod spadek', 'Dylatacja'],
+      ToolGroup.branches: ['Siodło 90° — tabela', 'Szablon siodła do druku'],
+      ToolGroup.tables: ['Ciężar rury'],
+      ToolGroup.cutProjects: ['Fazowanie'],
+    };
+    for (final entry in distinctNames.entries) {
+      await _openGroup(tester, entry.key);
+      for (final title in entry.value) {
+        expect(find.text(title), findsOneWidget);
+      }
+      for (final oldName in ['Saddle Cut', 'Saddle / Coping', 'Spadek']) {
+        expect(find.text(oldName), findsNothing);
+      }
+      await _backToGroups(tester);
+    }
   });
 
   testWidgets('spawacz: heat input ma jedno wejście', (tester) async {
@@ -109,6 +132,7 @@ void main() {
   testWidgets('długie przytrzymanie w menu przypina (pinezka przy wierszu)',
       (tester) async {
     await _pump(tester, const FitterMenuScreen());
+    await _openGroup(tester, ToolGroup.tables);
     expect(find.byIcon(Icons.push_pin), findsNothing);
     await tester.longPress(find.byKey(const ValueKey('tool-row-dn_mm')));
     await tester.pump();
@@ -127,9 +151,10 @@ void main() {
 
   testWidgets('tablet: wiersze w dwóch kolumnach', (tester) async {
     await _pump(tester, const FitterMenuScreen(), size: const Size(1200, 3000));
+    await _openGroup(tester, ToolGroup.cutProjects);
     final a = tester.getTopLeft(find.byKey(const ValueKey('tool-row-cut_list')));
     final b =
-        tester.getTopLeft(find.byKey(const ValueKey('tool-row-iso_notebook')));
+        tester.getTopLeft(find.byKey(const ValueKey('tool-row-pid_model')));
     expect(a.dy, b.dy);
     expect(b.dx, greaterThan(a.dx));
   });
