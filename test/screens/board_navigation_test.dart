@@ -239,4 +239,51 @@ void main() {
     expect(find.text('Jan Lis'), findsOneWidget);
     expect(accepted, isTrue);
   });
+  testWidgets(
+      'profil pozwala przyjąć istniejące zaproszenie bez ponownego wysłania',
+      (t) async {
+    await seedSignedInAccount();
+    var accepted = false;
+    ApiClient.instance.debugSetClient(MockClient((request) async {
+      final path = request.url.path;
+      Map<String, dynamic> result;
+      if (path.endsWith('/contacts')) {
+        expect(request.method, 'GET');
+        result = {
+          'contacts': [
+            {
+              'id': 'incoming',
+              'author_id': 'test-author',
+              'name': 'Anna Mazur',
+              'outgoing': false,
+              'state': accepted ? 'accepted' : 'pending'
+            }
+          ]
+        };
+      } else if (path.endsWith('/contacts/incoming/reply')) {
+        expect(jsonDecode(request.body)['action'], 'accept');
+        accepted = true;
+        result = {'state': 'accepted'};
+      } else if (path.endsWith('/following')) {
+        result = {'following': []};
+      } else {
+        result = {
+          'messages': [post]
+        };
+      }
+      return http.Response.bytes(utf8.encode(jsonEncode(result)), 200,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+    }));
+    await t.pumpWidget(
+        app(const CommunityBoardScreen(section: BoardSection.people)));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Anna Mazur'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Przyjmij zaproszenie'));
+    await t.pumpAndSettle();
+    expect(find.text('W kontaktach'), findsOneWidget);
+    expect(find.text('Zaproś do kontaktów'), findsNothing);
+    expect(find.text('Obserwuj'), findsOneWidget);
+    expect(accepted, isTrue);
+  });
 }
