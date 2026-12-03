@@ -303,7 +303,7 @@ class _PlaceTile extends StatelessWidget {
                   if (heats.isEmpty)
                     Text(
                       context.tr(pl: 'brak numeru wytopu', en: 'no heat number'),
-                      style: const TextStyle(fontSize: 13, color: Color(0xFF9BA3C7)),
+                      style: const TextStyle(fontSize: 13, color: Color(0xFF41594F)),
                     )
                   else
                     Wrap(

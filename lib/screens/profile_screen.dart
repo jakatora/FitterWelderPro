@@ -1,3 +1,4 @@
+import '../services/board_bookmarks.dart';
 import '../widgets/workshop_app_bar.dart';
 import 'dart:async';
 import 'dart:io';
@@ -356,7 +357,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (confirmed != true || !mounted) return;
 
     final messenger = ScaffoldMessenger.of(context);
-    final navigator = Navigator.of(context);
+    final navigator = Navigator.of(context,rootNavigator:true);
     RestoreReport? outcome;
     final restored = await _runBlocking(
       context.tr(pl: 'Przywracam dane…', en: 'Restoring your data…'),
@@ -577,7 +578,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     Haptic.saved();
     // Wracamy na ekran główny od nowa. Kalkulatory działają dalej; czat przy
     // następnym wejściu zapyta o imię, nazwisko i zasady (community_gate.dart).
-    final navigator = Navigator.of(context);
+    final navigator = Navigator.of(context,rootNavigator:true);
     navigator.pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const RootGate()),
       (route) => false,
@@ -793,6 +794,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     } catch (_) {
       // The final deletion report must not claim success if secure storage fails.
     }
+    bool bookmarksCleared = false;
+    try { await BoardBookmarks.clear(owner); bookmarksCleared = true; } catch (_) {}
     final profileCleared = await UserProfileService.instance.clear();
     final legalCleared = await LegalConsent.instance.clear();
     // Zgoda na wysyłkę zdjęć do skanera to osobna zgoda — bez tego skaner po
@@ -810,7 +813,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final blockedCleared = await BlockedUsers.instance.clear();
     final installationCleared =
         !resetIdentity || await PremiumService.instance.resetIdentity();
-    return installationCleared &&
+    return bookmarksCleared && installationCleared &&
         correctionMemoryCleared &&
         legalCleared &&
         profileCleared &&
@@ -1469,7 +1472,9 @@ class _Identity extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return Row(
+    return Card(margin: EdgeInsets.zero,clipBehavior:Clip.antiAlias,child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Image.asset('assets/workshop/profil.png',height:68,fit:BoxFit.cover,excludeFromSemantics:true),
+      Padding(padding:const EdgeInsets.fromLTRB(16,12,16,16),child:Row(
       children: [
         Container(
           width: 62,
@@ -1513,7 +1518,7 @@ class _Identity extends StatelessWidget {
           ),
         ),
       ],
-    );
+    ))]));
   }
 }
 

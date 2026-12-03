@@ -26,14 +26,14 @@ import '../widgets/field_caption.dart';
 // tylko gaz, formowanie, timer i ciśnienie.
 
 // ── Kolory ────────────────────────────────────────────────────────────────
-const _kOrange = Color(0xFFFF8E1E);
-const _kBlue   = Color(0xFF4A9EFF);
-const _kGreen  = Color(0xFF2ECC71);
-const _kRed    = Color(0xFFE74C3C);
-const _kCard   = Color(0xFF141821);
-const _kBorder = Color(0xFF2A3140);
+const _kOrange = Color(0xFF09695E);
+const _kBlue   = Color(0xFF316781);
+const _kGreen  = Color(0xFF256949);
+const _kRed    = Color(0xFFA63535);
+const _kCard   = Color(0xFFFFFFFF);
+const _kBorder = Color(0xFFD8E3DD);
 const _kMuted  = kTextMut; // token motywu (kontrast ≥ 4,5:1)
-const _kSec    = Color(0xFF9BA3C7);
+const _kSec    = Color(0xFF41594F);
 
 double? _num(TextEditingController c) =>
     parseDecimal(c.text);
@@ -253,7 +253,7 @@ class _RRow extends StatelessWidget {
             fontFeatures: const [FontFeature.tabularFigures()],
             fontSize: primary ? 22 : 14,
             fontWeight: primary ? FontWeight.w800 : FontWeight.w600,
-            color: color ?? (primary ? _kOrange : const Color(0xFFE7ECF3)),
+            color: color ?? (primary ? _kOrange : const Color(0xFF203039)),
             letterSpacing: primary ? -0.4 : 0,
           )),
         )),

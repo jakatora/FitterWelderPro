@@ -55,13 +55,13 @@ import '../widgets/iso_expression_keys.dart';
 import '../widgets/number_field.dart';
 import '../widgets/project_identity_fields.dart';
 
-const _kCard = Color(0xFF141821);
-const _kBorder = Color(0xFF2A3140);
-const _kOrange = Color(0xFFFF8E1E);
-const _kAmber = Color(0xFFFFC44D);
-const _kRed = Color(0xFFE74C3C);
-const _kGreen = Color(0xFF2ECC71);
-const _kSec = Color(0xFF9BA3C7);
+const _kCard = Color(0xFFFFFFFF);
+const _kBorder = Color(0xFFD8E3DD);
+const _kOrange = Color(0xFF09695E);
+const _kAmber = Color(0xFF80580D);
+const _kRed = Color(0xFFA63535);
+const _kGreen = Color(0xFF256949);
+const _kSec = Color(0xFF41594F);
 const _kMuted = kTextMut;
 
 /// Default stock bar length (mm) for a project created from a scan — the
@@ -1066,7 +1066,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                 '${_tr('Odcinek', 'Segment')} ${s.label}: ISO '
                     '${s.isoExpr?.trim().isNotEmpty == true ? s.isoExpr!.trim() : _fmt(s.isoMm)}',
             ],
-            textColor: const Color(0xFFFFE9B8),
+            textColor: const Color(0xFF6D4D10),
           ),
         _headerCard(),
         const SizedBox(height: 10),
@@ -1213,7 +1213,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
       title: _tr('Bez tego nie zapiszę projektu (${gaps.length})',
           'Blocking the save (${gaps.length})'),
       lines: [for (final g in gaps) g.text(polish: !_isEnglish)],
-      textColor: const Color(0xFFFFD9D4),
+      textColor: const Color(0xFF7F302D),
     );
   }
 
@@ -1237,7 +1237,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
             'saves without them',
       ),
       lines: lines,
-      textColor: const Color(0xFFFFD9D4),
+      textColor: const Color(0xFF7F302D),
     );
   }
 
@@ -1293,7 +1293,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
       title: _tr('AI nie jest pewna (${warnings.length}) — sprawdź na rysunku',
           'AI is unsure (${warnings.length}) — check against the drawing'),
       lines: warnings,
-      textColor: const Color(0xFFFFE9B8),
+      textColor: const Color(0xFF6D4D10),
     );
   }
 
@@ -1713,7 +1713,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
-          color: bad ? _kRed.withValues(alpha: 0.12) : const Color(0xFF1B2030),
+          color: bad ? _kRed.withValues(alpha: 0.12) : const Color(0xFFEEF4EF),
           border: Border.all(color: bad ? _kRed : _kBorder),
           borderRadius: BorderRadius.circular(8),
         ),
@@ -1727,7 +1727,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w800,
-                color: bad ? _kRed : const Color(0xFFE7ECF3),
+                color: bad ? _kRed : const Color(0xFF203039),
               ),
             ),
             const SizedBox(height: 2),

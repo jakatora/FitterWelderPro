@@ -12,7 +12,7 @@ import '../services/jobs_service.dart';
 import '../utils/clipboard_helper.dart';
 import 'job_add_screen.dart';
 
-const _kAccent = Color(0xFFE57373);
+const _kAccent = Color(0xFFA83C39);
 
 class JobsScreen extends StatefulWidget {
   final Future<List<JobListing>> Function({String? locationLike})?

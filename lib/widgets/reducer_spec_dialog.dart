@@ -338,7 +338,7 @@ class _ReducerSpecDialogState extends State<ReducerSpecDialog> {
               Text(
                 _error!,
                 key: const ValueKey('reducer-error'),
-                style: const TextStyle(color: Color(0xFFE74C3C), fontSize: 13),
+                style: const TextStyle(color: Color(0xFFA63535), fontSize: 13),
               ),
             ],
           ],

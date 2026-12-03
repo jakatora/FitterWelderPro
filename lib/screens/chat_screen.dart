@@ -17,6 +17,8 @@ import '../services/premium_service.dart';
 import '../utils/haptic.dart';
 import '../widgets/community_gate.dart';
 import 'account_screen.dart';
+import '../services/board_bookmarks.dart';
+import '../database/local_record_owner.dart';
 import '../services/account_service.dart';
 import '../theme/app_theme.dart' show kMinTapTarget, kTextMut;
 
@@ -30,7 +32,7 @@ part 'community_board_screen.dart';
 // the backend confirms (the next poll will dedup against id).
 
 const _kAccent =
-    Color(0xFFAB47BC); // purple accent — distinct from premium gold
+    Color(0xFF715078); // purple accent — distinct from premium gold
 // P3-13 — chevron polish (brighter than _kTextMut so the affordance reads
 // under workshop fluorescents) + brighter edit-nickname icon.
 

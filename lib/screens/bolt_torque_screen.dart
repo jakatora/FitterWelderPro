@@ -41,13 +41,13 @@ import '../theme/app_theme.dart' show kTextMut;
 //   - Lined-flange rechecks follow the specific manufacturer’s procedure.
 //   - Assembly pass ranges are defined by pcc1LegacyRounds.
 
-const _kBg = Color(0xFF0B0E13);
-const _kCard = Color(0xFF141821);
-const _kBorder = Color(0xFF2A3140);
-const _kAccent = Color(0xFFD78BE6);
-const _kTextSec = Color(0xFF9BA3C7);
+const _kBg = Color(0xFFF6F9F7);
+const _kCard = Color(0xFFFFFFFF);
+const _kBorder = Color(0xFFD8E3DD);
+const _kAccent = Color(0xFF09695E);
+const _kTextSec = Color(0xFF41594F);
 const _kTextMut = kTextMut;
-const _kGold = Color(0xFFE8C14B);
+const _kGold = Color(0xFF75561A);
 
 class BoltTorqueScreen extends StatefulWidget {
   const BoltTorqueScreen({super.key});
@@ -573,7 +573,7 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen>
                         style: const TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w800,
-                          color: Colors.white,
+                          color: Color(0xFF203039),
                         ),
                       )),
                     ],
@@ -925,7 +925,7 @@ class _DropdownRow<T> extends StatelessWidget {
               isExpanded: true,
               dropdownColor: _kCard,
               icon: const Icon(Icons.keyboard_arrow_down, color: _kTextMut),
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: const Color(0xFFE7ECF3), fontSize: 14),
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: const Color(0xFF203039), fontSize: 14),
               items: items
                   .map((e) => DropdownMenuItem<T>(
                         value: e,

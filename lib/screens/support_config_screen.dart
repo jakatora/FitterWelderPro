@@ -9,13 +9,13 @@ import '../theme/app_theme.dart' show kTextMut;
 import '../utils/clipboard_helper.dart';
 import '../widgets/number_field.dart';
 
-const _kCard   = Color(0xFF141821);
-const _kBorder = Color(0xFF2A3140);
-const _kOrange = Color(0xFFFF8E1E);
-const _kBlue   = Color(0xFF4A9EFF);
-const _kGreen  = Color(0xFF2ECC71);
-const _kRed    = Color(0xFFE74C3C);
-const _kSec    = Color(0xFF9BA3C7);
+const _kCard   = Color(0xFFFFFFFF);
+const _kBorder = Color(0xFFD8E3DD);
+const _kOrange = Color(0xFF09695E);
+const _kBlue   = Color(0xFF316781);
+const _kGreen  = Color(0xFF256949);
+const _kRed    = Color(0xFFA63535);
+const _kSec    = Color(0xFF41594F);
 const _kMuted  = kTextMut; // token motywu (kontrast ≥ 4,5:1)
 
 /// Pipe support configuration — spacing calculator + reference + support
@@ -501,7 +501,7 @@ class _TableTab extends StatelessWidget {
                         children: [
                           Text('DN${s.dn}',
                               style: const TextStyle(
-                                  color: Color(0xFFE7ECF3),
+                                  color: Color(0xFF203039),
                                   fontSize: 13,
                                   fontWeight: FontWeight.w800)),
                           Text('${s.nps}"',
@@ -595,7 +595,7 @@ class _TypesTab extends StatelessWidget {
                     child: Text(
                       isPl ? t.namePl : t.nameEn,
                       style: const TextStyle(
-                          color: Color(0xFFE7ECF3),
+                          color: Color(0xFF203039),
                           fontSize: 15,
                           fontWeight: FontWeight.w800),
                     ),
@@ -691,7 +691,7 @@ class _RulesTab extends StatelessWidget {
                   child: Text(
                     isPl ? r.pl : r.en,
                     style: const TextStyle(
-                        color: Color(0xFFE7ECF3),
+                        color: Color(0xFF203039),
                         fontSize: 13,
                         height: 1.45),
                   ),

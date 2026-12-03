@@ -57,7 +57,7 @@ void main() {
   testWidgets('pokazuje obie zgody z datą', (tester) async {
     await openProfile(tester);
     expect(find.text('CONSENTS'), findsOneWidget);
-    expect(find.text('Rules (chat and assistant)'), findsOneWidget);
+    expect(find.text('Community chat rules'), findsOneWidget);
     expect(find.text('Sending photos to the scanner'), findsOneWidget);
     expect(find.textContaining('24.09.2026'), findsOneWidget);
     expect(find.textContaining('25.09.2026'), findsOneWidget);

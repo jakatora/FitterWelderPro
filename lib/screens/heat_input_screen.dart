@@ -45,15 +45,15 @@ import '../widgets/field_caption.dart';
 // sprawności procesu), Seferian [C] z grubością, typowa max temperatura
 // międzyściegowa i ostrzeżenie CE ≥ 0.45.
 
-const _kBg = Color(0xFF0B0E13);
-const _kCard = Color(0xFF141821);
-const _kBorder = Color(0xFF2A3140);
+const _kBg = Color(0xFFF6F9F7);
+const _kCard = Color(0xFFFFFFFF);
+const _kBorder = Color(0xFFD8E3DD);
 const _kAccent = Color(0xFFEF5350);
-const _kTextSec = Color(0xFF9BA3C7);
+const _kTextSec = Color(0xFF41594F);
 const _kTextMut = kTextMut; // token motywu (kontrast ≥ 4,5:1)
-const _kGold = Color(0xFFE8C14B);
-const _kGreen = Color(0xFF2ECC71);
-const _kOrange = Color(0xFFFF8E1E);
+const _kGold = Color(0xFF75561A);
+const _kGreen = Color(0xFF256949);
+const _kOrange = Color(0xFF09695E);
 
 class HeatInputScreen extends StatefulWidget {
   /// Source of the "Wybierz WPS" list; `null` = the WPS library
@@ -2069,7 +2069,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
         title: Text(
           context.tr(pl: 'Skąd ten wynik?', en: 'Where does this come from?'),
           style: const TextStyle(
-              color: Color(0xFFE7ECF3),
+              color: Color(0xFF203039),
               fontSize: 15,
               fontWeight: FontWeight.w800),
         ),
@@ -2093,7 +2093,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
               Text(
                 'Q [kJ/mm] = η × V × I × 60 / (s × 1000)',
                 style: const TextStyle(
-                    color: Color(0xFFE7ECF3),
+                    color: Color(0xFF203039),
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
                     height: 1.5),
@@ -2114,7 +2114,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
               Text(
                 'HI [kJ/mm] = V × I × 60 / (s × 1000)',
                 style: const TextStyle(
-                    color: Color(0xFFE7ECF3),
+                    color: Color(0xFF203039),
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
                     height: 1.5),
@@ -2143,7 +2143,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
               Text(
                 'SAW (121) = 1.0\nSMAW / MMA (111) = 0.8\nGMAW (131/135) = 0.8\nFCAW-G / FCAW-S (136/137, 114) = 0.8\nGTAW / TIG (141) = 0.6',
                 style: const TextStyle(
-                    color: Color(0xFFE7ECF3), fontSize: 12, height: 1.5),
+                    color: Color(0xFF203039), fontSize: 12, height: 1.5),
               ),
               const SizedBox(height: 10),
               Text(
@@ -2344,7 +2344,7 @@ class _MethodRow extends StatelessWidget {
                   label,
                   style: const TextStyle(
                       fontSize: 12,
-                      color: Color(0xFFE7ECF3),
+                      color: Color(0xFF203039),
                       fontWeight: FontWeight.w700,
                       height: 1.3),
                 ),
@@ -2366,7 +2366,7 @@ class _MethodRow extends StatelessWidget {
               style: TextStyle(
                 fontSize: 20,
                 fontWeight: FontWeight.w900,
-                color: valueColor ?? const Color(0xFFE7ECF3),
+                color: valueColor ?? const Color(0xFF203039),
               ),
             ),
           ),
@@ -2491,7 +2491,7 @@ class _NumField extends StatelessWidget {
         keyboardType: numberKeyboard(),
         inputFormatters: numberInputFormatters(signed: rejectNegative),
         onChanged: (_) => onChanged(),
-        style: const TextStyle(color: Color(0xFFE7ECF3)),
+        style: const TextStyle(color: Color(0xFF203039)),
         decoration: InputDecoration(
           labelText: fieldLabel,
           labelStyle: const TextStyle(color: _kTextSec, fontSize: 12),
@@ -2642,7 +2642,7 @@ class _CeRow extends StatelessWidget {
               preheat,
               style: const TextStyle(
                   fontSize: 12,
-                  color: Color(0xFFE7ECF3),
+                  color: Color(0xFF203039),
                   fontWeight: FontWeight.w700),
             ),
           ),
@@ -2736,7 +2736,7 @@ class _DnSchPickerSheetState extends State<_DnSchPickerSheet> {
                   en: 'Pick pipe size (DN / SCH)',
                 ),
                 style: const TextStyle(
-                  color: Color(0xFFE7ECF3),
+                  color: Color(0xFF203039),
                   fontSize: 15,
                   fontWeight: FontWeight.w800,
                 ),
@@ -2807,7 +2807,7 @@ class _DnSchPickerSheetState extends State<_DnSchPickerSheet> {
                                     fontWeight: FontWeight.w800,
                                     color: selected
                                         ? _kOrange
-                                        : const Color(0xFFE7ECF3),
+                                        : const Color(0xFF203039),
                                   ),
                                 ),
                               ),
@@ -2848,7 +2848,7 @@ class _DnSchPickerSheetState extends State<_DnSchPickerSheet> {
                                     fontWeight: FontWeight.w700,
                                     color: wall == null
                                         ? _kTextMut
-                                        : const Color(0xFFE7ECF3),
+                                        : const Color(0xFF203039),
                                   ),
                                 ),
                               ),

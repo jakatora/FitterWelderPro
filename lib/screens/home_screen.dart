@@ -42,9 +42,9 @@ import 'welder_menu_screen.dart';
 // Pomoc jest jedna: ikona „?" w pasku otwiera bazę wiedzy. Dawny kafel POMOC
 // ją dublował.
 
-const _kBlue = Color(0xFF4A9EFF);
-const _kPurple = Color(0xFFAB47BC);
-const _kRed = Color(0xFFE57373);
+const _kBlue = Color(0xFF316781);
+const _kPurple = Color(0xFF715078);
+const _kRed = Color(0xFFA83C39);
 
 /// Ile ostatnio używanych narzędzi pokazuje ekran główny.
 const int kRecentShown = 4;
@@ -186,27 +186,7 @@ class _HomeScreenState extends State<_HomeDashboard> {
       backgroundColor: kBg,
       appBar: workshopAppBar(context,
         backgroundColor: kCard,
-        title: FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: ShaderMask(
-            shaderCallback: (b) => const LinearGradient(
-              colors: [kArc, kGold],
-            ).createShader(b),
-            child: Text(
-              MediaQuery.sizeOf(context).width < 400
-                  ? 'FITTER\nWELDER PRO'
-                  : 'FITTER WELDER PRO',
-              semanticsLabel: 'Fitter Welder Pro',
-              style: const TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 1,
-                color: Colors.white,
-              ),
-            ),
-          ),
-        ),
+        title: Text(context.tr(pl:'Narzędzia',en:'Tools')),
         actions: [
           if (MediaQuery.sizeOf(context).width < 360 ||
               (MediaQuery.sizeOf(context).width < 480 && MediaQuery.textScalerOf(context).scale(18) >= 25))
@@ -482,7 +462,8 @@ class _HomeScreenState extends State<_HomeDashboard> {
     return [
       _SectionTile(
         icon: Icons.handyman_outlined,
-        title: context.tr(pl: 'MONTER', en: 'FITTER'),
+        artwork:'montaz',
+        title: context.tr(pl: 'Monter', en: 'Fitter'),
         subtitle:
             context.tr(pl: 'Cięcie, kolana, trasy', en: 'Cuts, elbows, routes'),
         accent: kArc,
@@ -490,7 +471,8 @@ class _HomeScreenState extends State<_HomeDashboard> {
       ),
       _SectionTile(
         icon: Icons.waves_outlined,
-        title: context.tr(pl: 'SPAWACZ', en: 'WELDER'),
+        artwork:'spawanie',
+        title: context.tr(pl: 'Spawacz', en: 'Welder'),
         subtitle:
             context.tr(pl: 'Parametry i dziennik', en: 'Parameters, journal'),
         accent: _kBlue,
@@ -499,7 +481,7 @@ class _HomeScreenState extends State<_HomeDashboard> {
       // ── Wyceny — koszt roboty i oferta PDF, offline ───────────────────
       _SectionTile(
         icon: Icons.request_quote_outlined,
-        title: context.tr(pl: 'WYCENY', en: 'QUOTES'),
+        title: context.tr(pl: 'Wyceny', en: 'Quotes'),
         subtitle: context.tr(
             pl: 'Koszt roboty, oferta PDF', en: 'Job cost, PDF quote'),
         accent: kPass,
@@ -512,7 +494,7 @@ class _HomeScreenState extends State<_HomeDashboard> {
       if (kCommunityEnabled)
         _SectionTile(
           icon: Icons.forum_outlined,
-          title: context.tr(pl: 'SPOŁECZNOŚĆ', en: 'COMMUNITY'),
+          title: context.tr(pl: 'Społeczność', en: 'Community'),
           subtitle: context.tr(pl: 'Wpisy, komentarze i czat', en: 'Posts, comments and chat'),
           accent: _kPurple,
           onTap: () => _openBehindGate(const CommunityBoardScreen()),
@@ -521,7 +503,7 @@ class _HomeScreenState extends State<_HomeDashboard> {
       if (kJobsEnabled)
         _SectionTile(
           icon: Icons.work_outline,
-          title: context.tr(pl: 'PRACA', en: 'JOBS'),
+          title: context.tr(pl: 'Praca', en: 'Jobs'),
           subtitle: context.tr(pl: 'Ogłoszenia 49 PLN', en: 'Listings 49 PLN'),
           accent: _kRed,
           onTap: () => _openBehindGate(const JobsScreen()),
@@ -835,6 +817,7 @@ class _Label extends StatelessWidget {
 
 // ─── KAFEL DZIAŁU ─────────────────────────────────────────────────────────────
 class _SectionTile extends StatelessWidget {
+  final String? artwork;
   final IconData icon;
   final String title;
   final String subtitle;
@@ -842,6 +825,7 @@ class _SectionTile extends StatelessWidget {
   final VoidCallback onTap;
 
   const _SectionTile({
+    this.artwork,
     required this.icon,
     required this.title,
     required this.subtitle,
@@ -851,6 +835,16 @@ class _SectionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if(artwork!=null) {
+      return Card(margin:EdgeInsets.zero,clipBehavior:Clip.antiAlias, child:InkWell(onTap:onTap,child:Container(
+        padding:const EdgeInsets.fromLTRB(14,8,14,12),color:kArc.withValues(alpha:.055),
+        child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          SizedBox(height:58,width:double.infinity,child:Image.asset('assets/workshop/$artwork.png',fit:BoxFit.contain,excludeFromSemantics:true)),
+          const SizedBox(height:4),Text(title,style:Theme.of(context).textTheme.titleMedium),
+          Text(subtitle,style:Theme.of(context).textTheme.bodySmall),
+        ]),
+      )));
+    }
     return Material(
       color: kCard,
       clipBehavior: Clip.antiAlias,

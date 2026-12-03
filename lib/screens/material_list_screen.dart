@@ -177,7 +177,7 @@ const TextStyle _kMetaStyle = TextStyle(
   fontSize: 12,
   // P2: dark-theme contrast — black meta text was near-invisible on the dark
   // BOM background. Use a light muted slate so qty / mm↔in stays readable.
-  color: Color(0xFF9BA3C7),
+  color: Color(0xFF41594F),
   fontFeatures: [FontFeature.tabularFigures()],
 );
 

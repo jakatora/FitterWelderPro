@@ -5,7 +5,12 @@
 
 import '../support/test_account.dart';
 import '../support/test_database.dart';
+import 'dart:async';
 import 'dart:convert';
+
+import 'package:cut_list_app/feedback/feedback_consent.dart';
+import 'package:cut_list_app/feedback/feedback_store.dart';
+import 'package:cut_list_app/feedback/feedback_uploader.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,9 +20,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import 'package:cut_list_app/assistant/assistant_history.dart';
+import 'package:cut_list_app/assistant/correction_memory.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/legal/legal_texts.dart';
-import 'package:cut_list_app/screens/home_screen.dart';
+import 'package:cut_list_app/screens/root_gate.dart';
 import 'package:cut_list_app/screens/profile_screen.dart';
 import 'package:cut_list_app/services/api_client.dart';
 import 'package:cut_list_app/services/blocked_users.dart';
@@ -109,10 +115,80 @@ void main() {
 
   setUp(() {
     requests.clear();
+    CorrectionMemoryStore.instance.resetForTest();
+    FeedbackConsent.instance.resetForTest();
+    FeedbackStore.instance.resetForTest();
+    FeedbackUploader.instance.resetForTest();
     _seed();
   });
 
   tearDown(() => ApiClient.instance.debugSetClient(null));
+
+  testWidgets('zmiana konta podczas potwierdzania nie wysyła usunięcia ani nie kasuje profilu', (tester) async {
+    backend((_) async => _json(500, {}));
+    await _openProfile(tester);
+    await tester.tap(find.text('Delete my data'));
+    await _pumpFor(tester, 4);
+    await seedSignedInAccount();
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
+    await _pumpFor(tester, 5);
+    expect(requests, isEmpty);
+    expect(await UserProfileService.instance.get(), isNotNull);
+    expect(find.byType(ProfileScreen), findsOneWidget);
+  });
+
+  testWidgets('przełączenie konta po wysłaniu DELETE chroni dane lokalne nowej sesji', (tester) async {
+    final pending = Completer<http.Response>();
+    backend((_) => pending.future);
+    await _openProfile(tester);
+    await _confirmDelete(tester);
+    expect(requests, hasLength(1));
+    await seedSignedInAccount();
+    pending.complete(_json(200, {'ok': true, 'deleted': {}, 'premium_retained': false}));
+    await _pumpFor(tester, 10);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('user_profile_v1'), contains('Marek'));
+    expect(prefs.getString('fitter_device_id'), _deviceId);
+    expect(find.byType(ProfileScreen), findsOneWidget);
+    expect(_inDialog('Data deleted'), findsNothing);
+  });
+
+  testWidgets('lokalna diagnostyka i stary identyfikator znikają dopiero po potwierdzeniu serwera', (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    const feedback = '0123456789abcdef0123456789abcdef';
+    await prefs.setString(FeedbackConsent.installIdKey, feedback);
+    await prefs.setString(FeedbackStore.corruptKey, 'old diagnostic text');
+    await FeedbackConsent.instance.grant();
+    backend((_) async => _json(200, {
+      'ok': true, 'deleted': {'feedback_reports': 3}, 'premium_retained': false,
+    }));
+    await _openProfile(tester);
+    await _confirmDelete(tester);
+    expect(requests.single.headers['X-Feedback-Id'], feedback);
+    expect(requests.single.headers[kDeviceIdHeader], _deviceId);
+    expect(_inDialog('Diagnostic reports: 3'), findsOneWidget);
+    await prefs.reload();
+    expect(prefs.containsKey(FeedbackConsent.installIdKey), isFalse);
+    expect(prefs.containsKey(FeedbackStore.corruptKey), isFalse);
+    expect(await FeedbackConsent.instance.isGranted(), isFalse);
+  });
+
+  testWidgets('kasowanie offline zostawia identyfikator diagnostyki do ponowienia', (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    const feedback = '0123456789abcdef0123456789abcdef';
+    await prefs.setString(FeedbackConsent.installIdKey, feedback);
+    await prefs.setString(FeedbackStore.corruptKey, 'private diagnostic text');
+    backend((_) async => throw http.ClientException('offline'));
+    await _openProfile(tester);
+    await _confirmDelete(tester);
+    expect(prefs.getString(FeedbackStore.corruptKey), isNotNull);
+    await tester.tap(find.text('Delete from device only'));
+    await _pumpFor(tester, 12);
+    await prefs.reload();
+    expect(prefs.getString(FeedbackStore.corruptKey), isNull);
+    expect(prefs.getString(FeedbackConsent.installIdKey), feedback);
+    expect(_inDialog('We retained the diagnostics identifier'), findsOneWidget);
+  });
 
   testWidgets('profil ostrzega o nieusuniętej instalacji', (tester) async {
     final values = await SharedPreferencesStorePlatform.instance.getAll();
@@ -131,6 +207,17 @@ void main() {
     await prefs.reload();
     expect(prefs.getString('fitter_device_id'), _deviceId);
     expect(prefs.getString('fitter_install_secret'), _secret);
+  });
+
+  testWidgets('usuwanie danych obejmuje pamięć poprawek asystenta', (tester) async {
+    await tester.runAsync(() => CorrectionMemoryStore.instance.remember(const RememberedCorrection(
+        question: 'Co to TIG?', correction: 'Chodzi o aluminium')));
+    backend((_) async =>
+        _json(200, {'ok': true, 'deleted': {}, 'premium_retained': false}));
+    await _openProfile(tester);
+    await _confirmDelete(tester);
+    final saved = await tester.runAsync(() => CorrectionMemoryStore.instance.list());
+    expect(saved, isEmpty);
   });
 
   testWidgets('profil ostrzega o nieusuniętej zgodzie na zasady',
@@ -318,7 +405,7 @@ void main() {
       await _openProfile(tester);
       await _confirmDelete(tester);
       expect(find.text('Data deletion incomplete'), findsOneWidget);
-      expect(_inDialog('Could not delete reported message markers'),
+      expect(_inDialog('reported message markers'),
           findsOneWidget);
       await prefs.reload();
       expect(prefs.getString(ReportedMessages.prefsKey), '[11]');
@@ -402,7 +489,8 @@ void main() {
     await _openProfile(tester);
     await tester.tap(find.text('Delete my data'));
     await _pumpFor(tester, 6);
-    expect(_inDialog('from the server your chat messages'), findsOneWidget);
+    expect(_inDialog('server data tied to this installation'), findsOneWidget);
+    expect(_inDialog('messages posted under it'), findsOneWidget);
     expect(_inDialog('welder identity'), findsOneWidget);
     // Od v21 numer i ważność uprawnienia są w rejestrze, nie w tożsamości.
     expect(
@@ -450,7 +538,7 @@ void main() {
     expect(profileAtRequest, isNotNull);
     expect(deviceAtRequest, _deviceId);
 
-    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(find.byType(RootGate), findsOneWidget);
     expect(_inDialog('Data deleted'), findsOneWidget);
     expect(_inDialog('Chat messages: 2'), findsOneWidget);
     expect(_inDialog('Reports: 1'), findsOneWidget);
@@ -474,8 +562,8 @@ void main() {
     await _openProfile(tester);
     await _confirmDelete(tester);
 
-    expect(find.byType(HomeScreen), findsOneWidget);
-    expect(_inDialog('Deleted from the phone only'), findsOneWidget);
+    expect(find.byType(RootGate), findsOneWidget);
+    expect(_inDialog('Deleted from this device only'), findsOneWidget);
     expect(_inDialog('does not support deletion from the app'), findsOneWidget);
     expect(_inDialog('jakatora68@gmail.com'), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
@@ -502,14 +590,13 @@ void main() {
     expect(find.byType(ProfileScreen), findsOneWidget);
 
     await _confirmDelete(tester);
-    await tester.tap(find.text('Delete from phone only'));
+    await tester.tap(find.text('Delete from device only'));
     await _pumpFor(tester, 12);
 
     prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('user_profile_v1'), isNull);
-    expect(find.byType(HomeScreen), findsOneWidget);
-    expect(
-        _inDialog('We did NOT delete your data on the server'), findsOneWidget);
+    expect(find.byType(RootGate), findsOneWidget);
+    expect(_inDialog('The server did not confirm deletion'), findsOneWidget);
   });
 
   testWidgets(
@@ -609,7 +696,7 @@ void main() {
         reason: 'pierwszym kontaktem nie może być DELETE');
     expect(_inDialog('No connection'), findsNothing);
     expect(_inDialog('Data deleted'), findsOneWidget);
-    expect(_inDialog('never sent data to the server'), findsOneWidget);
+    expect(_inDialog('No server deletion request was sent'), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('user_profile_v1'), isNull);
     expect(prefs.getString('fitter_device_id'), isNull);
@@ -627,7 +714,7 @@ void main() {
           of: find.byType(AlertDialog), matching: find.text('Try again later')),
       findsOneWidget,
     );
-    expect(_inDialog('Nothing was deleted on the phone'), findsOneWidget);
+    expect(_inDialog('Nothing was deleted on this device'), findsOneWidget);
     await tester.tap(find.text('Got it'));
     await _pumpFor(tester, 4);
 

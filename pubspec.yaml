@@ -8,7 +8,7 @@ publish_to: "none"
 # (zalecenia Play Console). R8 przetestować na ścieżce testowej przed produkcją.
 # iOS CFBundleVersion NIE bierze się stąd — codemagic.yaml wylicza go z licznika
 # builda Codemagic (+1000), więc nie trzeba go tu podbijać.
-version: 0.5.32+51
+version: 0.5.33+52
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -106,6 +106,7 @@ flutter:
         - asset: assets/fonts/Roboto-Bold.ttf
           weight: 700
   assets:
+    - assets/workshop/
     - assets/pid/guide/
     - assets/pid/reviewed_sheet.json
     - assets/pid/reviewed_bg27.json

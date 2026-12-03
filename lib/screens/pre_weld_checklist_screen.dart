@@ -16,11 +16,11 @@ import '../widgets/local_record_scope.dart';
 import '../widgets/workspace_body.dart';
 import '../widgets/field_pair.dart';
 
-const _kCard   = Color(0xFF141821);
-const _kBorder = Color(0xFF2A3140);
-const _kOrange = Color(0xFFFF8E1E);
-const _kGreen  = Color(0xFF2ECC71);
-const _kSec    = Color(0xFF9BA3C7);
+const _kCard   = Color(0xFFFFFFFF);
+const _kBorder = Color(0xFFD8E3DD);
+const _kOrange = Color(0xFF09695E);
+const _kGreen  = Color(0xFF256949);
+const _kSec    = Color(0xFF41594F);
 const _kMuted  = kTextMut; // token motywu (kontrast ≥ 4,5:1)
 
 /// Proces spawania — zestaw punktów zależy od niego (v25). MMA na stali
@@ -981,7 +981,7 @@ class _PreWeldChecklistScreenState extends State<_PreWeldChecklistBody>
                                   height: 1.4,
                                   color: done
                                       ? _kMuted
-                                      : const Color(0xFFE7ECF3),
+                                      : const Color(0xFF203039),
                                   decoration: done || na
                                       ? TextDecoration.lineThrough
                                       : null,
@@ -1057,7 +1057,7 @@ class _RestoredTicksBanner extends StatelessWidget {
                 child: Text(
                   text,
                   style: const TextStyle(
-                      color: Color(0xFFE7ECF3), fontSize: 13, height: 1.35),
+                      color: Color(0xFF203039), fontSize: 13, height: 1.35),
                 ),
               ),
             ],

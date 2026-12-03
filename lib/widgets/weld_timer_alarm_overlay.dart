@@ -42,7 +42,7 @@ class _AlarmScreen extends StatelessWidget {
   final WeldTimerService timer;
 
   static const _bg = Color(0xFF0B3D1F);
-  static const _accent = Color(0xFF2ECC71);
+  static const _accent = Color(0xFF256949);
 
   @override
   Widget build(BuildContext context) {

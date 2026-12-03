@@ -180,7 +180,7 @@ class _HeatPhotosScreenState extends State<_HeatPhotosBody> {
                     context.tr(
                         pl: 'Brak pasujących komponentów w bibliotece',
                         en: 'No matching components in library'),
-                    style: const TextStyle(color: Color(0xFF9BA3C7)),
+                    style: const TextStyle(color: Color(0xFF41594F)),
                   ),
                 )
               else
@@ -381,7 +381,7 @@ class _HeatPhotosScreenState extends State<_HeatPhotosBody> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     const Icon(Icons.add_a_photo_outlined,
-                                        size: 56, color: Color(0xFF9BA3C7)),
+                                        size: 56, color: Color(0xFF41594F)),
                                     const SizedBox(height: 16),
                                     Text(
                                       context.tr(

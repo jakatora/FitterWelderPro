@@ -19,7 +19,7 @@ import '../services/jobs_service.dart';
 //   4. Stripe webhook flips the draft to is_paid=1 and sets expires_at=+30d
 //   5. JobsScreen picks the listing up on next refresh
 
-const _kAccent = Color(0xFFE57373); // matches the home "PRACA" tile colour
+const _kAccent = Color(0xFFA83C39); // matches the home "PRACA" tile colour
 
 class JobAddScreen extends StatefulWidget {
   const JobAddScreen({super.key});

@@ -40,9 +40,9 @@ void main() {
       expect(contrastRatio(Colors.black, Colors.white), closeTo(21, 0.01));
       expect(contrastRatio(kArc, kArc), closeTo(1, 1e-9));
       // Wartości z raportu audytu — pinują, że liczymy tak samo jak on.
-      expect(contrastRatio(const Color(0xFF5A6478), kBg), closeTo(3.25, 0.01));
-      expect(contrastRatio(const Color(0xFF5A6478), kCard), closeTo(2.98, 0.01));
-      expect(contrastRatio(Colors.white, kArc), closeTo(2.30, 0.01));
+      expect(contrastRatio(const Color(0xFF5A6478), const Color(0xFF0B0E13)), closeTo(3.25, 0.01));
+      expect(contrastRatio(const Color(0xFF5A6478), const Color(0xFF141821)), closeTo(2.98, 0.01));
+      expect(contrastRatio(Colors.white, const Color(0xFFFF8E1E)), closeTo(2.30, 0.01));
     });
   });
 
@@ -60,12 +60,12 @@ void main() {
       }
     }
 
-    test('kTextMut ma dokładnie te współczynniki, które opisuje komentarz', () {
-      expect(contrastRatio(kTextMut, kBg), closeTo(6.03, 0.01));
-      expect(contrastRatio(kTextMut, kCard), closeTo(5.54, 0.01));
+    test('jasna paleta z ciemnym tekstem na powierzchniach', () {
+      expect(buildAppTheme().brightness, Brightness.light);
+      expect(kBg.computeLuminance(), greaterThan(kTextMut.computeLuminance()));
     });
 
-    test('hierarchia zostaje: kTextMut ciemniejszy od kTextSec', () {
+    test('hierarchia zostaje: kTextMut ma mniejszy kontrast od kTextSec', () {
       expect(contrastRatio(kTextMut, kBg), lessThan(contrastRatio(kTextSec, kBg)));
     });
   });
@@ -165,7 +165,8 @@ void main() {
       final src = File(path).readAsStringSync().toUpperCase();
       expect(src.contains('0XFF5A6478'), isFalse, reason: path);
       expect(src.contains('0XFF55607A'), isFalse, reason: path);
-      expect(src.contains('KTEXTMUT'), isTrue, reason: '$path: brak tokenu');
+      expect(src.contains('KTEXTMUT') || src.contains('ONSURFACEVARIANT'), isTrue,
+          reason: '$path: brak współdzielonego koloru tekstu pomocniczego');
     }
   });
 }

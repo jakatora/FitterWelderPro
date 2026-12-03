@@ -779,7 +779,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
     final refPoint = await showModalBottomSheet<IsoRefPoint>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF141821),
+      backgroundColor: const Color(0xFFFFFFFF),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -1012,7 +1012,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
                         'Dodaj: KOMP → RURA → KOMP  (lub OPEN_END na początku/końcu)',
                         'Add: COMP → PIPE → COMP  (or OPEN_END at start/end)',
                       ),
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF9BA3C7)),
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF41594F)),
                     ),
                     const SizedBox(height: 12),
 
@@ -1116,7 +1116,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
                           'Wyrażenia są dozwolone, np. 3000+525-80',
                           'Expressions allowed, e.g. 3000+525-80',
                         ),
-                        style: const TextStyle(fontSize: 12, color: Color(0xFF9BA3C7)),
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF41594F)),
                       ),
                       const SizedBox(height: 10),
                       TextField(
@@ -1140,7 +1140,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
                               : 'mm',
                           suffixStyle: _isoMm != null
                               ? const TextStyle(
-                                  color: Color(0xFFFF8E1E),
+                                  color: Color(0xFF09695E),
                                   fontWeight: FontWeight.w700)
                               : null,
                         ),
@@ -1171,7 +1171,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
                           padding: const EdgeInsets.only(top: 8),
                           child: Text(
                             _error!,
-                            style: const TextStyle(color: Color(0xFFE74C3C), fontSize: 13),
+                            style: const TextStyle(color: Color(0xFFA63535), fontSize: 13),
                           ),
                         ),
                     ],
@@ -1241,9 +1241,9 @@ class _SequenceChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.only(left: 10),
       decoration: BoxDecoration(
-        color: const Color(0xFF22263A),
+        color: const Color(0xFFEDF3EF),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFF2A3140)),
+        border: Border.all(color: const Color(0xFFD8E3DD)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1252,19 +1252,19 @@ class _SequenceChip extends StatelessWidget {
             ComponentIcon(type: picked.component!.type, size: 16)
           else if (picked.isStored)
             const Icon(Icons.document_scanner_outlined,
-                size: 16, color: Color(0xFF9BA3C7))
+                size: 16, color: Color(0xFF41594F))
           else
-            const Icon(Icons.open_in_new, size: 16, color: Color(0xFF9BA3C7)),
+            const Icon(Icons.open_in_new, size: 16, color: Color(0xFF41594F)),
           const SizedBox(width: 6),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(label,
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFFE7ECF3))),
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF203039))),
               if (refLbl.isNotEmpty)
                 Text(refLbl,
-                    style: const TextStyle(fontSize: 12, color: Color(0xFFFF8E1E))),
+                    style: const TextStyle(fontSize: 12, color: Color(0xFF09695E))),
             ],
           ),
           const SizedBox(width: 6),
@@ -1308,20 +1308,20 @@ class _IsoVisualization extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFF141821),
+        color: const Color(0xFFFFFFFF),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFFF8E1E).withValues(alpha: 0.3)),
+        border: Border.all(color: const Color(0xFF09695E).withValues(alpha: 0.3)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(Icons.straighten, size: 14, color: const Color(0xFFFF8E1E).withValues(alpha: 0.8)),
+              Icon(Icons.straighten, size: 14, color: const Color(0xFF09695E).withValues(alpha: 0.8)),
               const SizedBox(width: 6),
               Text(
                 context.tr(pl: 'Schemat pomiaru ISO', en: 'ISO measurement diagram'),
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF9BA3C7)),
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF41594F)),
               ),
             ],
           ),
@@ -1345,15 +1345,15 @@ class _IsoVisualization extends StatelessWidget {
                   height: 48,
                   margin: const EdgeInsets.symmetric(horizontal: 2),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF22263A),
-                    border: Border.all(color: const Color(0xFFFF8E1E)),
+                    color: const Color(0xFFEDF3EF),
+                    border: Border.all(color: const Color(0xFF09695E)),
                     borderRadius: BorderRadius.circular(4),
                   ),
                   child: Center(
                     child: Text(
                       context.tr(pl: 'RURA', en: 'PIPE'),
                       style: const TextStyle(
-                          fontSize: 12, color: Color(0xFFFF8E1E), fontWeight: FontWeight.w800),
+                          fontSize: 12, color: Color(0xFF09695E), fontWeight: FontWeight.w800),
                     ),
                   ),
                 ),
@@ -1380,7 +1380,7 @@ class _IsoVisualization extends StatelessWidget {
               ),
               Text(
                 context.tr(pl: '── ISO ──', en: '── ISO ──'),
-                style: const TextStyle(fontSize: 12, color: Color(0xFF9BA3C7), letterSpacing: 1),
+                style: const TextStyle(fontSize: 12, color: Color(0xFF41594F), letterSpacing: 1),
               ),
               Text(
                 endOff > 0 ? '${endOff.toStringAsFixed(1)} mm →' : '0 mm →',
@@ -1397,7 +1397,7 @@ class _IsoVisualization extends StatelessWidget {
                 pl: '+ gap: ${decimalInputText(gapMm)} mm × $welds sp.',
                 en: '+ gap: ${decimalInputText(gapMm)} mm × $welds welds',
               ),
-              style: const TextStyle(fontSize: 12, color: Color(0xFF4A9EFF)),
+              style: const TextStyle(fontSize: 12, color: Color(0xFF316781)),
             ),
           ],
         ],
@@ -1421,8 +1421,8 @@ class _CompBlock extends StatelessWidget {
       height: 48,
       margin: const EdgeInsets.symmetric(horizontal: 2),
       decoration: BoxDecoration(
-        color: const Color(0xFF22263A),
-        border: Border.all(color: const Color(0xFF2A3140)),
+        color: const Color(0xFFEDF3EF),
+        border: Border.all(color: const Color(0xFFD8E3DD)),
         borderRadius: BorderRadius.circular(4),
       ),
       child: Stack(
@@ -1432,12 +1432,12 @@ class _CompBlock extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(label,
-                    style: const TextStyle(fontSize: 12, color: Color(0xFFE7ECF3)),
+                    style: const TextStyle(fontSize: 12, color: Color(0xFF203039)),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis),
                 if (refLabel.isNotEmpty)
                   Text(refLabel,
-                      style: const TextStyle(fontSize: 12, color: Color(0xFFFF8E1E))),
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF09695E))),
               ],
             ),
           ),
@@ -1446,7 +1446,7 @@ class _CompBlock extends StatelessWidget {
             top: 0, bottom: 0,
             left: isStart ? null : 0,
             right: isStart ? 0 : null,
-            child: Container(width: 2, color: const Color(0xFFFF8E1E).withValues(alpha: 0.8)),
+            child: Container(width: 2, color: const Color(0xFF09695E).withValues(alpha: 0.8)),
           ),
         ],
       ),
@@ -1483,9 +1483,9 @@ class _CalcBreakdown extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: const Color(0xFF151821),
+        color: const Color(0xFFFFFFFF),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFF2A3140)),
+        border: Border.all(color: const Color(0xFFD8E3DD)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1511,7 +1511,7 @@ class _CalcBreakdown extends StatelessWidget {
               value: '− ${decimalInputText(gapTotal)} mm',
               dimmed: true,
             ),
-          const Divider(height: 14, color: Color(0xFF2A3140)),
+          const Divider(height: 14, color: Color(0xFFD8E3DD)),
           if (cutMm != null)
             Center(
               child: Text(
@@ -1526,8 +1526,8 @@ class _CalcBreakdown extends StatelessWidget {
                   fontSize: 24,
                   fontWeight: FontWeight.w800,
                   color: (cutMm!.isFinite && cutMm! > 0)
-                      ? const Color(0xFFFF8E1E)
-                      : const Color(0xFFE74C3C),
+                      ? const Color(0xFF09695E)
+                      : const Color(0xFFA63535),
                   letterSpacing: -0.5,
                 ),
               ),
@@ -1546,7 +1546,7 @@ class _Row extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = dimmed ? kTextMut : const Color(0xFF9BA3C7);
+    final color = dimmed ? kTextMut : const Color(0xFF41594F);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
@@ -1593,12 +1593,12 @@ class _RefPointSheet extends StatelessWidget {
                   children: [
                     Text(
                       _typeLabel(context, component.type),
-                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFFE7ECF3)),
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFF203039)),
                     ),
                     Text(
                       'Ø${decimalInputText(component.diameterMm)}  t${decimalInputText(component.wallThicknessMm)}'
                       '${compLen != null ? "  L=${compLen.toStringAsFixed(1)} mm" : ""}',
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF9BA3C7)),
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF41594F)),
                     ),
                   ],
                 ),
@@ -1610,14 +1610,14 @@ class _RefPointSheet extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
-                color: const Color(0xFFFF8E1E).withValues(alpha: 0.08),
+                color: const Color(0xFF09695E).withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFFFF8E1E).withValues(alpha: 0.3)),
+                border: Border.all(color: const Color(0xFF09695E).withValues(alpha: 0.3)),
               ),
               child: Text(
                 titleKey,
                 style: const TextStyle(
-                    fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFFFF8E1E)),
+                    fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFF09695E)),
                 textAlign: TextAlign.center,
               ),
             ),
@@ -1727,13 +1727,13 @@ class _RefOption extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
           color: isDefault
-              ? const Color(0xFFFF8E1E).withValues(alpha: 0.07)
-              : const Color(0xFF141821),
+              ? const Color(0xFF09695E).withValues(alpha: 0.07)
+              : const Color(0xFFFFFFFF),
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: isDefault
-                ? const Color(0xFFFF8E1E).withValues(alpha: 0.5)
-                : const Color(0xFF2A3140),
+                ? const Color(0xFF09695E).withValues(alpha: 0.5)
+                : const Color(0xFFD8E3DD),
             width: isDefault ? 1.5 : 1,
           ),
         ),
@@ -1743,7 +1743,7 @@ class _RefOption extends StatelessWidget {
               width: 10, height: 10,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: isDefault ? const Color(0xFFFF8E1E) : kTextMut,
+                color: isDefault ? const Color(0xFF09695E) : kTextMut,
               ),
             ),
             const SizedBox(width: 12),
@@ -1758,7 +1758,7 @@ class _RefOption extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
-                          color: isDefault ? const Color(0xFFFF8E1E) : const Color(0xFFE7ECF3),
+                          color: isDefault ? const Color(0xFF09695E) : const Color(0xFF203039),
                         ),
                       ),
                       if (isDefault) ...[
@@ -1766,18 +1766,18 @@ class _RefOption extends StatelessWidget {
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFFF8E1E).withValues(alpha: 0.15),
+                            color: const Color(0xFF09695E).withValues(alpha: 0.15),
                             borderRadius: BorderRadius.circular(4),
                           ),
                           child: Text(context.tr(pl: 'domyślny', en: 'default'),
-                              style: const TextStyle(fontSize: 12, color: Color(0xFFFF8E1E))),
+                              style: const TextStyle(fontSize: 12, color: Color(0xFF09695E))),
                         ),
                       ],
                     ],
                   ),
                   const SizedBox(height: 2),
                   Text(_desc(context),
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF9BA3C7))),
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF41594F))),
                 ],
               ),
             ),
@@ -1803,9 +1803,9 @@ class _RefDiagram extends StatelessWidget {
     return Container(
       height: 72,
       decoration: BoxDecoration(
-        color: const Color(0xFF151821),
+        color: const Color(0xFFFFFFFF),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFF2A3140)),
+        border: Border.all(color: const Color(0xFFD8E3DD)),
       ),
       child: Stack(
         children: [
@@ -1814,9 +1814,9 @@ class _RefDiagram extends StatelessWidget {
             left: 36, right: 36, top: 10, bottom: 10,
             child: Container(
               decoration: BoxDecoration(
-                color: const Color(0xFF22263A),
+                color: const Color(0xFFEDF3EF),
                 borderRadius: BorderRadius.circular(4),
-                border: Border.all(color: const Color(0xFF2A3140)),
+                border: Border.all(color: const Color(0xFFD8E3DD)),
               ),
               child: Center(child: ComponentIcon(type: component.type, size: 22)),
             ),
@@ -1865,7 +1865,7 @@ class _DiagramDot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = isDefault ? const Color(0xFFFF8E1E) : const Color(0xFF4A9EFF);
+    final color = isDefault ? const Color(0xFF09695E) : const Color(0xFF316781);
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
@@ -1899,23 +1899,23 @@ class _ComponentPalette extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: 48),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
-          color: axial ? const Color(0xFF1A3040) : const Color(0xFF2A2520),
+          color: axial ? const Color(0xFFE0EEE8) : const Color(0xFFEEF3F0),
           borderRadius: BorderRadius.circular(18),
           border: Border.all(
             color: axial
-                ? const Color(0xFF4A9EFF).withValues(alpha: 0.3)
-                : const Color(0xFFFF8E1E).withValues(alpha: 0.3),
+                ? const Color(0xFF316781).withValues(alpha: 0.3)
+                : const Color(0xFF09695E).withValues(alpha: 0.3),
           ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (type == 'OPEN_END')
-              const Icon(Icons.open_in_new, size: 18, color: Color(0xFFE7ECF3))
+              const Icon(Icons.open_in_new, size: 18, color: Color(0xFF203039))
             else
               ComponentIcon(type: type, size: 18),
             const SizedBox(width: 6),
-            Text(label, style: const TextStyle(fontSize: 14, color: Color(0xFFE7ECF3))),
+            Text(label, style: const TextStyle(fontSize: 14, color: Color(0xFF203039))),
           ],
         ),
       ),

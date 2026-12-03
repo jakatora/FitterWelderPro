@@ -266,7 +266,7 @@ class _ProjectsScreenState extends State<_ProjectsList> {
                       key: ValueKey(p.id),
                       direction: DismissDirection.endToStart,
                       background: Container(
-                        color: const Color(0xFFE74C3C),
+                        color: const Color(0xFFA63535),
                         alignment: Alignment.centerRight,
                         padding: const EdgeInsets.only(right: 20),
                         child: const Icon(Icons.delete_outline, color: Colors.white, size: 26),
@@ -286,7 +286,7 @@ class _ProjectsScreenState extends State<_ProjectsList> {
                                 child: Text(context.tr(pl: 'Anuluj', en: 'Cancel')),
                               ),
                               ElevatedButton(
-                                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE74C3C), foregroundColor: Colors.white),
+                                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFA63535), foregroundColor: Colors.white),
                                 onPressed: () => Navigator.pop(context, true),
                                 child: Text(context.tr(pl: 'Usuń', en: 'Delete')),
                               ),
@@ -366,10 +366,10 @@ class _ProjectsScreenState extends State<_ProjectsList> {
                         leading: Container(
                           width: 42, height: 42,
                           decoration: BoxDecoration(
-                            color: const Color(0xFFFF8E1E).withValues(alpha: 0.1),
+                            color: const Color(0xFF09695E).withValues(alpha: 0.1),
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: const Icon(Icons.assignment_outlined, size: 22, color: Color(0xFFFF8E1E)),
+                          child: const Icon(Icons.assignment_outlined, size: 22, color: Color(0xFF09695E)),
                         ),
                         title: Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
                         subtitle: Text(

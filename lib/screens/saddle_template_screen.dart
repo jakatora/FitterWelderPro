@@ -19,11 +19,11 @@ import '../widgets/number_field.dart';
 // Premium-tagged (PRO badge in title). Free while the global gate flag
 // stays off; will be paywalled when `kPremiumGateEnforced` flips to true.
 
-const _kBg = Color(0xFF0B0E13);
-const _kCard = Color(0xFF141821);
-const _kBorder = Color(0xFF2A3140);
+const _kBg = Color(0xFFF6F9F7);
+const _kCard = Color(0xFFFFFFFF);
+const _kBorder = Color(0xFFD8E3DD);
 const _kAccent = Color(0xFF26A69A);
-const _kTextSec = Color(0xFF9BA3C7);
+const _kTextSec = Color(0xFF41594F);
 const _kTextMut = kTextMut; // token motywu (kontrast ≥ 4,5:1)
 const _kAccentDim = Color(0x3326A69A);
 
@@ -40,11 +40,11 @@ const _kAccentChipBorder =
     Color(0x8026A69A); // _kAccent @ 50% — try-chip border
 const _kErrorBg = Color(0x1AE57373); // red @ 10% — error box bg
 const _kErrorBorder = Color(0x66E57373); // red @ 40% — error box border
-const _kError = Color(0xFFE57373);
+const _kError = Color(0xFFA83C39);
 const _kGridLine = Color(0x662C3354); // _kBorder @ 40% — preview grid
 const _kGuideLine =
     Color(0x8055607A); // _kTextMut @ 50% — 0/90/180/270/360 guides
-const _kBaseline = Color(0xFFE7ECF3);
+const _kBaseline = Color(0xFF203039);
 
 // P1-39 — Typed failure cases for saddle template computation. The underlying
 // service throws English-only `ArgumentError`s and previously we matched on
@@ -304,7 +304,7 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen>
             Expanded(
                 child: Text(
               isEn ? 'How is it calculated?' : 'Jak to się liczy?',
-              style: const TextStyle(color: Color(0xFFE7ECF3), fontSize: 16),
+              style: const TextStyle(color: Color(0xFF203039), fontSize: 16),
             )),
           ],
         ),
@@ -520,7 +520,7 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen>
             child: TextField(
               controller: _projectCtrl,
               maxLength: 160,
-              style: const TextStyle(color: Color(0xFFE7ECF3)),
+              style: const TextStyle(color: Color(0xFF203039)),
               decoration: InputDecoration(
                 hintText: context.tr(
                   pl: 'np. "Linia 12-WP-3045  /  TIE-IN B"',
@@ -739,7 +739,7 @@ class _NumField extends StatelessWidget {
       controller: ctrl,
       keyboardType: numberKeyboard(),
       inputFormatters: numberInputFormatters(),
-      style: const TextStyle(color: Color(0xFFE7ECF3)),
+      style: const TextStyle(color: Color(0xFF203039)),
       decoration: InputDecoration(
         labelText: label,
         labelStyle: const TextStyle(color: _kTextSec, fontSize: 12),

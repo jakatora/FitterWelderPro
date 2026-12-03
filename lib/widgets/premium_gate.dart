@@ -91,7 +91,7 @@ class PremiumLockTile extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
-                color: const Color(0xFFE8C14B).withValues(alpha: 0.85),
+                color: const Color(0xFF75561A).withValues(alpha: 0.85),
                 borderRadius: BorderRadius.circular(6),
               ),
               child: const Text(
@@ -141,14 +141,14 @@ class _LockedOverlay extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Icon(Icons.workspace_premium,
-                    size: 64, color: Color(0xFFE8C14B)),
+                    size: 64, color: Color(0xFF75561A)),
                 const SizedBox(height: 14),
                 Text(
                   featureName,
                   style: const TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.w800,
-                    color: Color(0xFFE7ECF3),
+                    color: Color(0xFF203039),
                   ),
                   textAlign: TextAlign.center,
                 ),
@@ -159,7 +159,7 @@ class _LockedOverlay extends StatelessWidget {
                     en: 'Available on Premium (19 PLN/month or 149 PLN/year).',
                   ),
                   style: const TextStyle(
-                      fontSize: 13, color: Color(0xFF9BA3C7), height: 1.5),
+                      fontSize: 13, color: Color(0xFF41594F), height: 1.5),
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 18),
@@ -168,7 +168,7 @@ class _LockedOverlay extends StatelessWidget {
                   icon: const Icon(Icons.lock_open_outlined),
                   label: Text(context.tr(pl: 'Aktywuj Premium', en: 'Unlock Premium')),
                   style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFFE8C14B),
+                    backgroundColor: const Color(0xFF75561A),
                     foregroundColor: Colors.black,
                     padding: const EdgeInsets.symmetric(
                         horizontal: 20, vertical: 12),

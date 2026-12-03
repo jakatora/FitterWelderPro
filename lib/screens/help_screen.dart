@@ -24,7 +24,7 @@ import '../theme/app_theme.dart' show kMinTapTarget;
 //   │  Active search → flat result list w/score  │
 //   └────────────────────────────────────────────┘
 
-const _kAccent = Color(0xFF2ECC71);
+const _kAccent = Color(0xFF256949);
 
 class HelpScreen extends StatefulWidget {
   const HelpScreen({super.key});

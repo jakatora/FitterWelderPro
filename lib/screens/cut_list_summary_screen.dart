@@ -65,17 +65,17 @@ String pluralPieces(int n, BuildContext context) {
   return '$n odcinków';
 }
 
-const _kOrange = Color(0xFFFF8E1E);
-const _kGreen  = Color(0xFF2ECC71);
-const _kRed    = Color(0xFFE74C3C);
-const _kBlue   = Color(0xFF4A9EFF);
-const _kCard   = Color(0xFF141821);
-const _kBorder = Color(0xFF2A3140);
+const _kOrange = Color(0xFF09695E);
+const _kGreen  = Color(0xFF256949);
+const _kRed    = Color(0xFFA63535);
+const _kBlue   = Color(0xFF316781);
+const _kCard   = Color(0xFFFFFFFF);
+const _kBorder = Color(0xFFD8E3DD);
 const _kMuted  = kTextMut;
 // Split cuts (longer than a stock bar) — amber, distinct from the orange
 // brand accent so the extra-weld warning does not read as decoration.
 const _kWarn   = Color(0xFFFFC107);
-const _kText   = Color(0xFFE7ECF3);
+const _kText   = Color(0xFF203039);
 // Segment tag on a dark chip: light enough for sunlight, quieter than the mm.
 const _kTag    = Color(0xFFAAB4C8);
 
@@ -1062,7 +1062,7 @@ class CutListPipeGroup extends StatelessWidget {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF22263A),
+                          color: const Color(0xFFEDF3EF),
                           borderRadius: BorderRadius.circular(4),
                           border: Border.all(color: _kBorder),
                         ),
@@ -1182,7 +1182,7 @@ class _PieceChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: const Color(0xFF22263A),
+        color: const Color(0xFFEDF3EF),
         borderRadius: BorderRadius.circular(6),
         border: Border.all(color: oversize ? _kWarn : _kBorder),
       ),
@@ -1290,7 +1290,7 @@ class _BarCard extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
-        color: const Color(0xFF151821),
+        color: const Color(0xFFFFFFFF),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: plan.hasSplitPiece ? _kWarn.withValues(alpha: 0.7) : _kBorder),
       ),
@@ -1453,11 +1453,11 @@ class _BarVisual extends StatelessWidget {
   Widget build(BuildContext context) {
     // Kolory dla kolejnych odcinków
     const pieceColors = [
-      Color(0xFFFF8E1E),
-      Color(0xFF4A9EFF),
-      Color(0xFF2ECC71),
-      Color(0xFFAB47BC),
-      Color(0xFFE74C3C),
+      Color(0xFF09695E),
+      Color(0xFF316781),
+      Color(0xFF256949),
+      Color(0xFF715078),
+      Color(0xFFA63535),
       Color(0xFF26C6DA),
     ];
 
@@ -1507,7 +1507,7 @@ class _BarVisual extends StatelessWidget {
                     Container(
                       width: kerfWidth * scale,
                       height: 24,
-                      color: const Color(0xFF0B0E13),
+                      color: const Color(0xFFF6F9F7),
                     ),
                 ],
               );
@@ -1518,7 +1518,7 @@ class _BarVisual extends StatelessWidget {
                 child: Container(
                   height: 24,
                   decoration: BoxDecoration(
-                    color: const Color(0xFF2A3140),
+                    color: const Color(0xFFD8E3DD),
                     borderRadius: BorderRadius.circular(3),
                   ),
                   child: plan.remainingMm > 300

@@ -25,7 +25,7 @@ const String _kPendingCheckoutSetAtKey = 'fitter_premium_pending_checkout_at';
 // that was leaving the app stuck in "Weryfikuję płatność…" forever.
 const Duration _kPendingCheckoutMaxAge = Duration(minutes: 30);
 
-const _kGreen = Color(0xFF2ECC71);
+const _kGreen = Color(0xFF256949);
 
 class PremiumScreen extends StatefulWidget {
   const PremiumScreen({super.key});

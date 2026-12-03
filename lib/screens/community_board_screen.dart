@@ -1,7 +1,10 @@
 part of 'chat_screen.dart';
 
+enum BoardSection { feed, people, saved }
+
 class CommunityBoardScreen extends StatefulWidget {
-  const CommunityBoardScreen({super.key});
+  const CommunityBoardScreen({super.key, this.section = BoardSection.feed});
+  final BoardSection section;
   @override
   State<CommunityBoardScreen> createState() => _CommunityBoardState();
 }
@@ -11,6 +14,9 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
   final _account = AccountService.instance;
   List<ChatMessage> _posts = [];
   int? _cursor;
+  List<int> _saved = [];
+  String _query = '';
+  bool _saving = false;
   int _request = 0;
   bool _loading = true, _failed = false;
   final _changing = <int>{};
@@ -20,6 +26,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
     super.initState();
     _revision = _account.sessionRevision;
     _account.addListener(_identityChanged);
+    BoardBookmarks.changed.addListener(_bookmarkChanged);
     _load();
   }
 
@@ -27,6 +34,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
     if (_revision == _account.sessionRevision) return;
     _revision = _account.sessionRevision;
     _posts = [];
+    _saved = [];
     _cursor = null;
     _load();
   }
@@ -34,6 +42,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
   @override
   void dispose() {
     _account.removeListener(_identityChanged);
+    BoardBookmarks.changed.removeListener(_bookmarkChanged);
     super.dispose();
   }
 
@@ -47,18 +56,139 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
     try {
       await Future.wait(
           [BlockedUsers.instance.load(), ReportedMessages.instance.load()]);
-      final batch = await _chat.listMessageBatch('board',
-          limit: 25, beforeId: older ? _cursor : null);
+      final owner = await LocalRecordOwner.capture();
+      final saved = await BoardBookmarks.read(owner);
+      final isSaved = widget.section == BoardSection.saved;
+      final rows = <ChatMessage>[];
+      int? next;
+      if (isSaved) {
+        final offset = older ? _cursor ?? 0 : 0;
+        final page = saved.skip(offset).take(12).toList();
+        // Request the exact current post. Removed or moderated posts stay hidden.
+        for (var start = 0; start < page.length; start += 4) {
+          owner.requireCurrent();
+          if (!mounted || req != _request) return;
+          final group = page.skip(start).take(4);
+          final found = await Future.wait(group.map((id) async {
+            final batch = await _chat.listMessageBatch('board',
+                beforeId: id + 1, limit: 1);
+            return batch.messages.where((m) => m.id == id).firstOrNull;
+          }));
+          rows.addAll(found.whereType<ChatMessage>());
+        }
+        if (offset + page.length < saved.length) next = offset + page.length;
+      } else {
+        final batch = await _chat.listMessageBatch('board',
+            limit: 25, beforeId: older ? _cursor : null);
+        rows.addAll(batch.messages.reversed);
+        next = rows.length == 25 ? rows.last.id : null;
+      }
+      owner.requireCurrent();
       if (!mounted || req != _request) return;
-      final rows = batch.messages.reversed.toList();
       setState(() {
         _posts = [if (older) ..._posts, ...rows];
-        _cursor = rows.length == 25 ? rows.last.id : null;
+        _saved = saved;
+        _cursor = next;
       });
     } catch (_) {
       if (mounted && req == _request) setState(() => _failed = true);
     } finally {
       if (mounted && req == _request) setState(() => _loading = false);
+    }
+  }
+
+  bool? _wasActive;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final active=TickerMode.of(context);
+    if(active && _wasActive==false) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted) _load();});
+    }
+    _wasActive=active;
+  }
+
+  Future<void> _bookmarkChanged() async {
+    if (widget.section == BoardSection.saved) {
+      await _load();
+      return;
+    }
+    final rev = _revision;
+    try {
+      final owner = await LocalRecordOwner.capture();
+      final saved = await BoardBookmarks.read(owner);
+      if (mounted && rev == _revision) setState(() => _saved = saved);
+    } catch (_) {/* A session transition refreshes the board. */}
+  }
+
+  Future<void> _bookmark(ChatMessage m) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      final owner = await LocalRecordOwner.capture();
+      if (!mounted) return;
+      await BoardBookmarks.toggle(owner, m.id);
+    } catch (_) {
+      if (mounted) {
+        _error('Nie udało się zmienić zakładki.',
+            'Could not update the bookmark.');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  String _profession(ChatMessage m) {
+    final value = m.professionalProfile?['profession'];
+    return value is String ? value.trim() : '';
+  }
+
+  Widget _avatar(ChatMessage m) {
+    final initials = m.nickname
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((s) => s.isNotEmpty)
+        .take(2)
+        .map((s) => s.characters.first)
+        .join();
+    return CircleAvatar(
+        backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+        foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
+        child: Text(initials,
+            style: const TextStyle(fontWeight: FontWeight.w700)));
+  }
+
+  Future<void> _author(ChatMessage m) async {
+    final tr = context.tr;
+    final list =
+        _posts.where((p) => p.blockKey == m.blockKey && _visible(p)).toList();
+    final selected = await showModalBottomSheet<ChatMessage>(
+        context: context,
+        showDragHandle: true,
+        useSafeArea: true,
+        builder: (c) => ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
+                children: [
+                  ListTile(
+                      leading: _avatar(m),
+                      title: Text(m.nickname),
+                      subtitle:
+                          _profession(m).isEmpty ? null : Text(_profession(m))),
+                  const Divider(),
+                  Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Text(tr(pl: 'Wpisy na tablicy', en: 'Board posts'),
+                          style: Theme.of(c).textTheme.titleMedium)),
+                  for (final p in list)
+                    ListTile(
+                        title: Text(p.text,
+                            maxLines: 3, overflow: TextOverflow.ellipsis),
+                        trailing: const Icon(Icons.chat_bubble_outline),
+                        onTap: () => Navigator.pop(c, p)),
+                ]));
+    if (selected != null && mounted && _visible(selected)) {
+      await _thread(selected);
     }
   }
 
@@ -168,9 +298,20 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
     final tr = context.tr;
     final rows = _posts.where(_visible).toList();
     final colors = Theme.of(context).colorScheme;
+    final people = widget.section == BoardSection.people;
+    final feed = widget.section == BoardSection.feed;
+    final authors = <String, ChatMessage>{
+      for (final m in rows.reversed) m.blockKey: m
+    }
+        .values
+        .where((m) => ('${m.nickname} ${_profession(m)}')
+            .toLowerCase()
+            .contains(_query.toLowerCase()))
+        .toList()
+      ..sort((a, b) => a.nickname.compareTo(b.nickname));
     return Scaffold(
         appBar: workshopAppBar(context,
-            title: Text(tr(pl: 'Społeczność', en: 'Community')),
+            title: const Text('Fitter Welder Pro'),
             actions: [
               IconButton(
                   tooltip: tr(pl: 'Pokoje czatu', en: 'Chat rooms'),
@@ -189,14 +330,58 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                     children: [
-                      Text(tr(pl: 'Tablica fachowców', en: 'Trade board'),
-                          style: Theme.of(context).textTheme.headlineSmall),
-                      const SizedBox(height: 12),
-                      FilledButton.icon(
-                          onPressed: _newPost,
-                          icon: const Icon(Icons.edit_outlined),
-                          label: Text(tr(pl: 'Dodaj wpis', en: 'Create post'))),
-                      const SizedBox(height: 12),
+                      Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 12,
+                          runSpacing: 8,
+                          children: [
+                            Text(
+                                people
+                                    ? tr(pl: 'Ludzie', en: 'People')
+                                    : feed
+                                        ? tr(pl: 'Tablica', en: 'Board')
+                                        : tr(
+                                            pl: 'Zapisane wpisy',
+                                            en: 'Saved posts'),
+                                style:
+                                    Theme.of(context).textTheme.headlineMedium),
+                            if (feed)
+                              FilledButton.icon(
+                                  onPressed: _newPost,
+                                  icon: const Icon(Icons.add),
+                                  label: Text(
+                                      tr(pl: 'Dodaj wpis', en: 'Create post'))),
+                          ]),
+                      const SizedBox(height: 14),
+                      if (people)
+                        TextField(
+                            onChanged: (value) =>
+                                setState(() => _query = value.trim()),
+                            decoration: InputDecoration(
+                                prefixIcon: const Icon(Icons.search),
+                                labelText: tr(
+                                    pl: 'Osoba lub specjalizacja',
+                                    en: 'Name or trade'))),
+                      if (people) ...[
+                        const SizedBox(height: 12),
+                        for (final m in authors)
+                          Card(
+                              child: ListTile(
+                                  leading: _avatar(m),
+                                  title: Text(m.nickname),
+                                  subtitle: _profession(m).isEmpty
+                                      ? null
+                                      : Text(_profession(m)),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: () => _author(m))),
+                        if (!_loading && !_failed && authors.isEmpty)
+                          Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Text(tr(
+                                  pl: 'Brak pasujących autorów w odczytanych wpisach.',
+                                  en: 'No matching authors in the loaded posts.'))),
+                      ],
                       if (_loading) const LinearProgressIndicator(),
                       if (_failed)
                         ListTile(
@@ -207,7 +392,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                                 onPressed: () => _load(),
                                 tooltip: tr(pl: 'Ponów', en: 'Retry'),
                                 icon: const Icon(Icons.refresh))),
-                      if (!_failed && !_loading && rows.isEmpty)
+                      if (!people && !_failed && !_loading && rows.isEmpty)
                         Padding(
                             padding: const EdgeInsets.symmetric(vertical: 32),
                             child: Column(children: [
@@ -216,96 +401,123 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                               const SizedBox(height: 12),
                               Text(
                                   tr(
-                                      pl: 'Brak widocznych wpisów',
-                                      en: 'No visible posts'),
+                                      pl: feed
+                                          ? 'Brak widocznych wpisów'
+                                          : 'Brak zapisanych wpisów',
+                                      en: feed
+                                          ? 'No visible posts'
+                                          : 'No saved posts'),
                                   style:
                                       Theme.of(context).textTheme.titleMedium),
                               const SizedBox(height: 6),
                               Text(
                                   tr(
-                                      pl: 'Zadaj pytanie z warsztatu lub podziel się rozwiązaniem.',
-                                      en: 'Ask a workshop question or share a solution.'),
+                                      pl: feed
+                                          ? 'Zadaj pytanie z warsztatu lub podziel się rozwiązaniem.'
+                                          : 'Wybierz zakładkę przy wpisie na tablicy.',
+                                      en: feed
+                                          ? 'Ask a workshop question or share a solution.'
+                                          : 'Use the bookmark button on a board post.'),
                                   textAlign: TextAlign.center)
                             ])),
-                      for (final m in rows)
-                        Card(
-                            margin: const EdgeInsets.only(bottom: 12),
-                            child: Padding(
-                                padding:
-                                    const EdgeInsets.fromLTRB(16, 12, 8, 6),
-                                child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Row(children: [
-                                        CircleAvatar(
-                                            backgroundColor: colors.primaryContainer,
-                                            child: Icon(Icons.person_outline, color: colors.onPrimaryContainer)),
-                                        const SizedBox(width: 12),
-                                        Expanded(
-                                            child: Column(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: [
-                                              Text(m.nickname,
-                                                  style: Theme.of(context)
-                                                      .textTheme
-                                                      .titleMedium),
-                                              Text(
-                                                  '${MaterialLocalizations.of(context).formatShortDate(m.createdAt.toLocal())} · ${TimeOfDay.fromDateTime(m.createdAt.toLocal()).format(context)}',
-                                                  style: Theme.of(context)
-                                                      .textTheme
-                                                      .bodySmall)
-                                            ])),
-                                        PopupMenuButton<String>(
-                                            onSelected: (v) => _action(m, v),
-                                            itemBuilder: (_) => [
-                                                  if (m.mine == true)
-                                                    PopupMenuItem(
-                                                        value: 'delete',
-                                                        child: Text(tr(
-                                                            pl: 'Usuń wpis',
-                                                            en: 'Delete post')))
-                                                  else ...[
-                                                    PopupMenuItem(
-                                                        value: 'report',
-                                                        child: Text(tr(
-                                                            pl: 'Zgłoś wpis',
-                                                            en: 'Report post'))),
-                                                    PopupMenuItem(
-                                                        value: 'block',
-                                                        child: Text(tr(
-                                                            pl: 'Zablokuj autora',
-                                                            en: 'Block author')))
-                                                  ]
-                                                ])
-                                      ]),
-                                      Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                              vertical: 12),
-                                          child: SelectableText(m.text)),
-                                      const Divider(height: 1),
-                                      Wrap(spacing: 4, children: [
-                                        TextButton.icon(
-                                            onPressed: _changing.contains(m.id)
-                                                ? null
-                                                : () => _like(m),
-                                            icon: Icon(
-                                                m.liked
-                                                    ? Icons.thumb_up
-                                                    : Icons.thumb_up_outlined,
-                                                size: 18),
-                                            label: Text(
-                                                '${m.liked ? tr(pl: "Lubisz", en: "Liked") : tr(pl: "Lubię", en: "Like")} · ${m.likes}')),
-                                        TextButton.icon(
-                                            onPressed: () => _thread(m),
-                                            icon: const Icon(
-                                                Icons.chat_bubble_outline,
-                                                size: 18),
-                                            label: Text(
-                                                '${tr(pl: "Komentarze", en: "Comments")} · ${m.comments}'))
-                                      ])
-                                    ]))),
+                      if (!people)
+                        for (final m in rows)
+                          Card(
+                              margin: const EdgeInsets.only(bottom: 12),
+                              child: Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(16, 12, 8, 6),
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(children: [
+                                          IconButton(
+                                              tooltip: tr(
+                                                  pl: 'Profil autora',
+                                                  en: 'Author profile'),
+                                              onPressed: () => _author(m),
+                                              icon: _avatar(m)),
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                              child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                Text(m.nickname,
+                                                    style: Theme.of(context)
+                                                        .textTheme
+                                                        .titleMedium),
+                                                Text(
+                                                    '${MaterialLocalizations.of(context).formatShortDate(m.createdAt.toLocal())} · ${TimeOfDay.fromDateTime(m.createdAt.toLocal()).format(context)}',
+                                                    style: Theme.of(context)
+                                                        .textTheme
+                                                        .bodySmall)
+                                              ])),
+                                          IconButton(
+                                              onPressed: _saving
+                                                  ? null
+                                                  : () => _bookmark(m),
+                                              tooltip: _saved.contains(m.id)
+                                                  ? tr(
+                                                      pl: 'Usuń z zapisanych',
+                                                      en: 'Remove bookmark')
+                                                  : tr(
+                                                      pl: 'Zapisz wpis',
+                                                      en: 'Save post'),
+                                              icon: Icon(_saved.contains(m.id)
+                                                  ? Icons.bookmark
+                                                  : Icons.bookmark_border)),
+                                          PopupMenuButton<String>(
+                                              onSelected: (v) => _action(m, v),
+                                              itemBuilder: (_) => [
+                                                    if (m.mine == true)
+                                                      PopupMenuItem(
+                                                          value: 'delete',
+                                                          child: Text(tr(
+                                                              pl: 'Usuń wpis',
+                                                              en: 'Delete post')))
+                                                    else ...[
+                                                      PopupMenuItem(
+                                                          value: 'report',
+                                                          child: Text(tr(
+                                                              pl: 'Zgłoś wpis',
+                                                              en: 'Report post'))),
+                                                      PopupMenuItem(
+                                                          value: 'block',
+                                                          child: Text(tr(
+                                                              pl: 'Zablokuj autora',
+                                                              en: 'Block author')))
+                                                    ]
+                                                  ])
+                                        ]),
+                                        Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                                vertical: 12),
+                                            child: SelectableText(m.text)),
+                                        const Divider(height: 1),
+                                        Wrap(spacing: 4, children: [
+                                          TextButton.icon(
+                                              onPressed:
+                                                  _changing.contains(m.id)
+                                                      ? null
+                                                      : () => _like(m),
+                                              icon: Icon(
+                                                  m.liked
+                                                      ? Icons.favorite
+                                                      : Icons.favorite_border,
+                                                  size: 18),
+                                              label: Text(
+                                                  '${m.liked ? tr(pl: "Lubisz", en: "Liked") : tr(pl: "Lubię", en: "Like")} · ${m.likes}')),
+                                          TextButton.icon(
+                                              onPressed: () => _thread(m),
+                                              icon: const Icon(
+                                                  Icons.chat_bubble_outline,
+                                                  size: 18),
+                                              label: Text(
+                                                  '${tr(pl: "Komentarze", en: "Comments")} · ${m.comments}'))
+                                        ])
+                                      ]))),
                       if (_cursor != null)
                         OutlinedButton(
                             onPressed:

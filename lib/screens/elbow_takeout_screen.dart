@@ -10,12 +10,12 @@ import '../i18n/app_language.dart';
 import '../utils/clipboard_helper.dart';
 import '../theme/app_theme.dart' show kTextMut;
 
-const _kCard = Color(0xFF141821);
-const _kBorder = Color(0xFF2A3140);
-const _kOrange = Color(0xFFFF8E1E);
-const _kSec = Color(0xFF9BA3C7);
+const _kCard = Color(0xFFFFFFFF);
+const _kBorder = Color(0xFFD8E3DD);
+const _kOrange = Color(0xFF09695E);
+const _kSec = Color(0xFF41594F);
 const _kMuted = kTextMut;
-const _kAccent = Color(0xFF4A9EFF);
+const _kAccent = Color(0xFF316781);
 
 /// Quick reference: centre-to-face dimensions for butt-weld elbows.
 /// Long-press any number to copy it.
@@ -149,7 +149,7 @@ class _ElbowTakeoutScreenState extends State<ElbowTakeoutScreen>
                                 en: 'No results for "$_q"'),
                             textAlign: TextAlign.center,
                             style: const TextStyle(
-                                color: Color(0xFFE7ECF3),
+                                color: Color(0xFF203039),
                                 fontSize: 14,
                                 fontWeight: FontWeight.w700),
                           ),

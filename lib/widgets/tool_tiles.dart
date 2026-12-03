@@ -305,12 +305,12 @@ class ToolSectionLabel extends StatelessWidget {
       child: Semantics(
         header: true,
         child: Text(
-          text.toUpperCase(),
+          text,
           style: const TextStyle(
-            fontSize: 11.5,
+            fontSize: 16,
             fontWeight: FontWeight.w700,
             color: kTextMut,
-            letterSpacing: 1.3,
+            letterSpacing: -0.3,
           ),
         ),
       ),
@@ -365,6 +365,11 @@ class _ToolGroupedMenuState extends State<ToolGroupedMenu> {
                 .where((hit) => hit.tool.section == widget.section)
                 .toList();
         final children = <Widget>[
+          Card(color: const Color(0xFFE5F0E9),margin:const EdgeInsets.only(bottom:16),child:Padding(padding:const EdgeInsets.symmetric(horizontal:16,vertical:10),child:Row(children:[
+            Expanded(child: Text(widget.section==ToolSection.fitter?context.tr(pl:'Montaż rurociągów',en:'Pipe fitting'):context.tr(pl:'Prace spawalnicze',en:'Welding workshop'),style:Theme.of(context).textTheme.titleLarge)),
+            const SizedBox(width:8),
+            SizedBox(width:96,height:55,child:Image.asset(widget.section==ToolSection.fitter?'assets/workshop/montaz.png':'assets/workshop/spawanie.png',fit:BoxFit.contain,excludeFromSemantics:true)),
+          ]))),
           ...widget.header,
           TextField(
             controller: _search,
@@ -445,7 +450,7 @@ class _GroupLink extends StatelessWidget {
     final tools = toolsInGroup(group);
     final examples = tools.take(2).map((t) => t.title(context)).join(' · ');
     final accent =
-        group.section == ToolSection.fitter ? kArc : const Color(0xFF75B6FF);
+        group.section == ToolSection.fitter ? kArc : const Color(0xFF316781);
     return Material(
       color: kCard,
       shape: RoundedRectangleBorder(

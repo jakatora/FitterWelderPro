@@ -16,11 +16,11 @@ import '../widgets/workspace_body.dart';
 import '../widgets/field_pair.dart';
 import '../widgets/field_caption.dart';
 
-const _kCard = Color(0xFF141821);
-const _kBorder = Color(0xFF2A3140);
-const _kOrange = Color(0xFFFF8E1E);
-const _kGreen = Color(0xFF2ECC71);
-const _kSec = Color(0xFF9BA3C7);
+const _kCard = Color(0xFFFFFFFF);
+const _kBorder = Color(0xFFD8E3DD);
+const _kOrange = Color(0xFF09695E);
+const _kGreen = Color(0xFF256949);
+const _kSec = Color(0xFF41594F);
 const _kMuted = kTextMut; // token motywu (kontrast ≥ 4,5:1)
 
 // SharedPreferences keys (P2-14 persistence)
@@ -328,7 +328,7 @@ class _TungstenScreenState extends State<TungstenScreen>
               context.tr(
                   pl: 'Nadpisać wybór? Powód:', en: 'Override pick? Reason:'),
               style: const TextStyle(
-                  color: Color(0xFFE7ECF3),
+                  color: Color(0xFF203039),
                   fontSize: 16,
                   fontWeight: FontWeight.w700),
             ),
@@ -421,7 +421,7 @@ class _TungstenScreenState extends State<TungstenScreen>
                     : () => Navigator.of(dialogCtx).pop(true),
                 style: FilledButton.styleFrom(
                   backgroundColor: _kOrange,
-                  foregroundColor: Colors.black,
+                  foregroundColor: Colors.white,
                   minimumSize: const Size(72, 44),
                 ),
                 child: Text(context.tr(pl: 'Zapisz', en: 'Save')),
@@ -703,7 +703,7 @@ class _TungstenScreenState extends State<TungstenScreen>
                                 style: TextStyle(
                                     color: hit
                                         ? _kOrange
-                                        : const Color(0xFFE7ECF3),
+                                        : const Color(0xFF203039),
                                     fontSize: 15,
                                     fontWeight: FontWeight.w800)),
                             Text('(${s.diaImp})',
@@ -931,7 +931,7 @@ class _TungstenScreenState extends State<TungstenScreen>
                                 ? t.code
                                 : '${t.code} (${t.isoCode})',
                             style: const TextStyle(
-                                color: Color(0xFFE7ECF3),
+                                color: Color(0xFF203039),
                                 fontSize: 14,
                                 fontWeight: FontWeight.w800)),
                         Text(

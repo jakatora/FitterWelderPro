@@ -499,7 +499,7 @@ class _FitterScreenState extends State<_FitterBody> {
                                   key: ValueKey(s.id),
                                   direction: DismissDirection.endToStart,
                                   background: Container(
-                                    color: const Color(0xFFE74C3C),
+                                    color: const Color(0xFFA63535),
                                     alignment: Alignment.centerRight,
                                     padding: const EdgeInsets.only(right: 20),
                                     child: const Icon(Icons.delete_outline, color: Colors.white, size: 26),
@@ -524,7 +524,7 @@ class _FitterScreenState extends State<_FitterBody> {
                                             child: Text(context.tr(pl: 'Anuluj', en: 'Cancel')),
                                           ),
                                           ElevatedButton(
-                                            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE74C3C), foregroundColor: Colors.white),
+                                            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFA63535), foregroundColor: Colors.white),
                                             onPressed: () => Navigator.pop(context, true),
                                             child: Text(context.tr(pl: 'Usuń', en: 'Delete')),
                                           ),
@@ -539,8 +539,8 @@ class _FitterScreenState extends State<_FitterBody> {
                                       final endLbl = _compLabel(s.endLibraryId, s.endKind);
                                       return ListTile(
                                         leading: CircleAvatar(
-                                          backgroundColor: const Color(0xFFFF8E1E).withValues(alpha: 0.15),
-                                          child: Text('${s.seqNo}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFFFF8E1E))),
+                                          backgroundColor: const Color(0xFF09695E).withValues(alpha: 0.15),
+                                          child: Text('${s.seqNo}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF09695E))),
                                         ),
                                         title: Text(
                                           '${context.tr(pl: 'Segment', en: 'Seg.')} ${s.seqNo}${s.label == null ? '' : ' · ${s.label}'}  •  Ø${decimalInputText(s.diameterMm)} × t${decimalInputText(s.wallThicknessMm)}',

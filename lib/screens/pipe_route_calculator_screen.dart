@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart' show kWorkshopFontFamily;
 import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 import '../widgets/workspace_body.dart';
@@ -1014,7 +1015,7 @@ class _RouteSketchPainter extends CustomPainter {
       final tp = TextPainter(
         text: TextSpan(
           text: text,
-          style: TextStyle(color: labelColor, fontSize: 10, fontWeight: FontWeight.w600),
+          style: TextStyle(fontFamily: kWorkshopFontFamily, color: labelColor, fontSize: 10, fontWeight: FontWeight.w600),
         ),
         textAlign: TextAlign.center,
         textDirection: TextDirection.ltr,

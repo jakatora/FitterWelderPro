@@ -26,12 +26,12 @@ import '../widgets/premium_gate.dart';
 import '../widgets/scan_consent_gate.dart';
 import 'scan_review_screen.dart';
 
-const _kCard   = Color(0xFF141821);
-const _kBorder = Color(0xFF2A3140);
-const _kOrange = Color(0xFFFF8E1E);
-const _kBlue   = Color(0xFF4A9EFF);
-const _kRed    = Color(0xFFE74C3C);
-const _kSec    = Color(0xFF9BA3C7);
+const _kCard   = Color(0xFFFFFFFF);
+const _kBorder = Color(0xFFD8E3DD);
+const _kOrange = Color(0xFF09695E);
+const _kBlue   = Color(0xFF316781);
+const _kRed    = Color(0xFFA63535);
+const _kSec    = Color(0xFF41594F);
 const _kMuted  = kTextMut; // token motywu (kontrast ≥ 4,5:1)
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -703,7 +703,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                               style: const TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w800,
-                                  color: Colors.white),
+                                  color: Color(0xFF203039)),
                             ),
                             const Spacer(),
                             // Standard / size-notation pill so the fitter
@@ -736,7 +736,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                                         'Hygienic / BPE pipework detected. Orbital butt welds carry no take-outs. Mind cleanliness, purge, surface Ra.',
                                       ),
                                       style: const TextStyle(
-                                          color: Colors.white,
+                                          color: Color(0xFF203039),
                                           fontSize: 12,
                                           height: 1.35),
                                     ),
@@ -791,7 +791,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                                   Expanded(
                                     child: Text(note,
                                         style: const TextStyle(
-                                            color: Colors.white,
+                                            color: Color(0xFF203039),
                                             fontSize: 13,
                                             height: 1.4)),
                                   ),
@@ -1198,7 +1198,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                       SizedBox(
                         height: (viewport.maxHeight * .4).clamp(180.0, 500.0),
                         child: Container(
-                          color: const Color(0xFF0B0E13),
+                          color: const Color(0xFFF6F9F7),
                           child: Stack(
                             children: [
                               Positioned.fill(
@@ -1494,7 +1494,7 @@ class _TitleBlockStrip extends StatelessWidget {
               ),
               child: Text.rich(TextSpan(children: [
                 TextSpan(text: '${entry.$1}: ', style: const TextStyle(color: _kSec)),
-                TextSpan(text: entry.$2, style: const TextStyle(color: Colors.white)),
+                TextSpan(text: entry.$2, style: const TextStyle(color: Color(0xFF203039))),
               ]), style: const TextStyle(fontSize: 12,fontWeight: FontWeight.w700)),
             ),
         ],
@@ -1590,7 +1590,7 @@ class _MissingInputRow extends StatelessWidget {
               Expanded(
                 child: Text(need.ask,
                     style: const TextStyle(
-                        color: Colors.white,
+                        color: Color(0xFF203039),
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
                         height: 1.35)),
@@ -1651,7 +1651,7 @@ class _ReadDimensionRow extends StatelessWidget {
     final shown = hasRaw ? raw : normalized ?? '—';
     final (Color c, String conf) = switch (segment.confidence) {
       AiConfidence.high => (_kSec, tr('pewny', 'sure')),
-      AiConfidence.medium => (const Color(0xFFFFC44D), tr('średnio pewny', 'medium')),
+      AiConfidence.medium => (const Color(0xFF80580D), tr('średnio pewny', 'medium')),
       _ => (_kRed, tr('niepewny', 'unsure')),
     };
     return Container(
@@ -1676,7 +1676,7 @@ class _ReadDimensionRow extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 4, children: [
-                Text(shown, style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w800)),
+                Text(shown, style: const TextStyle(color: Color(0xFF203039), fontSize: 15, fontWeight: FontWeight.w800)),
                 if (samePlainMm || (!hasRaw && hasMm)) const Text('mm', style: TextStyle(color: _kSec, fontSize: 13)),
               ]),
               if (showConversion) Text('$normalized mm', style: const TextStyle(color: _kSec, fontSize: 13)),
@@ -1725,7 +1725,7 @@ class _WeldRow extends StatelessWidget {
                 if (w.weldPwht == true) 'PWHT',
               ].whereType<String>().join('  ·  '),
               style:
-                  const TextStyle(color: Colors.white, fontSize: 12),
+                  const TextStyle(color: Color(0xFF203039), fontSize: 12),
             ),
           ),
           if (isField)

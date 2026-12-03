@@ -8,12 +8,12 @@ import '../i18n/app_language.dart';
 // Jobs, ISO Scanner) lands on the same on-brand message instead of opening
 // a live-but-parked feature. Reversible from lib/config/feature_flags.dart.
 
-const _kBg = Color(0xFF0B0E13);
-const _kCard = Color(0xFF141821);
-const _kGold = Color(0xFFE8C14B);
-const _kOrange = Color(0xFFFF8E1E);
-const _kText = Color(0xFFE7ECF3);
-const _kTextSec = Color(0xFF9BA3C7);
+const _kBg = Color(0xFFF6F9F7);
+const _kCard = Color(0xFFFFFFFF);
+const _kGold = Color(0xFF75561A);
+const _kOrange = Color(0xFF09695E);
+const _kText = Color(0xFF203039);
+const _kTextSec = Color(0xFF41594F);
 
 /// Push the full-screen "coming soon" placeholder for a parked feature.
 Future<void> openComingSoon(

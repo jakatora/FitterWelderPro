@@ -17,6 +17,8 @@ import 'package:cut_list_app/database/project_dao.dart';
 import 'package:cut_list_app/models/job_listing.dart';
 import 'package:cut_list_app/models/project.dart';
 import 'package:cut_list_app/screens/ai_chat_screen.dart';
+import 'package:cut_list_app/assistant/correction_memory.dart';
+import 'package:cut_list_app/screens/correction_memory_screen.dart';
 import 'package:cut_list_app/screens/database_recovery_screen.dart';
 import 'package:cut_list_app/data/database_location_problem.dart';
 import 'package:cut_list_app/screens/account_screen.dart';
@@ -50,6 +52,7 @@ import 'package:cut_list_app/screens/onboarding_name_screen.dart';
 import 'package:cut_list_app/screens/orbital_tig_screen.dart';
 import 'package:cut_list_app/screens/passivation_screen.dart';
 import 'package:cut_list_app/screens/pipe_route_calculator_screen.dart';
+import 'package:cut_list_app/features/pid_model/pid_model_page.dart';
 import 'package:cut_list_app/screens/pipe_schedule_screen.dart';
 import 'package:cut_list_app/screens/pipe_slope_screen.dart';
 import 'package:cut_list_app/screens/pre_weld_checklist_screen.dart';
@@ -183,6 +186,7 @@ class _OfflineHttpClient implements HttpClient {
 
 Widget buildAuditedScreen(String entryPoint) => switch (entryPoint) {
       'AiChatScreen' => const AiChatScreen(),
+      'CorrectionMemoryScreen' => CorrectionMemoryScreen(store: CorrectionMemoryStore()),
       'DatabaseRecoveryScreen' => DatabaseRecoveryScreen(
           problem: const DatabaseLocationProblem(candidates: []),
           onSelect: (_, __) async {},
@@ -222,6 +226,7 @@ Widget buildAuditedScreen(String entryPoint) => switch (entryPoint) {
       'OnboardingNameScreen' => OnboardingNameScreen(onDone: () {}),
       'OrbitalTigScreen' => const OrbitalTigScreen(),
       'PassivationScreen' => const PassivationScreen(),
+      'PidModelPage' => const PidModelPage(),
       'PipeRouteCalculatorScreen' => const PipeRouteCalculatorScreen(),
       'PipeScheduleScreen' => const PipeScheduleScreen(),
       'PipeSlopeScreen' => const PipeSlopeScreen(),
@@ -456,7 +461,7 @@ void main() {
     await tester.pumpAndSettle();
     final fields = find.byType(TextField);
     await tester.enterText(fields.at(0), 'spawacz@example.com');
-    await tester.enterText(fields.at(1), 'haslo-123');
+    await tester.enterText(fields.at(1), 'haslo-testowe-123');
     await tester.enterText(fields.at(2), 'Jan Kowalski');
     tester.testTextInput.hide();
     await tester.pump();
@@ -470,7 +475,7 @@ void main() {
         find.text('Przeczytaj i zaakceptuj zasady konta.'), -200,
         scrollable: find.byType(Scrollable).first);
     expect(find.text('spawacz@example.com'), findsOneWidget);
-    expect(find.text('haslo-123'), findsOneWidget);
+    expect(find.text('haslo-testowe-123'), findsOneWidget);
     expect(find.text('Jan Kowalski'), findsOneWidget);
     expect(
       find.text('Przeczytaj i zaakceptuj zasady konta.'),

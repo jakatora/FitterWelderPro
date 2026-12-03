@@ -102,7 +102,7 @@ class _IndustrialPainter extends CustomPainter {
     final steel = Paint()..color = const Color(0xffb8ccd5)
       ..style = PaintingStyle.stroke..strokeWidth = 7
       ..strokeCap = StrokeCap.round..strokeJoin = StrokeJoin.round;
-    final amber = Paint()..color = const Color(0xffffad43)
+    final amber = Paint()..color = const Color(0xFF146F60)
       ..style = PaintingStyle.stroke..strokeWidth = 4
       ..strokeCap = StrokeCap.round..strokeJoin = StrokeJoin.round;
     switch (kind) {
@@ -137,7 +137,7 @@ class _IndustrialPainter extends CustomPainter {
         canvas.drawCircle(const Offset(50, 50), 13, amber..strokeWidth = 4);
         for (final p in [const Offset(50, 27), const Offset(73, 50),
           const Offset(50, 73), const Offset(27, 50)]) {
-          canvas.drawCircle(p, 3, Paint()..color = const Color(0xffffad43));
+          canvas.drawCircle(p, 3, Paint()..color = const Color(0xFF146F60));
         }
       case IndustrialArtworkKind.inspection:
         canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(19, 18, 45, 58),
@@ -389,7 +389,7 @@ class _IndustrialPainter extends CustomPainter {
         canvas.drawLine(const Offset(25, 24), const Offset(25, 75), steel..strokeWidth = 10);
         canvas.drawLine(const Offset(25, 75), const Offset(78, 75), steel);
         final weld = Path()..moveTo(31, 67)..lineTo(47, 67)..lineTo(31, 50)..close();
-        canvas.drawPath(weld, Paint()..color = const Color(0xffffad43));
+        canvas.drawPath(weld, Paint()..color = const Color(0xFF146F60));
         canvas.drawLine(const Offset(58, 23), const Offset(58, 50), amber..strokeWidth = 4);
         canvas.drawLine(const Offset(50, 31), const Offset(58, 23), amber);
         canvas.drawLine(const Offset(66, 31), const Offset(58, 23), amber);
@@ -399,7 +399,7 @@ class _IndustrialPainter extends CustomPainter {
         canvas.drawCircle(const Offset(50, 31), 6, amber..strokeWidth = 3);
         final bolt = Path()..moveTo(52, 42)..lineTo(41, 60)..lineTo(50, 60)
           ..lineTo(46, 74)..lineTo(62, 53)..lineTo(52, 53)..close();
-        canvas.drawPath(bolt, Paint()..color = const Color(0xffffad43));
+        canvas.drawPath(bolt, Paint()..color = const Color(0xFF146F60));
       case IndustrialArtworkKind.weldPasses:
         canvas.drawLine(const Offset(18, 75), const Offset(82, 75), steel..strokeWidth = 8);
         for (var i = 0; i < 3; i++) {
@@ -474,12 +474,12 @@ class _IndustrialPainter extends CustomPainter {
           ..lineTo(61, 74)..lineTo(85, 74);
         canvas.drawPath(left, steel..strokeWidth = 6);
         canvas.drawPath(right, steel);
-        canvas.drawCircle(const Offset(50, 50), 4, Paint()..color = const Color(0xffffad43));
+        canvas.drawCircle(const Offset(50, 50), 4, Paint()..color = const Color(0xFF146F60));
       case IndustrialArtworkKind.assistant:
         canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(18, 18, 64, 50),
           const Radius.circular(12)), steel..strokeWidth = 4);
         for (final x in [35.0, 50.0, 65.0]) {
-          canvas.drawCircle(Offset(x, 43), 4, Paint()..color = const Color(0xffffad43));
+          canvas.drawCircle(Offset(x, 43), 4, Paint()..color = const Color(0xFF146F60));
         }
         canvas.drawLine(const Offset(34, 68), const Offset(28, 80), steel..strokeWidth = 4);
       case IndustrialArtworkKind.elbowMeasure:

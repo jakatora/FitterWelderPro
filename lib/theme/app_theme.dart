@@ -3,55 +3,19 @@ import 'package:flutter/material.dart';
 /// Bundled typeface shared by Material text and engineering drawings.
 const kWorkshopFontFamily = 'WorkshopRoboto';
 
-// System projektowy Fitter Welder Pro — "przyrząd pomiarowy".
-//
-// Zasada: stal jest zimna, spoina jest gorąca. Neutrale mają chłodne
-// przesunięcie ku stali (nie są czystym szarym), a bursztyn łuku (kArc) jest
-// JEDYNYM akcentem i pojawia się wyłącznie tam, gdzie coś jest "gorące":
-// wynik obliczenia, aktywne pole, akcja główna.
-//
-// Semantyka (kPass / kWarn / kFail) jest ODRĘBNA od akcentu — bursztyn nigdy
-// nie znaczy "błąd".
-//
-// Ekrany, które nadal trzymają własne stałe kolorów, używają dokładnie tych
-// samych wartości; migracja do tych tokenów idzie stopniowo.
-
-// ── Grunt i płaszczyzny ─────────────────────────────────────────────────────
-const Color kBg = Color(0xFF0B0E13);
-const Color kCard = Color(0xFF141821);
-const Color kBorder = Color(0xFF2A3140);
-
-// ── Akcenty ─────────────────────────────────────────────────────────────────
-/// Bursztyn łuku spawalniczego. Jedyny akcent aplikacji.
-const Color kArc = Color(0xFFFF8E1E);
-
-/// Złoto — akcent drugorzędny (wyróżnienia, nie akcje).
-const Color kGold = Color(0xFFE8C14B);
-
-// ── Tekst ───────────────────────────────────────────────────────────────────
-const Color kText = Color(0xFFE7ECF3);
-const Color kTextSec = Color(0xFF9BA3C7);
-
-/// Tekst drugorzędny: etykiety, jednostki, podpowiedzi.
-///
-/// Był #5A6478 — 3,25:1 na [kBg] i 2,98:1 na [kCard], czyli poniżej progu
-/// WCAG AA (4,5:1) dla zwykłego tekstu. Na rusztowaniu w pełnym słońcu takie
-/// etykiety po prostu znikały. Obecna wartość (luminancja względna WCAG 2.x):
-///   • na kBg   (#0B0E13): 6,03:1
-///   • na kCard (#141821): 5,54:1
-///   • na kBorder (#2A3140): 4,07:1 — tylko ikony/linie, nie tekst.
-/// Nadal wyraźnie ciemniejszy od [kTextSec] (7,78:1 na kBg), więc hierarchia
-/// zostaje. Strażnik: test/theme/contrast_test.dart.
-const Color kTextMut = Color(0xFF8590A8);
-
-/// Tekst na bursztynowym tle ([kArc]): FAB, zaznaczony segment, przycisk
-/// główny. Biały na kArc to 2,30:1 — nieczytelny w słońcu; czarny to 9,14:1.
-const Color kOnArc = Colors.black;
-
-// ── Semantyka stanu ─────────────────────────────────────────────────────────
-const Color kPass = Color(0xFF35C88B);
-const Color kWarn = Color(0xFFF5B23D);
-const Color kFail = Color(0xFFF0655A);
+// Jasna tablica — wspólna paleta powierzchni, tekstu i stanów.
+const Color kBg = Color(0xFFF6F9F7);
+const Color kCard = Color(0xFFFFFFFF);
+const Color kBorder = Color(0xFFD8E3DD);
+const Color kArc = Color(0xFF09695E);
+const Color kGold = Color(0xFF75561A);
+const Color kText = Color(0xFF203039);
+const Color kTextSec = Color(0xFF41594F);
+const Color kTextMut = Color(0xFF52685E);
+const Color kOnArc = Colors.white;
+const Color kPass = Color(0xFF256949);
+const Color kWarn = Color(0xFF80580D);
+const Color kFail = Color(0xFFB03835);
 
 /// Minimalny cel dotyku. Monter pracuje w rękawicy — nic mniejszego.
 /// 48 dp to minimum Material/Androida (iOS: 44 pt); rękawica nie trafia w mniej.
@@ -63,10 +27,13 @@ ThemeData buildAppTheme() {
     fontFamily: kWorkshopFontFamily,
     colorScheme: ColorScheme.fromSeed(
       seedColor: kArc,
-      brightness: Brightness.dark,
+      brightness: Brightness.light,
     ).copyWith(
       primary: kArc,
       onPrimary: kOnArc,
+      primaryContainer: const Color(0xFFDEEFE7),
+      onPrimaryContainer: const Color(0xFF164E40),
+      secondary: const Color(0xFF43675B),
       surface: kCard,
       onSurface: kText,
       onSurfaceVariant: kTextSec,
@@ -81,8 +48,9 @@ ThemeData buildAppTheme() {
       scrolledUnderElevation: 0,
       backgroundColor: kCard,
       surfaceTintColor: Colors.transparent,
+      foregroundColor: kText,
       titleTextStyle: TextStyle(
-          fontFamily: kWorkshopFontFamily,
+        fontFamily: kWorkshopFontFamily,
         fontSize: 18,
         fontWeight: FontWeight.w700,
         letterSpacing: 0.3,
@@ -115,7 +83,8 @@ ThemeData buildAppTheme() {
         borderSide: const BorderSide(color: kArc, width: 1.5),
       ),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      floatingLabelStyle: const TextStyle(color: kText, fontWeight: FontWeight.w600),
+      floatingLabelStyle:
+          const TextStyle(color: kText, fontWeight: FontWeight.w600),
       labelStyle: const TextStyle(color: kTextSec, fontSize: 14),
       hintStyle: const TextStyle(color: kTextMut, fontSize: 14),
     ),
@@ -159,10 +128,23 @@ ThemeData buildAppTheme() {
     ),
     floatingActionButtonTheme: const FloatingActionButtonThemeData(
       backgroundColor: kArc,
-      // Ciemny tekst na bursztynie: 9,14:1 zamiast 2,30:1 dla białego.
       foregroundColor: kOnArc,
       elevation: 2,
       shape: StadiumBorder(),
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      height: 66,
+      backgroundColor: kCard,
+      surfaceTintColor: Colors.transparent,
+      indicatorColor: const Color(0xFFDEEFE7),
+      elevation: 0,
+      labelTextStyle: WidgetStateProperty.resolveWith((states) => TextStyle(
+            color: states.contains(WidgetState.selected) ? kArc : kTextSec,
+            fontSize: 12,
+            fontWeight: states.contains(WidgetState.selected)
+                ? FontWeight.w700
+                : FontWeight.w500,
+          )),
     ),
     tabBarTheme: const TabBarThemeData(
       labelColor: kArc,
@@ -170,16 +152,22 @@ ThemeData buildAppTheme() {
       indicatorColor: kArc,
       indicatorSize: TabBarIndicatorSize.label,
       dividerColor: kBorder,
-      labelStyle:
-          TextStyle(fontFamily: kWorkshopFontFamily, fontSize: 13, fontWeight: FontWeight.w600, letterSpacing: 0.3),
-      unselectedLabelStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+      labelStyle: TextStyle(
+          fontFamily: kWorkshopFontFamily,
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.3),
+      unselectedLabelStyle:
+          TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
     ),
-    dividerTheme: const DividerThemeData(color: kBorder, thickness: 1, space: 0),
+    dividerTheme:
+        const DividerThemeData(color: kBorder, thickness: 1, space: 0),
     chipTheme: ChipThemeData(
       backgroundColor: kCard,
       side: const BorderSide(color: kBorder),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      labelStyle: const TextStyle(fontFamily: kWorkshopFontFamily, color: kText, fontSize: 13),
+      labelStyle: const TextStyle(
+          fontFamily: kWorkshopFontFamily, color: kText, fontSize: 13),
       deleteIconColor: kTextSec,
     ),
     dialogTheme: DialogThemeData(
@@ -236,7 +224,6 @@ ThemeData buildAppTheme() {
           return kCard;
         }),
         foregroundColor: WidgetStateProperty.resolveWith((states) {
-          // Ciemny tekst na bursztynie (9,14:1); biały dawał 2,30:1.
           if (states.contains(WidgetState.selected)) return kOnArc;
           return kTextSec;
         }),
@@ -265,10 +252,14 @@ ThemeData buildAppTheme() {
         color: kText,
         letterSpacing: 0.1,
       ),
-      titleSmall: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: kTextSec),
-      bodyLarge: TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: kTextSec),
-      bodyMedium: TextStyle(fontSize: 14, fontWeight: FontWeight.w400, color: kTextSec),
-      bodySmall: TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: kTextSec),
+      titleSmall:
+          TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: kTextSec),
+      bodyLarge:
+          TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: kTextSec),
+      bodyMedium:
+          TextStyle(fontSize: 14, fontWeight: FontWeight.w400, color: kTextSec),
+      bodySmall:
+          TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: kTextSec),
       labelLarge: TextStyle(
         fontSize: 14,
         fontWeight: FontWeight.w600,

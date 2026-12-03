@@ -1,23 +1,264 @@
 import 'package:flutter/material.dart';
-
+import '../config/feature_flags.dart';
+import '../i18n/app_language.dart';
+import '../services/account_service.dart';
+import '../services/legal_consent.dart';
+import '../services/user_profile.dart';
+import '../widgets/community_gate.dart';
+import 'chat_screen.dart';
 import 'home_screen.dart';
+import 'product_feedback_screen.dart';
+import 'profile_screen.dart';
 
-// Punkt startowy aplikacji — i miejsce, do którego wracamy po „Usuń moje dane"
-// oraz po przywróceniu kopii zapasowej (ProfileScreen robi
-// pushAndRemoveUntil(RootGate)).
-//
-// Kiedyś to była brama: imię, nazwisko i zgoda PRZED ekranem głównym. Jedynym
-// powodem był podpis na czacie — a kalkulatory, projekty i dziennik działają
-// offline i nie potrzebują konta. Monter na rusztowaniu, który chce szybko
-// sprawdzić wymiar kolana, nie powinien najpierw wypełniać formularza.
-//
-// Teraz aplikacja otwiera się od razu na ekranie głównym. Imię, nazwisko i
-// akceptację zasad (bieżąca `kLegalVersion`) zbiera bramka przed czatem —
-// patrz lib/widgets/community_gate.dart.
-
-class RootGate extends StatelessWidget {
+class RootGate extends StatefulWidget {
   const RootGate({super.key});
+  @override
+  State<RootGate> createState() => _RootGateState();
+}
+
+class _RootGateState extends State<RootGate> {
+  int tab = 0;
+  final stacks = List.generate(5, (_) => GlobalKey<NavigatorState>());
+  final visited = <int>{0};
+  int accessGeneration = 0;
+  late int accountRevision;
+  bool access = false;
 
   @override
-  Widget build(BuildContext context) => const HomeScreen();
+  void initState() {
+    super.initState();
+    accountRevision = AccountService.instance.sessionRevision;
+    AccountService.instance.addListener(_identity);
+    _readAccess();
+  }
+
+  Future<void> _readAccess() async {
+    final revision = accountRevision;
+    try {
+      await Future.wait([
+        LegalConsent.instance.load(),
+        UserProfileService.instance.get(),
+        AccountService.instance.load()
+      ]);
+    } catch (_) {
+      // The offline tools remain available when storage is unavailable.
+    }
+    if (mounted && revision == accountRevision) _syncAccess();
+  }
+
+  void _syncAccess() {
+    if (access != hasCommunityAccess) {
+      setState(() {
+        access = hasCommunityAccess;
+        for (final i in [0, 2, 3]) {
+          stacks[i] = GlobalKey<NavigatorState>();
+        }
+        accessGeneration++;
+      });
+    }
+  }
+
+  void _identity() {
+    final next = AccountService.instance.sessionRevision;
+    if (next == accountRevision) return;
+    setState(() {
+      accountRevision = next;
+      access = false;
+      for (final i in [0, 2, 3]) {
+        stacks[i] = GlobalKey<NavigatorState>();
+      }
+      accessGeneration++;
+    });
+    _readAccess();
+  }
+
+  @override
+  void dispose() {
+    AccountService.instance.removeListener(_identity);
+    super.dispose();
+  }
+
+  void select(int next) {
+    _syncAccess();
+    if (tab == next) {
+      // Preserve unfinished edits when the active destination is tapped again.
+      return;
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      tab = next;
+      visited.add(next);
+    });
+  }
+
+  Widget page(int index) {
+    if (index == 1) return const HomeScreen();
+    if (index == 4) return const ProfileScreen();
+    final section = switch (index) {
+      2 => BoardSection.people,
+      3 => BoardSection.saved,
+      _ => BoardSection.feed,
+    };
+    return access
+        ? CommunityBoardScreen(section: section)
+        : _BoardWelcome(section: section, onAccess: _syncAccess);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!kCommunityEnabled) return const HomeScreen();
+    final tr = context.tr;
+    final destinations = [
+      (Icons.view_stream_outlined, tr(pl: 'Tablica', en: 'Board')),
+      (Icons.handyman_outlined, tr(pl: 'Narzędzia', en: 'Tools')),
+      (Icons.people_outline, tr(pl: 'Ludzie', en: 'People')),
+      (Icons.bookmark_border, tr(pl: 'Zapisane', en: 'Saved')),
+      (Icons.person_outline, tr(pl: 'Profil', en: 'Profile')),
+    ];
+    return Scaffold(
+      body: IndexedStack(index: tab, children: [
+        for (int i = 0; i < destinations.length; i++)
+          if (!visited.contains(i))
+            const SizedBox.shrink()
+          else
+            TickerMode(
+                enabled: tab == i,
+                child: NavigatorPopHandler<Object?>(
+                  enabled: tab == i,
+                  onPopWithResult: (result) {
+                    final nav = stacks[i].currentState;
+                    if (tab == i && nav != null && nav.canPop()) {
+                      nav.pop(result);
+                    }
+                  },
+                  child: HeroControllerScope.none(
+                      child: KeyedSubtree(
+                    key: ValueKey(i == 1 || i == 4
+                        ? 'work-$i'
+                        : 'social-$i-$accessGeneration'),
+                    child: Navigator(
+                        key: stacks[i],
+                        onGenerateRoute: (_) =>
+                            MaterialPageRoute<void>(builder: (_) => page(i))),
+                  )),
+                )),
+      ]),
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+            border: Border(
+                top: BorderSide(
+                    color: Theme.of(context).colorScheme.outlineVariant))),
+        child: NavigationBar(
+          selectedIndex: tab,
+          onDestinationSelected: select,
+          destinations: [
+            for (final d in destinations)
+              NavigationDestination(icon: Icon(d.$1), label: d.$2)
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BoardWelcome extends StatefulWidget {
+  const _BoardWelcome({required this.section, required this.onAccess});
+  final BoardSection section;
+  final VoidCallback onAccess;
+  @override
+  State<_BoardWelcome> createState() => _BoardWelcomeState();
+}
+
+class _BoardWelcomeState extends State<_BoardWelcome> {
+  bool busy = false;
+  Future<void> enter() async {
+    setState(() => busy = true);
+    try {
+      if (await ensureCommunityAccess(context) && mounted) widget.onAccess();
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tr = context.tr, theme = Theme.of(context);
+    final (title, description) = switch (widget.section) {
+      BoardSection.feed => (
+          tr(pl: 'Tablica', en: 'Board'),
+          tr(
+              pl: 'Pokaż, nad czym pracujesz, lub zapytaj innych monterów i spawaczy.',
+              en: 'Share your work or ask other pipefitters and welders a question.')
+        ),
+      BoardSection.people => (
+          tr(pl: 'Ludzie', en: 'People'),
+          tr(
+              pl: 'Poznaj autorów wpisów i zajrzyj do ich profili zawodowych.',
+              en: 'Meet the authors on the board and explore their trade profiles.')
+        ),
+      BoardSection.saved => (
+          tr(pl: 'Zapisane wpisy', en: 'Saved posts'),
+          tr(
+              pl: 'Wróć do wpisów, które zapiszesz na tablicy.',
+              en: 'Find the board posts you bookmarked.')
+        ),
+    };
+    return Scaffold(
+        appBar: AppBar(title: const Text('Fitter Welder Pro')),
+        body: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 720),
+                child: ListView(padding: const EdgeInsets.all(16), children: [
+                  Text(title, style: theme.textTheme.headlineMedium),
+                  const SizedBox(height: 14),
+                  Card(
+                      clipBehavior: Clip.antiAlias,
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (widget.section == BoardSection.feed)
+                              Image.asset('assets/workshop/kolnierz.jpg',
+                                  height: 172,
+                                  fit: BoxFit.cover,
+                                  semanticLabel: tr(
+                                      pl: 'Kolano rury z kołnierzami',
+                                      en: 'Pipe elbow with flanges')),
+                            Padding(
+                                padding: const EdgeInsets.all(18),
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                          tr(
+                                              pl: 'Społeczność fachowców',
+                                              en: 'Trade community'),
+                                          style: theme.textTheme.titleLarge),
+                                      const SizedBox(height: 6),
+                                      Text(description),
+                                      const SizedBox(height: 14),
+                                      FilledButton.icon(
+                                          onPressed: busy ? null : enter,
+                                          icon:
+                                              const Icon(Icons.forum_outlined),
+                                          label: Text(tr(
+                                              pl: 'Otwórz społeczność',
+                                              en: 'Open community'))),
+                                    ])),
+                          ])),
+                  Card(
+                      child: ListTile(
+                          leading: const Icon(Icons.lightbulb_outline),
+                          title: Text(tr(
+                              pl: 'Pomysł lub problem',
+                              en: 'Ideas and issues')),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                  builder: (_) =>
+                                      const ProductFeedbackScreen())))),
+                ]))));
+  }
 }

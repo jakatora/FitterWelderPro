@@ -204,7 +204,7 @@ final List<ToolSpec> kToolRegistry = [
     subtitlePl: 'Projekty, segmenty, długości do cięcia',
     subtitleEn: 'Projects, segments, cut lengths',
     icon: Icons.assignment_outlined,
-    color: const Color(0xFFFF8E1E),
+    color: const Color(0xFF09695E),
     builder: (_) => const ProjectsScreen(),
     keywordsPl: const [
       'cut list',
@@ -417,7 +417,7 @@ final List<ToolSpec> kToolRegistry = [
     subtitlePl: 'Środek–czoło LR/SR 90° i 45° (ASME B16.9)',
     subtitleEn: 'Centre-to-face LR/SR 90° & 45° (ASME B16.9)',
     icon: Icons.table_rows_outlined,
-    color: const Color(0xFFE57373),
+    color: const Color(0xFFA83C39),
     builder: (_) => const ElbowTakeoutScreen(),
     keywordsPl: const [
       'kolano',
@@ -487,7 +487,7 @@ final List<ToolSpec> kToolRegistry = [
     subtitlePl: 'Ø / R / kąt / odejście',
     subtitleEn: 'Ø / R / angle / offset',
     icon: Icons.straighten,
-    color: const Color(0xFFAB47BC),
+    color: const Color(0xFF715078),
     builder: (_) => const FitterToolsScreen(initialTab: 3),
     keywordsPl: const [
       'wstawka',
@@ -1078,7 +1078,7 @@ final List<ToolSpec> kToolRegistry = [
     subtitlePl: 'Śruby metryczne M8–M36 i calowe ASME',
     subtitleEn: 'Metric M8–M36 and ASME inch bolts',
     icon: Icons.build_outlined,
-    color: const Color(0xFFE8C14B),
+    color: const Color(0xFF75561A),
     builder: (_) => const BoltTorqueScreen(),
     keywordsPl: const [
       'moment',
@@ -1362,7 +1362,7 @@ final List<ToolSpec> kToolRegistry = [
     subtitlePl: 'Energia liniowa + podgrzewanie z chemii stali',
     subtitleEn: 'Arc energy + preheat from steel chemistry',
     icon: Icons.local_fire_department_outlined,
-    color: const Color(0xFFE8C14B),
+    color: const Color(0xFF75561A),
     builder: (_) => const HeatInputScreen(),
     keywordsPl: const [
       'heat input',
@@ -1392,7 +1392,7 @@ final List<ToolSpec> kToolRegistry = [
     subtitlePl: 'Zużycie gazu, formowanie O₂, timer, ciśnienie',
     subtitleEn: 'Gas use, O₂ purge, timer, pressure',
     icon: Icons.calculate_outlined,
-    color: const Color(0xFF4A9EFF),
+    color: const Color(0xFF316781),
     builder: (_) =>
         const WelderToolsScreen(initialTab: WelderToolsScreen.tabGas),
     keywordsPl: const [
@@ -2238,7 +2238,7 @@ final List<ToolSpec> kToolRegistry = [
     subtitlePl: 'Weld map BPE, numeracja, śledzenie',
     subtitleEn: 'BPE weld map, numbering, traceability',
     icon: Icons.article_outlined,
-    color: const Color(0xFF2ECC71),
+    color: const Color(0xFF256949),
     builder: (_) => const WeldJournalScreen(),
     keywordsPl: const [
       'dziennik',
@@ -2379,7 +2379,7 @@ final List<ToolSpec> kToolRegistry = [
         'Ile zrobione dziś, DI, spawacze, naprawy, kiedy koniec pakietu',
     subtitleEn: 'Done today, dia-inches, welders, repairs, package finish date',
     icon: Icons.insights_outlined,
-    color: const Color(0xFF4A9EFF),
+    color: const Color(0xFF316781),
     builder: (_) => const ProgressPage(),
     keywordsPl: const [
       'postep',
@@ -2580,7 +2580,7 @@ final List<ToolSpec> kToolRegistry = [
     subtitlePl: 'Karta kolorów spoiny, akceptacja',
     subtitleEn: 'Weld colour chart, acceptance',
     icon: Icons.palette_outlined,
-    color: const Color(0xFFAB47BC),
+    color: const Color(0xFF715078),
     builder: (_) => const HeatTintScreen(),
     keywordsPl: const [
       'przebarwienia',
@@ -2621,7 +2621,7 @@ final List<ToolSpec> kToolRegistry = [
     subtitlePl: 'Koszt pracy, spoiwa, gazu i badań NDT. Oferta PDF.',
     subtitleEn: 'Labour, filler, gas and NDT costs. PDF quote.',
     icon: Icons.request_quote_outlined,
-    color: const Color(0xFF35C88B),
+    color: const Color(0xFF256949),
     builder: (_) => const QuoteListPage(),
     keywordsPl: const [
       'wycena',
@@ -2661,7 +2661,7 @@ final List<ToolSpec> kToolRegistry = [
     subtitlePl: 'Minimalna stawka z kosztów firmy, podatku i godzin',
     subtitleEn: 'Minimum rate from business costs, tax and hours',
     icon: Icons.price_check_outlined,
-    color: const Color(0xFFE8C14B),
+    color: const Color(0xFF75561A),
     builder: (_) => const HourlyRatePage(),
     keywordsPl: const [
       'stawka',
@@ -3062,7 +3062,7 @@ final List<NavEntry> kNavEntries = [
     subtitlePl: 'Logowanie, zawód, doświadczenie i widoczność na czacie',
     subtitleEn: 'Sign in, profession, experience and chat visibility',
     icon: Icons.account_circle_outlined,
-    color: const Color(0xFF9BA3C7),
+    color: const Color(0xFF41594F),
     keywordsPl: const [
       'konto',
       'logowanie',
@@ -3090,7 +3090,7 @@ final List<NavEntry> kNavEntries = [
     subtitlePl: 'Rejestracja konta Fitter Welder Pro',
     subtitleEn: 'Register a Fitter Welder Pro account',
     icon: Icons.person_add_outlined,
-    color: const Color(0xFF9BA3C7),
+    color: const Color(0xFF41594F),
     keywordsPl: const ['zaloz konto', 'utworz konto', 'rejestracja'],
     keywordsEn: const ['create account', 'sign up', 'register'],
     open: (context) =>
@@ -3103,7 +3103,7 @@ final List<NavEntry> kNavEntries = [
     subtitlePl: 'Zawód, doświadczenie i kwalifikacje',
     subtitleEn: 'Profession, experience and qualifications',
     icon: Icons.badge_outlined,
-    color: const Color(0xFF9BA3C7),
+    color: const Color(0xFF41594F),
     keywordsPl: const [
       'zawod',
       'doswiadczenie',
@@ -3125,7 +3125,7 @@ final List<NavEntry> kNavEntries = [
     subtitlePl: 'Imię, zablokowani, kopia zapasowa, zgody',
     subtitleEn: 'Name, blocked people, backup, consents',
     icon: Icons.person_outline,
-    color: const Color(0xFF9BA3C7),
+    color: const Color(0xFF41594F),
     keywordsPl: const [
       'profil',
       'konto',
@@ -3183,7 +3183,7 @@ final List<NavEntry> kNavEntries = [
     subtitlePl: 'Zasady czatu i skanera',
     subtitleEn: 'Chat and scanner policies',
     icon: Icons.description_outlined,
-    color: const Color(0xFF9BA3C7),
+    color: const Color(0xFF41594F),
     keywordsPl: const ['zasady', 'regulamin', 'warunki', 'moderacja'],
     keywordsEn: const ['rules', 'terms', 'conditions', 'moderation'],
     open: (context) =>
@@ -3196,7 +3196,7 @@ final List<NavEntry> kNavEntries = [
     subtitlePl: 'Co wysyłamy, dokąd i jak to usunąć',
     subtitleEn: 'What we send, where, and how to delete it',
     icon: Icons.privacy_tip_outlined,
-    color: const Color(0xFF9BA3C7),
+    color: const Color(0xFF41594F),
     keywordsPl: const ['zasady', 'prywatnosc', 'polityka', 'rodo', 'dane'],
     keywordsEn: const ['privacy', 'policy', 'gdpr', 'data', 'rules'],
     open: (context) =>
@@ -3209,7 +3209,7 @@ final List<NavEntry> kNavEntries = [
     subtitlePl: 'Baza wiedzy: TIG, materiały, NDT, aplikacja',
     subtitleEn: 'Knowledge base: TIG, materials, NDT, the app',
     icon: Icons.help_outline_rounded,
-    color: const Color(0xFF2ECC71),
+    color: const Color(0xFF256949),
     keywordsPl: const ['pomoc', 'baza wiedzy', 'faq', 'jak', 'instrukcja'],
     keywordsEn: const ['help', 'knowledge base', 'faq', 'how to', 'guide'],
     open: (context) => _pushScreen(context, const HelpScreen()),
@@ -3221,7 +3221,7 @@ final List<NavEntry> kNavEntries = [
     subtitlePl: 'Stempel i dane do dziennika spoin',
     subtitleEn: 'Stamp and details for the weld journal',
     icon: Icons.badge_outlined,
-    color: const Color(0xFF4A9EFF),
+    color: const Color(0xFF316781),
     keywordsPl: const ['stempel', 'tozsamosc', 'spawacz', 'podpis spoiny'],
     keywordsEn: const ['stamp', 'identity', 'welder id'],
     open: (context) => _pushScreen(context, const WelderIdentitySetupScreen()),

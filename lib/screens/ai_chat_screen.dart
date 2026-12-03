@@ -85,16 +85,16 @@ import '../widgets/tool_tiles.dart' show ToolGroupScreen;
 // nasłuchiwania, stop, transkrypcja zostaje po przerwaniu. Czytanie na głos:
 // ustawienie, domyślnie wyłączone, milknie w tle.
 
-const _kBg = Color(0xFF0B0E13);
-const _kCard = Color(0xFF141821);
-const _kBorder = Color(0xFF2A3140);
-const _kAccent = Color(0xFFE8C14B);
-const _kAccentBlue = Color(0xFF4A9EFF);
-const _kTextSec = Color(0xFF9BA3C7);
+const _kBg = Color(0xFFF6F9F7);
+const _kCard = Color(0xFFFFFFFF);
+const _kBorder = Color(0xFFD8E3DD);
+const _kAccent = Color(0xFF75561A);
+const _kAccentBlue = Color(0xFF316781);
+const _kTextSec = Color(0xFF41594F);
 const _kTextMut = kTextMut;
-const _kTextPrimary = Color(0xFFE7ECF3);
+const _kTextPrimary = Color(0xFF203039);
 const _kListen = Color(0xFFF0655A);
-const _kOk = Color(0xFF35C88B);
+const _kOk = Color(0xFF256949);
 
 // P1-20: cache the alpha-modulated palette derivatives as top-level const so
 // each rebuild (and every message bubble repaint) re-uses the same Color

@@ -26,7 +26,7 @@ export '../domain/fitter/fitter_calcs.dart'
     show slopeCutDeltaMm, InsertCalc, insertBetweenElbows;
 
 const _kAccent = Color(0xFF1A8A9B);
-const _kAccentWarm = Color(0xFFFF8E1E); // wyróżnienia wynikowe
+const _kAccentWarm = Color(0xFF09695E); // wyróżnienia wynikowe
 const _kResultBg = Color(0xFF152530);
 const _kResultBorder = Color(0xFF3B5361);
 const _kSubtle = Color(0xFFAEBBCA); // tekst pomocniczy
@@ -417,7 +417,7 @@ class _ResultValue extends StatelessWidget {
         style: TextStyle(
           fontSize: isPrimary ? 26 : 17,
           fontWeight: isPrimary ? FontWeight.w800 : FontWeight.w600,
-          color: isPrimary ? _kAccentWarm : const Color(0xFFE7ECF3),
+          color: isPrimary ? _kAccentWarm : const Color(0xFF203039),
           letterSpacing: isPrimary ? -0.5 : 0,
         ),
       ),
@@ -978,7 +978,7 @@ class _ElbowTabState extends State<_ElbowTab>
                 style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
-                    color: Color(0xFFE7ECF3)),
+                    color: Color(0xFF203039)),
               ),
               const SizedBox(height: 12),
 
@@ -1015,7 +1015,7 @@ class _ElbowTabState extends State<_ElbowTab>
                 style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
-                    color: Color(0xFF9BA3C7)),
+                    color: Color(0xFF41594F)),
               ),
               const SizedBox(height: 8),
               FieldPair(
@@ -1023,13 +1023,13 @@ class _ElbowTabState extends State<_ElbowTab>
                 left: _CutMeasureBox(
                       label: _tr('Długi bok', 'Long side'),
                       value: '${_lRemain!.toStringAsFixed(1)} mm',
-                      color: const Color(0xFF9BA3C7),
+                      color: const Color(0xFF41594F),
                       small: true,
                     ),
                 right: _CutMeasureBox(
                       label: _tr('Krótki bok', 'Short side'),
                       value: '${_sRemain!.toStringAsFixed(1)} mm',
-                      color: const Color(0xFF9BA3C7),
+                      color: const Color(0xFF41594F),
                       small: true,
                     ),
               ),
