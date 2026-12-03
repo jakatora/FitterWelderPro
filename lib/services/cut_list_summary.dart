@@ -38,6 +38,18 @@ class CutListGroup {
     this.pieces = const [],
   });
 
+  double get netPipeMm => plans.fold<double>(0, (total, bar) =>
+      total + bar.piecesMm.fold<double>(0, (sum, length) => sum + length));
+
+  double get offcutMm =>
+      plans.fold<double>(0, (total, bar) => total + bar.remainingMm);
+
+  /// Material actually removed. The last trim can be thinner than the blade.
+  double sawLossMm(double stockLengthMm) {
+    final loss = plans.length * stockLengthMm - netPipeMm - offcutMm;
+    return loss > 1e-6 ? loss : 0;
+  }
+
   /// First part of every cut that is longer than a stock bar and had to be
   /// split (one entry per such cut, in bar order).
   List<BarPiece> get splitCuts => [
@@ -78,19 +90,12 @@ class CutListSummary {
 
   /// Net pipe length = sum of all pieces laid out on bars (same rule as the
   /// summary screen; non-positive cuts are ignored by the nesting).
-  double get totalNetMm => groups.fold<double>(
-        0,
-        (s, g) => s +
-            g.plans.fold<double>(
-              0,
-              (a, b) => a + b.piecesMm.fold<double>(0, (x, v) => x + v),
-            ),
-      );
+  double get totalNetMm => groups.fold<double>(0, (sum, group) => sum + group.netPipeMm);
 
-  double get totalWasteMm => groups.fold<double>(
-        0,
-        (s, g) => s + g.plans.fold<double>(0, (a, b) => a + b.remainingMm),
-      );
+  double get totalWasteMm => groups.fold<double>(0, (sum, group) => sum + group.offcutMm);
+
+  double get totalSawLossMm =>
+      groups.fold<double>(0, (sum, group) => sum + group.sawLossMm(stockLengthMm));
 
   /// Waste as a percentage of all stock bars used; 0 when no bars.
   double get wastePct {

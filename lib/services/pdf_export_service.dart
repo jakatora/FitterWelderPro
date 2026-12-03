@@ -221,7 +221,7 @@ class PdfExportService {
           _summaryCell(t('Rura netto', 'Net pipe'),
               '${(summary.totalNetMm / 1000).toStringAsFixed(2)} m'),
           _summaryCell(
-              t('Odpad', 'Waste'), '${summary.wastePct.toStringAsFixed(1)}%'),
+              t('Pozostało', 'Offcuts'), '${summary.wastePct.toStringAsFixed(1)}%'),
         ],
       ),
     );
@@ -265,11 +265,9 @@ class PdfExportService {
   // Tables must be direct MultiPage children to continue on the next page.
   static List<pw.Widget> _buildGroupBlock(
       CutListGroup g, Project project, _Tr t) {
-    // Same rule as the nesting: non-positive / non-finite cuts are not pipe.
-    final netMm = g.cutsMm
-        .where((c) => c.isFinite && c > 0)
-        .fold<double>(0, (s, v) => s + v);
-    final wasteMm = g.plans.fold<double>(0, (s, b) => s + b.remainingMm);
+    final netMm = g.netPipeMm;
+    final offcuts = formatCutMm(g.offcutMm);
+    final kerf = formatCutMm(g.sawLossMm(project.stockLengthMm));
     final pieceCount = g.cutsMm.length;
     final barCount = g.plans.length;
     final title = 'Ø${decimalInputText(g.diameterMm)} × '
@@ -323,10 +321,10 @@ class PdfExportService {
       pw.SizedBox(height: 4),
       pw.Text(
         t(
-          'Netto: ${(netMm / 1000).toStringAsFixed(3)} m  ·  '
-              'Odpad: ${wasteMm.toStringAsFixed(0)} mm',
+          'Netto: ${(netMm / 1000).toStringAsFixed(3).replaceAll('.', ',')} m  ·  '
+              'Pozostało: $offcuts mm  ·  Rzaz łącznie: $kerf mm',
           'Net: ${(netMm / 1000).toStringAsFixed(3)} m  ·  '
-              'Waste: ${wasteMm.toStringAsFixed(0)} mm',
+              'Offcuts: $offcuts mm  ·  Saw loss: $kerf mm',
         ),
         style: pw.TextStyle(fontSize: 9, color: _kInkMuted),
       ),

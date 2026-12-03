@@ -144,6 +144,28 @@ void main() {
     expect(offline.connectionAttempts, 0);
   });
 
+  test('bilans sztangi oddziela odcinek od materiału usuniętego przez piłę', () {
+    final s = summarizeCutList(
+      segments: [for (var i = 1; i <= 27; i++) _seg(i, 214)],
+      stockLengthMm: 6000, sawKerfMm: 3,
+    );
+    expect(s.totalBars, 1);
+    expect(s.totalNetMm, 5778);
+    expect(s.totalSawLossMm, 81);
+    expect(s.totalWasteMm, 141);
+    final edge = summarizeCutList(segments: [_seg(1, 5999)], stockLengthMm: 6000, sawKerfMm: 3);
+    expect(edge.totalSawLossMm, 1);
+    expect(edge.totalWasteMm, 0);
+  });
+
+  test('netto grupy przy podziale nie zawiera szczeliny łączenia', () {
+    final s = summarizeCutList(segments: [_seg(1, 7000)],
+        stockLengthMm: 6000, sawKerfMm: 3, joinGapMm: 2);
+    expect(s.groups.single.netPipeMm, 6998);
+    expect(s.totalSawLossMm, 3);
+    expect(s.totalWasteMm, 4999);
+  });
+
   test('druga średnica tworzy osobną grupę w kolejności pojawienia się', () {
     final s = summarizeCutList(
       segments: [

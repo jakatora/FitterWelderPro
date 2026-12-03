@@ -74,7 +74,7 @@ const _kBorder = Color(0xFFD8E3DD);
 const _kMuted  = kTextMut;
 // Split cuts (longer than a stock bar) — amber, distinct from the orange
 // brand accent so the extra-weld warning does not read as decoration.
-const _kWarn   = Color(0xFFFFC107);
+const _kWarn   = Color(0xFF805100);
 const _kText   = Color(0xFF203039);
 // Segment tag on a dark chip: light enough for sunlight, quieter than the mm.
 const _kTag    = Color(0xFFAAB4C8);
@@ -736,7 +736,7 @@ class _ProjectHeader extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   context.tr(
-                    pl: '${project.materialGroup}  ·  Sztanga: ${decimalInputText(project.stockLengthMm).replaceFirst(RegExp(r'\.0$'), '')} mm  ·  Kerf: ${decimalInputText(project.sawKerfMm)} mm',
+                    pl: '${project.materialGroup}  ·  Sztanga: ${decimalInputText(project.stockLengthMm).replaceFirst(RegExp(r'\.0$'), '')} mm  ·  Rzaz: ${decimalInputText(project.sawKerfMm)} mm',
                     en: '${project.materialGroup}  ·  Stock: ${decimalInputText(project.stockLengthMm).replaceFirst(RegExp(r'\.0$'), '')} mm  ·  Kerf: ${decimalInputText(project.sawKerfMm)} mm',
                   ),
                   style: const TextStyle(fontSize: 12, color: _kMuted),
@@ -780,8 +780,6 @@ class CutListGlobalSummary extends StatelessWidget {
     final totalBars = summary.totalBars;
     final totalCutMm = summary.totalNetMm;
     final wastePct = summary.wastePct;
-    final wasteColor =
-        wastePct < 10 ? _kGreen : (wastePct < 25 ? _kOrange : _kRed);
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -813,15 +811,15 @@ class CutListGlobalSummary extends StatelessWidget {
                   icon: Icons.horizontal_rule,
                   stacked: stacked),
               _SummaryStatBox(
-                  value: '${(totalCutMm / 1000).toStringAsFixed(2)} m',
+                  value: context.tr(pl: '${(totalCutMm / 1000).toStringAsFixed(2).replaceAll('.', ',')} m', en: '${(totalCutMm / 1000).toStringAsFixed(2)} m'),
                   label: context.tr(pl: 'Rura netto', en: 'Net pipe'),
                   color: _kBlue,
                   icon: Icons.straighten,
                   stacked: stacked),
               _SummaryStatBox(
-                  value: '${wastePct.toStringAsFixed(1)}%',
-                  label: context.tr(pl: 'Odpad', en: 'Waste'),
-                  color: wasteColor,
+                  value: context.tr(pl: '${wastePct.toStringAsFixed(1).replaceAll('.', ',')}%', en: '${wastePct.toStringAsFixed(1)}%'),
+                  label: context.tr(pl: 'Pozostało', en: 'Offcuts'),
+                  color: _kBlue,
                   icon: Icons.recycling,
                   stacked: stacked),
             ];
@@ -835,6 +833,16 @@ class CutListGlobalSummary extends StatelessWidget {
                 spacing: 10,
                 children: [for (final box in boxes) Expanded(child: box)]);
           }),
+          if (totalBars > 0) ...[
+            const SizedBox(height: 8),
+            Text(
+              context.tr(
+                pl: 'Po rozkroju pozostaje ${formatCutMm(summary.totalWasteMm)} mm. Na rzaz przypada ${formatCutMm(summary.totalSawLossMm)} mm.',
+                en: 'Offcuts total ${formatCutMm(summary.totalWasteMm)} mm. Saw loss is ${formatCutMm(summary.totalSawLossMm)} mm.',
+              ),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
           if (isCut != null && pieces.isNotEmpty) ...[
             const SizedBox(height: 12),
             Text(
@@ -1020,8 +1028,9 @@ class CutListPipeGroup extends StatelessWidget {
     final pieces = group.pieces.length == cuts.length
         ? group.pieces
         : [for (final c in cuts) CutRequest(c)];
-    final totalWaste = plans.fold<double>(0, (s, b) => s + b.remainingMm);
-    final totalNet   = cuts.fold<double>(0, (s, v) => s + v);
+    final offcuts = formatCutMm(group.offcutMm);
+    final kerf = formatCutMm(group.sawLossMm(stockLengthMm));
+    final net = (group.netPipeMm / 1000).toStringAsFixed(3);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1070,7 +1079,6 @@ class CutListPipeGroup extends StatelessWidget {
                           _lineTag(),
                           style: const TextStyle(
                             fontSize: 12,
-                            fontFamily: 'monospace',
                             color: _kText,
                             letterSpacing: 0.5,
                           ),
@@ -1127,8 +1135,8 @@ class CutListPipeGroup extends StatelessWidget {
               const Divider(height: 20, color: _kBorder),
               Text(
                 context.tr(
-                  pl: 'Netto: ${(totalNet / 1000).toStringAsFixed(3)} m  ·  Odpad: ${formatCutMm(totalWaste)} mm',
-                  en: 'Net: ${(totalNet / 1000).toStringAsFixed(3)} m  ·  Waste: ${formatCutMm(totalWaste)} mm',
+                  pl: 'Rura netto: ${net.replaceAll('.', ',')} m  ·  Pozostało: $offcuts mm  ·  Rzaz łącznie: $kerf mm',
+                  en: 'Net pipe: $net m  ·  Offcuts: $offcuts mm  ·  Saw loss: $kerf mm',
                 ),
                 style: const TextStyle(fontSize: 12, color: _kMuted),
               ),
@@ -1284,8 +1292,6 @@ class _BarCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final usedMm = plan.piecesMm.fold<double>(0, (s, v) => s + v) + plan.cutsCount * sawKerfMm;
-    final wastePct = stockLengthMm > 0 ? plan.remainingMm / stockLengthMm : 0.0;
-    final wasteColor = wastePct < 0.10 ? _kGreen : (wastePct < 0.25 ? _kOrange : _kRed);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -1384,7 +1390,7 @@ class _BarCard extends StatelessWidget {
                         pl: 'Cięcia: ${plan.cutsCount}  ·  Zostaje: ${formatCutMm(plan.remainingMm)} mm',
                         en: 'Cuts: ${plan.cutsCount}  ·  Remaining: ${formatCutMm(plan.remainingMm)} mm',
                       ),
-                      style: TextStyle(fontSize: 12, color: wasteColor),
+                      style: const TextStyle(fontSize: 12, color: _kBlue),
                     ),
                     if (plan.remainingMm > 200)
                       Container(

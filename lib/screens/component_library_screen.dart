@@ -9,6 +9,8 @@ import '../models/library_component.dart';
 import '../services/help_search.dart' show normalizeForSearch;
 import '../utils/clipboard_helper.dart';
 import '../widgets/empty_state.dart';
+import '../widgets/field_caption.dart';
+import '../utils/decimal_input_text.dart';
 import '../widgets/help_button.dart';
 import '../widgets/local_record_scope.dart';
 import '../widgets/number_field.dart';
@@ -258,16 +260,25 @@ class _ComponentLibraryScreenState extends State<_ComponentLibrary> {
                         itemBuilder: (context, i) {
                           final c = visible[i];
                           final names = libraryComponentNames[c.type];
-                          final label = c.displayLabel(typeName: names == null ? c.type : context.tr(pl: names.$1, en: names.$2));
+                          final name = names == null ? c.type : context.tr(pl: names.$1, en: names.$2);
+                          String dimension(double? value) {
+                            if (value == null) return '—';
+                            final text = decimalInputText(value);
+                            return context.language == AppLanguage.pl ? text.replaceAll('.', ',') : text;
+                          }
+                          final ends = c.type == 'REDUCER'
+                              ? 'Ø${dimension(c.diameterMm)} / Ø${dimension(c.diameterOutMm)}'
+                              : 'Ø${dimension(c.diameterMm)}';
+                          final title = '$name $ends mm';
+                          final wall = context.tr(pl: 'ścianka', en: 'wall');
+                          final reference = c.isAxial ? 'A' : c.type == 'REDUCER' ? 'H' : 'L';
+                          final detail = '${c.materialGroup} · $wall ${dimension(c.wallThicknessMm)} mm · $reference ${dimension(c.isAxial ? c.axisMm : c.lengthMm)} mm';
                           return ListTile(
                             key: ValueKey('library-${c.id}'),
-                            title: Text(label),
-                            subtitle: Text(
-                              '${c.materialGroup} · ${context.tr(pl: 'dotknij, aby poprawić', en: 'tap to edit')}',
-                              style: const TextStyle(fontSize: 12),
-                            ),
+                            title: Text(title),
+                            subtitle: Text(detail),
                             onTap: () => _openDialog(existing: c),
-                            onLongPress: () => copyToClipboard(context, label,
+                            onLongPress: () => copyToClipboard(context, [title, detail].join('\n'),
                                 label: context.tr(pl: 'Komponent', en: 'Component')),
                             trailing: IconButton(
                               tooltip: context.tr(pl: 'Usuń', en: 'Delete'),
@@ -457,7 +468,23 @@ class _ComponentEditDialogState extends State<ComponentEditDialog> {
         ? suggestedReducerLength(d1, d2)
         : null;
     final dup = _duplicate;
+    Widget number(String key, TextEditingController input, String caption) =>
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: FieldCaption(
+            label: caption,
+            builder: (label, _) => TextField(
+              key: ValueKey(key),
+              controller: input,
+              keyboardType: numberKeyboard(),
+              inputFormatters: numberInputFormatters(),
+              onChanged: (_) => setState(() => _duplicate = null),
+              decoration: InputDecoration(labelText: label),
+            ),
+          ),
+        );
     return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
       title: Text(_e == null
           ? context.tr(pl: 'Dodaj komponent', en: 'Add component')
           : context.tr(pl: 'Popraw komponent', en: 'Edit component')),
@@ -497,67 +524,25 @@ class _ComponentEditDialogState extends State<ComponentEditDialog> {
               }),
               decoration: InputDecoration(labelText: context.tr(pl: 'Typ', en: 'Type')),
             ),
-            TextField(
-              key: const ValueKey('lib-diameter'),
-              controller: _diameter,
-              keyboardType: numberKeyboard(),
-              inputFormatters: numberInputFormatters(),
-              onChanged: (_) => setState(() => _duplicate = null),
-              decoration: InputDecoration(
-                labelText: _isReducer
-                    ? context.tr(pl: 'Średnica jednego końca (mm)', en: 'Diameter of one end (mm)')
-                    : context.tr(pl: 'Średnica (mm)', en: 'Diameter (mm)'),
-              ),
-            ),
+            number('lib-diameter', _diameter, _isReducer
+                ? context.tr(pl: 'Średnica jednego końca (mm)', en: 'Diameter of one end (mm)')
+                : context.tr(pl: 'Średnica (mm)', en: 'Diameter (mm)')),
             if (_isReducer)
-              TextField(
-                key: const ValueKey('lib-diameter-out'),
-                controller: _diamOut,
-                keyboardType: numberKeyboard(),
-                inputFormatters: numberInputFormatters(),
-                onChanged: (_) => setState(() => _duplicate = null),
-                decoration: InputDecoration(
-                  labelText: context.tr(
-                      pl: 'Średnica drugiego końca (mm)',
-                      en: 'Diameter of the other end (mm)'),
-                ),
-              ),
-            TextField(
-              key: const ValueKey('lib-wall'),
-              controller: _wall,
-              keyboardType: numberKeyboard(),
-              inputFormatters: numberInputFormatters(),
-              onChanged: (_) => setState(() => _duplicate = null),
-              decoration: InputDecoration(labelText: context.tr(pl: 'Grubość ścianki (mm)', en: 'Wall thickness (mm)')),
-            ),
-            const SizedBox(height: 8),
+              number('lib-diameter-out', _diamOut, context.tr(pl: 'Średnica drugiego końca (mm)', en: 'Diameter of the other end (mm)')),
+            number('lib-wall', _wall, context.tr(pl: 'Grubość ścianki (mm)', en: 'Wall thickness (mm)')),
             if (_isAxial)
-              TextField(
-                key: const ValueKey('lib-axis'),
-                controller: _axis,
-                keyboardType: numberKeyboard(),
-                inputFormatters: numberInputFormatters(),
-                decoration: InputDecoration(labelText: context.tr(pl: 'Wymiar do osi A (mm)', en: 'A dimension to axis (mm)')),
-              )
+              number('lib-axis', _axis, context.tr(pl: 'Wymiar do osi A (mm)', en: 'A dimension to axis (mm)'))
             else
-              TextField(
-                key: const ValueKey('lib-length'),
-                controller: _len,
-                keyboardType: numberKeyboard(),
-                inputFormatters: numberInputFormatters(),
-                decoration: InputDecoration(
-                  labelText: _isReducer
-                      ? context.tr(pl: 'Długość H czoło–czoło (mm)', en: 'Length H face to face (mm)')
-                      : context.tr(pl: 'Długość L (mm)', en: 'Length L (mm)'),
-                ),
-              ),
+              number('lib-length', _len, _isReducer
+                  ? context.tr(pl: 'Długość H czoło–czoło (mm)', en: 'Length H face to face (mm)')
+                  : context.tr(pl: 'Długość L (mm)', en: 'Length L (mm)')),
             if (hHint != null)
               Align(
                 alignment: Alignment.centerLeft,
                 child: Padding(
                   padding: const EdgeInsets.only(top: 6),
-                  child: ActionChip(
-                    avatar: const Icon(Icons.menu_book_outlined, size: 18),
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.menu_book_outlined, size: 18),
                     label: Text(context.tr(
                       pl: 'Wstaw H = ${hHint.h.toStringAsFixed(0)} mm (ASME B16.9, DN${hHint.dn})',
                       en: 'Use H = ${hHint.h.toStringAsFixed(0)} mm (ASME B16.9, DN${hHint.dn})',
