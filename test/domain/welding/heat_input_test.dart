@@ -13,6 +13,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:cut_list_app/domain/welding/heat_input.dart';
 
 void main() {
+  test('przepełnienie pomiaru lub brak energii nie daje werdyktu WPS', () {
+    expect(arcEnergyKJPerMm(volts: 1e300, amps: 1e300, travelMmPerMin: 1), isNull);
+    expect(travelSpeedMmPerMin(lengthMm: 1e300, seconds: 1e-100), isNull);
+    expect(checkWpsRange(double.nan, max: 1), WpsRangeVerdict.notSet);
+  });
+
   group('sprawność cieplna k wg EN 1011-1 tab. 1', () {
     const expected = <WeldingProcess, double>{
       WeldingProcess.smaw: 0.8, // MMA 111 — było 1,00 w Kalkulatorach

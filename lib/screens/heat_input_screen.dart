@@ -48,7 +48,7 @@ import '../widgets/field_caption.dart';
 const _kBg = Color(0xFFF6F9F7);
 const _kCard = Color(0xFFFFFFFF);
 const _kBorder = Color(0xFFD8E3DD);
-const _kAccent = Color(0xFFEF5350);
+const _kAccent = Color(0xFF9D3030);
 const _kTextSec = Color(0xFF41594F);
 const _kTextMut = kTextMut; // token motywu (kontrast ≥ 4,5:1)
 const _kGold = Color(0xFF75561A);
@@ -242,9 +242,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
     setState(() {
       if (fields['process'] case final String process) {
         if (_process != process) {
-          _wpsMinCtrl.clear();
-          _wpsMaxCtrl.clear();
-          _wpsSource = null;
+          _clearWpsRange();
         }
         _etaCtrl.clear();
         _process = process;
@@ -252,9 +250,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
       if (fields['standard'] case final String standard) {
         final next = HeatInputStandard.values.byName(standard);
         if (next != _standard) {
-          _wpsMinCtrl.clear();
-          _wpsMaxCtrl.clear();
-          _wpsSource = null;
+          _clearWpsRange();
         }
         _standard = next;
       }
@@ -314,7 +310,39 @@ class _HeatInputScreenState extends State<HeatInputScreen>
 
   /// WPS the range was taken from ("Wybierz WPS"); cleared when the welder
   /// edits the range by hand or picks another calculation standard.
+  double? _wpsMinKjMm;
+  double? _wpsMaxKjMm;
   WpsRecord? _wpsSource;
+
+  void _clearWpsRange() {
+    _wpsMinCtrl.clear();
+    _wpsMaxCtrl.clear();
+    _wpsMinKjMm = null;
+    _wpsMaxKjMm = null;
+    _wpsSource = null;
+  }
+
+  void _selectStandard(HeatInputStandard next) {
+    if (next == _standard) return;
+    final hadRange = _wpsMinCtrl.text.isNotEmpty || _wpsMaxCtrl.text.isNotEmpty;
+    setState(() {
+      _clearWpsRange();
+      _standard = next;
+    });
+    if (hadRange) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.tr(
+        pl: 'Zmieniono normę. Wybierz WPS lub wpisz zakres dla tej normy.',
+        en: 'Standard changed. Select a WPS or enter its limits for this standard.',
+      ))));
+    }
+  }
+
+  double? _readWpsBound(TextEditingController c) {
+    final text = c.text.trim();
+    if (text.isEmpty) return null;
+    final value = parseDecimal(text);
+    return value == null ? double.nan : _unit.toKjPerMm(value);
+  }
 
   /// Selected material preset (null = manual chemistry). When the welder
   /// picks a grade we fill in every chemistry cell and show the grade's
@@ -518,6 +546,9 @@ class _HeatInputScreenState extends State<HeatInputScreen>
       _voltsCtrl.text = '22';
       _ampsCtrl.text = '110';
       _travelCtrl.text = '200';
+      _beadLenCtrl.clear();
+      _arcTimeCtrl.clear();
+      _unit = HeatInputUnit.kjPerMm;
       _process = 'SMAW';
       _standard = HeatInputStandard.en1011;
       _etaCtrl.clear();
@@ -529,9 +560,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
       _niCtrl.text = '0.00';
       _cuCtrl.text = '0.00';
       _thicknessCtrl.text = '15';
-      _wpsMinCtrl.clear();
-      _wpsMaxCtrl.clear();
-      _wpsSource = null;
+      _clearWpsRange();
       _material = null;
       // P2-05: Wyczyść also drops the DN/SCH hint so the welder starts
       // from a clean slate.
@@ -542,8 +571,11 @@ class _HeatInputScreenState extends State<HeatInputScreen>
     });
   }
 
-  static String _fmtWps(double v) =>
-      v.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '');
+  static String _fmtWps(double value) {
+    if (value == 0) return '0';
+    if (value.abs() < 1e-10 || value.abs() >= 1e21) return value.toString();
+    return value.toStringAsFixed(10).replaceFirst(RegExp(r'\.?0+$'), '');
+  }
 
   /// "Wybierz WPS": the range min–max and the calculation standard come from
   /// the WPS library — the range means something only in the WPS's own
@@ -564,8 +596,8 @@ class _HeatInputScreenState extends State<HeatInputScreen>
       return;
     }
     setState(() {
-      final min = w.heatInputMinKjMm;
-      final max = w.heatInputMaxKjMm;
+      final min = _wpsMinKjMm = w.heatInputMinKjMm;
+      final max = _wpsMaxKjMm = w.heatInputMaxKjMm;
       _wpsMinCtrl.text = min == null ? '' : _fmtWps(min * _unit.factor);
       _wpsMaxCtrl.text = max == null ? '' : _fmtWps(max * _unit.factor);
       _standard = w.heatInputMethod;
@@ -825,16 +857,14 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   Widget build(BuildContext context) {
     final hi = _heatInputKjPerMm;
     // Pola zakresu są w wybranej jednostce; porównanie zawsze w kJ/mm.
-    final wpsMin = _parseOptional(_wpsMinCtrl) == null
-        ? null
-        : _parseOptional(_wpsMinCtrl)! / _unit.factor;
-    final wpsMax = _parseOptional(_wpsMaxCtrl) == null
-        ? null
-        : _parseOptional(_wpsMaxCtrl)! / _unit.factor;
+    final wpsMin = _wpsMinKjMm;
+    final wpsMax = _wpsMaxKjMm;
     final verdict = hi != null && hi > 0
         ? checkWpsRange(hi, min: wpsMin, max: wpsMax)
         : WpsRangeVerdict.notSet;
     final preheat = _preheatView();
+    final compactTabs = MediaQuery.sizeOf(context).width <
+        330 * MediaQuery.textScalerOf(context).scale(1);
 
     return DefaultTabController(
       length: 2,
@@ -845,7 +875,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
           // Ta sama nazwa co kafel w menu SPAWACZ. Bez znaczka „PRO" —
           // narzędzie jest darmowe, a płatne rzeczy są ukryte całkowicie.
           title: Text(
-            context.tr(pl: 'Heat input i CE', en: 'Heat input and CE'),
+            context.tr(pl: 'Energia liniowa i CE', en: 'Heat input and CE'),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -871,11 +901,12 @@ class _HeatInputScreenState extends State<HeatInputScreen>
           ],
           bottom: TabBar(
             controller: _assistantTabs,
-            isScrollable: false,
+            isScrollable: compactTabs,
+            tabAlignment: compactTabs ? TabAlignment.start : TabAlignment.fill,
             indicatorColor: _kAccent,
             tabs: [
-              Tab(text: context.tr(pl: 'Heat input', en: 'Heat input')),
-              Tab(text: context.tr(pl: 'Preheat / CE', en: 'Preheat / CE')),
+              Tab(text: context.tr(pl: 'Energia liniowa', en: 'Heat input')),
+              Tab(text: context.tr(pl: 'Podgrzewanie / CE', en: 'Preheat / CE')),
             ],
           ),
         ),
@@ -920,23 +951,37 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   }
 
   String _fmtRange(double? min, double? max) {
-    final lo = min == null ? '—' : _unit.format(min);
-    final hi = max == null ? '—' : _unit.format(max);
-    return '$lo – $hi ${_unit.label}';
+    String bound(double v) => _fmtWps(_unit.fromKjPerMm(v));
+    if (min == null && max != null) return '≤ ${bound(max)} ${_unit.label}';
+    if (max == null && min != null) return '≥ ${bound(min)} ${_unit.label}';
+    if (min == null || max == null) return '—';
+    return '${bound(min)} – ${bound(max)} ${_unit.label}';
+  }
+
+  /// Gdy zaokrąglenie ukryłoby przekroczenie, pokazujemy wynik z dokładnością granicy.
+  String _formatResult(double hi) {
+    final rounded = _unit.format(hi);
+    for (final (bound, below) in [(_wpsMinKjMm, true), (_wpsMaxKjMm, false)]) {
+      if (bound != null && (below ? hi < bound : hi > bound) &&
+          rounded == _unit.format(bound)) {
+        return _fmtWps(_unit.fromKjPerMm(hi));
+      }
+    }
+    return rounded;
   }
 
   /// Zmiana jednostki przelicza wpisany zakres WPS (pola są w jednostce).
   void _setUnit(HeatInputUnit u) {
     if (u == _unit) return;
-    String conv(TextEditingController c) {
-      final v = _parseOptional(c);
-      if (v == null) return c.text;
-      return _fmtWps(u.fromKjPerMm(_unit.toKjPerMm(v)));
+    void display(TextEditingController c, double? canonical) {
+      if (canonical != null && canonical.isFinite) {
+        c.text = _fmtWps(u.fromKjPerMm(canonical));
+      }
     }
 
     setState(() {
-      _wpsMinCtrl.text = conv(_wpsMinCtrl);
-      _wpsMaxCtrl.text = conv(_wpsMaxCtrl);
+      display(_wpsMinCtrl, _wpsMinKjMm);
+      display(_wpsMaxCtrl, _wpsMaxKjMm);
       _unit = u;
     });
   }
@@ -974,23 +1019,28 @@ class _HeatInputScreenState extends State<HeatInputScreen>
         okColour = _kGold;
         icon = Icons.help_outline;
         verdictText = context.tr(
-          pl: 'Sprawdź zakres WPS — min większe od max albo wartość ujemna.',
-          en: 'Check the WPS range — min above max or a negative value.',
+          pl: 'Sprawdź zakres WPS — wpisz poprawne granice, min ≤ max i max > 0.',
+          en: 'Check the WPS range — enter valid limits with min ≤ max and max > 0.',
         );
       case WpsRangeVerdict.inRange:
         okColour = _kGreen;
         icon = Icons.check_circle_outline;
         verdictText = context.tr(
-          pl: '✓ W zakresie WPS ($range)',
-          en: '✓ Within WPS range ($range)',
+          pl: 'W zakresie WPS ($range)',
+          en: 'Within WPS range ($range)',
         );
       case WpsRangeVerdict.belowMin:
       case WpsRangeVerdict.aboveMax:
         okColour = _kAccent;
         icon = Icons.warning_amber_outlined;
+        final above = verdict == WpsRangeVerdict.aboveMax;
+        final limit = above ? wpsMax! : wpsMin!;
+        final comparison = _unit.format(hi!) == _unit.format(limit)
+            ? ' · ${_fmtWps(_unit.fromKjPerMm(hi))} ${above ? '>' : '<'} ${_fmtWps(_unit.fromKjPerMm(limit))} ${_unit.label}'
+            : '';
         verdictText = context.tr(
-          pl: '⚠ POZA zakresem WPS ($range) — koryguj parametry',
-          en: '⚠ OUT of WPS range ($range) — adjust parameters',
+          pl: 'POZA zakresem WPS ($range) — koryguj parametry$comparison',
+          en: 'OUT of WPS range ($range) — adjust parameters$comparison',
         );
     }
     final asme = _standard == HeatInputStandard.asmeIx;
@@ -1005,12 +1055,15 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                 value: _process,
                 efficiency: _efficiency,
                 onChanged: (v) => setState(() {
-                  // η z WPS dotyczy jednego procesu — przy zmianie procesu
-                  // wraca η z EN 1011-1.
-                  if (v != _process) _etaCtrl.clear();
+                  if (v == _process) return;
+                  final defaults = _defaultParamsFor(_process);
+                  if (_parseOptional(_voltsCtrl) == defaults[0] &&
+                      _parseOptional(_ampsCtrl) == defaults[1] &&
+                      _parseOptional(_travelCtrl) == defaults[2]) {
+                    _applyDefaultParams(v);
+                  }
+                  _etaCtrl.clear();
                   _process = v;
-                  // P1-16: swap sensible defaults for the new process.
-                  _applyDefaultParams(v);
                 }),
               ),
               const SizedBox(height: 12),
@@ -1074,12 +1127,12 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                     style: OutlinedButton.styleFrom(
                         minimumSize: const Size(48, 48)),
                     onPressed: () => setState(() {
-                      _travelCtrl.text = _measuredSpeed!.toStringAsFixed(0);
+                      _travelCtrl.text = _fmtWps(_measuredSpeed!);
                     }),
                     icon: const Icon(Icons.speed, size: 18),
                     label: Text(context.tr(
-                      pl: 'Wpisz v = ${_measuredSpeed!.toStringAsFixed(0)} mm/min',
-                      en: 'Use v = ${_measuredSpeed!.toStringAsFixed(0)} mm/min',
+                      pl: 'Wpisz v = ${_fmtWps(_measuredSpeed!)} mm/min',
+                      en: 'Use v = ${_fmtWps(_measuredSpeed!)} mm/min',
                     )),
                   ),
                 ),
@@ -1101,23 +1154,13 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                   ChoiceChip(
                     label: const Text('EN 1011-1'),
                     selected: !asme,
-                    onSelected: (_) => setState(() {
-                      if (_standard != HeatInputStandard.en1011) {
-                        _wpsSource = null;
-                      }
-                      _standard = HeatInputStandard.en1011;
-                    }),
+                    onSelected: (_) => _selectStandard(HeatInputStandard.en1011),
                     materialTapTargetSize: MaterialTapTargetSize.padded,
                   ),
                   ChoiceChip(
                     label: const Text('ASME IX'),
                     selected: asme,
-                    onSelected: (_) => setState(() {
-                      if (_standard != HeatInputStandard.asmeIx) {
-                        _wpsSource = null;
-                      }
-                      _standard = HeatInputStandard.asmeIx;
-                    }),
+                    onSelected: (_) => _selectStandard(HeatInputStandard.asmeIx),
                     materialTapTargetSize: MaterialTapTargetSize.padded,
                   ),
                 ],
@@ -1126,12 +1169,12 @@ class _HeatInputScreenState extends State<HeatInputScreen>
               Text(
                 asme
                     ? context.tr(
-                        pl: 'ASME IX QW-409.1: HI = U × I × 60 / v — bez współczynnika sprawności.',
-                        en: 'ASME IX QW-409.1: HI = U × I × 60 / v — no efficiency factor.',
+                        pl: 'ASME IX QW-409.1: HI = U × I × 60 / (v × 1000) [kJ/mm] — bez współczynnika sprawności.',
+                        en: 'ASME IX QW-409.1: HI = U × I × 60 / (v × 1000) [kJ/mm] — no efficiency factor.',
                       )
                     : context.tr(
-                        pl: 'EN 1011-1 / EN ISO 15614-1: Q = η × U × I × 60 / v (η wg procesu).',
-                        en: 'EN 1011-1 / EN ISO 15614-1: Q = η × U × I × 60 / v (η by process).',
+                        pl: 'EN 1011-1 / EN ISO 15614-1: Q = η × U × I × 60 / (v × 1000) [kJ/mm] (η wg procesu).',
+                        en: 'EN 1011-1 / EN ISO 15614-1: Q = η × U × I × 60 / (v × 1000) [kJ/mm] (η by process).',
                       ),
                 style: const TextStyle(
                     fontSize: 11, color: _kTextSec, height: 1.4),
@@ -1190,14 +1233,20 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                       ctrl: _wpsMinCtrl,
                       suffix: _unit.label,
                       rejectNegative: true,
-                      onChanged: () => setState(() => _wpsSource = null),
+                      onChanged: () => setState(() {
+                        _wpsMinKjMm = _readWpsBound(_wpsMinCtrl);
+                        _wpsSource = null;
+                      }),
                     ),
                 right: _NumField(
                       label: context.tr(pl: 'Max', en: 'Max'),
                       ctrl: _wpsMaxCtrl,
                       suffix: _unit.label,
                       rejectNegative: true,
-                      onChanged: () => setState(() => _wpsSource = null),
+                      onChanged: () => setState(() {
+                        _wpsMaxKjMm = _readWpsBound(_wpsMaxCtrl);
+                        _wpsSource = null;
+                      }),
                     ),
               ),
               const SizedBox(height: 6),
@@ -1255,7 +1304,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                   Icon(icon, color: okColour, size: 22),
                   const SizedBox(width: 8),
                   Text(
-                    context.tr(pl: 'Heat input', en: 'Heat input'),
+                    context.tr(pl: 'Energia liniowa', en: 'Heat input'),
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
@@ -1280,7 +1329,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                   Text(
                     // P1-16: HI to 2 decimals — matches the precision welders
                     // see on a qualified WPS sheet. No result → „—”, never 0.00.
-                    hi == null ? '—' : _unit.format(hi),
+                    hi == null ? '—' : _formatResult(hi),
                     style: TextStyle(
                       fontSize: 42,
                       fontWeight: FontWeight.w900,
@@ -1331,7 +1380,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                     : () {
                         copyToClipboard(
                           context,
-                          '${_unit.format(hi)} ${_unit.label} ($_process, ${asme ? 'ASME IX' : 'EN 1011-1'})',
+                          '${_formatResult(hi)} ${_unit.label} ($_process, ${asme ? 'ASME IX' : 'EN 1011-1'})',
                           label: 'HI',
                         );
                       },
@@ -2189,7 +2238,9 @@ class _HeatInputScreenState extends State<HeatInputScreen>
           ? context.tr(
               pl: 'Heat input: — (brak wyniku, $_process · $std)',
               en: 'Heat input: — (no result, $_process · $std)')
-          : 'Heat input: ${_unit.format(hi)} ${_unit.label} ($_process · $std)',
+          : 'Heat input: ${_formatResult(hi)} ${_unit.label} ($_process · $std)',
+      if (hi != null)
+        '${_voltsCtrl.text.trim()} V · ${_ampsCtrl.text.trim()} A · ${_travelCtrl.text.trim()} mm/min',
       p.stainless
           ? context.tr(
               pl: 'CE: nie dotyczy (stal nierdzewna) · Materiał: $mat',

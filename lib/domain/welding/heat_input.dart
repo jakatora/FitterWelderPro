@@ -80,7 +80,8 @@ double? arcEnergyKJPerMm({
   if (!_positive(volts) || !_positive(amps) || !_positive(travelMmPerMin)) {
     return null;
   }
-  return volts * amps * 60.0 / travelMmPerMin / 1000.0;
+  final result = volts * amps * 60.0 / travelMmPerMin / 1000.0;
+  return _positive(result) ? result : null;
 }
 
 /// Energia liniowa w kJ/mm w wybranej konwencji.
@@ -105,7 +106,8 @@ double? heatInputKJPerMm({
       return arc;
     case HeatInputStandard.en1011:
       if (!_positive(efficiency) || efficiency > 1.0) return null;
-      return arc * efficiency;
+      final result = arc * efficiency;
+      return _positive(result) ? result : null;
   }
 }
 
@@ -125,6 +127,7 @@ enum WpsRangeVerdict {
 /// „pasma tolerancji”: wynik poza [min; max] jest poza WPS. Wystarczy jedna
 /// granica (np. sam max dla stali nierdzewnej).
 WpsRangeVerdict checkWpsRange(double heatInput, {double? min, double? max}) {
+  if (!_positive(heatInput)) return WpsRangeVerdict.notSet;
   if (min == null && max == null) return WpsRangeVerdict.notSet;
   if ((min != null && (!min.isFinite || min < 0)) ||
       (max != null && (!max.isFinite || max <= 0)) ||
@@ -163,5 +166,6 @@ enum HeatInputUnit {
 double? travelSpeedMmPerMin({required double lengthMm, required double seconds}) {
   if (!lengthMm.isFinite || !seconds.isFinite) return null;
   if (lengthMm <= 0 || seconds <= 0) return null;
-  return lengthMm / seconds * 60.0;
+  final result = lengthMm / seconds * 60.0;
+  return _positive(result) ? result : null;
 }

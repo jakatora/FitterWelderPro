@@ -131,6 +131,56 @@ void main() {
       expect(find.text('0.58'), findsOneWidget);
     });
 
+    testWidgets('granica WPS zachowuje dokładność po zmianie jednostki', (tester) async {
+      await _pump(tester);
+      await _enter(tester, 'Max', '0.58079');
+      for (final unit in ['kJ/in', 'J/in', 'kJ/mm']) {
+        await tester.tap(find.text(unit).first);
+        await tester.pump();
+        expect(find.textContaining('OUT of WPS range'), findsOneWidget);
+      }
+      expect(tester.widget<TextField>(_field('Max')).controller!.text, '0.58079');
+      expect(find.textContaining('0.5808 > 0.58079'), findsOneWidget);
+    });
+
+    testWidgets('niepełna granica nie daje zielonego werdyktu', (tester) async {
+      await _pump(tester);
+      await _enter(tester, 'Min', '0.1');
+      await _enter(tester, 'Max', '.');
+      expect(find.textContaining('Check the WPS range'), findsOneWidget);
+      expect(find.textContaining('Within WPS range'), findsNothing);
+    });
+
+    testWidgets('zmierzony prąd zostaje po wyborze procesu', (tester) async {
+      await _pump(tester);
+      await _enter(tester, 'Current', '123');
+      for (final process in ['SMAW','GTAW']) {
+        await tester.tap(find.text(process));
+        await tester.pump();
+        expect(tester.widget<TextField>(_field('Current')).controller!.text, '123');
+      }
+    });
+
+    testWidgets('zmiana normy usuwa granice poprzedniej konwencji', (tester) async {
+      await _pump(tester);
+      await _enter(tester, 'Max', '1');
+      expect(find.textContaining('Within WPS range'), findsOneWidget);
+      await tester.tap(find.text('ASME IX'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(_field('Max')).controller!.text, isEmpty);
+      expect(find.textContaining('Enter the WPS range'), findsOneWidget);
+    });
+
+    testWidgets('ułamkowa prędkość z pomiaru jest używana w obliczeniu', (tester) async {
+      await _pump(tester);
+      await _enter(tester, 'Bead length', '100');
+      await _enter(tester, 'Arc time', '41');
+      await tester.tap(find.textContaining('Use v = '));
+      await tester.pump();
+      final speed = tester.widget<TextField>(_field('Travel speed')).controller!.text;
+      expect(double.parse(speed), closeTo(6000 / 41, 1e-8));
+    });
+
     testWidgets('FCAW-S ma η 0,80 (EN 1011-1), nie 0,75', (tester) async {
       await _pump(tester);
       await tester.tap(find.text('FCAW-S'));
