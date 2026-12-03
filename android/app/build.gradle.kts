@@ -11,6 +11,11 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// The optional side-by-side QA package has a different Firebase application ID.
+if (providers.environmentVariable("FWP_ANDROID_SIDE_BY_SIDE").orNull != "true") {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
 

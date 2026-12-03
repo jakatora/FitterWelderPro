@@ -179,6 +179,16 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
     return mounted && _account.account != null;
   }
 
+  Future<void> _activity() async {
+    if (!await _contactAccount() || !mounted) return;
+    await Navigator.push(
+        context,
+        MaterialPageRoute(
+            builder: (c) => CommunityActivityScreen(
+                openPost: (id) => openActivityPost(c, id))));
+    if (mounted) await _load();
+  }
+
   Future<void> _invite(ChatMessage m) async {
     if (!await _contactAccount() || !mounted) return;
     try {
@@ -418,6 +428,10 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
         appBar: workshopAppBar(context,
             title: const Text('Fitter Welder Pro'),
             actions: [
+              IconButton(
+                  tooltip: tr(pl: 'Powiadomienia', en: 'Notifications'),
+                  icon: const Icon(Icons.notifications_none),
+                  onPressed: _activity),
               IconButton(
                   tooltip: tr(pl: 'Pokoje czatu', en: 'Chat rooms'),
                   icon: const Icon(Icons.forum_outlined),

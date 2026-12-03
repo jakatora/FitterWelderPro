@@ -1,3 +1,6 @@
+import 'dart:async';
+import '../services/community_push.dart';
+import 'community_activity_screen.dart';
 import 'package:flutter/material.dart';
 import '../config/feature_flags.dart';
 import '../i18n/app_language.dart';
@@ -23,12 +26,35 @@ class _RootGateState extends State<RootGate> {
   int accessGeneration = 0;
   late int accountRevision;
   bool access = false;
+  StreamSubscription<void>? pushOpened, pushReceived;
+  void _openActivity() {
+    if (!mounted || !access || AccountService.instance.account == null) return;
+    select(0);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !access) return;
+      stacks[0].currentState?.push(MaterialPageRoute(
+          builder: (c) => CommunityActivityScreen(
+              openPost: (id) => openActivityPost(c, id))));
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
 
   @override
   void initState() {
     super.initState();
     accountRevision = AccountService.instance.sessionRevision;
     AccountService.instance.addListener(_identity);
+    pushOpened = CommunityPush.instance.opened.listen((_) => _openActivity());
+    pushReceived = CommunityPush.instance.received.listen((_) {
+      if (!mounted || !access || AccountService.instance.account == null)
+        return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(
+              context.tr(pl: 'Nowe powiadomienie', en: 'New notification')),
+          action: SnackBarAction(
+              label: context.tr(pl: 'Otwórz', en: 'Open'),
+              onPressed: _openActivity)));
+    });
     _readAccess();
   }
 
@@ -43,7 +69,11 @@ class _RootGateState extends State<RootGate> {
     } catch (_) {
       // The offline tools remain available when storage is unavailable.
     }
-    if (mounted && revision == accountRevision) _syncAccess();
+    if (mounted && revision == accountRevision) {
+      _syncAccess();
+      if (access || AccountService.instance.account == null)
+        unawaited(CommunityPush.instance.restore().catchError((_) {}));
+    }
   }
 
   void _syncAccess() {
@@ -74,6 +104,8 @@ class _RootGateState extends State<RootGate> {
 
   @override
   void dispose() {
+    pushOpened?.cancel();
+    pushReceived?.cancel();
     AccountService.instance.removeListener(_identity);
     super.dispose();
   }

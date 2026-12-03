@@ -8,7 +8,7 @@ publish_to: "none"
 # (zalecenia Play Console). R8 przetestować na ścieżce testowej przed produkcją.
 # iOS CFBundleVersion NIE bierze się stąd — codemagic.yaml wylicza go z licznika
 # builda Codemagic (+1000), więc nie trzeba go tu podbijać.
-version: 0.5.34+53
+version: 0.5.35+54
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -86,6 +86,8 @@ dependencies:
   pdfrx_engine: 0.9.3
   pdfium_dart: 0.4.3
   pdfium_flutter: 0.4.3
+  firebase_core: 3.15.2
+  firebase_messaging: 15.2.10
 
 dev_dependencies:
   speech_to_text_platform_interface: ^2.5.0

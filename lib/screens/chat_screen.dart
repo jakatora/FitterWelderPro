@@ -1,3 +1,4 @@
+import 'community_activity_screen.dart';
 import 'trade_contacts_screen.dart';
 import '../services/trade_contacts.dart';
 import '../services/board_photo.dart';
@@ -26,6 +27,19 @@ import '../services/account_service.dart';
 import '../theme/app_theme.dart' show kMinTapTarget, kTextMut;
 
 part 'community_board_screen.dart';
+
+Future<void> openActivityPost(BuildContext context,int id) async {
+  final batch=await ChatService.instance.listMessageBatch('board',beforeId:id+1,limit:1);
+  if(!context.mounted)return;
+  final post=batch.messages.where((m)=>m.id==id && !BlockedUsers.instance.isBlockedAny([m.authorId,m.deviceId])
+    && !ReportedMessages.instance.isReported(m.id)).firstOrNull;
+  if(post==null){
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(context.tr(pl:'Wpis jest niedostępny.',en:'Post unavailable.'))));
+    return;
+  }
+  await Navigator.push(context,MaterialPageRoute(builder:(_)=>_RoomView(post:post,
+    room:ChatRoom(id:'thread-$id',namePl:'Komentarze',nameEn:'Comments',descPl:'',descEn:''))));
+}
 
 // Public chat (Fitter Welder Pro). Two-screen flow:
 //   1. ChatScreen — list of rooms

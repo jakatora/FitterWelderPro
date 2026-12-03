@@ -1,4 +1,4 @@
-import 'account_service.dart';
+import 'community_session.dart';
 import 'api_client.dart';
 
 class TradeContact {
@@ -17,43 +17,26 @@ class TradeContact {
 
 class TradeContacts {
   static const _path = '/api/fitter/contacts';
-  static Future<Map<String, dynamic>> _call(
-      Future<Map<String, dynamic>> Function(Map<String, String>)
-          request) async {
-    final account = AccountService.instance;
-    final revision = account.sessionRevision;
-    final headers = await account.headers();
-    void check() {
-      if (account.account == null || account.sessionRevision != revision) {
-        throw StateError('Account changed');
-      }
-    }
-
-    check();
-    final result = await request(headers);
-    check();
-    return result;
-  }
-
   static Future<List<TradeContact>> load() async {
-    final data =
-        await _call((h) => ApiClient.instance.getJson(_path, headers: h));
+    final data = await withCommunitySession(
+        (h) => ApiClient.instance.getJson(_path, headers: h));
     return (data['contacts'] as List)
         .map((v) => TradeContact.fromJson(v as Map<String, dynamic>))
         .toList();
   }
 
-  static Future<Map<String, dynamic>> invite(int post) => _call((h) =>
-      ApiClient.instance.postJson(_path, headers: h, body: {'post_id': post}));
+  static Future<Map<String, dynamic>> invite(int post) =>
+      withCommunitySession((h) => ApiClient.instance
+          .postJson(_path, headers: h, body: {'post_id': post}));
   static Future<void> reply(String id, bool accept) async {
-    await _call((h) => ApiClient.instance.postJson(
+    await withCommunitySession((h) => ApiClient.instance.postJson(
         '$_path/${Uri.encodeComponent(id)}/reply',
         headers: h,
         body: {'action': accept ? 'accept' : 'decline'}));
   }
 
   static Future<void> remove(String id) async {
-    await _call((h) => ApiClient.instance
+    await withCommunitySession((h) => ApiClient.instance
         .deleteJson('$_path/${Uri.encodeComponent(id)}', headers: h));
   }
 }

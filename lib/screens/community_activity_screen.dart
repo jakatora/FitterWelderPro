@@ -1,0 +1,317 @@
+import '../services/community_push.dart';
+import 'package:flutter/material.dart';
+import '../services/community_activity.dart';
+import '../services/blocked_users.dart';
+import '../widgets/workshop_app_bar.dart';
+import '../widgets/workspace_body.dart';
+import '../i18n/app_language.dart';
+import 'trade_contacts_screen.dart';
+
+const _kinds = {
+  'invite': (
+    Icons.person_add_alt,
+    'Zaproszenia do kontaktów',
+    'Contact invitations'
+  ),
+  'accepted': (
+    Icons.how_to_reg_outlined,
+    'Przyjęte zaproszenia',
+    'Accepted invitations'
+  ),
+  'comment': (
+    Icons.chat_bubble_outline,
+    'Komentarze do moich wpisów',
+    'Comments on my posts'
+  ),
+  'like': (
+    Icons.favorite_outline,
+    'Polubienia moich wpisów',
+    'Likes on my posts'
+  ),
+  'published': (
+    Icons.check_circle_outline,
+    'Potwierdzenia publikacji',
+    'Post confirmations'
+  ),
+  'contact_post': (
+    Icons.article_outlined,
+    'Nowe wpisy moich kontaktów',
+    'Posts from my contacts'
+  ),
+};
+
+String _action(BuildContext c, ActivityItem item) {
+  final tr = c.tr, name = item.name;
+  return switch (item.kind) {
+    'invite' => tr(
+        pl: '$name wysyła zaproszenie do kontaktów',
+        en: 'Contact invitation from $name'),
+    'accepted' => tr(
+        pl: '$name przyjmuje Twoje zaproszenie',
+        en: '$name accepted your invitation'),
+    'comment' =>
+      tr(pl: '$name komentuje Twój wpis', en: '$name commented on your post'),
+    'like' => tr(pl: '$name lubi Twój wpis', en: '$name liked your post'),
+    'published' =>
+      tr(pl: 'Twój wpis jest na tablicy', en: 'Your post is on the board'),
+    _ => tr(pl: '$name publikuje nowy wpis', en: 'New post from $name'),
+  };
+}
+
+class CommunityActivityScreen extends StatefulWidget {
+  const CommunityActivityScreen({super.key, required this.openPost});
+  final Future<void> Function(int) openPost;
+  @override
+  State<CommunityActivityScreen> createState() => _ActivityState();
+}
+
+class _ActivityState extends State<CommunityActivityScreen> {
+  List<ActivityItem> items = [];
+  final read = <int>{};
+  bool busy = true, failed = false, opening = false;
+  int? next;
+  int request = 0;
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load({bool older = false}) async {
+    if (older && (busy || next == null)) return;
+    final sequence = ++request;
+    setState(() {
+      busy = true;
+      failed = false;
+    });
+    try {
+      await Future.wait(
+          [BlockedUsers.instance.load(), ReportedMessages.instance.load()]);
+      final page = await CommunityActivity.page(older ? next : null);
+      if (!mounted || request != sequence) return;
+      setState(() {
+        items = [
+          if (older) ...items,
+          ...page.items.where((e) =>
+              !BlockedUsers.instance.isBlockedAny([e.author]) &&
+              (e.postId == null ||
+                  !ReportedMessages.instance.isReported(e.postId!)))
+        ];
+        next = page.next;
+      });
+    } catch (_) {
+      if (mounted && request == sequence) setState(() => failed = true);
+    } finally {
+      if (mounted && request == sequence) setState(() => busy = false);
+    }
+  }
+
+  Future<void> open(ActivityItem item) async {
+    if (opening) return;
+    opening = true;
+    try {
+      if (!item.seen && !read.contains(item.id)) {
+        await CommunityActivity.read([item.id]);
+        if (!mounted) return;
+        setState(() => read.add(item.id));
+      }
+      if (item.postId != null) {
+        await widget.openPost(item.postId!);
+      } else {
+        await Navigator.push(context,
+            MaterialPageRoute(builder: (_) => const TradeContactsScreen()));
+      }
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(context.tr(
+                pl: 'Nie udało się otworzyć powiadomienia.',
+                en: 'Could not open this notification.'))));
+    } finally {
+      opening = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tr = context.tr, theme = Theme.of(context);
+    return Scaffold(
+        appBar: workshopAppBar(context,
+            title: Text(tr(pl: 'Powiadomienia', en: 'Notifications')),
+            actions: [
+              IconButton(
+                  tooltip: tr(
+                      pl: 'Ustawienia powiadomień',
+                      en: 'Notification settings'),
+                  icon: const Icon(Icons.tune),
+                  onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) =>
+                              const CommunityNotificationSettings())))
+            ]),
+        body: WorkspaceBody(
+            maxWidth: 720,
+            child: RefreshIndicator(
+                onRefresh: load,
+                child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                    children: [
+                      if (busy) const LinearProgressIndicator(),
+                      if (failed)
+                        ListTile(
+                            title: Text(tr(
+                                pl: 'Nie udało się pobrać powiadomień.',
+                                en: 'Could not load notifications.')),
+                            trailing: IconButton(
+                                onPressed: load,
+                                tooltip: tr(pl: 'Ponów', en: 'Retry'),
+                                icon: const Icon(Icons.refresh))),
+                      if (!busy && !failed && items.isEmpty)
+                        Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 32),
+                            child: Column(children: [
+                              Icon(Icons.notifications_none,
+                                  size: 42, color: theme.colorScheme.primary),
+                              const SizedBox(height: 12),
+                              Text(
+                                  tr(
+                                      pl: 'Brak nowych powiadomień',
+                                      en: 'No notifications yet'),
+                                  style: theme.textTheme.titleMedium)
+                            ])),
+                      for (final item in items)
+                        Card(
+                            child: ListTile(
+                                onTap: () => open(item),
+                                leading: Icon(
+                                    _kinds[item.kind]?.$1 ??
+                                        Icons.notifications_none,
+                                    color: theme.colorScheme.primary),
+                                title: Text(_action(context, item),
+                                    style: TextStyle(
+                                        fontWeight:
+                                            item.seen || read.contains(item.id)
+                                                ? FontWeight.w400
+                                                : FontWeight.w700)),
+                                subtitle: Text(
+                                    '${MaterialLocalizations.of(context).formatShortDate(item.at)} · ${TimeOfDay.fromDateTime(item.at).format(context)}'),
+                                trailing: const Icon(Icons.chevron_right))),
+                      if (next != null)
+                        OutlinedButton(
+                            onPressed: busy ? null : () => load(older: true),
+                            child: Text(tr(
+                                pl: 'Starsze powiadomienia',
+                                en: 'Older notifications')))
+                    ]))));
+  }
+}
+
+class CommunityNotificationSettings extends StatefulWidget {
+  const CommunityNotificationSettings({super.key});
+  @override
+  State<CommunityNotificationSettings> createState() => _SettingsState();
+}
+
+class _SettingsState extends State<CommunityNotificationSettings> {
+  Map<String, bool>? settings;
+  final pending = <String>{};
+  bool failed = false;
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    setState(() => failed = false);
+    try {
+      final data = await CommunityActivity.preferences();
+      if (mounted) setState(() => settings = data);
+    } catch (_) {
+      if (mounted) setState(() => failed = true);
+    }
+  }
+
+  bool updatingPush = false;
+  Future<void> changePush(bool enable) async {
+    setState(() => updatingPush = true);
+    try {
+      if (enable) {
+        final allowed = await CommunityPush.instance.enable();
+        if (!allowed && mounted)
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(context.tr(
+                  pl: 'Zezwól na powiadomienia w ustawieniach telefonu.',
+                  en: 'Allow notifications in your phone settings.'))));
+      } else {
+        await CommunityPush.instance.disable();
+      }
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(context.tr(
+                pl: 'Nie potwierdzono zmiany na tym urządzeniu. Spróbuj ponownie.',
+                en: 'Device registration not confirmed. Try again.'))));
+    } finally {
+      if (mounted) setState(() => updatingPush = false);
+    }
+  }
+
+  Future<void> change(String kind, bool value) async {
+    if (!pending.add(kind)) return;
+    setState(() {});
+    try {
+      await CommunityActivity.setPreference(kind, value);
+      if (mounted) setState(() => settings![kind] = value);
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(context.tr(
+                pl: 'Nie zapisano ustawienia. Spróbuj ponownie.',
+                en: 'Could not save setting. Try again.'))));
+    } finally {
+      if (mounted) setState(() => pending.remove(kind));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tr = context.tr;
+    return Scaffold(
+        appBar: workshopAppBar(context,
+            title: Text(
+                tr(pl: 'Ustawienia powiadomień', en: 'Notification settings'))),
+        body: WorkspaceBody(
+            maxWidth: 720,
+            child: ListView(padding: const EdgeInsets.all(16), children: [
+              if (CommunityPush.supported) ...[
+                SwitchListTile(
+                    secondary: const Icon(Icons.phone_android),
+                    title: Text(tr(
+                        pl: 'Powiadomienia na tym telefonie',
+                        en: 'Notifications on this phone')),
+                    value: CommunityPush.instance.enabled,
+                    onChanged: updatingPush ? null : changePush),
+                const Divider(),
+              ],
+              if (settings == null && !failed) const LinearProgressIndicator(),
+              if (failed)
+                OutlinedButton(
+                    onPressed: load,
+                    child: Text(tr(
+                        pl: 'Ponów pobieranie ustawień',
+                        en: 'Retry loading settings'))),
+              if (settings != null)
+                for (final entry in _kinds.entries)
+                  SwitchListTile(
+                      secondary: Icon(entry.value.$1),
+                      title: Text(tr(pl: entry.value.$2, en: entry.value.$3)),
+                      value: settings![entry.key] ?? true,
+                      onChanged: pending.contains(entry.key)
+                          ? null
+                          : (v) => change(entry.key, v))
+            ])));
+  }
+}
