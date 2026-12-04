@@ -6,7 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui show PictureRecorder, ImageByteFormat;
-import '../theme/app_theme.dart' show kWorkshopFontFamily;
+import '../theme/app_theme.dart' show kWorkshopFontFamily, kGold;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -56,6 +56,7 @@ part 'iso_notebook_saved_sketches.dart';
 part 'iso_notebook_sketch_codec.dart';
 // Voice-assistant control (draw / new sketch / undo) — same reason.
 part 'iso_notebook_controller.dart';
+part 'iso_notebook_pipe_locator.dart';
 
 /// Native fitting sizes accepted by both the editor and assistant step input.
 const List<int> kIsoNotebookDnChoices = [
@@ -220,7 +221,7 @@ class _Seg implements _Item, SketchPipe, SketchSpatialPipe {
 /// has that elbow's `cteMm` deducted from the ISO before showing CUT.
 typedef _CheckedPipe = ({SketchPlanNote? issue, SketchCutBreakdown? breakdown});
 
-enum _CutListAction { edit, dimensions, project }
+enum _CutListAction { edit, locate, find, dimensions, project }
 
 enum _ElbowSubtype { lr90, sr90, lr45, sr45 }
 
@@ -1147,6 +1148,7 @@ class _IsoState extends State<_IsoNotebookContent>
   /// for detailed dimensioning. Saved drawings open framed to the current
   /// canvas, even when they were created on a larger screen.
   Offset _viewOffset = Offset.zero;
+  _Seg? _locatedPipe;
   double _viewScale = 1.0;
   bool _panMode = false;
 
@@ -1924,6 +1926,19 @@ class _IsoState extends State<_IsoNotebookContent>
     });
   }
 
+  void _locatePipe(_Seg pipe) {
+    final size = _canvasSize;
+    if (size == null || size.isEmpty || !_items.contains(pipe)) return;
+    final bounds = Rect.fromPoints(pipe.a, pipe.b).inflate(26);
+    final scale = math.min(3.0, math.min(size.width * .84 / bounds.width,
+        size.height * .62 / bounds.height));
+    setState(() {
+      _locatedPipe = pipe;
+      _viewScale = scale;
+      _viewOffset = size.center(Offset.zero) - bounds.center * scale;
+    });
+  }
+
   /// Pans (and zooms out, never in) so [rect] is on screen with a margin.
   /// When even the smallest zoom cannot show [rect], [fallback] (the part
   /// just drawn) is shown instead. Nothing moves when [rect] is visible.
@@ -2485,7 +2500,10 @@ class _IsoState extends State<_IsoNotebookContent>
     final updated = res.remove
         ? seg.withCalc(null).withSlope('').withInsulated(false)
         : seg.withCalc(res.calc).withSlope(res.slope).withInsulated(res.insulated);
-    _mutate(() => _items[index] = updated);
+    _mutate(() {
+      _items[index] = updated;
+      if (identical(_locatedPipe, seg)) _locatedPipe = updated;
+    });
   }
 
   Future<void> _addGuidedPipe() async {
@@ -5898,6 +5916,7 @@ class _IsoState extends State<_IsoNotebookContent>
   /// prefab shop.
   Future<void> _showCutListResult() async {
     final drawingId = _drawingId;
+    double lastOffset = 0;
     while (mounted && !_sessionFrozen && drawingId == _drawingId) {
       final rows = _checkedCuts;
       if (rows.isEmpty) return;
@@ -5918,6 +5937,7 @@ class _IsoState extends State<_IsoNotebookContent>
         }
       }
       _Seg? selectedPipe;
+      var restoreScroll = lastOffset > 0;
       String? details;
       String detailText() => details ??= _cutListLines().join('\n');
       final pending = [
@@ -5936,6 +5956,13 @@ class _IsoState extends State<_IsoNotebookContent>
             minChildSize: 0.4,
             expand: false,
             builder: (ctx2, scroll) {
+              if (restoreScroll) {
+                restoreScroll = false;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!ctx2.mounted || !scroll.hasClients) return;
+                  scroll.jumpTo(lastOffset.clamp(0, scroll.position.maxScrollExtent).toDouble());
+                });
+              }
               return Material(
                 color: cs.surface,
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
@@ -5962,6 +5989,15 @@ class _IsoState extends State<_IsoNotebookContent>
                               style: Theme.of(ctx2).textTheme.titleMedium,
                             ),
                           ),
+                          if (rows.length > 1)
+                            IconButton(
+                              tooltip: _tr('Znajdź odcinek na szkicu', 'Find a pipe on the sketch'),
+                              icon: const Icon(Icons.manage_search_outlined),
+                              onPressed: () {
+                                lastOffset = scroll.offset;
+                                Navigator.pop(ctx2, _CutListAction.find);
+                              },
+                            ),
                           IconButton(
                             icon: const Icon(Icons.copy_outlined),
                             tooltip: _tr('Kopiuj', 'Copy'),
@@ -5993,8 +6029,16 @@ class _IsoState extends State<_IsoNotebookContent>
                                   '${_fmtMm(cut)} mm', style: Theme.of(ctx2).textTheme.titleMedium),
                               subtitle: Text('${_tr("Wymiar ISO", "ISO measurement")} '
                                   '${pipe.calc!.iso} mm'),
-                              trailing: const Icon(Icons.edit_outlined),
+                              trailing: IconButton(
+                                tooltip: _tr('Pokaż $label na szkicu', 'Show $label on the sketch'),
+                                icon: const Icon(Icons.my_location_outlined),
+                                onPressed: () {
+                                  selectedPipe = pipe;
+                                  Navigator.pop(ctx2, _CutListAction.locate);
+                                },
+                              ),
                               onTap: () {
+                                lastOffset = scroll.offset;
                                 selectedPipe = pipe;
                                 Navigator.pop(ctx2, _CutListAction.edit);
                               },
@@ -6067,6 +6111,21 @@ class _IsoState extends State<_IsoNotebookContent>
         case _CutListAction.edit:
           final pipe = selectedPipe;
           if (pipe != null && _items.contains(pipe)) await _editPipeDimension(pipe);
+        case _CutListAction.locate:
+          final pipe = selectedPipe;
+          if (pipe != null) _locatePipe(pipe);
+          return;
+        case _CutListAction.find:
+          final match = await showOwnerBoundBottomSheet<_Seg>(
+            context: context,
+            isScrollControlled: true,
+            builder: (ctx) => _PipeLocator(rows: rows),
+          );
+          if (!mounted || _sessionFrozen || drawingId != _drawingId) return;
+          if (match != null) {
+            _locatePipe(match);
+            return;
+          }
         case _CutListAction.dimensions:
           await _enterAllDimensions();
           return;
@@ -6726,6 +6785,8 @@ class _IsoState extends State<_IsoNotebookContent>
     // The title block, pipe labels and summary share the same approved cuts.
     final pipes = _pipes;
     final pipeCount = pipes.length;
+    final located = _locatedPipe;
+    final locatedIndex = located == null ? -1 : pipes.indexOf(located);
     final (cutBySeg, doubtful, hasUnconfirmedCuts) = _drawingDimensions();
     int dimensioned = 0;
     double totalMm = 0;
@@ -6768,7 +6829,7 @@ class _IsoState extends State<_IsoNotebookContent>
                 onTool: (t) => setState(() => _tool = t),
                 cs: cs),
           Expanded(
-            child: Stack(
+            child: ClipRect(child: Stack(
               children: [
                 Positioned.fill(
                       child: Listener(
@@ -6803,6 +6864,9 @@ class _IsoState extends State<_IsoNotebookContent>
                               onTap: () => _semanticCanvasTap(),
                               onLongPress: () => _semanticCanvasLongPress(),
                               child: CustomPaint(
+                                foregroundPainter: located != null && locatedIndex >= 0
+                                    ? _LocatedPipeHighlight(located, _viewOffset, _viewScale, sketchPipeLabel(locatedIndex + 1))
+                                    : null,
                                 painter: _Painter(
                                   items: _items,
                                   version: _version,
@@ -6822,12 +6886,12 @@ class _IsoState extends State<_IsoNotebookContent>
                                   // axis-lock on. Other line tools fall back to free
                                   // grid snap, so the hint would be misleading.
                                   axisLock: _axisLock && _tool == _Tool.pipe,
-                                  showStatusBox: _showStatusBox,
+                                  showStatusBox: _showStatusBox && locatedIndex < 0,
                                   // P2-04: legend auto-hides above the threshold
                                   // (the user has plainly learned the colour key by
                                   // then) and otherwise honours the persisted
                                   // preference.
-                                  showColorLegend: _showColorLegend &&
+                                  showColorLegend: locatedIndex < 0 && _showColorLegend &&
                                       pipeCount < _kColorLegendAutoHideThreshold,
                                   paperMode: _paperMode,
                                   viewOffset: _viewOffset,
@@ -6862,12 +6926,25 @@ class _IsoState extends State<_IsoNotebookContent>
                 // Compass legend — fixed top-right, pass-through taps below.
                 // Hidden via app-bar "Widok" menu when the fitter wants
                 // the canvas un-occluded for a busy iso.
-                if (_showAxisCompass)
+                if (_showAxisCompass && locatedIndex < 0)
                   Positioned(
                     top: 8,
                     right: 8,
                     child: IgnorePointer(
                       child: _AxisCompass(cs: cs, mapping: mapping),
+                    ),
+                  ),
+                if (located != null && locatedIndex >= 0)
+                  Positioned(left: 8, right: 8, bottom: 8,
+                    child: Align(alignment: AlignmentDirectional.bottomStart,
+                      child: _LocatedPipeActions(
+                        label: sketchPipeLabel(locatedIndex + 1),
+                        onEdit: () => _editPipeDimension(located),
+                        onFit: () {
+                          setState(() => _locatedPipe = null);
+                          _fitDrawing();
+                        },
+                      ),
                     ),
                   ),
                 if (_items.isEmpty && _hintLoaded && !_hintHidden && !_fullscreen)
@@ -6891,7 +6968,7 @@ class _IsoState extends State<_IsoNotebookContent>
                     ),
                   ),
               ],
-            ),
+            )),
           ),
           // P2-04: summary bar hides in fullscreen mode to give the canvas
           // the full lower edge. Live values stay reachable via the slim

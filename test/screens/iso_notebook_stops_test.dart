@@ -275,6 +275,49 @@ void main() {
     expect(details,contains('Potwierdzone odcinki: 1/2'));
   });
 
+  testWidgets('R012 wskazuje właściwy odcinek szkicu i pozwala go zmierzyć', (t) async {
+    final doc = _sketch();
+    final items = doc['items'] as List;
+    final original = items.first as Map;
+    items.clear();
+    for (var i = 0; i < 15; i++) {
+      items.add({...original, 'a': [100.0 + 300*i, isoRow4],
+        'b': [280.0 + 300*i, isoRow4],
+        'calc': i==11 ? null : {...(original['calc'] as Map), 'iso':'${1000+i}'},
+      });
+    }
+    await boot(t, doc);
+    await t.tap(find.text('Lista cięć')); await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Znajdź odcinek na szkicu')); await t.pumpAndSettle();
+    await t.enterText(find.byKey(const ValueKey('iso-pipe-number')), 'R012');
+    await t.pumpAndSettle();
+    expect(find.widgetWithText(ListTile, 'R12'), findsOneWidget);
+    expect(find.text('R1'), findsNothing);
+    await t.tap(find.widgetWithText(ListTile, 'R12')); await t.pumpAndSettle();
+    expect(find.byTooltip('Edytuj wymiar R12'), findsOneWidget);
+    expect(IsoNotebookController.active!.summary!.computedCutCount,14);
+    await t.tap(find.byTooltip('Edytuj wymiar R12'));await t.pumpAndSettle();
+    final input = find.byType(TextField).first;
+    await t.enterText(input,'723,5');
+    await t.tap(find.text('OK'));await t.pumpAndSettle();
+    expect(IsoNotebookController.active!.summary!.computedCutCount,15);
+    expect(find.byTooltip('Edytuj wymiar R12'),findsOneWidget);
+    await t.tap(find.byTooltip('Pokaż cały szkic'));await t.pumpAndSettle();
+    expect(find.byTooltip('Edytuj wymiar R12'),findsNothing);
+    await t.tap(find.text('Lista cięć'));await t.pumpAndSettle();
+    await t.scrollUntilVisible(find.text('R12 · Do cięcia 723.5 mm'), 300,
+        scrollable:find.descendant(of:find.byType(DraggableScrollableSheet),matching:find.byType(Scrollable)).first);
+    expect(find.text('R12 · Do cięcia 723.5 mm'),findsOneWidget);
+    await t.ensureVisible(find.text('R12 · Do cięcia 723.5 mm'));
+    await t.pumpAndSettle();
+    final listScroll = find.descendant(of:find.byType(DraggableScrollableSheet),matching:find.byType(Scrollable)).first;
+    final positionBefore = t.state<ScrollableState>(listScroll).position.pixels;
+    await t.tap(find.text('R12 · Do cięcia 723.5 mm'));await t.pumpAndSettle();
+    await t.tap(find.text('Anuluj'));await t.pumpAndSettle();
+    expect(t.state<ScrollableState>(listScroll).position.pixels,closeTo(positionBefore,1));
+
+  });
+
   testWidgets('wymiar odniesienia nie daje cięcia w oknie edycji', (tester) async {
     await boot(tester, _sketch());
     await openDimension(tester);
