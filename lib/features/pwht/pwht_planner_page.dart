@@ -177,6 +177,8 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage>
     ));
   }
 
+  bool get _hasInvalidOptionalField => _odError != null || _fieldError(_ww) != null;
+
   // ── Udostępnianie ──────────────────────────────────────────────────────
 
   Future<void> _shareText(PwhtPlan plan) async {
@@ -221,7 +223,7 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage>
             tooltip: context.tr(pl: 'Udostępnij plan', en: 'Share plan'),
             constraints: const BoxConstraints(
                 minWidth: kMinTapTarget, minHeight: kMinTapTarget),
-            onPressed: plan == null ? null : () => _shareText(plan),
+            onPressed: plan == null || _hasInvalidOptionalField ? null : () => _shareText(plan),
             icon: const Icon(Icons.ios_share),
           ),
         ],
@@ -492,7 +494,7 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage>
                 label: context.tr(
                     pl: 'Maks. nagrzewanie > ${rule.controlTempC} °C',
                     en: 'Max heating > ${rule.controlTempC} °C'),
-                value: plan.heatingRateCPerH!.toStringAsFixed(0),
+                value: pwhtNumber(plan.heatingRateCPerH!, english: en),
                 unit: '°C/h',
               ),
             if (rule != null && plan.coolingRateCPerH != null)
@@ -501,7 +503,7 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage>
                 label: context.tr(
                     pl: 'Maks. chłodzenie > ${rule.controlTempC} °C',
                     en: 'Max cooling > ${rule.controlTempC} °C'),
-                value: plan.coolingRateCPerH!.toStringAsFixed(0),
+                value: pwhtNumber(plan.coolingRateCPerH!, english: en),
                 unit: '°C/h',
               ),
             if (cycle != null)
@@ -510,7 +512,7 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage>
                 label: context.tr(
                     pl: 'Czas cyklu (część kontrolowana)',
                     en: 'Cycle time (controlled part)'),
-                value: formatPwhtDuration(cycle.totalHours),
+                value: formatPwhtMinutes(cycle.scheduledMinutes),
                 unit: context.tr(
                     pl: 'przy maks. szybkościach', en: 'at the max rates'),
               ),
@@ -595,24 +597,30 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage>
             pl: 'Źródło: ${entry.source}', en: 'Source: ${entry.source}'),
       ),
       const SizedBox(height: 12),
-      Row(
-        children: [
-          Expanded(
-            child: OutlinedButton.icon(
-              key: const ValueKey('pwht-share-text'),
-              onPressed: () => _shareText(plan),
-              icon: const Icon(Icons.ios_share, size: 18),
-              label: Text(context.tr(pl: 'Udostępnij', en: 'Share')),
-            ),
+      if (_hasInvalidOptionalField)
+        _Note(
+          icon: Icons.edit_outlined,
+          text: context.tr(
+            pl: 'Popraw lub wyczyść błędne pole w sekcji Złącze, aby udostępnić plan.',
+            en: 'Correct or clear the invalid Joint field to share the plan.',
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: OutlinedButton.icon(
-              key: const ValueKey('pwht-share-pdf'),
-              onPressed: _busy ? null : () => _sharePdf(plan),
-              icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
-              label: Text(context.tr(pl: 'PDF', en: 'PDF')),
-            ),
+        ),
+      OverflowBar(
+        alignment: MainAxisAlignment.end,
+        spacing: 8,
+        overflowSpacing: 8,
+        children: [
+          OutlinedButton.icon(
+            key: const ValueKey('pwht-share-text'),
+            onPressed: _hasInvalidOptionalField ? null : () => _shareText(plan),
+            icon: const Icon(Icons.ios_share, size: 18),
+            label: Text(context.tr(pl: 'Udostępnij', en: 'Share')),
+          ),
+          OutlinedButton.icon(
+            key: const ValueKey('pwht-share-pdf'),
+            onPressed: _busy || _hasInvalidOptionalField ? null : () => _sharePdf(plan),
+            icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+            label: const Text('PDF'),
           ),
         ],
       ),
@@ -864,8 +872,7 @@ class _SoakBandCard extends StatelessWidget {
     final band = plan.soakBandMm!;
     final half = band / 2;
     final weld = plan.input.weldWidthMm;
-    String fmt(double v) =>
-        v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
+    String fmt(double v) => pwhtMinimumWidth(v, english: english);
     return _Section(
       title: context.tr(
           pl: 'Pasmo wytrzymania (grzanie miejscowe)',

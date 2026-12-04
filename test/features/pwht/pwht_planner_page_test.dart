@@ -90,6 +90,28 @@ void main() {
     expect(find.byKey(const ValueKey('pwht-readout-zones')), findsNothing);
   });
 
+  testWidgets('granice planu, suma etapów oraz poprawienie średnicy', (tester) async {
+    final spy = _ShareSpy();
+    await _pump(tester, spy: spy);
+    await _enterThickness(tester, '57');
+    expect(find.text('298,56'), findsNWidgets(2));
+    final share = find.byKey(const ValueKey('pwht-appbar-share'));
+    await tester.tap(share);
+    await tester.pump();
+    expect(spy.texts.single.$1, contains('298,56 °C/h'));
+    expect(spy.texts.single.$1, contains('4 h 19 min = nagrzewanie 1 h 02 min + wytrzymanie 2 h 15 min + chłodzenie 1 h 02 min'));
+    final od = find.byKey(const ValueKey('pwht-od'));
+    await tester.enterText(od, '100');
+    await tester.pump();
+    expect(tester.widget<IconButton>(share).onPressed, isNull);
+    expect(tester.widget<OutlinedButton>(find.byKey(const ValueKey('pwht-share-pdf'))).onPressed, isNull);
+    await tester.enterText(od, '219,15');
+    await tester.pump();
+    await tester.tap(share);
+    await tester.pump();
+    expect(spy.texts.last.$1, contains('219,15 mm'));
+  });
+
   testWidgets('P-No 1, 30 mm: zwolnienie warunkowe z listą warunków',
       (tester) async {
     await _pump(tester);

@@ -10,13 +10,17 @@ class PwhtPlanLine {
   final String value;
 }
 
-String _num(double v, {int decimals = 1}) {
-  final s = v.toStringAsFixed(decimals);
-  // „25.0” → „25”, „25.40” zostaje przy podanej liczbie miejsc.
-  if (decimals > 0 && s.endsWith('.${'0' * decimals}')) {
-    return s.substring(0, s.length - decimals - 1);
-  }
-  return s;
+String pwhtNumber(double value, {required bool english}) {
+  final text = value.toString().replaceFirst(RegExp(r'\.0$'), '');
+  return english ? text : text.replaceFirst('.', ',');
+}
+
+/// A minimum width rounded for display must still cover the calculated band.
+String pwhtMinimumWidth(double value, {required bool english}) {
+  final scaled = value * 1000;
+  if (!scaled.isFinite) return pwhtNumber(value, english: english);
+  final rounded = scaled.ceilToDouble() / 1000;
+  return pwhtNumber(rounded, english: english);
 }
 
 String _tr(bool en, String pl, String eng) => en ? eng : pl;
@@ -25,7 +29,7 @@ String _tr(bool en, String pl, String eng) => en ? eng : pl;
 String pwhtVerdictText(PwhtPlan plan, {required bool english}) {
   final ex = plan.entry.exemption;
   final max = ex?.maxThicknessMm;
-  final limit = max == null ? '' : _num(max);
+  final limit = max == null ? '' : pwhtNumber(max, english: english);
   // „(grubość ≤ 16 mm)” albo nic, gdy zwolnienie obejmuje każdą grubość.
   final within = max == null
       ? ''
@@ -71,14 +75,14 @@ List<PwhtPlanLine> pwhtPlanLines(PwhtPlan plan, {required bool english}) {
     ),
     PwhtPlanLine(
       _tr(en, 'Grubość kontrolna', 'Control thickness'),
-      '${_num(plan.input.thicknessMm)} mm',
+      '${pwhtNumber(plan.input.thicknessMm, english: en)} mm',
     ),
     if (plan.input.outsideDiameterMm != null)
       PwhtPlanLine(_tr(en, 'Średnica zewnętrzna', 'Outside diameter'),
-          '${_num(plan.input.outsideDiameterMm!)} mm'),
+          '${pwhtNumber(plan.input.outsideDiameterMm!, english: en)} mm'),
     if (plan.input.weldWidthMm != null)
       PwhtPlanLine(_tr(en, 'Szerokość spoiny', 'Weld width'),
-          '${_num(plan.input.weldWidthMm!)} mm'),
+          '${pwhtNumber(plan.input.weldWidthMm!, english: en)} mm'),
     PwhtPlanLine('PWHT', pwhtVerdictText(plan, english: en)),
   ];
 
@@ -115,8 +119,8 @@ List<PwhtPlanLine> pwhtPlanLines(PwhtPlan plan, {required bool english}) {
     lines.add(PwhtPlanLine(
       _tr(en, 'Nagrzewanie powyżej ${rr.controlTempC} °C',
           'Heating above ${rr.controlTempC} °C'),
-      _tr(en, 'maks. ${_num(plan.heatingRateCPerH!, decimals: 0)} °C/h',
-          'max ${_num(plan.heatingRateCPerH!, decimals: 0)} °C/h'),
+      _tr(en, 'maks. ${pwhtNumber(plan.heatingRateCPerH!, english: en)} °C/h',
+          'max ${pwhtNumber(plan.heatingRateCPerH!, english: en)} °C/h'),
     ));
   }
   if (rr != null && plan.coolingRateCPerH != null) {
@@ -125,9 +129,9 @@ List<PwhtPlanLine> pwhtPlanLines(PwhtPlan plan, {required bool english}) {
           'Cooling above ${rr.controlTempC} °C'),
       _tr(
           en,
-          'maks. ${_num(plan.coolingRateCPerH!, decimals: 0)} °C/h; '
+          'maks. ${pwhtNumber(plan.coolingRateCPerH!, english: en)} °C/h; '
               'poniżej ${rr.controlTempC} °C — ${rr.belowControlPl}',
-          'max ${_num(plan.coolingRateCPerH!, decimals: 0)} °C/h; '
+          'max ${pwhtNumber(plan.coolingRateCPerH!, english: en)} °C/h; '
               'below ${rr.controlTempC} °C — ${rr.belowControlEn}'),
     ));
   }
@@ -144,11 +148,11 @@ List<PwhtPlanLine> pwhtPlanLines(PwhtPlan plan, {required bool english}) {
           'Cycle time (controlled part)'),
       _tr(
           en,
-          '${formatPwhtDuration(cycle.totalHours)} = nagrzewanie '
+          '${formatPwhtMinutes(cycle.scheduledMinutes)} = nagrzewanie '
               '${formatPwhtDuration(cycle.rampUpHours)} + wytrzymanie '
               '${formatPwhtDuration(cycle.holdHours)} + chłodzenie '
               '${formatPwhtDuration(cycle.rampDownHours)}',
-          '${formatPwhtDuration(cycle.totalHours)} = heating '
+          '${formatPwhtMinutes(cycle.scheduledMinutes)} = heating '
               '${formatPwhtDuration(cycle.rampUpHours)} + hold '
               '${formatPwhtDuration(cycle.holdHours)} + cooling '
               '${formatPwhtDuration(cycle.rampDownHours)}'),
@@ -160,7 +164,7 @@ List<PwhtPlanLine> pwhtPlanLines(PwhtPlan plan, {required bool english}) {
     lines.add(PwhtPlanLine(
       _tr(en, 'Min. szerokość pasma wytrzymania (grzanie miejscowe)',
           'Min. soak band width (local heating)'),
-      '${_num(soak)} mm = ${_num(soak / 2)} mm '
+      '${pwhtMinimumWidth(soak, english: en)} mm · ${pwhtMinimumWidth(soak / 2, english: en)} mm '
       '${_tr(en, 'w każdą stronę od osi spoiny', 'each side of the weld centreline')}'
       '${rule == null ? '' : ' — ${en ? rule.formula.en : rule.formula.pl} (${rule.source})'}',
     ));

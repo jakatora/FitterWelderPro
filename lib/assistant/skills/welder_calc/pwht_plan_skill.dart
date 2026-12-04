@@ -1,4 +1,5 @@
 import '../../../domain/pwht/pwht_plan.dart';
+import '../../../domain/pwht/pwht_plan_text.dart' show pwhtNumber;
 import '../../core/skill.dart';
 import '../core/explain_tool_skill.dart' show explainedTool;
 import '../core/skill_words.dart';
@@ -173,15 +174,15 @@ class PwhtPlanSkill extends AssistantSkill {
       pl += ' Wytrzymanie ${range.minC}–${range.maxC} °C, min. ${plan.holdMinutes} min';
       en += ' Hold ${range.minC}–${range.maxC} °C, min. ${plan.holdMinutes} min';
       if (plan.heatingRateCPerH != null && plan.coolingRateCPerH != null) {
-        pl += '; nagrzewanie maks. ${f(plan.heatingRateCPerH!)} °C/h, '
-            'chłodzenie maks. ${f(plan.coolingRateCPerH!)} °C/h';
-        en += '; heating max ${f(plan.heatingRateCPerH!)} °C/h, '
-            'cooling max ${f(plan.coolingRateCPerH!)} °C/h';
+        pl += '; nagrzewanie maks. ${pwhtNumber(plan.heatingRateCPerH!, english: false)} °C/h, '
+            'chłodzenie maks. ${pwhtNumber(plan.coolingRateCPerH!, english: false)} °C/h';
+        en += '; heating max ${pwhtNumber(plan.heatingRateCPerH!, english: true)} °C/h, '
+            'cooling max ${pwhtNumber(plan.coolingRateCPerH!, english: true)} °C/h';
       }
       final cycle = plan.cycle;
       if (cycle != null) {
-        pl += '; część kontrolowana cyklu ok. ${f(cycle.totalHours)} h';
-        en += '; controlled part of the cycle approx. ${f(cycle.totalHours)} h';
+        pl += '; część kontrolowana cyklu ok. ${formatPwhtMinutes(cycle.scheduledMinutes)}';
+        en += '; controlled part of the cycle approx. ${formatPwhtMinutes(cycle.scheduledMinutes)}';
       }
       pl += '.';
       en += '.';

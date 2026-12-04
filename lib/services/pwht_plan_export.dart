@@ -6,13 +6,10 @@
 /// (plik tymczasowy + arkusz udostępniania).
 library;
 
-import 'dart:io';
-
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
-import 'package:share_plus/share_plus.dart';
+import 'save_or_share_pdf.dart';
 
 import '../domain/pwht/pwht_plan.dart';
 import '../domain/pwht/pwht_plan_text.dart';
@@ -46,12 +43,11 @@ class PwhtPlanExport {
     );
     final bytes = await doc.save();
     final name = pwhtPlanFileName(generatedAt: now);
-    final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}/$name');
-    await file.writeAsBytes(bytes, flush: true);
-    await Share.shareXFiles(
-      [XFile(file.path, mimeType: 'application/pdf', name: name)],
+    await saveOrSharePdf(
+      bytes,
+      fileName: name,
       subject: english ? 'PWHT plan' : 'Plan PWHT',
+      english: english,
     );
   }
 
@@ -129,7 +125,7 @@ class PwhtPlanExport {
               pw.TableRow(children: [
                 pw.Container(
                   color: _kHeadFill,
-                  padding: const pw.EdgeInsets.all(4),
+                  padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 3),
                   child: pw.Text(l.label,
                       style: pw.TextStyle(
                           fontSize: 8.5,
@@ -137,60 +133,67 @@ class PwhtPlanExport {
                           color: _kInk)),
                 ),
                 pw.Padding(
-                  padding: const pw.EdgeInsets.all(4),
+                  padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 3),
                   child: pw.Text(l.value,
                       style: pw.TextStyle(fontSize: 8.5, color: _kInk)),
                 ),
               ]),
           ],
         ),
-        if (cycle != null && range != null) ...[
-          pw.SizedBox(height: 14),
-          pw.Text(
-              english
-                  ? 'Cycle chart (controlled part, from ${cycle.controlTempC} °C)'
-                  : 'Wykres cyklu (część kontrolowana, od ${cycle.controlTempC} °C)',
-              style: pw.TextStyle(
-                  fontSize: 10, fontWeight: pw.FontWeight.bold, color: _kInk)),
-          pw.SizedBox(height: 6),
-          pw.SizedBox(
-            height: 190,
-            child: _chart(cycle, range, english),
-          ),
-          pw.SizedBox(height: 4),
-          pw.Text(
-            english
-                ? 'Heating up to ${cycle.controlTempC} °C and cooling below it '
-                    'are not included in the cycle time.'
-                : 'Nagrzewanie do ${cycle.controlTempC} °C i chłodzenie poniżej '
-                    'niej nie są wliczone w czas cyklu.',
-            style: pw.TextStyle(fontSize: 7.5, color: _kInkMuted),
-          ),
-        ],
-        pw.SizedBox(height: 18),
-        pw.Row(children: [
-          for (final role in english
-              ? const ['Prepared by', 'Heat treater', 'QC / Inspector']
-              : const [
-                  'Przygotował',
-                  'Firma wyżarzająca',
-                  'Kontrola jakości / Inspektor'
-                ])
-            pw.Expanded(
-              child: pw.Container(
-                margin: const pw.EdgeInsets.symmetric(horizontal: 3),
-                padding: const pw.EdgeInsets.all(6),
-                height: 50,
-                decoration: pw.BoxDecoration(
-                    border: pw.Border.all(color: _kRule, width: 0.5)),
-                child: pw.Text(role,
+        pw.Container(
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+            children: [
+              if (cycle != null && range != null) ...[
+                pw.SizedBox(height: 14),
+                pw.Text(
+                    english
+                        ? 'Cycle chart (controlled part, from ${cycle.controlTempC} °C)'
+                        : 'Wykres cyklu (część kontrolowana, od ${cycle.controlTempC} °C)',
                     style: pw.TextStyle(
-                        fontSize: 7.5,
-                        fontWeight: pw.FontWeight.bold,
-                        color: _kInk)),
-              ),
-            ),
-        ]),
+                        fontSize: 10, fontWeight: pw.FontWeight.bold, color: _kInk)),
+                pw.SizedBox(height: 6),
+                pw.SizedBox(
+                  height: 150,
+                  child: _chart(cycle, range, english),
+                ),
+                pw.SizedBox(height: 4),
+                pw.Text(
+                  english
+                      ? 'Heating up to ${cycle.controlTempC} °C and cooling below it '
+                          'are not included in the cycle time.'
+                      : 'Nagrzewanie do ${cycle.controlTempC} °C i chłodzenie poniżej '
+                          'niej nie są wliczone w czas cyklu.',
+                  style: pw.TextStyle(fontSize: 7.5, color: _kInkMuted),
+                ),
+              ],
+              pw.SizedBox(height: 18),
+              pw.Row(children: [
+                for (final role in english
+                    ? const ['Prepared by', 'Heat treater', 'QC / Inspector']
+                    : const [
+                        'Przygotował',
+                        'Firma wyżarzająca',
+                        'Kontrola jakości / Inspektor'
+                      ])
+                  pw.Expanded(
+                    child: pw.Container(
+                      margin: const pw.EdgeInsets.symmetric(horizontal: 3),
+                      padding: const pw.EdgeInsets.all(6),
+                      height: 50,
+                      decoration: pw.BoxDecoration(
+                          border: pw.Border.all(color: _kRule, width: 0.5)),
+                      child: pw.Text(role,
+                          style: pw.TextStyle(
+                              fontSize: 7.5,
+                              fontWeight: pw.FontWeight.bold,
+                              color: _kInk)),
+                    ),
+                  ),
+              ]),
+            ],
+          ),
+        ),
       ],
     ));
     return doc;

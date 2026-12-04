@@ -137,6 +137,10 @@ class PwhtCycle {
   /// kontrolnej i bez swobodnego chłodzenia poniżej niej.
   double get totalHours => rampUpHours + holdHours + rampDownHours;
 
+  /// Whole minutes on the job sheet include each complete heating/cooling phase.
+  int get scheduledMinutes =>
+      _wholePwhtMinutes(rampUpHours) + holdMinutes + _wholePwhtMinutes(rampDownHours);
+
   /// Cztery punkty łamanej: start, początek wytrzymania, koniec, koniec cyklu.
   List<PwhtCyclePoint> get points => [
         PwhtCyclePoint(0, controlTempC.toDouble()),
@@ -172,7 +176,12 @@ PwhtCycle? buildPwhtCycle({
 /// minuty (plan nie może skracać czasu minimalnego).
 String formatPwhtDuration(double hours) {
   if (!hours.isFinite || hours < 0) return '—';
-  final total = (hours * 60 - 1e-9).ceil().clamp(0, 1 << 30);
+  return formatPwhtMinutes(_wholePwhtMinutes(hours));
+}
+
+int _wholePwhtMinutes(double hours) => (hours * 60 - 1e-9).ceil();
+
+String formatPwhtMinutes(int total) {
   final h = total ~/ 60;
   final m = total % 60;
   if (h == 0) return '$m min';

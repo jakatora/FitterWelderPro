@@ -111,6 +111,14 @@ int midpointHoldTempC(PwhtTempRange r) {
   return rounded;
 }
 
+/// Keep the planned ramp at or below the unrounded code limit.
+double? _plannedRate(double? limit) {
+  if (limit == null || limit < .01) return limit;
+  final hundredths = (limit * 100).floorToDouble();
+  final rate = hundredths / 100;
+  return rate > limit ? (hundredths - 1) / 100 : rate;
+}
+
 /// Liczy plan. `null` dla grubości ≤ 0 / nieskończonej albo kombinacji
 /// norma + grupa, dla której aplikacja nie ma sprawdzonych danych.
 PwhtPlan? planPwht(PwhtInput input) {
@@ -137,8 +145,8 @@ PwhtPlan? planPwht(PwhtInput input) {
   final hold = entry.holdTime?.minutesFor(t);
   final holdTemp = range == null ? null : midpointHoldTempC(range);
   final rule = range == null ? null : pwhtRateRuleFor(input.code);
-  final heat = rule?.maxHeatingRate(t);
-  final cool = rule?.maxCoolingRate(t);
+  final heat = _plannedRate(rule?.maxHeatingRate(t));
+  final cool = _plannedRate(rule?.maxCoolingRate(t));
   PwhtCycle? cycle;
   if (rule != null &&
       holdTemp != null &&
