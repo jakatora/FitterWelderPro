@@ -308,8 +308,15 @@ void main() {
     await tester.tap(find.text('Minuty (min)'));
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(limit).controller!.text, '240');
-    await tester.enterText(limit, '45');
+    final field = tester.widget<TextField>(limit);
+    expect(field.focusNode!.hasPrimaryFocus, isTrue);
+    expect(field.controller!.selection, const TextSelection(baseOffset: 0, extentOffset: 3));
+    // The operator types straight after choosing minutes.
+    tester.testTextInput.enterText('45');
     await tester.pump();
+    expect(field.controller!.text, '45');
+    expect(tester.widget<TextField>(find.byKey(const ValueKey('electrode-location'))).controller!.text,
+        'Łódź, hala B');
     await tester.tap(find.byTooltip('Jednostka czasu'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Godziny (h)'));

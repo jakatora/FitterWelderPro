@@ -1353,14 +1353,26 @@ int? _readLimit(String text, {required bool inMinutes}) {
 }
 
 class _LimitUnitButton extends StatelessWidget {
-  const _LimitUnitButton({required this.inMinutes, required this.onChanged});
+  const _LimitUnitButton({
+    required this.inMinutes,
+    required this.onChanged,
+    required this.controller,
+    required this.focusNode,
+  });
+  final TextEditingController controller;
+  final FocusNode focusNode;
   final bool inMinutes;
   final ValueChanged<bool> onChanged;
   @override
   Widget build(BuildContext context) => PopupMenuButton<bool>(
         tooltip: context.tr(pl: 'Jednostka czasu', en: 'Time unit'),
         initialValue: inMinutes,
-        onSelected: onChanged,
+        requestFocus: false,
+        onSelected: (unit) {
+          onChanged(unit);
+          focusNode.requestFocus();
+          controller.selection = TextSelection(baseOffset: 0, extentOffset: controller.text.length);
+        },
         itemBuilder: (_) => [
           PopupMenuItem(
               value: false,
@@ -1392,6 +1404,7 @@ class _LimitDialog extends StatefulWidget {
 
 class _LimitDialogState extends State<_LimitDialog> {
   late final TextEditingController _hours;
+  final _timeFocus = FocusNode();
   bool _inMinutes = false;
   late final TextEditingController _redries;
   bool _initialized = false;
@@ -1410,6 +1423,7 @@ class _LimitDialogState extends State<_LimitDialog> {
 
   @override
   void dispose() {
+    _timeFocus.dispose();
     _hours.dispose();
     _redries.dispose();
     super.dispose();
@@ -1448,6 +1462,7 @@ class _LimitDialogState extends State<_LimitDialog> {
             TextField(
               key: const ValueKey('electrode-limit-edit'),
               controller: _hours,
+              focusNode: _timeFocus,
               keyboardType: numberKeyboard(decimal: !_inMinutes),
               inputFormatters: numberInputFormatters(decimal: !_inMinutes),
               onChanged: (_) => setState(() {}),
@@ -1456,6 +1471,8 @@ class _LimitDialogState extends State<_LimitDialog> {
                     pl: 'Czas na powietrzu', en: 'Atmospheric exposure'),
                 suffixIcon: _LimitUnitButton(
                     inMinutes: _inMinutes,
+                    controller: _hours,
+                    focusNode: _timeFocus,
                     onChanged: (value) {
                       if (value == _inMinutes) return;
                       setState(() {
@@ -1546,6 +1563,7 @@ class _TakeOutPageState extends State<_TakeOutPage> {
   final _lot = TextEditingController();
   final _location = TextEditingController();
   final _limit = TextEditingController();
+  final _timeFocus = FocusNode();
   final _redries = TextEditingController();
   bool _limitEdited = false;
   bool _inMinutes = false;
@@ -1565,6 +1583,7 @@ class _TakeOutPageState extends State<_TakeOutPage> {
 
   @override
   void dispose() {
+    _timeFocus.dispose();
     for (final c in [_qty, _lot, _location, _limit, _redries]) {
       c.dispose();
     }
@@ -1889,6 +1908,7 @@ class _TakeOutPageState extends State<_TakeOutPage> {
                 TextField(
                   key: const ValueKey('electrode-limit'),
                   controller: _limit,
+                  focusNode: _timeFocus,
                   keyboardType: numberKeyboard(decimal: !_inMinutes),
                   inputFormatters: numberInputFormatters(decimal: !_inMinutes),
                   onChanged: (_) => setState(() => _limitEdited = true),
@@ -1897,6 +1917,8 @@ class _TakeOutPageState extends State<_TakeOutPage> {
                         pl: 'Czas na powietrzu', en: 'Atmospheric exposure'),
                     suffixIcon: _LimitUnitButton(
                         inMinutes: _inMinutes,
+                    controller: _limit,
+                    focusNode: _timeFocus,
                         onChanged: (value) {
                           if (value == _inMinutes) return;
                           setState(() {
