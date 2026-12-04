@@ -466,7 +466,7 @@ void main() {
     final fields = find.byType(TextField);
     await tester.enterText(fields.at(0), 'spawacz@example.com');
     await tester.enterText(fields.at(1), 'haslo-testowe-123');
-    await tester.enterText(fields.at(2), 'Jan Kowalski');
+    expect(fields, findsNWidgets(2));
     tester.testTextInput.hide();
     await tester.pump();
     await tester.scrollUntilVisible(
@@ -480,7 +480,6 @@ void main() {
         scrollable: find.byType(Scrollable).first);
     expect(find.text('spawacz@example.com'), findsOneWidget);
     expect(find.text('haslo-testowe-123'), findsOneWidget);
-    expect(find.text('Jan Kowalski'), findsOneWidget);
     expect(
       find.text('Przeczytaj i zaakceptuj zasady konta.'),
       findsOneWidget,
