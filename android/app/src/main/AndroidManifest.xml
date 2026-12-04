@@ -44,6 +44,16 @@
         android:dataExtractionRules="@xml/data_extraction_rules">
         <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
         <meta-data android:name="firebase_analytics_collection_enabled" android:value="false" />
+        <provider
+            android:name="com.startklaar.fitterwelder.ReportDocumentProvider"
+            android:authorities="${applicationId}.reports"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/report_paths" />
+        </provider>
+        <receiver android:name="com.startklaar.fitterwelder.ReportTargetSelected"
+            android:exported="false" />
         <activity
             android:name="com.startklaar.fitterwelder.MainActivity"
             android:exported="true"

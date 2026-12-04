@@ -15,8 +15,28 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private val reports by lazy { ReportDocuments(this) }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == ReportDocuments.requestCode) reports.chooserClosed()
+    }
+
+    override fun onDestroy() {
+        reports.finish(false)
+        super.onDestroy()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "fitterwelder/report_pdf")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "share") {
+                    reports.share(call.argument<String>("path"), call.argument<String>("subject"), result)
+                } else {
+                    result.notImplemented()
+                }
+            }
         registerPidPdf(flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "fitterwelder/pid_ocr")
             .setMethodCallHandler { call, result ->

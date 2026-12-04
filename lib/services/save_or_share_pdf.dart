@@ -3,6 +3,7 @@ import 'dart:ui' show Offset, PlatformDispatcher, Rect;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -72,11 +73,17 @@ Future<PdfDelivery> sharePdfAttachment(
   bool current() => canDeliver?.call() ?? true;
   const cancelled = PdfDelivery(false);
   if (!current()) return cancelled;
-  if (bytes.length < 100) throw const FormatException('Incomplete PDF document');
+  if (bytes.length < 100)
+    throw const FormatException('Incomplete PDF document');
   final name = _pdfName(fileName);
   File? file;
   if (!kIsWeb) {
-    final dir = await (await getTemporaryDirectory()).createTemp('fwp_pdf_');
+    var root = await getTemporaryDirectory();
+    if (Platform.isAndroid) {
+      root = await Directory(p.join(root.path, 'fwp_reports'))
+          .create(recursive: true);
+    }
+    final dir = await root.createTemp('fwp_pdf_');
     file = File(p.join(dir.path, name));
     try {
       await file.writeAsBytes(bytes, flush: true);
@@ -93,6 +100,12 @@ Future<PdfDelivery> sharePdfAttachment(
       await dir.delete();
       return cancelled;
     }
+  }
+  if (!kIsWeb && Platform.isAndroid && file != null) {
+    // The recipient may open the URI after a newer edition has been shared.
+    final selected = await const MethodChannel('fitterwelder/report_pdf')
+        .invokeMethod<bool>('share', {'path': file.path, 'subject': subject});
+    return PdfDelivery(selected == true, file.path);
   }
   // iPad requires a nonempty popover origin. Some callers export from a
   // background action without a live button; anchor those to their window.
