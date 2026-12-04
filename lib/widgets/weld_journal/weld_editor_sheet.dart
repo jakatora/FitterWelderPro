@@ -80,6 +80,7 @@ Future<WeldEditorResult?> showWeldEditor(
   required List<WeldEntry> journal,
   required List<String> journalProjects,
   required String stamp,
+  bool diameterOnly = false,
   WeldJournalDao? dao,
   WeldComplianceCheck? check,
   CouponDao? coupons,
@@ -98,6 +99,7 @@ Future<WeldEditorResult?> showWeldEditor(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (_) => WeldEditorSheet(
         initial: initial,
+        diameterOnly: diameterOnly,
         isNew: isNew,
         journal: journal,
         journalProjects: journalProjects,
@@ -111,6 +113,7 @@ Future<WeldEditorResult?> showWeldEditor(
 class WeldEditorSheet extends StatefulWidget {
   final WeldEntry initial;
   final bool isNew;
+  final bool diameterOnly;
   final List<WeldEntry> journal;
   final List<String> journalProjects;
   final String stamp;
@@ -127,6 +130,7 @@ class WeldEditorSheet extends StatefulWidget {
     super.key,
     required this.initial,
     required this.isNew,
+    this.diameterOnly = false,
     required this.journal,
     required this.journalProjects,
     required this.stamp,
@@ -234,6 +238,7 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
   bool _saving = false;
   bool _closing = false;
   String? _noError;
+  String? _diameterError;
   String? _dateError;
   String? _inspectedError;
 
@@ -316,7 +321,7 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
         [e.pwhtChart, e.hardness, e.inspector].any((s) => s.isNotEmpty)) {
       _open.add('acceptance');
     }
-    if (!widget.isNew) {
+    if (!widget.isNew && !widget.diameterOnly) {
       _loadHistory();
       _runCardCheck();
     }
@@ -636,7 +641,11 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
   }
 
   Future<void> _save({bool next = false}) async {
-    if (_saving) return;
+    if (_saving || (widget.diameterOnly && _locked)) return;
+    if (widget.diameterOnly && (parseDecimal(_od.text) ?? 0) <= 0) {
+      setState(() => _diameterError = context.tr(pl: 'Podaj średnicę większą od zera.', en: 'Enter a diameter greater than zero.'));
+      return;
+    }
     final session = JournalViewSession.capture();
     final no = _no.text.trim();
     final date = normalizeWeldDate(_date.text);
@@ -655,8 +664,8 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
           ? context.tr(pl: 'Nieprawidłowa data', en: 'Invalid date')
           : null;
     });
-    if (no.isEmpty || date == null || inspected == null) return;
-    if (ndt == null) {
+    if (!widget.diameterOnly && (no.isEmpty || date == null || inspected == null)) return;
+    if (!widget.diameterOnly && ndt == null) {
       setState(() => _open.add('ndt'));
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(context.tr(
@@ -666,16 +675,18 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
       return;
     }
     // Keep the normalised dates visible in the form.
-    _date.text = date;
-    _inspectedAt.text = inspected;
-    final entry = _build().copyWith(
-      date: date,
-      inspectedAt: inspected,
-      ndt: ndt,
-    );
+    if (!widget.diameterOnly) {
+      _date.text = date!;
+      _inspectedAt.text = inspected!;
+    }
+    final entry = widget.diameterOnly
+        ? _e.copyWith(od: _od.text.trim(), productForm: _productForm)
+        : _build().copyWith(date: date!, inspectedAt: inspected!, ndt: ndt!);
 
-    final dups = findDuplicateWeldNos(widget.journal, entry);
-    if (dups.isNotEmpty && !await _confirmDuplicate(dups)) return;
+    if (!widget.diameterOnly) {
+      final dups = findDuplicateWeldNos(widget.journal, entry);
+      if (dups.isNotEmpty && !await _confirmDuplicate(dups)) return;
+    }
     if (!mounted) return;
 
     // Spójność dokumentu odbiorowego: nowe niespójności → jawne ostrzeżenie,
@@ -730,16 +741,24 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
         await widget.dao.update(entry,
             by: widget.stamp,
             warning: allWarnings,
-            unlockReason: _unlockReason);
+            unlockReason: _unlockReason,
+            expected: widget.diameterOnly ? _e : null);
       }
       session.requireCurrent();
       // Remember for the next joint — a name typed by hand too.
-      await saveLastWeldProject(entry.projectName, expectedOwner: owner);
-      await saveWeldDefaults(WeldEntryDefaults.fromEntry(entry),
-          expectedOwner: owner);
+      if (!widget.diameterOnly) {
+        await saveLastWeldProject(entry.projectName, expectedOwner: owner);
+        await saveWeldDefaults(WeldEntryDefaults.fromEntry(entry), expectedOwner: owner);
+      }
       session.requireCurrent();
       if (!mounted) return;
       Navigator.pop(context, WeldEditorResult(entry, next: next));
+    } on WeldEntryChanged {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.tr(
+        pl: 'Wpis w dzienniku uległ zmianie. Odświeżono postęp robót.',
+        en: 'The journal entry has changed. Work progress has been refreshed.'))));
+      Navigator.pop(context);
     } catch (err) {
       // A DAO failure must not strand the sheet at "Zapisywanie…": the typed
       // traceability data stays in the form for another try.
@@ -845,7 +864,7 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
         padding:
             EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
         child: SizedBox(
-          height: height * 0.92,
+          height: widget.diameterOnly ? (height * 0.92).clamp(0, _locked ? 470.0 : 320.0).toDouble() : height * 0.92,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -853,7 +872,7 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
               Expanded(
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                  child: _form(context),
+                  child: widget.diameterOnly ? _diameterForm(context) : _form(context),
                 ),
               ),
               _bottomBar(context),
@@ -869,7 +888,7 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
         child: Row(children: [
           Expanded(
             child: Text(
-              widget.isNew
+              widget.diameterOnly ? context.tr(pl: 'Średnica rury', en: 'Pipe diameter') : widget.isNew
                   ? context.tr(pl: 'Nowa spoina', en: 'New weld')
                   : context.tr(pl: 'Karta spoiny', en: 'Weld card'),
               style: const TextStyle(
@@ -896,6 +915,7 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
           border: Border(top: BorderSide(color: kBorder)),
         ),
         child: Row(children: [
+          if (!widget.diameterOnly)
           Expanded(
             child: OutlinedButton(
               style: OutlinedButton.styleFrom(
@@ -907,7 +927,7 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
               ),
             ),
           ),
-          const SizedBox(width: 10),
+          if (!widget.diameterOnly) const SizedBox(width: 10),
           Expanded(
             child: FilledButton.icon(
               style: FilledButton.styleFrom(
@@ -915,7 +935,7 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
                 backgroundColor: kArc,
                 foregroundColor: kOnArc,
               ),
-              onPressed: _saving ? null : _save,
+              onPressed: _saving || (widget.diameterOnly && _locked) ? null : _save,
               icon: const Icon(Icons.save_outlined),
               label: Text(_saving
                   ? context.tr(pl: 'Zapisywanie...', en: 'Saving...')
@@ -990,6 +1010,34 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
         child:
             Text(text, style: const TextStyle(fontSize: 12, color: kTextSec)),
       );
+
+  Widget _diameterForm(BuildContext context) {
+    final parts = [_e.projectName, _e.isoDrawing, _e.pipeName].where((s) => s.trim().isNotEmpty);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text(_e.weldNo, style: Theme.of(context).textTheme.titleLarge),
+      if (parts.isNotEmpty) Text(parts.join(' · ')),
+      const SizedBox(height: 16),
+      if (_locked) _lockBanner(context),
+      TextField(
+        key: const ValueKey('weld-diameter-input'),
+        enabled: !_locked && !_saving,
+        controller: _od,
+        keyboardType: numberKeyboard(),
+        inputFormatters: numberInputFormatters(),
+        textInputAction: TextInputAction.done,
+        onChanged: (_) { if (_diameterError != null) setState(() => _diameterError = null); },
+        onSubmitted: (_) => _save(),
+        decoration: InputDecoration(
+          floatingLabelBehavior: FloatingLabelBehavior.always,
+          labelText: context.tr(pl: 'Średnica zewnętrzna (OD)', en: 'Outside diameter (OD)'),
+          suffixIcon: const Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('mm')),
+          suffixIconConstraints: const BoxConstraints(),
+          hintText: context.tr(pl: 'np. 114,3', en: 'e.g. 114.3'),
+          errorText: _diameterError,
+        ),
+      ),
+    ]);
+  }
 
   Widget _form(BuildContext context) {
     final e = _build();
@@ -1549,7 +1597,7 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              context.tr(
+              widget.diameterOnly ? context.tr(pl: 'Zmiana średnicy po odbiorze wymaga uzasadnienia.', en: 'Changing the diameter after acceptance requires a reason.') : context.tr(
                   pl: 'Spoina odebrana — dane wykonania zablokowane. NDT, '
                       'odbiór i uwagi można uzupełniać.',
                   en: 'Weld accepted — execution data locked. NDT, acceptance '

@@ -70,6 +70,10 @@ mixin _JournalOwnerAccess {
   }
 }
 
+class WeldEntryChanged implements Exception {
+  const WeldEntryChanged();
+}
+
 class WeldJournalDao with _JournalOwnerAccess {
   static const String table = 'weld_journal';
   static const String historyTable = 'weld_journal_history';
@@ -188,9 +192,13 @@ class WeldJournalDao with _JournalOwnerAccess {
   /// [unlockReason] — justification for editing an accepted weld, logged as
   /// `UNLOCK` before the field changes.
   Future<List<WeldChange>> update(WeldEntry e,
-      {String by = '', String? warning, String? unlockReason}) async {
+      {String by = '', String? warning, String? unlockReason, WeldEntry? expected}) async {
     return _ownedTransaction((txn, owner) async {
       final before = await _read(txn, e.id, owner);
+      if (expected != null && (before == null || before.isDeleted ||
+          !mapEquals(before.toRow(), expected.toRow()))) {
+        throw const WeldEntryChanged();
+      }
       if (before == null) {
         throw StateError('weld ${e.id} does not exist');
       }

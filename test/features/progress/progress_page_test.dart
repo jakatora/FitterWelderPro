@@ -150,20 +150,18 @@ void main() {
     expect(_inTotal('Spoiny z podaną średnicą: 1 z 2'), findsOneWidget);
     final scope = find.widgetWithText(TextField, 'Zakres do wykonania');
     await _scrollTo(tester, scope);
+    expect(find.text('Wpisz wartość'), findsNothing);
     await tester.enterText(scope, '12'); await _settle(tester); await tester.pumpAndSettle();
     final link = find.byKey(const ValueKey('progress-find-missing-od'));
     await _scrollTo(tester, link);
-    expect(find.text('Pokaż W-002 w dzienniku'), findsOneWidget);
+    expect(find.text('Uzupełnij OD spoiny W-002'), findsOneWidget);
     expect(find.byKey(const ValueKey('progress-forecast-finish')), findsNothing);
     await tester.tap(link); await _settle(tester); await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(find.byKey(const ValueKey('weld-journal-search'))).controller!.text, 'W-002');
-    expect(find.text('Znalezione spoiny: 1'), findsOneWidget);
-    await tester.tap(find.text('W-002').last); await _settle(tester); await tester.pumpAndSettle();
-    final od = find.widgetWithText(TextField, 'OD (mm)');
-    if (od.evaluate().isEmpty) {
-      final joint = find.text('Złącze i materiał');
-      await tester.ensureVisible(joint); await tester.tap(joint); await tester.pumpAndSettle();
-    }
+    expect(find.text('W-002'), findsOneWidget);
+    final od = find.byKey(const ValueKey('weld-diameter-input'));
+    await tester.enterText(od, '0');
+    await tester.tap(find.text('Zapisz')); await tester.pumpAndSettle();
+    expect(find.text('Podaj średnicę większą od zera.'), findsOneWidget);
     await tester.ensureVisible(od); await tester.enterText(od, '114,3'); await tester.pumpAndSettle();
     final save = find.text('Zapisz').last;
     await tester.ensureVisible(save); await tester.tap(save); await _settle(tester); await tester.pumpAndSettle();
@@ -172,17 +170,32 @@ void main() {
     expect(saved.singleWhere((w) => w.id == 'other').od, isEmpty);
     await _settle(tester);
     await tester.pumpAndSettle();
-    expect(find.byType(WeldJournalScreen), findsOneWidget);
-    final back = find.byType(BackButton);
-    await tester.tap(back);
-    await tester.pump(const Duration(milliseconds: 350));
-    await _settle(tester);
-    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('progress-list')), findsOneWidget);
     final pct = find.byKey(const ValueKey('progress-forecast-pct'));
     await _scrollTo(tester, pct);
     expect(find.descendant(of: pct, matching: find.text('50%'), matchRoot: true), findsOneWidget);
     expect(link, findsNothing);
+  });
+
+  testWidgets('odebrana spoina wymaga uzasadnienia również przy uzupełnianiu OD', (tester) async {
+    await _clear(tester);
+    final dao = WeldJournalDao();
+    await tester.runAsync(() => dao.insert(weld('locked', weldNo: 'W-017',
+      project: 'Blok 4', date: '2026-10-14').copyWith(od: '', inspector: 'QC-1')));
+    await _pump(tester);
+    final link = find.byKey(const ValueKey('progress-find-missing-od'));
+    await _scrollTo(tester, link);
+    await tester.tap(link); await _settle(tester); await tester.pumpAndSettle();
+    final input = find.byKey(const ValueKey('weld-diameter-input'));
+    expect(tester.widget<TextField>(input).enabled, isFalse);
+    await tester.tap(find.text('Odblokuj')); await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('weld-unlock-reason')), 'Pomiar rury na stanowisku');
+    await tester.tap(find.text('Odblokuj').last); await tester.pumpAndSettle();
+    await tester.enterText(input, '60,3');
+    await tester.tap(find.text('Zapisz')); await _settle(tester); await tester.pumpAndSettle();
+    final history = (await tester.runAsync(() => dao.history('locked')))!;
+    expect(history.any((h) => h.newValue == 'Pomiar rury na stanowisku'), isTrue);
+    expect(history.any((h) => h.field == 'od' && h.newValue == '60,3'), isTrue);
   });
 
   testWidgets('zmiana okresu podczas odczytu projektu zachowuje zakres nowego projektu', (tester) async {

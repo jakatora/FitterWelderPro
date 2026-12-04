@@ -72,6 +72,21 @@ void main() {
     expect(stored.material, '304L');
   });
 
+  test('uzupełnienie średnicy zachowuje późniejszy odbiór inspektora i usunięcie', () async {
+    final initial = weld('w1').copyWith(od: '');
+    await dao().insert(initial);
+    final read = (await dao().getById('w1'))!;
+    final edited = read.copyWith(od: '114,3');
+    await dao().update(read.copyWith(inspector: 'QC-1'), by: 'QC-1');
+    await expectLater(dao().update(edited, expected: read), throwsA(isA<WeldEntryChanged>()));
+    final accepted = (await dao().getById('w1'))!;
+    expect(accepted.inspector, 'QC-1');
+    expect(accepted.od, isEmpty);
+    await dao().softDelete('w1');
+    await expectLater(dao().update(edited, expected: accepted), throwsA(isA<WeldEntryChanged>()));
+    expect((await dao().history('w1')).where((h) => h.field == 'od'), isEmpty);
+  });
+
   test('zapis bez zmian nie dopisuje historii', () async {
     await dao().insert(weld('w1'));
     expect(await dao().update(weld('w1')), isEmpty);

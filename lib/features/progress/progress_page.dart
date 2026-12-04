@@ -21,7 +21,9 @@ import '../../domain/weld_journal/weld_dates.dart';
 import '../../domain/weld_journal/weld_defaults.dart' show loadLastWeldProject;
 import '../../domain/weld_journal/weld_entry.dart';
 import '../../i18n/app_language.dart';
-import '../../screens/weld_journal_screen.dart' show WeldJournalScreen, WeldJournalFilter;
+import '../../screens/weld_journal_screen.dart' show WeldJournalScreen;
+import '../../services/welder_identity.dart';
+import '../../widgets/weld_journal/weld_editor_sheet.dart';
 import '../../services/progress_export.dart';
 import '../../services/progress_scope_store.dart';
 import '../../theme/app_theme.dart';
@@ -261,17 +263,34 @@ class _ProgressPageState extends State<_ProgressBody>
     }));
   }
 
-  Future<void> _openJournal([WeldEntry? weld]) async {
+  Future<void> _openJournal() async {
     if (!widget.session.isCurrent) return;
-    final page = weld == null ? const WeldJournalScreen() : LocalRecordScope(
-      originSession: widget.session,
-      restartOnAccountChange: false,
-      builder: (_, __) => WeldJournalScreen(initialFilter: WeldJournalFilter(
-        project: weld.projectName, query: weld.weldNo,
-        line: weld.isoDrawing.trim().isEmpty ? weld.pipeName : weld.isoDrawing,
-      )),
-    );
-    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const WeldJournalScreen()));
+    if (mounted && widget.session.isCurrent) await _load();
+  }
+
+  bool _openingDiameter = false;
+
+  Future<void> _completeDiameter(WeldEntry weld) async {
+    if (_openingDiameter || !widget.session.isCurrent) return;
+    _openingDiameter = true;
+    try {
+      final current = await _dao.getById(weld.id);
+      final identity = await WelderIdentityService.instance.get();
+      if (!mounted || !widget.session.isCurrent) return;
+      if (current != null && !current.isDeleted && weldDiameterInches(current) == null) {
+        await showWeldEditor(context, initial: current, isNew: false,
+          diameterOnly: true, dao: _dao, journal: _all,
+          journalProjects: progressProjects(_all),
+          stamp: identity?.stamp ?? '');
+      }
+    } catch (e) {
+      if (!mounted || !widget.session.isCurrent) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+        _tr('Nie udało się otworzyć spoiny. Spróbuj ponownie.', 'Could not open this weld. Try again.'))));
+    } finally {
+      _openingDiameter = false;
+    }
     if (!mounted || !widget.session.isCurrent) return;
     await _load();
   }
@@ -854,7 +873,7 @@ class _ProgressPageState extends State<_ProgressBody>
     final f = v.forecast;
     final key = ProgressScope.keyFor(_filter.project, _filter.testPackage);
     final who = _filter.describeScope(en: en);
-    final missing = f?.incompleteDi == true
+    final missing = s.unit == ScopeUnit.di
         ? _filter.scopeOf(_all).where((w) => weldDiameterInches(w) == null).firstOrNull
         : null;
     return QuoteSection(
@@ -891,6 +910,7 @@ class _ProgressPageState extends State<_ProgressBody>
           label: _tr('Zakres do wykonania', 'Scope to do'),
           unit: s.unit == ScopeUnit.di ? 'DI' : _tr('spoin', 'welds'),
           value: s.total,
+          allowEmpty: true,
           decimal: s.unit == ScopeUnit.di,
           decimals: 1,
           helper: _tr(
@@ -953,11 +973,11 @@ class _ProgressPageState extends State<_ProgressBody>
         if (missing != null)
           OutlinedButton.icon(
             key: const ValueKey('progress-find-missing-od'),
-            onPressed: () => _openJournal(missing),
-            icon: const Icon(Icons.manage_search),
+            onPressed: () => _completeDiameter(missing),
+            icon: const Icon(Icons.edit_outlined),
             label: Text(missing.weldNo.trim().isEmpty
-                ? _tr('Pokaż w dzienniku spoin', 'Show in the weld journal')
-                : _tr('Pokaż ${missing.weldNo} w dzienniku', 'Find ${missing.weldNo} in the journal')),
+                ? _tr('Uzupełnij średnicę rury', 'Enter pipe diameter')
+                : _tr('Uzupełnij OD spoiny ${missing.weldNo}', 'Enter OD for weld ${missing.weldNo}')),
           ),
       ],
     );
