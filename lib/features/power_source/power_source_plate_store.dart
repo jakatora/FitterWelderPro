@@ -33,18 +33,11 @@ class PowerSourcePlateStore {
   /// Zapisane punkty tabliczki; pusta lista — brak zapisu albo nic się nie
   /// dało odczytać.
   Future<List<PlatePoint>> load() async {
-    final SharedPreferences prefs;
-    final Object? raw;
-    try {
-      final pending = _writes;
-      if (pending != null) await pending;
-      prefs = await OwnedPrefs.instance(captureOwner);
-      await prefs.reload();
-      // `get`, nie `getString`: pod kluczem może leżeć inny typ.
-      raw = prefs.get(key);
-    } catch (_) {
-      return const [];
-    }
+    final pending = _writes;
+    if (pending != null) await pending;
+    final prefs = await OwnedPrefs.instance(captureOwner);
+    await prefs.reload();
+    final raw = prefs.get(key);
     if (raw == null) return const [];
     if (raw is! String) {
       await _backup(prefs, _describe(raw));

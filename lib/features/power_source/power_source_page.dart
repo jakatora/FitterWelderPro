@@ -222,13 +222,6 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
     return {};
   }
 
-  // Przykład z typowej tabliczki MMA/TIG.
-  static const _defaultPlate = [
-    PlatePoint(200, 35),
-    PlatePoint(160, 60),
-    PlatePoint(130, 100),
-  ];
-
   final _plateI = List.generate(kPlateRows, (_) => TextEditingController());
   final _plateX = List.generate(kPlateRows, (_) => TextEditingController());
   final _current = TextEditingController(text: '150');
@@ -239,9 +232,11 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
 
   int? _section = 35;
   int _ambient = 30;
+  int _shownPlateRows = 1;
   bool _plateEdited = false;
   bool _plateLoaded = false;
   bool _plateSaveFailed = false;
+  bool _plateLoadFailed = false;
   final Set<(int, bool)> _editedPlateCells = {};
   Future<void> _plateSaveChain = Future<void>.value();
   bool _sharing = false;
@@ -249,7 +244,6 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
   @override
   void initState() {
     super.initState();
-    _fillPlate(_defaultPlate);
     _dropLimit.text = psNum(kDefaultDropLimitV, en: false);
     unawaited(_loadPlate().whenComplete(markReady));
   }
@@ -279,6 +273,7 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
   double _val(TextEditingController c) => parseDecimal(c.text) ?? double.nan;
 
   void _fillPlate(List<PlatePoint> points) {
+    _shownPlateRows = points.length.clamp(1, kPlateRows);
     for (var k = 0; k < kPlateRows; k++) {
       final p = k < points.length ? points[k] : null;
       _plateI[k].text = p == null ? '' : numText(p.currentA);
@@ -287,18 +282,23 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
   }
 
   Future<void> _loadPlate() async {
-    List<PlatePoint> saved = const [];
+    if (_plateLoadFailed && mounted) setState(() => _plateLoadFailed = false);
+    final List<PlatePoint> saved;
     try {
       saved = await widget.plateStore.load();
     } catch (_) {
-      // Pozostaw domyślną tabliczkę; zapis nadal może zostać ponowiony.
+      if (mounted && widget.session.isCurrent) setState(() => _plateLoadFailed = true);
+      return;
     }
     if (!mounted || !widget.session.isCurrent) return;
     setState(() {
       if (saved.isNotEmpty) {
         if (!_plateEdited) {
+          final shownBeforeRead = _shownPlateRows;
           _fillPlate(saved);
+          if (shownBeforeRead > _shownPlateRows) _shownPlateRows = shownBeforeRead;
         } else if (_editedPlateCells.isNotEmpty) {
+          if (saved.length > _shownPlateRows) _shownPlateRows = saved.length;
           for (var k = 0; k < kPlateRows; k++) {
             final point = k < saved.length ? saved[k] : null;
             if (!_editedPlateCells.contains((k, true))) {
@@ -324,7 +324,9 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
   }
 
   void _persistPlate() {
-    final points = validPlatePoints(_plateRows);
+    final rows = _plateRows;
+    if (rows.isNotEmpty && plateProblems(rows).isNotEmpty) return;
+    final points = validPlatePoints(rows);
     _plateSaveChain = _plateSaveChain.then((_) async {
       try {
         await widget.plateStore.save(points);
@@ -612,6 +614,7 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
   // ── Sekcja 1: cykl pracy ───────────────────────────────────────────────
 
   Widget _dutySection(List<DutyProblem> problems, DutyCycleResult? r) {
+    final needsPlate = problems.length == 1 && problems.first.kind == DutyProblemKind.noPlate;
     return QuoteSection(
       title: context.tr(
           pl: 'Cykl pracy z tabliczki', en: 'Duty cycle from the plate'),
@@ -622,12 +625,12 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
               'before the welder overheats.'),
       children: [
         _field(_current,
-            context.tr(pl: 'Prąd spawania I₂', en: 'Welding current I₂'),
+            context.tr(pl: 'Prąd ustawiony na spawarce', en: 'Set welding current'),
             key: const ValueKey('ps-current'), unit: 'A'),
         _label(context.tr(
-            pl: 'Tabliczka znamionowa: prąd I₁ przy cyklu pracy X₁',
-            en: 'Rating plate: current I₁ at duty cycle X₁')),
-        for (var k = 0; k < kPlateRows; k++)
+            pl: 'Z tabliczki spawarki przepisz I₂ (A) i X (%) z tej samej kolumny.',
+            en: 'Copy I₂ (A) and X (%) from the same column on the rating plate.')),
+        for (var k = 0; k < _shownPlateRows; k++)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: FieldPair(
@@ -649,14 +652,31 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
                   ),
                    ),
           ),
+        if (_shownPlateRows < kPlateRows)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              key: const ValueKey('ps-add-plate-row'),
+              onPressed: () => setState(() => _shownPlateRows++),
+              icon: const Icon(Icons.add),
+              label: Text(context.tr(pl: 'Dodaj punkt z tabliczki', en: 'Add a plate point')),
+            ),
+          ),
         _note(context.tr(
-            pl: 'Pary z tabliczki dla procesu, którym spawasz (np. 200 A / '
-                '35 %, 160 A / 60 %, 130 A / 100 %). Pusty wiersz pomijamy. '
-                'Ostatnia tabliczka zapisuje się na telefonie.',
-            en: 'Pairs from the plate for the process you weld with (e.g. '
-                '200 A / 35 %, 160 A / 60 %, 130 A / 100 %). An empty row is '
-                'skipped. The last plate is saved on the phone.')),
+            pl: 'I₂ to prąd spawania. I₁max i I₁eff dotyczą zasilania. '
+                'Wystarczy jedna para dla wybranego procesu. Tabliczka zapisuje się na tym urządzeniu.',
+            en: 'I₂ is welding current. I₁max and I₁eff refer to the mains supply. '
+                'One pair for your process is enough. Your plate is saved on this device.')),
         const SizedBox(height: 8),
+        if (_plateLoadFailed) ...[
+          _note(context.tr(pl: 'Nie udało się odczytać zapisanej tabliczki.',
+              en: 'Could not read the saved rating plate.')),
+          TextButton.icon(
+            onPressed: _loadPlate,
+            icon: const Icon(Icons.refresh),
+            label: Text(context.tr(pl: 'Ponów odczyt', en: 'Retry loading')),
+          ),
+        ],
         if (_plateSaveFailed)
           QuoteNotice(
             color: kWarn,
@@ -671,8 +691,8 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
           KeyedSubtree(
             key: const ValueKey('ps-duty-problems'),
             child: QuoteNotice(
-              color: kFail,
-              icon: Icons.error_outline,
+              color: needsPlate ? Theme.of(context).colorScheme.primary : kFail,
+              icon: needsPlate ? Icons.info_outline : Icons.error_outline,
               text: problems.map(_dutyProblem).join('\n'),
             ),
           ),
@@ -700,8 +720,8 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
               key: const ValueKey('ps-duty'),
               child: Readout(
                 label: context.tr(
-                    pl: 'Dopuszczalny cykl pracy',
-                    en: 'Permissible duty cycle'),
+                    pl: r.fromPlate ? 'Cykl pracy z tabliczki' : 'Szacowany cykl pracy',
+                    en: r.fromPlate ? 'Duty cycle from the plate' : 'Estimated duty cycle'),
                 value: '${r.dutyPct}',
                 unit: context.tr(
                     pl: '% · przy ${_n(r.weldCurrentA)} A · w dół do 1 %',
@@ -714,10 +734,10 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
                 context.tr(
                     pl: 'Spawanie na każde 10 min',
                     en: 'Welding in every 10 min'),
-                '${_f(r.weldMinutes!, 1)} min',
+                dutyPeriodText(r.dutyPct!),
                 key: const ValueKey('ps-weld-min')),
             _kv(context.tr(pl: 'Przerwa (chłodzenie)', en: 'Rest (cooling)'),
-                '${_f(r.restMinutes!, 1)} min',
+                dutyPeriodText(100 - r.dutyPct!),
                 key: const ValueKey('ps-rest-min')),
             _kv(
                 context.tr(pl: 'Skąd', en: 'Basis'),
@@ -734,8 +754,8 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
           ],
           _kv(
               context.tr(
-                  pl: 'Praca ciągła (100 %) do',
-                  en: 'Continuous (100 %) up to'),
+                  pl: r.i100FromPlate ? 'Praca ciągła z tabliczki' : 'Szacowany prąd ciągły',
+                  en: r.i100FromPlate ? 'Continuous current from plate' : 'Estimated continuous current'),
               '${r.i100A} A',
               key: const ValueKey('ps-i100')),
           _kv(
@@ -744,8 +764,14 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
                   en: 'Highest plate current'),
               platePointText(r.maxPoint, en: _en)),
         ],
-        _note(dutyFormulaNote(en: _en), key: const ValueKey('ps-duty-formula')),
-        _note(dutyAmbientNote(en: _en)),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          title: Text(context.tr(pl: 'Jak obliczamy cykl pracy?', en: 'How is duty cycle calculated?')),
+          children: [
+            _note(dutyFormulaNote(en: _en), key: const ValueKey('ps-duty-formula')),
+            _note(dutyAmbientNote(en: _en)),
+          ],
+        ),
       ],
     );
   }

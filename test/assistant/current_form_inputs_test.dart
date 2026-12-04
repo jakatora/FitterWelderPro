@@ -86,6 +86,8 @@ void main() {
           ],
           '');
     });
+    expect(await ToolBridge.instance.current!.apply({...duty, 'preserve_other_inputs': true}), isEmpty);
+    await settle(t);
     await edit(t, find.byKey(const Key('ps-current')), '170');
     await say(t, 'Zmień tylko prąd spawania na 180 A');
     expect(calls, 1);
@@ -105,6 +107,8 @@ void main() {
         interpret: (_) async =>
             const AiCommandPlan('clarify', [], 'Podaj pole.'));
     final handle = ToolBridge.instance.current!;
+    expect(await handle.apply({...duty, 'preserve_other_inputs': true}), isEmpty);
+    await settle(t);
     expect(
         await handle.apply({...cable, 'preserve_other_inputs': true}), isEmpty);
     await settle(t);

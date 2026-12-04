@@ -260,15 +260,15 @@ List<PlatePoint> validPlatePoints(List<PlateRowInput> rows) => [
         if (r.ok) PlatePoint(r.currentA, r.dutyPct),
     ];
 
-List<DutyProblem> dutyProblems(DutyCycleInput i) {
+List<DutyProblem> plateProblems(List<PlateRowInput> rows) {
   final out = <DutyProblem>[];
-  if (i.rows.isEmpty) out.add(const DutyProblem(DutyProblemKind.noPlate));
-  for (final r in i.rows) {
+  if (rows.isEmpty) out.add(const DutyProblem(DutyProblemKind.noPlate));
+  for (final r in rows) {
     if (!r.currentOk) out.add(DutyProblem(DutyProblemKind.plateCurrent, r.row));
     if (!r.dutyOk) out.add(DutyProblem(DutyProblemKind.plateDuty, r.row));
   }
-  if (i.rows.isNotEmpty && i.rows.every((r) => r.ok)) {
-    final sorted = [...i.rows]
+  if (rows.isNotEmpty && rows.every((r) => r.ok)) {
+    final sorted = [...rows]
       ..sort((a, b) => a.currentA.compareTo(b.currentA));
     var duplicate = false;
     var inconsistent = false;
@@ -285,6 +285,11 @@ List<DutyProblem> dutyProblems(DutyCycleInput i) {
       out.add(const DutyProblem(DutyProblemKind.inconsistentPlate));
     }
   }
+  return out;
+}
+
+List<DutyProblem> dutyProblems(DutyCycleInput i) {
+  final out = plateProblems(i.rows);
   final w = i.weldCurrentA;
   if (!(w.isFinite && w > 0 && w <= kMaxCurrentA)) {
     out.add(const DutyProblem(DutyProblemKind.weldCurrent));
@@ -723,15 +728,24 @@ String powerSourceDisclaimer({required bool en}) => en
         'pracy z instrukcji i karta katalogowa przewodu. Cykl pracy źródła dotyczy '
         'okresu 10 min i otoczenia 40 °C; obciążalność przewodów ma odniesienie 25 °C i wybrany współczynnik otoczenia.';
 
-/// Wzór cyklu pracy i źródło.
+/// Czas części 10-minutowego okresu, zapisany w minutach i sekundach.
+String dutyPeriodText(int percent) {
+  final seconds = percent * 6;
+  final minutes = seconds ~/ 60;
+  final remainder = seconds % 60;
+  if (remainder == 0) return '$minutes min';
+  return minutes == 0 ? '$remainder s' : '$minutes min $remainder s';
+}
+
+/// Wzór oszacowania z prądu spawania i cyklu dla punktu tabliczki.
 String dutyFormulaNote({required bool en}) => en
-    ? 'Estimate (AWS Welding Handbook, 9th ed., vol. 2): X₂ = X₁·(I₁/I₂)², '
-        'I₁₀₀ = I₁·√(X₁/100). Worked from every plate row, the lowest result '
+    ? 'Estimate (AWS Welding Handbook, 9th ed., vol. 2): X = Xrated × (Irated / Iset)², '
+        'Irated is the plate welding current and Iset the selected welding current. Worked from every plate row, the lowest result '
         'is used (never below what the plate itself guarantees); duty cycle '
         'rounded down to 1 %, current down to 1 A, max. 100 %. Above the '
         'highest plate current — outside the rating of the power source.'
-    : 'Szacunek (AWS Welding Handbook, wyd. 9, t. 2): X₂ = X₁·(I₁/I₂)², '
-        'I₁₀₀ = I₁·√(X₁/100). Liczymy z każdego wiersza tabliczki i bierzemy '
+    : 'Szacunek (AWS Welding Handbook, wyd. 9, t. 2): X = Xtab × (Itab / Inast)², '
+        'Itab to prąd spawania z tabliczki, Inast to nastawa spawarki. Liczymy z każdego wiersza tabliczki i bierzemy '
         'najmniejszy wynik (nie mniej, niż gwarantuje sama tabliczka); cykl '
         'w dół do 1 %, prąd w dół do 1 A, maks. 100 %. Powyżej największego '
         'prądu z tabliczki — poza zakresem źródła.';
@@ -923,11 +937,11 @@ String powerSourceShareText({
     } else {
       b.writeln(en
           ? 'Welding current ${n(duty.weldCurrentA)} A → duty cycle '
-              '${duty.dutyPct} %: ${f1(duty.weldMinutes!)} min welding, '
-              '${f1(duty.restMinutes!)} min rest in every 10 min'
+              '${duty.dutyPct} %: ${dutyPeriodText(duty.dutyPct!)} welding, '
+              '${dutyPeriodText(100 - duty.dutyPct!)} rest in every 10 min'
           : 'Prąd spawania ${n(duty.weldCurrentA)} A → cykl pracy '
-              '${duty.dutyPct} %: ${f1(duty.weldMinutes!)} min spawania, '
-              '${f1(duty.restMinutes!)} min przerwy na każde 10 min');
+              '${duty.dutyPct} %: ${dutyPeriodText(duty.dutyPct!)} spawania, '
+              '${dutyPeriodText(100 - duty.dutyPct!)} przerwy na każde 10 min');
       if (duty.fromPlate) {
         b.writeln(en
             ? '(from the plate: ${platePointText(duty.plateBasis!, en: en)})'
@@ -935,14 +949,15 @@ String powerSourceShareText({
       } else {
         b.writeln(en
             ? '(estimate from ${platePointText(duty.estimateBasis!, en: en)}: '
-                'X₂ = X₁·(I₁/I₂)²)'
+                'X = Xrated × (Irated / Iset)²)'
             : '(szacunek z ${platePointText(duty.estimateBasis!, en: en)}: '
-                'X₂ = X₁·(I₁/I₂)²)');
+                'X = Xtab × (Itab / Inast)²)');
       }
     }
+    final basis = duty.i100FromPlate ? (en ? 'plate' : 'tabliczka') : (en ? 'estimate' : 'szacunek');
     b.writeln(en
-        ? 'Continuous welding (100 %): up to ${duty.i100A} A'
-        : 'Praca ciągła (100 %): do ${duty.i100A} A');
+        ? 'Continuous welding (100 %): up to ${duty.i100A} A ($basis)'
+        : 'Praca ciągła (100 %): do ${duty.i100A} A ($basis)');
   }
   if (cable != null) {
     final i = cable.input;

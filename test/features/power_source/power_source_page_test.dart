@@ -4,8 +4,8 @@
 // udostępnianie (wstrzyknięte), 320×640 z tekstem ×1,3, cele dotyku ≥ 48 dp.
 //
 // Liczby (jak w test/domain/welding/power_source_test.dart):
-//  • domyślna tabliczka 200/35, 160/60, 130/100 i 150 A → 62 %
-//    (35·(200/150)² = 62,22), 6,2 min spawania, 3,8 min przerwy; praca
+//  • zapisana tabliczka 200/35, 160/60, 130/100 i 150 A → 62 %
+//    (35·(200/150)² = 62,22), 6 min 12 s spawania, 3 min 48 s przerwy; praca
 //    ciągła 130 A (z tabliczki); sam punkt 200/35 → 118 A; 250 A → poza
 //    zakresem;
 //  • 200 A, 25 + 25 m, 35 mm²: ΔU 7,09 → „7,1” V > 4 V, najdłuższa pętla
@@ -37,7 +37,13 @@ Future<void> _pump(
   Map<String, Object>? prefs = const {},
 }) async {
   // prefs == null — zostaw to, co zapisał poprzedni ekran.
-  if (prefs != null) SharedPreferences.setMockInitialValues(prefs);
+  if (prefs != null) {
+    SharedPreferences.setMockInitialValues(prefs.isEmpty ? {
+      kPowerSourcePlatePrefsKey: encodePlate(const [
+        PlatePoint(200, 35), PlatePoint(160, 60), PlatePoint(130, 100),
+      ]),
+    } : prefs);
+  }
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -103,14 +109,35 @@ String _fieldText(WidgetTester tester, String key) =>
     tester.widget<TextField>(_key(key)).controller!.text;
 
 void main() {
+  testWidgets('pierwsze otwarcie czeka na własną tabliczkę I₂ i X', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await _pump(tester, prefs: null);
+    expect(_fieldText(tester, 'ps-plate-i-1'), isEmpty);
+    expect(_key('ps-duty'), findsNothing);
+    expect(find.textContaining('I₂ (A) i X (%)'), findsOneWidget);
+    expect(_key('ps-plate-i-2'), findsNothing);
+    await _tap(tester, 'ps-add-plate-row');
+    expect(_key('ps-plate-i-2'), findsOneWidget);
+    // Fronius TPS 320i: 260 A at 60 % over 10 min at 40 °C.
+    await _enter(tester, 'ps-plate-i-1', '260');
+    await _enter(tester, 'ps-plate-x-1', '60');
+    await _enter(tester, 'ps-current', '260');
+    expect(_in('ps-weld-min', '6 min'), findsOneWidget);
+    expect(_in('ps-rest-min', '4 min'), findsOneWidget);
+    await _enter(tester, 'ps-plate-x-1', '');
+    expect(_key('ps-duty'), findsNothing);
+    await _pump(tester, prefs: null);
+    expect(_fieldText(tester, 'ps-plate-x-1'), '60');
+  });
+
   testWidgets(
-      'tabliczka → cykl pracy: 150 A → 62 %, 6,2 min spawania, 3,8 min '
+      'tabliczka → cykl pracy: 150 A → 62 %, 6 min 12 s spawania, 3 min 48 s '
       'przerwy', (tester) async {
     await _pump(tester);
     expect(_in('ps-duty', '62'), findsOneWidget);
-    expect(_in('ps-duty', 'DOPUSZCZALNY CYKL PRACY'), findsOneWidget);
-    expect(_in('ps-weld-min', '6,2 min'), findsOneWidget);
-    expect(_in('ps-rest-min', '3,8 min'), findsOneWidget);
+    expect(_in('ps-duty', 'SZACOWANY CYKL PRACY'), findsOneWidget);
+    expect(_in('ps-weld-min', '6 min 12 s'), findsOneWidget);
+    expect(_in('ps-rest-min', '3 min 48 s'), findsOneWidget);
     expect(_in('ps-duty-basis', 'szacunek z 200 A / 35 %'), findsOneWidget);
     expect(_in('ps-i100', '130 A'), findsOneWidget);
     // Prąd jak w tabliczce — wartość z tabliczki, nie szacunek.
@@ -131,8 +158,8 @@ void main() {
     await _pump(tester, spy: spy);
     await _enter(tester, 'ps-current', '100');
     expect(_in('ps-duty', '100'), findsOneWidget);
-    expect(_in('ps-weld-min', '10,0 min'), findsOneWidget);
-    expect(_in('ps-rest-min', '0,0 min'), findsOneWidget);
+    expect(_in('ps-weld-min', '10 min'), findsOneWidget);
+    expect(_in('ps-rest-min', '0 min'), findsOneWidget);
     expect(_in('ps-duty-basis', 'tabliczka 130 A / 100 %'), findsOneWidget);
     expect(find.textContaining('szacunek z'), findsNothing);
     await _tap(tester, 'ps-share');
@@ -271,7 +298,7 @@ void main() {
   });
 
   testWidgets(
-      'tabliczka zapisuje się i wraca; uszkodzony zapis → domyślna '
+      'tabliczka zapisuje się i wraca; uszkodzony zapis → pusta '
       'i kopia', (tester) async {
     await _pump(tester);
     await _enter(tester, 'ps-plate-i-1', '250');
@@ -285,8 +312,8 @@ void main() {
     expect(_in('ps-duty', '68'), findsOneWidget);
 
     await _pump(tester, prefs: {kPowerSourcePlatePrefsKey: 'zepsute'});
-    expect(_fieldText(tester, 'ps-plate-i-1'), '200');
-    expect(_in('ps-duty', '62'), findsOneWidget);
+    expect(_fieldText(tester, 'ps-plate-i-1'), isEmpty);
+    expect(_key('ps-duty'), findsNothing);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString(kPowerSourcePlateCorruptPrefsKey), 'zepsute');
   });
@@ -299,6 +326,7 @@ void main() {
       '${kPowerSourcePlateCorruptPrefsKey}_2': 'drugie uszkodzenie',
     });
     await _enter(tester, 'ps-plate-i-1', '250');
+    await _enter(tester, 'ps-plate-x-1', '35');
     expect(
         find.textContaining('Nie udało się zapisać tabliczki'), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
@@ -309,8 +337,8 @@ void main() {
     await _pump(tester, language: AppLanguage.en);
     expect(find.text('Welder: duty cycle and cables'), findsOneWidget);
     expect(_in('ps-duty', '62'), findsOneWidget);
-    expect(_in('ps-weld-min', '6.2 min'), findsOneWidget);
-    expect(_in('ps-rest-min', '3.8 min'), findsOneWidget);
+    expect(_in('ps-weld-min', '6 min 12 s'), findsOneWidget);
+    expect(_in('ps-rest-min', '3 min 48 s'), findsOneWidget);
     expect(_in('ps-duty-basis', 'estimate from 200 A / 35 %'), findsOneWidget);
     await _enter(tester, 'ps-current', '200');
     await _reveal(tester, 'ps-drop');
@@ -342,7 +370,7 @@ void main() {
     await _tap(tester, 'ps-share');
     final (en, enSubject) = spyEn.calls.single;
     expect(enSubject, 'Welder: duty cycle and cables');
-    expect(en, contains('duty cycle 62 %: 6.2 min welding, 3.8 min rest'));
+    expect(en, contains('duty cycle 62 %: 6 min 12 s welding, 3 min 48 s rest'));
     expect(en, contains('Continuous welding (100 %): up to 130 A'));
   });
 

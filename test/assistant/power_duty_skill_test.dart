@@ -108,6 +108,9 @@ void main() {
         tester.widget<TextField>(find.byKey(ValueKey(key))).controller!.text;
     expect(field('ps-plate-i-1'), '200');
     expect(field('ps-plate-x-1'), '60');
+    expect(find.byKey(const ValueKey('ps-plate-i-2')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('ps-add-plate-row')));
+    await tester.pumpAndSettle();
     expect(field('ps-plate-i-2'), isEmpty);
     expect(field('ps-current'), '150.0');
     final value = tester.widget<Readout>(find.descendant(

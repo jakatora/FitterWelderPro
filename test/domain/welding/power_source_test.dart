@@ -1,6 +1,6 @@
 // Spawarka: cykl pracy z tabliczki i przewody. Liczby policzone ręcznie:
 //  • tabliczka 200 A / 35 %, prąd 150 A: X₂ = 35·(200/150)² = 35·16/9 =
-//    62,22 % → 62 % (w dół): 6,2 min spawania, 3,8 min przerwy na 10 min;
+//    62,22 % → 62 % (w dół): 6 min 12 s spawania, 3 min 48 s przerwy na 10 min;
 //    I₁₀₀ = 200·√0,35 = 118,32 A → 118 A; 250 A → poza zakresem źródła;
 //  • przykład AWS: 200 A / 60 % przy 250 A → 38,4 % → 38 %;
 //    I₁₀₀ = 200·√0,6 = 154,92 → 154 A (AWS zaokrągla do 155 — my w dół);
@@ -51,7 +51,7 @@ CableInput _cable({
 
 void main() {
   group('Cykl pracy — wzór AWS i tabliczka', () {
-    test('200 A / 35 % przy 150 A: 62 %, 6,2 min spawania, 3,8 min przerwy',
+    test('200 A / 35 % przy 150 A: 62 %, 6 min 12 s spawania, 3 min 48 s przerwy',
         () {
       final r = computeDutyCycle(_duty([(200, 35)], 150))!;
       expect(r.dutyExactPct, closeTo(35 * 16 / 9, 1e-9));
@@ -539,7 +539,7 @@ void main() {
       expect(pl, contains('Tabliczka: 200 A / 35 %'));
       expect(
           pl,
-          contains('cykl pracy 62 %: 6,2 min spawania, 3,8 min '
+          contains('cykl pracy 62 %: 6 min 12 s spawania, 3 min 48 s '
               'przerwy na każde 10 min'));
       expect(pl, contains('szacunek z 200 A / 35 %'));
       expect(pl, contains('Praca ciągła (100 %): do 118 A'));
@@ -556,7 +556,7 @@ void main() {
 
       final en = powerSourceShareText(
           en: true, duty: duty, cable: cable, sizing: sizing);
-      expect(en, contains('duty cycle 62 %: 6.2 min welding, 3.8 min rest'));
+      expect(en, contains('duty cycle 62 %: 6 min 12 s welding, 3 min 48 s rest'));
       expect(en, contains('ΔU = 7.1 V — ABOVE the 4 V limit'));
       expect(en, contains('Smallest size: 70 mm² (governed by voltage drop)'));
 

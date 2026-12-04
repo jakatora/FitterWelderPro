@@ -45,6 +45,19 @@ class _DelayedFirstSaveStore extends PowerSourcePlateStore {
   }
 }
 
+class _RetryReadStore extends PowerSourcePlateStore {
+  int reads = 0;
+  final saved = <List<PlatePoint>>[];
+  @override
+  Future<List<PlatePoint>> load() async {
+    if (++reads == 1) throw StateError('unavailable storage');
+    return const [PlatePoint(320, 40), PlatePoint(260, 60)];
+  }
+
+  @override
+  Future<void> save(List<PlatePoint> points) async => saved.add([...points]);
+}
+
 void main() {
   late AccountService account;
   setUp(() async {
@@ -74,6 +87,26 @@ void main() {
     await account.signIn('a@example.test', 'test-password');
   });
 
+  testWidgets('ponowny odczyt chroni starą tabliczkę i łączy wpisane pole', (t) async {
+    final store = _RetryReadStore();
+    t.view.physicalSize = const Size(900, 6000);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(AppLanguageScope(
+      controller: AppLanguageController(AppLanguage.pl),
+      child: MaterialApp(home: PowerSourcePage(plateStore: store)),
+    ));
+    await t.pumpAndSettle();
+    expect(find.text('Ponów odczyt'), findsOneWidget);
+    final input = find.byKey(const ValueKey('ps-plate-i-1'));
+    await t.enterText(input, '350');
+    await t.pumpAndSettle();
+    expect(store.saved, isEmpty);
+    await t.tap(find.text('Ponów odczyt'));
+    await t.pumpAndSettle();
+    expect(store.saved.single, const [PlatePoint(350,40),PlatePoint(260,60)]);
+    expect(find.text('Ponów odczyt'), findsNothing);
+  });
   testWidgets('otwarta tabliczka i szkic A znikają po zmianie na B',
       (tester) async {
     tester.view.physicalSize = const Size(900, 12000);
@@ -128,6 +161,9 @@ void main() {
             .controller!
             .text,
         '250');
+    expect(find.byKey(const ValueKey('ps-plate-i-3')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('ps-add-plate-row')));
+    await tester.pumpAndSettle();
     expect(
         tester
             .widget<TextField>(find.byKey(const ValueKey('ps-plate-i-3')))
