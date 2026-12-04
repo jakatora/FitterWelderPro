@@ -87,6 +87,15 @@ const _grid = <double>[
 ];
 
 void main() {
+  test('rzędna końca w metrach, oba kierunki i przejście przez zero', () {
+    expect(slopeEndElevationMeters(startMeters: 100, riseMm: 75, downward: true), 99.925);
+    expect(slopeEndElevationMeters(startMeters: 100, riseMm: 75, downward: false), 100.075);
+    expect(slopeEndElevationMeters(startMeters: -0.025, riseMm: 75, downward: false), closeTo(0.050, 1e-12));
+    expect(slopeEndElevationMeters(startMeters: 0, riseMm: 0, downward: true), 0);
+    expect(slopeEndElevationMeters(startMeters: double.nan, riseMm: 5, downward: true), isNull);
+    expect(slopeEndElevationMeters(startMeters: 0, riseMm: -10, downward: true), isNull);
+  });
+
   group('wartości referencyjne', () {
     test('2 % na 5000 mm = 100 mm wzniosu', () {
       final r = slopeRiseFromLength(lengthMm: 5000, slopePct: 2)!;

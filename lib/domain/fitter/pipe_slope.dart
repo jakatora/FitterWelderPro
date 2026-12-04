@@ -131,3 +131,15 @@ const pipeSlopePresets = <(String, String)>[
   ('1', '1:100'),
   ('2', '1:50'),
 ];
+
+/// Rzędne obu końców dotyczą tego samego punktu przekroju i układu odniesienia.
+double? slopeEndElevationMeters({
+  required double startMeters,
+  required double riseMm,
+  required bool downward,
+}) {
+  if (!startMeters.isFinite || !riseMm.isFinite || riseMm < 0) return null;
+  final delta = riseMm / 1000;
+  final end = downward ? startMeters - delta : startMeters + delta;
+  return end.isFinite ? end : null;
+}

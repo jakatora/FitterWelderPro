@@ -248,7 +248,17 @@ class _SaddlePdf {
         ]));
   }
 
-  pw.Page tilePage(SaddlePrintTile tile) => pw.Page(
+  pw.Page tilePage(SaddlePrintTile tile) {
+    final circumference = geometry.stripLengthMm;
+    final angles = circumference >= 48 ? const [0, 90, 180, 270, 360]
+        : circumference >= 12 ? const [0, 360] : const [0];
+    final ticks = [
+      for (final angle in angles)
+        if (circumference * angle / 360 >= tile.startX &&
+            circumference * angle / 360 <= tile.endX)
+          (angle, (circumference * angle / 360 - tile.startX) * mm),
+    ];
+    return pw.Page(
         pageFormat: PdfPageFormat.a4.landscape,
         margin: const pw.EdgeInsets.all(10 * mm),
         build: (_) => pw.Stack(children: [
@@ -260,7 +270,7 @@ class _SaddlePdf {
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
                   text(
-                      'FITTER WELDER PRO | R${tile.row + 1} ${tr('K', 'C')}${tile.column + 1} | 1:1 / 100%',
+                      'FITTER WELDER PRO | R${tile.row + 1} ${tr('K', 'C')}${tile.column + 1} | 1:1 / 100% | ${tile.row * layout.columns + tile.column + 1}/${layout.tiles.length}',
                       size: 12,
                       color: accent),
                   text(dimensions, size: 9),
@@ -283,6 +293,22 @@ class _SaddlePdf {
                   child: pw.CustomPaint(
                       size: const PdfPoint(260 * mm, 140 * mm),
                       painter: (canvas, size) => drawTile(canvas, tile)))),
+          for (final (angle, x) in ticks) ...[
+            pw.Positioned(
+                left: x, top: 164 * mm,
+                child: pw.CustomPaint(
+                  size: const PdfPoint(1, 2 * mm),
+                  painter: (canvas, size) {
+                    canvas.setColor(ink);
+                    canvas.setLineWidth(.65);
+                    canvas.drawLine(0, 0, 0, size.y);
+                    canvas.strokePath();
+                  },
+                )),
+            pw.Positioned(
+                left: x + mm, top: 164 * mm,
+                child: text('$angle°', size: 8)),
+          ],
           pw.Positioned(
               left: 265 * mm,
               top: 30 * mm,
@@ -329,13 +355,19 @@ class _SaddlePdf {
                           'Rows go up from Y=0. Columns go right from X=0.'),
                       size: 8),
                   text(
-                      tr('Linie przerywane wyznaczają zakładkę 5 mm.',
-                          'Dashed lines mark the 5 mm overlap.'),
+                      tr('Gruba linia wyznacza cięcie, przerywana zakładkę 5 mm.',
+                          'The bold line marks the cut. Dashed lines mark the 5 mm overlap.'),
                       size: 8),
                 ],
               )),
+          if (projectName.isNotEmpty)
+            pw.Positioned(
+              left: 0, right: 0, top: 182 * mm,
+              child: text('${tr('Projekt', 'Project')}: $projectName', size: 8),
+            ),
         ]),
       );
+  }
 
   void ruler(PdfGraphics canvas, {required bool vertical}) {
     canvas.setColor(ink);
@@ -387,7 +419,7 @@ class _SaddlePdf {
     canvas.strokePath();
     canvas.setLineDashPattern();
     canvas.setColor(accent);
-    canvas.setLineWidth(.7);
+    canvas.setLineWidth(1.1);
     drawLine(
         canvas,
         geometry.profileBetween(tile.startX, tile.endX),

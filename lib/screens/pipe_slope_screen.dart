@@ -9,6 +9,7 @@ import '../utils/clipboard_helper.dart';
 import '../widgets/help_button.dart';
 import '../widgets/calculation_guide.dart';
 import '../widgets/number_field.dart';
+import '../widgets/field_caption.dart';
 import '../assistant/core/tool_bridge.dart';
 import '../assistant/core/skill.dart' show ModuleActionResult, AssistantText;
 
@@ -205,10 +206,12 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen>
           _riseController,
           _slopeController,
           _angleController,
-          _mmPerMController
+          _mmPerMController,
+          _elevationStart,
         ]) {
           c.clear();
         }
+        _downward = true;
         _lastCalculation = null;
       });
       return {};
@@ -279,6 +282,8 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen>
 
   final _angleController = TextEditingController();
   final _mmPerMController = TextEditingController();
+  final _elevationStart = TextEditingController();
+  bool _downward = true;
   (double, double, double)? _lastCalculation;
 
   double _parse(String v) => parseDecimal(v) ?? 0;
@@ -452,6 +457,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen>
       _riseController,
       _angleController,
       _mmPerMController,
+      _elevationStart,
     ]) {
       c.dispose();
     }
@@ -575,6 +581,8 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen>
                 suffix: 'mm/m'),
 
             const SizedBox(height: 16),
+            _elevationPanel(),
+            const SizedBox(height: 12),
             _guide(),
             const SizedBox(height: 16),
             // Formula reference remains available alongside the worked guide.
@@ -729,6 +737,73 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen>
             );
           }).toList(),
         ),
+      ],
+    );
+  }
+
+  Widget _elevationPanel() {
+    final rise = _lastCalculation?.$3;
+    final start = parseDecimal(_elevationStart.text);
+    final end = start == null || rise == null
+        ? null
+        : slopeEndElevationMeters(startMeters: start, riseMm: rise, downward: _downward);
+    final small = rise != null && rise > 0 && rise < 1;
+    final value = end?.toStringAsFixed(small ? 6 : 3);
+    final display = value == null ? null : context.tr(pl: value.replaceAll('.', ','), en: value);
+    final theme = Theme.of(context);
+    return ExpansionTile(
+      tilePadding: const EdgeInsets.symmetric(horizontal: 6),
+      childrenPadding: const EdgeInsets.fromLTRB(6, 10, 6, 12),
+      leading: const Icon(Icons.height),
+      title: Text(context.tr(pl: 'Rzędna końca odcinka', en: 'End elevation')),
+      children: [
+        FieldCaption(
+          label: context.tr(pl: 'Rzędna początku', en: 'Start elevation'),
+          builder: (label, _) => TextField(
+            key: const ValueKey('slope-start-elevation'),
+            controller: _elevationStart,
+            keyboardType: numberKeyboard(signed: true),
+            inputFormatters: numberInputFormatters(signed: true),
+            decoration: InputDecoration(labelText: label, suffixText: 'm',
+                border: const OutlineInputBorder()),
+            onChanged: (_) => setState(() {}),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Align(alignment: AlignmentDirectional.centerStart, child: Text(context.tr(
+          pl: 'Kierunek od początku do końca', en: 'Direction from start to end'))),
+        Align(alignment: AlignmentDirectional.centerStart, child: Wrap(spacing: 8, children: [
+          for (final falling in [true, false])
+            ChoiceChip(
+              label: Text(falling ? context.tr(pl: 'W dół', en: 'Downhill')
+                  : context.tr(pl: 'W górę', en: 'Uphill')),
+              selected: _downward == falling,
+              onSelected: (_) => setState(() => _downward = falling),
+            ),
+        ])),
+        const SizedBox(height: 6),
+        if (display != null)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('$display m', style: theme.textTheme.headlineSmall),
+            subtitle: Text(context.tr(pl: 'Rzędna końca', en: 'End elevation')),
+            trailing: IconButton(
+              tooltip: context.tr(pl: 'Kopiuj rzędną', en: 'Copy elevation'),
+              icon: const Icon(Icons.copy),
+              onPressed: () => copyToClipboard(context, '$display m',
+                  label: context.tr(pl: 'Rzędna końca', en: 'End elevation')),
+            ),
+          )
+        else
+          Align(alignment: AlignmentDirectional.centerStart, child: Text(
+            rise == null ? context.tr(pl: 'Najpierw oblicz różnicę wysokości odcinka.',
+                en: 'Calculate the height difference first.')
+                : context.tr(pl: 'Wpisz rzędną początku w metrach.', en: 'Enter the start elevation in metres.'),
+          )),
+        Align(alignment: AlignmentDirectional.centerStart, child: Text(context.tr(
+          pl: 'Obie rzędne odnieś do tego samego punktu przekroju, np. osi rury.',
+          en: 'Use the same reference on both ends, such as the pipe centreline.'),
+          style: theme.textTheme.bodySmall)),
       ],
     );
   }
