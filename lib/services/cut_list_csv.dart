@@ -152,7 +152,7 @@ String buildCutListCsv({
 /// ASCII file-name stem from a project name: Polish letters transliterated,
 /// everything that is not a letter or digit collapsed to `_`. Keeps share
 /// targets (mail clients, Windows shares) from mangling the name.
-String cutListFileStem(String projectName) {
+String cutListFileStem(String projectName, {String fallback = 'projekt'}) {
   const pl = {
     'ą': 'a', 'ć': 'c', 'ę': 'e', 'ł': 'l', 'ń': 'n', 'ó': 'o', 'ś': 's',
     'ź': 'z', 'ż': 'z', 'Ą': 'A', 'Ć': 'C', 'Ę': 'E', 'Ł': 'L', 'Ń': 'N',
@@ -166,7 +166,7 @@ String cutListFileStem(String projectName) {
   // with a per-component name limit. The full project name stays in content.
   final bounded = stem.length > 120 ? stem.substring(0, 120) : stem;
   final clean = bounded.replaceFirst(RegExp(r'_+$'), '');
-  return clean.isEmpty ? 'projekt' : clean;
+  return clean.isEmpty ? fallback : clean;
 }
 
 /// `CutList_<projekt>_<yyyyMMdd-HHmm>.csv`

@@ -5,14 +5,13 @@
 /// strony). Treść liczy `lib/domain/progress/` — tu tylko układ.
 library;
 
-import 'dart:io';
 
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
+import 'save_or_share_pdf.dart';
 import '../domain/progress/progress_report.dart';
 import '../domain/weld_journal/weld_dates.dart';
 
@@ -47,14 +46,11 @@ class ProgressExport {
     final bytes = await doc.save();
     if (mayShare != null && !mayShare()) return;
     final name = report.fileName(en: en);
-    final dir = await getTemporaryDirectory();
-    if (mayShare != null && !mayShare()) return;
-    final file = File('${dir.path}/$name');
-    await file.writeAsBytes(bytes, flush: true);
-    if (mayShare != null && !mayShare()) return;
-    await Share.shareXFiles(
-      [XFile(file.path, mimeType: 'application/pdf', name: name)],
+    await sharePdfAttachment(
+      bytes,
+      fileName: name,
       subject: '${report.title(en: en)} — ${report.periodText(en: en)}',
+      canDeliver: mayShare,
     );
   }
 

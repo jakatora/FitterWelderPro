@@ -28,11 +28,7 @@ Future<PdfDelivery> saveOrSharePdf(
   bool current() => canDeliver?.call() ?? true;
   const cancelled = PdfDelivery(false);
   if (!current()) return cancelled;
-  final clean = p
-      .basenameWithoutExtension(fileName)
-      .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]'), '_')
-      .trim();
-  final name = '${clean.isEmpty ? 'FitterWelder' : clean}.pdf';
+  final name = _pdfName(fileName);
 
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
     final selected = await FilePicker.platform.saveFile(
@@ -47,10 +43,51 @@ Future<PdfDelivery> saveOrSharePdf(
     return written ? PdfDelivery(true, selected) : cancelled;
   }
 
+  return sharePdfAttachment(
+    bytes,
+    fileName: name,
+    subject: subject,
+    sharePositionOrigin: sharePositionOrigin,
+    canDeliver: canDeliver,
+  );
+}
+
+String _pdfName(String fileName) {
+  final clean = p
+      .basenameWithoutExtension(fileName)
+      .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]'), '_')
+      .trim();
+  return '${clean.isEmpty ? 'FitterWelder' : clean}.pdf';
+}
+
+/// Share each export from its own file so another job with the same date
+/// cannot replace the attachment while the receiving app is reading it.
+Future<PdfDelivery> sharePdfAttachment(
+  Uint8List bytes, {
+  required String fileName,
+  required String subject,
+  Rect? sharePositionOrigin,
+  bool Function()? canDeliver,
+}) async {
+  bool current() => canDeliver?.call() ?? true;
+  const cancelled = PdfDelivery(false);
+  if (!current()) return cancelled;
+  if (bytes.length < 100) throw const FormatException('Incomplete PDF document');
+  final name = _pdfName(fileName);
   File? file;
   if (!kIsWeb) {
     final dir = await (await getTemporaryDirectory()).createTemp('fwp_pdf_');
-    file = await File(p.join(dir.path, name)).writeAsBytes(bytes, flush: true);
+    file = File(p.join(dir.path, name));
+    try {
+      await file.writeAsBytes(bytes, flush: true);
+      if (await file.length() != bytes.length) {
+        throw FileSystemException('Incomplete PDF attachment', file.path);
+      }
+    } on FileSystemException {
+      if (await file.exists()) await file.delete();
+      await dir.delete();
+      rethrow;
+    }
     if (!current()) {
       await file.delete();
       await dir.delete();

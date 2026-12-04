@@ -14,6 +14,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
+import 'save_or_share_pdf.dart';
 import '../data/heat_tint.dart';
 import '../domain/weld_journal/coupon_entry.dart';
 import 'weld_journal_export.dart'
@@ -103,7 +104,7 @@ class CouponLogExport {
       {DateTime? generatedAt}) async {
     final now = generatedAt ?? DateTime.now();
     final name = couponLogFileName(extension: 'csv', generatedAt: now);
-    final dir = await getTemporaryDirectory();
+    final dir = await (await getTemporaryDirectory()).createTemp('fwp_csv_');
     final file = File('${dir.path}/$name');
     await file.writeAsBytes(utf8.encode(buildCouponLogCsv(coupons)),
         flush: true);
@@ -126,16 +127,9 @@ class CouponLogExport {
     );
     final bytes = await doc.save();
     final name = couponLogFileName(extension: 'pdf', generatedAt: now);
-    final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}/$name');
-    await file.writeAsBytes(bytes, flush: true);
-    if (!await file.exists() || (await file.length()) < 100) {
-      throw StateError(
-        'PDF zapisany niepoprawnie — sprawdź miejsce na dysku (${dir.path}).',
-      );
-    }
-    await Share.shareXFiles(
-      [XFile(file.path, mimeType: 'application/pdf', name: name)],
+    await sharePdfAttachment(
+      bytes,
+      fileName: name,
       subject: 'Log kuponów próbnych / Test coupon log',
     );
   }

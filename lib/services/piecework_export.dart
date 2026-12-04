@@ -5,15 +5,14 @@
 /// Treść i kwoty liczy `lib/domain/piecework/` — tu tylko układ.
 library;
 
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
+import 'save_or_share_pdf.dart';
 import '../domain/piecework/piecework.dart';
 import '../domain/quotes/quote_calculator.dart' show formatPln;
 import '../domain/weld_journal/weld_dates.dart';
@@ -61,14 +60,11 @@ class PieceworkExport {
     final bytes = await buildPdfBytes(report, en: english);
     if (mayShare != null && !mayShare()) return;
     final name = report.fileName(en: english);
-    final dir = await getTemporaryDirectory();
-    if (mayShare != null && !mayShare()) return;
-    final file = File('${dir.path}/$name');
-    await file.writeAsBytes(bytes, flush: true);
-    if (mayShare != null && !mayShare()) return;
-    await Share.shareXFiles(
-      [XFile(file.path, mimeType: 'application/pdf', name: name)],
+    await sharePdfAttachment(
+      bytes,
+      fileName: name,
       subject: subject(report, en: english),
+      canDeliver: mayShare,
     );
   }
 

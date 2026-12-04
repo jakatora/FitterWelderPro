@@ -6,14 +6,12 @@
 /// renderuje prawdziwe strony. Górna połowa czysta, dolna — platforma.
 library;
 
-import 'dart:io';
 
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
-import 'package:share_plus/share_plus.dart';
 
+import 'save_or_share_pdf.dart';
 import '../domain/welding/weather_conditions.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -263,17 +261,11 @@ class WeatherCheckExport {
     final bytes = await doc.save();
     if (mayShare != null && !mayShare()) return;
     final name = weatherCheckFileName(takenAt: record.takenAt);
-    final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}/$name');
-    await file.writeAsBytes(bytes, flush: true);
-    if (!await file.exists() || (await file.length()) < 100) {
-      throw StateError(
-          'PDF zapisany niepoprawnie — sprawdź miejsce na dysku (${dir.path}).');
-    }
-    if (mayShare != null && !mayShare()) return;
-    await Share.shareXFiles(
-      [XFile(file.path, mimeType: 'application/pdf', name: name)],
+    await sharePdfAttachment(
+      bytes,
+      fileName: name,
       subject: weatherCheckSubject(english: english),
+      canDeliver: mayShare,
     );
   }
 

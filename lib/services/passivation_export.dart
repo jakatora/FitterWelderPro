@@ -14,6 +14,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
+import 'save_or_share_pdf.dart';
 import '../domain/passivation/passivation_record.dart';
 import 'weld_journal_export.dart'
     show escapeCsvField, kUtf8Bom, kWeldJournalCsvEol, kWeldJournalCsvSeparator;
@@ -74,7 +75,7 @@ class PassivationExport {
   static Future<void> shareCsv(List<PassivationRecord> records) async {
     final now = DateTime.now();
     final name = passivationFileName(extension: 'csv', generatedAt: now);
-    final dir = await getTemporaryDirectory();
+    final dir = await (await getTemporaryDirectory()).createTemp('fwp_csv_');
     final file = File('${dir.path}/$name');
     await file.writeAsBytes(utf8.encode(buildPassivationCsv(records)),
         flush: true);
@@ -96,11 +97,9 @@ class PassivationExport {
     );
     final bytes = await doc.save();
     final name = passivationFileName(extension: 'pdf', generatedAt: now);
-    final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}/$name');
-    await file.writeAsBytes(bytes, flush: true);
-    await Share.shareXFiles(
-      [XFile(file.path, mimeType: 'application/pdf', name: name)],
+    await sharePdfAttachment(
+      bytes,
+      fileName: name,
       subject: 'Rejestr trawienia i pasywacji / Pickling & passivation log',
     );
   }

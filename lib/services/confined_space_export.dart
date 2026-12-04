@@ -7,14 +7,13 @@
 /// dokumentu), dolna — platforma (plik tymczasowy + arkusz udostępniania).
 library;
 
-import 'dart:io';
 
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
-import 'package:share_plus/share_plus.dart';
 
+import 'save_or_share_pdf.dart';
+import 'cut_list_csv.dart' show cutListFileStem;
 import '../domain/confined_space/confined_space_checklist.dart';
 import '../domain/confined_space/confined_space_gas.dart';
 import '../domain/confined_space/confined_space_record.dart';
@@ -25,7 +24,8 @@ String confinedSpaceFileName(ConfinedSpaceRecord r, {required bool english}) {
   final date = RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(r.date) ? r.date : '';
   final base =
       english ? 'Confined_space_record' : 'Przestrzen_zamknieta_protokol';
-  return date.isEmpty ? '$base.pdf' : '${base}_$date.pdf';
+  final number = cutListFileStem(r.permitNo, fallback: '');
+  return '${[base, if (date.isNotEmpty) date, if (number.isNotEmpty) number].join('_')}.pdf';
 }
 
 String confinedSpaceSubject({required bool english}) => english
@@ -56,13 +56,11 @@ class ConfinedSpaceExport {
     );
     final bytes = await doc.save();
     final name = confinedSpaceFileName(record, english: english);
-    final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}/$name');
-    await file.writeAsBytes(bytes, flush: true);
-    if (canShare != null && !canShare()) return;
-    await Share.shareXFiles(
-      [XFile(file.path, mimeType: 'application/pdf', name: name)],
+    await sharePdfAttachment(
+      bytes,
+      fileName: name,
       subject: confinedSpaceSubject(english: english),
+      canDeliver: canShare,
     );
   }
 

@@ -124,7 +124,7 @@ class QuoteExport {
     );
     final bytes = await doc.save();
     final name = quoteFileName(quote, internal: internal, en: en);
-    final dir = await getTemporaryDirectory();
+    final dir = await (await getTemporaryDirectory()).createTemp('fwp_quote_');
     final file = File('${dir.path}/$name');
     await file.writeAsBytes(bytes, flush: true);
     return Share.shareXFiles(

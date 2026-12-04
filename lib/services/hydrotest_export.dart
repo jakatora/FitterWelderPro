@@ -32,15 +32,13 @@
 /// the crew measured in metres — every conversion is labelled on the page.
 library;
 
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
-import 'package:share_plus/share_plus.dart';
 
+import 'save_or_share_pdf.dart';
 import '../database/hydrotest_dao.dart';
 import '../domain/pressure_test/hydrotest_protocol_meta.dart';
 import '../domain/pressure_test/test_pressure.dart';
@@ -356,19 +354,9 @@ class HydrotestExport {
       generatedAt: now,
       systemName: record.systemName,
     );
-    final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}/$name');
-    await file.writeAsBytes(bytes, flush: true);
-    // Same guard as weld_journal_export / iso_pdf_export: a truncated write
-    // (full disk) would otherwise be shared as a corrupt attachment and only
-    // discovered by the inspector who cannot open it.
-    if (!await file.exists() || (await file.length()) < 100) {
-      throw StateError(
-        'PDF zapisany niepoprawnie — sprawdź miejsce na dysku (${dir.path}).',
-      );
-    }
-    await Share.shareXFiles(
-      [XFile(file.path, mimeType: 'application/pdf', name: name)],
+    await sharePdfAttachment(
+      bytes,
+      fileName: name,
       subject: hydrotestProtocolSubject(record),
     );
   }

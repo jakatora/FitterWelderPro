@@ -100,11 +100,11 @@ void main() {
 
   test('nazwa pliku z datą pracy; indeks ₂ zamieniany w PDF', () {
     expect(confinedSpaceFileName(_filled, english: false),
-        'Przestrzen_zamknieta_protokol_2026-10-17.pdf');
+        'Przestrzen_zamknieta_protokol_2026-10-17_PZ_7_2026.pdf');
     expect(confinedSpaceFileName(_filled, english: true),
-        'Confined_space_record_2026-10-17.pdf');
+        'Confined_space_record_2026-10-17_PZ_7_2026.pdf');
     expect(
-        confinedSpaceFileName(_filled.copyWith(date: 'zła data'),
+        confinedSpaceFileName(_filled.copyWith(date: 'zła data', permitNo: ''),
             english: false),
         'Przestrzen_zamknieta_protokol.pdf');
     expect(confinedSpacePdfSafe('O₂ i H₂S, CO₂'), 'O2 i H2S, CO2');
