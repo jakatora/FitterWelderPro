@@ -52,6 +52,12 @@ HydrotestRecord _rec({
     );
 
 void main() {
+  test('mała dodatnia pojemność zachowuje wartość w protokole', () {
+    expect(formatHydrotestMagnitude(0.00314), '0.0031');
+    expect(formatHydrotestMagnitude(39.2699), '39.3');
+    expect(formatHydrotestMagnitude(0), '0.0');
+  });
+
   group('value formatting', () {
     test('a value that was never measured prints as an em dash, not zero', () {
       // The whole point of the nullable fields: "0.00 bar" would read as a

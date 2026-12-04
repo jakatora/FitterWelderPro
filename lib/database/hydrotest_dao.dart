@@ -120,7 +120,7 @@ class HydrotestRecord {
   /// Test pressure in bar = [designBar] × [factor] (calculator snapshot).
   final double? testPressureBar;
 
-  /// Water volume needed to fill the line, in litres (calculator snapshot).
+  /// Internal line capacity in litres from the entered geometry (calculator snapshot).
   final double? volumeL;
 
   /// Free text: vents used, blinds fitted, why a FAIL was called.

@@ -71,6 +71,15 @@ String formatHydrotestValue(double? v, {int decimals = 2, String unit = ''}) {
   return unit.isEmpty ? n : '$n $unit';
 }
 
+/// Keep a small positive capacity or duration visible at workshop precision.
+String formatHydrotestMagnitude(double value, {int decimals = 1}) {
+  final display = value.toStringAsFixed(decimals);
+  if (value > 0 && double.tryParse(display) == 0) {
+    return value.toStringAsPrecision(2);
+  }
+  return display;
+}
+
 /// Pressure with its two conversions, e.g. `15.00 bar  (1.500 MPa · 218 psi)`.
 ///
 /// All three go on the page because the crew works in bar, the drawing is
@@ -485,8 +494,8 @@ class HydrotestExport {
               formatHydrotestValue(record.wallMm, unit: 'mm')),
           _row('Długość linii — Line length',
               formatHydrotestLength(record.lineLengthMm)),
-          _row('Objętość wody — Water volume',
-              formatHydrotestValue(record.volumeL, decimals: 1, unit: 'L')),
+          _row('Pojemność rurociągu — Line capacity',
+              record.volumeL == null ? '—' : '${formatHydrotestMagnitude(record.volumeL!)} L'),
           _row('Ciśnienie obliczeniowe (${preset.pressureSymbol}) — '
               'Design pressure', formatHydrotestPressure(record.designBar)),
           _row('Wzór — Formula', preset.formula(decimalSeparator: '.')),

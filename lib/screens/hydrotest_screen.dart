@@ -1,6 +1,7 @@
 import '../widgets/workshop_app_bar.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../utils/decimal_input_text.dart';
 import 'package:uuid/uuid.dart';
 
 import '../data/pipe_schedules.dart';
@@ -49,7 +50,7 @@ final kHelpHydrotest = ScreenHelp(
     HelpStep('📘', 'Wybierz normę i rodzaj próby.'),
     HelpStep('🧮', 'Podaj ciśnienie obliczeniowe i — jeśli norma tego wymaga — '
         'stosunek naprężeń (ST/S, f_test/f, LSR; domyślnie 1,0).'),
-    HelpStep('💧', 'Wpisz wydajność pompy (L/min) — policzy czas napełniania.'),
+    HelpStep('💧', 'Dla próby cieczowej wpisz wydajność pompy w L/min, aby obliczyć czas napełniania.'),
     HelpStep('⚠️', 'Strefę testu oznakuj i wygrodź — procedurę pisze inżynier QC.'),
   ],
   stepsEn: [
@@ -57,7 +58,7 @@ final kHelpHydrotest = ScreenHelp(
     HelpStep('📘', 'Pick the code and the test type.'),
     HelpStep('🧮', 'Enter the design pressure and — where the code needs it — '
         'the stress ratio (ST/S, f_test/f, LSR; 1.0 by default).'),
-    HelpStep('💧', 'Enter pump flow (L/min) — fill time will be calculated.'),
+    HelpStep('💧', 'For a liquid test, enter pump flow in L/min to estimate the fill time.'),
     HelpStep('⚠️', 'Mark and cordon off the test area — QC engineer writes the procedure.'),
   ],
 );
@@ -576,6 +577,16 @@ class _HydrotestScreenState extends State<_HydrotestBody>
     );
   }
 
+  String _decimalText(String text) => _tr(text.replaceFirst('.', ','), text);
+
+  String _magnitudeText(double value, {int decimals = 1}) =>
+      _decimalText(formatHydrotestMagnitude(value, decimals: decimals));
+
+  String _flowText(double value) {
+    final raw = decimalInputText(value);
+    return _decimalText(raw.endsWith('.0') ? raw.substring(0, raw.length - 2) : raw);
+  }
+
   /// The arithmetic with the numbers in, e.g.
   /// `Pt = 1.5 · 10.00 · 1.20 = 18.00 bar`.
   static String _calcLine(PressureTestResult r) {
@@ -607,14 +618,15 @@ class _HydrotestScreenState extends State<_HydrotestBody>
     final designInput = _p(_designCtrl);
     // P2-05: wewnętrznie wszystkie obliczenia w barach; wejście może być w bar/MPa/psi.
     final design = _designBarFromInput(designInput);
-    final flowLpm = _p(_flowCtrl) ?? 0;
+    final hydro = !_preset.isPneumatic;
+    final flowLpm = hydro ? (_p(_flowCtrl) ?? 0) : 0.0;
 
     // P1-30: zsyp do per-field errorText.
     final odErr     = _odError(od);
     final wallErr   = _wallError(wall, od);
     final lengthErr = _lengthError(lengthM);
     final designErr = _designError(designInput);
-    final flowErr   = _flowError(_p(_flowCtrl));
+    final flowErr   = hydro ? _flowError(_p(_flowCtrl)) : null;
 
     String? error;
     double? id, volL, testPressure, fillMin;
@@ -624,7 +636,10 @@ class _HydrotestScreenState extends State<_HydrotestBody>
       if (lengthM != null && lengthM > 0 && lengthErr == null) {
         // Volume = π · ID²/4 · L (mm³) → litres
         volL = math.pi * id * id / 4.0 * (lengthM * 1000) * 1e-6;
-        if (flowLpm > 0 && flowErr == null) fillMin = volL / flowLpm;
+        if (flowLpm > 0 && flowErr == null) {
+          final minutes = volL / flowLpm;
+          if (minutes.isFinite) fillMin = minutes;
+        }
       }
     } else if (od != null && wall != null) {
       // Trzymamy stary tekst sanity banneru dla wstecznej kompatybilności,
@@ -650,7 +665,6 @@ class _HydrotestScreenState extends State<_HydrotestBody>
     final yieldErr = yieldCheck ? _yieldError(yieldInput) : null;
     final yieldFraction = yieldFractionLimit(_preset);
     // Water column — hydrostatic presets only (gas head is negligible).
-    final hydro = !_preset.isPneumatic;
     final highM = hydro ? _p(_highCtrl) : null;
     final lowM = hydro ? _p(_lowCtrl) : null;
     final highErr = hydro ? _heightError(_highCtrl, highM) : null;
@@ -1059,18 +1073,20 @@ class _HydrotestScreenState extends State<_HydrotestBody>
               ),
           ],
 
-          const SizedBox(height: 14),
-          _SectionHeader(_tr('NAPEŁNIANIE', 'FILLING')),
-          const SizedBox(height: 8),
-          _NumField(
-            ctrl: _flowCtrl,
-            label: _tr('Wydajność pompy (L/min)', 'Pump flow (L/min)'),
-            hint: '40',
-            onChanged: () => setState(() {}),
-            errorText: flowErr,
-            textInputAction: TextInputAction.done,
-            onSubmitted: () => FocusScope.of(context).unfocus(),
-          ),
+          if (hydro) ...[
+            const SizedBox(height: 14),
+            _SectionHeader(_tr('NAPEŁNIANIE', 'FILLING')),
+            const SizedBox(height: 8),
+            _NumField(
+              ctrl: _flowCtrl,
+              label: _tr('Wydajność pompy (L/min)', 'Pump flow (L/min)'),
+              hint: '40',
+              onChanged: () => setState(() {}),
+              errorText: flowErr,
+              textInputAction: TextInputAction.done,
+              onSubmitted: () => FocusScope.of(context).unfocus(),
+            ),
+          ],
           const SizedBox(height: 18),
 
           if (error != null)
@@ -1150,9 +1166,9 @@ class _HydrotestScreenState extends State<_HydrotestBody>
                     const Divider(height: 18, color: _kBorder),
                   if (volL != null) ...[
                     _ResRow(
-                      label: _tr('Objętość wody', 'Water volume'),
-                      value: '${volL.toStringAsFixed(1)} L',
-                      sub: '= ${(volL / 1000).toStringAsFixed(3)} m³',
+                      label: _tr('Pojemność rurociągu', 'Line capacity'),
+                      value: '${_magnitudeText(volL)} L',
+                      sub: '≈ ${_magnitudeText(volL / 1000, decimals: 3)} m³',
                       color: _kBlue,
                       big: true,
                     ),
@@ -1160,7 +1176,7 @@ class _HydrotestScreenState extends State<_HydrotestBody>
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
                         child: Text(
-                          '${_tr('ID', 'ID')}: ${id.toStringAsFixed(2)} mm',
+                          '${_tr('ID', 'ID')}: ${_decimalText(id.toStringAsFixed(2))} mm',
                           style: const TextStyle(color: _kMuted, fontSize: 11),
                         ),
                       ),
@@ -1168,8 +1184,8 @@ class _HydrotestScreenState extends State<_HydrotestBody>
                       const Divider(height: 18, color: _kBorder),
                       _ResRow(
                         label: _tr('Czas napełniania', 'Fill time'),
-                        value: '≈ ${fillMin.toStringAsFixed(1)} min',
-                        sub: '${flowLpm.toStringAsFixed(0)} L/min',
+                        value: '≈ ${_magnitudeText(fillMin)} min',
+                        sub: '${_flowText(flowLpm)} L/min',
                         color: _kGreen,
                         big: false,
                       ),
@@ -1457,14 +1473,14 @@ class _HydrotestScreenState extends State<_HydrotestBody>
           '${(testPressure * 14.5038).toStringAsFixed(0)} psi)');
     }
     if (volL != null) {
-      buf.writeln('${_tr('Objętość wody', 'Water volume')}: '
-          '${volL.toStringAsFixed(1)} L  '
-          '(${(volL / 1000).toStringAsFixed(3)} m³)');
+      buf.writeln('${_tr('Pojemność rurociągu', 'Line capacity')}: '
+          '${_magnitudeText(volL)} L  '
+          '(${_magnitudeText(volL / 1000, decimals: 3)} m³)');
     }
     if (fillMin != null) {
       buf.writeln('${_tr('Czas napełniania', 'Fill time')}: '
-          '≈ ${fillMin.toStringAsFixed(1)} min @ '
-          '${flowLpm.toStringAsFixed(0)} L/min');
+          '≈ ${_magnitudeText(fillMin)} min @ '
+          '${_flowText(flowLpm)} L/min');
     }
     final minHold = _preset.minHoldMinutes;
     buf.writeln('${_tr('Min. czas próby', 'Min. hold time')}: '
@@ -1505,9 +1521,9 @@ class _HydrotestScreenState extends State<_HydrotestBody>
     if (testPressure != null) {
       parts.add('Pt=${testPressure.toStringAsFixed(1)}bar');
     }
-    if (volL != null) parts.add('V=${volL.toStringAsFixed(1)}L');
+    if (volL != null) parts.add('V=${_magnitudeText(volL)}L');
     if (fillMin != null) {
-      parts.add('fill≈${fillMin.toStringAsFixed(1)}min@${flowLpm.toStringAsFixed(0)}L/min');
+      parts.add('fill≈${_magnitudeText(fillMin)}min@${_flowText(flowLpm)}L/min');
     }
     final minHold = _preset.minHoldMinutes;
     if (minHold != null) parts.add('hold≥${minHold.toStringAsFixed(0)}min');
@@ -3141,7 +3157,7 @@ class _HydrotestRegisterTile extends StatelessWidget {
         '${record.testPressureBar!.toStringAsFixed(1)} bar',
       if (record.holdMinutes != null)
         '${record.holdMinutes!.toStringAsFixed(0)} min',
-      if (record.volumeL != null) '${record.volumeL!.toStringAsFixed(0)} L',
+      if (record.volumeL != null) '${formatHydrotestMagnitude(record.volumeL!)} L',
     ];
 
     return Container(

@@ -11,6 +11,7 @@
 //     P(σ = Re) = 2 · 3,91 · 100 / 60,3 = 12,97 MPa = 129,7 bar.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import '../support/test_database.dart';
 
@@ -58,6 +59,45 @@ Future<void> _tapText(WidgetTester tester, String text) async {
 
 void main() {
   useTestDatabase();
+
+  testWidgets('pojemność rury i wydajność pompy w obu trybach, także w raportach',
+      (tester) async {
+    String? copied;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = call.arguments['text'] as String?;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await _pump(tester);
+    await _enter(tester, 'OD (mm)', '60');
+    await _enter(tester, 'Wall t (mm)', '5');
+    await _enter(tester, 'Line length (m)', '20');
+    await _enter(tester, 'Pump flow (L/min)', '0,4');
+    expect(find.text('39.3 L'), findsOneWidget);
+    expect(find.text('≈ 98.2 min'), findsOneWidget);
+    expect(find.text('0.4 L/min'), findsOneWidget);
+    await tester.tap(find.byTooltip('Copy report'));
+    await tester.pump();
+    expect(copied, contains('0.4 L/min'));
+
+    await _tapText(tester, 'ASME B31.3 — pneumatic');
+    expect(_field('Pump flow (L/min)'), findsNothing);
+    expect(find.text('Line capacity'), findsOneWidget);
+    expect(find.text('39.3 L'), findsOneWidget);
+    expect(find.text('Fill time'), findsNothing);
+    for (final button in ['Copy report', 'Share result']) {
+      copied = null;
+      await tester.tap(find.byTooltip(button));
+      await tester.pump();
+      expect(copied, contains('39.3'));
+      expect(copied, isNot(contains('L/min')));
+      expect(copied, isNot(contains('Water volume')));
+    }
+    await _tapText(tester, 'ASME B31.3 — hydrostatic');
+    expect(find.text('≈ 98.2 min'), findsOneWidget);
+    expect(_textField(tester, 'Pump flow (L/min)').controller!.text, '0,4');
+  });
 
   testWidgets('B31.3: P = 10 bar, ST/S = 1,2 → 18,00 bar (dotąd 15,00)',
       (tester) async {
