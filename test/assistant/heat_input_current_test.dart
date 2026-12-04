@@ -71,7 +71,7 @@ void main() {
     expect(b.inputFields('heat_input')!['amps'], isNull);
     AssistantPanelController.instance.setExpanded(false);
     await settle(t);
-    await t.tap(find.text('Preheat / CE'));
+    await t.tap(find.text('Podgrzewanie / CE'));
     await settle(t);
     expect(b.inputFields('heat_input'), isEmpty);
   });

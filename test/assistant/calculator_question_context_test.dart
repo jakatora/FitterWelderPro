@@ -288,7 +288,7 @@ void main() {
         'heat_input');
     AssistantPanelController.instance.setExpanded(false);
     await settle(t);
-    await t.tap(find.text('Preheat / CE'));
+    await t.tap(find.text('Podgrzewanie / CE'));
     await settle(t);
     expect(CalculatorQuestionContext.capture(ToolBridge.instance), isNull);
     expect(ToolBridge.instance.calculatorResult('heat_input'), isNull);
@@ -314,7 +314,7 @@ void main() {
     expect(calls, 1);
     AssistantPanelController.instance.setExpanded(false);
     await t.pump(const Duration(milliseconds: 500));
-    await t.tap(find.text('Preheat / CE'));
+    await t.tap(find.text('Podgrzewanie / CE'));
     await t.pump(const Duration(milliseconds: 500));
     expect(CalculatorQuestionContext.capture(ToolBridge.instance), isNull);
     pending.complete(ChatMessage(

@@ -390,82 +390,80 @@ String _mm(double v) {
   return (v - r).abs() < 1e-9 ? r.toStringAsFixed(0) : v.toStringAsFixed(1);
 }
 
-_OneResult _planOne(
+/// Powód, dla którego odcinek nie ma jeszcze długości gotowej do cięcia.
+/// Używany na szkicu, w dokumentach warsztatowych i podczas tworzenia projektu.
+SketchPlanNote? sketchCutIssue(
   SketchPipe pipe,
-  List<SketchComponent> components, {
-  required List<SketchPipe> pipes,
+  List<SketchComponent> components,
+  SketchCutBreakdown? b, {
   required double tol,
-  required double gapMm,
-  required bool reversed,
 }) {
   final dim = pipe.dimension;
   if (dim == null || dim.iso.trim().isEmpty) {
-    return const _OneResult.skip(SketchPlanNote(
+    return const SketchPlanNote(
       'brak wymiaru — wpisz go na szkicu',
       'no dimension — enter it on the sketch',
-    ));
+    );
   }
   if (dim.isReference) {
-    return const _OneResult.skip(SketchPlanNote(
+    return const SketchPlanNote(
       'wymiar odniesienia w nawiasie — nie jest do cięcia',
       'reference dimension in brackets — not a cut',
-    ));
+    );
   }
-  final b = sketchCutBreakdown(pipe, components,
-      tol: tol, gapMm: gapMm, pipes: pipes);
   if (b == null) {
-    return _OneResult.skip(SketchPlanNote(
+    return SketchPlanNote(
       'nieczytelny wymiar „${dim.iso}” — popraw go na szkicu',
       'unreadable dimension “${dim.iso}” — fix it on the sketch',
-    ));
+    );
   }
   if (b.unreadableDeducts.isNotEmpty) {
     final rows = b.unreadableDeducts
         .map((d) => '${d.name.trim().isEmpty ? '?' : d.name.trim()}: '
             '${d.value.trim()}')
         .join(', ');
-    return _OneResult.skip(SketchPlanNote(
+    return SketchPlanNote(
       'nieczytelne odliczenie „$rows” — popraw je w oknie wymiaru',
       'unreadable deduct “$rows” — fix it in the dimension window',
-    ));
+    );
   }
   if (b.refUnconfirmed) {
-    return const _OneResult.skip(SketchPlanNote(
+    return const SketchPlanNote(
       'przy kołnierzu / zaworze nie potwierdzono, dokąd biegnie wymiar — '
           'otwórz wymiar i wybierz punkt odniesienia',
       'at the flange / valve it is not confirmed where the dimension runs '
           'to — open the dimension and pick the reference point',
-    ));
+    );
   }
   if (b.axial.oletHeaderEnds.isNotEmpty) {
-    return const _OneResult.skip(SketchPlanNote(
+    return const SketchPlanNote(
       'rura główna przy olecie narysowana dwiema liniami — to jedna rura, '
           'narysuj przelot jedną linią',
       'the header at an olet is drawn as two lines — it is one pipe, draw '
           'the run as one line',
-    ));
+    );
   }
   if (b.axial.teeRoleUnknown.isNotEmpty) {
-    return const _OneResult.skip(SketchPlanNote(
+    return const SketchPlanNote(
       'trójnik redukcyjny: ze szkicu nie wynika, czy ta rura to przelot czy '
           'odgałęzienie (C czy M) — dorysuj przelot jako linię prostą',
       'reducing tee: the sketch does not show whether this pipe is the run '
           'or the branch (C or M) — draw the run as a straight line',
-    ));
+    );
   }
   if (b.axial.missing.isNotEmpty) {
-    return const _OneResult.skip(SketchPlanNote(
+    return const SketchPlanNote(
       'kształtka na końcu bez wymiaru oś–czoło (CTE) — na szkicu NIE '
           'odjęta; uzupełnij jej specyfikację',
       'a fitting on an end has no centre-to-end (CTE) — NOT deducted on the '
           'sketch; complete its spec',
-    ));
+    );
   }
   if (sketchMidPhysicalsWithoutLength(pipe, components, tol).isNotEmpty) {
-    return const _OneResult.skip(SketchPlanNote(
+    return const SketchPlanNote(
       'element w środku rury bez długości zabudowy — uzupełnij ją na szkicu',
       'a component inside the run has no length — complete it on the sketch',
-    ));
+    );
   }
   final throughEnds = b.explicitStops
       ? [
@@ -484,28 +482,45 @@ _OneResult _planOne(
         if (!sketchIsPhysicalTool(c.toolName)) continue;
         final len = c.physicalLengthMm;
         if (len == null || len <= 0) {
-          return const _OneResult.skip(SketchPlanNote(
+          return const SketchPlanNote(
             'wymiar biegnie przez element bez długości zabudowy — uzupełnij ją',
             'the dimension runs through a component with no length — '
                 'complete it',
-          ));
+          );
         }
       }
     }
   }
   final cut = b.cutMm;
   if (!cut.isFinite || cut <= 0) {
-    return const _OneResult.skip(SketchPlanNote(
+    return const SketchPlanNote(
       'CUT ≤ 0 — sprawdź wymiar i odliczenia',
       'CUT ≤ 0 — check the dimension and the deducts',
-    ));
+    );
   }
   if (b.manualDeductMm < 0) {
-    return const _OneResult.skip(SketchPlanNote(
+    return const SketchPlanNote(
       'ujemne odliczenie ręczne — sprawdź wiersze kalkulatora',
       'negative manual deduct — check the calculator rows',
-    ));
+    );
   }
+
+  return null;
+}
+
+_OneResult _planOne(
+  SketchPipe pipe,
+  List<SketchComponent> components, {
+  required List<SketchPipe> pipes,
+  required double tol,
+  required double gapMm,
+  required bool reversed,
+}) {
+  final b = sketchCutBreakdown(pipe, components, tol: tol, gapMm: gapMm, pipes: pipes);
+  final issue = sketchCutIssue(pipe, components, b, tol: tol);
+  if (issue != null) return _OneResult.skip(issue);
+  final dim = pipe.dimension!;
+  final cut = b!.cutMm;
 
   // Which stop each side takes — exactly as the engine resolved it for the
   // sketch's CUT.

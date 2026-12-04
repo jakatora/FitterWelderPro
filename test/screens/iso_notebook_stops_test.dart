@@ -6,6 +6,7 @@ import 'package:cut_list_app/services/account_service.dart';
 // narzędzi 48 dp. Przypadki z przeglądu G3 (sondy A i G).
 
 import 'dart:convert';
+import 'package:flutter/services.dart';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -145,13 +146,40 @@ void main() {
     expect(find.text('Wymiar / cięcie odcinka'), findsOneWidget);
   }
 
+  testWidgets('niepotwierdzony kołnierz nie wysyła długości na piłę', (tester) async {
+    await boot(tester, _sketch());
+    String? copied;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = call.arguments['text'] as String?;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.tap(find.byTooltip('Kopiuj zestawienie'));
+    await tester.pumpAndSettle();
+    expect(copied, contains('R1'));
+    expect(copied, contains('nie potwierdzono'));
+    expect(copied, isNot(contains('842')));
+    expect(copied, contains('ISO: 1000'));
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lista cięć'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Szczegóły szkicu'));
+    await tester.pumpAndSettle();
+    final details = tester.widget<SelectableText>(find.byType(SelectableText)).data!;
+    expect(details, isNot(contains('842')));
+    expect(details, contains('R1'));
+    expect(details, contains('ISO: 1000'));
+  });
+
   testWidgets(
       'kolano → kołnierz WN: stary wymiar „oś-oś” jest oznaczony, okno '
       'proponuje przylgę (−Y) słowami, OK daje 1000 − 152 − 76 − 6 = 766',
       (tester) async {
     await boot(tester, _sketch());
-    // Before: the old default, 76 mm long, and flagged as unconfirmed.
-    expect(find.text('Suma CUT: 842.0 mm'), findsOneWidget);
+    // Przed wyborem przylgi lub spoiny nie ma potwierdzonej długości do cięcia.
+    expect(find.text('Suma CUT: do uzupełnienia'), findsOneWidget);
 
     await openDimension(tester);
     expect(find.byKey(const ValueKey('iso-stop-picker')), findsOneWidget,

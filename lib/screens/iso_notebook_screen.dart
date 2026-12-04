@@ -217,6 +217,8 @@ class _Seg implements _Item, SketchPipe, SketchSpatialPipe {
 /// drawing label ("DN50 · 2" 90° LR") and the auto CTE subtraction in the
 /// CUT-list math: a pipe segment that touches an elbow at either endpoint
 /// has that elbow's `cteMm` deducted from the ISO before showing CUT.
+typedef _CheckedPipe = ({SketchPlanNote? issue, SketchCutBreakdown? breakdown});
+
 enum _CutListAction { dimensions, project }
 
 enum _ElbowSubtype { lr90, sr90, lr45, sr45 }
@@ -4989,6 +4991,26 @@ class _IsoState extends State<_IsoNotebookContent>
   SketchCutBreakdown? _breakdown(_Seg seg) => sketchCutBreakdown(seg, _comps,
       tol: _s * 0.45, gapMm: _gapMm, pipes: _pipes);
 
+  int _checkedCutVersion = -1;
+  Map<_Seg, _CheckedPipe> _checkedCutRows = {};
+
+  // Each edit, undo and drawing load increments _version. Pan and zoom can
+  // reuse the same manufacturing checks as the clipboard and printed sheet.
+  Map<_Seg, _CheckedPipe> get _checkedCuts {
+    if (_checkedCutVersion == _version) return _checkedCutRows;
+    final pipes = _pipes;
+    final components = _comps.toList(growable: false);
+    final tol = _s * .45;
+    final rows = <_Seg, _CheckedPipe>{};
+    for (final pipe in pipes) {
+      final breakdown = sketchCutBreakdown(pipe, components, tol: tol, gapMm: _gapMm, pipes: pipes);
+      rows[pipe] = (issue: sketchCutIssue(pipe, components, breakdown, tol: tol), breakdown: breakdown);
+    }
+    _checkedCutRows = rows;
+    _checkedCutVersion = _version;
+    return _checkedCutRows;
+  }
+
   /// "Koniec A — Kołnierz DN100 (dł. 76 mm)" for the stop picker.
   String _endTitle(Offset end, bool isA) {
     final pl = context.language == AppLanguage.pl;
@@ -5011,36 +5033,6 @@ class _IsoState extends State<_IsoNotebookContent>
   String _cutTotalText(double value) => value.isFinite
       ? '${value.toStringAsFixed(1)} mm'
       : _tr('do uzupełnienia', 'incomplete');
-
-  double get _totalMm {
-    double sum = 0;
-    for (final s in _pipes) {
-      if (s.calc == null) continue;
-      final b = _breakdown(s);
-      if (b != null && b.axial.missing.isNotEmpty) return double.nan;
-      final v = b?.cutMm ?? double.nan;
-      // Mirror the P0-03 guard from iso_scanner_screen: drop non-finite
-      // AND negative cuts so a deduct typo / AI-misread ISO doesn't
-      // silently shrink the total. The headline mm value is then
-      // honest-by-construction and the PDF watermark + stick-nesting
-      // hint can rely on it.
-      if (v.isFinite && v >= 0) sum += v;
-    }
-    return sum;
-  }
-
-  /// Count of pipe segments that have a calc but resolve to NaN/inf/negative
-  /// — surfaced as a red "N do sprawdzenia" chip on the status box + PDF
-  /// watermark so the fitter knows the headline total excludes bad rows.
-  int get _invalidPipeCount {
-    int n = 0;
-    for (final s in _pipes) {
-      if (s.calc == null) continue;
-      final v = _resolvedCut(s);
-      if (!v.isFinite || v < 0) n++;
-    }
-    return n;
-  }
 
   static String compName(_Tool t, bool pl) {
     switch (t) {
@@ -5076,30 +5068,34 @@ class _IsoState extends State<_IsoNotebookContent>
     final lines = <String>[];
     final pipes = _pipes;
     if (pipes.isEmpty) return lines;
-    final tol = _s * 0.45;
+    final checked = _checkedCuts;
+    double sum = 0;
+    var ready = 0;
     var n = 0;
     for (final s in pipes) {
-      n++;
+      final label = sketchPipeLabel(++n);
+      final row = checked[s]!;
+      final issue = row.issue;
       final c = s.calc;
-      if (c == null) {
-        lines.add('  $n. ${isPl ? "(bez wymiaru)" : "(no dimension)"}');
+      if (issue != null || c == null || row.breakdown == null) {
+        final reason = issue == null
+            ? _tr('brak wymiaru', 'missing dimension')
+            : _tr(issue.pl, issue.en);
+        final iso = c == null || c.iso.isEmpty ? '' : ' · ISO: ${c.iso}';
+        lines.add('  $label$iso · $reason');
         continue;
       }
-      // Every number below comes from the one breakdown the CUT itself is
-      // computed from — the list used to re-derive them and could list a
-      // take-out the CUT had not taken (or miss one it had).
-      final b = _breakdown(s);
-      final cut = b?.cutMm ?? double.nan;
-      final comps = _comps.toList(growable: false);
-      final axial = b?.axial ??
-          sketchAxialTakeoutsFor(s, comps, tol,
-              manual: c.deducts, pipes: pipes);
-      final deductA = b?.deductAMm ?? 0;
-      final deductB = b?.deductBMm ?? 0;
-      final midPhys = b?.midPhysicalMm ?? 0;
+      final b = row.breakdown!;
+      final cut = b.cutMm;
+      sum += cut;
+      ready++;
+      final axial = b.axial;
+      final deductA = b.deductAMm;
+      final deductB = b.deductBMm;
+      final midPhys = b.midPhysicalMm;
       // The sketch's weld gap, once per welded end — part of the CUT above,
       // so it is listed with the other deducts.
-      final welds = b?.welds ?? 0;
+      final welds = b.welds;
       final gapSum = _gapMm > 0 ? _gapMm * welds : 0.0;
       final hasAnyDeduct = c.hasDeducts ||
           deductA > 0 ||
@@ -5111,33 +5107,24 @@ class _IsoState extends State<_IsoNotebookContent>
             SideStop.end => isPl ? 'przez korpus' : 'through body',
             SideStop.face || null => isPl ? 'czoło' : 'face',
           };
-      final refTag = (b?.explicitStops ?? false)
-          ? '${stopTag(b!.stopA)} – ${stopTag(b.stopB)}'
+      final refTag = b.explicitStops
+          ? '${stopTag(b.stopA)} – ${stopTag(b.stopB)}'
           : (isPl ? c.ref.labelPl : c.ref.labelEn);
-      final unreadable = b?.unreadableDeducts ?? const <SketchDeduct>[];
-      final cutStr = c.isReference
-          ? (isPl ? '(wymiar odniesienia)' : '(reference dimension)')
-          : axial.missing.isNotEmpty
-              ? _tr('(brak wymiaru kształtki)', '(missing fitting dimension)')
-              : cut.isFinite
-              ? '${cut.toStringAsFixed(1)} mm'
-              : (isPl ? '(nieczytelne)' : '(unreadable)');
+      final cutStr = '${cut.toStringAsFixed(1)} mm';
       final inferredDn = _inferredDnFor(s);
       final dnTag = inferredDn != null ? '  DN$inferredDn' : '';
       if (hasAnyDeduct) {
-        lines.add('  $n.$dnTag  ISO: ${c.iso}   [$refTag]');
+        lines.add('  $label$dnTag  ISO: ${c.iso}   [$refTag]');
         for (final d in c.deducts) {
-          final bad = unreadable.contains(d);
-          lines.add('       − ${d.name.isEmpty ? "?" : d.name}: ${d.value}'
-              '${bad ? (isPl ? "   ! NIECZYTELNE — brak cięcia" : "   ! UNREADABLE — no cut") : ""}');
+          lines.add('       − ${d.name.isEmpty ? "?" : d.name}: ${d.value}');
         }
         if (deductA > 0) {
           lines.add('       − ${isPl ? "koniec A" : "end A"} '
-              '(${stopTag(b?.stopA)}): ${_fmtMm(deductA)} mm');
+              '(${stopTag(b.stopA)}): ${_fmtMm(deductA)} mm');
         }
         if (deductB > 0) {
           lines.add('       − ${isPl ? "koniec B" : "end B"} '
-              '(${stopTag(b?.stopB)}): ${_fmtMm(deductB)} mm');
+              '(${stopTag(b.stopB)}): ${_fmtMm(deductB)} mm');
         }
         if (midPhys > 0) {
           lines.add('       − ${isPl ? "komponenty w środku" : "mid components"}: $midPhys mm');
@@ -5148,43 +5135,24 @@ class _IsoState extends State<_IsoNotebookContent>
         }
         lines.add('     CUT: $cutStr');
       } else {
-        lines.add(
-            '  $n.$dnTag  ${c.iso}${cut.isFinite ? " = $cutStr" : ""}   [$refTag]');
-      }
-      // An axial fitting with no take-out contributed 0 to the CUT above.
-      // Silence there reads as "nothing to subtract"; say it out loud so the
-      // fitter knows the number is short of a deduct rather than final.
-      for (final m in axial.missing) {
-        final tee = axial.teeRoleUnknown.contains(m);
-        lines.add('       ! ${compName((m as _Comp).t, isPl)}: ${tee ? (isPl ? "trójnik redukcyjny — nie wiadomo, czy to przelot (C) czy odgałęzienie (M); NIE odjęto" : "reducing tee — run (C) or branch (M) unknown; NOT deducted") : (isPl ? "brak wymiaru (CTE) — NIE odjęto" : "no dimension (CTE) — NOT deducted")}');
+        lines.add('  $label$dnTag · ISO: ${c.iso}   [$refTag] · CUT: $cutStr');
       }
       for (final m in axial.claimedByHand) {
         lines.add('       · ${compName((m as _Comp).t, isPl)}: '
             '${isPl ? "odjęte wierszem ręcznym" : "deducted by a typed row"}');
-      }
-      if (axial.oletHeaderEnds.isNotEmpty) {
-        lines.add('       ! ${isPl ? "rura główna przy olecie narysowana dwiema liniami — narysuj przelot jedną linią" : "header at an olet drawn as two lines — draw the run as one line"}');
-      }
-      if (b?.refUnconfirmed ?? false) {
-        lines.add('       ! ${isPl ? "przy kołnierzu / zaworze nie wybrano, dokąd biegnie wymiar — otwórz wymiar i potwierdź" : "at the flange / valve the dimension reference was never picked — open the dimension and confirm it"}');
       }
       if (s.hasSlope) {
         lines.add('       (${isPl ? "spadek" : "slope"}: ${s.slope})');
       }
     }
     lines.add('  ${'-' * 24}');
-    lines.add('  ${isPl ? "Suma CUT" : "Total CUT"}: '
-        '${_cutTotalText(_totalMm)}');
-    // Stick-nesting hint: stockyards stock pipe in 6 m and 12 m sticks, so a
-    // ceil(total / stick) tells the fitter at a glance how much raw stock to
-    // pull off the rack before the saw starts. Lower bound (no kerf, no
-    // off-cut), but in practice the fitter buys one extra stick anyway.
-    if (_totalMm > 0) {
-      final s6 = (_totalMm / 6000).ceil();
-      final s12 = (_totalMm / 12000).ceil();
-      lines.add('  ${isPl ? "Sztangi" : "Sticks"}: '
-          '${isPl ? "≈$s6 × 6 m  lub  $s12 × 12 m" : "~$s6 x 6 m  or  $s12 x 12 m"}');
+    if (ready == pipes.length) {
+      lines.add('  ${_tr("Suma CUT", "Total CUT")}: ${_cutTotalText(sum)}');
+    } else {
+      final subtotal = ready > 0 ? ' · ${_cutTotalText(sum)}' : '';
+      lines.add('  ${_tr("Potwierdzone odcinki", "Confirmed cuts")}: $ready/${pipes.length}$subtotal');
     }
+    if (ready > 0) lines.add('  ${_tr("Rozkrój sztang z rzazem znajdziesz w projekcie CUT.", "Open the CUT project for a bar layout including saw kerf.")}');
 
     if (!includeSupplement) return lines;
 
@@ -5277,8 +5245,8 @@ class _IsoState extends State<_IsoNotebookContent>
         final active = nextPipe;
         visited.add(active);
         final other = (active.a - current).distance < tol ? active.b : active.a;
-        final b = _breakdown(active);
-        final cut = b == null || b.axial.missing.isNotEmpty ? double.nan : b.cutMm;
+        final row = _checkedCuts[active]!;
+        final cut = row.issue == null ? row.breakdown!.cutMm : double.nan;
         final dn = _inferredDnFor(active);
         final cutStr = cut.isFinite && cut >= 0 ? '${_fmtMm(cut)} mm' : '—';
         out.add('    ${isPl ? "Rura" : "Pipe"} ${sequenceNumbers[active]}'
@@ -5349,8 +5317,9 @@ class _IsoState extends State<_IsoNotebookContent>
     final pipeLenByDn = <String, double>{};
     for (final seg in _pipes) {
       if (seg.calc == null) continue;
-      final cut = _resolvedCut(seg);
-      if (!cut.isFinite || cut < 0) continue;
+      final row = _checkedCuts[seg]!;
+      if (row.issue != null) continue;
+      final cut = row.breakdown!.cutMm;
       final dn = _inferredDnFor(seg);
       final key = dn != null ? 'DN$dn' : '-';
       pipeLenByDn[key] = (pipeLenByDn[key] ?? 0) + cut;
@@ -5442,22 +5411,27 @@ class _IsoState extends State<_IsoNotebookContent>
     // dimension too and `_drawDim` renders them, so a pipes-only map would
     // leave those labels with no value to draw.
     final cutBySeg = <_Seg, double>{};
-    // Pipes whose number is on the drawing but must not be trusted yet: a
-    // reference never picked at a flange / valve, a header drawn in two at an
-    // olet. Painted with "?" so the fitter does not saw from them.
     final doubtful = <_Seg>{};
-    var missingTakeout = false;
+    var hasUnconfirmedCuts = false;
+    final checked = _checkedCuts;
     for (final it in _items) {
       if (it is! _Seg || it.calc == null) continue;
-      final b = _breakdown(it);
-      cutBySeg[it] = b?.cutMm ?? double.nan;
-      if (it.t == _Tool.pipe && b != null && b.axial.missing.isNotEmpty) missingTakeout = true;
-      if (b != null &&
-          (b.refUnconfirmed || b.axial.oletHeaderEnds.isNotEmpty || b.axial.missing.isNotEmpty)) {
-        doubtful.add(it);
+      final row = checked[it];
+      if (row == null) {
+        cutBySeg[it] = _breakdown(it)?.cutMm ?? double.nan;
+        continue;
+      }
+      if (row.issue != null) {
+        cutBySeg[it] = double.nan;
+        if (!it.calc!.isReference) {
+          doubtful.add(it);
+          hasUnconfirmedCuts = true;
+        }
+      } else {
+        cutBySeg[it] = row.breakdown!.cutMm;
       }
     }
-    return (cutBySeg, doubtful, missingTakeout);
+    return (cutBySeg, doubtful, hasUnconfirmedCuts);
   }
 
   /// Render the complete drawing independently of the zoom, pan and phone size.
@@ -5484,11 +5458,11 @@ class _IsoState extends State<_IsoNotebookContent>
     final drawing = bounds.inflate(64);
     const size = Size(1060, 650);
     final scale = math.min(size.width / drawing.width, size.height / drawing.height);
-    final (cuts, doubtful, missingTakeout) = _drawingDimensions();
+    final (cuts, doubtful, hasUnconfirmedCuts) = _drawingDimensions();
     final painter = _Painter(
       items: _items, version: _version, dragA: null, dragB: null, tool: _tool, s: _s,
       cs: const ColorScheme.light(primary: Color(0xFF184A70), secondary: Color(0xFF39566D)),
-      mapping: _currentMapping, projectName: _projectName, cutBySeg: cuts, doubtful: doubtful, missingTakeout: missingTakeout,
+      mapping: _currentMapping, projectName: _projectName, cutBySeg: cuts, doubtful: doubtful, hasUnconfirmedCuts: hasUnconfirmedCuts,
       missingDimLabel: _tr('brak wymiaru', 'no dimension'),
       paperMode: true, printMode: true, showStatusBox: false, showColorLegend: false,
       viewScale: scale, viewOffset: size.center(Offset.zero) - drawing.center * scale,
@@ -5606,52 +5580,7 @@ class _IsoState extends State<_IsoNotebookContent>
       final pipes = _pipes;
       if (pipes.isNotEmpty) {
         buf.writeln(_tr('CUT LIST', 'CUT LIST'));
-        var n = 0;
-        for (final s in pipes) {
-          n++;
-          final c = s.calc;
-          if (c == null) {
-            buf.writeln('  $n. ${_tr('(bez wymiaru)', '(no dimension)')}');
-            continue;
-          }
-          // Was `c.cutMm` — the clipboard summary reported the pre-engine
-          // number while the "Suma CUT" line right below it came from
-          // `_totalMm` (the engine). The two disagreed by every automatic
-          // take-out on the drawing.
-          final breakdown = _breakdown(s);
-          final cut = breakdown?.cutMm ?? double.nan;
-          final cutStr = c.isReference
-              ? _tr('(wymiar odniesienia)', '(reference dimension)')
-              : breakdown != null && breakdown.axial.missing.isNotEmpty
-                  ? _tr('(brak wymiaru kształtki)', '(missing fitting dimension)')
-                  : cut.isFinite
-                  ? '${cut.toStringAsFixed(1)} mm'
-                  : _tr('(nieczytelne)', '(unreadable)');
-          if (c.hasDeducts) {
-            buf.writeln('  $n. ${_tr('ISO', 'ISO')}: ${c.iso}');
-            for (final d in c.deducts) {
-              final tag = d.name.isEmpty ? '?' : d.name;
-              buf.writeln('       − $tag: ${d.value}');
-            }
-            buf.writeln('     ${_tr('CUT', 'CUT')}: $cutStr');
-          } else {
-            buf.writeln('  $n. ${c.iso}'
-                '${cut.isFinite ? ' = $cutStr' : ''}');
-          }
-        }
-        buf.writeln('  ${'─' * 24}');
-        buf.writeln('  ${_tr('Suma CUT', 'Total CUT')}: '
-            '${_cutTotalText(_totalMm)}');
-        // P0r-01: Surface the count of excluded segments so the welder
-        // knows the headline total is exclusive — without this the missing
-        // rows look like the math just disagrees with the visible drawing.
-        final invalidCount = _invalidPipeCount;
-        if (invalidCount > 0) {
-          buf.writeln('  ${_tr(
-            '⚠ $invalidCount odcinek/odcinki do sprawdzenia — wymiary nieczytelne lub ujemne, wyłączone z sumy.',
-            '⚠ $invalidCount segment(s) need checking — unreadable or negative cuts excluded from total.',
-          )}');
-        }
+        buf.writeln(_cutListLines(includeSupplement: false).join('\n'));
         buf.writeln('');
       }
 
@@ -6055,10 +5984,6 @@ class _IsoState extends State<_IsoNotebookContent>
     final lines = _cutListLines();
     if (lines.isEmpty) return;
     final plan = _planCuts(_pipes);
-    final reviewed = [
-      for (final pipe in plan.segments)
-        '${pipe.label} · ISO ${_fmtMm(pipe.isoMm)} mm · CUT ${_fmtMm(pipe.cutMm)} mm',
-    ];
     final missingByReason = <String, List<String>>{};
     for (final pipe in plan.skipped) {
       final reason = _tr(pipe.reason.pl, pipe.reason.en);
@@ -6110,7 +6035,7 @@ class _IsoState extends State<_IsoNotebookContent>
                           tooltip: _tr('Kopiuj', 'Copy'),
                           onPressed: () async {
                             await Clipboard.setData(
-                              ClipboardData(text: (pending.isEmpty ? lines : [...reviewed, pendingTitle, ...pending]).join('\n')),
+                              ClipboardData(text: lines.join('\n')),
                             );
                             if (!ctx2.mounted) return;
                             ScaffoldMessenger.of(ctx2).showSnackBar(SnackBar(
@@ -6849,21 +6774,16 @@ class _IsoState extends State<_IsoNotebookContent>
   Widget build(BuildContext context) {
     _debugBuilds++;
     final cs = Theme.of(context).colorScheme;
-    // Single pass over _items for everything the summary bar + appbar need.
-    // _pipes/_dimensionedCount/_totalMm each walk _items independently and
-    // _totalMm additionally re-walks _items per pipe inside _resolvedCut,
-    // so calling all three in build() used to be quadratic-ish on every frame.
+    // The title block, pipe labels and summary share the same approved cuts.
     final pipes = _pipes;
     final pipeCount = pipes.length;
-    final (cutBySeg, doubtful, missingTakeout) = _drawingDimensions();
+    final (cutBySeg, doubtful, hasUnconfirmedCuts) = _drawingDimensions();
     int dimensioned = 0;
     double totalMm = 0;
     for (final s in pipes) {
       final v = cutBySeg[s];
       if (v == null) continue; // undimensioned
       dimensioned++;
-      // Match `_totalMm`: a negative or non-finite row is excluded from the
-      // headline and counted by `_invalidPipeCount` instead.
       if (v.isFinite && v >= 0) totalMm += v;
     }
     final hasComp = _items.any((it) => it is _Comp || it is _Note);
@@ -6946,7 +6866,7 @@ class _IsoState extends State<_IsoNotebookContent>
                                   projectName: _projectName,
                                   cutBySeg: cutBySeg,
                                   doubtful: doubtful,
-                                  missingTakeout: missingTakeout,
+                                  hasUnconfirmedCuts: hasUnconfirmedCuts,
                                   missingDimLabel: _tr('brak wymiaru', 'no dimension'),
                                   // Ghost extension shows which iso axis the snap is
                                   // locked to — only meaningful for the pipe tool with
@@ -7035,7 +6955,7 @@ class _IsoState extends State<_IsoNotebookContent>
               onCutList: _showCutListResult,
               showAdd: pipeCount > 0 || _items.isNotEmpty || _hintHidden,
               dimensioned: dimensioned,
-              totalCut: missingTakeout
+              totalCut: hasUnconfirmedCuts
                   ? _tr('do uzupełnienia', 'incomplete') : _cutTotalText(totalMm),
               cs: cs,
             ),
@@ -7633,7 +7553,7 @@ class _Painter extends CustomPainter {
   /// never picked at a flange / valve, a header drawn in two at an olet):
   /// painted in the warning colour with a "?".
   final Set<_Seg> doubtful;
-  final bool missingTakeout;
+  final bool hasUnconfirmedCuts;
 
   /// Localised "no dimension" tag for a fitting whose take-out is unknown.
   /// Painters have no BuildContext, so the string is resolved by the caller.
@@ -7651,7 +7571,7 @@ class _Painter extends CustomPainter {
     required this.projectName,
     required this.cutBySeg,
     this.doubtful = const {},
-    this.missingTakeout = false,
+    this.hasUnconfirmedCuts = false,
     required this.missingDimLabel,
     this.axisLock = false,
     this.showStatusBox = true,
@@ -7793,7 +7713,7 @@ class _Painter extends CustomPainter {
         // Same engine result the cut list and the summary bar print. The
         // legacy `c.cutMm` shortcut here is what made the title block on the
         // exported PDF disagree with the table printed beneath it. Negative /
-        // non-finite rows are excluded exactly as `_totalMm` excludes them.
+        // non-finite rows are excluded from the printed total.
         final v = cutBySeg[it];
         if (v != null && v.isFinite && v >= 0) total += v;
       } else if (it is _Comp) {
@@ -7811,7 +7731,7 @@ class _Painter extends CustomPainter {
       (projectName.isEmpty ? 'ISO' : 'LINE', projectName.isEmpty ? '—' : projectName),
       ('DATE', dateStamp),
       ('SEG', '$dimensioned / $pipeCount'),
-      ('CUT', missingTakeout ? '—' : '${total.toStringAsFixed(0)} mm'),
+      ('CUT', hasUnconfirmedCuts ? '—' : '${total.toStringAsFixed(0)} mm'),
       ('BOM', '$compCount'),
     ];
 
@@ -8439,7 +8359,7 @@ class _Painter extends CustomPainter {
       final raw = c.iso.trim();
       final shown =
           raw.isEmpty ? '?' : (raw.length > 12 ? '${raw.substring(0, 11)}…' : raw);
-      label = '⚠ $shown';
+      label = 'ISO $shown · ?';
     } else {
       label = cutMm == cutMm.roundToDouble()
           ? cutMm.toStringAsFixed(0)
