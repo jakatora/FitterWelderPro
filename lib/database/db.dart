@@ -92,7 +92,8 @@ class AppDatabase {
   // v32: qualification certificates belong to account/guest; confirmations follow their parent.
   // v33: coupon log and WPS library belong to account/guest; their history /
   //   versions follow the parent row (CouponDao / WpsDao).
-  static const int _dbVersion = 34;
+  // v35: required reading at the gauge, captured with the pressure test.
+  static const int _dbVersion = 35;
 
   /// The schema version [get] opens the database at.
   ///
@@ -558,6 +559,10 @@ CREATE TABLE IF NOT EXISTS projects (
             db, table, 'owner_scope', "TEXT NOT NULL DEFAULT 'guest'");
       }
       await _ensureLibraryOwnerUnique(db);
+    }
+
+    if (oldVersion < 35) {
+      await _ensureColumn(db, 'hydrotest_records', 'gauge_target_bar', 'REAL');
     }
 
     // Last, now that every column the indexes reference exists.
@@ -1172,6 +1177,7 @@ CREATE TABLE IF NOT EXISTS hydrotest_records (
   design_bar REAL,
   factor REAL,
   test_pressure_bar REAL,
+  gauge_target_bar REAL,
   volume_l REAL,
   notes TEXT,
   created_at INTEGER,

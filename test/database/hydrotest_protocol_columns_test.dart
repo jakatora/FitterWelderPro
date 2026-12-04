@@ -24,6 +24,22 @@ void main() {
     expect(AppDatabase.schemaVersion, greaterThanOrEqualTo(19));
   });
 
+  test('migracja 34 → 35 zachowuje wcześniejszy protokół bez korekty', () async {
+    final db = await AppDatabase.get();
+    const id = 'legacy-pressure-v34';
+    await db.execute('ALTER TABLE hydrotest_records DROP COLUMN gauge_target_bar');
+    await db.insert('hydrotest_records', {
+      'id': id, 'test_pressure_bar': 15.0, 'notes': 'Archiwum QC',
+    });
+    await AppDatabase.migrate(db, 34, 35);
+    await AppDatabase.migrate(db, 34, 35);
+    final row = (await db.query('hydrotest_records', where: 'id = ?', whereArgs: [id])).single;
+    expect(row.containsKey('gauge_target_bar'), isTrue);
+    expect(row['gauge_target_bar'], isNull);
+    expect(row['test_pressure_bar'], 15);
+    expect(row['notes'], 'Archiwum QC');
+  });
+
   test('HydrotestDao zapisuje i odczytuje metadane protokołu', () async {
     const meta = HydrotestProtocolMeta(
       company: 'Montaż Rur Sp. z o.o.',

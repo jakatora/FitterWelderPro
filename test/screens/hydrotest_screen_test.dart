@@ -272,6 +272,40 @@ void main() {
         findsNothing);
   });
 
+  for (final onlyLowPoint in [true, false]) {
+    testWidgets('zapis odczytu manometru z poprawką wysokości: '
+        'tylko dolny punkt = $onlyLowPoint', (tester) async {
+      await _pump(tester);
+      await _enter(tester, 'Design pressure (bar)', '10');
+      if (!onlyLowPoint) {
+        await _enter(tester, 'Highest point above gauge (m)', '10');
+      }
+      await _enter(tester, 'Lowest point below gauge (m)', '5');
+      await _tapText(tester, 'Save test');
+      expect(tester.takeException(), isNull);
+      final line = onlyLowPoint ? 'QA-LOW-ONLY' : 'QA-HEAD';
+      await _enter(tester, 'System / line *', line);
+      await _enter(tester, 'Start pressure (bar)', '15.5');
+      await _tapText(tester, 'PASS');
+      await tester.ensureVisible(find.text('Save'));
+      await tester.tap(find.text('Save'));
+      await tester.pump();
+      for (var i = 0; i < 3; i++) {
+        await flushTestDatabase(tester);
+        await tester.pump();
+      }
+      final rows = await tester.runAsync(() => HydrotestDao().listAll());
+      final record = rows!.singleWhere((r) => r.systemName == line);
+      expect(record.testPressureBar, 15);
+      expect(record.notes, contains(onlyLowPoint ? '15.49 bar' : '16.47 bar'));
+      expect(hydrotestPassNotCompliant(record), !onlyLowPoint);
+      if (!onlyLowPoint) {
+        expect(hydrotestStartPressureNote(record), contains('15.98 bar'));
+      }
+      await tester.pumpAndSettle();
+    });
+  }
+
   testWidgets('arkusz: PASS przy ciśnieniu < Pt → ostrzeżenie i oznaczenie '
       'na protokole', (tester) async {
     await _pump(tester);

@@ -58,6 +58,19 @@ void main() {
     expect(formatHydrotestMagnitude(0), '0.0');
   });
 
+  test('stary protokół odtwarza zapisany odczyt manometru', () {
+    const historical = 'Słup wody / water column: najwyższy punkt 10.0 m nad '
+        'manometrem — wymagany odczyt ≥ 15.98 bar; najniższy punkt 16.47 bar. / '
+        'highest point 10.0 m above the gauge — required reading ≥ 15.98 bar.';
+    final r = _rec(pressureStartBar: 15.5, notes: '$historical\nPodpis QC');
+    expect(hydrotestRequiredGaugeBar(r), 15.98);
+    expect(hydrotestPassNotCompliant(r), isTrue);
+    expect(hydrotestRequiredGaugeBar(_rec(notes: 'wymagany odczyt ≥ 20.00 bar')), 15);
+    expect(hydrotestRequiredGaugeBar(_rec(notes: historical.replaceFirst('15.98', '99.00'))), 15);
+    final structured = HydrotestRecord.fromRow({...r.toRow(), 'gauge_target_bar': 15.980665});
+    expect(hydrotestRequiredGaugeBar(structured), 15.980665);
+  });
+
   group('value formatting', () {
     test('a value that was never measured prints as an em dash, not zero', () {
       // The whole point of the nullable fields: "0.00 bar" would read as a

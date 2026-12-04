@@ -1249,7 +1249,7 @@ class _HydrotestScreenState extends State<_HydrotestBody>
                           stressRatio: ratioInput,
                           volL: volL,
                           head: head,
-                          highM: highM,
+                          highM: highM ?? 0,
                         ),
                 icon: const Icon(Icons.assignment_turned_in_outlined, size: 18),
                 label: Text(_tr('Zapisz próbę', 'Save test')),
@@ -1308,7 +1308,7 @@ class _HydrotestScreenState extends State<_HydrotestBody>
     required double? stressRatio,
     required double? volL,
     required HydrostaticHeadResult? head,
-    required double? highM,
+    required double highM,
   }) async {
     if (calc == null) return;
     Haptic.tap();
@@ -1337,7 +1337,7 @@ class _HydrotestScreenState extends State<_HydrotestBody>
           headNote: head == null
               ? null
               : 'Słup wody / water column: najwyższy punkt '
-                  '${highM!.toStringAsFixed(1)} m nad manometrem — wymagany '
+                  '${highM.toStringAsFixed(1)} m nad manometrem — wymagany '
                   'odczyt ≥ ${head.gaugeReadingBar.toStringAsFixed(2)} bar; '
                   'najniższy punkt ${head.lowestPointBar.toStringAsFixed(2)} bar. / '
                   'highest point ${highM.toStringAsFixed(1)} m above the gauge — '
@@ -1372,6 +1372,7 @@ class _HydrotestScreenState extends State<_HydrotestBody>
       // 1.8, not the bare 1.5 that no longer produces the printed pressure.
       factor: calc.effectiveFactor,
       testPressureBar: calc.testPressureBar,
+      gaugeTargetBar: head?.gaugeReadingBar ?? calc.testPressureBar,
       volumeL: volL,
       notes: draft.notes,
       // Protocol fields — schema v19 columns (hydrotest_protocol_meta.dart).
@@ -3148,8 +3149,17 @@ class _HydrotestRegisterTile extends StatelessWidget {
   Widget build(BuildContext context) {
     String tr(String pl, String en) => context.tr(pl: pl, en: en);
     final passed = record.passed;
-    final ink = passed ? _kGreen : _kRed;
+    final pressureWarning = hydrotestPassNotCompliant(record);
+    final (ink, icon) = switch ((passed, pressureWarning)) {
+      (false, _) => (_kRed, Icons.cancel_outlined),
+      (true, true) => (_kRed, Icons.warning_amber_rounded),
+      _ => (_kGreen, Icons.check_circle_outline),
+    };
     final system = record.systemName.trim();
+    String localBar(double value) => (AppLanguageController.isEnglish
+        ? value.toStringAsFixed(2)
+        : value.toStringAsFixed(2).replaceAll('.', ','));
+    final required = hydrotestRequiredGaugeBar(record);
     final minHold = formatHydrotestHold(hydrotestMinHoldMinutes(record));
     final details = <String>[
       if (record.date.trim().isNotEmpty) record.date.trim(),
@@ -3157,7 +3167,30 @@ class _HydrotestRegisterTile extends StatelessWidget {
         '${record.testPressureBar!.toStringAsFixed(1)} bar',
       if (record.holdMinutes != null)
         '${record.holdMinutes!.toStringAsFixed(0)} min',
-      if (record.volumeL != null) '${formatHydrotestMagnitude(record.volumeL!)} L',
+      if (record.volumeL != null)
+        '${formatHydrotestMagnitude(record.volumeL!)} L',
+    ];
+
+    final compact =
+        MediaQuery.sizeOf(context).width < 400 ||
+        MediaQuery.textScalerOf(context).scale(14) > 18;
+    final actions = <Widget>[
+      IconButton(
+        icon: const Icon(
+          Icons.picture_as_pdf_outlined,
+          size: 20,
+          color: _kBlue,
+        ),
+        tooltip: tr('Protokół PDF', 'PDF protocol'),
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+        onPressed: busy ? null : onShare,
+      ),
+      IconButton(
+        icon: const Icon(Icons.delete_outline, size: 20, color: _kMuted),
+        tooltip: tr('Usuń', 'Delete'),
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+        onPressed: busy ? null : onDelete,
+      ),
     ];
 
     return Container(
@@ -3167,69 +3200,84 @@ class _HydrotestRegisterTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: ink.withValues(alpha: 0.3)),
       ),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 44,
-            height: 44,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: ink.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(
-              passed ? Icons.check_circle_outline : Icons.cancel_outlined,
-              color: ink,
-              size: 22,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  system.isEmpty ? tr('(bez systemu)', '(no system)') : system,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF203039)),
+          Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: ink.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  details.join('  ·  '),
-                  style: const TextStyle(fontSize: 11, color: _kMuted),
-                ),
-                // A short hold is the most common reason a filed test does not
-                // survive review, so it is flagged in the list too — not only
-                // on the printed protocol.
-                if (!hydrotestMeetsMinimumHold(record))
-                  Padding(
-                    padding: const EdgeInsets.only(top: 3),
-                    child: Text(
-                      tr('czas wytrzymania < $minHold',
-                          'hold time < $minHold'),
-                      style: const TextStyle(fontSize: 10, color: _kOrange),
+                child: Icon(icon, color: ink, size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      system.isEmpty
+                          ? tr('(bez systemu)', '(no system)')
+                          : system,
+                      maxLines: compact ? 3 : 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF203039),
+                      ),
                     ),
-                  ),
-              ],
-            ),
+                    const SizedBox(height: 3),
+                    Text(
+                      details.join('  ·  '),
+                      style: const TextStyle(fontSize: 11, color: _kMuted),
+                    ),
+                    if (pressureWarning)
+                      Text(
+                        tr(
+                          'PASS · ciśnienie poza zakresem',
+                          'PASS · pressure outside required range',
+                        ),
+                        style: const TextStyle(fontSize: 12, color: _kRed),
+                      ),
+                    if (pressureWarning &&
+                        required != null &&
+                        hydrotestPressureIssues(record)
+                            .contains(RecordedPressureIssue.startBelowRequired))
+                      Text(
+                        tr(
+                          'Manometr ${localBar(record.pressureStartBar!)} bar · min. ${localBar(required)} bar',
+                          'Gauge ${localBar(record.pressureStartBar!)} bar · min. ${localBar(required)} bar',
+                        ),
+                        style: const TextStyle(fontSize: 11, color: _kMuted),
+                      ),
+                    // A short hold is the most common reason a filed test does not
+                    // survive review, so it is flagged in the list too — not only
+                    // on the printed protocol.
+                    if (!hydrotestMeetsMinimumHold(record))
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          tr(
+                            'czas wytrzymania < $minHold',
+                            'hold time < $minHold',
+                          ),
+                          style: const TextStyle(fontSize: 10, color: _kOrange),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (!compact) ...actions,
+            ],
           ),
-          IconButton(
-            icon: const Icon(Icons.picture_as_pdf_outlined,
-                size: 20, color: _kBlue),
-            tooltip: tr('Protokół PDF', 'PDF protocol'),
-            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            onPressed: busy ? null : onShare,
-          ),
-          IconButton(
-            icon: const Icon(Icons.delete_outline, size: 20, color: _kMuted),
-            tooltip: tr('Usuń', 'Delete'),
-            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            onPressed: busy ? null : onDelete,
-          ),
+          if (compact)
+            Row(mainAxisAlignment: MainAxisAlignment.end, children: actions),
         ],
       ),
     );

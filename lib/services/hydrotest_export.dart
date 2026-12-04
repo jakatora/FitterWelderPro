@@ -196,13 +196,33 @@ String? hydrotestDropNote(HydrotestRecord r) {
       'on a PASS result — justify it in the notes (e.g. temperature change).';
 }
 
+// Before schema v35 the application wrote its gauge target only in the
+// bilingual water-column note. Read that exact generated line for reprints.
+final _legacyWaterHead = RegExp(
+  r'^Słup wody / water column: najwyższy punkt [0-9]+\.[0-9] m nad manometrem — '
+  r'wymagany odczyt ≥ ([0-9]+\.[0-9]{2}) bar; najniższy punkt [0-9]+\.[0-9]{2} bar\. / '
+  r'highest point [0-9]+\.[0-9] m above the gauge — required reading ≥ \1 bar\.$',
+);
+
+double? hydrotestRequiredGaugeBar(HydrotestRecord r) {
+  final pt = r.testPressureBar;
+  if (hydrotestPreset(r).isPneumatic) return pt;
+  var target = r.gaugeTargetBar;
+  if (target == null && r.notes.startsWith('Słup wody / water column:')) {
+    final match = _legacyWaterHead.firstMatch(r.notes.split('\n').first);
+    target = double.tryParse(match?.group(1) ?? '');
+  }
+  if (target == null || !target.isFinite || target <= 0) return pt;
+  return pt != null && pt > target ? pt : target;
+}
+
 /// Start pressure vs the calculated test pressure (and, for a pneumatic
 /// test, vs its upper limit 1.33·P).
 List<RecordedPressureIssue> hydrotestPressureIssues(HydrotestRecord r) =>
     checkRecordedStartPressure(
       preset: hydrotestPreset(r),
       startBar: r.pressureStartBar,
-      requiredBar: r.testPressureBar,
+      requiredBar: hydrotestRequiredGaugeBar(r),
       designBar: r.designBar,
     );
 
@@ -219,11 +239,15 @@ String? hydrotestStartPressureNote(HydrotestRecord r) {
   final start = r.pressureStartBar!.toStringAsFixed(2);
   final parts = <String>[];
   if (issues.contains(RecordedPressureIssue.startBelowRequired)) {
-    final pt = r.testPressureBar!.toStringAsFixed(2);
-    parts.add('UWAGA: ciśnienie początkowe $start bar < ciśnienie próby Pt '
+    final target = hydrotestRequiredGaugeBar(r)!;
+    final pt = target.toStringAsFixed(2);
+    final corrected = target != r.testPressureBar;
+    final pl = corrected ? 'wymagany odczyt manometru' : 'ciśnienie próby Pt';
+    final en = corrected ? 'required gauge reading' : 'test pressure Pt';
+    parts.add('UWAGA: ciśnienie początkowe $start bar < $pl '
         '$pt bar — próba wykonana poniżej wymaganego ciśnienia'
         '${r.passed ? '; wynik PASS NIE SPEŁNIA wymagania normy' : ''}. / '
-        'WARNING: start pressure $start bar < test pressure Pt $pt bar — the '
+        'WARNING: start pressure $start bar < $en $pt bar — the '
         'test was run below the required pressure'
         '${r.passed ? '; the PASS result DOES NOT MEET the code' : ''}.');
   }
@@ -507,6 +531,9 @@ class HydrotestExport {
                   : '${record.factor!.toStringAsFixed(3)} ×'),
           _row('Ciśnienie próbne (obliczone) — Test pressure (calculated)',
               formatHydrotestPressure(record.testPressureBar)),
+          if (hydrotestRequiredGaugeBar(record) != record.testPressureBar)
+            _row('Wymagany odczyt manometru — Required gauge reading',
+                formatHydrotestPressure(hydrotestRequiredGaugeBar(record))),
         ]),
         if (notesText.isNotEmpty) ...[
           pw.SizedBox(height: 10),
@@ -635,9 +662,9 @@ class HydrotestExport {
                       fontWeight: pw.FontWeight.bold,
                       color: _kInk)),
               pw.Text(
-                r.passed ? 'PASS — POZYTYWNY' : 'FAIL — NEGATYWNY',
+                notCompliant ? 'PASS' : (r.passed ? 'PASS — POZYTYWNY' : 'FAIL — NEGATYWNY'),
                 style: pw.TextStyle(
-                    fontSize: 16, fontWeight: pw.FontWeight.bold, color: ink),
+                    fontSize: notCompliant ? 11 : 16, fontWeight: pw.FontWeight.bold, color: ink),
               ),
             ],
           ),
@@ -645,11 +672,9 @@ class HydrotestExport {
             pw.Padding(
               padding: const pw.EdgeInsets.only(top: 4),
               child: pw.Text(
-                'NIEZGODNY Z NORMĄ: ciśnienie próby nie spełnia wymagania — '
-                'patrz uwagi. / NOT CODE-COMPLIANT: the test pressure does '
-                'not meet the requirement — see notes.',
+                'Ciśnienie poza zakresem / Pressure outside required range',
                 style: pw.TextStyle(
-                    fontSize: 9, fontWeight: pw.FontWeight.bold, color: ink),
+                    fontSize: 15, fontWeight: pw.FontWeight.bold, color: ink),
               ),
             ),
         ],

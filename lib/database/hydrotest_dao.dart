@@ -120,6 +120,9 @@ class HydrotestRecord {
   /// Test pressure in bar = [designBar] × [factor] (calculator snapshot).
   final double? testPressureBar;
 
+  /// Calculated minimum at the gauge, including the entered water head.
+  final double? gaugeTargetBar;
+
   /// Internal line capacity in litres from the entered geometry (calculator snapshot).
   final double? volumeL;
 
@@ -154,6 +157,7 @@ class HydrotestRecord {
     this.designBar,
     this.factor,
     this.testPressureBar,
+    this.gaugeTargetBar,
     this.volumeL,
     this.notes = '',
     this.meta = const HydrotestProtocolMeta(),
@@ -208,6 +212,7 @@ class HydrotestRecord {
         'design_bar': designBar,
         'factor': factor,
         'test_pressure_bar': testPressureBar,
+        'gauge_target_bar': gaugeTargetBar,
         'volume_l': volumeL,
         'notes': notes,
         'created_at': createdAt,
@@ -235,6 +240,7 @@ class HydrotestRecord {
         designBar: _d(r['design_bar']),
         factor: _d(r['factor']),
         testPressureBar: _d(r['test_pressure_bar']),
+        gaugeTargetBar: _d(r['gauge_target_bar']),
         volumeL: _d(r['volume_l']),
         notes: (r['notes'] as String?) ?? '',
         createdAt: (r['created_at'] as num?)?.toInt() ?? 0,
