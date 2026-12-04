@@ -521,6 +521,23 @@ void main() {
         4500);
   });
 
+  test('akord za spoinę zachowuje wartość i wskazuje brakujące średnice', () {
+    final noOd = _w('W-01', 'JK', '2026-10-14', od: '');
+    final known = _w('W-02', 'JK', '2026-10-14', od: '60.3');
+    final rates = const PieceworkRates(mode: PieceworkMode.weld, rateGrosze: 1875);
+    for (final (second, pl, en) in [
+      (noOd.copyWith(weldNo: 'W-02'), 'DI nieznane (brak OD)', 'DI unknown (no OD)'),
+      (known, '2 DI (1 z 2 spoin)', '2 DI (1 of 2 welds)'),
+    ]) {
+      final result = computePiecework(entries: [noOd, second], rates: rates,
+          range: pieceworkRange(PieceworkPeriod.today, _clock()));
+      expect(result.baseGrosze, 3750);
+      expect(pieceworkDiText(result, en: false), pl);
+      final report = PieceworkReport(result: result, generatedAt: _clock());
+      expect(PieceworkExport.factRows(report, en: true), contains(('Welds', '2 · $en')));
+    }
+  });
+
   test('PDF: „≈" przy przybliżonym DI w faktach i w tabeli spoin', () {
     final result = computePiecework(
       entries: [

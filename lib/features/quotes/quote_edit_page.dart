@@ -204,6 +204,8 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
   @override
   Widget build(BuildContext context) {
     final result = computeQuote(_q);
+    final scrollTabs = MediaQuery.sizeOf(context).width <
+        360 * MediaQuery.textScalerOf(context).scale(14) / 14;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
@@ -244,7 +246,8 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
           actions: [HelpButton(help: kHelpQuotes)],
           bottom: TabBar(
             controller: _tabs,
-            isScrollable: false,
+            isScrollable: scrollTabs,
+            tabAlignment: scrollTabs ? TabAlignment.start : TabAlignment.fill,
             tabs: [
               Tab(text: context.tr(pl: 'Dane', en: 'Details')),
               Tab(

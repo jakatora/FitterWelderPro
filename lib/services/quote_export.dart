@@ -68,8 +68,10 @@ String buildQuoteShareText({
     b.writeln('• ${j.joint.count} × ${jointTitle(j.joint, en: en)}');
   }
   for (final e in quote.extras) {
-    if (e.description.trim().isEmpty) continue;
-    b.writeln('• ${e.description.trim()} — ${formatQty(e.quantity)} ${e.unit}');
+    final label = e.description.trim().isEmpty
+        ? (en ? 'Additional item' : 'Pozycja dodatkowa')
+        : e.description.trim();
+    b.writeln('• $label — ${formatQuoteInput(e.quantity, en: en)} ${e.unit}');
   }
   b.writeln();
   b.writeln('${en ? 'Net' : 'Netto'}: ${formatPln(result.netGrosze)}');
@@ -295,15 +297,13 @@ class QuoteExport {
                   align: pw.TextAlign.right),
             ],
           ]),
-        for (final (i, e) in quote.extras
-            .where((e) => e.description.trim().isNotEmpty)
-            .indexed)
+        for (final (i, e) in quote.extras.indexed)
           pw.TableRow(children: [
             cell('${valid.length + i + 1}'),
-            cell(e.description.trim()),
+            cell(e.description.trim().isEmpty ? t('Pozycja dodatkowa', 'Additional item') : e.description.trim()),
             cell(''),
             cell(''),
-            cell('${formatQty(e.quantity)} ${e.unit}',
+            cell('${formatQuoteInput(e.quantity, en: en)} ${e.unit}',
                 align: pw.TextAlign.right),
             if (internal) ...[cell(''), cell('')],
           ]),

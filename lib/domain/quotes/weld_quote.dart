@@ -15,6 +15,7 @@ library;
 import 'dart:convert';
 
 import 'quote_process.dart';
+import 'quote_rounding.dart';
 import 'weld_geometry.dart';
 
 /// Materiał podstawowy — gęstość stopiwa i typowe ceny spoiw.
@@ -779,6 +780,7 @@ class WeldQuote {
   /// Liczba spawaczy w brygadzie — tylko do czasu realizacji w dniach.
   final int crew;
 
+  final QuoteRounding rounding;
   final QuoteStatus status;
   final QuoteRates rates;
   final List<QuoteJoint> joints;
@@ -801,6 +803,7 @@ class WeldQuote {
     this.site = QuoteSite.shop,
     this.purge = false,
     this.crew = 1,
+    this.rounding = QuoteRounding.decimal,
     this.status = QuoteStatus.draft,
     this.rates = const QuoteRates(),
     this.joints = const [],
@@ -824,6 +827,7 @@ class WeldQuote {
     bool? purge,
     int? crew,
     QuoteStatus? status,
+    QuoteRounding? rounding,
     QuoteRates? rates,
     List<QuoteJoint>? joints,
     List<QuoteExtra>? extras,
@@ -845,6 +849,7 @@ class WeldQuote {
         purge: purge ?? this.purge,
         crew: crew ?? this.crew,
         status: status ?? this.status,
+        rounding: rounding ?? this.rounding,
         rates: rates ?? this.rates,
         joints: joints ?? this.joints,
         extras: extras ?? this.extras,
@@ -856,6 +861,7 @@ class WeldQuote {
   /// Treść wyceny (bez kolumn indeksowych) — kolumna `data_json`.
   Map<String, Object?> toJson() => {
         'v': 1,
+        'rounding': rounding.name,
         'notes': notes,
         'validity': validityDays,
         'material': material.code,
@@ -913,6 +919,7 @@ class WeldQuote {
     }
     return WeldQuote(
       id: r['id'] as String,
+      rounding: data['rounding'] == 'decimal' ? QuoteRounding.decimal : QuoteRounding.legacy,
       number: _str(r['number']),
       title: _str(r['title']),
       client: _str(r['client']),

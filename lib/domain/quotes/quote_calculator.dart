@@ -28,6 +28,7 @@ import 'dart:math' as math;
 import '../../data/pipe_schedules.dart';
 import '../welder_pipes/purge_estimate.dart';
 import 'quote_process.dart';
+import 'quote_rounding.dart';
 import 'weld_geometry.dart';
 import 'weld_quote.dart';
 
@@ -262,16 +263,16 @@ class QuoteResult {
 }
 
 /// Grosze z kwoty w złotych (zaokrąglenie połówek od zera).
-int toGrosze(double zl) => zl.isFinite ? (zl * 100).round() : 0;
+int toGrosze(double zl) => QuoteRounding.decimal.cost(1, zl);
 
 /// Mnożenie ilości przez cenę prosto do groszy — bez pośredniego
 /// zaokrąglania ilości.
 int costGrosze(double quantity, double unitPriceZl) =>
-    toGrosze(quantity * unitPriceZl);
+    QuoteRounding.decimal.cost(quantity, unitPriceZl);
 
 /// `25` (procent) od kwoty w groszach, zaokrąglone do grosza.
 int percentOf(int grosze, double percent) =>
-    percent.isFinite ? (grosze * percent / 100).round() : 0;
+    QuoteRounding.decimal.percent(grosze, percent);
 
 /// „1 1/4" → 1.25; „1/2" → 0.5; „24" → 24.
 double? parseNps(String nps) {
@@ -502,7 +503,7 @@ QuoteResult computeQuote(WeldQuote quote) {
   // ── Koszty bezpośrednie, grosze ──────────────────────────────────────────
   final fillerCosts = <QuoteProcess, int>{
     for (final e in byProcess.entries)
-      e.key: costGrosze(e.value.fillerKg, rates.fillerPriceOf(e.key)),
+      e.key: quote.rounding.cost(e.value.fillerKg, rates.fillerPriceOf(e.key)),
   };
   var shieldGas = 0;
   for (final kind in QuoteGasKind.values) {
@@ -510,7 +511,7 @@ QuoteResult computeQuote(WeldQuote quote) {
     final m3 = byProcess.entries
         .where((e) => e.key.gasKind == kind)
         .fold(0.0, (s, e) => s + e.value.shieldGasL / 1000);
-    shieldGas += costGrosze(m3, rates.shieldGasPrice(kind));
+    shieldGas += quote.rounding.cost(m3, rates.shieldGasPrice(kind));
   }
   final energyKWh = byProcess.values.fold(0.0, (s, u) => s + u.energyKWh);
   final fluxKg = byProcess.values.fold(0.0, (s, u) => s + u.fluxKg);
@@ -523,12 +524,12 @@ QuoteResult computeQuote(WeldQuote quote) {
     // Procent zaokrąglany w górę: 10 % z 12 spoin = 2 badane, nie 1,2.
     final n = (weldCount * r.percent / 100 - 1e-9).ceil();
     ndtJoints[m] = n;
-    ndtCosts[m] = costGrosze(n.toDouble(), r.pricePerJoint);
+    ndtCosts[m] = quote.rounding.cost(n.toDouble(), r.pricePerJoint);
   }
 
   var extrasMarkup = 0, passThrough = 0;
   for (final e in quote.extras) {
-    final g = costGrosze(e.quantity, e.unitPrice);
+    final g = quote.rounding.cost(e.quantity, e.unitPrice);
     if (e.withMarkup) {
       extrasMarkup += g;
     } else {
@@ -537,22 +538,22 @@ QuoteResult computeQuote(WeldQuote quote) {
   }
 
   final costs = <QuoteCostKind, int>{
-    QuoteCostKind.weldLabour: costGrosze(weldHours, rates.welderRate),
-    QuoteCostKind.prepLabour: costGrosze(prepHours, rates.fitterRate),
+    QuoteCostKind.weldLabour: quote.rounding.cost(weldHours, rates.welderRate),
+    QuoteCostKind.prepLabour: quote.rounding.cost(prepHours, rates.fitterRate),
     QuoteCostKind.filler: fillerCosts.values.fold(0, (s, v) => s + v),
     QuoteCostKind.shieldGas: shieldGas,
-    QuoteCostKind.purgeGas: costGrosze(purgeL / 1000, rates.purgeGasPrice),
-    QuoteCostKind.flux: costGrosze(fluxKg, rates.fluxPrice),
-    QuoteCostKind.energy: costGrosze(energyKWh, rates.electricityPrice),
+    QuoteCostKind.purgeGas: quote.rounding.cost(purgeL / 1000, rates.purgeGasPrice),
+    QuoteCostKind.flux: quote.rounding.cost(fluxKg, rates.fluxPrice),
+    QuoteCostKind.energy: quote.rounding.cost(energyKWh, rates.electricityPrice),
     QuoteCostKind.ndt: ndtCosts.values.fold(0, (s, v) => s + v),
     QuoteCostKind.extras: extrasMarkup,
   };
 
   final direct = costs.values.fold(0, (s, v) => s + v);
-  final overhead = percentOf(direct, rates.overheadPct);
-  final margin = percentOf(direct + overhead, rates.marginPct);
+  final overhead = quote.rounding.percent(direct, rates.overheadPct);
+  final margin = quote.rounding.percent(direct + overhead, rates.marginPct);
   final net = direct + overhead + margin + passThrough;
-  final vat = percentOf(net, rates.vat.rate * 100);
+  final vat = quote.rounding.percent(net, rates.vat.rate * 100);
 
   return QuoteResult(
     joints: joints,
@@ -576,7 +577,7 @@ QuoteResult computeQuote(WeldQuote quote) {
     vatGrosze: vat,
     grossGrosze: net + vat,
     marketNetGrosze: rates.marketDiRate > 0 && di > 0
-        ? costGrosze(di, rates.marketDiRate)
+        ? quote.rounding.cost(di, rates.marketDiRate)
         : 0,
     crew: quote.crew,
   );
@@ -606,4 +607,17 @@ String formatQty(double v, {int decimals = 2}) {
   var s = v.toStringAsFixed(decimals);
   if (s.contains('.')) s = s.replaceFirst(RegExp(r'\.?0+$'), '');
   return s.replaceAll('.', ',');
+}
+
+/// Wpisana ilość lub stawka — zapis bez zmiany dokładności przy edycji.
+String formatQuoteInput(double value, {required bool en, int minDecimals = 0}) {
+  if (!value.isFinite) return '';
+  var text = value.toString();
+  if (text.endsWith('.0')) text = text.substring(0, text.length - 2);
+  if (minDecimals > 0 && !text.contains('e')) {
+    final parts = text.split('.');
+    final fraction = parts.length == 2 ? parts.last : '';
+    text = '${parts.first}.${fraction.padRight(minDecimals, '0')}';
+  }
+  return en ? text : text.replaceAll('.', ',');
 }

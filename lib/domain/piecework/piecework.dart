@@ -1140,8 +1140,14 @@ String _diText(double di, {required bool en, bool approx = false}) =>
     '${diNumberText(di, en: en, approx: approx)} DI';
 
 /// DI wyniku z jednostką: „≈ 8,24 DI" / „6 DI".
-String pieceworkDiText(PieceworkResult r, {required bool en}) =>
-    _diText(r.di, en: en, approx: r.approxWelds > 0);
+String pieceworkDiText(PieceworkResult r, {required bool en}) {
+  final sum = _diText(r.di, en: en, approx: r.approxWelds > 0);
+  if (r.rates.mode != PieceworkMode.weld || r.isEmpty) return sum;
+  final measured = r.lines.where((line) => line.weldDi != null).length;
+  if (measured == 0) return en ? 'DI unknown (no OD)' : 'DI nieznane (brak OD)';
+  if (measured == r.welds) return sum;
+  return en ? '$sum ($measured of ${r.welds} welds)' : '$sum ($measured z ${r.welds} spoin)';
+}
 
 /// Wiersz rozbicia kwoty.
 class PieceworkRow {

@@ -208,6 +208,19 @@ void main() {
     expect(rates.welderRate, 120);
   });
 
+  test('tekst oferty ujmuje również koszt starszej pozycji bez opisu', () {
+    final quote = _sample().copyWith(joints: [], extras: const [
+      QuoteExtra(id: 'e', quantity: 0.125, unit: 'h', unitPrice: 8.04, withMarkup: false),
+    ]);
+    for (final en in [false, true]) {
+      final text = buildQuoteShareText(quote: quote, result: computeQuote(quote),
+          settings: const QuoteSettings(), en: en);
+      expect(text, contains(en ? 'Additional item — 0.125 h' : 'Pozycja dodatkowa — 0,125 h'));
+      expect(text, contains(formatPln(101)));
+      expect(text, contains(formatPln(124)));
+    }
+  });
+
   testWidgets('nowa wycena → spoina wpisana ręcznie → zapis i lista',
       (tester) async {
     await tester.runAsync(() async {
@@ -277,6 +290,40 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Wycena bez nazwy'), findsOneWidget);
     expect(find.textContaining('4 spoin'), findsOneWidget);
+  });
+
+  testWidgets('praca rozliczana w części godziny zachowuje ilość po ponownej edycji', (tester) async {
+    tester.view.physicalSize = const Size(780, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(AppLanguageScope(
+      controller: AppLanguageController(AppLanguage.pl),
+      child: const MaterialApp(home: QuoteListPage()),
+    ));
+    await _settle(tester);
+    await tester.tap(find.byKey(const ValueKey('new-quote')));
+    await _settle(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('add-extra')));
+    await tester.pumpAndSettle();
+    final qty = find.byKey(const ValueKey('extra-qty'));
+    final price = find.byKey(const ValueKey('extra-price'));
+    await tester.enterText(find.byKey(const ValueKey('extra-desc')), 'Praca');
+    await tester.enterText(qty, '0,125');
+    await tester.enterText(price, '8,042');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('extra-save')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('0,125 szt. × 8,042 zł'), findsOneWidget);
+    expect(find.text(formatPln(101)), findsOneWidget);
+    await tester.tap(find.text('Praca'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(qty).controller!.text, '0,125');
+    expect(tester.widget<TextField>(price).controller!.text, '8,042');
+    await tester.tap(find.byKey(const ValueKey('extra-save')));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    await _settle(tester);
   });
 
   testWidgets('pusta wycena nie zapisuje się przy wyjściu', (tester) async {

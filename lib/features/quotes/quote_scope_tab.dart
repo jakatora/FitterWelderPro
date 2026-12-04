@@ -242,14 +242,14 @@ class QuoteScopeTab extends StatelessWidget {
                     ? context.tr(pl: '(bez opisu)', en: '(no description)')
                     : e.description),
                 subtitle: Text(
-                  '${formatQty(e.quantity)} ${e.unit} × ${formatPln(costGrosze(1, e.unitPrice))}'
+                  '${formatQuoteInput(e.quantity, en: en)} ${e.unit} × ${formatQuoteInput(e.unitPrice, en: en, minDecimals: 2)} zł'
                   '${e.withMarkup ? '' : context.tr(pl: '  ·  bez narzutu', en: '  ·  no markup')}',
                   style: const TextStyle(fontSize: 12, color: kTextMut),
                 ),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(formatPln(costGrosze(e.quantity, e.unitPrice)),
+                    Text(formatPln(quote.rounding.cost(e.quantity, e.unitPrice)),
                         style: const TextStyle(fontWeight: FontWeight.w700)),
                     IconButton(
                       tooltip: context.tr(pl: 'Usuń', en: 'Delete'),
@@ -405,10 +405,10 @@ class _ExtraDialog extends StatefulWidget {
 class _ExtraDialogState extends State<_ExtraDialog> {
   late final QuoteExtra _e = widget.extra ?? QuoteExtra(id: const Uuid().v4());
   late final _desc = TextEditingController(text: _e.description);
-  late final _qty = TextEditingController(text: numText(_e.quantity));
+  late final _qty = TextEditingController(text: formatQuoteInput(_e.quantity, en: AppLanguageController.isEnglish));
   late final _unit = TextEditingController(text: _e.unit);
   late final _price = TextEditingController(
-      text: _e.unitPrice == 0 ? '' : numText(_e.unitPrice));
+      text: _e.unitPrice == 0 ? '' : formatQuoteInput(_e.unitPrice, en: AppLanguageController.isEnglish));
   late bool _markup = _e.withMarkup;
 
   @override

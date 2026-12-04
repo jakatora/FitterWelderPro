@@ -5,6 +5,7 @@
 /// jest zajęte, nie wolne. Numeracja liczy się w wycenach właściciela.
 library;
 
+import '../domain/quotes/quote_rounding.dart';
 import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:sqflite/sqflite.dart'
     show ConflictAlgorithm, Database, DatabaseExecutor;
@@ -201,6 +202,7 @@ class WeldQuoteDao {
       {required String titleSuffix}) async {
     final now = _clock();
     final copy = q.copyWith(
+      rounding: QuoteRounding.decimal,
       id: const Uuid().v4(),
       number: await nextNumber(DateTime.fromMillisecondsSinceEpoch(now)),
       title: q.title.isEmpty ? titleSuffix.trim() : '${q.title} $titleSuffix',
