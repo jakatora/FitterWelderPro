@@ -28,6 +28,7 @@
 /// Czysty Dart.
 library;
 
+import '../../utils/decimal_math.dart';
 import 'dart:math' as math;
 
 import '../fitter/fitter_calcs.dart'
@@ -95,6 +96,9 @@ enum AngleKind {
   /// α — kąt wierzchołkowy między cięgnami (przy 4 cięgnach — między
   /// cięgnami przeciwległymi po przekątnej); α = 2β.
   included,
+
+  /// θ — kąt między cięgnem i poziomem przy punkcie zaczepienia.
+  fromHorizontal,
 }
 
 /// Przedział kąta β z tablic.
@@ -123,15 +127,29 @@ const double kRiggingParallelToleranceDeg = 6;
 /// niefizyczny kąt (β < 0 albo β ≥ 90°).
 double? betaFromInput(double? value, AngleKind kind) {
   if (value == null || !value.isFinite) return null;
-  final beta = kind == AngleKind.included ? value / 2 : value;
+  final beta = convertAngle(value, from: kind, to: AngleKind.fromVertical);
   if (beta < 0 || beta >= 90) return null;
   return beta;
 }
 
-/// Kąt w drugiej konwencji (β ↔ α = 2β) — przełączenie konwencji nie
-/// zmienia geometrii.
-double convertAngle(double value, {required AngleKind from}) =>
-    from == AngleKind.fromVertical ? value * 2 : value / 2;
+/// Keep the same physical angle when switching between marked baselines.
+double convertAngle(double value, {required AngleKind from, AngleKind? to}) {
+  final target = to ??
+      (from == AngleKind.fromVertical
+          ? AngleKind.included
+          : AngleKind.fromVertical);
+  if (from == target) return value;
+  final beta = switch (from) {
+    AngleKind.fromVertical => value,
+    AngleKind.included => value / 2,
+    AngleKind.fromHorizontal => decimalSum([90, -value]),
+  };
+  return switch (target) {
+    AngleKind.fromVertical => beta,
+    AngleKind.included => beta * 2,
+    AngleKind.fromHorizontal => decimalSum([90, -beta]),
+  };
+}
 
 /// Przedział tablicy dla β. Dokładnie 45° → [AngleBand.from45to60],
 /// dokładnie 60° → nadal dozwolone.
@@ -239,10 +257,11 @@ enum MassUnit { kg, t }
 
 /// Wartość w kilogramach.
 double toKg(double value, MassUnit unit) =>
-    unit == MassUnit.t ? value * 1000 : value;
+    unit == MassUnit.t && value.isFinite ? decimalProduct(value, 1000) : value;
 
 /// Kilogramy w danej jednostce.
-double fromKg(double kg, MassUnit unit) => unit == MassUnit.t ? kg / 1000 : kg;
+double fromKg(double kg, MassUnit unit) =>
+    unit == MassUnit.t && kg.isFinite ? decimalProduct(kg, 0.001) : kg;
 
 /// Szum zmiennoprzecinkowy (2800,0000000000005) nie może zmienić
 /// zaokrąglenia: siatka 1e-6 kg.

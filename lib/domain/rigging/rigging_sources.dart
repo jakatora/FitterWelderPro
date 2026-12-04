@@ -5,6 +5,9 @@
 /// je przedrukowują albo na nich się opierają, każdą w co najmniej jednym
 /// źródle urzędowym lub branżowym:
 ///
+/// * Kito Crosby, „Sling Angle Best Practices”. Poziom przy ładunku, pion
+///   przy haku i kąt wierzchołkowy to trzy odrębne punkty odniesienia.
+///   https://news.kitocrosby.com/news/dannys-rigging-den-sling-angle-best-practices
 /// * [DGUV 209-021] DGUV Information 209-021 „Belastungstabellen für
 ///   Anschlagmittel”, wyd. 08/2021 (niemieckie ubezpieczenie wypadkowe),
 ///   https://publikationen.dguv.de/widgets/pdf/download/article/377 :

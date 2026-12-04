@@ -9,6 +9,7 @@
 /// Czysty Dart.
 library;
 
+import '../../utils/decimal_input_text.dart';
 import '../fitter/fitter_calcs.dart' show PipeMaterial;
 import 'rigging_calc.dart';
 import 'rigging_checklist.dart';
@@ -51,9 +52,14 @@ String factorText(double f, {required bool en}) {
   return '×${s.contains(sep) ? s : '$s${sep}0'}';
 }
 
-/// „45°”.
+/// Preserve entered precision at load and angle boundaries.
+String rigFieldNumber(double value, {required bool en}) {
+  final exact = decimalInputText(value).replaceFirst(RegExp(r'\.0$'), '');
+  return en ? exact : exact.replaceAll('.', ',');
+}
+
 String degText(double deg, {required bool en}) =>
-    '${rigNum(deg, decimals: 1, en: en)}°';
+    '${rigFieldNumber(deg, en: en)}°';
 
 String unitLabel(MassUnit u) => u == MassUnit.t ? 't' : 'kg';
 

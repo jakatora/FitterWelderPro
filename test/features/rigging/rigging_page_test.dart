@@ -193,6 +193,66 @@ void main() {
         findsOneWidget);
   });
 
+  testWidgets('przełączenie nie usuwa przekroczenia granicy kąta',
+      (tester) async {
+    await _pump(tester);
+    await _greenSling(tester, '1600', perLeg: true);
+    await _enter(tester, 'rig-angle', '60,001');
+    expect(_verdict(RiggingVerdict.angleNotAllowed), findsOneWidget);
+    await _tap(tester, 'rig-angle-kind-included');
+    expect(_verdict(RiggingVerdict.angleNotAllowed), findsOneWidget);
+    expect(_field(tester, 'rig-angle'), '120,002');
+  });
+
+  testWidgets('przełączenie nie usuwa przeciążenia przy ułamku kg',
+      (tester) async {
+    await _pump(tester);
+    await _tap(tester, 'rig-mode-straight');
+    await _greenSling(tester, '2000,04');
+    expect(_verdict(RiggingVerdict.overload), findsOneWidget);
+    await _tap(tester, 'rig-unit-t');
+    expect(_verdict(RiggingVerdict.overload), findsOneWidget);
+    expect(_field(tester, 'rig-mass'), '2,00004');
+  });
+
+  testWidgets('przełączenie nie rozstrzyga niejednoznacznego WLL',
+      (tester) async {
+    await _pump(tester);
+    await _tap(tester, 'rig-mode-straight');
+    await _greenSling(tester, '100');
+    await _enter(tester, 'rig-wll', '12,500');
+    expect(_verdict(RiggingVerdict.incomplete), findsOneWidget);
+    await _tap(tester, 'rig-unit-t');
+    expect(_verdict(RiggingVerdict.incomplete), findsOneWidget);
+    expect(_field(tester, 'rig-wll'), '12,500');
+    expect(_field(tester, 'rig-mass'), '100');
+    await tester.tap(find.text('Anuluj'));
+    await tester.pumpAndSettle();
+    expect(_verdict(RiggingVerdict.incomplete), findsOneWidget);
+    await _tap(tester, 'rig-unit-t');
+    await tester.tap(_k('rig-resolve-fraction'));
+    await tester.pumpAndSettle();
+    expect(_field(tester, 'rig-wll'), '0,0125');
+    expect(_verdict(RiggingVerdict.overload), findsOneWidget);
+  });
+
+  testWidgets('kąt od poziomu zachowuje geometrię na granicy STOP',
+      (tester) async {
+    await _pump(tester);
+    await _greenSling(tester, '1600', perLeg: true);
+    await _tap(tester, 'rig-angle-kind-fromHorizontal');
+    await _enter(tester, 'rig-angle', '29,999');
+    expect(_verdict(RiggingVerdict.angleNotAllowed), findsOneWidget);
+    await _tap(tester, 'rig-angle-kind-fromVertical');
+    expect(_field(tester, 'rig-angle'), '60,001');
+    await _tap(tester, 'rig-angle-kind-included');
+    expect(_field(tester, 'rig-angle'), '120,002');
+    await _tap(tester, 'rig-angle-kind-fromHorizontal');
+    expect(_field(tester, 'rig-angle'), '29,999');
+    await _enter(tester, 'rig-angle', '30');
+    expect(_verdict(RiggingVerdict.ok), findsOneWidget);
+  });
+
   testWidgets('kg ↔ t: przełącznik przelicza pola, werdykt bez zmian',
       (tester) async {
     await _pump(tester);

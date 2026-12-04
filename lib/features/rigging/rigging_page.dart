@@ -33,6 +33,7 @@ import '../../widgets/readout.dart';
 import '../quotes/quote_widgets.dart';
 import 'rigging_store.dart';
 import '../../widgets/workspace_body.dart';
+import '../../widgets/account_session_popup.dart';
 import '../../widgets/field_caption.dart';
 
 class RiggingPage extends StatelessWidget {
@@ -267,14 +268,53 @@ class _RiggingPageState extends State<_RiggingBody>
 
   // ── Akcje ────────────────────────────────────────────────────────────────
 
-  /// Pole w nowej jednostce — ta sama masa, inny zapis. Niejednoznacznego
-  /// „12,500” w kg nie przeliczamy (12,5 kg → 0,0125 t rozstrzygałoby po
-  /// cichu): zostaje jak jest, w t to 12,5 t = 12 500 kg — nigdy mniej.
-  void _convertField(TextEditingController c, MassUnit from, MassUnit to) {
-    if (from == MassUnit.kg && isAmbiguousThousands(c.text)) return;
-    final v = parseDecimal(c.text);
-    if (v == null) return;
-    c.text = numText(fromKg(toKg(v, from), to), decimals: 4);
+  Future<double?> _resolveKg(String text, String field) {
+    final fractional = parseDecimal(text)!;
+    final whole = double.parse(text.replaceAll(RegExp(r'[.,\s]'), ''));
+    return showOwnerBoundDialog<double>(
+      context: context,
+      builder: (dialog) => SimpleDialog(
+        title: Text(field),
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Text(context.tr(
+                pl: 'Jak odczytać „$text kg”?',
+                en: 'How should “$text kg” be read?')),
+          ),
+          for (final value in [fractional, whole])
+            SimpleDialogOption(
+              key: ValueKey(
+                  'rig-resolve-${value == whole ? 'whole' : 'fraction'}'),
+              onPressed: () => Navigator.pop(dialog, value),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${rigNum(value, decimals: 3, en: _en)} kg'),
+                    Text(
+                        value == whole
+                            ? context.tr(
+                                pl: 'Pełne kilogramy', en: 'Whole kilograms')
+                            : context.tr(
+                                pl: 'Kilogramy z częścią dziesiętną',
+                                en: 'Fractional kilograms'),
+                        style: Theme.of(context).textTheme.bodySmall),
+                  ]),
+            ),
+          SimpleDialogOption(
+              onPressed: () => Navigator.pop(dialog),
+              child: Text(context.tr(pl: 'Anuluj', en: 'Cancel'))),
+        ],
+      ),
+    );
+  }
+
+  String? _convertedMass(double value, MassUnit to) {
+    final converted = fromKg(toKg(value, _unit), to);
+    if (!converted.isFinite) return null;
+    final text = rigFieldNumber(converted, en: _en);
+    // Keep an exact kg fraction distinguishable from a thousands separator.
+    return to == MassUnit.kg && isAmbiguousThousands(text) ? '${text}0' : text;
   }
 
   /// Zmiana konfiguracji. WLL ZESPOŁU z zawieszki obowiązuje tylko dla tej
@@ -300,11 +340,29 @@ class _RiggingPageState extends State<_RiggingBody>
   void _setTagRange(TagAngleRange r) =>
       _change(() => _tagRange = _tagRange == r ? null : r);
 
-  void _setUnit(MassUnit u) {
+  Future<void> _setUnit(MassUnit u) async {
     if (u == _unit) return;
+    final fields = <TextEditingController, String>{};
+    for (final field in [_mass, _wll]) {
+      final text = field.text;
+      double? value = parseDecimal(text);
+      if (_unit == MassUnit.kg && isAmbiguousThousands(text)) {
+        final title = field == _mass
+            ? context.tr(pl: 'Masa ładunku', en: 'Load mass')
+            : context.tr(pl: 'WLL z zawieszki', en: 'WLL on the tag');
+        value = await _resolveKg(text, title);
+        if (!mounted || !widget.session.isCurrent || value == null) return;
+      }
+      if (value != null) {
+        final converted = _convertedMass(value, u);
+        if (converted == null) return;
+        fields[field] = converted;
+      }
+    }
     _change(() {
-      _convertField(_mass, _unit, u);
-      _convertField(_wll, _unit, u);
+      for (final entry in fields.entries) {
+        entry.key.text = entry.value;
+      }
       _unit = u;
     });
   }
@@ -314,7 +372,9 @@ class _RiggingPageState extends State<_RiggingBody>
     _change(() {
       final v = parseDecimal(_angle.text);
       if (v != null) {
-        _angle.text = numText(convertAngle(v, from: _angleKind), decimals: 2);
+        if (betaFromInput(v, _angleKind) == null) return;
+        _angle.text =
+            rigFieldNumber(convertAngle(v, from: _angleKind, to: k), en: _en);
       }
       _angleKind = k;
     });
@@ -515,7 +575,8 @@ class _RiggingPageState extends State<_RiggingBody>
       appBar: workshopAppBar(context,
           title: Text(context.tr(
               pl: 'Zawiesia i podwieszanie', en: 'Slings and rigging'))),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         controller: _scroll,
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -661,7 +722,8 @@ class _RiggingPageState extends State<_RiggingBody>
               ],
               onChanged: (i) {
                 if (i == null) return;
-                _change(() => _od.text = numText(kNpsTable[i].odMm, decimals: 2));
+                _change(
+                    () => _od.text = numText(kNpsTable[i].odMm, decimals: 2));
               },
             ),
           ),
@@ -981,13 +1043,17 @@ class _RiggingPageState extends State<_RiggingBody>
     final angleError = _mode.needsAngle &&
             angleText.isNotEmpty &&
             r.issues.contains(RiggingIssue.angleInvalid)
-        ? context.tr(
-            pl: _angleKind == AngleKind.fromVertical
-                ? 'β od pionu: 0–89°'
-                : 'α między cięgnami: 0–179°',
-            en: _angleKind == AngleKind.fromVertical
-                ? 'β from vertical: 0–89°'
-                : 'α between legs: 0–179°')
+        ? switch (_angleKind) {
+            AngleKind.fromVertical => context.tr(
+                pl: 'β od pionu: od 0° do poniżej 90°',
+                en: 'β from vertical: 0° to below 90°'),
+            AngleKind.included => context.tr(
+                pl: 'α między cięgnami: od 0° do poniżej 180°',
+                en: 'α between legs: 0° to below 180°'),
+            AngleKind.fromHorizontal => context.tr(
+                pl: 'θ od poziomu: powyżej 0° do 90°',
+                en: 'θ from horizontal: above 0° up to 90°'),
+          }
         : null;
     final otherAngle = _mode.needsAngle && beta != null && angleError == null
         ? (_angleKind == AngleKind.fromVertical
@@ -995,10 +1061,8 @@ class _RiggingPageState extends State<_RiggingBody>
                 pl: 'α między cięgnami = ${degText(beta * 2, en: false)}',
                 en: 'α between legs = ${degText(beta * 2, en: true)}')
             : context.tr(
-                pl: '= β ${degText(beta, en: false)} od pionu (to ten kąt '
-                    'jest w tabeli)',
-                en: '= β ${degText(beta, en: true)} from vertical (the table '
-                    'uses this one)'))
+                pl: '= β ${degText(beta, en: false)} od pionu (kąt w tabeli modułu)',
+                en: '= β ${degText(beta, en: true)} from vertical (angle in this table)'))
         : null;
 
     return QuoteSection(
@@ -1062,9 +1126,14 @@ class _RiggingPageState extends State<_RiggingBody>
           _chips<AngleKind>(
             values: AngleKind.values,
             selected: _angleKind,
-            label: (k) => k == AngleKind.fromVertical
-                ? context.tr(pl: 'β od pionu', en: 'β from vertical')
-                : context.tr(pl: 'α między cięgnami', en: 'α between legs'),
+            label: (k) => switch (k) {
+              AngleKind.fromVertical =>
+                context.tr(pl: 'β od pionu', en: 'β from vertical'),
+              AngleKind.included =>
+                context.tr(pl: 'α między cięgnami', en: 'α between legs'),
+              AngleKind.fromHorizontal =>
+                context.tr(pl: 'θ od poziomu', en: 'θ from horizontal'),
+            },
             keyOf: (k) => 'rig-angle-kind-${k.name}',
             onSelected: _setAngleKind,
           ),
@@ -1072,20 +1141,21 @@ class _RiggingPageState extends State<_RiggingBody>
           _AngleDiagram(
             key: const ValueKey('rig-angle-diagram'),
             betaDeg: beta ?? 30,
-            included: _angleKind == AngleKind.included,
+            kind: _angleKind,
             en: _en,
           ),
           const SizedBox(height: 10),
           FieldCaption(
-            label: _angleKind == AngleKind.fromVertical
-                ? context.tr(
-                    pl: 'Kąt β cięgna od pionu',
-                    en: 'Leg angle β from vertical',
-                  )
-                : context.tr(
-                    pl: 'Kąt α między cięgnami (wierzchołkowy)',
-                    en: 'Angle α between legs (included)',
-                  ),
+            label: switch (_angleKind) {
+              AngleKind.fromVertical => context.tr(
+                  pl: 'Kąt β cięgna od pionu', en: 'Leg angle β from vertical'),
+              AngleKind.included => context.tr(
+                  pl: 'Kąt α między cięgnami (wierzchołkowy)',
+                  en: 'Angle α between legs (included)'),
+              AngleKind.fromHorizontal => context.tr(
+                  pl: 'Kąt θ cięgna od poziomu',
+                  en: 'Leg angle θ from horizontal'),
+            },
             helper: otherAngle,
             builder: (fieldLabel, fieldHelper) => TextField(
               key: const ValueKey('rig-angle'),
@@ -1526,34 +1596,32 @@ class _RiggingPageState extends State<_RiggingBody>
 /// zwykłym tekstem (skaluje się z czcionką).
 class _AngleDiagram extends StatelessWidget {
   final double betaDeg;
-  final bool included;
+  final AngleKind kind;
   final bool en;
 
   const _AngleDiagram({
     super.key,
     required this.betaDeg,
-    required this.included,
+    required this.kind,
     required this.en,
   });
 
-  Widget _legend(String symbol, String text, bool active) => Row(
+  Widget _legend(String symbol, String text) => Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
             width: 22,
             child: Text(symbol,
                 style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: active ? kArc : kTextMut)),
+                    fontSize: 15, fontWeight: FontWeight.w800, color: kArc)),
           ),
           Expanded(
             child: Text(text,
                 style: TextStyle(
                     fontSize: 12.5,
                     height: 1.35,
-                    color: active ? kText : kTextMut,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w400)),
+                    color: kText,
+                    fontWeight: FontWeight.w600)),
           ),
         ],
       );
@@ -1566,31 +1634,29 @@ class _AngleDiagram extends StatelessWidget {
         Semantics(
           label: en
               ? 'Diagram: β is the angle of one leg from the vertical, α is '
-                  'the angle between the legs, α = 2β'
+                  'the angle between the legs, θ is measured from the horizontal at the load'
               : 'Rysunek: β to kąt jednego cięgna od pionu, α to kąt między '
-                  'cięgnami, α = 2β',
+                  'cięgnami, θ jest mierzony od poziomu przy ładunku',
           child: SizedBox(
             height: 120,
             width: double.infinity,
             child: CustomPaint(
-              painter: _AnglePainter(betaDeg: betaDeg, included: included),
+              painter: _AnglePainter(betaDeg: betaDeg, kind: kind),
             ),
           ),
         ),
         const SizedBox(height: 6),
-        _legend(
-            'β',
-            en
-                ? 'one leg from the vertical — the tables use this angle'
-                : 'jedno cięgno od pionu — ten kąt jest w tabelach',
-            !included),
-        const SizedBox(height: 2),
-        _legend(
-            'α',
-            en
-                ? 'between the legs (included angle), α = 2β'
-                : 'między cięgnami (wierzchołkowy), α = 2β',
-            included),
+        switch (kind) {
+          AngleKind.fromVertical => _legend(
+              'β', en ? 'From vertical at the hook' : 'Od pionu przy haku'),
+          AngleKind.included => _legend(
+              'α',
+              en
+                  ? 'Between opposite legs at the hook, α = 2β'
+                  : 'Między przeciwległymi cięgnami przy haku, α = 2β'),
+          AngleKind.fromHorizontal => _legend('θ',
+              en ? 'From horizontal at the load' : 'Od poziomu przy ładunku'),
+        },
       ],
     );
   }
@@ -1598,13 +1664,13 @@ class _AngleDiagram extends StatelessWidget {
 
 class _AnglePainter extends CustomPainter {
   final double betaDeg;
-  final bool included;
+  final AngleKind kind;
 
-  _AnglePainter({required this.betaDeg, required this.included});
+  _AnglePainter({required this.betaDeg, required this.kind});
 
   @override
   void paint(Canvas canvas, Size size) {
-    final b = betaDeg.clamp(5.0, 70.0) * math.pi / 180;
+    final b = betaDeg.clamp(0.0, 90.0) * math.pi / 180;
     final cx = size.width / 2;
     const top = 10.0;
     // Ładunek zawsze na tej samej wysokości; szerokie rozchylenie — niżej
@@ -1640,54 +1706,65 @@ class _AnglePainter extends CustomPainter {
     canvas.drawLine(hook, right, leg);
     canvas.drawCircle(hook, 4.5, Paint()..color = kTextSec);
 
-    final betaColor = included ? kTextMut : kArc;
-    final alphaColor = included ? kArc : kTextMut;
-    final arc = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-    // β: od pionu do prawego cięgna.
-    final rBeta = math.min(30.0, h * 0.45);
-    canvas.drawArc(
-        Rect.fromCircle(center: hook, radius: rBeta),
-        math.pi / 2 - b,
-        b,
-        false,
-        arc
-          ..color = betaColor
-          ..strokeWidth = included ? 1.5 : 3);
-    // α: między cięgnami.
-    final rAlpha = math.min(54.0, h * 0.75);
-    canvas.drawArc(
-        Rect.fromCircle(center: hook, radius: rAlpha),
-        math.pi / 2 - b,
-        2 * b,
-        false,
-        arc
-          ..color = alphaColor
-          ..strokeWidth = included ? 3 : 1.5);
-
-    void letter(String text, Color color, Offset at) {
-      final tp = TextPainter(
-        text: TextSpan(
-            text: text,
-            style: TextStyle(
-                fontFamily: kWorkshopFontFamily,
-                color: color, fontSize: 14, fontWeight: FontWeight.w800)),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, at - Offset(tp.width / 2, tp.height / 2));
+    final (vertex, start, sweep, radius, symbol) = switch (kind) {
+      AngleKind.fromVertical => (
+          hook,
+          math.pi / 2 - b,
+          b,
+          math.min(32.0, h * 0.45),
+          'β'
+        ),
+      AngleKind.included => (
+          hook,
+          math.pi / 2 - b,
+          2 * b,
+          math.min(40.0, h * 0.55),
+          'α'
+        ),
+      AngleKind.fromHorizontal => (
+          left,
+          b - math.pi / 2,
+          math.pi / 2 - b,
+          math.min(28.0, h * 0.6),
+          'θ'
+        ),
+    };
+    if (kind == AngleKind.fromHorizontal) {
+      canvas.drawLine(left, left + Offset(radius * 1.7, 0), dash);
     }
-
-    // β przy łuku β (po prawej), α przy łuku α (po lewej).
-    final midB = math.pi / 2 - b / 2;
-    letter('β', betaColor,
-        hook + Offset(math.cos(midB), math.sin(midB)) * (rBeta + 10));
-    final midA = math.pi / 2 + b / 2;
-    letter('α', alphaColor,
-        hook + Offset(math.cos(midA), math.sin(midA)) * (rAlpha + 10));
+    canvas.drawArc(
+        Rect.fromCircle(center: vertex, radius: radius),
+        start,
+        sweep,
+        false,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..color = kArc
+          ..strokeWidth = 3);
+    final label = TextPainter(
+      text: TextSpan(
+          text: symbol,
+          style: const TextStyle(
+              fontFamily: kWorkshopFontFamily,
+              color: kArc,
+              fontSize: 14,
+              fontWeight: FontWeight.w800)),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final mid = start + sweep / 2;
+    final at = vertex + Offset(math.cos(mid), math.sin(mid)) * (radius + 12);
+    label.paint(
+        canvas,
+        Offset(
+            (at.dx - label.width / 2)
+                .clamp(0, size.width - label.width)
+                .toDouble(),
+            (at.dy - label.height / 2)
+                .clamp(0, size.height - label.height)
+                .toDouble()));
   }
 
   @override
   bool shouldRepaint(_AnglePainter old) =>
-      old.betaDeg != betaDeg || old.included != included;
+      old.betaDeg != betaDeg || old.kind != kind;
 }
