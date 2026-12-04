@@ -82,7 +82,7 @@ LegalDocument privacyPolicy(BuildContext c) => LegalDocument(
                 pl: 'Konto i profil zawodowy',
                 en: 'Account and professional profile'),
             c.tr(
-                pl: 'Dobrowolne konto zapisujemy na serwerze Railway: e-mail, bezpieczny skrót hasła, imię i nazwisko, zawód, procesy spawania, staż, kwalifikacje i stempel. Sesja wygasa po 30 dniach; token przechowujemy w bezpiecznym magazynie telefonu. E-mail pozostaje prywatny. Nazwa konta podpisuje wiadomości na czacie. Dane zawodowe są prywatne, dopóki nie włączysz ich widoczności. Konto i jego wiadomości usuniesz w Profil → Konto po potwierdzeniu hasłem. Kopie bezpieczeństwa mogą zachować dane do 30 dni. Kalkulatory nie wymagają konta. Raporty błędów są dostępne wyłącznie administratorowi; ich wysyłka wymaga osobnej zgody, bez nagrań głosu. Dane konta przechowujemy do jego usunięcia.',
+                pl: 'Dobrowolne konto zapisujemy na serwerze Railway: e-mail, bezpieczny skrót hasła, pseudonim i opcjonalne dane zawodowe: zawód, procesy spawania, staż, kwalifikacje i stempel. Sesja wygasa po 30 dniach; token przechowujemy w bezpiecznym magazynie telefonu. E-mail pozostaje prywatny. Nazwa konta podpisuje wiadomości na czacie. Dane zawodowe są prywatne, dopóki nie włączysz ich widoczności. Konto i jego wiadomości usuniesz w Profil → Konto po potwierdzeniu hasłem. Kopie bezpieczeństwa mogą zachować dane do 30 dni. Kalkulatory nie wymagają konta. Raporty błędów są dostępne wyłącznie administratorowi; ich wysyłka wymaga osobnej zgody, bez nagrań głosu. Dane konta przechowujemy do jego usunięcia.',
                 en: 'Optional accounts are stored on Railway: email, a secure password hash, display name, profession, welding processes, experience, qualifications and stamp. Sessions expire after 30 days; the token is kept in secure phone storage. Email remains private. The account name signs chat messages. Professional information stays private until you enable visibility. Delete the account and its messages under Profile → Account by confirming your password. Backups may retain data for up to 30 days. Calculators do not require an account. Error reports are available only to the administrator; uploading requires separate consent and never includes voice recordings. Account data is retained until deletion.')),
         LegalSection(
           c.tr(
@@ -91,9 +91,8 @@ LegalDocument privacyPolicy(BuildContext c) => LegalDocument(
           c.tr(
             pl: 'Projekty, cut listy, dziennik spoin, zdjęcia numerów wytopu, '
                 'parametry spawania, wyniki kalkulatorów i '
-                'Twoja lista zablokowanych osób zostają na telefonie. Imię i nazwisko z profilu też '
-                'zapisujemy tylko na telefonie, ale gdy piszesz na czacie, '
-                'wysyłamy je jako podpis Twoich wiadomości na czacie (niżej).\n\n'
+                'Twoja lista zablokowanych osób zostają na telefonie. Lokalne imię i nazwisko są opcjonalne. '
+                'Wiadomości na czacie podpisuje pseudonim z konta.\n\n'
                 'Kopia zapasowa. Dane aplikacji znikają z telefonu razem z jej '
                 'odinstalowaniem. Jeśli masz włączoną kopię zapasową Androida '
                 '(Google), system może zapisać projekty, dziennik spoin i '
@@ -106,9 +105,8 @@ LegalDocument privacyPolicy(BuildContext c) => LegalDocument(
                 'kopią (ZIP) możesz też zrobić sam: Profil → „Kopia zapasowa".',
             en: 'Projects, cut lists, weld journal, heat-number photos, welding '
                 'parameters, calculator results and your '
-                'block list stay on your phone. The name in your profile is also stored only on the '
-                'phone, but when you post in chat we send it as the signature '
-                'of your chat messages (below).\n\n'
+                'block list stay on your phone. Your local first and last name are optional. '
+                'Chat messages show your account nickname.\n\n'
                 'Backups. The app data is removed from the phone when you '
                 'uninstall the app. If Android backup (Google) is on, the '
                 'system may save projects, the weld journal and photos to your '
@@ -126,14 +124,14 @@ LegalDocument privacyPolicy(BuildContext c) => LegalDocument(
               pl: 'Co wysyłamy, gdy piszesz na czacie',
               en: 'What we send when you post in chat'),
           c.tr(
-            pl: 'Wysyłamy treść wiadomości, Twoje imię i nazwisko z profilu, '
+            pl: 'Wysyłamy treść wiadomości, Twój pseudonim z konta, '
                 'znacznik czasu oraz identyfikator instalacji aplikacji (losowy '
                 'ciąg wygenerowany na Twoim urządzeniu — nie jest to numer '
                 'telefonu, IMEI ani identyfikator reklamowy). Identyfikator służy '
                 'do rozpoznania Twoich własnych wiadomości oraz do egzekwowania '
                 'blokad i zgłoszeń. Innym użytkownikom nie pokazujemy Twojego '
                 'identyfikatora — widzą tylko jego nieodwracalny skrót.',
-            en: 'We send the message text, the first and last name from your '
+            en: 'We send the message text, the nickname from your '
                 'profile, a timestamp and an installation identifier (a random '
                 'string generated on your device — not a phone number, IMEI or '
                 'advertising ID). The identifier lets the app recognise your own '
@@ -170,11 +168,11 @@ LegalDocument privacyPolicy(BuildContext c) => LegalDocument(
           c.tr(pl: 'Czat jest publiczny', en: 'The chat is public'),
           c.tr(
             pl: 'Każdy użytkownik aplikacji widzi Twoje wiadomości razem z Twoim '
-                'imieniem i nazwiskiem. Nie publikuj tam danych, których nie '
+                'pseudonimem. Nie publikuj tam danych, których nie '
                 'chcesz pokazać obcym: numerów telefonu, adresów, danych '
                 'pracodawcy ani dokumentów.',
             en: 'Every user of the app can see your messages together with your '
-                'first and last name. Do not post anything you would not show a '
+                'nickname. Do not post anything you would not show a '
                 'stranger: phone numbers, addresses, employer data or documents.',
           ),
         ),
@@ -270,7 +268,7 @@ LegalDocument privacyPolicy(BuildContext c) => LegalDocument(
                 'niedostępny albo jeszcze nie obsługuje tej funkcji, powie Ci o '
                 'tym.\n\n'
                 'Mailowo (bez aplikacji lub w starszej wersji): napisz na '
-                '${AppLinks.supportEmail}, podaj imię i nazwisko, którym '
+                '${AppLinks.supportEmail}, podaj pseudonim, którym '
                 'podpisywałeś wiadomości, oraz przybliżone daty. Usuniemy dane '
                 'z serwera najpóźniej w ciągu 30 dni i potwierdzimy to '
                 'odpowiedzią.\n\n'
@@ -454,14 +452,14 @@ LegalDocument termsOfUse(BuildContext c) => LegalDocument(
         ),
         LegalSection(
           c.tr(
-              pl: 'Piszesz pod własnym nazwiskiem',
-              en: 'You post under your own name'),
+              pl: 'Podpis pod wiadomościami',
+              en: 'Your chat nickname'),
           c.tr(
-            pl: 'Wiadomości podpisywane są imieniem i nazwiskiem z Twojego profilu. '
-                'Nie ma anonimowych ksywek. Podszywanie się pod inną osobę jest '
+            pl: 'Wiadomości podpisywane są pseudonimem z Twojego konta. '
+                'Podszywanie się pod inną osobę jest '
                 'zabronione.',
-            en: 'Messages are signed with the first and last name from your profile. '
-                'There are no anonymous nicknames. Impersonating another person is '
+            en: 'Messages are signed with the nickname from your profile. '
+                'Impersonating another person is '
                 'forbidden.',
           ),
         ),

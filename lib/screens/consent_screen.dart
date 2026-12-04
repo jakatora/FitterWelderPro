@@ -69,10 +69,10 @@ class _ConsentScreenState extends State<ConsentScreen> {
                   'you post in chat.',
             )
           : context.tr(
-              pl: 'Na czacie piszesz pod własnym nazwiskiem. Zanim '
+              pl: 'Zanim '
                   'napiszesz, przeczytaj zasady i zaakceptuj je. '
                   'Kalkulatory działają bez tego.',
-              en: 'In chat you post under your own name. Read and '
+              en: 'Read and '
                   'accept the rules before you post. The calculators '
                   'work without this.',
             );
@@ -179,10 +179,10 @@ class _Bullets extends StatelessWidget {
             (
               Icons.badge_outlined,
               context.tr(
-                pl: 'Piszesz pod własnym imieniem i nazwiskiem — widzi je każdy '
-                    'użytkownik czatu. Nie ma anonimowych ksywek.',
-                en: 'You post under your own first and last name — every chat '
-                    'user sees it. No anonymous nicknames.',
+                pl: 'Twoje posty i wiadomości są podpisane pseudonimem '
+                    'z profilu. Twój adres e-mail pozostaje prywatny.',
+                en: 'Your posts and messages show your profile nickname. '
+                    'Your email address stays private.',
               )
             ),
             (

@@ -51,7 +51,7 @@ void main() {
         (w) => w is TextField && w.decoration?.labelText == label);
     await t.enterText(field('E-mail'), 'fixture@example.com');
     await t.enterText(field('Hasło'), 'fixture-password');
-    await t.enterText(field('Imię i nazwisko na czacie'), 'Fixture user');
+    expect(find.byType(TextFormField), findsNWidgets(2));
     final create = find.widgetWithText(FilledButton, 'Załóż konto');
     await t.ensureVisible(create);
     await t.tap(create);
@@ -74,6 +74,8 @@ void main() {
       await t.pump(const Duration(milliseconds: 20));
     }
     expect(requests, hasLength(1));
+    expect(requests.single.url.path, endsWith('/register'));
+    expect(jsonDecode(requests.single.body)['displayName'], matches(RegExp(r'^FWP-[0-9a-f]{12}$')));
     expect(jsonDecode(requests.single.body)['legalVersion'], kLegalVersion);
     expect(account.account!['id'], 'fixture-account');
     await t.pumpAndSettle();

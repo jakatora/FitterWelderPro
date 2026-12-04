@@ -79,8 +79,7 @@ void main() {
       return http.Response(
           jsonEncode({'account': account, 'token': token}), 201);
     }));
-    await service.signIn('welder@example.com', 'a-private-password',
-        displayName: 'Jan Kowalski');
+    await service.register('welder@example.com', 'a-private-password');
     expect(service.account!['displayName'], 'Jan Kowalski');
   });
 }

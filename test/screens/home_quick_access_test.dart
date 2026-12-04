@@ -1,3 +1,4 @@
+import 'package:cut_list_app/screens/account_screen.dart';
 // Ekran główny: start bez bramki, wyszukiwarka, ostatnio używane, przypięte,
 // powitanie imieniem, przełącznik języka i bramka dopiero przed czatem.
 
@@ -147,14 +148,14 @@ void main() {
       expect(find.byType(CommunityBoardScreen), findsNothing);
     });
 
-    testWidgets('cofnięcie się z kroku imienia nie otwiera czatu',
+    testWidgets('cofnięcie się z logowania nie otwiera czatu',
         (tester) async {
       seedFreshInstall();
       await boot(tester);
 
       await tester.tap(find.text('Społeczność')); // CZAT
       await settle(tester);
-      expect(find.byType(OnboardingNameScreen), findsOneWidget);
+      expect(find.byType(AccountScreen), findsOneWidget);
 
       await back(tester);
 
@@ -164,37 +165,19 @@ void main() {
       expect(LegalConsent.instance.isAccepted, isFalse);
     });
 
-    testWidgets('świeża instalacja: czat wymaga imienia, nazwiska i zasad',
+    testWidgets('ze społeczności można przejść do rejestracji bez podawania nazwiska',
         (tester) async {
       seedFreshInstall();
       await boot(tester);
-
       await tester.tap(find.text('Społeczność'));
       await settle(tester);
-
-      final fields = find.byType(TextField);
-      expect(fields, findsNWidgets(2));
-      await tester.enterText(fields.at(0), 'Anna-Maria');
-      await tester.enterText(fields.at(1), "O'Brien");
+      await tester.ensureVisible(find.text('Utwórz konto'));
+      await tester.tap(find.text('Utwórz konto'));
       await settle(tester);
-      // Bez zgody dalej nie przejdzie.
-      expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
-          isNull);
-      // Zgoda stuknięciem w TEKST, nie w pole wyboru.
-      final consentText = find.textContaining('Mam ukończone');
-      await tester.tapAt(tester.getTopLeft(consentText) + const Offset(12, 8));
-      await settle(tester);
-      await tester.tap(find.byType(FilledButton));
-      await settle(tester);
-
-      expect(find.byType(CommunityBoardScreen), findsOneWidget);
-      expect(UserProfileService.instance.current?.fullName,
-          "Anna-Maria O'Brien");
-      expect(LegalConsent.instance.isAccepted, isTrue);
-
-      // Domknij żądania czatu (atrapa HTTP odpowiada 400, limit czasu 8 s).
-      await tester.pump(const Duration(seconds: 10));
-      await tester.pumpWidget(const SizedBox());
+      expect(find.byType(TextFormField), findsNWidgets(2));
+      expect(find.text('Załóż konto'), findsOneWidget);
+      expect(UserProfileService.instance.current, isNull);
+      expect(LegalConsent.instance.isAccepted, isFalse);
     });
   });
 

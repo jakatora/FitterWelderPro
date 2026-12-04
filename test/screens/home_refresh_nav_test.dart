@@ -1,3 +1,4 @@
+import 'package:cut_list_app/screens/account_screen.dart';
 // Ekran główny i pomoc (przegląd G6):
 //   • po powrocie z menu (albo z narzędzia) lista „Ostatnie projekty" i
 //     liczniki są świeże — wcześniej projekt założony przez Monter → Lista
@@ -19,7 +20,6 @@ import 'package:cut_list_app/screens/fitter_menu_screen.dart';
 import 'package:cut_list_app/screens/help_screen.dart';
 import 'package:cut_list_app/screens/home_screen.dart';
 import 'package:cut_list_app/screens/legal_screen.dart';
-import 'package:cut_list_app/screens/onboarding_name_screen.dart';
 import 'package:cut_list_app/screens/profile_screen.dart';
 import 'package:cut_list_app/theme/app_theme.dart';
 import 'package:cut_list_app/widgets/tool_registry.dart';
@@ -107,8 +107,8 @@ void main() {
       expect(tester.getSize(chat).height, greaterThanOrEqualTo(kMinTapTarget));
       await tester.tap(chat);
       await settle(tester);
-      // Świeża instalacja: bramka pyta o imię i zasady, czat się nie otwiera.
-      expect(find.byType(OnboardingNameScreen), findsOneWidget);
+      // Świeża instalacja: bramka pokazuje logowanie, czat się nie otwiera.
+      expect(find.byType(AccountScreen), findsOneWidget);
       expect(find.byType(ChatScreen), findsNothing);
     });
 

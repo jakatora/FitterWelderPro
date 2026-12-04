@@ -19,7 +19,8 @@ import '../feedback/feedback_uploader.dart';
 
 class AccountScreen extends StatefulWidget {
   const AccountScreen(
-      {super.key, this.initialRegister = false, this.professionalOnly = false});
+      {super.key, this.initialRegister = false, this.professionalOnly = false, this.onAuthenticated});
+  final VoidCallback? onAuthenticated;
   final bool professionalOnly;
   final bool initialRegister;
   @override
@@ -239,12 +240,17 @@ class _AccountScreenState extends State<AccountScreen> {
           en: 'Read and accept the account terms.',
         ));
       }
-      await service.signIn(email.text, password.text,
-          displayName: registering ? name.text : null);
+      if (registering) {
+        await service.register(email.text, password.text);
+      } else {
+        await service.signIn(email.text, password.text);
+      }
+      if (!mounted) return;
       TextInput.finishAutofillContext();
       password.clear();
       _showPassword = false;
       _fill();
+      widget.onAuthenticated?.call();
     });
   }
 
@@ -387,7 +393,10 @@ class _AccountScreenState extends State<AccountScreen> {
                           : context.tr(pl: 'Logowanie', en: 'Sign in'),
                           style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700))),
                       const SizedBox(height: 8),
-                      Text(context.tr(
+                      Text(registering ? context.tr(
+                        pl: 'Do rejestracji wystarczą e-mail i hasło. Pseudonim i dane zawodowe możesz zmienić później w profilu.',
+                        en: 'Create an account with your email and password. You can edit your nickname and trade details later in your profile.',
+                      ) : context.tr(
                         pl: 'Konto synchronizuje Twój profil. Kalkulatory działają też bez konta.',
                         en: 'Your account synchronizes your profile. Calculators also work without an account.',
                       ), style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
@@ -399,7 +408,7 @@ class _AccountScreenState extends State<AccountScreen> {
                       ),
                       field(password, 'Hasło', 'Password',
                         helper: registering ? context.tr(pl: 'Co najmniej 12 znaków.', en: 'At least 12 characters.') : null,
-                        secret: true, max: 128, submit: !registering,
+                        secret: true, max: 128, submit: true,
                         autofill: [registering ? AutofillHints.newPassword : AutofillHints.password],
                         validator: (v) {
                           if (v == null || v.isEmpty) return context.tr(pl: 'Podaj hasło.', en: 'Enter your password.');
@@ -407,13 +416,6 @@ class _AccountScreenState extends State<AccountScreen> {
                           return null;
                         },
                       ),
-                      if (registering)
-                        field(name, 'Imię i nazwisko na czacie', 'Chat display name',
-                          autofill: const [AutofillHints.name],
-                          validator: (v) => (v ?? '').trim().length < 2
-                              ? context.tr(pl: 'Podaj nazwę na czacie (co najmniej 2 znaki).', en: 'Enter a chat display name of at least 2 characters.')
-                              : null,
-                        ),
                     ],
                   )),
                 ),
@@ -461,7 +463,8 @@ class _AccountScreenState extends State<AccountScreen> {
                 if (!widget.professionalOnly && a['email'] is String)
                   Text(a['email'] as String),
                 const SizedBox(height: 20),
-                field(name, 'Imię i nazwisko na czacie', 'Chat display name'),
+                field(name, 'Pseudonim w społeczności', 'Community nickname',
+                    helper: context.tr(pl: 'Zostaw puste, aby otrzymać losowy pseudonim.', en: 'Leave blank to get a random nickname.')),
                 field(profession, 'Zawód', 'Profession'),
                 field(years, 'Lata doświadczenia', 'Years of experience',
                     max: 2, keyboard: numberKeyboard(decimal: false)),
@@ -485,10 +488,10 @@ class _AccountScreenState extends State<AccountScreen> {
                     onChanged: (v) => setState(() => publicProfile = v)),
                 FilledButton(
                     onPressed: () => _run(() async {
-                          if (name.text.trim().length < 2) {
+                          if (name.text.trim().length == 1) {
                             throw AccountException(context.tr(
-                                pl: 'Podaj nazwę na czacie (co najmniej 2 znaki).',
-                                en: 'Enter a chat display name of at least 2 characters.'));
+                                pl: 'Pseudonim musi mieć co najmniej 2 znaki.',
+                                en: 'Use at least 2 characters for your nickname.'));
                           }
                           final experience = int.tryParse(years.text);
                           if (experience == null ||

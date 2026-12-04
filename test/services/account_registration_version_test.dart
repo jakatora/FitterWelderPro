@@ -21,16 +21,22 @@ void main() {
     }));
     expect(kLegalVersion, rendered.kLegalVersion);
     expect(kLegalUpdated, rendered.kLegalUpdated);
-    await account.signIn('fixture@example.com', 'fixture-password',
-        displayName: 'Fixture user');
+    await account.register('fixture@example.com', 'fixture-password');
     expect(requests.last.url.path, endsWith('/register'));
     final registration = jsonDecode(requests.last.body) as Map;
+    expect(registration['displayName'], matches(RegExp(r'^FWP-[0-9a-f]{12}$')));
     expect(registration['legalVersion'], rendered.kLegalVersion);
     expect(registration.keys.toSet(),
         {'email', 'password', 'displayName', 'legalVersion'});
     await account.signIn('fixture@example.com', 'fixture-password');
     expect(requests.last.url.path, endsWith('/login'));
     expect(jsonDecode(requests.last.body).containsKey('legalVersion'), isFalse);
+    await account.saveProfile({'displayName': '   '});
+    final resetName = jsonDecode(requests.last.body)['displayName'];
+    expect(resetName, matches(RegExp(r'^FWP-[0-9a-f]{12}$')));
+    expect(resetName, isNot(registration['displayName']));
+    await account.saveProfile({'displayName':'Spoina42'});
+    expect(jsonDecode(requests.last.body)['displayName'], 'Spoina42');
     expect((await const FlutterSecureStorage().readAll()).values.join(),
         isNot(contains('fixture-password')));
   });

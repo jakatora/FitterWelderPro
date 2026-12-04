@@ -93,11 +93,15 @@ class _RootGateState extends State<RootGate> {
     if (next == accountRevision) return;
     setState(() {
       accountRevision = next;
-      access = false;
-      for (final i in [0, 2, 3]) {
-        stacks[i] = GlobalKey<NavigatorState>();
+      // An unopened board only holds its welcome screen. Keep it alive so
+      // the ongoing sign-in can finish the community consent step.
+      if (access || AccountService.instance.account == null) {
+        access = false;
+        for (final i in [0, 2, 3]) {
+          stacks[i] = GlobalKey<NavigatorState>();
+        }
+        accessGeneration++;
       }
-      accessGeneration++;
     });
     _readAccess();
   }

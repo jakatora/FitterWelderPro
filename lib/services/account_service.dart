@@ -1,5 +1,6 @@
 import '../legal/legal_version.dart';
 import 'dart:convert';
+import 'package:uuid/uuid.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -336,18 +337,27 @@ class AccountService extends ChangeNotifier {
     }
   }
 
-  Future<void> signIn(String email, String password,
-      {String? displayName}) async {
-    final epoch = ++_authEpoch, revision = _sessionRevision;
-    final r =
-        await request('POST', displayName == null ? '/login' : '/register', {
+  Future<void> signIn(String email, String password) =>
+      _authenticate('/login', {'email': email.trim(), 'password': password});
+
+  static String _newNickname() {
+    final suffix = const Uuid().v4().replaceAll('-', '').substring(0, 12);
+    return 'FWP-$suffix';
+  }
+
+  Future<void> register(String email, String password) {
+    // The existing API stores a public label, independently of the email.
+    return _authenticate('/register', {
       'email': email.trim(),
       'password': password,
-      if (displayName != null) ...{
-        'displayName': displayName.trim(),
-        'legalVersion': kLegalVersion
-      },
+      'displayName': _newNickname(),
+      'legalVersion': kLegalVersion,
     });
+  }
+
+  Future<void> _authenticate(String route, Map<String, dynamic> body) async {
+    final epoch = ++_authEpoch, revision = _sessionRevision;
+    final r = await request('POST', route, body);
     final token = r['token'];
     if (token is! String || token.trim().isEmpty) {
       throw AccountException(
@@ -384,7 +394,12 @@ class AccountService extends ChangeNotifier {
 
   Future<void> saveProfile(Map<String, dynamic> profile) async {
     final revision = _sessionRevision;
-    final r = await request('PUT', '/profile', profile);
+    final r = await request('PUT', '/profile', {
+      ...profile,
+      if (profile['displayName'] is String &&
+          (profile['displayName'] as String).trim().isEmpty)
+        'displayName': _newNickname(),
+    });
     _requireSession(revision);
     account = _confirmedIdentity(r, expectedOwner: _localOwnerId);
     _profileRevision++;

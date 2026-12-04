@@ -58,9 +58,9 @@ void main() {
       final stays = _section(doc, 'Co zostaje na Twoim telefonie').body;
       expect(stays, isNot(contains('Te dane nie opuszczają urządzenia')));
       // Imię jest wymienione — ale z zastrzeżeniem, że czat je wysyła.
-      expect(stays, contains('podpis Twoich wiadomości na czacie'));
+      expect(stays, contains('Wiadomości na czacie podpisuje pseudonim z konta'));
       final chat = _section(doc, 'Co wysyłamy, gdy piszesz na czacie').body;
-      expect(chat, contains('imię i nazwisko'));
+      expect(chat, contains('Twój pseudonim z konta'));
     });
 
     testWidgets('EN: the name is not listed as never leaving the device',
@@ -68,7 +68,7 @@ void main() {
       final doc = await _build(tester, AppLanguage.en, privacyPolicy);
       final stays = _section(doc, 'What stays on your phone').body;
       expect(stays, isNot(contains('never leaves the device')));
-      expect(stays, contains('signature of your chat messages'));
+      expect(stays, contains('Chat messages show your account nickname'));
     });
 
     testWidgets('kopia zapasowa Androida opisana; bez tożsamości instalacji',
@@ -130,9 +130,9 @@ void main() {
       await tester.pump();
     }
 
-    testWidgets('czat: publiczne imię i nazwisko', (tester) async {
+    testWidgets('czat: publiczny pseudonim i prywatny e-mail', (tester) async {
       await pumpConsent(tester);
-      expect(find.textContaining('własnym imieniem i nazwiskiem'),
+      expect(find.textContaining('podpisane pseudonimem'),
           findsOneWidget);
       expect(find.textContaining('Anthropic'), findsNothing);
     });

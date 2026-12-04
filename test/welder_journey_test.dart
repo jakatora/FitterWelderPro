@@ -8,6 +8,13 @@
 // and the sqflite FFI factory), so they catch what a unit test on the data
 // layer cannot: whether the fixes are reachable and correct from the UI.
 
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:cut_list_app/services/account_service.dart';
+import 'package:cut_list_app/screens/account_screen.dart';
+import 'package:cut_list_app/screens/consent_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'support/test_database.dart';
@@ -66,38 +73,44 @@ void main() {
   }
 
   testWidgets(
-      'pierwsze uruchomienie: narzędzia od razu, przedstawia się dopiero przy '
-      'czacie', (tester) async {
+      'nowe konto przechodzi z tablicy przez logowanie i zasady bez danych osobowych', (tester) async {
+    final original = AccountService.instance;
+    addTearDown(() => AccountService.instance = original);
+    FlutterSecureStorage.setMockInitialValues({});
+    AccountService.instance = AccountService.forTesting(MockClient((request) async {
+      if (request.url.path.endsWith('/login')) {
+        expect(jsonDecode(request.body), {'email':'qa@example.test','password':'sample-password'});
+        return http.Response(jsonEncode({'token':'test-session','account':{'id':'qa','displayName':'FWP-0123456789ab'}}),200);
+      }
+      return http.Response('{}', 404);
+    }));
     await boot(tester, withProfile: false);
     await settle(tester);
-
-    // Kalkulatory działają offline i bez konta — ekran główny od razu.
-    expect(find.text('Monter'), findsOneWidget); // MONTER
-    expect(find.byType(OnboardingNameScreen), findsNothing);
-
-    // Dopiero czat pyta o imię, nazwisko i zasady.
-    await tester.tap(find.text('Społeczność')); // CZAT
+    expect(find.text('Monter'), findsOneWidget);
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Tablica'));
     await settle(tester);
-    expect(find.byType(OnboardingNameScreen), findsOneWidget);
-
-    final fields = find.byType(TextField);
+    await tester.tap(find.text('Otwórz społeczność'));
+    await settle(tester);
+    expect(find.byType(AccountScreen), findsOneWidget);
+    final fields = find.byType(TextFormField);
     expect(fields, findsNWidgets(2));
-    await tester.enterText(fields.at(0), 'Marek');
-    await tester.enterText(fields.at(1), 'Kowalczyk');
+    await tester.enterText(fields.at(0), 'qa@example.test');
+    await tester.enterText(fields.at(1), 'sample-password');
+    final login = find.widgetWithText(FilledButton, 'Zaloguj się');
+    await tester.ensureVisible(login);
+    await tester.tap(login);
     await settle(tester);
-
-    // Samo imię nie wystarczy — trzeba jeszcze zaakceptować zasady.
-    expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
-        isNull);
-    await tester.tap(find.byType(Checkbox));
+    expect(find.byType(ConsentScreen), findsOneWidget);
+    final check = find.textContaining('Mam ukończone');
+    await tester.ensureVisible(check);
+    await tester.tap(check);
     await settle(tester);
-
-    await tester.tap(find.byType(FilledButton));
+    final accept = find.widgetWithText(FilledButton, 'Akceptuję');
+    await tester.ensureVisible(accept);
+    await tester.tap(accept);
     await settle(tester);
-
-    // Po przedstawieniu się i akceptacji zasad wchodzi na czat.
     expect(find.byType(CommunityBoardScreen), findsOneWidget);
-    expect(UserProfileService.instance.current?.fullName, 'Marek Kowalczyk');
+    expect(UserProfileService.instance.current, isNull);
     expect(LegalConsent.instance.isAccepted, isTrue);
 
     // Domknij żądania czatu (atrapa HTTP odpowiada 400, limit czasu 8 s).
