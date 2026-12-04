@@ -14,7 +14,7 @@ import 'package:flutter/services.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../../data/pipe_schedules.dart';
-import '../../assistant/core/tool_bridge.dart';
+
 import '../../domain/fitter/mitre_bend.dart';
 import '../../domain/quotes/quote_calculator.dart' show formatQty;
 import '../../i18n/app_language.dart';
@@ -33,77 +33,10 @@ class MitreBendPage extends StatefulWidget {
   State<MitreBendPage> createState() => _MitreBendPageState();
 }
 
-class _MitreBendPageState extends State<MitreBendPage>
-    with ToolHandleHost<MitreBendPage>
-    implements InputToolHandle {
+class _MitreBendPageState extends State<MitreBendPage> {
   String _mm(double value, {int d = 1}) {
     final formatted = formatQty(value, decimals: d);
     return context.language == AppLanguage.en ? formatted.replaceAll(',', '.') : formatted;
-  }
-
-  @override
-  Map<String, Object?> get inputFields {
-    final od = parseDecimal(_od.text);
-    final radius = _radiusFactor != null
-        ? (od == null ? null : od * _radiusFactor!)
-        : parseDecimal(_radius.text);
-    return Map.unmodifiable({
-      'od_mm': od,
-      'angle_deg': parseDecimal(_angle.text),
-      'welds': _welds,
-      'radius_mode': _radiusFactor == null ? 'manual' : 'factor',
-      if (_radiusFactor != null) 'radius_factor': _radiusFactor,
-      'radius_mm': radius != null && radius.isFinite ? radius : null,
-      'tangent_mm':
-          _tangent.text.trim().isEmpty ? 0 : parseDecimal(_tangent.text),
-    });
-  }
-
-  @override
-  String get toolId => 'mitre_bend';
-  @override
-  Set<String> get supportedFields =>
-      const {'od_mm', 'angle_deg', 'welds', 'radius_mm', 'tangent_mm'};
-
-  @override
-  void initState() {
-    super.initState();
-    markReady();
-  }
-
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    if (!mounted || fields.keys.any((key) => !supportedFields.contains(key))) {
-      return fields.keys.toSet();
-    }
-    final rejected = <String>{};
-    for (final key in supportedFields) {
-      final value = fields[key];
-      if (value is! num || !value.isFinite) rejected.add(key);
-    }
-    if (rejected.isNotEmpty) return rejected;
-    double n(String key) => (fields[key] as num).toDouble();
-    final welds = n('welds');
-    if (welds != welds.roundToDouble() || welds < 1 || welds > 12) {
-      return {'welds'};
-    }
-    final input = MitreBendInput(
-        odMm: n('od_mm'),
-        bendAngleDeg: n('angle_deg'),
-        welds: welds.toInt(),
-        radiusMm: n('radius_mm'),
-        tangentMm: n('tangent_mm'));
-    if (computeMitreBend(input) == null) return fields.keys.toSet();
-    setState(() {
-      _dn = null;
-      _od.text = input.odMm.toString();
-      _angle.text = input.bendAngleDeg.toString();
-      _welds = input.welds;
-      _radiusFactor = null;
-      _radius.text = input.radiusMm.toString();
-      _tangent.text = input.tangentMm.toString();
-    });
-    return {};
   }
 
   final _od = TextEditingController(text: '168,3');

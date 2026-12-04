@@ -17,7 +17,7 @@ import 'package:flutter/services.dart';
 import '../../domain/grinding/grinder_profile.dart';
 import '../../domain/grinding/grinding_check.dart';
 import '../../domain/grinding/stripe_reference.dart';
-import '../../assistant/core/tool_bridge.dart';
+
 import '../../domain/grinding/grinding_checklist.dart';
 import '../../i18n/app_language.dart';
 import '../../services/owned_prefs.dart';
@@ -79,31 +79,9 @@ class _GrindingBody extends StatefulWidget {
 }
 
 class _GrindingPageState extends State<_GrindingBody>
-    with SingleTickerProviderStateMixin, ToolHandleHost<_GrindingBody> {
+    with SingleTickerProviderStateMixin {
   SpeedStripe? _referenceStripe;
   final _checkScroll = ScrollController();
-  @override
-  String get toolId => 'grinding';
-  @override
-  Set<String> get supportedFields => const {'reference_stripe'};
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    if (!mounted || !widget.session.isCurrent) return fields.keys.toSet();
-    final stripe = SpeedStripe.values
-        .where((v) => v.name == fields['reference_stripe'])
-        .firstOrNull;
-    if (fields.length != 1 || stripe == null) return fields.keys.toSet();
-    setState(() {
-      _referenceStripe = stripe;
-      _tabs.index = 0;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.session.isCurrent && _checkScroll.hasClients) {
-        _checkScroll.jumpTo(0);
-      }
-    });
-    return {};
-  }
 
   static int _seq = 0;
 
@@ -179,7 +157,6 @@ class _GrindingPageState extends State<_GrindingBody>
       _grindersUnavailable = r.unavailable;
       _grindersLoaded = true;
     });
-    markReady();
   }
 
   String _newId() =>

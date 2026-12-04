@@ -53,7 +53,7 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 add_subdirectory("runner")
 
 
-# flutter_tts (czytanie odpowiedzi asystenta na glos) w swoim CMakeLists.txt
+# flutter_tts (komunikat glosowy timera) w swoim CMakeLists.txt
 # wymaga nuget.exe w PATH i bez niego przerywa konfiguracje ("nuget.exe not
 # found"). Zeby build Windows nie zalezal od recznej instalacji, gdy nuget
 # nie jest dostepny, pobieramy oficjalny nuget.exe raz do katalogu builda i

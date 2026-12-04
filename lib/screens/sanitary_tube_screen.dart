@@ -2,7 +2,6 @@ import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 import '../widgets/workspace_body.dart';
 import '../widgets/fitter_size_sheet.dart';
-import '../assistant/core/tool_bridge.dart';
 
 import '../data/sanitary_tube.dart';
 import '../i18n/app_language.dart';
@@ -71,39 +70,7 @@ class SanitaryTubeScreen extends StatefulWidget {
   State<SanitaryTubeScreen> createState() => _SanitaryTubeScreenState();
 }
 
-class _SanitaryTubeScreenState extends State<SanitaryTubeScreen>
-    with ToolHandleHost<SanitaryTubeScreen> {
-  String? _assistantSize;
-  @override
-  String get toolId => 'sanitary_tube';
-  @override
-  Set<String> get supportedFields => const {'standard', 'size'};
-  @override
-  void initState() {
-    super.initState();
-    markReady();
-  }
-
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    if (fields.keys.any((k) => !supportedFields.contains(k))) {
-      return fields.keys.toSet();
-    }
-    final standard = fields['standard'], size = fields['size'];
-    if (!const ['bpe', 'din11850_ii'].contains(standard)) return {'standard'};
-    final rows = standard == 'bpe' ? kBpeTube : kDin11850Tube;
-    if (size is! String || !rows.any((row) => row.size == size)) {
-      return {'size'};
-    }
-    if (!mounted) return {'size'};
-    setState(() {
-      _bpe = standard == 'bpe';
-      _assistantSize = size;
-      _q = size;
-      _filter.text = size;
-    });
-    return {};
-  }
+class _SanitaryTubeScreenState extends State<SanitaryTubeScreen> {
 
   bool _bpe = true;
   String _q = '';
@@ -117,9 +84,6 @@ class _SanitaryTubeScreenState extends State<SanitaryTubeScreen>
 
   List<SanitaryTube> get _rows {
     final src = _bpe ? kBpeTube : kDin11850Tube;
-    if (_assistantSize != null) {
-      return src.where((row) => row.size == _assistantSize).toList();
-    }
     if (_q.trim().isEmpty) return src;
     final q = _q.trim().toLowerCase();
     return src
@@ -164,7 +128,6 @@ class _SanitaryTubeScreenState extends State<SanitaryTubeScreen>
                       selected: _bpe,
                       onSelected: (_) => setState(() {
                         _bpe = true;
-                        _assistantSize = null;
                       }),
                       labelPadding: const EdgeInsets.symmetric(
                           horizontal: 8, vertical: 6),
@@ -175,7 +138,6 @@ class _SanitaryTubeScreenState extends State<SanitaryTubeScreen>
                       selected: !_bpe,
                       onSelected: (_) => setState(() {
                         _bpe = false;
-                        _assistantSize = null;
                       }),
                       labelPadding: const EdgeInsets.symmetric(
                           horizontal: 8, vertical: 6),
@@ -197,7 +159,6 @@ class _SanitaryTubeScreenState extends State<SanitaryTubeScreen>
                   ),
                   onChanged: (v) => setState(() {
                     _q = v;
-                    _assistantSize = null;
                   }),
                 ),
               ),

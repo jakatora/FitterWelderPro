@@ -33,7 +33,7 @@ String _all(LegalDocument d) =>
 void main() {
   test('wersja i data zasad przekazywanych przy rejestracji', () {
     expect(kLegalVersion, 7);
-    expect(kLegalUpdated, '2026-11-03');
+    expect(kLegalUpdated, '2026-12-04');
   });
 
   testWidgets('polityka PL: skaner rysunków — serwer, Anthropic, bez zapisu',
@@ -70,10 +70,10 @@ void main() {
   testWidgets('regulamin: wyniki skanera i asystenta trzeba sprawdzić',
       (tester) async {
     final pl = _all(await _build(tester, AppLanguage.pl, termsOfUse));
-    expect(pl, contains('Skaner i asystent AI'));
+    expect(pl, contains('Skaner rysunków'));
     expect(pl, contains('niepewne wartości'));
     final en = _all(await _build(tester, AppLanguage.en, termsOfUse));
-    expect(en, contains('Scanner and AI assistant'));
+    expect(en, contains('Drawing scanner'));
   });
 
   test('adresy dla sklepów wskazują dedykowany backend', () {

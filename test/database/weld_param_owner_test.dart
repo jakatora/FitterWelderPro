@@ -3,11 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:cut_list_app/database/db.dart';
-import 'package:cut_list_app/assistant/assistant_actions.dart';
-import 'package:cut_list_app/assistant/assistant_history.dart';
-import 'package:cut_list_app/assistant/assistant_validator.dart';
-import 'package:cut_list_app/i18n/app_language.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cut_list_app/database/local_record_owner.dart';
 import 'package:cut_list_app/database/weld_param_dao.dart';
 import 'package:cut_list_app/models/weld_param.dart';
@@ -61,35 +56,6 @@ void main() {
   });
   Future<void> signIn(String id) => account.signIn(id, 'fixture-password');
 
-  test('assistant parameter history follows its persisted owner after reload',
-      () async {
-    SharedPreferences.setMockInitialValues({});
-    final history = AssistantHistoryStore.instance;
-    history.resetForTest();
-    await signIn('A');
-    final undo = await AssistantActions().saveWeldParam(
-        const WeldParamDraft(
-            material: 'SS',
-            process: 'TIG',
-            filler: false,
-            wallMm: 2,
-            currentA: 60),
-        byVoice: false,
-        lang: AppLanguage.pl);
-    expect(history.entries.single.ownerScope, 'account:A');
-    await signIn('B');
-    history.resetForTest();
-    await history.load();
-    expect(history.entries, isEmpty);
-    await account.forgetSession();
-    expect(history.entries, isEmpty);
-    await signIn('A');
-    expect(history.entries.single.ownerScope, 'account:A');
-    await undo!();
-    expect(history.entries.single.undone, isTrue);
-    expect(history.entries.single.ownerScope, 'account:A');
-    await history.clear();
-  });
 
   test(
       'guest and two accounts have separate records and cannot mutate other UUIDs',

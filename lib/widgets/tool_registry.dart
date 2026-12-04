@@ -4,8 +4,6 @@ import 'package:flutter/material.dart';
 
 import '../config/feature_flags.dart';
 import '../data/nps_dn_od_r.dart';
-import '../app_navigator.dart';
-import '../assistant/core/assistant_panel_controller.dart';
 import '../features/bolt_kit/bolt_kit_page.dart';
 import '../features/pid_model/pid_model_page.dart';
 import '../features/cone_layout/cone_layout_page.dart';
@@ -2782,23 +2780,7 @@ List<ToolSpec> resolveTools(Iterable<String> ids, {int? limit}) {
 /// wysyła dane na serwer — najpierw przepuszcza przez bramkę imienia i zasad.
 Future<void> openTool(BuildContext context, ToolSpec tool,
     {Map<String, Object?> fields = const {},
-    bool byAssistant = false,
     bool replace = false}) async {
-  if (tool.id == 'assistant' &&
-      AssistantPanelController.instance.onCommand != null) {
-    AssistantPanelController.instance.setExpanded(true);
-    unawaited(ToolUsageStore.instance.recordOpen(tool.id));
-    if (!appRoutes.assistantAvailable) {
-      // Preserve the underlying page (including checkout verification), while
-      // the root overlay continues to own the same conversation state.
-      unawaited(Navigator.of(context).push(MaterialPageRoute<void>(
-        settings: const RouteSettings(
-            name: 'tool:assistant', arguments: kAssistantPanelPresentation),
-        builder: (_) => const AssistantPanelPage(),
-      )));
-    }
-    return;
-  }
   if (tool.needsAccount) {
     final ok = await ensureCommunityAccess(context);
     if (!ok || !context.mounted) return;
@@ -2807,8 +2789,7 @@ Future<void> openTool(BuildContext context, ToolSpec tool,
   unawaited(ToolUsageStore.instance.recordOpen(tool.id));
   final route = MaterialPageRoute<void>(
     settings: RouteSettings(
-        name: 'tool:${tool.id}',
-        arguments: byAssistant ? kAssistantRouteOrigin : null),
+        name: 'tool:${tool.id}'),
     // Dane narzędzi należą do konta: po zmianie konta ekran startuje od nowa
     // i czyta zapisy nowego właściciela (nie zapisze cudzego formularza).
     builder: (context) => LocalRecordScope(

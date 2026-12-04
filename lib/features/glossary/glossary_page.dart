@@ -19,7 +19,7 @@ import '../../utils/clipboard_helper.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../data/welding_glossary.dart';
-import '../../assistant/core/tool_bridge.dart';
+
 import '../../domain/glossary/glossary.dart';
 import '../../i18n/app_language.dart';
 import '../../theme/app_theme.dart';
@@ -38,42 +38,7 @@ class GlossaryPage extends StatefulWidget {
   State<GlossaryPage> createState() => _GlossaryPageState();
 }
 
-class _GlossaryPageState extends State<GlossaryPage>
-    with ToolHandleHost<GlossaryPage> {
-  String? _assistantTermId;
-  @override
-  String get toolId => 'glossary';
-  @override
-  Set<String> get supportedFields => const {'term_id', 'target'};
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    final rejected = fields.keys.toSet().difference(supportedFields);
-    final term =
-        kWeldingGlossary.where((t) => t.id == fields['term_id']).firstOrNull;
-    final target = GlossaryLang.values
-        .where((l) => l.name == fields['target'])
-        .firstOrNull;
-    if (term == null) rejected.add('term_id');
-    if (fields.containsKey('target') &&
-        (target == null || !GlossaryLang.targets.contains(target))) {
-      rejected.add('target');
-    }
-    if (rejected.isNotEmpty || !mounted) {
-      return rejected.isEmpty ? fields.keys.toSet() : rejected;
-    }
-    _search.text = term!.pl;
-    setState(() {
-      _assistantTermId = term.id;
-      _category = null;
-      _onlyFavorites = false;
-      _expanded
-        ..clear()
-        ..add(term.id);
-      if (target != null) _target = target;
-    });
-    _scrollToTop();
-    return {};
-  }
+class _GlossaryPageState extends State<GlossaryPage> {
 
   final _search = TextEditingController();
   final _list = ScrollController();
@@ -89,7 +54,7 @@ class _GlossaryPageState extends State<GlossaryPage>
   void initState() {
     super.initState();
     _search.addListener(_onQuery);
-    unawaited(_restore().whenComplete(markReady));
+    unawaited(_restore());
   }
 
   @override
@@ -103,7 +68,6 @@ class _GlossaryPageState extends State<GlossaryPage>
   void _onQuery() {
     if (!mounted || _search.text == _lastQuery) return;
     _lastQuery = _search.text;
-    _assistantTermId = null;
     _scrollToTop();
     setState(() {});
   }
@@ -189,9 +153,7 @@ class _GlossaryPageState extends State<GlossaryPage>
     final results = weldingGlossaryIndex.search(
       _search.text,
       category: _category,
-      onlyIds: _assistantTermId != null
-          ? {_assistantTermId!}
-          : _onlyFavorites
+      onlyIds: _onlyFavorites
               ? _favorites
               : null,
     );
@@ -214,7 +176,6 @@ class _GlossaryPageState extends State<GlossaryPage>
               unawaited(Haptic.tap());
               _scrollToTop();
               setState(() {
-                _assistantTermId = null;
                 _onlyFavorites = !_onlyFavorites;
               });
             },
@@ -383,7 +344,6 @@ class _GlossaryPageState extends State<GlossaryPage>
           unawaited(Haptic.tap());
           _scrollToTop();
           setState(() {
-            _assistantTermId = null;
             _category = c;
           });
         },

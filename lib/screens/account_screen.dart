@@ -1,14 +1,12 @@
+import 'dart:convert';
+import '../services/legacy_voice_data.dart';
 import '../widgets/workshop_app_bar.dart';
 import '../widgets/workspace_body.dart';
 import '../widgets/form_validation.dart';
 import '../utils/validators.dart';
 import '../domain/qualification/weld_process.dart';
 import '../widgets/account_password_dialog.dart';
-import '../app_navigator.dart';
-import '../assistant/core/tool_bridge.dart';
-import '../assistant/correction_memory.dart';
-import '../assistant/core/skill.dart';
-import '../assistant/core/professional_profile_edit.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../i18n/app_language.dart';
@@ -28,27 +26,11 @@ class AccountScreen extends StatefulWidget {
   State<AccountScreen> createState() => _AccountScreenState();
 }
 
-class _AccountScreenState extends State<AccountScreen>
-    implements ToolHandle, ProfessionalProfileEditorHandle {
+class _AccountScreenState extends State<AccountScreen> {
   Map<String, dynamic>? _profileBaseline;
   bool _savingProfile = false;
   bool _profileConflict = false;
   bool _profileSessionFrozen = false;
-  @override
-  String get toolId => 'professional_profile';
-  @override
-  Set<String> get supportedFields => const {};
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async =>
-      fields.keys.toSet();
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (widget.professionalOnly) {
-      ToolBridge.instance
-          .attach(this, route: ModalRoute.of(context), ready: !busy);
-    }
-  }
 
   final service = AccountService.instance;
   var _authForm = GlobalKey<FormState>();
@@ -106,15 +88,15 @@ class _AccountScreenState extends State<AccountScreen>
       };
   bool get _profileDirty =>
       _profileBaseline != null &&
-      !sameProfessionalProfile(_profileDraft(), _profileBaseline!);
+      !_sameProfessionalProfile(_profileDraft(), _profileBaseline!);
   void _sessionChanged() {
     if (!mounted) return;
     final changedOwner = _sessionRevision != service.sessionRevision;
     if (!changedOwner && _savingProfile) return;
     if (!changedOwner &&
         _profileBaseline != null &&
-        sameProfessionalProfile(
-            professionalProfileValues(service.account), _profileBaseline!)) {
+        _sameProfessionalProfile(
+            _professionalProfileValues(service.account), _profileBaseline!)) {
       return;
     }
     setState(() {
@@ -136,83 +118,11 @@ class _AccountScreenState extends State<AccountScreen>
     });
   }
 
-  @override
-  SkillResult prepareProfessionalProfileEdit(ProfessionalProfilePatch patch) {
-    const refused = AnswerResult(
-        AssistantAnswer(
-            text: AssistantText(
-                'Zapisz lub wczytaj ponownie ręczne zmiany profilu, zamknij okna i powtórz polecenie.',
-                'Save or reload manual profile edits, close dialogs and repeat the request.')),
-        actionCompleted: false);
-    bool active() =>
-        mounted &&
-        widget.professionalOnly &&
-        !busy &&
-        !_profileSessionFrozen &&
-        identical(service, AccountService.instance) &&
-        service.account != null &&
-        ModalRoute.of(context)?.isCurrent == true &&
-        appRoutes.top is! PopupRoute;
-    if (!active() || !patch.valid || _profileDirty || _profileConflict) {
-      return refused;
-    }
-    final revision = service.sessionRevision;
-    final baseline = professionalProfileValues(service.account);
-    final draft = _profileDraft();
-    var completed = false;
-    Future<UndoAction?>? inFlight;
-    Future<UndoAction?> perform() async {
-      if (completed) return null;
-      if (!active() ||
-          revision != service.sessionRevision ||
-          !sameProfessionalProfile(
-              baseline, professionalProfileValues(service.account)) ||
-          !sameProfessionalProfile(draft, _profileDraft())) {
-        throw AccountException(
-            'Profil lub sesja zmieniły się / Profile or session changed');
-      }
-      final field = patch.resolve(baseline).entries.single;
-      setState(() {
-        busy = true;
-        _savingProfile = true;
-        error = null;
-      });
-      try {
-        await service.saveProfessionalProfileField(
-            field.key, field.value, baseline[field.key] as Object);
-        if (!mounted ||
-            revision != service.sessionRevision ||
-            !identical(service, AccountService.instance)) {
-          throw AccountException('Sesja zmieniła się / Session changed');
-        }
-        completed = true;
-        setState(_fill);
-        return null;
-      } on AccountException catch (e) {
-        if (mounted && revision == service.sessionRevision && e.status == 409) {
-          setState(() {
-            _profileConflict = true;
-            error = context.tr(
-                pl: 'Profil zmienił się na serwerze. Wczytaj zapisany profil i ponownie przygotuj zmianę.',
-                en: 'The profile changed on the server. Reload the saved profile and prepare the change again.');
-          });
-        }
-        rethrow;
-      } finally {
-        _savingProfile = false;
-        if (mounted) setState(() => busy = false);
-      }
-    }
-
-    return ConfirmResult(AssistantAnswer(text: patch.confirmation),
-        () => inFlight ??= perform().whenComplete(() => inFlight = null));
-  }
-
   Future<void> _saveProfile() async {
     if (_profileConflict ||
         _profileBaseline == null ||
-        !sameProfessionalProfile(
-            _profileBaseline!, professionalProfileValues(service.account))) {
+        !_sameProfessionalProfile(
+            _profileBaseline!, _professionalProfileValues(service.account))) {
       throw AccountException(context.tr(
           pl: 'Wczytaj aktualny profil przed zapisem.',
           en: 'Reload the current profile before saving.'));
@@ -241,7 +151,7 @@ class _AccountScreenState extends State<AccountScreen>
 
   void _fill() {
     _profileConflict = false;
-    _profileBaseline = professionalProfileValues(service.account);
+    _profileBaseline = _professionalProfileValues(service.account);
     final a = service.account;
     name.text = a?['displayName'] as String? ?? '';
     profession.text = a?['profession'] as String? ?? '';
@@ -295,14 +205,12 @@ class _AccountScreenState extends State<AccountScreen>
             if (anchor != null) Scrollable.ensureVisible(anchor, duration: const Duration(milliseconds: 180));
           });
         }
-        if (widget.professionalOnly) ToolBridge.instance.markReady(this);
       }
     }
   }
 
   @override
   void dispose() {
-    if (widget.professionalOnly) ToolBridge.instance.detach(this);
     service.removeSessionPreparer(_prepareProfileSessionChange);
     service.removeListener(_sessionChanged);
     for (final c in [
@@ -685,7 +593,7 @@ class _AccountScreenState extends State<AccountScreen>
       }
       await _run(() async {
         final clearMemory =
-            await CorrectionMemoryStore.instance.prepareAccountDeletion();
+            await LegacyVoiceData.prepareAccountDeletion();
         await service.deleteAccount(credential,
             expectedRevision: revision, clearDeletedAccountMemory: clearMemory);
         if (revision == service.sessionRevision) password.clear();
@@ -914,3 +822,17 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
     );
   }
 }
+
+Map<String, dynamic> _professionalProfileValues(Map<String, dynamic>? account) =>
+    {
+      'displayName': account?['displayName'] ?? '',
+      'profession': account?['profession'] ?? '',
+      'experienceYears': account?['experienceYears'] ?? 0,
+      'processes': List<String>.from(account?['processes'] as List? ?? [])
+        ..sort(),
+      'qualifications': account?['qualifications'] ?? '',
+      'stamp': account?['stamp'] ?? '',
+      'publicProfile': account?['publicProfile'] == true,
+    };
+bool _sameProfessionalProfile(Map<String, dynamic> a, Map<String, dynamic> b) =>
+    jsonEncode(a) == jsonEncode(b);

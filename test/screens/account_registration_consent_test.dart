@@ -7,7 +7,6 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:cut_list_app/screens/account_screen.dart';
 import 'package:cut_list_app/services/account_service.dart';
-import 'package:cut_list_app/services/ai_professional_context.dart';
 import 'package:cut_list_app/feedback/feedback_consent.dart';
 import 'package:cut_list_app/legal/legal_texts.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
@@ -18,7 +17,7 @@ void main() {
       (t) async {
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});
-    AiProfessionalContext.instance.resetForTest();
+
     FeedbackConsent.instance.resetForTest();
     final requests = <http.Request>[];
     final account = AccountService.forTesting(MockClient((r) async {
@@ -38,7 +37,7 @@ void main() {
     AccountService.instance = account;
     await t.runAsync(() async {
       await account.load();
-      await AiProfessionalContext.instance.load();
+
       await FeedbackConsent.instance.isGranted();
     });
     t.view.physicalSize = const Size(1080, 2400);

@@ -5,7 +5,7 @@ import '../widgets/fitter_size_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/pipe_schedules.dart';
-import '../assistant/core/tool_bridge.dart';
+
 import '../domain/fitter/size_query.dart';
 import '../i18n/app_language.dart';
 import '../theme/app_theme.dart' show kTextMut;
@@ -35,42 +35,9 @@ class PipeScheduleScreen extends StatefulWidget {
   State<PipeScheduleScreen> createState() => _PipeScheduleScreenState();
 }
 
-class _PipeScheduleScreenState extends State<PipeScheduleScreen>
-    with ToolHandleHost<PipeScheduleScreen> {
+class _PipeScheduleScreenState extends State<PipeScheduleScreen> {
   String _q = '';
-  String? _assistantSchedule;
-  @override
-  String get toolId => 'wall_thickness';
-  @override
-  Set<String> get supportedFields => const {'dn', 'schedule'};
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    final rejected = fields.keys.toSet().difference(supportedFields);
-    final dn = fields['dn'], sch = fields['schedule'];
-    if (fields.containsKey('dn') &&
-        (dn is! int || !kPipeWalls.any((r) => r.dn == dn))) {
-      rejected.add('dn');
-    }
-    if (fields.containsKey('schedule') &&
-        (sch is! String || !_knownSchedule(sch))) {
-      rejected.add('schedule');
-    }
-    if (rejected.isNotEmpty || !mounted) {
-      return rejected.isEmpty ? fields.keys.toSet() : rejected;
-    }
-    setState(() {
-      if (dn is int) {
-        _q = 'DN$dn';
-        _filter.text = _q;
-      }
-      if (sch is String) {
-        _assistantSchedule = sch;
-        _stainless = kSchedulesStainless.contains(sch);
-        _view = ScheduleView.wall;
-      }
-    });
-    return {};
-  }
+  String? _initialSchedule;
 
   ScheduleView _view = ScheduleView.wall;
   bool _stainless = false;
@@ -91,12 +58,11 @@ class _PipeScheduleScreenState extends State<PipeScheduleScreen>
     }
     final initial = widget.initialSchedule;
     if (initial != null && _knownSchedule(initial)) {
-      _assistantSchedule = initial;
+      _initialSchedule = initial;
       _stainless = kSchedulesStainless.contains(initial);
     }
-    _loadPrefs().then((_) => markReady(), onError: (Object e, StackTrace s) {
+    _loadPrefs().catchError( (Object e, StackTrace s) {
       debugPrint('PipeSchedule preferences: ${e.runtimeType}');
-      markReady();
     });
   }
 
@@ -106,7 +72,7 @@ class _PipeScheduleScreenState extends State<PipeScheduleScreen>
     final view = prefs.getString(_kPrefView);
     final showMass = prefs.getBool(_kPrefShowMass); // pre-ID versions
     final stainless = prefs.getBool(_kPrefStainless);
-    if (_assistantSchedule != null ||
+    if (_initialSchedule != null ||
         (view == null && showMass == null && stainless == null)) {
       return;
     }
@@ -140,7 +106,7 @@ class _PipeScheduleScreenState extends State<PipeScheduleScreen>
 
   @override
   Widget build(BuildContext context) {
-    final selected = _assistantSchedule;
+    final selected = _initialSchedule;
     final schedules = selected != null &&
             schedulesFor(stainless: _stainless).contains(selected)
         ? [

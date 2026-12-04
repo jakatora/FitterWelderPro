@@ -1,4 +1,4 @@
-import '../assistant/core/skill.dart' show ModuleActionResult, AssistantText;
+
 import '../services/account_service.dart';
 import '../database/local_record_owner.dart';
 import 'dart:async';
@@ -11,9 +11,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../widgets/account_session_popup.dart';
-import '../assistant/core/assistant_panel_controller.dart';
-import '../assistant/core/tool_bridge.dart';
-import '../assistant/skills/iso/iso_command_parser.dart' show decodeIsoSteps;
+
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -54,15 +52,14 @@ export '../domain/iso_notebook/sketch_cut.dart' show isoManualDeductAliases;
 // next door because they need the private model classes below.
 part 'iso_notebook_saved_sketches.dart';
 part 'iso_notebook_sketch_codec.dart';
-// Voice-assistant control (draw / new sketch / undo) — same reason.
+// Native drawing, animation and undo for the sketch editor.
 part 'iso_notebook_controller.dart';
 part 'iso_notebook_pipe_locator.dart';
 
-/// Native fitting sizes accepted by both the editor and assistant step input.
+/// Native fitting sizes accepted by the editor and drawing controller.
 const List<int> kIsoNotebookDnChoices = [
   15, 20, 25, 32, 40, 50, 65, 80, 100, 150, 200, 250, 300,
 ];
-
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ISO NOTEBOOK — full piping isometric sketch pad with a built-in cut
@@ -936,25 +933,7 @@ class _IsoNotebookContent extends StatefulWidget {
   State<_IsoNotebookContent> createState() => _IsoState();
 }
 
-class _IsoState extends State<_IsoNotebookContent>
-    with ToolHandleHost<_IsoNotebookContent> implements InputToolHandle, ModuleActionHandle {
-  @override
-  Future<ModuleActionResult> performAction(String action,
-      {String? field}) async {
-    final copied =
-        action == 'copy_summary' && field == null && await _copySummary();
-    return copied
-        ? const ModuleActionResult(
-            true,
-            AssistantText(
-                'Skopiowano zestawienie bieżącego rysunku ISO do schowka.',
-                'The current ISO drawing summary was copied to the clipboard.'))
-        : const ModuleActionResult(
-            false,
-            AssistantText(
-                'Nie udało się skopiować zestawienia. Otwórz gotowy rysunek ISO, zamknij okna dialogowe i spróbuj ponownie.',
-                'The summary could not be copied. Open the completed ISO drawing, close dialogs and try again.'));
-  }
+class _IsoState extends State<_IsoNotebookContent> {
 
   bool _copyPending = false;
 
@@ -990,7 +969,7 @@ class _IsoState extends State<_IsoNotebookContent>
   Future<VoidCallback> _prepareSessionChange() async {
     if (!mounted) return () {};
     final revision = _sessionAccount.sessionRevision;
-    _voice._finishNow();
+    _sketchController._finishNow();
     _sessionFreezeDepth++;
     var released = false;
     void release() {
@@ -1037,60 +1016,8 @@ class _IsoState extends State<_IsoNotebookContent>
   String _projectName = '';
 
   // ── voice drawing (iso_notebook_controller.dart) ──────────────────────────
-  /// This screen's controller; registered as [IsoNotebookController.active]
-  /// while mounted.
-  @override
-  String get toolId => 'iso_notebook';
-  @override
-  Map<String,Object?> get inputFields => Map.unmodifiable({'gap_mm':_gapMm});
-  @override
-  Set<String> get supportedFields => const {
-        'steps',
-        'append',
-        'new_sketch',
-        'from_last_tee',
-        'explicit_last_tee'
-      };
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    if (fields.keys.any((k) => !supportedFields.contains(k))) {
-      return fields.keys.toSet();
-    }
-    if (!fields.containsKey('steps')) return {'steps'};
-    for (final key in fields.keys.where((k) => k != 'steps')) {
-      if (fields[key] is! bool) return {key};
-    }
-    final fresh = fields['new_sketch'] == true,
-        append = fields['append'] == true,
-        branch = fields['from_last_tee'] == true,
-        last = fields['explicit_last_tee'] == true;
-    if ((fresh && (append || branch)) || (last && !branch)) {
-      return fields.keys.toSet();
-    }
-    final List<IsoStep> steps;
-    try {
-      steps = List.unmodifiable(decodeIsoSteps(fields['steps']));
-    } on FormatException {
-      return {'steps'};
-    }
-    if (steps.isEmpty) return {'steps'};
-    await _voice.ready;
-    if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
-      return fields.keys.toSet();
-    }
-    // Appending or replacing an existing sheet must be explicit, just as in
-    // the conversation's “append or new?” question.
-    if (_voice.hasContent && !fresh && !append && !branch) return {'steps'};
-    try {
-      final report = await _voice.draw(steps,
-          newSketch: fresh, fromLastTee: branch, explicitLastTee: last);
-      return report.ok ? <String>{} : {'steps'};
-    } on StateError {
-      return {'steps'};
-    }
-  }
 
-  late final IsoNotebookController _voice = IsoNotebookController._(this);
+  late final IsoNotebookController _sketchController = IsoNotebookController._(this);
 
   /// Animation preview of a pipe the voice controller is about to add (A, B).
   /// Kept apart from [_dragA]/[_dragB] so a finger and a command never share
@@ -1180,12 +1107,9 @@ class _IsoState extends State<_IsoNotebookContent>
   void initState() {
     super.initState();
     _sessionAccount.addSessionPreparer(_sessionPreparer);
-    _voice._attach();
-    unawaited(_voice.ready.then((_) {
-      if (mounted) markReady();
-    }));
+    _sketchController._attach();
     WidgetsBinding.instance
-        .addPostFrameCallback((_) => _voice._awaitFirstLayout());
+        .addPostFrameCallback((_) => _sketchController._awaitFirstLayout());
     _loadPrefs();
     // Going to the background is the last reliable moment to write: the OS
     // may kill a backgrounded app without another callback.
@@ -1205,7 +1129,7 @@ class _IsoState extends State<_IsoNotebookContent>
     _disposing = true;
     _sessionAccount.removeSessionPreparer(_sessionPreparer);
     // A voice command still animating lands in full before the flush below.
-    _voice._detach();
+    _sketchController._detach();
     _lifecycle?.dispose();
     // The route is gone, the drawing must not be: write whatever the pending
     // debounce would have written. _flushSave snapshots synchronously and
@@ -1231,7 +1155,7 @@ class _IsoState extends State<_IsoNotebookContent>
         _hintLoaded = true;
       });
     } finally {
-      _voice._markPrefsLoaded();
+      _sketchController._markPrefsLoaded();
     }
   }
 
@@ -1374,7 +1298,7 @@ class _IsoState extends State<_IsoNotebookContent>
       _markEdited();
     });
     _scheduleSave();
-    _voice._changed();
+    _sketchController._changed();
   }
 
   /// Records that the drawing (or its name) changed. Call inside setState.
@@ -1502,7 +1426,7 @@ class _IsoState extends State<_IsoNotebookContent>
   Future<void> _handleLeave() async {
     if (_leaving) return;
     _leaving = true;
-    _voice._finishNow();
+    _sketchController._finishNow();
     try {
       final nav = Navigator.of(context);
       if (await _flushSave()) {
@@ -1563,14 +1487,14 @@ class _IsoState extends State<_IsoNotebookContent>
       if (_editSeq > 0) return;
       _openRecord(record);
     } finally {
-      _voice._markSketchLoaded();
+      _sketchController._markSketchLoaded();
     }
   }
 
   /// Puts [record] on screen. Returns false (and says why) when this build
   /// cannot open it — the stored row is then left exactly as it is.
   bool _openRecord(IsoDrawingRecord record) {
-    _voice._finishNow();
+    _sketchController._finishNow();
     final label = record.name.isEmpty ? _tr('bez nazwy', 'untitled') : record.name;
     _IsoSketch sketch;
     try {
@@ -1636,7 +1560,7 @@ class _IsoState extends State<_IsoNotebookContent>
         _fitDrawing();
       }
     });
-    _voice._changed();
+    _sketchController._changed();
     if (forked) {
       _snack(_tr(
         'Części elementów (${sketch.skippedItems}) ta wersja aplikacji nie '
@@ -1674,7 +1598,7 @@ class _IsoState extends State<_IsoNotebookContent>
   /// A fresh, empty sheet with a new id. With [persist] it is written right
   /// away, so reopening the notebook shows it instead of the previous one.
   void _startBlankSketch({required bool persist}) {
-    _voice._finishNow();
+    _sketchController._finishNow();
     setState(() {
       _items.clear();
       _undo.clear();
@@ -1693,7 +1617,7 @@ class _IsoState extends State<_IsoNotebookContent>
       _savedSeq = persist ? _savedSeq : _editSeq;
       _dirty = persist;
     });
-    _voice._changed();
+    _sketchController._changed();
     if (persist) unawaited(_flushSave());
   }
 
@@ -1703,7 +1627,7 @@ class _IsoState extends State<_IsoNotebookContent>
     // A voice command still animating belongs to the CURRENT sketch: land it
     // before anything is saved or cleared (again below — one may have
     // started while the dialog was open).
-    _voice._finishNow();
+    _sketchController._finishNow();
     if (_sheetIsBlank) {
       _snack(_tr('Arkusz jest już pusty.', 'The sheet is already empty.'));
       return;
@@ -1731,7 +1655,7 @@ class _IsoState extends State<_IsoNotebookContent>
       ),
     );
     if (ok != true || !mounted) return;
-    _voice._finishNow();
+    _sketchController._finishNow();
     if (!await _flushSave()) {
       _snack(_tr(
         'Nie udało się zapisać bieżącego szkicu — nowy nie został rozpoczęty.',
@@ -1748,7 +1672,7 @@ class _IsoState extends State<_IsoNotebookContent>
     // Land a voice command still animating before the sketch is saved — its
     // tail would otherwise be committed after the save and wiped by the
     // sketch that gets opened.
-    _voice._finishNow();
+    _sketchController._finishNow();
     if (!await _flushSave()) {
       _snack(_tr(
         'Nie udało się zapisać bieżącego szkicu — spróbuj ponownie.',
@@ -1790,7 +1714,7 @@ class _IsoState extends State<_IsoNotebookContent>
     if (record == null || !mounted) return;
     // Whatever landed while the list was open (a voice command finishing)
     // is saved before the other sketch replaces it on screen.
-    _voice._finishNow();
+    _sketchController._finishNow();
     if (!await _flushSave()) {
       _snack(_tr(
         'Nie udało się zapisać bieżącego szkicu — spróbuj ponownie.',
@@ -1995,7 +1919,7 @@ class _IsoState extends State<_IsoNotebookContent>
   void _scaleStart(ScaleStartDetails d) {
     // A finger on the canvas ends a voice animation at once (the command
     // lands in full) — the gesture then works on a settled drawing.
-    _voice._finishNow();
+    _sketchController._finishNow();
     if (_pinching) {
       // Reconfigured (a finger joined or left): the scale restarts at 1.
       _pinchLastScale = 1.0;
@@ -2507,7 +2431,7 @@ class _IsoState extends State<_IsoNotebookContent>
   }
 
   Future<void> _addGuidedPipe() async {
-    await _voice.ready;
+    await _sketchController.ready;
     if (!mounted || _sessionFrozen || ModalRoute.of(context)?.isCurrent != true) return;
     final owner = await _drawingOwner;
     if (!mounted || !owner.isCurrent || ModalRoute.of(context)?.isCurrent != true) return;
@@ -2565,7 +2489,7 @@ class _IsoState extends State<_IsoNotebookContent>
       ),
     );
     if (dir == null || !mounted || !owner.isCurrent || revision != _version || _sessionFrozen) return;
-    final report = await _voice.draw([IsoPipe(dir: dir)], stepDelay: Duration.zero);
+    final report = await _sketchController.draw([IsoPipe(dir: dir)], stepDelay: Duration.zero);
     if (!mounted || !owner.isCurrent) return;
     if (report.problem != null) {
       final (pl, en) = _problemText(report.problem!);
@@ -2581,7 +2505,7 @@ class _IsoState extends State<_IsoNotebookContent>
 
   // ── tap ─────────────────────────────────────────────────────────────────────
   Future<void> _tapUp(TapUpDetails d) async {
-    _voice._finishNow();
+    _sketchController._finishNow();
     if (_panMode) return;
     final raw = _toWorld(d.localPosition);
 
@@ -2775,7 +2699,7 @@ class _IsoState extends State<_IsoNotebookContent>
   }
 
   void _longPress(LongPressStartDetails d) {
-    _voice._finishNow();
+    _sketchController._finishNow();
     if (_panMode) return;
     final raw = _toWorld(d.localPosition);
     final pt = _snap(raw);
@@ -5497,8 +5421,8 @@ class _IsoState extends State<_IsoNotebookContent>
         mounted &&
         !_disposing &&
         !_sessionFrozen &&
-        !_voice.isBusy &&
-        _voice._sketchLoaded.isCompleted &&
+        !_sketchController.isBusy &&
+        _sketchController._sketchLoaded.isCompleted &&
         _items.isNotEmpty &&
         ModalRoute.of(context)?.isCurrent == true;
     if (_copyPending || !available()) return false;
@@ -5633,13 +5557,13 @@ class _IsoState extends State<_IsoNotebookContent>
     if (_sessionFrozen) return;
     // A voice command still animating lands first, so this snapshot (and
     // the command's own one before it) each hold a settled drawing.
-    _voice._finishNow();
+    _sketchController._finishNow();
     _undo.add(_SketchUndo(_items, _projectName, _gapMm));
   }
 
   void _undoAction() {
     if (_sessionFrozen) return;
-    _voice._finishNow();
+    _sketchController._finishNow();
     if (_undo.isEmpty) return;
     final before = _undo.removeLast();
     _mutate(() {
@@ -6806,10 +6730,6 @@ class _IsoState extends State<_IsoNotebookContent>
       canPop: !_dirty,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
-        if (AssistantPanelController.instance.expanded) {
-          AssistantPanelController.instance.setExpanded(false);
-          return;
-        }
         unawaited(_handleLeave());
       },
       child: Scaffold(

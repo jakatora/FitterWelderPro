@@ -66,13 +66,13 @@ LegalDocument privacyPolicy(BuildContext c) => LegalDocument(
       intro: c.tr(
         pl: 'Krótko: kalkulatory i projekty zostają na Twoim telefonie. Na '
             'serwer wysyłamy dane, gdy założysz konto, zgodzisz się na zgłoszenia, napiszesz na publicznym '
-            'czacie, zadasz pytanie asystentowi AI albo zeskanujesz rysunek — '
-            'pytania i zdjęcia rysunków przekazujemy do Anthropic (model '
+            'czacie lub zeskanujesz rysunek — '
+            'zdjęcia rysunków przekazujemy do Anthropic (model '
             'Claude) i ich nie zapisujemy. Nie ma reklam, analityki ani '
             'śledzenia.',
         en: 'In short: calculators and projects stay on your phone. We send data '
-            'to a server when you create an account, consent to reports, post in the public chat, ask the AI '
-            'assistant or scan a drawing — questions and drawing photos are '
+            'to a server when you create an account, consent to reports, post in the public chat '
+            'or scan a drawing — drawing photos are '
             'passed to Anthropic (Claude model) and we do not store them. No '
             'ads, no analytics, no tracking.',
       ),
@@ -90,8 +90,8 @@ LegalDocument privacyPolicy(BuildContext c) => LegalDocument(
               en: 'What stays on your phone'),
           c.tr(
             pl: 'Projekty, cut listy, dziennik spoin, zdjęcia numerów wytopu, '
-                'parametry spawania, wyniki kalkulatorów, historia asystenta i '
-                'Twoja lista zablokowanych osób zostają na telefonie. Gdy prosisz asystenta o pomoc AI, wybrane widoczne dane i wyniki oraz fragment rozmowy mogą zostać dołączone do pytania (szczegóły poniżej). Imię i nazwisko z profilu też '
+                'parametry spawania, wyniki kalkulatorów i '
+                'Twoja lista zablokowanych osób zostają na telefonie. Imię i nazwisko z profilu też '
                 'zapisujemy tylko na telefonie, ale gdy piszesz na czacie, '
                 'wysyłamy je jako podpis Twoich wiadomości na czacie (niżej).\n\n'
                 'Kopia zapasowa. Dane aplikacji znikają z telefonu razem z jej '
@@ -105,8 +105,8 @@ LegalDocument privacyPolicy(BuildContext c) => LegalDocument(
                 'iCloud albo kopia na komputerze, jeśli ją włączyłeś. Plik z '
                 'kopią (ZIP) możesz też zrobić sam: Profil → „Kopia zapasowa".',
             en: 'Projects, cut lists, weld journal, heat-number photos, welding '
-                'parameters, calculator results, the assistant history and your '
-                'block list stay on your phone. When you ask the assistant for AI help, selected visible data and results and part of the conversation may be included in the question (details below). The name in your profile is also stored only on the '
+                'parameters, calculator results and your '
+                'block list stay on your phone. The name in your profile is also stored only on the '
                 'phone, but when you post in chat we send it as the signature '
                 'of your chat messages (below).\n\n'
                 'Backups. The app data is removed from the phone when you '
@@ -155,16 +155,14 @@ LegalDocument privacyPolicy(BuildContext c) => LegalDocument(
                 'Aplikacja przedstawia się serwerowi (identyfikator i sekret '
                 'instalacji) dopiero wtedy, gdy sam użyjesz funkcji, która go '
                 'wymaga: wejdziesz na czat po zaakceptowaniu tych zasad, '
-                'zeskanujesz rysunek po zgodzie w oknie skanera albo zadasz '
-                'asystentowi pytanie, na które telefon sam nie odpowie — a przy '
+                'zeskanujesz rysunek po zgodzie w oknie skanera — a przy '
                 'czacie także przy kolejnych uruchomieniach. Wcześniej nic nie '
                 'wysyła.',
             en: 'Calculators, projects and the weld journal work without the '
                 'server. The app introduces itself to the server (installation '
                 'identifier and secret) only when you use a feature that needs '
                 'it: you open the chat after accepting these rules, scan a '
-                'drawing after agreeing in the scanner, or ask the assistant '
-                'something the phone cannot answer by itself — and, for the '
+                'drawing after agreeing in the scanner — and, for the '
                 'chat, on later launches. Before that it sends nothing.',
           ),
         ),
@@ -226,29 +224,21 @@ LegalDocument privacyPolicy(BuildContext c) => LegalDocument(
         LegalSection(
           c.tr(pl: 'Kto przetwarza dane', en: 'Who processes the data'),
           c.tr(
-            pl: 'Po osobnym włączeniu dopasowania AI w koncie przekazujemy też zawód, procesy i lata doświadczenia z zapisanego profilu, bez nazwiska, e-maila, kwalifikacji i stempla. Możesz to wyłączyć w koncie. Serwer działa na infrastrukturze Railway. Treść pytań do '
-                'asystenta AI, polecenia wysłane na serwer (po rozpoznaniu mowy '
-                'na tekst) oraz zdjęcia skanowanych rysunków przetwarza w naszym '
-                'imieniu Anthropic PBC (USA) — dostawca modelu Claude — wyłącznie '
+            pl: 'Serwer działa na infrastrukturze Railway. Zdjęcia skanowanych rysunków przetwarza w naszym imieniu Anthropic PBC (USA) — dostawca modelu Claude — wyłącznie '
                 'po to, żeby przygotować odpowiedź. Przekazanie poza EOG odbywa '
                 'się na podstawie standardowych klauzul umownych z umowy '
                 'powierzenia Anthropic. Dane przesyłane przez API nie służą do '
                 'trenowania modeli; Anthropic przechowuje je przez ograniczony '
                 'czas na zasadach swojej polityki prywatności. Nie sprzedajemy '
-                'danych. Zapytania do wyszukiwarki mogą trafić do jej dostawcy, '
-                'jak opisano w sekcji Asystent AI. Nie używamy reklam, '
+                'danych. Nie używamy reklam, '
                 'analityki, pikseli śledzących ani zewnętrznych SDK '
                 'marketingowych.',
-            en: 'If you separately enable AI personalization in your account, we also send your saved profession, processes and years of experience, excluding name, email, qualifications and stamp. You can disable this in your account. The server runs on Railway infrastructure. Questions to the AI '
-                'assistant, commands sent to the server (after speech-to-text) '
-                'and photos of scanned drawings are processed on our behalf by '
-                'Anthropic PBC (USA) — the provider of the Claude model — only '
+            en: 'The server runs on Railway infrastructure. Photos of scanned drawings are processed on our behalf by Anthropic PBC (USA) — the provider of the Claude model — only '
                 'to prepare the answer. Transfers outside the EEA rely on the '
                 'standard contractual clauses in Anthropic\'s data processing '
                 'agreement. Data sent through the API is not used to train '
                 'models; Anthropic keeps it for a limited time under its privacy '
-                'policy. We do not sell data. Search queries may reach the search '
-                'provider, as described in AI assistant. We '
+                'policy. We do not sell data. We '
                 'use no ads, no analytics, no tracking pixels and no third-party '
                 'marketing SDKs.',
           ),
@@ -274,7 +264,7 @@ LegalDocument privacyPolicy(BuildContext c) => LegalDocument(
                 'zgłoszenia, które złożyłeś, i zgłoszenia Twoich wiadomości, '
                 'ogłoszenia, identyfikator i sekret instalacji oraz liczniki '
                 'limitów. Potem z telefonu: imię i nazwisko, zgodę na zasady, '
-                'zgodę na wysyłkę zdjęć do skanera, historię asystenta, listę '
+                'zgodę na wysyłkę zdjęć do skanera, historię ze starszych wersji, listę '
                 'zablokowanych i tożsamość spawacza. Aplikacja pokazuje, '
                 'co usunęła na serwerze, a co na telefonie. Jeśli serwer jest '
                 'niedostępny albo jeszcze nie obsługuje tej funkcji, powie Ci o '
@@ -292,7 +282,7 @@ LegalDocument privacyPolicy(BuildContext c) => LegalDocument(
                 'made and reports of your messages, your job listings, your '
                 'installation identifier and secret and rate-limit counters. '
                 'Then from the phone: your name, your consent to the rules, your '
-                'consent to send photos to the scanner, the assistant history, '
+                'consent to send photos to the scanner, history from earlier versions, '
                 'your block list and your welder identity. The app shows what '
                 'it deleted on the '
                 'server and what on the phone. If the server is unreachable or '
@@ -318,72 +308,6 @@ LegalDocument privacyPolicy(BuildContext c) => LegalDocument(
                 'to the processing of your data. Write to ${AppLinks.supportEmail}. '
                 'We answer within 30 days at the latest. You may also lodge a '
                 'complaint with your data protection authority.',
-          ),
-        ),
-        LegalSection(
-          c.tr(pl: 'Asystent AI', en: 'AI assistant'),
-          c.tr(
-            pl: 'Asystent ma dwa tryby. „Wykonaj" rozpoznaje polecenia na '
-                'telefonie (np. „otwórz kalkulator", „zapisz parametry '
-                'spawania") — takie polecenie nie wymaga serwera, ale może być częścią kontekstu kolejnej rozmowy z AI. '
-                '„Odpowiedz" oraz polecenia, których telefon sam nie rozpozna, '
-                'wysyłają na nasz serwer treść pytania, kilka ostatnich '
-                'wiadomości z bieżącej rozmowy, listę funkcji aplikacji i udostępnione pola widocznego kalkulatora lub rysunku ISO (kontekst), w tym natywny wynik wyświetlony w udostępnionym kalkulatorze, wybrany język oraz '
-                'identyfikator i sekret instalacji; serwer przekazuje treść do '
-                'Anthropic (model Claude) i odsyła odpowiedź. Nie zapisujemy '
-                'treści pytań, poleceń ani odpowiedzi — zostają tylko liczniki '
-                'dziennych limitów (skróty HMAC, usuwane po 2 dobach) i zbiorczy '
-                'koszt wywołań (bez treści i bez identyfikatora). Nie wpisuj w '
-                'pytaniach danych osobowych ani poufnych. Gdy potrzebna jest '
-                'wiedza spoza aplikacji, model może utworzyć zapytanie do '
-                'wyszukiwarki internetowej; zapytanie może trafić do jej dostawcy. '
-                'Model otrzymuje instrukcję pomijania danych osobowych i poufnych, '
-                'ale nie jest to gwarantowane.\n\n'
-                'Asystent może zapamiętać Twoje doprecyzowanie wraz z pytaniem w bezpiecznym magazynie urządzenia, oddzielnie dla każdego konta oraz użytkownika bez konta. Przy podobnym pytaniu może przesłać do trzech pasujących wpisów jako kontekst AI. Poprawki bieżącego konta lub użytkownika bez konta możesz przeglądać i usuwać w pamięci asystenta albo przez „Usuń moje dane”. Nie zapisuj tam danych poufnych.\n\n'
-                'Profil zawodowy jest opcjonalny i domyślnie wyłączony. Po włączeniu go w ustawieniach asystenta serwer dołącza do zapytania AI zawód, procesy spawania i lata doświadczenia z zalogowanego konta. Nie dołącza imienia, nazwiska, adresu e-mail, stempla ani kwalifikacji. Token sesji służy tylko do uwierzytelnienia na naszym serwerze, nie trafia do modelu. Możesz wyłączyć tę opcję przed kolejnym zapytaniem.\n\n'
-                'Mowa: nasłuch rozpoczyna się po naciśnięciu przycisku '
-                'mikrofonu lub rozpoczęciu rozmowy głosowej. Podczas rozmowy '
-                'mikrofon włącza się ponownie po odpowiedzi asystenta, chyba że go '
-                'wyciszysz lub zakończysz rozmowę. Na Windows w wersji testowej mowa jest '
-                'rozpoznawana lokalnie na komputerze. Na telefonie mowę na tekst '
-                'zamienia system (Google na '
-                'Androidzie, Apple na iPhonie), który może w tym celu przesyłać '
-                'dźwięk do swoich usług — na zasadach ich polityk prywatności. '
-                'Nagranie nie trafia na nasz serwer; do nas trafia wyłącznie '
-                'rozpoznany tekst i tylko w przypadkach opisanych wyżej.\n\n'
-                'Odpowiedzi asystenta mogą zawierać błędy — wiążące są WPS i '
-                'specyfikacja projektu. Podstawa: wykonanie usługi, o którą '
-                'prosisz (art. 6 ust. 1 lit. b RODO).',
-            en: 'The assistant has two modes. "Do" recognises commands on the '
-                'phone (e.g. "open the calculator", "save welding parameters") '
-                '— such a command needs no server, but may be included in later AI conversation context. "Answer", and commands the '
-                'phone cannot recognise by itself, send to our server the '
-                'question, a few recent messages of the current conversation '
-                'and the app capability list and shared inputs of the visible calculator or ISO drawing (context), including the native result displayed by the shared calculator, the chosen language and the installation identifier '
-                'and secret; the server passes the text to Anthropic (Claude '
-                'model) and returns the answer. We do not store questions, '
-                'commands or answers — only daily-limit counters (HMAC hashes, '
-                'deleted after 2 days) and the total cost of calls (without '
-                'content or identifier) remain. Do not put personal or confidential '
-                'data in your questions. When information outside the app is needed, '
-                'the model may create a web search query that may reach the search '
-                'provider. The model is instructed to omit personal and confidential '
-                'data, but this is not guaranteed.\n\n'
-                'The assistant may save your clarification with its question in secure device storage, separately for each account and for use without an account. For a related question, it may send up to three matching entries as AI context. You can review and delete corrections for the current account or guest in assistant memory or using Delete my data. Do not save confidential information there.\n\n'
-                'Professional profile context is optional and off by default. When enabled in assistant settings, the server adds the profession, welding processes and years of experience from the signed-in account to the AI request. It does not add your name, email address, welder stamp or qualifications. The session token authenticates you only to our server and is not sent to the model. You can disable this option before the next request.\n\n'
-                'Speech: listening starts when you press the microphone button '
-                'or start a voice conversation. During a conversation, the '
-                'microphone turns on again after the assistant replies unless you '
-                'mute it or end the conversation. In the Windows preview, speech is '
-                'recognised locally on your computer. On phones, speech is '
-                'turned into text by the phone\'s '
-                'system (Google on Android, Apple on iPhone), which may send the '
-                'audio to its own services for that — under their privacy '
-                'policies. The recording never reaches our server; we receive '
-                'only the recognised text, and only in the cases above.\n\n'
-                'The assistant\'s answers can be wrong — your WPS and the project '
-                'specification are binding. Legal basis: performing the service '
-                'you ask for (Art. 6(1)(b) GDPR).',
           ),
         ),
         LegalSection(
@@ -465,22 +389,20 @@ LegalDocument termsOfUse(BuildContext c) => LegalDocument(
           ),
         ),
         LegalSection(
-          c.tr(pl: 'Skaner i asystent AI', en: 'Scanner and AI assistant'),
+          c.tr(pl: 'Skaner rysunków', en: 'Drawing scanner'),
           c.tr(
-            pl: 'Odczyt rysunku przez skaner i odpowiedzi asystenta przygotowuje '
-                'model AI — mogą zawierać błędy. Wynik skanu sprawdź z '
+            pl: 'Odczyt rysunku przez skaner przygotowuje '
+                'model AI. Odczyt może zawierać błędy. Wynik skanu sprawdź z '
                 'rysunkiem: niepewne wartości są oznaczone i nie staną się '
                 'długością cięcia bez Twojego potwierdzenia. Skaner jest darmowy '
                 'z dziennym limitem; limit i dostępność funkcji AI mogą się '
-                'zmienić, a gdy wyczerpie się miesięczny budżet AI, skaner i '
-                'asystent mogą być chwilowo niedostępne.',
-            en: 'The scanner\'s reading of a drawing and the assistant\'s '
-                'answers are prepared by an AI model — they can be wrong. Check '
+                'zmienić, a gdy wyczerpie się miesięczny budżet AI, skaner może być chwilowo niedostępny.',
+            en: 'An AI model reads the drawing and may make mistakes. Check '
                 'a scan against the drawing: uncertain values are flagged and '
                 'never become a cut length without your confirmation. The '
                 'scanner is free with a daily limit; the limit and the '
                 'availability of AI features may change, and when the monthly '
-                'AI budget runs out the scanner and the assistant may be '
+                'AI budget runs out the scanner may be '
                 'temporarily unavailable.',
           ),
         ),
@@ -547,11 +469,11 @@ LegalDocument termsOfUse(BuildContext c) => LegalDocument(
           c.tr(pl: 'Dostępność usługi', en: 'Service availability'),
           c.tr(
             pl: 'Kalkulatory i projekty działają bez Internetu. Czat, skaner '
-                'rysunków i odpowiedzi asystenta wymagają połączenia i mogą być '
+                'rysunków wymaga połączenia i może być '
                 'niedostępne. Aplikacja jest dostarczana „tak jak jest", bez '
                 'gwarancji ciągłości działania tych funkcji.',
             en: 'Calculators and projects work without the Internet. Chat, the '
-                'drawing scanner and assistant answers require a connection and '
+                'drawing scanner requires a connection and '
                 'may be unavailable. The app is provided "as is", with no '
                 'guarantee of uninterrupted availability of these features.',
           ),

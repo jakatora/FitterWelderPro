@@ -36,7 +36,7 @@ import 'package:timezone/timezone.dart' as tz;
 import 'package:vibration/vibration.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
-import '../assistant/speech_io.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import '../i18n/app_language.dart';
 
 enum WeldTimerMode {
@@ -641,10 +641,7 @@ class WeldTimerService extends ChangeNotifier with WidgetsBindingObserver {
 /// Platforma: `vibration`, `SystemSound`, `flutter_tts`, `wakelock_plus`,
 /// `flutter_local_notifications`.
 class SystemWeldTimerEffects implements WeldTimerEffects {
-  SystemWeldTimerEffects({SpeechOutput? speech})
-      : _speech = speech ?? SystemSpeechOutput();
-
-  final SpeechOutput _speech;
+  FlutterTts? _speech;
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
   Future<void>? _initializing;
@@ -699,7 +696,14 @@ class SystemWeldTimerEffects implements WeldTimerEffects {
     } catch (_) {}
     final text =
         weldTimerAlarmText(alarm, english: AppLanguageController.isEnglish);
-    await _speech.speak(text.spoken, AppLanguageController.current);
+    try {
+      final speech = _speech ??= FlutterTts();
+      await speech.stop();
+      final locale = AppLanguageController.isEnglish ? 'en-US' : 'pl-PL';
+      if (await speech.setLanguage(locale) != 0) await speech.speak(text.spoken);
+    } catch (e) {
+      debugPrint('[weld timer] spoken alarm: $e');
+    }
   }
 
   Future<void> _vibrate() async {

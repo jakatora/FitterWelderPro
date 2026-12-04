@@ -8,7 +8,6 @@
 
 import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
-import '../../assistant/core/tool_bridge.dart';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -144,53 +143,7 @@ class _Row {
 /// Szybkie dodawanie pomiaru z nazwą miejsca.
 enum _Spot { cap, root, hazA, hazB, base, other }
 
-class _HardnessPageState extends State<HardnessPage>
-    with ToolHandleHost<HardnessPage>
-    implements InputToolHandle {
-  @override
-  Map<String, Object?> get inputFields => Map.unmodifiable({
-        'value': parseDecimal(_convValue.text),
-        'scale': _convScale.name,
-        'material': _material.name,
-        'has_measurements': _rows.any((r) => r.value.text.trim().isNotEmpty),
-      });
-  @override
-  String get toolId => 'hardness';
-  @override
-  Set<String> get supportedFields => const {'value', 'scale', 'material'};
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    if (!mounted ||
-        fields.length != 3 ||
-        !supportedFields.containsAll(fields.keys)) {
-      return fields.keys.toSet();
-    }
-    final value = fields['value'];
-    final scale = HardnessScale.values
-        .where((s) => s.name == fields['scale'])
-        .firstOrNull;
-    final material = HardnessMaterial.values
-        .where((s) => s.name == fields['material'])
-        .firstOrNull;
-    if (value is! num ||
-        !value.toDouble().isFinite ||
-        scale == null ||
-        material == null ||
-        value <= 0 ||
-        value > scale.maxPlausible) {
-      return fields.keys.toSet();
-    }
-    if (material != _material &&
-        _rows.any((r) => r.value.text.trim().isNotEmpty)) {
-      return fields.keys.toSet();
-    }
-    setState(() {
-      _convValue.text = value.toString();
-      _convScale = scale;
-      _material = material;
-    });
-    return {};
-  }
+class _HardnessPageState extends State<HardnessPage> {
 
   static const String _defaultPresetId = 'iso15156_weld';
 
@@ -220,7 +173,6 @@ class _HardnessPageState extends State<HardnessPage>
     // Kontekstu jeszcze nie ma — język z kontrolera (ustawiany przed runApp).
     _rows.add(_Row(_seq++, AppLanguageController.isEnglish ? 'Cap' : 'Lico',
         HardnessScale.hv));
-    markReady();
     unawaited(_restoreLimit());
   }
 

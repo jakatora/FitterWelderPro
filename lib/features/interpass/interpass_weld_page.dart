@@ -11,7 +11,6 @@ import '../../widgets/local_record_scope.dart';
 
 import 'dart:async';
 import 'dart:convert';
-import '../../assistant/core/tool_bridge.dart';
 
 import 'package:flutter/material.dart';
 
@@ -117,22 +116,7 @@ class _OwnedInterpassWeldPage extends StatefulWidget {
   State<_OwnedInterpassWeldPage> createState() => _InterpassWeldPageState();
 }
 
-class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage>
-    with ToolHandleHost<_OwnedInterpassWeldPage>
-    implements RecordToolHandle {
-  @override
-  String get toolId => 'interpass';
-  @override
-  String? get selectedRecordId => _w.id;
-  @override
-  Set<String> get supportedFields => const {'weld_id'};
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    if (fields.length != 1 || fields['weld_id'] != _w.id) {
-      return fields.keys.toSet();
-    }
-    return await _reloadRecord() ? {} : {'weld_id'};
-  }
+class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
 
   Future<bool> _reloadRecord() async {
     final before = jsonEncode(_w.toJson());
@@ -185,7 +169,6 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage>
   void initState() {
     super.initState();
     InterpassStore.changes.addListener(_onStoreChanged);
-    markReady();
   }
 
   @override

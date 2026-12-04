@@ -11,7 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../database/weld_journal_dao.dart';
-import '../../assistant/core/tool_bridge.dart';
+
 import '../../domain/progress/progress_filter.dart';
 import '../../domain/progress/progress_forecast.dart';
 import '../../domain/progress/progress_report.dart';
@@ -104,43 +104,7 @@ class _View {
   });
 }
 
-class _ProgressPageState extends State<_ProgressBody>
-    with ToolHandleHost<_ProgressBody> {
-  @override
-  String get toolId => 'work_progress';
-  @override
-  Set<String> get supportedFields => const {'project', 'period'};
-
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    if (fields.length != 2 ||
-        !fields.keys.toSet().containsAll(supportedFields) ||
-        fields['project'] is! String ||
-        fields['period'] != 'today') {
-      return fields.keys.toSet();
-    }
-    final all = (await _dao.listAll()).where((e) => !e.isDeleted).toList();
-    final requested = (fields['project'] as String).trim();
-    var project = '';
-    if (requested.isNotEmpty) {
-      final matches = progressProjects(all)
-          .where((p) => p.toLowerCase() == requested.toLowerCase());
-      if (matches.isEmpty) return {'project'};
-      project = matches.first;
-    }
-    final revision = ++_scopeRevision;
-    final scope = await widget.store.load(project, '');
-    if (!mounted || !widget.session.isCurrent || revision != _scopeRevision) return fields.keys.toSet();
-    setState(() {
-      _all = all;
-      _scopeLoading = false;
-      _loading = false;
-      _filter = ProgressFilter(project: project, period: ProgressPeriod.today);
-      _scope = scope;
-      _failed = false;
-    });
-    return {};
-  }
+class _ProgressPageState extends State<_ProgressBody> {
 
   late final WeldJournalDao _dao = widget.dao;
 
@@ -200,7 +164,6 @@ class _ProgressPageState extends State<_ProgressBody>
       _scopeLoading = false;
       _loading = false;
     });
-    if (!failed) markReady();
   }
 
   /// Projekt / pakiet, którego już nie ma w dzienniku (zmieniona nazwa,

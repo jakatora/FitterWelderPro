@@ -13,7 +13,7 @@ import 'package:flutter/material.dart';
 
 import '../../domain/welding/electrode_exposure.dart';
 import '../../domain/welding/electrode_reference.dart';
-import '../../assistant/core/tool_bridge.dart';
+
 import '../../utils/search_text.dart';
 import '../../widgets/account_session_popup.dart';
 import '../../i18n/app_language.dart';
@@ -112,43 +112,8 @@ class _ElectrodeExposureBody extends StatefulWidget {
   State<_ElectrodeExposureBody> createState() => _ElectrodeExposurePageState();
 }
 
-class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
-    with ToolHandleHost<_ElectrodeExposureBody> {
-  ElectrodeClass? _referenceClass;
-  ElectrodeSource? _referenceOrigin;
-  late TabController _tabs;
+class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody> {
   final _activeScroll = ScrollController();
-  @override
-  String get toolId => 'electrode_exposure';
-  @override
-  Set<String> get supportedFields =>
-      const {'electrode_class', 'origin', 'reference_only'};
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    if (!mounted || !widget.session.isCurrent) return fields.keys.toSet();
-    final rejected = fields.keys.toSet().difference(supportedFields);
-    if (rejected.isNotEmpty) return rejected;
-    final c = ElectrodeClass.values
-        .where((v) => v.name == fields['electrode_class'])
-        .firstOrNull;
-    final origin = ElectrodeSource.values
-        .where((v) => v.name == fields['origin'])
-        .firstOrNull;
-    if (c == null || origin == null || fields['reference_only'] != true) {
-      return fields.keys.toSet();
-    }
-    setState(() {
-      _referenceClass = c;
-      _referenceOrigin = origin;
-      _tabs.index = 0;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.session.isCurrent && _activeScroll.hasClients) {
-        _activeScroll.jumpTo(0);
-      }
-    });
-    return {};
-  }
 
   List<ElectrodeBatch> _batches = const [];
   bool _loading = true;
@@ -212,9 +177,6 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
       _batches = batches;
       _remindersOn = reminders;
       _loading = false;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.session.isCurrent) markReady();
     });
     // Plan mógł się zestarzeć (restart telefonu, zmiana strefy).
     unawaited(_reschedule());
@@ -549,7 +511,6 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
     return DefaultTabController(
       length: 2,
       child: Builder(builder: (tabContext) {
-        _tabs = DefaultTabController.of(tabContext);
         return Scaffold(
           appBar: workshopAppBar(
             context,
@@ -641,32 +602,6 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
       controller: _activeScroll,
       padding: EdgeInsets.fromLTRB(16, 12, 16, bottom),
       children: [
-        if (_referenceClass != null && _referenceOrigin != null)
-          Card(
-              key: const ValueKey('electrode-assistant-reference'),
-              child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                            context.tr(
-                                pl: 'Referencja asystenta',
-                                en: 'Assistant reference'),
-                            style:
-                                const TextStyle(fontWeight: FontWeight.bold)),
-                        SelectableText(electrodeReferenceText(
-                            _referenceClass!, _referenceOrigin!,
-                            en: _en)),
-                        TextButton(
-                            onPressed: () => setState(() {
-                                  _referenceClass = null;
-                                  _referenceOrigin = null;
-                                }),
-                            child: Text(context.tr(
-                                pl: 'Zamknij referencję',
-                                en: 'Close reference'))),
-                      ]))),
         Text(
           context.tr(
             pl: 'Zasadowe (niskowodorowe) elektrody po wyjęciu z piecyka '

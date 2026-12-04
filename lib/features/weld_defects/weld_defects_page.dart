@@ -18,7 +18,7 @@ import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../data/weld_defects.dart';
-import '../../assistant/core/tool_bridge.dart';
+
 import '../../domain/defects/defect_advice.dart';
 import '../../i18n/app_language.dart';
 import '../../theme/app_theme.dart';
@@ -40,48 +40,7 @@ class WeldDefectsPage extends StatefulWidget {
   State<WeldDefectsPage> createState() => _WeldDefectsPageState();
 }
 
-class _WeldDefectsPageState extends State<WeldDefectsPage>
-    with ToolHandleHost<WeldDefectsPage> {
-  @override
-  String get toolId => 'weld_defects';
-  @override
-  Set<String> get supportedFields =>
-      const {'defect_id', 'process', 'material', 'position'};
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    final rejected = fields.keys.toSet().difference(supportedFields);
-    if (rejected.isNotEmpty) return rejected;
-    final d = fields['defect_id'] is String
-        ? weldDefectById(fields['defect_id'] as String)
-        : null;
-    final p = DefectProcess.values
-        .where((v) => v.name == fields['process'])
-        .firstOrNull;
-    final m = DefectMaterial.values
-        .where((v) => v.name == fields['material'])
-        .firstOrNull;
-    final pos = DefectPosition.values
-        .where((v) => v.name == fields['position'])
-        .firstOrNull;
-    if (d == null ||
-        p == null ||
-        !d.processes.contains(p) ||
-        m == null ||
-        !d.materialsFor(p).contains(m) ||
-        (fields['position'] != null && pos == null)) {
-      return fields.keys.toSet();
-    }
-    setState(() {
-      _defectId = d.id;
-      _process = p;
-      _material = m;
-      _position = pos;
-      _checked.clear();
-      _search.clear();
-    });
-    _scrollTo(_resultKey);
-    return {};
-  }
+class _WeldDefectsPageState extends State<WeldDefectsPage> {
 
   final _search = TextEditingController();
   final _processKey = GlobalKey();
@@ -99,7 +58,6 @@ class _WeldDefectsPageState extends State<WeldDefectsPage>
   void initState() {
     super.initState();
     _search.addListener(_onSearch);
-    markReady();
   }
 
   void _onSearch() {

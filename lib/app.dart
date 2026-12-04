@@ -43,7 +43,6 @@ class _CutListAppState extends State<CutListApp> {
           return MaterialApp(
             title: 'Fitter Welder Pro',
             navigatorKey: appNavigatorKey,
-            navigatorObservers: [appRoutes],
             debugShowCheckedModeBanner: false,
             locale: _languageController.locale,
             localizationsDelegates: const [

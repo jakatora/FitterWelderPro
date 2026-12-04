@@ -37,7 +37,7 @@ import 'welder_menu_screen.dart';
 //   2. wyszukiwarka narzędzi,
 //   3. przypięte narzędzia (długie przytrzymanie dowolnego narzędzia),
 //   4. ostatnio używane (4 pozycje, zapisywane lokalnie),
-//   5. działy: Monter, Spawacz, Asystent, Czat,
+//   5. działy: Monter, Spawacz, Czat,
 //   6. ostatnie projekty.
 //
 // Pomoc jest jedna: ikona „?" w pasku otwiera bazę wiedzy. Dawny kafel POMOC
@@ -525,7 +525,7 @@ class _HomeScreenState extends State<_HomeDashboard> {
           icon: Icons.workspace_premium,
           title: 'PREMIUM',
           subtitle:
-              context.tr(pl: 'AI + pełne narzędzia', en: 'AI + full tools'),
+              context.tr(pl: 'Pełny dostęp do narzędzi', en: 'Full access to tools'),
           accent: kGold,
           onTap: () => _openBehindGate(const PremiumScreen()),
         ),

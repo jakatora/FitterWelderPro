@@ -87,7 +87,7 @@ void main() {
           .first;
       expect(p0, contains('- [unverified] `bolt-torque`:'));
       expect(p0, contains('- [unverified] `iso-scanner`:'));
-      expect(p1, contains('- [unverified] `ai-chat`:'));
+      expect(p1, contains('- [unverified] `railway-account`:'));
       expect(p2, contains('- [unverified] `chat`:'));
       expect(p3, contains('- [unverified] `fitter-menu`:'));
     });
@@ -119,16 +119,16 @@ void main() {
         'podaje dokładne liczby i jawnie wymienia niezweryfikowane scenariusze',
         () {
       final markdown = renderAuditReport(august2026ModuleManifest);
-      expect(markdown, contains('Moduły: 114'));
+      expect(markdown, contains('Moduły: 112'));
       expect(markdown, contains('| passed | 62 |'));
-      expect(markdown, contains('| unverified | 51 |'));
+      expect(markdown, contains('| unverified | 49 |'));
       expect(markdown, contains('| domainReview | 1 |'));
       expect(markdown, contains('| broken | 0 |'));
       expect(markdown, contains('| simplify | 0 |'));
       final queued = markdown
           .split('\n')
           .where((line) => line.startsWith('- [unverified]'));
-      expect(queued.length, 51);
+      expect(queued.length, 49);
       for (final entry
           in august2026ModuleManifest.where((e) => e.status == AuditStatus.unverified)) {
         expect(

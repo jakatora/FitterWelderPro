@@ -2,7 +2,6 @@ import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 import '../widgets/workspace_body.dart';
 import '../widgets/fitter_size_sheet.dart';
-import '../assistant/core/tool_bridge.dart';
 
 import '../data/elbow_takeouts.dart';
 import '../domain/fitter/size_query.dart';
@@ -26,32 +25,7 @@ class ElbowTakeoutScreen extends StatefulWidget {
   State<ElbowTakeoutScreen> createState() => _ElbowTakeoutScreenState();
 }
 
-class _ElbowTakeoutScreenState extends State<ElbowTakeoutScreen>
-    with ToolHandleHost<ElbowTakeoutScreen> {
-  @override
-  String get toolId => 'elbow_takeouts';
-  @override
-  Set<String> get supportedFields => const {'dn'};
-  @override
-  void initState() {
-    super.initState();
-    markReady();
-  }
-
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    final dn = fields['dn'];
-    if (fields.keys.any((k) => !supportedFields.contains(k))) {
-      return fields.keys.toSet();
-    }
-    if (dn is! int || !kElbowTakeouts.any((r) => r.dn == dn)) return {'dn'};
-    if (!mounted) return {'dn'};
-    setState(() {
-      _q = 'DN$dn';
-      _filter.text = _q;
-    });
-    return {};
-  }
+class _ElbowTakeoutScreenState extends State<ElbowTakeoutScreen> {
 
   final _filter = TextEditingController();
   String _q = '';

@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/tungsten.dart';
-import '../assistant/core/tool_bridge.dart';
+
 import '../i18n/app_language.dart';
 import '../theme/app_theme.dart' show kTextMut;
 import '../utils/haptic.dart';
@@ -110,30 +110,7 @@ class TungstenScreen extends StatefulWidget {
   State<TungstenScreen> createState() => _TungstenScreenState();
 }
 
-class _TungstenScreenState extends State<TungstenScreen>
-    with ToolHandleHost<TungstenScreen>
-    implements InputToolHandle {
-  @override
-  Map<String, Object?> get inputFields =>
-      Map.unmodifiable({'amps': parseDecimal(_amps.text)});
-  @override
-  String get toolId => 'tungsten';
-  @override
-  Set<String> get supportedFields => const {'amps'};
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    final amps = fields['amps'];
-    if (fields.length != 1 ||
-        amps is! num ||
-        !amps.isFinite ||
-        amps < kTungstenSizes.first.minA ||
-        amps > kTungstenSizes.last.maxA ||
-        !mounted) {
-      return fields.isEmpty ? {'amps'} : fields.keys.toSet();
-    }
-    setState(() => _amps.text = amps.toString());
-    return {};
-  }
+class _TungstenScreenState extends State<TungstenScreen> {
 
   final _amps = TextEditingController();
   final _jointId = TextEditingController();
@@ -150,7 +127,7 @@ class _TungstenScreenState extends State<TungstenScreen>
   @override
   void initState() {
     super.initState();
-    _hydrate().whenComplete(markReady);
+    _hydrate();
   }
 
   @override

@@ -6,7 +6,7 @@ import '../widgets/workspace_body.dart';
 import '../widgets/fitter_size_sheet.dart';
 
 import '../i18n/app_language.dart';
-import '../assistant/core/tool_bridge.dart';
+
 import '../data/nps_dn_od_r.dart';
 import '../domain/fitter/size_query.dart';
 import '../utils/clipboard_helper.dart';
@@ -33,37 +33,16 @@ class DnMmScreen extends StatefulWidget {
   State<DnMmScreen> createState() => _DnMmScreenState();
 }
 
-class _DnMmScreenState extends State<DnMmScreen>
-    with ToolHandleHost<DnMmScreen> {
+class _DnMmScreenState extends State<DnMmScreen> {
   final _query = TextEditingController();
   _SizeSearch _mode = _SizeSearch.marking;
   int? _highlightedDn;
-  @override
-  String get toolId => 'dn_mm';
-  @override
-  Set<String> get supportedFields => const {'dn'};
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    final dn = fields['dn'];
-    if (fields.keys.any((k) => !supportedFields.contains(k))) {
-      return fields.keys.toSet();
-    }
-    if (dn is! int || !kNpsTable.any((r) => r.dn == dn)) return {'dn'};
-    if (!mounted) return fields.keys.toSet();
-    setState(() {
-      _mode = _SizeSearch.marking;
-      _query.text = '$dn';
-      _highlightedDn = dn;
-    });
-    return {};
-  }
 
   @override
   void initState() {
     super.initState();
     if (widget.initialDn != null) _query.text = '${widget.initialDn}';
     _highlightedDn = widget.initialDn;
-    markReady();
   }
 
   @override

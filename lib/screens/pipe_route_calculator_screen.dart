@@ -6,7 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/elbow_takeouts.dart';
 import '../domain/fitter/pipe_route.dart';
-import '../assistant/core/tool_bridge.dart';
+
 import '../i18n/app_language.dart';
 import '../services/takeout_catalog.dart';
 import '../utils/clipboard_helper.dart';
@@ -25,55 +25,9 @@ class PipeRouteCalculatorScreen extends StatefulWidget {
 }
 
 class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
-    with WidgetsBindingObserver, ToolHandleHost<PipeRouteCalculatorScreen> implements InputToolHandle {
+    with WidgetsBindingObserver {
   bool _loaded = false, _touched = false, _rZeroExplicit = false;
   Future<void> _saveTail = Future<void>.value();
-  @override
-  String get toolId => 'pipe_route';
-  @override
-  Set<String> get supportedFields => {...PipeRouteInput.keys, 'action'};
-  @override
-  Map<String, Object?> get inputFields => Map.unmodifiable({
-        'h1_mm': _parseOrNull(_h1Controller.text),
-        'h2_mm': _parseOrNull(_h2Controller.text),
-        'x_mm': _parseOrNull(_xController.text),
-        'y_mm': _parseOrNull(_yController.text),
-        'r_mm': _parseOrNull(_rController.text),
-        'gap_mm': _gapController.text.trim().isEmpty
-            ? 0.0
-            : _parseOrNull(_gapController.text),
-        'end_welds': _endWelds,
-        'dn': _dn,
-      });
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    if (!mounted || !_loaded) return fields.keys.toSet();
-    if (fields.length == 1 && fields['action'] == 'clear') {
-      _clearAll(save: false);
-      await _saveSettings();
-      return {};
-    }
-    final PipeRouteInput input;
-    try {
-      input = PipeRouteInput.fromFields(fields);
-    } on FormatException {
-      return fields.keys.toSet();
-    }
-    String text(String key) => input.fields[key].toString();
-    _h1Controller.text = text('h1_mm');
-    _h2Controller.text = text('h2_mm');
-    _xController.text = text('x_mm');
-    _yController.text = text('y_mm');
-    _rController.text = text('r_mm');
-    _gapController.text = text('gap_mm');
-    _dn = input.fields['dn'] as int?;
-    _endWelds = input.fields['end_welds'] as bool;
-    _rZeroExplicit = (input.fields['r_mm'] as num) == 0;
-    _touched = true;
-    _calculate(save: false);
-    await _saveSettings();
-    return {};
-  }
 
   final _h1Controller = TextEditingController();
   final _h2Controller = TextEditingController();
@@ -415,7 +369,6 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
     } finally {
       if (mounted) {
         _loaded = true;
-        markReady();
         if (_touched) await _saveSettings();
       }
     }

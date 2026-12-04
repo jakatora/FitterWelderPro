@@ -2,7 +2,6 @@ import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 import '../services/owned_prefs.dart';
 
-import '../assistant/core/tool_bridge.dart';
 import '../database/weld_journal_dao.dart';
 import '../domain/weld_journal/coupon_entry.dart' show parseO2Ppm, formatO2Ppm;
 import '../domain/weld_journal/weld_entry.dart';
@@ -310,36 +309,7 @@ class _PreWeldChecklistBody extends StatefulWidget {
   State<_PreWeldChecklistBody> createState() => _PreWeldChecklistScreenState();
 }
 
-class _PreWeldChecklistScreenState extends State<_PreWeldChecklistBody>
-    with ToolHandleHost<_PreWeldChecklistBody>
-    implements InputToolHandle {
-  @override
-  String get toolId => 'pre_weld_checklist';
-  @override
-  Set<String> get supportedFields => const {'process'};
-  @override
-  Map<String, Object?> get inputFields => Map.unmodifiable({
-        'process': _process.id,
-        'done': _done.length,
-        'not_applicable': _na.length,
-      });
-
-  /// Asystent wybiera tylko proces (zestaw punktów). Odhaczanie zostaje
-  /// spawaczowi — lista bezpieczeństwa nie jest wypełniana głosem.
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    final p = WeldingProcessKind.values
-        .where((k) => k.id == fields['process'])
-        .firstOrNull;
-    if (!mounted ||
-        !widget.session.isCurrent ||
-        fields.keys.any((k) => !supportedFields.contains(k)) ||
-        p == null) {
-      return fields.keys.toSet();
-    }
-    if (p != _process) _setProcess(p);
-    return {};
-  }
+class _PreWeldChecklistScreenState extends State<_PreWeldChecklistBody> {
 
   /// P0-12: persistent set of check IDs (was: index-based int set). Indexed
   /// state silently drifted when material changed (P-No 8 → P-No 10
@@ -381,9 +351,7 @@ class _PreWeldChecklistScreenState extends State<_PreWeldChecklistBody>
   void initState() {
     super.initState();
     // Gotowość po odczycie zapisu dnia — inaczej odczyt nadpisałby proces.
-    _hydrate().whenComplete(() {
-      if (mounted && widget.session.isCurrent) markReady();
-    });
+    _hydrate();
   }
 
   Future<void> _hydrate() async {

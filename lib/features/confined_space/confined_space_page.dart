@@ -13,7 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/confined_space/confined_space_record.dart';
-import '../../assistant/core/tool_bridge.dart';
+
 import '../../domain/confined_space/confined_space_text.dart';
 import '../../i18n/app_language.dart';
 import '../../theme/app_theme.dart';
@@ -83,30 +83,7 @@ class _ConfinedSpaceBody extends StatefulWidget {
 
 enum _ItemAction { duplicate, delete }
 
-class _ConfinedSpacePageState extends State<_ConfinedSpaceBody>
-    with ToolHandleHost<_ConfinedSpaceBody> {
-  @override
-  String get toolId => 'confined_space';
-  @override
-  Set<String> get supportedFields => const {'record_id'};
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    if (!mounted || !widget.session.isCurrent) return fields.keys.toSet();
-    if (fields.length != 1 || fields['record_id'] is! String) {
-      return fields.keys.toSet();
-    }
-    final load = await _store.load();
-    final found = load.records.where((r) => r.id == fields['record_id']);
-    if (!mounted ||
-        !widget.session.isCurrent ||
-        load.damaged ||
-        found.length != 1 ||
-        ModalRoute.of(context)?.isCurrent != true) {
-      return {'record_id'};
-    }
-    unawaited(_open(found.single));
-    return {};
-  }
+class _ConfinedSpacePageState extends State<_ConfinedSpaceBody> {
 
   List<ConfinedSpaceRecord>? _items;
   bool _loadFailed = false;
@@ -155,7 +132,6 @@ class _ConfinedSpacePageState extends State<_ConfinedSpaceBody>
         _loadFailed = load.readFailed;
         if (load.damaged) _damage = load;
       });
-      if (!load.damaged) markReady();
     } catch (e) {
       debugPrint('[confined_space] load failed: $e');
       if (!mounted || !widget.session.isCurrent) return;

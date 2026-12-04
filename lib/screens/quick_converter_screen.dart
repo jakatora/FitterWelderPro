@@ -1,6 +1,6 @@
 import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
-import '../assistant/core/tool_bridge.dart';
+
 import '../domain/fitter/unit_conversion.dart';
 import '../domain/spool_check/spool_units.dart' show parseSpoolInches, spoolInchFraction;
 import '../i18n/app_language.dart';
@@ -18,54 +18,13 @@ class QuickConverterScreen extends StatefulWidget {
 }
 
 class _QuickConverterScreenState extends State<QuickConverterScreen>
-    with SingleTickerProviderStateMixin, ToolHandleHost<QuickConverterScreen>
-    implements InputToolHandle {
+    with SingleTickerProviderStateMixin {
   late final _tabs = TabController(length: 4, vsync: this);
   final _tabKeys = {
     for (final kind in _Kind.values) kind: GlobalKey<_ConversionTabState>()
   };
-  @override
-  Map<String, Object?> get inputFields {
-    final kind = _Kind.values[_tabs.index];
-    return Map.unmodifiable(
-        _tabKeys[kind]!.currentState?.inputFields ?? {'kind': kind.name});
-  }
 
-  int _revision = 0;
   final _inputs = <_Kind, ({double value, String from, int revision})>{};
-  @override
-  String get toolId => 'unit_converter';
-  @override
-  Set<String> get supportedFields => const {'kind', 'value', 'from'};
-  @override
-  void initState() {
-    super.initState();
-    markReady();
-  }
-
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    if (fields.keys.any((k) => !supportedFields.contains(k))) {
-      return fields.keys.toSet();
-    }
-    final kind =
-        _Kind.values.where((k) => k.name == fields['kind']).firstOrNull;
-    final value = fields['value'];
-    final from = fields['from'];
-    if (kind == null) return {'kind'};
-    if (value is! num || !value.isFinite) return {'value'};
-    if (from is! String) return {'from'};
-    final table = conversionBySymbol(kind.name, value.toDouble(), from);
-    if (table == null) return {'from'};
-    if (!table.ok) return {'value'};
-    if (!mounted) return fields.keys.toSet();
-    setState(() {
-      _inputs[kind] =
-          (value: value.toDouble(), from: from, revision: ++_revision);
-      _tabs.index = kind.index;
-    });
-    return {};
-  }
 
   @override
   void dispose() {

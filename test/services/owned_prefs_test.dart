@@ -4,7 +4,6 @@
 
 import 'dart:convert';
 
-import 'package:cut_list_app/assistant/assistant_history.dart';
 import 'package:cut_list_app/domain/hot_work/hot_work_permit.dart';
 import 'package:cut_list_app/domain/quotes/hourly_rate.dart';
 import 'package:cut_list_app/features/hot_work/hot_work_store.dart';
@@ -36,7 +35,7 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    AssistantHistoryStore.instance.resetForTest();
+
     await seedGuestAccount();
   });
 
@@ -103,29 +102,4 @@ void main() {
     expect((await store.load()).netIncome, 12000);
   });
 
-  test('historia asystenta: wpis dostaje konto, inne konto go nie widzi '
-      'i nie kasuje', () async {
-    final history = AssistantHistoryStore.instance;
-    AssistantHistoryEntry entry(String id) => AssistantHistoryEntry(
-        id: id,
-        kind: 'hot_work.prepare',
-        summary: 'Hala $id',
-        recordId: id,
-        at: DateTime(2026, 10, 23),
-        byVoice: true);
-    await history.add(entry('g'));
-    await signIn('a');
-    await history.add(entry('a'));
-    expect(history.entries.map((e) => e.id), ['a']);
-    expect(history.entries.single.ownerScope, 'account:a');
-
-    await signIn('b');
-    expect(history.entries, isEmpty);
-    await history.clear();
-
-    await signIn('a');
-    expect(history.entries.map((e) => e.id), ['a']);
-    await seedGuestAccount();
-    expect(history.entries.map((e) => e.id), ['g']);
-  });
 }

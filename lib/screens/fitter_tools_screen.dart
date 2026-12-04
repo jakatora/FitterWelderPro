@@ -1,11 +1,8 @@
+import '../widgets/tool_action_result.dart';
 // ignore_for_file: prefer_const_constructors
 
 import '../widgets/workshop_app_bar.dart';
 import 'dart:math' as math;
-import '../assistant/core/calculator_action_tools.dart';
-import '../assistant/core/calculator_result_readback.dart';
-import '../assistant/core/skill.dart' show AssistantText, ModuleActionResult;
-import '../assistant/core/tool_bridge.dart';
 
 import 'package:flutter/material.dart';
 import '../widgets/workspace_body.dart';
@@ -39,38 +36,16 @@ class FitterToolsScreen extends StatefulWidget {
   State<FitterToolsScreen> createState() => _FitterToolsScreenState();
 }
 
-const _fitterTabIds = fitterCalculatorActionToolIds;
-const _fitterFields = <String, Set<String>>{
-  'slope_cut': {'od_mm', 'slope_pct'},
-  'elbow_cut': {
-    'base_angle_deg',
-    'extrados_mm',
-    'intrados_mm',
-    'target_angle_deg'
-  },
-  'elbow_rotation': {'od_mm', 'circumference_mm', 'degrees', 'percent'},
-  'insert': {'mode', 'od_mm', 'radius_mm', 'angle_deg', 'offset_mm', 'gap_mm'},
-  'reducer': {'d1_mm', 'd2_mm', 'length_mm', 'target_mm'},
-  'pipe_weight': {'od_mm', 'wall_mm', 'length_mm', 'quantity', 'material'},
-  'bevel': {
-    'wall_mm',
-    'angle_deg',
-    'root_face_mm',
-    'gap_mm',
-    'joint',
-    'convention'
-  },
-  'thermal_expansion': {'length_m', 'delta_k', 'material'},
-};
-
-/// Explicit opt-in: only the selected calculator may publish visible inputs.
-abstract interface class _FitterTabReadable {
-  Map<String, Object?> get inputFields;
-}
-
-abstract interface class _FitterTabInput {
-  Set<String> applyFields(Map<String, Object?> fields);
-}
+const _fitterTabIds = [
+  'slope_cut',
+  'elbow_cut',
+  'elbow_rotation',
+  'insert',
+  'reducer',
+  'pipe_weight',
+  'bevel',
+  'thermal_expansion',
+];
 
 String _smallValueText(double value, int decimals) {
   final fixed = value.toStringAsFixed(decimals);
@@ -88,10 +63,10 @@ class _CopyResult {
   final int decimals;
 }
 
-/// Both toolbar and assistant use these native controls and calculated values.
+/// Toolbar actions use the selected tab’s native controls and calculated values.
 /// No widget traversal, arbitrary text copying or second formula is involved.
 mixin _FitterTabActions<W extends StatefulWidget> on State<W>
-    implements ModuleActionHandle {
+    {
   List<TextEditingController> get actionInputs;
   String get actionTitle;
   bool get actionHasError;
@@ -99,13 +74,12 @@ mixin _FitterTabActions<W extends StatefulWidget> on State<W>
   void recalculateAction();
   void clearActionError();
 
-  @override
-  Future<ModuleActionResult> performAction(String action,
+  Future<ToolActionResult> performAction(String action,
       {String? field}) async {
     if (!mounted || field != null && field != 'result') {
-      return const ModuleActionResult(
+      return const ToolActionResult(
           false,
-          AssistantText('Ta czynność nie jest dostępna dla wybranego pola.',
+          ToolMessage('Ta czynność nie jest dostępna dla wybranego pola.',
               'This action is unavailable for the selected field.'));
     }
     if (action == 'clear' && field == null) {
@@ -114,15 +88,15 @@ mixin _FitterTabActions<W extends StatefulWidget> on State<W>
       }
       recalculateAction();
       clearActionError();
-      return const ModuleActionResult(
+      return const ToolActionResult(
           true,
-          AssistantText('Wyczyszczono wpisane pola bieżącego kalkulatora.',
+          ToolMessage('Wyczyszczono wpisane pola bieżącego kalkulatora.',
               'Cleared the current calculator input fields.'));
     }
     if (action != 'copy') {
-      return const ModuleActionResult(
+      return const ToolActionResult(
           false,
-          AssistantText('Ta czynność nie jest dostępna w tym kalkulatorze.',
+          ToolMessage('Ta czynność nie jest dostępna w tym kalkulatorze.',
               'This action is unavailable in this calculator.'));
     }
     recalculateAction();
@@ -130,9 +104,9 @@ mixin _FitterTabActions<W extends StatefulWidget> on State<W>
     if (actionHasError ||
         values.isEmpty ||
         values.any((r) => !r.value!.isFinite)) {
-      return const ModuleActionResult(
+      return const ToolActionResult(
           false,
-          AssistantText('Uzupełnij poprawne dane, aby skopiować wyniki.',
+          ToolMessage('Uzupełnij poprawne dane, aby skopiować wyniki.',
               'Enter valid inputs before copying the results.'));
     }
     final summary = [
@@ -143,85 +117,27 @@ mixin _FitterTabActions<W extends StatefulWidget> on State<W>
     final copied = await copyToClipboard(context, summary,
         confirmationLabel: context.tr(pl: 'Skopiowano wyniki', en: 'Results copied'));
     if (!copied) {
-      return const ModuleActionResult(
+      return const ToolActionResult(
           false,
-          AssistantText('Nie udało się skopiować wyników do schowka.',
+          ToolMessage('Nie udało się skopiować wyników do schowka.',
               'The results could not be copied to the clipboard.'));
     }
-    return const ModuleActionResult(
+    return const ToolActionResult(
         true,
-        AssistantText('Skopiowano wyniki bieżącego kalkulatora.',
+        ToolMessage('Skopiowano wyniki bieżącego kalkulatora.',
             'Copied the current calculator results.'));
   }
 }
 
-double? _finite(Map<String, Object?> fields, String key) {
-  final value = fields[key];
-  return value is num && value.isFinite ? value.toDouble() : null;
-}
-
-bool _positive(double? v) => v != null && v > 0;
-
 class _FitterToolsScreenState extends State<FitterToolsScreen>
-    with SingleTickerProviderStateMixin, ToolHandleHost<FitterToolsScreen>
-    implements TabbedToolHandle, InputToolHandle, ModuleActionHandle, CalculatorResultToolHandle {
+    with SingleTickerProviderStateMixin {
   late final TabController _tabs;
   final _keys = List.generate(8, (_) => GlobalKey());
-  @override
-  String get toolId => _fitterTabIds[_tabs.index];
-  @override
-  Set<String> get toolIds => _fitterTabIds.toSet();
-  @override
-  Set<String> get supportedFields => _fitterFields[toolId]!;
-  @override
-  Map<String, Object?> get inputFields {
-    final state = _keys[_tabs.index].currentState;
-    return state is _FitterTabReadable
-        ? Map.unmodifiable((state as _FitterTabReadable).inputFields)
-        : const {};
-  }
-
-  @override
-  CalculatorResultReadback? get questionResult {
-    if (toolId != 'pipe_weight') return null;
-    final state = _keys[_tabs.index].currentState;
-    return state is _PipeWeightTabState ? state.questionResult : null;
-  }
-
-  @override
-  Future<ModuleActionResult> performAction(String action,
-      {String? field}) async {
-    final target = _tabs.index;
-    final clock = Stopwatch()..start();
-    while (mounted &&
-        _tabs.index == target &&
-        _keys[target].currentState == null &&
-        clock.elapsed < const Duration(seconds: 2)) {
-      await WidgetsBinding.instance.endOfFrame;
-    }
-    if (!mounted ||
-        _tabs.index != target ||
-        !identical(ToolBridge.instance.current, this) ||
-        ToolBridge.instance.inputFields(_fitterTabIds[target]) == null) {
-      return const ModuleActionResult(
-          false,
-          AssistantText(
-              'Kalkulator zmienił się. Powtórz polecenie w widocznej zakładce.',
-              'The calculator changed. Repeat the command in the visible tab.'));
-    }
-    final state = _keys[target].currentState;
-    return state is ModuleActionHandle
-        ? await (state as ModuleActionHandle)
-            .performAction(action, field: field)
-        : const ModuleActionResult(
-            false,
-            AssistantText(
-                'Poczekaj na otwarcie kalkulatora i spróbuj ponownie.',
-                'Wait for the calculator to open and try again.'));
-  }
 
   Future<void> _runUiAction(String action) async {
-    final result = await performAction(action);
+    final state = _keys[_tabs.index].currentState;
+    if (state is! _FitterTabActions) return;
+    final result = await state.performAction(action);
     if (!mounted || result.completed && action == 'copy') return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -234,37 +150,6 @@ class _FitterToolsScreenState extends State<FitterToolsScreen>
     super.initState();
     _tabs = TabController(
         length: 8, initialIndex: widget.initialTab.clamp(0, 7), vsync: this);
-    markReady();
-  }
-
-  @override
-  bool selectTool(String id) {
-    final index = _fitterTabIds.indexOf(id);
-    if (index < 0 || !mounted) return false;
-    _tabs.index = index;
-    return true;
-  }
-
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    final target = _tabs.index;
-    if (fields.isEmpty) {
-      return supportedFields;
-    }
-    if (fields.keys.any((key) => !supportedFields.contains(key))) {
-      return fields.keys.toSet();
-    }
-    for (var frame = 0;
-        frame < 4 && _keys[target].currentState == null;
-        frame++) {
-      await WidgetsBinding.instance.endOfFrame;
-      if (!mounted || _tabs.index != target) return fields.keys.toSet();
-    }
-    if (!mounted || _tabs.index != target) return fields.keys.toSet();
-    final state = _keys[target].currentState;
-    return state is _FitterTabInput
-        ? (state as _FitterTabInput).applyFields(fields)
-        : fields.keys.toSet();
   }
 
   @override
@@ -492,8 +377,7 @@ class _SlopeTab extends StatefulWidget {
 }
 
 class _SlopeTabState extends State<_SlopeTab>
-    with _FitterTabActions<_SlopeTab>
-    implements _FitterTabInput, _FitterTabReadable {
+    with _FitterTabActions<_SlopeTab> {
   @override
   List<TextEditingController> get actionInputs => [_diameter, _percent];
   @override
@@ -516,23 +400,6 @@ class _SlopeTabState extends State<_SlopeTab>
         _CopyResult(
             _tr('Różnica wysokości', 'Height difference'), _deltaH, 'mm', 2),
       ];
-  @override
-  Map<String, Object?> get inputFields => {
-        'od_mm': parseDecimal(_diameter.text),
-        'slope_pct': parseDecimal(_percent.text)
-      };
-
-  @override
-  Set<String> applyFields(Map<String, Object?> f) {
-    final d = _finite(f, 'od_mm'), pct = _finite(f, 'slope_pct');
-    if (!_positive(d) || pct == null) return {'od_mm', 'slope_pct'};
-    final delta = slopeCutDeltaMm(d!, pct);
-    if (!delta.isFinite) return {'od_mm', 'slope_pct'};
-    _diameter.text = d.toString();
-    _percent.text = pct.toString();
-    _calc();
-    return {};
-  }
 
   final _diameter = TextEditingController();
   final _percent = TextEditingController();
@@ -664,8 +531,7 @@ class _ElbowTab extends StatefulWidget {
 }
 
 class _ElbowTabState extends State<_ElbowTab>
-    with _FitterTabActions<_ElbowTab>
-    implements _FitterTabInput, _FitterTabReadable {
+    with _FitterTabActions<_ElbowTab> {
   @override
   List<TextEditingController> get actionInputs =>
       [_longTotal, _shortTotal, _targetAngle];
@@ -692,41 +558,6 @@ class _ElbowTabState extends State<_ElbowTab>
         _CopyResult(
             _tr('OD z pomiarów', 'OD from measurements'), _odDerived, 'mm', 1),
       ];
-  @override
-  Map<String, Object?> get inputFields => {
-        'base_angle_deg': parseDecimal(_base),
-        'extrados_mm': parseDecimal(_longTotal.text),
-        'intrados_mm': parseDecimal(_shortTotal.text),
-        'target_angle_deg': parseDecimal(_targetAngle.text)
-      };
-
-  @override
-  Set<String> applyFields(Map<String, Object?> f) {
-    final base = _finite(f, 'base_angle_deg'),
-        l = _finite(f, 'extrados_mm'),
-        short = _finite(f, 'intrados_mm'),
-        angle = _finite(f, 'target_angle_deg');
-    if (!const [45.0, 90.0].contains(base) ||
-        l == null ||
-        short == null ||
-        angle == null) {
-      return f.keys.toSet();
-    }
-    final r = elbowCut(
-        baseAngleDeg: base!,
-        extradosMm: l,
-        intradosMm: short,
-        targetAngleDeg: angle);
-    if (r == null || !r.odDerivedMm.isFinite || !r.longCutMm.isFinite) {
-      return f.keys.toSet();
-    }
-    _base = base.toInt().toString();
-    _longTotal.text = l.toString();
-    _shortTotal.text = short.toString();
-    _targetAngle.text = angle.toString();
-    _calc();
-    return {};
-  }
 
   // Kolano bazowe: 90 lub 45
   String _base = '90';
@@ -1111,8 +942,7 @@ class _ElbowRotateTab extends StatefulWidget {
 }
 
 class _ElbowRotateTabState extends State<_ElbowRotateTab>
-    with _FitterTabActions<_ElbowRotateTab>
-    implements _FitterTabInput, _FitterTabReadable {
+    with _FitterTabActions<_ElbowRotateTab> {
   @override
   List<TextEditingController> get actionInputs => [_od, _circ, _percent, _deg];
   @override
@@ -1128,40 +958,6 @@ class _ElbowRotateTabState extends State<_ElbowRotateTab>
         _CopyResult(_tr('Łuk obrotu', 'Rotation arc'), _resultMm, 'mm', 1),
         _CopyResult(_tr('Kąt obrotu', 'Rotation angle'), _resultDeg, '°', 1),
       ];
-  @override
-  Map<String, Object?> get inputFields => {
-        'od_mm': parseDecimal(_od.text),
-        'circumference_mm': parseDecimal(_circ.text),
-        'degrees': parseDecimal(_deg.text),
-        'percent': parseDecimal(_percent.text)
-      };
-
-  @override
-  Set<String> applyFields(Map<String, Object?> f) {
-    final od = _finite(f, 'od_mm'),
-        circ = _finite(f, 'circumference_mm'),
-        deg = _finite(f, 'degrees'),
-        pct = _finite(f, 'percent');
-    if (f.keys.any((k) => _finite(f, k) == null)) return f.keys.toSet();
-    if ((od != null) == (circ != null) || (deg != null) == (pct != null)) {
-      return f.keys.toSet();
-    }
-    if ((od != null && !_positive(od)) ||
-        (circ != null && !_positive(circ)) ||
-        (deg != null && !_positive(deg)) ||
-        (pct != null && !_positive(pct))) {
-      return f.keys.toSet();
-    }
-    final r = rotationArc(
-        odMm: od, circumferenceMm: circ, degrees: deg, percent: pct);
-    if (r.arc == null || !r.arc!.arcMm.isFinite) return f.keys.toSet();
-    _od.text = od?.toString() ?? '';
-    _circ.text = circ?.toString() ?? '';
-    _deg.text = deg?.toString() ?? '';
-    _percent.text = pct?.toString() ?? '';
-    _calc();
-    return {};
-  }
 
   final _od = TextEditingController();
   final _circ = TextEditingController();
@@ -1311,8 +1107,7 @@ class _InsertTab extends StatefulWidget {
 }
 
 class _InsertTabState extends State<_InsertTab>
-    with _FitterTabActions<_InsertTab>
-    implements _FitterTabInput, _FitterTabReadable {
+    with _FitterTabActions<_InsertTab> {
   @override
   List<TextEditingController> get actionInputs =>
       [_od, _radius, _angle, _offset, _gap];
@@ -1337,69 +1132,6 @@ class _InsertTabState extends State<_InsertTab>
               1),
         _CopyResult(_tr('Wstawka do cięcia', 'Insert to cut'), _cut, 'mm', 1),
       ];
-  @override
-  Map<String, Object?> get inputFields => {
-        'mode': _rMode,
-        if (_rMode == 'manual')
-          'radius_mm': parseDecimal(_radius.text)
-        else
-          'od_mm': parseDecimal(_od.text),
-        'angle_deg': parseDecimal(_angle.text),
-        'offset_mm': parseDecimal(_offset.text),
-        'gap_mm': _gap.text.trim().isEmpty ? 0.0 : parseDecimal(_gap.text)
-      };
-
-  @override
-  Set<String> applyFields(Map<String, Object?> f) {
-    final mode = f['mode'];
-    final angle = _finite(f, 'angle_deg'),
-        off = _finite(f, 'offset_mm'),
-        gap = _finite(f, 'gap_mm');
-    if (!const ['manual', '1D', '1.5D', '3D'].contains(mode) ||
-        !_positive(angle) ||
-        !_positive(off) ||
-        gap == null ||
-        gap < 0) {
-      return f.keys.toSet();
-    }
-    double? takeout;
-    final radius = _finite(f, 'radius_mm'), od = _finite(f, 'od_mm');
-    if (mode == 'manual') {
-      if (!_positive(radius) || angle! >= 180 || f.containsKey('od_mm')) {
-        return f.keys.toSet();
-      }
-      takeout = radius! * math.tan(angle * math.pi / 360);
-    } else {
-      if (!_positive(od) || angle! > 90 || f.containsKey('radius_mm')) {
-        return f.keys.toSet();
-      }
-      final row = b169RowForOd(od!);
-      final type = switch (mode) {
-        '1D' => ElbowRadiusType.short1D,
-        '3D' => ElbowRadiusType.long3D,
-        _ => ElbowRadiusType.long15D
-      };
-      if (row == null) return {'od_mm'};
-      takeout = b169ElbowTakeout(dn: row.dn, type: type, angleDeg: angle)?.mm;
-    }
-    if (takeout == null || !takeout.isFinite) return f.keys.toSet();
-    final calc = insertBetweenElbows(
-        offsetMm: off!, angleDeg: angle, takeoutMm: takeout, weldGapMm: gap);
-    if (!calc.cutMm.isFinite ||
-        calc.cutMm <= 0 ||
-        !calc.travelMm.isFinite ||
-        !calc.runMm.isFinite) {
-      return f.keys.toSet();
-    }
-    _rMode = mode as String;
-    _od.text = od?.toString() ?? '';
-    _radius.text = radius?.toString() ?? '';
-    _angle.text = angle.toString();
-    _offset.text = off.toString();
-    _gap.text = gap.toString();
-    _calc();
-    return {};
-  }
 
   final _od = TextEditingController();
   final _radius = TextEditingController();
@@ -1873,8 +1605,7 @@ class _ReducerTab extends StatefulWidget {
 }
 
 class _ReducerTabState extends State<_ReducerTab>
-    with _FitterTabActions<_ReducerTab>
-    implements _FitterTabInput, _FitterTabReadable {
+    with _FitterTabActions<_ReducerTab> {
   @override
   List<TextEditingController> get actionInputs => [_d1, _d2, _len, _target];
   @override
@@ -1890,36 +1621,6 @@ class _ReducerTabState extends State<_ReducerTab>
         _CopyResult(_tr('Cięcie od dużego końca', 'Cut from the large end'),
             _cutFromLarge, 'mm', 1),
       ];
-  @override
-  Map<String, Object?> get inputFields => {
-        'd1_mm': parseDecimal(_d1.text),
-        'd2_mm': parseDecimal(_d2.text),
-        'length_mm': parseDecimal(_len.text),
-        'target_mm': parseDecimal(_target.text)
-      };
-
-  @override
-  Set<String> applyFields(Map<String, Object?> f) {
-    final d1 = _finite(f, 'd1_mm'),
-        d2 = _finite(f, 'd2_mm'),
-        l = _finite(f, 'length_mm'),
-        target = _finite(f, 'target_mm');
-    if (!_positive(d1) ||
-        !_positive(d2) ||
-        !_positive(l) ||
-        !_positive(target)) {
-      return f.keys.toSet();
-    }
-    final r = reducerCutFromLargeMm(
-        d1Mm: d1!, d2Mm: d2!, lengthMm: l!, targetMm: target!);
-    if (r == null || !r.isFinite) return f.keys.toSet();
-    _d1.text = d1.toString();
-    _d2.text = d2.toString();
-    _len.text = l.toString();
-    _target.text = target.toString();
-    _calc();
-    return {};
-  }
 
   final _d1 = TextEditingController();
   final _d2 = TextEditingController();
@@ -2054,8 +1755,7 @@ class _PipeWeightTab extends StatefulWidget {
 }
 
 class _PipeWeightTabState extends State<_PipeWeightTab>
-    with _FitterTabActions<_PipeWeightTab>
-    implements _FitterTabInput, _FitterTabReadable {
+    with _FitterTabActions<_PipeWeightTab> {
   @override
   List<TextEditingController> get actionInputs => [_od, _t, _l, _qty];
   @override
@@ -2072,56 +1772,6 @@ class _PipeWeightTabState extends State<_PipeWeightTab>
         _CopyResult(_tr('Masa sztuki', 'Mass per piece'), _kgPiece, 'kg', 3),
         _CopyResult(_tr('Masa łączna', 'Total mass'), _kgTotal, 'kg', 2),
       ];
-  @override
-  Map<String, Object?> get inputFields => {
-        'od_mm': parseDecimal(_od.text),
-        'wall_mm': parseDecimal(_t.text),
-        'length_mm': parseDecimal(_l.text),
-        'quantity': parseDecimal(_qty.text),
-        'material': _mat.name,
-      };
-  PipeWeightResultReadback get questionResult {
-    if (_error != null || _kgm == null) return const PipeWeightResultReadback();
-    double? shown(double? value, int decimals) =>
-        value == null ? null : double.parse(value.toStringAsFixed(decimals));
-    return PipeWeightResultReadback(
-      kgPerM: shown(_kgm, 3), kgPerPiece: shown(_kgPiece, 3),
-      kgTotal: shown(_kgTotal, 2),
-    );
-  }
-
-  @override
-  Set<String> applyFields(Map<String, Object?> f) {
-    final od = _finite(f, 'od_mm'),
-        wall = _finite(f, 'wall_mm'),
-        length = _finite(f, 'length_mm'),
-        qty = _finite(f, 'quantity');
-    final mat =
-        PipeMaterial.values.where((v) => v.name == f['material']).firstOrNull;
-    if (!_positive(od) || !_positive(wall) || wall! >= od! / 2 || mat == null) {
-      return f.keys.toSet();
-    }
-    if (f.containsKey('length_mm') && !_positive(length)) return {'length_mm'};
-    if (f.containsKey('quantity') &&
-        (!_positive(qty) ||
-            qty != qty!.roundToDouble() ||
-            length == null ||
-            qty > 2147483647)) {
-      return {'quantity'};
-    }
-    if (pipeWeight(
-            odMm: od, wallMm: wall, material: mat,
-            lengthMm: length, quantity: qty) == null) {
-      return f.keys.toSet();
-    }
-    _mat = mat;
-    _od.text = od.toString();
-    _t.text = wall.toString();
-    _l.text = length?.toString() ?? '';
-    _qty.text = qty?.toString() ?? '';
-    _calc();
-    return {};
-  }
 
   final _od = TextEditingController();
   final _t = TextEditingController();
@@ -2315,8 +1965,7 @@ class _BevelTab extends StatefulWidget {
 }
 
 class _BevelTabState extends State<_BevelTab>
-    with _FitterTabActions<_BevelTab>
-    implements _FitterTabInput, _FitterTabReadable {
+    with _FitterTabActions<_BevelTab> {
   @override
   List<TextEditingController> get actionInputs =>
       [_t, _angCtrl, _landCtrl, _gapCtrl];
@@ -2345,57 +1994,6 @@ class _BevelTabState extends State<_BevelTab>
             'mm',
             2),
       ];
-  @override
-  Map<String, Object?> get inputFields => {
-        'wall_mm': parseDecimal(_t.text),
-        'angle_deg': parseDecimal(_angCtrl.text),
-        'root_face_mm': parseDecimal(_landCtrl.text),
-        'gap_mm': parseDecimal(_gapCtrl.text),
-        'joint': _joint.name,
-        'convention': _conv.name
-      };
-
-  @override
-  Set<String> applyFields(Map<String, Object?> f) {
-    final wall = _finite(f, 'wall_mm'),
-        angle = _finite(f, 'angle_deg'),
-        land = _finite(f, 'root_face_mm'),
-        gap = _finite(f, 'gap_mm');
-    final joint =
-        BevelJoint.values.where((v) => v.name == f['joint']).firstOrNull;
-    final conv = BevelAngleConvention.values
-        .where((v) => v.name == f['convention'])
-        .firstOrNull;
-    if (joint == null ||
-        conv == null ||
-        validateBevel(
-                wallMm: wall,
-                angleDeg: angle,
-                convention: conv,
-                rootFaceMm: land,
-                gapMm: gap) !=
-            null) {
-      return f.keys.toSet();
-    }
-    final r = bevelGeometry(
-        joint: joint,
-        wallMm: wall!,
-        angleDeg: angle!,
-        convention: conv,
-        rootFaceMm: land!,
-        gapMm: gap!);
-    if (!r.grooveOpeningMm.isFinite || !r.widthPerSideMm.isFinite) {
-      return f.keys.toSet();
-    }
-    _joint = joint;
-    _conv = conv;
-    _t.text = wall.toString();
-    _angCtrl.text = angle.toString();
-    _landCtrl.text = land.toString();
-    _gapCtrl.text = gap.toString();
-    _calc();
-    return {};
-  }
 
   final _t = TextEditingController();
   final _angCtrl = TextEditingController(text: '37.5');
@@ -2646,8 +2244,7 @@ class _ThermalExpansionTab extends StatefulWidget {
 }
 
 class _ThermalExpansionTabState extends State<_ThermalExpansionTab>
-    with _FitterTabActions<_ThermalExpansionTab>
-    implements _FitterTabInput, _FitterTabReadable {
+    with _FitterTabActions<_ThermalExpansionTab> {
   @override
   List<TextEditingController> get actionInputs => [_l, _dt, _t1, _t2];
   @override
@@ -2663,39 +2260,6 @@ class _ThermalExpansionTabState extends State<_ThermalExpansionTab>
         _CopyResult(_changeLabel, _dLmm, 'mm', 1, preserveSmall: true),
         _CopyResult(_changeLabel, _dLm, 'm', 4, preserveSmall: true),
       ];
-  @override
-  Map<String, Object?> get inputFields {
-    final start = parseDecimal(_t1.text), end = parseDecimal(_t2.text);
-    return {
-      'length_m': parseDecimal(_l.text),
-      'delta_k': start != null && end != null
-          ? (end - start).abs()
-          : parseDecimal(_dt.text),
-      'temperature_start_c': start,
-      'temperature_end_c': end,
-      'material': _mat.name,
-    };
-  }
-
-  @override
-  Set<String> applyFields(Map<String, Object?> f) {
-    final length = _finite(f, 'length_m'), delta = _finite(f, 'delta_k');
-    final mat = ExpansionMaterial.values
-        .where((v) => v.name == f['material'])
-        .firstOrNull;
-    if (!_positive(length) || delta == null || delta < 0 || mat == null) {
-      return f.keys.toSet();
-    }
-    final result = thermalExpansionMm(kExpansionAlpha[mat]!, length!, delta);
-    if (!result.isFinite) return f.keys.toSet();
-    _mat = mat;
-    _l.text = length.toString();
-    _dt.text = delta.toString();
-    _t1.clear();
-    _t2.clear();
-    _calc();
-    return {};
-  }
 
   final _l = TextEditingController();
   final _dt = TextEditingController();

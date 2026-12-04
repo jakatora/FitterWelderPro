@@ -11,8 +11,7 @@ import '../../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 
 import '../../domain/filler/filler_catalog.dart';
-import '../../assistant/core/tool_bridge.dart';
-import '../../assistant/core/calculator_result_readback.dart';
+
 import '../../domain/filler/filler_selector.dart';
 import '../../domain/filler/schaeffler.dart';
 import '../../i18n/app_language.dart';
@@ -61,21 +60,9 @@ class _SelectorTab extends StatefulWidget {
 }
 
 class _SelectorTabState extends State<_SelectorTab>
-    with AutomaticKeepAliveClientMixin, ToolHandleHost<_SelectorTab>
-    implements InputToolHandle, InputVisibilityHandle, CalculatorResultToolHandle {
+    with AutomaticKeepAliveClientMixin {
   final _scroll = ScrollController();
-  @override
-  String get toolId => 'filler_selector';
-  @override
-  Set<String> get supportedFields =>
-      const {'material_a', 'material_b', 'process'};
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) markReady();
-    });
-  }
+
 
   @override
   void dispose() {
@@ -83,74 +70,9 @@ class _SelectorTabState extends State<_SelectorTab>
     super.dispose();
   }
 
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    final a = BaseMaterial.values
-        .where((v) => v.name == fields['material_a'])
-        .firstOrNull;
-    final b = BaseMaterial.values
-        .where((v) => v.name == fields['material_b'])
-        .firstOrNull;
-    final p = FillerProcess.values
-        .where((v) => v.name == fields['process'])
-        .firstOrNull;
-    if (fields.length != 3 || a == null || b == null || p == null) {
-      return fields.keys.toSet();
-    }
-    setState(() {
-      _a = a;
-      _b = b;
-      _process = p;
-    });
-    DefaultTabController.of(context).animateTo(0);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _scroll.hasClients) _scroll.jumpTo(0);
-    });
-    return {};
-  }
-
   BaseMaterial _a = BaseMaterial.carbonSteel;
   BaseMaterial _b = BaseMaterial.carbonSteel;
   FillerProcess _process = FillerProcess.tig;
-
-  bool get _selectionVisible => mounted &&
-      DefaultTabController.maybeOf(context)?.index == 0;
-  @override
-  bool get inputsVisible => _selectionVisible;
-
-  @override
-  Map<String, Object?> get inputFields => _selectionVisible
-      ? {'material_a': _a.name, 'material_b': _b.name, 'process': _process.name}
-      : const {};
-
-  @override
-  FillerSelectorResultReadback? get questionResult {
-    if (!_selectionVisible) return null;
-    final rec = selectFiller(_a, _b);
-    final filler = rec.forProcess(_process);
-    final english = context.language == AppLanguage.en;
-    final gases = rec.verdict == FillerVerdict.typical && _process.usesShieldingGas
-        ? filler?.shielding ?? const <GasSymbol>[] : const <GasSymbol>[];
-    final gasStatus = rec.verdict != FillerVerdict.typical ? 'unavailable'
-        : !_process.usesShieldingGas ? 'not_applicable'
-        : gases.isEmpty ? 'per_wps' : 'available';
-    final warnings = rec.verdict == FillerVerdict.notArcWeldable
-        ? <String>[] : [
-            if (filler?.note != null) filler!.note!.of(english: english),
-            for (final warning in rec.warnings) warning.of(english: english),
-          ];
-    return FillerSelectorResultReadback(
-      verdict: rec.verdict.name,
-      gasStatus: gasStatus,
-      shieldingGases: gases.map((g) => '${g.code}: ${g.description.of(english: english)}').join('; '),
-      consumables: rec.verdict == FillerVerdict.typical && filler != null
-          ? filler.consumables.map((c) => '${c.isoStandard}: ${c.isoDesignation}; '
-              '${c.awsStandard}: ${c.awsDesignation}'
-              '${c.use == null ? '' : ' — ${c.use!.of(english: english)}'}').join('\n')
-          : '',
-      warnings: warnings.join('\n'),
-    );
-  }
 
   @override
   bool get wantKeepAlive => true;

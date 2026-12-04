@@ -391,48 +391,6 @@ class AccountService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// A confirmed professional edit never sends unrelated profile fields.
-  Future<void> saveProfessionalProfileField(
-      String field, Object value, Object expected) async {
-    final revision = _sessionRevision, owner = account?['id'];
-    if (owner == null ||
-        !const {
-          'profession',
-          'experienceYears',
-          'processes',
-          'qualifications',
-          'stamp'
-        }.contains(field)) {
-      throw AccountException(
-          'Nieprawidłowa zmiana profilu / Invalid profile change');
-    }
-    final requested =
-        value is List ? List<String>.unmodifiable(value.cast<String>()) : value;
-    final previous = expected is List
-        ? List<String>.unmodifiable(expected.cast<String>())
-        : expected;
-    final response = await request('POST', '/profile/assistant',
-        {'field': field, 'value': requested, 'expected': previous});
-    _requireSession(revision);
-    final updated = response['account'];
-    final actual = updated is Map ? updated[field] : null;
-    final matching = requested is List<String>
-        ? actual is List &&
-            actual.every((v) => v is String) &&
-            actual.length == requested.length &&
-            actual.toSet().length == actual.length &&
-            listEquals(actual.cast<String>().toList()..sort(),
-                requested.toList()..sort())
-        : actual == requested;
-    if (updated is! Map || updated['id'] != owner || !matching) {
-      throw AccountException(
-          'Nie potwierdzono zmiany profilu / Profile change was not confirmed');
-    }
-    account = Map<String, dynamic>.from(updated);
-    _profileRevision++;
-    notifyListeners();
-  }
-
   Future<void> changePassword({
     required String current,
     required String replacement,

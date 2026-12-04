@@ -18,7 +18,7 @@ import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../domain/welding/power_source.dart';
-import '../../assistant/core/tool_bridge.dart';
+
 import '../../i18n/app_language.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/clipboard_helper.dart';
@@ -75,25 +75,8 @@ class _PowerSourceBody extends StatefulWidget {
   State<_PowerSourceBody> createState() => _PowerSourcePageState();
 }
 
-class _PowerSourcePageState extends State<_PowerSourceBody>
-    with ToolHandleHost<_PowerSourceBody>
-    implements InputToolHandle {
-  @override
-  Map<String, Object?> get inputFields => Map.unmodifiable({
-        for (var i = 0; i < kPlateRows; i++) ...{
-          'plate_${i + 1}_current_a': parseDecimal(_plateI[i].text),
-          'plate_${i + 1}_duty_pct': parseDecimal(_plateX[i].text),
-        },
-        'weld_current_a': parseDecimal(_current.text),
-        'weld_lead_m': parseDecimal(_leadWeld.text),
-        'return_lead_m': parseDecimal(_leadReturn.text),
-        'section_mm2': _section,
-        'duty_pct': parseDecimal(_cableDuty.text),
-        'ambient_c': _ambient,
-        'drop_limit_v': parseDecimal(_dropLimit.text),
-      });
-  @override
-  String get toolId => 'power_source';
+class _PowerSourcePageState extends State<_PowerSourceBody> {
+
   static const _cableFields = {
     'cable_mode',
     'weld_lead_m',
@@ -103,124 +86,6 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
     'ambient_c',
     'drop_limit_v'
   };
-  @override
-  Set<String> get supportedFields => const {
-        'plate',
-        'weld_current_a',
-        'preserve_other_inputs',
-        ..._cableFields
-      };
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    if (fields.keys.any(_cableFields.contains)) return _applyCable(fields);
-    final rejected = fields.keys.toSet().difference(supportedFields);
-    if (fields.containsKey('preserve_other_inputs') &&
-        fields['preserve_other_inputs'] is! bool) {
-      rejected.add('preserve_other_inputs');
-    }
-    final points = fields['plate'];
-    final current = fields['weld_current_a'];
-    final rows = <PlateRowInput>[];
-    if (points is! List || points.isEmpty || points.length > kPlateRows) {
-      rejected.add('plate');
-    } else {
-      for (var i = 0; i < points.length; i++) {
-        final p = points[i];
-        if (p is! Map ||
-            p.keys.toSet().difference({'current_a', 'duty_pct'}).isNotEmpty ||
-            p['current_a'] is! num ||
-            p['duty_pct'] is! num) {
-          rejected.add('plate');
-        } else {
-          rows.add(PlateRowInput(
-              row: i + 1,
-              currentA: (p['current_a'] as num).toDouble(),
-              dutyPct: (p['duty_pct'] as num).toDouble()));
-        }
-      }
-    }
-    if (current is! num || !current.isFinite) rejected.add('weld_current_a');
-    if (rejected.isEmpty &&
-        computeDutyCycle(DutyCycleInput(
-                rows: rows, weldCurrentA: (current as num).toDouble())) ==
-            null) {
-      rejected.addAll({'plate', 'weld_current_a'});
-    }
-    if (rejected.isNotEmpty || !mounted || !widget.session.isCurrent) {
-      return rejected.isEmpty ? fields.keys.toSet() : rejected;
-    }
-    setState(() {
-      _plateEdited = true;
-      _fillPlate([for (final r in rows) PlatePoint(r.currentA, r.dutyPct)]);
-      _current.text = current.toString();
-      // A new duty calculation does not supply a cable installation.
-      if (fields['preserve_other_inputs'] != true) {
-        _leadWeld.clear();
-        _leadReturn.clear();
-        _cableDuty.clear();
-        _dropLimit.clear();
-      }
-    });
-    return {};
-  }
-
-  Future<Set<String>> _applyCable(Map<String, Object?> fields) async {
-    final rejected = fields.keys.toSet().difference(
-        {..._cableFields, 'weld_current_a', 'preserve_other_inputs'});
-    if (fields.containsKey('preserve_other_inputs') &&
-        fields['preserve_other_inputs'] is! bool) {
-      rejected.add('preserve_other_inputs');
-    }
-    final mode = fields['cable_mode'];
-    if (!const ['check', 'size'].contains(mode)) rejected.add('cable_mode');
-    double n(String k) =>
-        fields[k] is num ? (fields[k] as num).toDouble() : double.nan;
-    final section = n('section_mm2'), ambient = n('ambient_c');
-    final input = CableInput(
-        currentA: n('weld_current_a'),
-        weldLeadM: n('weld_lead_m'),
-        returnLeadM: n('return_lead_m'),
-        sectionMm2: section.isFinite && section == section.roundToDouble()
-            ? section.toInt()
-            : 0,
-        dutyPct: n('duty_pct'),
-        ambientC: ambient.isFinite && ambient == ambient.roundToDouble()
-            ? ambient.toInt()
-            : 0,
-        dropLimitV: n('drop_limit_v'));
-    if (mode == 'size' && fields.containsKey('section_mm2')) {
-      rejected.add('section_mm2');
-    }
-    for (final p in cableProblems(input, forSizing: mode == 'size')) {
-      rejected.add(switch (p) {
-        CableProblem.current => 'weld_current_a',
-        CableProblem.weldLead => 'weld_lead_m',
-        CableProblem.returnLead => 'return_lead_m',
-        CableProblem.noLength => 'weld_lead_m',
-        CableProblem.section => 'section_mm2',
-        CableProblem.duty => 'duty_pct',
-        CableProblem.ambient => 'ambient_c',
-        CableProblem.dropLimit => 'drop_limit_v'
-      });
-    }
-    if (rejected.isNotEmpty || !mounted || !widget.session.isCurrent) {
-      return rejected.isEmpty ? fields.keys.toSet() : rejected;
-    }
-    final selected =
-        mode == 'size' ? sizeCable(input)!.sectionMm2 : input.sectionMm2;
-    setState(() {
-      _plateEdited = true;
-      if (fields['preserve_other_inputs'] != true) _fillPlate([]);
-      _current.text = input.currentA.toString();
-      _leadWeld.text = input.weldLeadM.toString();
-      _leadReturn.text = input.returnLeadM.toString();
-      _cableDuty.text = input.dutyPct.toString();
-      _dropLimit.text = input.dropLimitV.toString();
-      _section = selected;
-      _ambient = input.ambientC;
-    });
-    return {};
-  }
 
   final _plateI = List.generate(kPlateRows, (_) => TextEditingController());
   final _plateX = List.generate(kPlateRows, (_) => TextEditingController());
@@ -245,7 +110,7 @@ class _PowerSourcePageState extends State<_PowerSourceBody>
   void initState() {
     super.initState();
     _dropLimit.text = psNum(kDefaultDropLimitV, en: false);
-    unawaited(_loadPlate().whenComplete(markReady));
+    unawaited(_loadPlate());
   }
 
   @override

@@ -5,7 +5,7 @@
 	(App Store Connect -> App Privacy) i z polityka (lib/legal/legal_texts.dart).
 	Zbierane dane (tylko do dzialania funkcji, bez sledzenia):
 	  - Name: imie i nazwisko podpisuja wiadomosci na czacie;
-	  - Other User Content: wiadomosci czatu i pytania do asystenta (Anthropic);
+	  - Other User Content: wiadomosci czatu;
 	  - User ID: identyfikator instalacji (rola ID konta czatu);
 	  - Photos or Videos: zdjecie rysunku do skanera (serwer go nie zapisuje).
 	Required Reason API uzywane przez kod aplikacji i biblioteki bez wlasnego

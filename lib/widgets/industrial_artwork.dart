@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 enum IndustrialArtworkKind {
   fitter, welder, cutting, branch, route, table, flange, calculator,
   inspection, finishing, costing, helmet, electrode, filler, orbital,
-  tank, blueprint, scanner, library, measurement, bevel, assistant,
+  tank, blueprint, scanner, library, measurement, bevel,
   elbowMeasure, elbowCut, elbowRotate, insert, reducer, mitre, bender, cone,
   saddle, saddleTemplate, rollingOffset, pipeSlope, slopeCut, expansion,
   pipeDiameter, pipeWall, pipeWeight, steelProfiles, sanitaryPipe,
@@ -475,13 +475,6 @@ class _IndustrialPainter extends CustomPainter {
         canvas.drawPath(left, steel..strokeWidth = 6);
         canvas.drawPath(right, steel);
         canvas.drawCircle(const Offset(50, 50), 4, Paint()..color = const Color(0xFF146F60));
-      case IndustrialArtworkKind.assistant:
-        canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(18, 18, 64, 50),
-          const Radius.circular(12)), steel..strokeWidth = 4);
-        for (final x in [35.0, 50.0, 65.0]) {
-          canvas.drawCircle(Offset(x, 43), 4, Paint()..color = const Color(0xFF146F60));
-        }
-        canvas.drawLine(const Offset(34, 68), const Offset(28, 80), steel..strokeWidth = 4);
       case IndustrialArtworkKind.elbowMeasure:
       case IndustrialArtworkKind.elbowCut:
       case IndustrialArtworkKind.elbowRotate:

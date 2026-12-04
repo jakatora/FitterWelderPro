@@ -12,7 +12,6 @@ import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import '../../widgets/workspace_body.dart';
 import 'package:flutter/services.dart';
@@ -20,12 +19,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
 import '../../domain/fitter/cone_development.dart';
-import '../../domain/fitter/cone_assistant_input.dart';
-import '../../domain/fitter/eccentric_cone_assistant_input.dart';
-import '../../domain/fitter/transition_assistant_input.dart';
-import '../../assistant/core/tool_bridge.dart';
-import '../../services/account_service.dart';
-import '../../assistant/core/skill.dart' show AssistantText, ModuleActionResult;
+
 import '../../domain/fitter/transition_development.dart';
 import '../../domain/quotes/quote_calculator.dart' show formatQty;
 import '../../i18n/app_language.dart';
@@ -83,383 +77,13 @@ class ConeLayoutPage extends StatefulWidget {
   State<ConeLayoutPage> createState() => _ConeLayoutPageState();
 }
 
-class _ConeLayoutPageState extends State<ConeLayoutPage>
-    with ToolHandleHost<ConeLayoutPage>
-    implements InputToolHandle, ModuleActionHandle {
-  @override
-  String get toolId => 'cone_layout';
-  @override
-  Set<String> get supportedFields => {
-        ...ConeAssistantInput.fields,
-        ...EccentricConeAssistantInput.fields,
-        ...TransitionAssistantInput.fields
-      };
-  @override
-  Map<String, Object?> get inputFields => Map.unmodifiable({
-        'shape': _shape.name,
-        if (_shape == ConeShape.transition) ...{
-          'side_a_mm': _mmOf(_a),
-          'side_b_mm': _mmOf(_b),
-          'diameter_mm': _mmOf(_dT),
-          'height_mm': _mmOf(_hT),
-          'offset_x_mm': _ex.text.trim().isEmpty ? 0 : _mmOf(_ex),
-          'offset_y_mm': _ey.text.trim().isEmpty ? 0 : _mmOf(_ey),
-          'thickness_mm': _mmOf(_t),
-          'reference': _ref.name,
-          'parts': _parts,
-          'divisions': _div,
-          'seam': _seam.name,
-        },
-        if (_shape == ConeShape.eccentric) ...{
-          'mode': 'height',
-          'large_dia_mm': _mmOf(_dL),
-          'small_dia_mm': _mmOf(_dS),
-          'height_mm': _mmOf(_h),
-          'thickness_mm': _mmOf(_t),
-          'reference': _ref.name,
-          'parts': _parts,
-          'divisions': _div,
-          'vertical_side': _vertical,
-          if (!_vertical) 'offset_mm': _mmOf(_e),
-          'seam_on_short_side': _seamShort,
-        },
-        if (_shape == ConeShape.concentric) ...{
-          'mode': _mode.name,
-          'large_dia_mm': _mmOf(_dL),
-          'small_dia_mm': _mmOf(_dS),
-          'thickness_mm': _mmOf(_t),
-          'reference': _ref.name,
-          'parts': _coneParts,
-          'allowance_mm': _mmOf(_allow),
-          switch (_mode) {
-            ConeSizeMode.height => 'height_mm',
-            ConeSizeMode.halfAngle => 'half_angle_deg',
-            ConeSizeMode.slant => 'slant_mm',
-          }: switch (_mode) {
-            ConeSizeMode.height => _mmOf(_h),
-            ConeSizeMode.halfAngle => parseDecimal(_alpha.text),
-            ConeSizeMode.slant => _mmOf(_slant),
-          },
-        },
-      });
-  @override
-  void initState() {
-    super.initState();
-    markReady();
-  }
-
-  final _undoHistory = <(Map<String, Object?>, VoidCallback)>[];
-  AccountService? _undoAccount;
-  int _undoAccountRevision = -1;
-  int _manualEditRevision = 0;
-
-  void _syncUndoSession() {
-    final account = AccountService.instance;
-    if (!identical(account, _undoAccount) ||
-        account.sessionRevision != _undoAccountRevision) {
-      _undoHistory.clear();
-      _undoAccount = account;
-      _undoAccountRevision = account.sessionRevision;
-    }
-  }
-
-  void _manualChange(VoidCallback change) {
-    _undoHistory.clear();
-    _manualEditRevision++;
-    setState(change);
-  }
-
-  void _validateSnapshot(Map<String, Object?> fields) {
-    switch (fields['shape']) {
-      case 'concentric':
-        ConeAssistantInput.fromFields(fields);
-      case 'eccentric':
-        EccentricConeAssistantInput.fromFields(fields);
-      case 'transition':
-        TransitionAssistantInput.fromFields(fields);
-      default:
-        throw const FormatException('unknown development');
-    }
-  }
-
-  VoidCallback _captureGeometryRestore() {
-    final controllers = [
-      _dL,
-      _dS,
-      _h,
-      _alpha,
-      _slant,
-      _t,
-      _allow,
-      _e,
-      _a,
-      _b,
-      _dT,
-      _hT,
-      _ex,
-      _ey
-    ];
-    final texts = controllers.map((c) => c.text).toList();
-    final settings = (
-      _shape,
-      _mode,
-      _ref,
-      _coneParts,
-      _parts,
-      _div,
-      _vertical,
-      _seamShort,
-      _seam,
-      _viewPart
-    );
-    return () => setState(() {
-          for (var i = 0; i < controllers.length; i++) {
-            controllers[i].text = texts[i];
-          }
-          _shape = settings.$1;
-          _mode = settings.$2;
-          _ref = settings.$3;
-          _coneParts = settings.$4;
-          _parts = settings.$5;
-          _div = settings.$6;
-          _vertical = settings.$7;
-          _seamShort = settings.$8;
-          _seam = settings.$9;
-          _viewPart = settings.$10;
-        });
-  }
-
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    _syncUndoSession();
-    final account = AccountService.instance, session = account.sessionRevision;
-    final manual = _manualEditRevision;
-    final before = Map<String, Object?>.of(inputFields);
-    VoidCallback? restore;
-    try {
-      _validateSnapshot(before);
-      restore = _captureGeometryRestore();
-    } on FormatException {/* An invalid previous form is not an undo target. */}
-    final rejected = await _applyFields(fields);
-    if (rejected.isEmpty &&
-        mounted &&
-        restore != null &&
-        manual == _manualEditRevision &&
-        identical(account, AccountService.instance) &&
-        session == account.sessionRevision) {
-      final after = Map<String, Object?>.of(inputFields);
-      if (!mapEquals(before, after)) {
-        _undoHistory.add((after, restore));
-        if (_undoHistory.length > 20) {
-          _undoHistory.removeAt(0);
-        }
-      }
-    }
-    return rejected;
-  }
-
-  ModuleActionResult _undoDevelopment() {
-    _syncUndoSession();
-    if (_undoHistory.isEmpty) {
-      return const ModuleActionResult(
-          false,
-          AssistantText('Brak zmiany asystenta do cofnięcia w tym rozwinięciu.',
-              'There is no assistant change to undo in this development.'));
-    }
-    final last = _undoHistory.last;
-    if (!mapEquals(last.$1, inputFields)) {
-      _undoHistory.clear();
-      return const ModuleActionResult(
-          false,
-          AssistantText(
-              'Dane zostały zmienione ręcznie. Nie nadpiszę ich cofnięciem.',
-              'Inputs were changed manually. Undo will not overwrite them.'));
-    }
-    _undoHistory.removeLast();
-    last.$2();
-    return const ModuleActionResult(
-        true,
-        AssistantText('Cofnięto ostatnią zmianę asystenta w rozwinięciu.',
-            'Undid the last assistant change in the development.'));
-  }
-
-  Future<Set<String>> _applyFields(Map<String, Object?> fields) async {
-    if (fields['shape'] == 'transition') return _applyTransition(fields);
-    if (fields['shape'] == 'eccentric') return _applyEccentric(fields);
-    ConeAssistantInput parsed;
-    try {
-      parsed = ConeAssistantInput.fromFields(fields);
-    } on FormatException {
-      return fields.keys.isEmpty ? {'shape'} : fields.keys.toSet();
-    }
-    if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
-      return fields.keys.toSet();
-    }
-    final i = parsed.input;
-    // Preserve the selected display unit; canonical payload values are mm.
-    String length(double mm) => (mm / _scale).toString();
-    setState(() {
-      _shape = ConeShape.concentric;
-      _mode = i.mode;
-      _ref = i.ref;
-      _coneParts = i.parts;
-      _dL.text = length(i.largeDiaMm);
-      _dS.text = length(i.smallDiaMm);
-      _t.text = length(i.thicknessMm);
-      _allow.text = length(i.allowanceMm);
-      switch (i.mode) {
-        case ConeSizeMode.height:
-          _h.text = length(i.heightMm);
-        case ConeSizeMode.halfAngle:
-          _alpha.text = i.halfAngleDeg.toString();
-        case ConeSizeMode.slant:
-          _slant.text = length(i.slantMm);
-      }
-    });
-    return {};
-  }
-
-  Future<Set<String>> _applyEccentric(Map<String, Object?> fields) async {
-    EccentricConeAssistantInput parsed;
-    try {
-      parsed = EccentricConeAssistantInput.fromFields(fields);
-    } on FormatException {
-      return fields.keys.toSet();
-    }
-    if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
-      return fields.keys.toSet();
-    }
-    final i = parsed.input;
-    String length(double mm) => (mm / _scale).toString();
-    setState(() {
-      _shape = ConeShape.eccentric;
-      _ref = i.ref;
-      _parts = i.parts;
-      _div = i.divisions;
-      _vertical = i.verticalSide;
-      _seamShort = i.seamOnShortSide;
-      _dL.text = length(i.largeDiaMm);
-      _dS.text = length(i.smallDiaMm);
-      _h.text = length(i.heightMm);
-      _t.text = length(i.thicknessMm);
-      if (!i.verticalSide) _e.text = length(i.offsetMm);
-    });
-    return {};
-  }
-
-  Future<Set<String>> _applyTransition(Map<String, Object?> fields) async {
-    TransitionAssistantInput parsed;
-    try {
-      parsed = TransitionAssistantInput.fromFields(fields);
-    } on FormatException {
-      return fields.keys.toSet();
-    }
-    if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
-      return fields.keys.toSet();
-    }
-    final i = parsed.input;
-    String length(double mm) => (mm / _scale).toString();
-    setState(() {
-      _shape = ConeShape.transition;
-      _ref = i.ref;
-      _parts = i.parts;
-      _div = i.divisions;
-      _seam = i.seam;
-      _a.text = length(i.sideAMm);
-      _b.text = length(i.sideBMm);
-      _dT.text = length(i.diameterMm);
-      _hT.text = length(i.heightMm);
-      _ex.text = length(i.offsetXMm);
-      _ey.text = length(i.offsetYMm);
-      _t.text = length(i.thicknessMm);
-    });
-    return {};
-  }
+class _ConeLayoutPageState extends State<ConeLayoutPage> {
 
   bool _printTooBig(_Outcome out) {
     final maxDim = out.partSizes
         .fold<double>(0, (m, size) => math.max(m, math.max(size.$1, size.$2)));
     return maxDim > kConeMaxPrintMm ||
         flatTemplateSheetCount(out.partSizes, _paper) > WrapTileLayout.maxTiles;
-  }
-
-  @override
-  Future<ModuleActionResult> performAction(String action,
-      {String? field}) async {
-    const unavailable = ModuleActionResult(
-        false,
-        AssistantText(
-            'Otwórz rozwinięcie i zamknij okno dialogowe przed przygotowaniem PDF.',
-            'Open the development and close any dialog before preparing PDF.'));
-    if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
-      return unavailable;
-    }
-    if (!const {'export_pdf', 'undo'}.contains(action) || field != null) {
-      return const ModuleActionResult(
-          false,
-          AssistantText('Ta czynność eksportu nie jest obsługiwana.',
-              'This export action is unsupported.'));
-    }
-    if (_exporting) {
-      return const ModuleActionResult(
-          false,
-          AssistantText('Przygotowanie PDF jest już w toku.',
-              'PDF preparation is already in progress.'));
-    }
-    if (action == 'undo') return _undoDevelopment();
-    final out = switch (_shape) {
-      ConeShape.concentric => _concentric(),
-      ConeShape.eccentric => _eccentric(),
-      ConeShape.transition => _transition(),
-    };
-    if (out.problems.isNotEmpty || out.spec == null || _printTooBig(out)) {
-      return const ModuleActionResult(
-          false,
-          AssistantText(
-              'Nie można przygotować PDF: popraw wymiary lub zmniejsz rozmiar wydruku zgodnie z komunikatem kalkulatora.',
-              'Cannot prepare PDF: correct dimensions or reduce print size according to the calculator message.'));
-    }
-    final before = Map<String, Object?>.of(inputFields);
-    final settings = (
-      _paper,
-      _viewPart,
-      _showOrdinates,
-      _step,
-      _sheetW.text,
-      _sheetL.text,
-      _en
-    );
-    final success = await _sharePdf(out.spec!(_paper), out.fileName);
-    if (!mounted ||
-        ModalRoute.of(context)?.isCurrent != true ||
-        !mapEquals(before, inputFields) ||
-        settings !=
-            (
-              _paper,
-              _viewPart,
-              _showOrdinates,
-              _step,
-              _sheetW.text,
-              _sheetL.text,
-              _en
-            )) {
-      return const ModuleActionResult(
-          false,
-          AssistantText(
-              'Ekran lub dane zmieniły się podczas przygotowania PDF. Dalsze kroki wstrzymano.',
-              'The screen or inputs changed during PDF preparation. Further steps were stopped.'));
-    }
-    return success
-        ? const ModuleActionResult(
-            true,
-            AssistantText(
-                'Przygotowano PDF. Zapis, druk lub udostępnienie wybierasz w oknie systemowym.',
-                'PDF prepared. Choose saving, printing or sharing in the system dialog.'))
-        : const ModuleActionResult(
-            false,
-            AssistantText(
-                'Nie udało się przygotować szablonu PDF. Spróbuj ponownie.',
-                'Could not prepare the PDF template. Please retry.'));
   }
 
   ConeShape _shape = ConeShape.concentric;
@@ -555,8 +179,6 @@ class _ConeLayoutPageState extends State<ConeLayoutPage>
 
   void _setUnit(bool inch) {
     if (inch == _inch) return;
-    _undoHistory.clear();
-    _manualEditRevision++;
     final from = _scale;
     final to = inch ? 25.4 : 1.0;
     for (final c in _lengthFields) {
@@ -783,7 +405,7 @@ class _ConeLayoutPageState extends State<ConeLayoutPage>
           key: ValueKey('cone-shape-${s.name}'),
           label: Text(context.tr(pl: pl, en: en)),
           selected: _shape == s,
-          onSelected: (_) => _manualChange(() {
+          onSelected: (_) => setState(() {
             _shape = s;
             _viewPart = 0;
           }),
@@ -838,7 +460,7 @@ class _ConeLayoutPageState extends State<ConeLayoutPage>
         controller: c,
         keyboardType: numberKeyboard(signed: signed),
         inputFormatters: numberInputFormatters(signed: signed),
-        onChanged: (_) => _manualChange(() {}),
+        onChanged: (_) => setState(() {}),
         decoration: InputDecoration(
           labelText: label,
           suffixText: unit ?? _u,
@@ -866,7 +488,7 @@ class _ConeLayoutPageState extends State<ConeLayoutPage>
               key: ValueKey(key),
               label: Text(label),
               selected: value == selected,
-              onSelected: (_) => _manualChange(() => onPick(value)),
+              onSelected: (_) => setState(() => onPick(value)),
             ),
         ],
       );

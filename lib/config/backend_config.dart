@@ -46,10 +46,6 @@ class BackendConfig {
   /// snackbar and PremiumGate stays open (no paywall).
   static const bool stripeBackendLive = true; // LIVE since 2026-05-27
 
-  /// Set to true once the /api/fitter/ai-chat endpoint is deployed.
-  /// Until then, AiChatService returns canned demo answers.
-  static const bool aiBackendLive = true; // LIVE since 2026-05-27
-
   /// Set to true once Firestore + Cloud Functions are configured for
   /// cross-device job listing sync. Until then jobs_screen.dart uses
   /// local SQLite only.
@@ -65,12 +61,6 @@ class BackendConfig {
   static const String stripeCheckout = '/api/fitter/billing/checkout';
   static const String stripePortal = '/api/fitter/billing/portal';
   static const String premiumStatus = '/api/fitter/billing/status';
-  static const String aiChat = '/api/fitter/ai/chat';
-
-  /// POST — klasyfikacja polecenia asystenta (tryb „Wykonaj"), kontrakt w
-  /// lib/assistant/assistant_intent_client.dart. Stary backend: 404.
-  static const String aiIntent = '/api/fitter/ai/intent';
-  static const String knowledgeSearch = '/api/fitter/ai/search';
   static const String scanIso = '/api/fitter/scan-iso';
   static const String jobsList = '/api/fitter/jobs';
   static const String jobsCreate = '/api/fitter/jobs';

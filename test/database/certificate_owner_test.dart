@@ -1,5 +1,4 @@
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:cut_list_app/assistant/skills/own_data/certificates_expiry_skill.dart';
 import 'package:cut_list_app/services/welder_qualification_service.dart';
 import 'dart:async';
 import 'package:cut_list_app/database/local_record_owner.dart';
@@ -136,22 +135,6 @@ void main() {
         (await db.query('welder_certificates')).single['owner_scope'], 'guest');
     await signIn('a');
     expect(await dao.listAll(), isEmpty);
-  });
-  test(
-      'assistant reads only current account certificates even with identical stamps',
-      () async {
-    await signIn('a');
-    await WelderCertificateDao().upsert(cert('a'));
-    expect(
-        (await readLocalCertificateEvaluations(DateTime(2026, 10, 22),
-                ownerStamp: 'SAME'))
-            .map((e) => e.certificate.id),
-        ['a']);
-    await signIn('b');
-    expect(
-        await readLocalCertificateEvaluations(DateTime(2026, 10, 22),
-            ownerStamp: 'SAME'),
-        isEmpty);
   });
   test(
       'legacy identity migration never assigns guest data to a signed-in account',

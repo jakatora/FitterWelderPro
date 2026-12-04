@@ -8,7 +8,6 @@ import '../../widgets/local_record_scope.dart';
 // (lib/domain/welding/interpass_log.dart).
 
 import 'dart:async';
-import '../../assistant/core/tool_bridge.dart';
 
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
@@ -114,23 +113,7 @@ class _OwnedInterpassPage extends StatefulWidget {
   State<_OwnedInterpassPage> createState() => _InterpassPageState();
 }
 
-class _InterpassPageState extends State<_OwnedInterpassPage>
-    with ToolHandleHost<_OwnedInterpassPage> {
-  @override
-  String get toolId => 'interpass';
-  @override
-  Set<String> get supportedFields => const {'weld_id'};
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    if (fields.length != 1 || fields['weld_id'] is! String) {
-      return fields.keys.toSet();
-    }
-    final load = await widget.store.load();
-    final found = load.welds.where((w) => w.id == fields['weld_id']).toList();
-    if (!mounted || load.corrupt || found.length != 1) return {'weld_id'};
-    unawaited(_open(found.single));
-    return {};
-  }
+class _InterpassPageState extends State<_OwnedInterpassPage> {
 
   void _onStoreChanged() {
     if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
@@ -174,7 +157,6 @@ class _InterpassPageState extends State<_OwnedInterpassPage>
         _loadFailed = load.readFailed;
         _unit = unit;
       });
-      if (!load.corrupt && !load.readFailed) markReady();
     } catch (e) {
       debugPrint('[interpass] load failed: $e');
       if (!mounted || !widget.session.isCurrent) return;

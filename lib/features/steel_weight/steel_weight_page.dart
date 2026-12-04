@@ -1,5 +1,6 @@
+import '../../widgets/tool_action_result.dart';
 import '../../widgets/workshop_app_bar.dart';
-import '../../assistant/core/skill.dart' show PreparedModuleRecord, ModuleRecordUndo, AssistantText, ModuleActionResult;
+
 // Ciężar stali — profile, blachy, pręty.
 //
 // Monter / spawacz konstrukcji sprawdza, ile waży belka (dźwig, wciągarka,
@@ -12,10 +13,7 @@ import '../../assistant/core/skill.dart' show PreparedModuleRecord, ModuleRecord
 // liczy zakładka „Ciężar rury" (fitter_tools_screen.dart).
 
 import 'dart:async';
-import 'dart:convert';
-import 'package:flutter/foundation.dart' show mapEquals;
-import 'package:uuid/uuid.dart';
-import '../../assistant/assistant_validator.dart' show assistantNumber;
+
 import '../../database/local_record_owner.dart';
 import '../../services/account_service.dart';
 
@@ -27,8 +25,7 @@ import '../../domain/quotes/quote_calculator.dart' show formatPln;
 import '../../domain/steel_weight/steel_order_text.dart';
 import '../../domain/steel_weight/steel_sections.dart';
 import '../../domain/steel_weight/steel_weight.dart';
-import '../../domain/steel_weight/steel_draft_fields.dart';
-import '../../assistant/core/tool_bridge.dart';
+
 import '../../i18n/app_language.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/haptic.dart';
@@ -58,126 +55,9 @@ class SteelWeightPage extends StatefulWidget {
 }
 
 class _SteelWeightPageState extends State<SteelWeightPage>
-    with SingleTickerProviderStateMixin, ToolHandleHost<SteelWeightPage>
-    implements InputToolHandle, RecordActionHandle, ModuleActionHandle {
-  @override
-  Future<ModuleActionResult> performAction(String action,
-      {String? field}) async {
-    if (action == 'share_list' && field == null) return _shareSavedList();
-    const unavailable = ModuleActionResult(
-        false,
-        AssistantText(
-            'Otwórz Ciężar stali i poczekaj na zakończenie zapisu listy. Jeśli zapis się nie udał, ponów go albo wczytaj listę.',
-            'Open Steel weight and wait for the list to finish saving. If saving failed, retry or reload the list.'));
-    bool available() =>
-        mounted &&
-        !_loading &&
-        !_loadError &&
-        !_sessionFrozen &&
-        !_dirty &&
-        !_saveError &&
-        _hasCurrentOwner &&
-        _store != null &&
-        ModalRoute.of(context)?.isCurrent == true;
-    if (action != 'summarize_list' || field != null || !available()) {
-      return unavailable;
-    }
-    final generation = _loadGeneration;
-    final owner = _owner!;
-    try {
-      // Read durable account-scoped data; a summary never writes or rebases it.
-      final saved = await _store!.readLatest();
-      owner.requireCurrent();
-      if (generation != _loadGeneration || !available()) return unavailable;
-      return ModuleActionResult(
-          true,
-          AssistantText(steelOrderSummaryText(saved),
-              steelOrderSummaryText(saved, english: true)));
-    } catch (_) {
-      return const ModuleActionResult(
-          false,
-          AssistantText(
-              'Nie udało się odczytać zapisanej listy stali. Sprawdź listę w module; nie podaję niepewnego wyniku.',
-              'The saved steel list could not be read. Check the list in the module; no uncertain result is reported.'));
-    }
-  }
+    with SingleTickerProviderStateMixin {
 
-  @override
-  Map<String, Object?> get inputFields {
-    if (!mounted ||
-        _loading ||
-        _sessionFrozen ||
-        !_hasCurrentOwner ||
-        _tabs.index != 0 ||
-        ModalRoute.of(context)?.isCurrent != true) {
-      return const {};
-    }
-    return _draftFields;
-  }
-
-  Map<String, Object?> get _draftFields {
-    final item = _draft;
-    return {
-      'shape': item.shape.name,
-      'material': item.material.name,
-      if (item.section != null) 'section': item.section,
-      'a_mm': item.a,
-      'b_mm': item.b,
-      't_mm': item.t,
-      'length_mm': item.lengthMm,
-      // Expose the actual input, not _draft's rounded display count.
-      'quantity': _count,
-    };
-  }
-
-  int _assistantGen = 0;
-  @override
-  String get toolId => 'steel_weight';
-  @override
-  Set<String> get supportedFields => steelDraftFields;
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    final item = steelDraftFromFields(fields);
-    if (item == null ||
-        !mounted ||
-        _loading ||
-        _sessionFrozen ||
-        !_hasCurrentOwner ||
-        ModalRoute.of(context)?.isCurrent != true) {
-      return fields.isEmpty ? supportedFields : fields.keys.toSet();
-    }
-    FocusManager.instance.primaryFocus?.unfocus();
-    setState(() {
-      _shape = item.shape;
-      _material = item.material;
-      if (item.shape.tabulated) _picked[item.shape] = item.section!;
-      _lengthMm = item.lengthMm;
-      _count = item.count.toDouble();
-      switch (item.shape) {
-        case SteelShape.hollow:
-          _hollowCustom = true;
-          _hollowH = item.a;
-          _hollowB = item.b;
-          _hollowT = item.t;
-        case SteelShape.flat:
-          _flatW = item.a;
-          _flatT = item.t;
-        case SteelShape.roundBar:
-          _roundD = item.a;
-        case SteelShape.squareBar:
-          _squareA = item.a;
-        case SteelShape.plate:
-          _plateW = item.a;
-          _plateL = item.lengthMm;
-          _plateT = item.t;
-        default:
-          break;
-      }
-      _assistantGen++;
-      _tabs.index = 0;
-    });
-    return {};
-  }
+  int _formRevision = 0;
 
   late final TabController _tabs = TabController(length: 2, vsync: this);
 
@@ -263,7 +143,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
     _hollowH = 100;
     _hollowB = 100;
     _hollowT = 4;
-    _assistantGen++;
+    _formRevision++;
     _draftGen++;
     _tabs.index = 0;
   }
@@ -365,7 +245,6 @@ class _SteelWeightPageState extends State<SteelWeightPage>
         _loadError = false;
         _listGen++;
       });
-      markReady();
     } catch (_) {
       if (!mounted || generation != _loadGeneration) return;
       setState(() {
@@ -481,164 +360,6 @@ class _SteelWeightPageState extends State<SteelWeightPage>
         visible && ModalRoute.of(context)?.isCurrent != true) {
       throw StateError('The steel record context changed');
     }
-  }
-
-  void _showRecordFailure(SteelOrder before, int generation, Object error,
-      {required bool restore}) {
-    if (!mounted || generation != _loadGeneration || !_hasCurrentOwner) return;
-    _save?.cancel();
-    setState(() {
-      if (restore) {
-        _order = before;
-        _dirty = false;
-        _editRevision++;
-      }
-      _saveError = restore || error is SteelOrderConflict;
-      _saveConflict = _saveError;
-    });
-  }
-
-  @override
-  PreparedModuleRecord? prepareRecordAction(String action) {
-    if (action != 'add_draft' ||
-        _sessionFrozen ||
-        inputFields.isEmpty ||
-        _store == null) {
-      return null;
-    }
-    final parsed = steelDraftFromFields(_draftFields);
-    if (parsed == null) return null;
-    final owner = _owner!, store = _store!, generation = _loadGeneration;
-    final snapshot = Map<String, Object?>.of(_draftFields);
-    final item = parsed.copyWith(recordId: const Uuid().v4());
-    var expectedEdit = _editRevision, committed = false;
-    Future<ModuleRecordUndo?>? pending;
-    void validate() {
-      _requireRecordOwner(owner, generation);
-      if (_tabs.index != 0 ||
-          !mapEquals(snapshot, _draftFields) ||
-          expectedEdit != _editRevision) {
-        throw StateError('The item or list changed after preparation');
-      }
-    }
-
-    Future<void> undo() => _recordOperation<void>(() async {
-          _requireRecordOwner(owner, generation);
-          await _flushOrder();
-          _requireRecordOwner(owner, generation);
-          var before = _order;
-          var changed = false;
-          try {
-            final latest = await store.readLatest();
-            _requireRecordOwner(owner, generation);
-            final matches = latest.items
-                .where((row) => row.recordId == item.recordId)
-                .toList();
-            if (matches.length > 1 ||
-                matches.isNotEmpty &&
-                    jsonEncode(matches.single.toJson()) !=
-                        jsonEncode(item.toJson())) {
-              throw StateError('The added record was edited');
-            }
-            await store.save(
-                latest); // Acknowledge the fresh base without overwriting other records.
-            _requireRecordOwner(owner, generation);
-            before = latest;
-            setState(() {
-              _order = latest;
-              _dirty = false;
-            });
-            final next = latest.copyWith(
-                items: latest.items
-                    .where((row) => row.recordId != item.recordId)
-                    .toList());
-            setState(() {
-              _order = next;
-              _dirty = true;
-              _editRevision++;
-            });
-            changed = true;
-            await _flushOrder();
-            _requireRecordOwner(owner, generation, visible: false);
-            if ((await store.readLatest())
-                .items
-                .any((row) => row.recordId == item.recordId)) {
-              throw StateError('Undo could not be verified');
-            }
-          } catch (error) {
-            _showRecordFailure(before, generation, error, restore: changed);
-            rethrow;
-          }
-        });
-    Future<ModuleRecordUndo?> commit() async {
-      validate();
-      await _flushOrder();
-      validate();
-      var before = _order;
-      var changed = false;
-      try {
-        final latest = await store.readLatest();
-        validate();
-        final existing =
-            latest.items.where((row) => row.recordId == item.recordId).toList();
-        if (existing.isNotEmpty &&
-            (existing.length != 1 ||
-                jsonEncode(existing.single.toJson()) !=
-                    jsonEncode(item.toJson()))) {
-          throw StateError('Record identity conflict');
-        }
-        await store.save(
-            latest); // Merge into the persisted list, retaining its price and allowance.
-        _requireRecordOwner(owner, generation, visible: false);
-        before = latest;
-        setState(() {
-          _order = latest;
-          _dirty = false;
-        });
-        validate();
-        final next = existing.isNotEmpty
-            ? latest
-            : latest.copyWith(items: [...latest.items, item]);
-        setState(() {
-          _order = next;
-          _dirty = true;
-          _editRevision++;
-        });
-        changed = true;
-        expectedEdit = _editRevision;
-        await _flushOrder();
-        _requireRecordOwner(owner, generation, visible: false);
-        final verified = await store.readLatest();
-        if (verified.items
-                .where((row) =>
-                    row.recordId == item.recordId &&
-                    jsonEncode(row.toJson()) == jsonEncode(item.toJson()))
-                .length !=
-            1) {
-          throw StateError('Record persistence could not be verified');
-        }
-        committed = true;
-        return undo;
-      } catch (error) {
-        _showRecordFailure(before, generation, error, restore: changed);
-        expectedEdit = _editRevision;
-        rethrow;
-      }
-    }
-
-    final quantity = item.count,
-        length = assistantNumber(item.lengthMm, context.language);
-    final mass = assistantNumber(item.totalKg, context.language);
-    return PreparedModuleRecord(
-        AssistantText(
-            'Dodać ${item.label()} (${item.material.label(false)}) do listy: $quantity szt., każda $length mm, razem $mass kg? Cena i zapas pozostaną z bieżącej listy.',
-            'Add ${item.label(english: true)} (${item.material.label(true)}) to the list: $quantity pieces, $length mm each, $mass kg total? The current list price and allowance will be kept.'),
-        () {
-      validate();
-      if (committed) return Future.value(undo);
-      return pending ??= _recordOperation<ModuleRecordUndo?>(commit)
-          .whenComplete(() => pending = null);
-    });
   }
 
   Future<void> _reloadConflictingList() async {
@@ -760,10 +481,10 @@ class _SteelWeightPageState extends State<SteelWeightPage>
 
   // ── Udostępnianie ──────────────────────────────────────────────────────
 
-  Future<ModuleActionResult> _shareSavedList() async {
-    const unavailable = ModuleActionResult(
+  Future<ToolActionResult> _shareSavedList() async {
+    const unavailable = ToolActionResult(
         false,
-        AssistantText(
+        ToolMessage(
             'Nie można teraz udostępnić listy. Otwórz Ciężar stali i sprawdź zapis listy.',
             'The list cannot be shared now. Open Steel weight and check the saved list.'));
     if (!mounted ||
@@ -787,9 +508,9 @@ class _SteelWeightPageState extends State<SteelWeightPage>
         _requireRecordOwner(owner, generation);
         if (_dirty || _saveError) return unavailable;
         if (saved.items.isEmpty) {
-          return const ModuleActionResult(
+          return const ToolActionResult(
               false,
-              AssistantText(
+              ToolMessage(
                   'Zapisana lista stali jest pusta. Dodaj pozycje przed udostępnieniem.',
                   'The saved steel list is empty. Add items before sharing.'));
         }
@@ -799,15 +520,15 @@ class _SteelWeightPageState extends State<SteelWeightPage>
             english ? 'Steel material list' : 'Lista materiałowa — stal';
         await widget.shareText(text, subject);
         _requireRecordOwner(owner, generation);
-        return const ModuleActionResult(
+        return const ToolActionResult(
             true,
-            AssistantText(
-                'Przekazano listę do systemowego udostępniania. Odbiorcę wybierasz w oknie telefonu; asystent nie potwierdza wysłania.',
-                'The list was passed to system sharing. Choose a recipient in the phone dialog; the assistant does not confirm delivery.'));
+            ToolMessage(
+                'Przekazano listę do systemowego udostępniania. Odbiorcę wybierasz w oknie telefonu; aplikacja nie potwierdza wysłania.',
+                'The list was passed to system sharing. Choose a recipient in the phone dialog; delivery is confirmed by the receiving app.'));
       } catch (_) {
-        return const ModuleActionResult(
+        return const ToolActionResult(
             false,
-            AssistantText(
+            ToolMessage(
                 'Nie udało się przygotować udostępniania listy. Sprawdź listę i spróbuj ponownie.',
                 'The list could not be prepared for sharing. Check the list and try again.'));
       }
@@ -946,7 +667,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
           controller: _tabs,
           children: [
             KeyedSubtree(
-                key: ValueKey('sw-assistant-$_assistantGen'),
+                key: ValueKey('sw-form-$_formRevision'),
                 child: _profileTab()),
             _listTab()
           ],

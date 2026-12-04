@@ -20,7 +20,7 @@ import '../../domain/rigging/rigging_calc.dart';
 import '../../domain/rigging/rigging_checklist.dart';
 import '../../domain/rigging/rigging_colors.dart';
 import '../../domain/rigging/colour_reference.dart';
-import '../../assistant/core/tool_bridge.dart';
+
 import '../../domain/rigging/rigging_inputs.dart';
 import '../../domain/rigging/rigging_sources.dart';
 import '../../domain/rigging/rigging_text.dart';
@@ -60,41 +60,10 @@ class _RiggingBody extends StatefulWidget {
   State<_RiggingBody> createState() => _RiggingPageState();
 }
 
-class _RiggingPageState extends State<_RiggingBody>
-    with ToolHandleHost<_RiggingBody> {
+class _RiggingPageState extends State<_RiggingBody> {
   SlingColour? _referenceColour;
   bool _referenceTag = false;
   final _scroll = ScrollController();
-  @override
-  String get toolId => 'rigging';
-  @override
-  Set<String> get supportedFields =>
-      const {'reference_colour', 'reference_part'};
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    if (!mounted || !widget.session.isCurrent) return fields.keys.toSet();
-    final c = SlingColour.values
-        .where((v) => v.name == fields['reference_colour'])
-        .firstOrNull;
-    final tag = fields['reference_part'] == 'tag';
-    if (fields.length != 2 ||
-        c == null ||
-        c.nominalT == null ||
-        !const ['tag', 'body'].contains(fields['reference_part']) ||
-        (tag && !slingTagMaterials.containsKey(c))) {
-      return fields.keys.toSet();
-    }
-    setState(() {
-      _referenceColour = c;
-      _referenceTag = tag;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.session.isCurrent && _scroll.hasClients) {
-        _scroll.jumpTo(0);
-      }
-    });
-    return {};
-  }
 
   RiggingStore get _store => widget.store;
 
@@ -170,7 +139,6 @@ class _RiggingPageState extends State<_RiggingBody>
   Future<void> _restore() async {
     final loaded = await _store.load();
     if (!mounted || !widget.session.isCurrent) return;
-    markReady();
     if (_touched) return;
     final s = loaded.inputs;
     setState(() {

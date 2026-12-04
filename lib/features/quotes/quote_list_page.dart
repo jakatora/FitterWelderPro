@@ -4,7 +4,6 @@
 import '../../widgets/account_session_popup.dart';
 import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
-import '../../assistant/core/tool_bridge.dart';
 
 import 'package:flutter/material.dart';
 import '../../widgets/workspace_body.dart';
@@ -51,22 +50,7 @@ class _QuoteList extends StatefulWidget {
   State<_QuoteList> createState() => _QuoteListPageState();
 }
 
-class _QuoteListPageState extends State<_QuoteList>
-    with ToolHandleHost<_QuoteList> {
-  @override
-  String get toolId => 'weld_quotes';
-  @override
-  Set<String> get supportedFields => const {'quote_id'};
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    if (fields.length != 1 || fields['quote_id'] is! String) {
-      return fields.keys.toSet();
-    }
-    final quote = await _dao.byId(fields['quote_id'] as String);
-    if (!mounted || quote == null || quote.isDeleted) return {'quote_id'};
-    unawaited(_open(quote, tab: 0));
-    return {};
-  }
+class _QuoteListPageState extends State<_QuoteList> {
 
   void _onStoreChanged() {
     if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
@@ -123,7 +107,6 @@ class _QuoteListPageState extends State<_QuoteList>
         _failed = false;
         _loading = false;
       });
-      markReady();
     } catch (_) {
       if (!mounted || revision != _loadRevision) return;
       setState(() {

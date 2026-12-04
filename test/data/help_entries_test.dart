@@ -10,7 +10,6 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:cut_list_app/data/help_entries.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
-import 'package:cut_list_app/services/ai_chat_service.dart';
 import 'package:cut_list_app/services/help_search.dart';
 
 /// Nowe wpisy → kategoria, w której mają być.
@@ -200,14 +199,4 @@ void main() {
     }
   });
 
-  test('tryb offline asystenta odpowiada nowym wpisem pomocy', () {
-    final prev = AppLanguageController.current;
-    addTearDown(() => AppLanguageController.current = prev);
-    AppLanguageController.current = AppLanguage.pl;
-    final reply = AiChatService.instance
-        .offlineReply('Ile elektrody E7018 mogą leżeć poza piecykiem?');
-    expect(reply.kind, AiReplyKind.offlineHelp);
-    expect(reply.text, contains('E70XX (E7016, E7018) — 4 h'));
-    expect(reply.citations.single, 'Pogoda i elektrody');
-  });
 }

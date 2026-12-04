@@ -13,7 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/hot_work/hot_work_permit.dart';
-import '../../assistant/core/tool_bridge.dart';
+
 import '../../domain/hot_work/hot_work_text.dart';
 import '../../i18n/app_language.dart';
 import '../../theme/app_theme.dart';
@@ -82,30 +82,7 @@ class _HotWorkBody extends StatefulWidget {
 
 enum _ItemAction { duplicate, delete }
 
-class _HotWorkPageState extends State<_HotWorkBody>
-    with ToolHandleHost<_HotWorkBody> {
-  @override
-  String get toolId => 'hot_work';
-  @override
-  Set<String> get supportedFields => const {'permit_id'};
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    if (!mounted || !widget.session.isCurrent) return fields.keys.toSet();
-    if (fields.length != 1 || fields['permit_id'] is! String) {
-      return fields.keys.toSet();
-    }
-    final load = await _store.loadReport();
-    final found = load.permits.where((p) => p.id == fields['permit_id']);
-    if (!mounted ||
-        !widget.session.isCurrent ||
-        load.damaged ||
-        found.length != 1 ||
-        ModalRoute.of(context)?.isCurrent != true) {
-      return {'permit_id'};
-    }
-    unawaited(_open(found.single));
-    return {};
-  }
+class _HotWorkPageState extends State<_HotWorkBody> {
 
   List<HotWorkPermit>? _items;
   bool _loadFailed = false;
@@ -157,7 +134,6 @@ class _HotWorkPageState extends State<_HotWorkBody>
           _damage = load;
         }
       });
-      if (!load.damaged && !load.readFailed) markReady();
     } catch (e) {
       debugPrint('[hot_work] load failed: $e');
       if (!mounted || !widget.session.isCurrent) return;

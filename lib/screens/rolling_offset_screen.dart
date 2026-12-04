@@ -1,5 +1,5 @@
 import '../widgets/workshop_app_bar.dart';
-import '../assistant/core/calculator_result_readback.dart';
+
 import 'package:flutter/material.dart';
 import '../widgets/workspace_body.dart';
 
@@ -13,7 +13,6 @@ import '../widgets/calculation_guide.dart';
 import '../widgets/number_field.dart';
 import '../widgets/field_caption.dart';
 import '../widgets/fitter_measurement_diagram.dart';
-import '../assistant/core/tool_bridge.dart';
 
 // The geometry lives in lib/domain/fitter/rolling_offset.dart. These two
 // helpers used to be defined here; re-exported so existing imports of this
@@ -28,77 +27,7 @@ class RollingOffsetScreen extends StatefulWidget {
   State<RollingOffsetScreen> createState() => _RollingOffsetScreenState();
 }
 
-class _RollingOffsetScreenState extends State<RollingOffsetScreen>
-    with ToolHandleHost<RollingOffsetScreen>
-    implements InputToolHandle, CalculatorResultToolHandle {
-  @override
-  String get toolId => 'rolling_offset';
-  @override
-  Set<String> get supportedFields =>
-      const {...RollingOffsetInput.keys, 'action'};
-  @override
-  Map<String, Object?> get inputFields => Map.unmodifiable({
-        'rise_mm': parseDecimal(_riseController.text),
-        'spread_mm': parseDecimal(_spreadController.text),
-        'angle_deg': parseDecimal(_selectedAngle == 'custom'
-            ? _customAngleController.text
-            : _selectedAngle),
-        'dn': _dn,
-        'gap_mm': _gapController.text.trim().isEmpty
-            ? 0.0
-            : parseDecimal(_gapController.text),
-      });
-  @override
-  RollingOffsetResultReadback get questionResult {
-    if (_lastCalculation == null) return const RollingOffsetResultReadback();
-    return RollingOffsetResultReadback(
-      trueOffsetMm: parseDecimal(_trueOffsetController.text),
-      travelMm: parseDecimal(_travelController.text),
-      runMm: parseDecimal(_runController.text),
-      multiplier: parseDecimal(_multiplierController.text),
-      rollVerticalDeg: parseDecimal(_rollVController.text),
-      rollHorizontalDeg: parseDecimal(_rollHController.text),
-      takeoutMm: parseDecimal(_takeoutController.text),
-      cutMm: parseDecimal(_cutController.text),
-      cutElbowsOverlap: _takeoutController.text.isEmpty ? null : _cutNegative,
-    );
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    markReady();
-  }
-
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    if (!mounted) return fields.keys.toSet();
-    if (fields.length == 1 && fields['action'] == 'clear') {
-      _resetAll();
-      return {};
-    }
-    final RollingOffsetInput input;
-    try {
-      input = RollingOffsetInput.fromFields(fields);
-    } on FormatException {
-      return fields.keys.toSet();
-    }
-    final rise = input.fields['rise_mm'],
-        spread = input.fields['spread_mm'],
-        angle = input.fields['angle_deg'];
-    setState(() {
-      _riseController.text = rise.toString();
-      _spreadController.text = spread.toString();
-      _selectedAngle = 'custom';
-      _customAngleController.text = angle.toString();
-      // Fresh geometry omits cut fields; current edits carry the actual
-      // optional native selections explicitly.
-      _dn = input.fields['dn'] as int?;
-      _gapController.text = input.fields['gap_mm']?.toString() ?? '';
-    });
-    _calculate();
-    return {};
-  }
+class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
 
   final _riseController = TextEditingController();
   final _spreadController = TextEditingController();

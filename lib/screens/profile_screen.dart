@@ -13,8 +13,7 @@ import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../widgets/workspace_body.dart';
-import '../assistant/assistant_history.dart';
-import '../assistant/correction_memory.dart';
+import '../services/legacy_voice_data.dart';
 import '../database/local_record_owner.dart';
 import '../config/app_links.dart';
 import '../i18n/app_language.dart';
@@ -792,7 +791,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     owner.requireCurrent();
     var correctionMemoryCleared = false;
     try {
-      await CorrectionMemoryStore.instance.clear();
+      await LegacyVoiceData.clearCorrections(owner);
       correctionMemoryCleared = true;
     } catch (_) {
       // The final deletion report must not claim success if secure storage fails.
@@ -807,7 +806,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     // „usuń moje dane" dalej wysyłał zdjęcia bez pytania.
     final scanCleared = await ScanConsent.clear();
     // Historia asystenta trzyma opisy zapisanych operacji (parametry, notatki).
-    final historyCleared = await AssistantHistoryStore.instance.clear();
+    final historyCleared = await LegacyVoiceData.clearHistory(owner);
     final reportedCleared = await ReportedMessages.instance.clear();
     // Tego brakowało. Bez tego wywołania „usuń moje dane" zostawiało na
     // telefonie komplet danych spawacza (stempel, nr WPQR, e-mail), a

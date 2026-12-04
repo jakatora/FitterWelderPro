@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cut_list_app/screens/fitter_tools_screen.dart';
-import 'package:cut_list_app/assistant/core/tool_bridge.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
 import '../test_prefs.dart';
 
@@ -19,7 +18,6 @@ void main() {
               'elbow-cut result fits $size text$scale ${language.name} ${brightness.name}',
               (t) async {
             seedFreshInstall();
-            ToolBridge.reset();
             t.view.physicalSize = size;
             t.view.devicePixelRatio = 1;
             addTearDown(t.view.reset);
@@ -37,17 +35,17 @@ void main() {
                         child: child!),
                     home: const FitterToolsScreen(initialTab: 1))));
             await t.pumpAndSettle();
-            final handle = ToolBridge.instance.current!;
-            expect(handle.toolId, 'elbow_cut');
-            expect(
-                await handle.apply({
-                  'base_angle_deg': 90.0,
-                  'extrados_mm': 180.0,
-                  'intrados_mm': 90.0,
-                  'target_angle_deg': 45.0
-                }),
-                isEmpty);
-            await t.pumpAndSettle();
+            final scrollable = find.descendant(of: find.byType(ListView).first,
+                matching: find.byType(Scrollable)).first;
+            for (final (label, value) in [
+              ('extrados', '180'), ('intrados', '90'),
+              (language == AppLanguage.pl ? 'Żądany kąt' : 'Desired elbow angle', '45'),
+            ]) {
+              final field = find.byWidgetPredicate((w) => w is TextField && (w.decoration?.labelText ?? '').contains(label));
+              await t.scrollUntilVisible(field, 160, scrollable: scrollable);
+              await t.enterText(field, value);
+              await t.pumpAndSettle();
+            }
             final result = find.textContaining(language == AppLanguage.pl
                 ? 'OD wyliczone z pomiaru:'
                 : 'OD derived from measurement:');

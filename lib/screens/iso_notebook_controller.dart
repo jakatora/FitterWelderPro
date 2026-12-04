@@ -1,7 +1,7 @@
 part of 'iso_notebook_screen.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
-// STEROWANIE ZESZYTEM Z ZEWNĄTRZ — dla asystenta głosowego (spec §4.5).
+// STEROWANIE RYSUNKIEM — edycja, animacja i zapis arkusza.
 //
 // „Narysuj rura kolanko rura” → [IsoPipe(), IsoTurn(), IsoPipe()] →
 // [IsoNotebookController.draw]. Model szkicu jest prywatny, więc kontroler
@@ -307,7 +307,7 @@ class IsoNotebookController extends ChangeNotifier {
   /// Czy na arkuszu cokolwiek jest.
   bool get hasContent => _state?._items.isNotEmpty ?? false;
 
-  /// Local mutation marker for rejecting delayed assistant answers after edits.
+  /// Local mutation marker for rejecting stale drawing changes after edits.
   int get revision => _state?._version ?? -1;
   String? get sketchId => _state?._drawingId;
   double get rootGapMm => _state?._gapMm ?? 0;

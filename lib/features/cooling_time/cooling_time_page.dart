@@ -13,7 +13,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../domain/welding/cooling_time.dart';
-import '../../assistant/core/tool_bridge.dart';
+
 import '../../domain/welding/heat_input.dart';
 import '../../i18n/app_language.dart';
 import '../../theme/app_theme.dart';
@@ -31,133 +31,7 @@ class CoolingTimePage extends StatefulWidget {
   State<CoolingTimePage> createState() => _CoolingTimePageState();
 }
 
-class _CoolingTimePageState extends State<CoolingTimePage>
-    with ToolHandleHost<CoolingTimePage>
-    implements InputToolHandle {
-  @override
-  Map<String, Object?> get inputFields => Map.unmodifiable({
-        'input_mode': _fromParams ? 'parameters' : 'heat_input',
-        'q_kj_mm': _heatInput,
-        if (_fromParams) ...{
-          'volts': _parse(_u),
-          'amps': _parse(_i),
-          'travel_mm_min': _parse(_v),
-          'process': _process.code,
-        },
-        'preheat_c': _parse(_t0),
-        'thickness_mm': _parse(_d),
-        'shape': _shape.name,
-        'window_min_s': parseDecimal(_wMin.text),
-        'window_max_s': parseDecimal(_wMax.text),
-        'window_source': 'visible_form_unverified',
-      });
-  @override
-  String get toolId => 'cooling_time';
-  @override
-  Set<String> get supportedFields => const {
-        'q_kj_mm',
-        'preheat_c',
-        'thickness_mm',
-        'shape',
-        'window_min_s',
-        'window_max_s',
-        'input_mode',
-        'process',
-        'volts',
-        'amps',
-        'travel_mm_min',
-      };
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    markReady();
-  }
-
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    final rejected = fields.keys.toSet().difference(supportedFields);
-    double? n(String k) =>
-        fields[k] is num ? (fields[k] as num).toDouble() : null;
-    final q = n('q_kj_mm'), t = n('preheat_c'), d = n('thickness_mm');
-    final mode = fields['input_mode'] ?? 'heat_input';
-    if (!const ['heat_input', 'parameters'].contains(mode)) {
-      rejected.add('input_mode');
-    }
-    final process = fields['process'] is String
-        ? WeldingProcess.fromCode(fields['process'] as String)
-        : null;
-    const parameterKeys = ['process', 'volts', 'amps', 'travel_mm_min'];
-    if (mode == 'parameters') {
-      if (process == null) rejected.add('process');
-      for (final key in parameterKeys.skip(1)) {
-        final value = n(key);
-        if (value == null || !value.isFinite || value <= 0) rejected.add(key);
-      }
-      if (rejected.isEmpty) {
-        final computed = heatInputKJPerMm(
-            volts: n('volts')!,
-            amps: n('amps')!,
-            travelMmPerMin: n('travel_mm_min')!,
-            efficiency: process!.thermalEfficiency,
-            standard: HeatInputStandard.en1011);
-        if (computed == null ||
-            q == null ||
-            (computed - q).abs() > 1e-9 * (computed.abs() + 1)) {
-          rejected.add('q_kj_mm');
-        }
-      }
-    } else if (parameterKeys.any(fields.containsKey)) {
-      rejected.addAll(parameterKeys.where(fields.containsKey));
-    }
-    final shape =
-        WeldShape.values.where((s) => s.name == fields['shape']).firstOrNull;
-    if (q == null || !q.isFinite || q <= 0) rejected.add('q_kj_mm');
-    if (t == null || !t.isFinite || t <= -273.15 || t >= 500) {
-      rejected.add('preheat_c');
-    }
-    if (d == null || !d.isFinite || d <= 0) rejected.add('thickness_mm');
-    if (shape == null) rejected.add('shape');
-    for (final k in const ['window_min_s', 'window_max_s']) {
-      if (fields.containsKey(k) &&
-          (n(k) == null || !n(k)!.isFinite || n(k)! <= 0)) {
-        rejected.add(k);
-      }
-    }
-    final min = n('window_min_s'), max = n('window_max_s');
-    if (min != null && max != null && min > max) {
-      rejected.addAll({'window_min_s', 'window_max_s'});
-    }
-    if (rejected.isEmpty &&
-        coolingTime(
-                heatInputKjMm: q!,
-                preheatC: t!,
-                thicknessMm: d!,
-                shape: shape!) ==
-            null) {
-      rejected.add('q_kj_mm');
-    }
-    if (rejected.isNotEmpty || !mounted) {
-      return rejected.isEmpty ? fields.keys.toSet() : rejected;
-    }
-    setState(() {
-      _fromParams = mode == 'parameters';
-      if (_fromParams) {
-        _process = process!;
-        _u.text = n('volts').toString();
-        _i.text = n('amps').toString();
-        _v.text = n('travel_mm_min').toString();
-      } else {
-        _q.text = q.toString();
-      }
-      _t0.text = t.toString();
-      _d.text = d.toString();
-      _shape = shape!;
-      // An example window is never the user's WPS window.
-      _wMin.text = min?.toString() ?? '';
-      _wMax.text = max?.toString() ?? '';
-    });
-    return {};
-  }
+class _CoolingTimePageState extends State<CoolingTimePage> {
 
   // Q ≈ 1 kJ/mm, T0 100 °C, blacha 20 mm, ścieg wypełniający czołowej —
   // typowy punkt wyjścia dla S690; okno 5–15 s to tylko przykład.

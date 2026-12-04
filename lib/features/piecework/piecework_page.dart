@@ -12,7 +12,6 @@ import 'package:flutter/material.dart';
 import '../../widgets/workspace_body.dart';
 import 'package:flutter/services.dart';
 
-import '../../assistant/core/tool_bridge.dart';
 import '../../database/weld_journal_dao.dart';
 import '../../domain/piecework/piecework.dart';
 import '../../domain/progress/progress_report.dart'
@@ -114,39 +113,7 @@ class _PieceworkBody extends StatefulWidget {
 /// Wartość listy spawaczy oznaczająca całą brygadę.
 const String _kCrew = '';
 
-class _PieceworkPageState extends State<_PieceworkBody>
-    with ToolHandleHost<_PieceworkBody>
-    implements InputToolHandle {
-  @override
-  String get toolId => 'piecework';
-  @override
-  Set<String> get supportedFields => const {'period', 'crew'};
-  @override
-  Map<String, Object?> get inputFields => Map.unmodifiable({
-        'period': _period.name,
-        'crew': _welder == null,
-        'welder': _welder,
-      });
-
-  /// Asystent: okres i „ja / brygada”. Własny zakres dat zostaje na ekranie.
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    final period = PieceworkPeriod.values
-        .where((p) => p.name == fields['period'] && p != PieceworkPeriod.custom)
-        .firstOrNull;
-    if (!mounted ||
-        !widget.session.isCurrent ||
-        fields.keys.any((k) => !supportedFields.contains(k)) ||
-        period == null ||
-        (fields.containsKey('crew') && fields['crew'] is! bool)) {
-      return fields.keys.toSet();
-    }
-    _setPeriod(period);
-    if (fields['crew'] is bool) {
-      setState(() => _welder = fields['crew'] == true ? null : _me ?? _welder);
-    }
-    return {};
-  }
+class _PieceworkPageState extends State<_PieceworkBody> {
 
   /// Nieusunięte wpisy dziennika.
   List<WeldEntry> _all = const [];
@@ -180,7 +147,6 @@ class _PieceworkPageState extends State<_PieceworkBody>
   void initState() {
     super.initState();
     unawaited(_load(first: true));
-    markReady();
   }
 
   Future<void> _load({bool first = false}) async {

@@ -9,7 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../domain/bolting/bolt_torque.dart';
-import '../assistant/core/tool_bridge.dart';
+
 import '../i18n/app_language.dart';
 import '../services/flange_catalog.dart';
 import '../utils/clipboard_helper.dart';
@@ -58,67 +58,7 @@ class BoltTorqueScreen extends StatefulWidget {
   State<BoltTorqueScreen> createState() => _BoltTorqueScreenState();
 }
 
-class _BoltTorqueScreenState extends State<BoltTorqueScreen>
-    with ToolHandleHost<BoltTorqueScreen>
-    implements InputToolHandle {
-  @override
-  Map<String, Object?> get inputFields => Map.unmodifiable({
-        'bolt_size': _boltSize,
-        'grade': _grade,
-        'lube': _lube,
-        'preload_fraction': _preloadFraction,
-        'flange_dn': _flangeDn,
-        'flange_class': _flangeClass,
-      });
-  @override
-  String get toolId => 'bolt_torque';
-  @override
-  Set<String> get supportedFields => const {
-        'bolt_size',
-        'grade',
-        'lube',
-        'preload_fraction',
-        'flange_dn',
-        'flange_class'
-      };
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    final rejected = fields.keys.toSet().difference(supportedFields);
-    final size = fields['bolt_size'] is String
-        ? torqueBoltSize(fields['bolt_size'] as String)
-        : null;
-    final grade = fields['grade'],
-        lube = fields['lube'],
-        frac = fields['preload_fraction'];
-    if (size == null) rejected.add('bolt_size');
-    final grades = size is MetricTorqueBolt ? size.grades : kBoltGradeSmysMpa;
-    if (!grades.containsKey(grade)) rejected.add('grade');
-    if (!kBoltNutFactors.containsKey(lube)) rejected.add('lube');
-    if (frac is! num || !frac.isFinite || frac < .30 || frac > .75) {
-      rejected.add('preload_fraction');
-    }
-    final dn = fields['flange_dn'], cls = fields['flange_class'];
-    final preset =
-        dn is int && cls is int ? FlangeCatalog.lookup(dn, cls) : null;
-    if ((dn != null || cls != null) &&
-        (preset == null || preset.boltSize != size?.label)) {
-      rejected.addAll({'flange_dn', 'flange_class'});
-    }
-    if (rejected.isNotEmpty || !mounted) {
-      return rejected.isEmpty ? fields.keys.toSet() : rejected;
-    }
-    setState(() {
-      _boltSize = size!.label;
-      _grade = grade as String;
-      _lube = lube as String;
-      _preloadFraction = (frac as num).toDouble();
-      _flangeDn = preset == null ? null : dn as int;
-      _flangeClass = preset == null ? null : cls as int;
-      _flangeBoltCount = preset?.boltCount;
-    });
-    _recalculate(persist: false);
-    return {};
-  }
+class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
 
   // ─── Input state ────────────────────────────────────────────────────────
   String _boltSize = 'M16';
@@ -249,6 +189,62 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen>
   static Future<void>? _pendingSave;
   bool _edited = false;
 
+  Map<String, Object?> get _setupSnapshot => Map.unmodifiable({
+        'bolt_size': _boltSize,
+        'grade': _grade,
+        'lube': _lube,
+        'preload_fraction': _preloadFraction,
+        'flange_dn': _flangeDn,
+        'flange_class': _flangeClass,
+      });
+
+  Set<String> get _setupFields => const {
+        'bolt_size',
+        'grade',
+        'lube',
+        'preload_fraction',
+        'flange_dn',
+        'flange_class'
+      };
+
+  Future<Set<String>> _restoreSetup(Map<String, Object?> fields) async {
+    final rejected = fields.keys.toSet().difference(_setupFields);
+    final size = fields['bolt_size'] is String
+        ? torqueBoltSize(fields['bolt_size'] as String)
+        : null;
+    final grade = fields['grade'],
+        lube = fields['lube'],
+        frac = fields['preload_fraction'];
+    if (size == null) rejected.add('bolt_size');
+    final grades = size is MetricTorqueBolt ? size.grades : kBoltGradeSmysMpa;
+    if (!grades.containsKey(grade)) rejected.add('grade');
+    if (!kBoltNutFactors.containsKey(lube)) rejected.add('lube');
+    if (frac is! num || !frac.isFinite || frac < .30 || frac > .75) {
+      rejected.add('preload_fraction');
+    }
+    final dn = fields['flange_dn'], cls = fields['flange_class'];
+    final preset =
+        dn is int && cls is int ? FlangeCatalog.lookup(dn, cls) : null;
+    if ((dn != null || cls != null) &&
+        (preset == null || preset.boltSize != size?.label)) {
+      rejected.addAll({'flange_dn', 'flange_class'});
+    }
+    if (rejected.isNotEmpty || !mounted) {
+      return rejected.isEmpty ? fields.keys.toSet() : rejected;
+    }
+    setState(() {
+      _boltSize = size!.label;
+      _grade = grade as String;
+      _lube = lube as String;
+      _preloadFraction = (frac as num).toDouble();
+      _flangeDn = preset == null ? null : dn as int;
+      _flangeClass = preset == null ? null : cls as int;
+      _flangeBoltCount = preset?.boltCount;
+    });
+    _recalculate(persist: false);
+    return {};
+  }
+
   Future<void> _loadPrefs() async {
     final pending = _pendingSave;
     if (pending != null) await pending;
@@ -258,7 +254,7 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen>
     if (stored is String) {
       try {
         final data = jsonDecode(stored);
-        if (data is Map<String, dynamic> && (await apply(data)).isEmpty) return;
+        if (data is Map<String, dynamic> && (await _restoreSetup(data)).isEmpty) return;
       } on FormatException {
         // Earlier versions stored each field separately.
       }
@@ -296,7 +292,7 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen>
 
   void _savePrefs() {
     _edited = true;
-    final snapshot = jsonEncode(inputFields);
+    final snapshot = jsonEncode(_setupSnapshot);
     Future<void> write() async {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_setupKey, snapshot);
@@ -318,7 +314,7 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen>
     _recalculate(persist: false);
     _loadPrefs().catchError((Object error) {
       debugPrint('bolt torque preferences: $error');
-    }).whenComplete(markReady);
+    });
   }
 
   // ─── UI ─────────────────────────────────────────────────────────────────

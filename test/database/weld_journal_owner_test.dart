@@ -1,11 +1,6 @@
 import 'package:cut_list_app/database/coupon_dao.dart';
 import 'package:cut_list_app/domain/weld_journal/coupon_entry.dart';
 import 'package:cut_list_app/services/welder_qualification_service.dart';
-import 'package:cut_list_app/assistant/assistant_actions.dart';
-import 'package:cut_list_app/assistant/assistant_history.dart';
-import 'package:cut_list_app/assistant/assistant_validator.dart';
-import 'package:cut_list_app/assistant/core/assistant_actions_port.dart';
-import 'package:cut_list_app/i18n/app_language.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -32,7 +27,7 @@ void main() {
   setUp(() async {
     FlutterSecureStorage.setMockInitialValues({});
     SharedPreferences.setMockInitialValues({});
-    AssistantHistoryStore.instance.resetForTest();
+
     final previous = AccountService.instance;
     final client = MockClient((r) async {
       final id = jsonDecode(r.body)['email'];
@@ -359,33 +354,6 @@ void main() {
     } finally {
       await db.close();
     }
-  });
-  test(
-      'the assistant binds actual journal commits, history summaries and undo to the prepared account',
-      () async {
-    await login('A');
-    final actions = AssistantActions(stamp: () async => 'SAME');
-    const draft =
-        WeldJournalDraft(weldNo: 'W-ACCOUNT', project: 'A_PRIVATE_PROJECT');
-    final prepared = await actions.prepareJournal(draft,
-        byVoice: false, lang: AppLanguage.pl) as PreparedJournal;
-    final undo = await actions.saveJournal(prepared,
-        byVoice: false, lang: AppLanguage.pl);
-    expect(
-        AssistantHistoryStore.instance.entries.single.ownerScope, 'account:A');
-    expect(actions.lastJournalProject, 'A_PRIVATE_PROJECT');
-    await login('B');
-    expect(AssistantHistoryStore.instance.entries, isEmpty);
-    expect(actions.lastJournalProject, '');
-    await expectLater(
-        Future.sync(() => actions.saveJournal(prepared,
-            byVoice: false, lang: AppLanguage.pl)),
-        throwsA(isA<AccountException>()));
-    await expectLater(undo!(), throwsA(isA<AccountException>()));
-    expect(await dao.listAll(), isEmpty);
-    await login('A');
-    expect((await dao.listAll()).single.isDeleted, false);
-    expect(AssistantHistoryStore.instance.entries, hasLength(1));
   });
   test(
       'shared-coupon propagation cannot reveal or rewrite another account journal',

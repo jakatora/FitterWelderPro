@@ -29,7 +29,7 @@ import '../../widgets/number_field.dart';
 import '../../widgets/readout.dart';
 import '../quotes/quote_widgets.dart';
 import 'fume_input_store.dart';
-import '../../assistant/core/tool_bridge.dart';
+
 import '../../domain/fume/fume_reference.dart';
 import '../../widgets/workspace_body.dart';
 
@@ -58,30 +58,9 @@ class _FumeBody extends StatefulWidget {
   State<_FumeBody> createState() => _FumePageState();
 }
 
-class _FumePageState extends State<_FumeBody> with ToolHandleHost<_FumeBody> {
+class _FumePageState extends State<_FumeBody> {
   FumeAgent? _referenceAgent;
   final _scroll = ScrollController();
-  @override
-  String get toolId => 'fume';
-  @override
-  Set<String> get supportedFields => const {'reference_agent'};
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    if (!mounted || !widget.session.isCurrent) return fields.keys.toSet();
-    final a = FumeAgent.values
-        .where((v) => v.name == fields['reference_agent'])
-        .firstOrNull;
-    if (fields.length != 1 || a == null) return fields.keys.toSet();
-    setState(() {
-      _referenceAgent = a;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.session.isCurrent && _scroll.hasClients) {
-        _scroll.jumpTo(0);
-      }
-    });
-    return {};
-  }
 
   FumeInputStore get _store => widget.store;
 
@@ -164,7 +143,6 @@ class _FumePageState extends State<_FumeBody> with ToolHandleHost<_FumeBody> {
       _loaded = true;
     }
     if (!mounted || !widget.session.isCurrent) return;
-    markReady();
     if (d.readFailed) {
       setState(() => _readFailed = true);
       return;

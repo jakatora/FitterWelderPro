@@ -38,10 +38,9 @@
 # stary build nie odczytaja sie po update. Ikona powiadomien: res/raw/keep.xml.
 -keep class com.dexterous.flutterlocalnotifications.** { *; }
 -dontwarn com.dexterous.flutterlocalnotifications.**
-# speech_to_text / flutter_tts (asystent glosowy) — MethodChannel + callbacki
+# flutter_tts (alarm timera) — MethodChannel + callbacki
 # RecognitionListener / UtteranceProgressListener wolane przez system. Keepy
 # Fluttera je obejmuja; jawnie, zeby R8 nie wycial klas pluginow.
--keep class com.csdcorp.speech_to_text.** { *; }
 -keep class com.eyedeadevelopment.fluttertts.** { *; }
 
 # Timer spawalniczy: vibration (dluga wibracja na koniec odliczania),

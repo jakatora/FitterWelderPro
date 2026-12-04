@@ -1,3 +1,5 @@
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:crypto/crypto.dart';
 // „Usuń moje dane" pod zabezpieczony backend: NAJPIERW serwer
 // (DELETE /api/fitter/me), POTEM telefon — i jasne podsumowanie, co gdzie
 // zniknęło. Stary backend (404), brak sieci i limit (429) mają własne ścieżki.
@@ -19,8 +21,6 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
-import 'package:cut_list_app/assistant/assistant_history.dart';
-import 'package:cut_list_app/assistant/correction_memory.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/legal/legal_texts.dart';
 import 'package:cut_list_app/screens/root_gate.dart';
@@ -115,7 +115,7 @@ void main() {
 
   setUp(() {
     requests.clear();
-    CorrectionMemoryStore.instance.resetForTest();
+
     FeedbackConsent.instance.resetForTest();
     FeedbackStore.instance.resetForTest();
     FeedbackUploader.instance.resetForTest();
@@ -210,14 +210,14 @@ void main() {
   });
 
   testWidgets('usuwanie danych obejmuje pamięć poprawek asystenta', (tester) async {
-    await tester.runAsync(() => CorrectionMemoryStore.instance.remember(const RememberedCorrection(
-        question: 'Co to TIG?', correction: 'Chodzi o aluminium')));
+    final key = 'assistant_corrections_v1_${sha256.convert(utf8.encode('guest'))}';
+    await tester.runAsync(() => const FlutterSecureStorage().write(key: key, value: '[]'));
     backend((_) async =>
         _json(200, {'ok': true, 'deleted': {}, 'premium_retained': false}));
     await _openProfile(tester);
     await _confirmDelete(tester);
-    final saved = await tester.runAsync(() => CorrectionMemoryStore.instance.list());
-    expect(saved, isEmpty);
+    final saved = await tester.runAsync(() => const FlutterSecureStorage().read(key: key));
+    expect(saved, isNull);
   });
 
   testWidgets('profil ostrzega o nieusuniętej zgodzie na zasady',
@@ -465,7 +465,7 @@ void main() {
         }
       ]);
       await prefs.setString('assistant_history_v1', raw);
-      AssistantHistoryStore.instance.resetForTest();
+
       final values = await SharedPreferencesStorePlatform.instance.getAll();
       final disk = _FailedMarkerRemoval(refuse, target: 'assistant_history_v1');
       for (final entry in values.entries) {
@@ -631,14 +631,14 @@ void main() {
     BlockedUsers.instance.resetForTest();
     PremiumService.instance.resetForTest();
     ScanConsent.resetForTest();
-    AssistantHistoryStore.instance.resetForTest();
+
     ReportedMessages.instance.resetForTest();
     // Stan w pamięci jak po użyciu skanera i asystenta w tej sesji.
     await ScanConsent.load();
-    await AssistantHistoryStore.instance.load();
+
     await ReportedMessages.instance.load();
     expect(ScanConsent.isAccepted, isTrue);
-    expect(AssistantHistoryStore.instance.entries, hasLength(1));
+    expect((await SharedPreferences.getInstance()).getString('assistant_history_v1'), isNotNull);
     expect(ReportedMessages.instance.isReported(11), isTrue);
 
     backend((_) async => _json(200, {
@@ -657,7 +657,6 @@ void main() {
 
     expect(ScanConsent.isAccepted, isFalse,
         reason: 'skaner nie może wysyłać zdjęć bez nowej zgody');
-    expect(AssistantHistoryStore.instance.entries, isEmpty);
     expect(ReportedMessages.instance.isReported(11), isFalse);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString(ScanConsent.prefsKey), isNull);

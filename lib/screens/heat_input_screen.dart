@@ -1,5 +1,5 @@
 import '../widgets/workshop_app_bar.dart';
-import '../assistant/core/calculator_result_readback.dart';
+
 // ignore_for_file: prefer_const_constructors
 
 import 'package:flutter/material.dart';
@@ -8,7 +8,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/pipe_schedules.dart';
-import '../assistant/core/tool_bridge.dart';
+
 import '../domain/welding/heat_input.dart';
 import '../domain/welding/preheat.dart';
 import '../domain/wps/wps_record.dart';
@@ -68,210 +68,8 @@ class HeatInputScreen extends StatefulWidget {
 }
 
 class _HeatInputScreenState extends State<HeatInputScreen>
-    with SingleTickerProviderStateMixin, ToolHandleHost<HeatInputScreen>
-    implements InputToolHandle, CalculatorResultToolHandle {
-  late final TabController _assistantTabs;
-  bool _assistantNeedsHydrogen = false;
-  static const _chemKeys = {
-    'c_pct',
-    'mn_pct',
-    'cr_pct',
-    'mo_pct',
-    'v_pct',
-    'ni_pct',
-    'cu_pct'
-  };
-  @override
-  String get toolId => 'heat_input';
-  @override
-  Map<String, Object?> get inputFields =>
-      Map.unmodifiable(_assistantTabs.index != 0
-          ? const <String, Object?>{}
-          : {
-              'process': _process,
-              'standard': _standard.name,
-              'volts': parseDecimal(_voltsCtrl.text),
-              'amps': parseDecimal(_ampsCtrl.text),
-              'travel_mm_min': parseDecimal(_travelCtrl.text),
-              if (_etaCtrl.text.trim().isNotEmpty)
-                'efficiency': parseDecimal(_etaCtrl.text),
-            });
-  @override
-  HeatInputResultReadback? get questionResult {
-    if (_assistantTabs.index != 0) return null;
-    final value = _heatInputKjPerMm;
-    if (value != null &&
-        (!value.isFinite || !_unit.fromKjPerMm(value).isFinite)) {
-      return null;
-    }
-    final asme = _standard == HeatInputStandard.asmeIx;
-    return HeatInputResultReadback(
-      valueKjPerMm: value,
-      displayValue: value == null ? null : double.tryParse(_unit.format(value)),
-      unit: _unit,
-      efficiency: asme || value == null ? null : _eta,
-      efficiencySource: asme
-          ? EfficiencyReadbackSource.notUsed
-          : _etaOverride == null
-              ? EfficiencyReadbackSource.processDefault
-              : EfficiencyReadbackSource.explicitOverride,
-    );
-  }
-
-  @override
-  Set<String> get supportedFields => const {
-        'volts',
-        'amps',
-        'travel_mm_min',
-        'process',
-        'standard',
-        'efficiency',
-        ..._chemKeys,
-        'thickness_mm',
-        'grade_key'
-      };
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    if (fields.keys.any((k) =>
-        _chemKeys.contains(k) || k == 'thickness_mm' || k == 'grade_key')) {
-      final allowed = {..._chemKeys, 'thickness_mm', 'grade_key'};
-      final rejected = fields.keys.toSet().difference(allowed);
-      for (final k in {..._chemKeys, 'thickness_mm'}) {
-        final v = fields[k];
-        if (v is! num ||
-            !v.isFinite ||
-            (k == 'thickness_mm' ? v <= 0 : v < 0 || v > 100)) {
-          rejected.add(k);
-        }
-      }
-      final grade = MaterialCatalog.all
-          .where((m) => m.key == fields['grade_key'])
-          .firstOrNull;
-      if (fields.containsKey('grade_key') && grade == null) {
-        rejected.add('grade_key');
-      }
-      if (grade != null) {
-        final values = [
-          grade.c,
-          grade.mn,
-          grade.cr,
-          grade.mo,
-          grade.v,
-          grade.ni,
-          grade.cu
-        ];
-        var i = 0;
-        for (final k in _chemKeys) {
-          if (fields[k] is! num ||
-              ((fields[k] as num) - values[i]).abs() > .000001) {
-            rejected.add(k);
-          }
-          i++;
-        }
-      }
-      if (_chemKeys.every((k) => fields[k] is num) &&
-          _chemKeys.fold<double>(
-                  0, (sum, k) => sum + (fields[k] as num).toDouble()) >
-              100) {
-        rejected.addAll(_chemKeys);
-      }
-      if (rejected.isEmpty) {
-        final s = seferianPreheat(
-            c: (fields['c_pct'] as num).toDouble(),
-            mn: (fields['mn_pct'] as num).toDouble(),
-            cr: (fields['cr_pct'] as num).toDouble(),
-            mo: (fields['mo_pct'] as num).toDouble(),
-            ni: (fields['ni_pct'] as num).toDouble(),
-            thicknessMm: (fields['thickness_mm'] as num).toDouble());
-        if (s == null || !s.preheatC.isFinite || !s.totalCe.isFinite) {
-          rejected.add('thickness_mm');
-        }
-      }
-      if (rejected.isNotEmpty || !mounted) {
-        return rejected.isEmpty ? fields.keys.toSet() : rejected;
-      }
-      setState(() {
-        final ctrls = [
-          _cCtrl,
-          _mnCtrl,
-          _crCtrl,
-          _moCtrl,
-          _vCtrl,
-          _niCtrl,
-          _cuCtrl
-        ];
-        var i = 0;
-        for (final k in _chemKeys) {
-          ctrls[i++].text = fields[k].toString();
-        }
-        _thicknessCtrl.text = fields['thickness_mm'].toString();
-        _material = grade;
-        _selectedDn = null;
-        _selectedSch = null;
-        _hintOdMm = null;
-        _hintWallMm = null;
-        _voltsCtrl.clear();
-        _ampsCtrl.clear();
-        _travelCtrl.clear();
-        _etaCtrl.clear();
-        _assistantNeedsHydrogen = true;
-        _assistantTabs.index = 1;
-      });
-      return {};
-    }
-    final rejected = fields.keys.toSet().difference(supportedFields);
-    for (final e in fields.entries) {
-      final value = e.value;
-      if (e.key == 'process') {
-        if (value is! String || WeldingProcess.fromCode(value) == null) {
-          rejected.add(e.key);
-        }
-      } else if (e.key == 'standard') {
-        if (!HeatInputStandard.values.any((s) => s.name == value)) {
-          rejected.add(e.key);
-        }
-      } else if (value is! num ||
-          !value.isFinite ||
-          value <= 0 ||
-          (e.key == 'efficiency' && value > 1)) {
-        rejected.add(e.key);
-      }
-    }
-    if (rejected.isNotEmpty || !mounted) {
-      return rejected.isEmpty ? fields.keys.toSet() : rejected;
-    }
-    setState(() {
-      if (fields['process'] case final String process) {
-        if (_process != process) {
-          _clearWpsRange();
-        }
-        _etaCtrl.clear();
-        _process = process;
-      }
-      if (fields['standard'] case final String standard) {
-        final next = HeatInputStandard.values.byName(standard);
-        if (next != _standard) {
-          _clearWpsRange();
-        }
-        _standard = next;
-      }
-      if (fields['efficiency'] case final num value) {
-        _etaCtrl.text = value.toString();
-      }
-      if (fields['volts'] case final num value) {
-        _voltsCtrl.text = value.toString();
-      }
-      if (fields['amps'] case final num value) {
-        _ampsCtrl.text = value.toString();
-      }
-      if (fields['travel_mm_min'] case final num value) {
-        _travelCtrl.text = value.toString();
-      }
-      // Results are computed directly by build from these controllers.
-      _assistantTabs.index = 0;
-    });
-    return {};
-  }
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabs;
 
   // ─── Heat input inputs ──────────────────────────────────────────────────
   final _voltsCtrl = TextEditingController(text: '22');
@@ -552,7 +350,6 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   /// Wyczyść — wipes all inputs + chip back to factory defaults. P1-04.
   void _resetAll() {
     setState(() {
-      _assistantNeedsHydrogen = false;
       _voltsCtrl.text = '22';
       _ampsCtrl.text = '110';
       _travelCtrl.text = '200';
@@ -679,16 +476,16 @@ class _HeatInputScreenState extends State<HeatInputScreen>
     _account = AccountService.instance;
     _accountRevision = _account.sessionRevision;
     _account.addListener(_onAccountChanged);
-    _assistantTabs = TabController(length: 2, vsync: this);
+    _tabs = TabController(length: 2, vsync: this);
     // P2-05: rehydrate the last DN/SCH pick so the hint chip shows up
     // immediately on the Preheat tab.
-    _restorePipeSize().whenComplete(markReady);
+    _restorePipeSize();
   }
 
   @override
   void dispose() {
     _account.removeListener(_onAccountChanged);
-    _assistantTabs.dispose();
+    _tabs.dispose();
     _voltsCtrl.dispose();
     _ampsCtrl.dispose();
     _travelCtrl.dispose();
@@ -768,7 +565,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
       standard: HeatInputStandard.en1011,
       efficiency: _eta,
     );
-    final cet = qEn == null || _assistantNeedsHydrogen
+    final cet = qEn == null
         ? null
         : en1011MethodBPreheat(
             c: _parse(_cCtrl),
@@ -801,11 +598,6 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   double _hd = 10;
 
   String _cetNote(_PreheatView p) {
-    if (_assistantNeedsHydrogen) {
-      return context.tr(
-          pl: 'Nie podano wodoru HD ani parametrów EN dla tego obliczenia. Metoda B nie jest wyznaczona.',
-          en: 'No hydrogen HD or EN parameters were supplied for this calculation. Method B has not been calculated.');
-    }
     final r = p.cet;
     if (p.qEnKjMm == null || r == null) {
       return context.tr(
@@ -915,7 +707,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
             HelpButton(help: kHelpHeatInput),
           ],
           bottom: TabBar(
-            controller: _assistantTabs,
+            controller: _tabs,
             isScrollable: compactTabs,
             tabAlignment: compactTabs ? TabAlignment.start : TabAlignment.fill,
             indicatorColor: _kAccent,
@@ -926,7 +718,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
           ),
         ),
         body: WorkspaceBody(child: TabBarView(
-          controller: _assistantTabs,
+          controller: _tabs,
           children: [
             _heatInputTab(hi, wpsMin, wpsMax, verdict),
             _preheatTab(preheat),
@@ -1988,10 +1780,9 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                       ChoiceChip(
                         label: Text('HD ${hd.toStringAsFixed(0)}',
                             style: const TextStyle(fontSize: 11)),
-                        selected: !_assistantNeedsHydrogen && _hd == hd,
+                        selected: _hd == hd,
                         onSelected: (_) => setState(() {
                           _hd = hd;
-                          _assistantNeedsHydrogen = false;
                         }),
                         materialTapTargetSize: MaterialTapTargetSize.padded,
                       ),

@@ -1,7 +1,6 @@
 import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 
-import '../assistant/core/tool_bridge.dart';
 import '../database/tandem_tig_param_dao.dart';
 import '../domain/welding/tandem_currents.dart';
 import '../i18n/app_language.dart';
@@ -82,65 +81,10 @@ class _TandemTab extends StatefulWidget {
   State<_TandemTab> createState() => _TandemTabState();
 }
 
-class _TandemTabState extends State<_TandemTab>
-    with ToolHandleHost<_TandemTab>
-    implements InputToolHandle {
+class _TandemTabState extends State<_TandemTab> {
   final _dao = TandemTigParamDao();
   (double, double, String, String, double?, double?)? _lastInput;
   Future<TandemEstimate>? _estimate;
-
-  @override
-  String get toolId => 'welder_tanks';
-  @override
-  Set<String> get supportedFields =>
-      const {'t1_mm', 't2_mm', 'position', 'joint_type', 'gap_mm', 'land_mm'};
-  @override
-  Map<String, Object?> get inputFields => Map.unmodifiable({
-        't1_mm': parseDecimal(_t1Ctrl.text),
-        't2_mm': parseDecimal(_t2Ctrl.text),
-        'position': _position,
-        'joint_type': _jointType,
-        'gap_mm': parseDecimal(_gapCtrl.text),
-        'land_mm': _land,
-      });
-
-  @override
-  void initState() {
-    super.initState();
-    markReady();
-  }
-
-  /// Asystent: grubości, pozycja, złącze (+ szczelina albo land).
-  @override
-  Future<Set<String>> apply(Map<String, Object?> fields) async {
-    if (!mounted || fields.keys.any((k) => !supportedFields.contains(k))) {
-      return fields.keys.toSet();
-    }
-    bool positive(Object? v) => v is num && v.isFinite && v > 0;
-    final joint = fields['joint_type'];
-    final rejected = <String>{
-      if (!positive(fields['t1_mm'])) 't1_mm',
-      if (!positive(fields['t2_mm'])) 't2_mm',
-      if (fields['position'] != 'HORIZONTAL' && fields['position'] != 'VERTICAL')
-        'position',
-      if (joint != 'BUTT' && joint != 'GAP' && joint != 'BEVEL') 'joint_type',
-      if (joint == 'GAP' && !positive(fields['gap_mm'])) 'gap_mm',
-      if (joint == 'BEVEL' && !const [1, 2, 3].contains(fields['land_mm']))
-        'land_mm',
-    };
-    if (rejected.isNotEmpty) return rejected;
-    setState(() {
-      _t1Ctrl.text = (fields['t1_mm'] as num).toString();
-      _t2Ctrl.text = (fields['t2_mm'] as num).toString();
-      _position = fields['position'] as String;
-      _jointType = joint as String;
-      _gapCtrl.text = joint == 'GAP'
-          ? (fields['gap_mm'] as num).toString()
-          : '0.0';
-      if (joint == 'BEVEL') _land = (fields['land_mm'] as num).toDouble();
-    });
-    return {};
-  }
 
   String _position = 'HORIZONTAL';
   String _jointType = 'BUTT';
