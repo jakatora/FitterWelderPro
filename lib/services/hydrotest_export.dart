@@ -103,7 +103,7 @@ String formatHydrotestHold(double? minutes) {
   final whole = minutes.roundToDouble() == minutes;
   return whole
       ? '${minutes.toStringAsFixed(0)} min'
-      : '${minutes.toStringAsFixed(1)} min';
+      : '$minutes min';
 }
 
 /// The line length back in metres, the unit the crew measured in. Stored in

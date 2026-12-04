@@ -3155,9 +3155,12 @@ class _HydrotestRegisterTile extends StatelessWidget {
     String tr(String pl, String en) => context.tr(pl: pl, en: en);
     final passed = record.passed;
     final pressureWarning = hydrotestPassNotCompliant(record);
-    final (ink, icon) = switch ((passed, pressureWarning)) {
-      (false, _) => (_kRed, Icons.cancel_outlined),
-      (true, true) => (_kRed, Icons.warning_amber_rounded),
+    final missingHold = record.holdMinutes == null;
+    final shortHold = !missingHold && !hydrotestMeetsMinimumHold(record);
+    final (ink, icon) = switch ((passed, pressureWarning, missingHold || shortHold)) {
+      (false, _, _) => (_kRed, Icons.cancel_outlined),
+      (true, true, _) => (_kRed, Icons.warning_amber_rounded),
+      (true, false, true) => (const Color(0xFF855013), Icons.schedule_outlined),
       _ => (_kGreen, Icons.check_circle_outline),
     };
     final system = record.systemName.trim();
@@ -3169,9 +3172,10 @@ class _HydrotestRegisterTile extends StatelessWidget {
     final details = <String>[
       if (record.date.trim().isNotEmpty) record.date.trim(),
       if (record.testPressureBar != null)
-        '${record.testPressureBar!.toStringAsFixed(1)} bar',
+        '${localBar(record.testPressureBar!)} bar',
       if (record.holdMinutes != null)
-        '${record.holdMinutes!.toStringAsFixed(0)} min',
+        tr(formatHydrotestHold(record.holdMinutes).replaceAll('.', ','),
+            formatHydrotestHold(record.holdMinutes)),
       if (record.volumeL != null)
         '${formatHydrotestMagnitude(record.volumeL!)} L',
     ];
@@ -3264,15 +3268,14 @@ class _HydrotestRegisterTile extends StatelessWidget {
                     // A short hold is the most common reason a filed test does not
                     // survive review, so it is flagged in the list too — not only
                     // on the printed protocol.
-                    if (!hydrotestMeetsMinimumHold(record))
+                    if (missingHold || shortHold)
                       Padding(
                         padding: const EdgeInsets.only(top: 3),
                         child: Text(
-                          tr(
-                            'czas wytrzymania < $minHold',
-                            'hold time < $minHold',
-                          ),
-                          style: const TextStyle(fontSize: 10, color: _kOrange),
+                          missingHold
+                              ? tr('Brak wpisanego czasu wytrzymania', 'Hold time not recorded')
+                              : tr('czas wytrzymania < $minHold', 'hold time < $minHold'),
+                          style: const TextStyle(fontSize: 11, color: Color(0xFF855013)),
                         ),
                       ),
                   ],

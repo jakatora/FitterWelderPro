@@ -314,6 +314,37 @@ void main() {
     });
   }
 
+  testWidgets('rejestr odróżnia pominięty czas od zmierzonego 9,99 min',
+      (tester) async {
+    await tester.runAsync(() async {
+      for (final (id, minutes) in [('no-hold', null), ('short-hold', 9.99)]) {
+        await HydrotestDao().insert(HydrotestRecord(
+          id: id, systemName: id, date: '2026-12-04', result: kHydrotestPass,
+          holdMinutes: minutes, createdAt: 123,
+        ));
+      }
+    });
+    await _pump(tester);
+    final open = find.textContaining('Register (');
+    await tester.ensureVisible(open);
+    await tester.tap(open);
+    await tester.pump();
+    for (var i = 0; i < 3; i++) {
+      await flushTestDatabase(tester);
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    Finder inRecord(String id, Finder label) => find.descendant(
+      of: find.ancestor(of: find.text(id),
+          matching: find.byWidgetPredicate((w) => w.runtimeType.toString() == '_HydrotestRegisterTile')),
+      matching: label,
+    );
+    expect(inRecord('no-hold', find.text('Hold time not recorded')), findsOneWidget);
+    expect(inRecord('no-hold', find.text('hold time < 10 min')), findsNothing);
+    expect(inRecord('short-hold', find.text('hold time < 10 min')), findsOneWidget);
+    expect(inRecord('short-hold', find.textContaining('9.99 min')), findsOneWidget);
+  });
+
   testWidgets('arkusz: PASS przy ciśnieniu < Pt → ostrzeżenie i oznaczenie '
       'na protokole', (tester) async {
     await _pump(tester);

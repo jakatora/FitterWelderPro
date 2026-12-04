@@ -100,6 +100,7 @@ void main() {
     test('hold time drops a meaningless trailing .0', () {
       expect(formatHydrotestHold(10), '10 min');
       expect(formatHydrotestHold(12.5), '12.5 min');
+      expect(formatHydrotestHold(9.99), '9.99 min');
     });
 
     test('line length comes back out in metres, the unit it was measured in',
