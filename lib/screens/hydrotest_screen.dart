@@ -1311,6 +1311,7 @@ class _HydrotestScreenState extends State<_HydrotestBody>
     required double highM,
   }) async {
     if (calc == null) return;
+    FocusScope.of(context).unfocus();
     Haptic.tap();
     final draft = await showModalBottomSheet<_HydrotestDraft>(
       context: context,
@@ -1388,6 +1389,7 @@ class _HydrotestScreenState extends State<_HydrotestBody>
     final savedMsg =
         _tr('Próba zapisana w rejestrze.', 'Test filed in the register.');
     final pdfLabel = _tr('Protokół PDF', 'PDF protocol');
+    final keepConfirmation = MediaQuery.accessibleNavigationOf(context);
     try {
       await _dao.insert(record);
     } catch (e) {
@@ -1398,6 +1400,9 @@ class _HydrotestScreenState extends State<_HydrotestBody>
     Haptic.saved();
     debugPrint('[hydrotest] saved test ${record.id} → ${record.result}');
     messenger.showSnackBar(SnackBar(
+      // The register also offers this PDF; keep the next test reachable.
+      persist: keepConfirmation,
+      showCloseIcon: true,
       content: Text(savedMsg),
       // The protocol is the point of saving, so it is one tap away from the
       // confirmation rather than buried in the register list.

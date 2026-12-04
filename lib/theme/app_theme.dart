@@ -207,7 +207,9 @@ ThemeData buildAppTheme() {
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: kBorder,
-      contentTextStyle: const TextStyle(color: kText),
+      contentTextStyle: const TextStyle(fontFamily: kWorkshopFontFamily, color: kText),
+      actionTextColor: kArc,
+      closeIconColor: kTextSec,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       behavior: SnackBarBehavior.floating,
     ),

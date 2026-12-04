@@ -246,6 +246,14 @@ void main() {
     expect(meta.testMedium, 'Woda');
     expect(meta.reliefSetBar, 19.5);
     await tester.pumpAndSettle();
+    final saved = tester.widget<SnackBar>(find.byType(SnackBar));
+    expect(saved.action?.label, 'PDF protocol');
+    expect(saved.showCloseIcon, isTrue);
+    await tester.pump(saved.duration + const Duration(seconds:1));
+    await tester.pumpAndSettle();
+    expect(find.text('Test filed in the register.'), findsNothing);
+    await _tapText(tester, 'Save test');
+    expect(find.text('File the test'), findsOneWidget);
   });
 
   // B31.3 hydro, P = 10 → Pt = 15,00 bar. Najwyższy punkt 10 m nad
