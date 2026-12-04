@@ -114,6 +114,26 @@ void main() {
     expect(history.first.newValue, 'OK');
   });
 
+  testWidgets('numer z rysunku prowadzi do spoiny i można wrócić do listy', (tester) async {
+    await clear(tester);
+    await _seed(tester, [
+      weld('w1', weldNo: 'W-001', iso: 'ISO/07.A'),
+      weld('w2', weldNo: 'W-002', iso: 'ISO/07.B'),
+    ]);
+    await _pumpScreen(tester);
+    final field = find.byKey(const ValueKey('weld-journal-search'));
+    await tester.enterText(field, 'iso07b');
+    await tester.pumpAndSettle();
+    expect(find.text('W-001'), findsNothing);
+    expect(find.text('W-002'), findsWidgets);
+    await tester.enterText(field, 'inne');
+    await tester.pumpAndSettle();
+    expect(find.text('Żadna spoina nie pasuje do filtrów.'), findsOneWidget);
+    await tester.tap(find.byTooltip('Wyczyść wyszukiwanie'));
+    await tester.pumpAndSettle();
+    expect(find.text('W-001'), findsWidgets);
+  });
+
   testWidgets('chipy statusu i filtrów mają co najmniej 48 dp',
       (tester) async {
     await clear(tester);

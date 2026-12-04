@@ -39,6 +39,9 @@ class WeldJournalFilter {
   /// `ALL` / `OK` / `NOK` / `PENDING` (or a legacy status string).
   final String status;
 
+  /// Fragment numeru spoiny, linii lub izometrii wpisany nad listą.
+  final String query;
+
   /// Project name, matched trimmed and case-insensitively; empty = any.
   final String project;
 
@@ -61,6 +64,7 @@ class WeldJournalFilter {
 
   const WeldJournalFilter({
     this.status = 'ALL',
+    this.query = '',
     this.project = '',
     this.line = '',
     this.welder = '',
@@ -70,9 +74,22 @@ class WeldJournalFilter {
     this.deleted = false,
   });
 
+  static final _separators = RegExp(r'[\s_./–—-]+');
+
+  /// Pozwala przepisać np. W001 z rękawicami zamiast W-001.
+  static String _searchKey(String value) =>
+      value.toLowerCase().replaceAll(_separators, '');
+
   bool matches(WeldEntry e) {
     if (e.isDeleted != deleted) return false;
     if (status != 'ALL' && e.status != status) return false;
+    if (query.trim().isNotEmpty) {
+      final key = _searchKey(query);
+      if (key.isEmpty || ![e.weldNo, e.pipeName, e.isoDrawing]
+          .any((v) => _searchKey(v).contains(key))) {
+        return false;
+      }
+    }
     final p = project.trim().toLowerCase();
     if (p.isNotEmpty && e.projectName.trim().toLowerCase() != p) return false;
     final l = line.trim().toLowerCase();
@@ -114,6 +131,7 @@ class WeldJournalFilter {
 
   /// Filters beyond the status chips (a date range counts once).
   int get extraFilterCount => [
+        query.trim().isNotEmpty,
         project.trim().isNotEmpty,
         line.trim().isNotEmpty,
         welder.trim().isNotEmpty,
@@ -129,6 +147,8 @@ class WeldJournalFilter {
   String describe({required bool en}) {
     final parts = <String>[
       if (status != 'ALL') '${en ? 'Status' : 'Status'}: $status',
+      if (query.trim().isNotEmpty)
+        '${en ? 'Search' : 'Szukaj'}: ${query.trim()}',
       if (project.trim().isNotEmpty)
         '${en ? 'Project' : 'Projekt'}: ${project.trim()}',
       if (line.trim().isNotEmpty)
@@ -152,7 +172,7 @@ class WeldJournalFilter {
         .trim()
         .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')
         .replaceAll(RegExp(r'^_+|_+$'), '');
-    final other = line.trim().isNotEmpty ||
+    final other = query.trim().isNotEmpty || line.trim().isNotEmpty ||
         welder.trim().isNotEmpty ||
         dateFrom.trim().isNotEmpty ||
         dateTo.trim().isNotEmpty ||
@@ -170,6 +190,7 @@ class WeldJournalFilter {
 
   WeldJournalFilter copyWith({
     String? status,
+    String? query,
     String? project,
     String? line,
     String? welder,
@@ -180,6 +201,7 @@ class WeldJournalFilter {
   }) =>
       WeldJournalFilter(
         status: status ?? this.status,
+        query: query ?? this.query,
         project: project ?? this.project,
         line: line ?? this.line,
         welder: welder ?? this.welder,

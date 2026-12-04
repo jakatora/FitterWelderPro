@@ -38,6 +38,22 @@ void main() {
     expect(ids(const WeldJournalFilter()), ['a', 'b', 'c', 'd', 'f']);
   });
 
+  test('szukanie spoiny bez separatorów w obrębie wybranego projektu', () {
+    final rows = [
+      weld('a', weldNo: 'W-001', project: 'A', line: 'R-8', iso: 'ISO/07.A'),
+      weld('b', weldNo: 'W-001', project: 'B', line: 'L-2', iso: 'ISO/8'),
+      weld('c', weldNo: 'W-011', project: 'A', line: 'L-2', iso: 'ISO/8'),
+      weld('d', weldNo: 'W-001', project: 'A', deletedAt: 12),
+    ];
+    const f = WeldJournalFilter(query: 'w001', project: 'A');
+    for (final query in ['w001', 'W-001', ' iso07a ', 'r8']) {
+      expect(filterWeldEntries(rows, f.copyWith(query: query)).map((e) => e.id), ['a']);
+    }
+    expect(f.describe(en: false), contains('w001'));
+    expect(f.fileTag, contains('FILTR'));
+    expect(filterWeldEntries(rows, f.copyWith(query: '---')), isEmpty);
+  });
+
   test('status', () {
     expect(ids(const WeldJournalFilter(status: 'NOK')), ['b']);
     expect(ids(const WeldJournalFilter(status: 'OK')), ['a', 'd']);

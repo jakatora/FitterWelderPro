@@ -107,6 +107,7 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
   /// `null` when the log could not be read.
   Map<String, CouponEntry>? _coupons;
   WeldJournalFilter _filter = const WeldJournalFilter();
+  final _query = TextEditingController();
   String _lastWeldId = '';
   int _loadVersion = 0;
   bool _loading = true;
@@ -128,6 +129,17 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
     }).catchError((Object e) {
       debugPrint('[weld_journal] identity load failed: $e');
     });
+  }
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  void _clearSearch() {
+    _query.clear();
+    setState(() => _filter = _filter.copyWith(query: ''));
   }
 
   Future<void> _load() async {
@@ -300,7 +312,9 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
       }
     }
     final stats = computeWeldJournalStats(scope, volumetricTargets: _targets);
-    final describe = _filter
+    final searching = _filter.query.trim().isNotEmpty;
+    final otherFilters = _filter.copyWith(query: '');
+    final describe = otherFilters
         .copyWith(status: 'ALL')
         .describe(en: AppLanguageController.isEnglish);
     final last = _lastWeld;
@@ -361,7 +375,28 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
                         SliverToBoxAdapter(child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                    if (_stamp.isEmpty && _entries.isNotEmpty)
+                    if (_entries.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+                        child: TextField(
+                          controller: _query,
+                          key: const ValueKey('weld-journal-search'),
+                          textInputAction: TextInputAction.search,
+                          decoration: InputDecoration(
+                            labelText: _tr('Szukaj spoiny', 'Find a weld'),
+                            hintText: _tr('Numer spoiny, linii lub ISO',
+                                'Weld, line or ISO number'),
+                            prefixIcon: const Icon(Icons.search),
+                            suffixIcon: _query.text.isEmpty ? null : IconButton(
+                              tooltip: _tr('Wyczyść wyszukiwanie', 'Clear search'),
+                              icon: const Icon(Icons.close),
+                              onPressed: _clearSearch,
+                            ),
+                          ),
+                          onChanged: (v) => setState(() => _filter = _filter.copyWith(query: v)),
+                        ),
+                      ),
+                    if (!searching && _stamp.isEmpty && _entries.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
                         child: Material(
@@ -389,7 +424,7 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
                           ),
                         ),
                       ),
-                    if (!_filter.deleted)
+                    if (!searching && !_filter.deleted)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
                         child: LayoutBuilder(builder: (context, bounds) {
@@ -410,45 +445,37 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
                     // Status chips + filters — every one ≥ 48 dp for gloves.
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 14),
-                      child: Row(children: [
-                        Expanded(
-                            child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(children: [
-                            for (final f in [
-                              ('ALL', _tr('Wszystkie', 'All'), kArc),
-                              (WeldStatus.ok, 'OK', kPass),
-                              (WeldStatus.nok, 'NOK', kFail),
-                              (
-                                WeldStatus.pending,
-                                _tr('Oczekuje', 'Pending'),
-                                kArc
-                              ),
-                            ])
-                              Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: WjChoiceChip(
-                                  label: f.$2,
-                                  color: f.$3,
-                                  selected: _filter.status == f.$1,
-                                  onTap: () => setState(() =>
-                                      _filter = _filter.copyWith(status: f.$1)),
-                                ),
-                              ),
-                          ]),
-                        )),
-                        const SizedBox(width: 8),
+                      child: Wrap(spacing: 8, runSpacing: 4, children: [
+                        for (final (status, label, colour) in [
+                          ('ALL', _tr('Wszystkie', 'All'), kArc),
+                          (WeldStatus.ok, 'OK', kPass),
+                          (WeldStatus.nok, 'NOK', kFail),
+                          (WeldStatus.pending, _tr('Oczekuje', 'Pending'), kArc),
+                        ])
+                          WjChoiceChip(
+                            label: label,
+                            color: colour,
+                            selected: _filter.status == status,
+                            onTap: () => setState(() => _filter = _filter.copyWith(status: status)),
+                          ),
                         WjChoiceChip(
                           icon: Icons.filter_list,
-                          label: _filter.extraFilterCount == 0
+                          label: otherFilters.extraFilterCount == 0
                               ? _tr('Filtry', 'Filters')
                               : '${_tr('Filtry', 'Filters')} '
-                                  '(${_filter.extraFilterCount})',
-                          selected: _filter.extraFilterCount > 0,
+                                  '(${otherFilters.extraFilterCount})',
+                          selected: otherFilters.extraFilterCount > 0,
                           onTap: _openFilters,
                         ),
                       ]),
                     ),
+                    if (searching && visible.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                        child: Text(_tr('Znalezione spoiny: ${visible.length}',
+                            'Matching welds: ${visible.length}'),
+                            style: Theme.of(context).textTheme.labelLarge),
+                      ),
                     if (describe.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
@@ -457,7 +484,7 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
                           style: const TextStyle(fontSize: 12, color: kArc),
                         ),
                       ),
-                    if (!_filter.deleted && scope.isNotEmpty)
+                    if (!searching && !_filter.deleted && scope.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
                         child: InkWell(
@@ -536,7 +563,7 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
                             ),
                       ],
                     )),
-      floatingActionButton: _filter.deleted || _loading || _loadFailed
+      floatingActionButton: searching || _filter.deleted || _loading || _loadFailed
           ? null
           : FloatingActionButton.extended(
               onPressed: () => last == null ? _newWeld() : _nextAfter(last),
@@ -561,6 +588,7 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
       welders: _journalWelders,
     );
     if (f != null && mounted && widget.session.isCurrent) {
+      if (_query.text != f.query) _query.text = f.query;
       setState(() => _filter = f);
     }
   }
