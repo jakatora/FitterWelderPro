@@ -39,7 +39,8 @@ class _PipeLocatorState extends State<_PipeLocator> {
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: TextField(
                 key: const ValueKey('iso-pipe-number'),
-                keyboardType: TextInputType.number,
+                textCapitalization: TextCapitalization.characters,
+                autocorrect: false,
                 textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
                   labelText: pl ? 'Numer odcinka' : 'Pipe number',

@@ -281,6 +281,35 @@ void main() {
   });
 
   group('biblioteka WPS', () {
+    testWidgets('filtr po procesie i pozycji pozwala otworzyć kartę nad klawiaturą',
+        (tester) async {
+      await clearTables(tester);
+      await tester.runAsync(() => WpsDao().upsert(const WpsRecord(
+            id: 'precise',
+            wpsNo: 'QA-WPS-73',
+            processes: '141',
+            positions: 'H-L045',
+            heatInputMaxKjMm: 0.58501,
+            createdAt: 1,
+            updatedAt: 1,
+          )));
+      await _pump(tester, const WpsLibraryPage());
+      tester.view.physicalSize = const Size(360, 720);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), '141 h-l045');
+      await tester.pump();
+      expect(find.text('QA-WPS-73'), findsOneWidget);
+      expect(find.textContaining('0,58501'), findsOneWidget);
+      final edit = find.text('Edytuj');
+      await tester.ensureVisible(edit);
+      expect(edit.hitTestable(), findsOneWidget);
+      await tester.tap(edit);
+      await _settle(tester);
+      expect(tester.widget<TextField>(_field('Nr WPS *')).controller!.text,
+          'QA-WPS-73');
+    });
+
     testWidgets('import JSON ze schowka dodaje WPS do listy', (tester) async {
       await clearTables(tester);
       final json = encodeWpsJson(const WpsRecord(
@@ -365,6 +394,10 @@ void main() {
         wpsNo: 'WPS-7',
         revision: 'A',
         positions: 'PA, PF',
+        thicknessMinMm: 3.914,
+        diameterMaxMm: 114.305,
+        heatInputMinKjMm: 0.58079,
+        heatInputMaxKjMm: 0.58501,
         createdAt: 1,
         updatedAt: 1,
       );
@@ -381,6 +414,11 @@ void main() {
       final versions =
           (await tester.runAsync(() => WpsDao().versionsOf('w1')))!;
       expect(versions.map((v) => v.snapshot.positions), ['PA, PF', 'PA']);
+      final saved = versions.last.snapshot;
+      expect(saved.heatInputMaxKjMm, base.heatInputMaxKjMm);
+      expect(saved.heatInputMinKjMm, base.heatInputMinKjMm);
+      expect(saved.thicknessMinMm, base.thicknessMinMm);
+      expect(saved.diameterMaxMm, base.diameterMaxMm);
     });
 
     testWidgets('formularz WPS: duplikat numeru i rewizji ostrzega',

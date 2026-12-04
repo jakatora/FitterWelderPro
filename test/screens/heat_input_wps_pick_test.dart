@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:cut_list_app/domain/welding/heat_input.dart';
 import 'package:cut_list_app/domain/wps/wps_record.dart';
+import 'package:cut_list_app/features/wps/wps_picker_sheet.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/screens/heat_input_screen.dart';
 
@@ -52,6 +53,16 @@ String _text(WidgetTester tester, String label) =>
     tester.widget<TextField>(_field(label)).controller!.text;
 
 void main() {
+  test('wybór WPS pokazuje dokładne granice z dokumentu po polsku i angielsku', () {
+    const wps = WpsRecord(
+      id: 'precise', wpsNo: 'WPS-17',
+      heatInputMinKjMm: 0.58079, heatInputMaxKjMm: 0.58501,
+      createdAt: 0, updatedAt: 0,
+    );
+    expect(wpsSummaryLine(wps, en: false), contains('0,58079–0,58501 kJ/mm'));
+    expect(wpsSummaryLine(wps, en: true), contains('0.58079–0.58501 kJ/mm'));
+  });
+
   testWidgets(
       '„Wybierz WPS" wypełnia min–max i przełącza na ASME IX; ręczna zmiana '
       'zakresu odpina WPS', (tester) async {

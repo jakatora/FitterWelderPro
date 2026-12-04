@@ -32,6 +32,15 @@ double _angleArea(SteelSection s) =>
     (1 - math.pi / 4) * (s.r1 * s.r1 - 2 * s.r2! * s.r2!);
 
 void main() {
+  test('dwa arkusze 6,25 × 1000 × 2000 mm: 196,25 kg na granicy zaokrąglenia', () {
+    const sheets = SteelItem(shape: SteelShape.plate, a: 1000, t: 6.25,
+        lengthMm: 2000, count: 2);
+    expect(sheets.kgPerM2, 49.0625);
+    expect(sheets.pieceKg, 98.125);
+    expect(sheets.totalKg, 196.25);
+    expect(fmtKg(sheets.totalKg), '196,3');
+  });
+
   group('tabele — wartości ze źródeł (kg/m)', () {
     // Wartości przepisane z tablic (EN 10365 / EN 10056-1); patrz komentarze
     // źródeł w steel_sections.dart.

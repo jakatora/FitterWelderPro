@@ -12,6 +12,7 @@ import '../../domain/welding/heat_input.dart';
 import '../../domain/wps/wps_record.dart';
 import '../../i18n/app_language.dart';
 import '../../theme/app_theme.dart';
+import '../qualification/form_bits.dart' show formatDecimalField;
 import 'wps_library_page.dart';
 
 /// Źródło listy WPS (w testach — lista w pamięci).
@@ -40,23 +41,20 @@ Future<WpsRecord?> showWpsPickerSheet(
       ),
     );
 
-String _num(double v) {
-  final s = v.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
-  return s;
-}
-
-String _range(double? min, double? max) {
-  if (min != null && max != null) return '${_num(min)}–${_num(max)}';
-  if (min != null) return '≥ ${_num(min)}';
-  if (max != null) return '≤ ${_num(max)}';
-  return '';
+String _range(double? min, double? max, {required bool en}) {
+  if (min == null && max == null) return '';
+  final low = formatDecimalField(min, english: en);
+  final high = formatDecimalField(max, english: en);
+  if (min == null) return '≤ $high';
+  if (max == null) return '≥ $low';
+  return '$low–$high';
 }
 
 /// Jedna linia opisu WPS na liście: procesy, grupa, t, D, pozycje, energia.
 String wpsSummaryLine(WpsRecord w, {required bool en}) {
-  final t = _range(w.thicknessMinMm, w.thicknessMaxMm);
-  final d = _range(w.diameterMinMm, w.diameterMaxMm);
-  final hi = _range(w.heatInputMinKjMm, w.heatInputMaxKjMm);
+  final t = _range(w.thicknessMinMm, w.thicknessMaxMm, en: en);
+  final d = _range(w.diameterMinMm, w.diameterMaxMm, en: en);
+  final hi = _range(w.heatInputMinKjMm, w.heatInputMaxKjMm, en: en);
   final method = switch (w.heatInputMethod) {
     HeatInputStandard.en1011 => 'EN',
     HeatInputStandard.asmeIx => 'ASME',

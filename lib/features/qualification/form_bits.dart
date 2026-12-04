@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../domain/qualification/qualification_dates.dart';
 import '../../i18n/app_language.dart';
 import '../../theme/app_theme.dart';
+import '../../utils/decimal_input_text.dart';
 import '../../widgets/number_field.dart';
 import '../../widgets/local_record_scope.dart';
 import '../../widgets/field_caption.dart';
@@ -31,11 +32,13 @@ String? Function(String?) decimalValidator(BuildContext context) => (raw) {
     };
 
 /// `1.5` → „1,5" w PL, „1.5" w EN; `null` → pusty tekst.
-String formatDecimalField(double? v) {
+String formatDecimalField(double? v, {bool? english}) {
   if (v == null) return '';
-  var s = v.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
-  if (!AppLanguageController.isEnglish) s = s.replaceAll('.', ',');
-  return s;
+  final raw = decimalInputText(v);
+  final text = raw.endsWith('.0') ? raw.substring(0, raw.length - 2) : raw;
+  return (english ?? AppLanguageController.isEnglish)
+      ? text
+      : text.replaceFirst('.', ',');
 }
 
 /// Pole liczbowe z jednostką.

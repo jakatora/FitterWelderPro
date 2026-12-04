@@ -127,6 +127,14 @@ class _WpsLibraryPageState extends State<_WpsLibrary>
         w.processes,
         w.materialGroup,
         w.filler,
+        w.positions,
+        encodeJointKinds(w.jointKinds),
+        w.shieldingGas,
+        w.backingGas,
+        w.standard.labelPl,
+        w.standard.labelEn,
+        w.docStatus.labelPl,
+        w.docStatus.labelEn,
         w.notes,
       ].join(' ').toLowerCase();
       return q.split(RegExp(r'\s+')).every(hay.contains);
@@ -376,56 +384,55 @@ class _WpsLibraryPageState extends State<_WpsLibrary>
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _loading || _failed ? null : () => _openEditor(),
-        icon: const Icon(Icons.add),
-        label: Text(context.tr(pl: 'Dodaj WPS', en: 'Add WPS')),
-      ),
       body: WorkspaceBody(child: _loading
           ? const Center(child: CircularProgressIndicator(color: kArc))
           : ListView(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               children: [
-                Text(
-                  context.tr(
-                    pl: 'Twoje WPS przepisane z dokumentów zakładu: zakresy '
-                        'parametrów, powiązany WPQR / PQR i plik WPS. '
-                        'Udostępniaj pojedyncze WPS brygadzie jako JSON.',
-                    en: 'Your WPSs copied from the company documents: '
-                        'parameter ranges, the linked WPQR / PQR and the WPS '
-                        'file. Share single WPSs with the crew as JSON.',
-                  ),
-                  style: const TextStyle(fontSize: 12, color: kTextSec),
-                ),
-                const SizedBox(height: 12),
                 if (_failed)
                   EmptyState(
                     icon: Icons.storage_outlined,
                     title: context.tr(pl: 'Nie udało się odczytać biblioteki WPS', en: 'Could not load the WPS library'),
                     actionLabel: context.tr(pl: 'Ponów odczyt', en: 'Retry loading'),
+                    actionIcon: Icons.refresh,
                     onAction: _load,
                   ),
                 if (_all.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
-                    child: TextField(
-                      controller: _search,
-                      decoration: InputDecoration(
-                        prefixIcon: const Icon(Icons.search),
-                        hintText: context.tr(
-                            pl: 'Szukaj: numer, proces, grupa…',
-                            en: 'Search: number, process, group…'),
-                        border: const OutlineInputBorder(),
-                      ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _search,
+                            textInputAction: TextInputAction.search,
+                            decoration: InputDecoration(
+                              prefixIcon: const Icon(Icons.search),
+                              hintText: context.tr(
+                                  pl: 'Szukaj WPS', en: 'Search WPSs'),
+                              border: const OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        IconButton.filled(
+                          tooltip: context.tr(pl: 'Dodaj WPS', en: 'Add WPS'),
+                          onPressed: () => _openEditor(),
+                          icon: const Icon(Icons.add),
+                        ),
+                      ],
                     ),
                   ),
                 if (_all.isEmpty && !_failed)
                   EmptyState(
                     icon: Icons.menu_book_outlined,
                     title: context.tr(pl: 'Biblioteka jest pusta', en: 'The library is empty'),
+                    actionLabel: context.tr(pl: 'Dodaj WPS', en: 'Add WPS'),
+                    onAction: () => _openEditor(),
                     subtitle: context.tr(
-                      pl: 'Dodaj WPS lub wczytaj otrzymany plik przyciskiem Import.',
-                      en: 'Add a WPS or load a shared file using Import.',
+                      pl: 'Dodaj instrukcję zakładową lub wczytaj otrzymany plik przyciskiem Import.',
+                      en: 'Add a company procedure or use Import to open a shared file.',
                     ),
                   )
                 else if (visible.isEmpty && !_failed)
@@ -433,6 +440,7 @@ class _WpsLibraryPageState extends State<_WpsLibrary>
                     icon: Icons.search_off_outlined,
                     title: context.tr(pl: 'Brak pasujących WPS', en: 'No matching WPS'),
                     actionLabel: context.tr(pl: 'Wyczyść wyszukiwanie', en: 'Clear search'),
+                    actionIcon: Icons.clear,
                     onAction: _search.clear,
                   ),
                 for (final w in visible)

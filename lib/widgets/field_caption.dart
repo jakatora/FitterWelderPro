@@ -40,6 +40,7 @@ class FieldCaption extends StatelessWidget {
           ),
         Semantics(
           key: const ValueKey('control'),
+          container: true,
           label: expanded ? caption : null,
           child: builder(expanded ? null : caption, expanded ? null : helper),
         ),

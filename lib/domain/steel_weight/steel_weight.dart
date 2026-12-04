@@ -187,11 +187,11 @@ class SteelItem {
     }
     final area = _geometricAreaMm2;
     if (area == null || !area.isFinite || area <= 0) return 0;
-    return area * 1e-6 * material.density;
+    return area * material.density / 1000000;
   }
 
   /// Blacha: masa 1 m² [kg/m²].
-  double get kgPerM2 => t * 1e-3 * material.density;
+  double get kgPerM2 => t * material.density / 1000;
 
   double get pieceKg => isValid ? kgPerM * lengthMm / 1000 : 0;
 

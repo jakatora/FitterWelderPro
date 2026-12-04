@@ -122,6 +122,17 @@ String _verdictText(WidgetTester tester, RiggingVerdict v) => tester
 
 void main() {
   setUpAll(loadWorkshopFonts);
+  testWidgets('czytnik ekranu trafia w pole kąta, niezależnie od karty',
+      (tester) async {
+    await _pump(tester, size: const Size(390, 844));
+    await _tap(tester, 'rig-mode-twoLeg');
+    await _show(tester, 'rig-angle');
+    final field = _k('rig-angle');
+    final editable = find.descendant(of: field, matching: find.byType(EditableText));
+    final node = tester.getSemantics(editable);
+    expect(node.rect.height, lessThanOrEqualTo(tester.getSize(field).height + 1));
+  });
+
   testWidgets('błąd zapisu ustawień i skuteczne ponowienie', (tester) async {
     final store = _FailingStore();
     await _pump(tester, store: store);
