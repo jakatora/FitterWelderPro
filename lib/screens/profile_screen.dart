@@ -609,7 +609,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String _serverSummary(ServerDeletionResult server) {
     final byMail = context.tr(
       pl: 'Żeby je usunąć, napisz na ${AppLinks.supportEmail} i podaj '
-          'pseudonim, którym podpisywałeś wiadomości, oraz przybliżone daty. '
+          'podpis, którym podpisywałeś wiadomości, oraz przybliżone daty. '
           'Usuniemy je najpóźniej w ciągu 30 dni.',
       en: 'To delete them, write to ${AppLinks.supportEmail} with the name you '
           'signed your messages with and approximate dates. We delete them '
@@ -738,7 +738,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     'wtedy aplikacja usunie je sama.\n\n'
                     'Możesz też usunąć dane tylko z tego urządzenia. Dane z '
                     'serwera usuniesz wtedy już tylko mailowo: napisz na '
-                    '${AppLinks.supportEmail}, podaj pseudonim, którym '
+                    '${AppLinks.supportEmail}, podaj podpis, którym '
                     'podpisywałeś wiadomości, i przybliżone daty.',
                 en: '\n\nCancel and try again later (e.g. with signal) — the '
                     'app will then delete it itself.\n\n'

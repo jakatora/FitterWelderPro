@@ -179,9 +179,8 @@ class _Bullets extends StatelessWidget {
             (
               Icons.badge_outlined,
               context.tr(
-                pl: 'Twoje posty i wiadomości są podpisane pseudonimem '
-                    'z profilu. Twój adres e-mail pozostaje prywatny.',
-                en: 'Your posts and messages show your profile nickname. '
+                pl: 'Przy postach i wiadomościach widać podpis z Twojego konta. Twój adres e-mail pozostaje prywatny.',
+                en: 'Your posts and messages show your account display name. '
                     'Your email address stays private.',
               )
             ),

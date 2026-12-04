@@ -1127,11 +1127,11 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
                     Text(
                       _saved == null
                           ? tr(
-                              pl: 'Wpis będzie podpisany pseudonimem z Twojego profilu.',
+                              pl: 'Przy wpisie będzie widoczny podpis z Twojego konta.',
                               en: 'This public post will show your profile name.',
                             )
                           : tr(
-                              pl: 'Szkic na tym urządzeniu. Po publikacji będzie widoczny Twój pseudonim.',
+                              pl: 'Szkic na tym urządzeniu. Po publikacji będzie widoczny podpis z Twojego konta.',
                               en: 'Draft on this device. Your published post will show your profile name.',
                             ),
                     ),

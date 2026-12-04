@@ -174,7 +174,7 @@ void main() {
       await tester.ensureVisible(find.text('Utwórz konto'));
       await tester.tap(find.text('Utwórz konto'));
       await settle(tester);
-      expect(find.byType(TextFormField), findsNWidgets(2));
+      expect(find.byType(TextFormField), findsNWidgets(3));
       expect(find.text('Załóż konto'), findsOneWidget);
       expect(UserProfileService.instance.current, isNull);
       expect(LegalConsent.instance.isAccepted, isFalse);

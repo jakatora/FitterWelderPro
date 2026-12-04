@@ -252,19 +252,10 @@ class ChatService {
     ),
   ];
 
-  /// Podpis pod wiadomością = imię i nazwisko z profilu.
-  ///
-  /// Świadomie NIE ma osobnej, dowolnie zmiennej ksywki. Pseudonim, który każdy
-  /// może w sekundę przestawić na cudze nazwisko, w sieci zawodowej niszczy
-  /// odpowiedzialność za słowo i pozwala podszyć się pod kolegę — a tu ludzie
-  /// wymieniają się parametrami spawania i szukają brygad. Nazwę zmienia się
-  /// w profilu i zmienia się wszędzie naraz.
-  ///
-  /// Nie zapisujemy jej osobno: jedno źródło prawdy zamiast kopii, która
-  /// rozjeżdża się po pierwszej zmianie.
+  /// The account owns the public display name; older guest profiles stay local.
   Future<String> getNickname() async {
     final accountName = AccountService.instance.chatDisplayName;
-    if (accountName != null) return truncateUtf16(accountName, kFullNameMaxLength);
+    if (accountName != null) return accountName;
     final profile = await UserProfileService.instance.get();
     final full = profile?.fullName.trim() ?? '';
     if (full.length >= 2) {

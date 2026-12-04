@@ -345,12 +345,13 @@ class AccountService extends ChangeNotifier {
     return 'FWP-$suffix';
   }
 
-  Future<void> register(String email, String password) {
+  Future<void> register(String email, String password, {String? displayName}) {
+    final label = displayName?.trim().replaceAll(RegExp(r'\s+'), ' ') ?? '';
     // The existing API stores a public label, independently of the email.
     return _authenticate('/register', {
       'email': email.trim(),
       'password': password,
-      'displayName': _newNickname(),
+      'displayName': label.isEmpty ? _newNickname() : label,
       'legalVersion': kLegalVersion,
     });
   }

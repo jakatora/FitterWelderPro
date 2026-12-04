@@ -466,7 +466,7 @@ void main() {
     final fields = find.byType(TextField);
     await tester.enterText(fields.at(0), 'spawacz@example.com');
     await tester.enterText(fields.at(1), 'haslo-testowe-123');
-    expect(fields, findsNWidgets(2));
+    expect(fields, findsNWidgets(3));
     tester.testTextInput.hide();
     await tester.pump();
     await tester.scrollUntilVisible(
