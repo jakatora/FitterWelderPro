@@ -12,7 +12,6 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../../domain/welding/electrode_exposure.dart';
-import '../../domain/welding/electrode_reference.dart';
 
 import '../../utils/search_text.dart';
 import '../../widgets/account_session_popup.dart';

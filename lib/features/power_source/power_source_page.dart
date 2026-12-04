@@ -77,15 +77,6 @@ class _PowerSourceBody extends StatefulWidget {
 
 class _PowerSourcePageState extends State<_PowerSourceBody> {
 
-  static const _cableFields = {
-    'cable_mode',
-    'weld_lead_m',
-    'return_lead_m',
-    'section_mm2',
-    'duty_pct',
-    'ambient_c',
-    'drop_limit_v'
-  };
 
   final _plateI = List.generate(kPlateRows, (_) => TextEditingController());
   final _plateX = List.generate(kPlateRows, (_) => TextEditingController());

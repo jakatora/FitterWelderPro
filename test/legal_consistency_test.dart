@@ -86,7 +86,7 @@ void main() {
         (tester) async {
       final pl = _all(await _build(tester, AppLanguage.pl, privacyPolicy));
       expect(pl, contains('zgodę na wysyłkę zdjęć do skanera'));
-      expect(pl, contains('historię asystenta'));
+      expect(pl, contains('historię ze starszych wersji'));
     });
   });
 
