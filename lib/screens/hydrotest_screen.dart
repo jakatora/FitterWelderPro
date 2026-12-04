@@ -209,6 +209,7 @@ class _HydrotestScreenState extends State<_HydrotestBody>
   /// gauge and the lowest point below it [m]. Pt applies „at any point”
   /// (B31.1 §137.4.5, B31.3 §345.4.2), so a gauge below the high point must
   /// read more, and the low point sees more (used for the yield check).
+  final _saveButtonFocus = FocusNode(debugLabel: 'File pressure test');
   final _highCtrl = TextEditingController();
   final _lowCtrl  = TextEditingController();
 
@@ -327,6 +328,7 @@ class _HydrotestScreenState extends State<_HydrotestBody>
 
   @override
   void dispose() {
+    _saveButtonFocus.dispose();
     for (final c in [
       _odCtrl, _wallCtrl, _lengthCtrl, _designCtrl, _flowCtrl, _ratioCtrl,
       _yieldCtrl, _highCtrl, _lowCtrl,
@@ -1237,6 +1239,7 @@ class _HydrotestScreenState extends State<_HydrotestBody>
           Row(children: [
             Expanded(
               child: FilledButton.icon(
+                focusNode: _saveButtonFocus,
                 // Saving needs a test pressure: a protocol whose central
                 // number is blank is not a protocol.
                 onPressed: (calc == null || _busy)
@@ -1311,7 +1314,10 @@ class _HydrotestScreenState extends State<_HydrotestBody>
     required double highM,
   }) async {
     if (calc == null) return;
-    FocusScope.of(context).unfocus();
+    // Return focus to the filing action after the sheet closes. Android
+    // otherwise restores the last numeric field and reopens its keyboard.
+    _saveButtonFocus.requestFocus();
+    FocusManager.instance.applyFocusChangesIfNeeded();
     Haptic.tap();
     final draft = await showModalBottomSheet<_HydrotestDraft>(
       context: context,

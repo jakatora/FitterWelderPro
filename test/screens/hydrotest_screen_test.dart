@@ -246,6 +246,7 @@ void main() {
     expect(meta.testMedium, 'Woda');
     expect(meta.reliefSetBar, 19.5);
     await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
     final saved = tester.widget<SnackBar>(find.byType(SnackBar));
     expect(saved.action?.label, 'PDF protocol');
     expect(saved.showCloseIcon, isTrue);
