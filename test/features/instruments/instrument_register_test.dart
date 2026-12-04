@@ -78,6 +78,46 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
   });
 
+  testWidgets('numer z tabliczki, świadectwo i miejsce współpracują z pilnymi terminami', (tester) async {
+    await tester.runAsync(() async {
+      final db = await AppDatabase.get();
+      await db.delete('instruments');
+      final dao = InstrumentDao();
+      for (final (id, number, due) in [('one', 'M-00/42', '2026-10-10'), ('two', 'M-00/43', '2027-10-10')]) {
+        await dao.save(Instrument(id: id, name: 'Manometr', serialNo: number,
+          location: 'Hala Łódź', certificateNo: 'LAB/${id.toUpperCase()}/26',
+          dueOverride: due, createdAt: 0, updatedAt: 0));
+      }
+    });
+    tester.view.physicalSize = const Size(450, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(AppLanguageScope(controller: AppLanguageController(AppLanguage.pl),
+      child: MaterialApp(home: InstrumentRegisterPage(clock: () => DateTime(2026, 10, 17)))));
+    await _settle(tester);
+    await tester.pumpAndSettle();
+    final search = find.byKey(const ValueKey('instrument-search'));
+    final first = find.byKey(const ValueKey('instrument-one'));
+    final second = find.byKey(const ValueKey('instrument-two'));
+    for (final q in ['lodz m0042', 'labone26']) {
+      await tester.enterText(search, q);
+      await tester.pumpAndSettle();
+      expect(first, findsOneWidget);
+      expect(second, findsNothing);
+    }
+    await tester.tap(find.byTooltip('Eksport')); await tester.pumpAndSettle();
+    expect(find.text('Widoczne (1) · CSV'), findsOneWidget);
+    expect(find.text('Cały rejestr · PDF'), findsOneWidget);
+    await tester.binding.handlePopRoute(); await tester.pumpAndSettle();
+    await tester.enterText(search, 'm0043'); await tester.pumpAndSettle();
+    expect(second, findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('instrument-only-due'))); await tester.pumpAndSettle();
+    expect(find.text('Brak pasujących przyrządów'), findsOneWidget);
+    await tester.tap(find.text('Pokaż wszystkie przyrządy')); await tester.pumpAndSettle();
+    expect(first, findsOneWidget); expect(second, findsOneWidget);
+    expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+  });
+
   testWidgets('formularz: nowy przyrząd z rodzajem i datą zwraca rekord',
       (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);

@@ -168,7 +168,7 @@ class QuoteExport {
     // wyceny — poprawiona i wysłana po 20 dniach oferta nie może być
     // „ważna jeszcze 10 dni".
     final created = generatedAt;
-    final validUntil = created.add(Duration(days: quote.validityDays));
+    final validUntil = DateTime(created.year, created.month, created.day + quote.validityDays);
     final valid = result.joints.where((j) => j.isValid).toList();
 
     pw.TextStyle st(double size, {bool b = false, PdfColor? color}) =>

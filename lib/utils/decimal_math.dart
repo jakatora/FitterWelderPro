@@ -1,8 +1,8 @@
 import 'dart:math' as math;
 
-/// Integer coefficient and decimal scale of a validated finite double.
+/// Integer coefficient and decimal scale of a validated finite number.
 /// Arithmetic uses its canonical decimal representation, as shown to the user.
-(BigInt, int) decimalComponents(double value) {
+(BigInt, int) decimalComponents(num value) {
   if (!value.isFinite) {
     throw ArgumentError.value(value, 'value', 'Must be finite');
   }

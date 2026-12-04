@@ -82,6 +82,16 @@ void main() {
     expect(plan.first.title, 'Kalibracja za 30 dni');
   });
 
+  test('przypomnienia 7 i 30 dni przed terminem zachowują dzień kalendarza podczas zmiany czasu', () {
+    for (final (due, month, day) in [('2026-04-04', 4, 4), ('2026-11-02', 11, 2)]) {
+      final plan = planInstrumentReminders([_i('a', due: due)],
+          now: DateTime(2026, 1, 1), english: false);
+      for (final reminder in plan) {
+        expect(reminder.fireAt, DateTime(2026, month, day - reminder.daysBefore, 9));
+      }
+    }
+  });
+
   test('wiersz bazy tam i z powrotem; nieznany rodzaj → inny', () {
     final i = _i('x',
         last: '2026-05-05',

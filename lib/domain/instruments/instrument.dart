@@ -172,8 +172,9 @@ class Instrument {
     return due == null ? null : calendarDaysBetween(today, due);
   }
 
-  InstrumentStatus statusOn(DateTime today) {
-    final d = daysLeft(today);
+  InstrumentStatus statusOn(DateTime today) => _statusForDays(daysLeft(today));
+
+  static InstrumentStatus _statusForDays(int? d) {
     if (d == null) return InstrumentStatus.unknown;
     if (d < 0) return InstrumentStatus.overdue;
     if (d <= kInstrumentDueSoonDays) return InstrumentStatus.dueSoon;
@@ -265,15 +266,19 @@ List<Instrument> sortForRegister(Iterable<Instrument> list, DateTime today) {
         InstrumentStatus.unknown => 2,
         InstrumentStatus.ok => 3,
       };
-  final out = [...list];
-  out.sort((a, b) {
-    final r = rank(a.statusOn(today)).compareTo(rank(b.statusOn(today)));
-    if (r != 0) return r;
-    final da = a.daysLeft(today), db = b.daysLeft(today);
-    if (da != null && db != null && da != db) return da.compareTo(db);
-    return a.displayName(en: false).compareTo(b.displayName(en: false));
+  // Parsing certificate dates in the comparator repeats the same work for
+  // every sort comparison, especially while searching a large register.
+  final rows = [
+    for (final item in list)
+      (item: item, days: item.daysLeft(today), name: item.displayName(en: false)),
+  ];
+  rows.sort((a, b) {
+    final byStatus = rank(Instrument._statusForDays(a.days)).compareTo(rank(Instrument._statusForDays(b.days)));
+    if (byStatus != 0) return byStatus;
+    final byDate = (a.days ?? 0).compareTo(b.days ?? 0);
+    return byDate != 0 ? byDate : a.name.compareTo(b.name);
   });
-  return out;
+  return [for (final row in rows) row.item];
 }
 
 /// Przypomnienia 30 i 7 dni przed terminem, o 9:00 — tylko przyszłe, ten
@@ -292,8 +297,7 @@ List<PlannedReminder> planInstrumentReminders(
     final due = i.dueDate;
     if (due == null) continue;
     for (final lead in leadDays) {
-      final day = due.subtract(Duration(days: lead));
-      final fireAt = DateTime(day.year, day.month, day.day, hour);
+      final fireAt = DateTime(due.year, due.month, due.day - lead, hour);
       if (!fireAt.isAfter(now)) continue;
       final name = i.displayName(en: english);
       out.add(PlannedReminder(

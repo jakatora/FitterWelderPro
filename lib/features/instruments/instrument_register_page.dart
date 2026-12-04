@@ -16,6 +16,7 @@ import '../../i18n/app_language.dart';
 import '../../services/instrument_export.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/haptic.dart';
+import '../../utils/search_text.dart';
 import 'instrument_edit_page.dart';
 import '../../widgets/local_record_scope.dart';
 import '../../widgets/workspace_body.dart';
@@ -58,9 +59,44 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
   List<Instrument> _all = const [];
   bool _loading = true;
   bool _failed = false;
+  final _search = TextEditingController();
   bool _onlyDue = false;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _resetFilters() {
+    setState(() {
+      _onlyDue = false;
+      _search.clear();
+    });
+  }
   bool _remindersOn = false;
   int _loadId = 0;
+  DateTime? _registerDay;
+  List<Instrument> _sorted = const [];
+  final _status = <Instrument, InstrumentStatus>{};
+  final _searchable = <Instrument, (String, String)>{};
+
+  void _prepareList(DateTime today) {
+    if (_registerDay == today) return;
+    _registerDay = today;
+    _sorted = sortForRegister(_all, today);
+    _status.clear();
+    for (final item in _sorted) {
+      _status[item] = item.statusOn(today);
+    }
+  }
+
+  (String, String) _searchFields(Instrument item) {
+    final fields = [item.name, item.serialNo, item.location, item.certificateNo,
+      item.kind.labelPl, item.kind.labelEn];
+    return (fields.join(' ').toLowerCase(),
+        fields.map((s) => foldSearchText(s).replaceAll(' ', '')).join(' '));
+  }
 
   DateTime get _today => dateOnly((widget.clock ?? DateTime.now)());
 
@@ -86,6 +122,8 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
     if (!mounted || request != _loadId) return;
     setState(() {
       _all = all;
+      _registerDay = null;
+      _searchable.clear();
       _failed = failed;
       _remindersOn = reminders;
       _loading = false;
@@ -175,12 +213,14 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
     }
   }
 
-  Future<void> _export(String kind) async {
+  Future<void> _export(String kind, List<Instrument> records, LocalRecordSession session) async {
+    bool mayShare() => mounted && session.isCurrent;
+    if (!mayShare()) return;
     try {
-      if (kind == 'csv') {
-        await InstrumentExport.shareCsv(_all);
+      if (kind.endsWith('csv')) {
+        await InstrumentExport.shareCsv(records, mayShare: mayShare);
       } else {
-        await InstrumentExport.sharePdf(_all);
+        await InstrumentExport.sharePdf(records, mayShare: mayShare);
       }
     } catch (_) {
       if (!mounted) return;
@@ -194,20 +234,24 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
     final today = _today;
-    final sorted = sortForRegister(_all, today);
-    final overdue = sorted
-        .where((i) => i.statusOn(today) == InstrumentStatus.overdue)
-        .length;
-    final soon = sorted
-        .where((i) => i.statusOn(today) == InstrumentStatus.dueSoon)
-        .length;
-    final visible = _onlyDue
-        ? sorted
-            .where((i) =>
-                i.statusOn(today) == InstrumentStatus.overdue ||
-                i.statusOn(today) == InstrumentStatus.dueSoon)
-            .toList()
-        : sorted;
+    _prepareList(today);
+    final overdue = _status.values.where((s) => s == InstrumentStatus.overdue).length;
+    final soon = _status.values.where((s) => s == InstrumentStatus.dueSoon).length;
+    final query = _search.text.trim().toLowerCase();
+    final terms = [
+      for (final raw in query.split(RegExp(r'\s+')))
+        if (raw.isNotEmpty) (raw, foldSearchText(raw).replaceAll(' ', '')),
+    ];
+    final visible = _sorted.where((item) {
+      final status = _status[item];
+      if (_onlyDue && status != InstrumentStatus.overdue && status != InstrumentStatus.dueSoon) return false;
+      if (terms.isEmpty) return true;
+      final (plain, folded) = _searchable.putIfAbsent(item, () => _searchFields(item));
+      return terms.every((term) => plain.contains(term.$1) ||
+          (term.$2.isNotEmpty && folded.contains(term.$2)));
+    }).toList();
+    final filtered = terms.isNotEmpty || _onlyDue;
+    final session = LocalRecordSession.capture();
     return Scaffold(
       appBar: workshopAppBar(context,
         title: Text(context.tr(
@@ -217,21 +261,26 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
             enabled: !_failed && !_loading && _all.isNotEmpty,
             tooltip: context.tr(pl: 'Eksport', en: 'Export'),
             icon: const Icon(Icons.ios_share),
-            onSelected: _export,
+            onSelected: (kind) => _export(kind, kind.startsWith('visible-') ? visible : _sorted, session),
             itemBuilder: (_) => [
               PopupMenuItem(
                   value: 'csv',
                   child:
-                      Text(context.tr(pl: 'CSV (Excel)', en: 'CSV (Excel)'))),
+                      Text(filtered ? context.tr(pl: 'Cały rejestr · CSV', en: 'Full register · CSV') : 'CSV (Excel)')),
               PopupMenuItem(
                   value: 'pdf',
                   child:
-                      Text(context.tr(pl: 'PDF rejestru', en: 'Register PDF'))),
+                      Text(filtered ? context.tr(pl: 'Cały rejestr · PDF', en: 'Full register · PDF') : context.tr(pl: 'PDF rejestru', en: 'Register PDF'))),
+              if (filtered && visible.isNotEmpty)
+                for (final ext in ['csv', 'pdf'])
+                  PopupMenuItem(value: 'visible-$ext', child: Text(context.tr(
+                    pl: 'Widoczne (${visible.length}) · ${ext.toUpperCase()}',
+                    en: 'Visible (${visible.length}) · ${ext.toUpperCase()}'))),
             ],
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: MediaQuery.viewInsetsOf(context).bottom > 0 ? null : FloatingActionButton.extended(
         key: const ValueKey('instrument-add'),
         backgroundColor: kArc,
         foregroundColor: kOnArc,
@@ -250,21 +299,28 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
                     icon: Icons.storage_outlined,
                     title: context.tr(pl: 'Nie udało się odczytać rejestru przyrządów', en: 'Could not load the instrument register'),
                     actionLabel: context.tr(pl: 'Ponów odczyt', en: 'Retry loading'),
+                    actionIcon: Icons.refresh,
                     onAction: _load,
                   ),
-                Text(
-                  context.tr(
-                    pl: 'Spawarki (walidacja), manometry do prób, termometry, '
-                        'mierniki, analizatory O₂, klucze dynamometryczne — '
-                        'z terminami kalibracji. ISO 3834 wymaga, żeby były pod kontrolą.',
-                    en: 'Welders (validation), test gauges, thermometers, meters, '
-                        'O₂ analysers, torque wrenches — with calibration due dates. '
-                        'ISO 3834 requires them to be under control.',
+                if (_all.isNotEmpty) ...[
+                  TextField(
+                    key: const ValueKey('instrument-search'),
+                    controller: _search,
+                    textInputAction: TextInputAction.search,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: context.tr(pl: 'Szukaj przyrządu', en: 'Find an instrument'),
+                      hintText: context.tr(pl: 'Nazwa, numer, świadectwo lub miejsce', en: 'Name, number, certificate or location'),
+                      prefixIcon: const Icon(Icons.search),
+                      suffixIcon: _search.text.isEmpty ? null : IconButton(
+                        tooltip: context.tr(pl: 'Wyczyść wyszukiwanie', en: 'Clear search'),
+                        icon: const Icon(Icons.close),
+                        onPressed: () => setState(_search.clear),
+                      ),
+                    ),
                   ),
-                  style: const TextStyle(
-                      fontSize: 12.5, color: kTextSec, height: 1.4),
-                ),
-                const SizedBox(height: 12),
+                  const SizedBox(height: 12),
+                ],
                 if (_all.isNotEmpty)
                   Wrap(
                     spacing: 8,
@@ -320,10 +376,11 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
                   )
                 else if (visible.isEmpty && !_failed)
                   EmptyState(
-                    icon: Icons.event_available_outlined,
-                    title: context.tr(pl: 'Brak pilnych terminów', en: 'No urgent due dates'),
+                    icon: query.isEmpty ? Icons.event_available_outlined : Icons.search_off,
+                    actionIcon: Icons.filter_alt_off_outlined,
+                    title: query.isEmpty ? context.tr(pl: 'Brak pilnych terminów', en: 'No urgent due dates') : context.tr(pl: 'Brak pasujących przyrządów', en: 'No matching instruments'),
                     actionLabel: context.tr(pl: 'Pokaż wszystkie przyrządy', en: 'Show all instruments'),
-                    onAction: () => setState(() => _onlyDue = false),
+                    onAction: _resetFilters,
                   ),
                 for (final i in visible)
                   _InstrumentCard(
@@ -389,8 +446,11 @@ class _InstrumentCard extends StatelessWidget {
     final days = i.daysLeft(today) ?? 0;
     final dueText = due == null
         ? context.tr(pl: 'brak terminu', en: 'no due date')
-        : switch (status) {
-            InstrumentStatus.overdue => context.tr(
+        : switch (days) {
+            -1 => context.tr(pl: 'termin minął wczoraj (${formatIsoDate(due)})', en: 'due yesterday (${formatIsoDate(due)})'),
+            0 => context.tr(pl: 'termin dziś (${formatIsoDate(due)})', en: 'due today (${formatIsoDate(due)})'),
+            1 => context.tr(pl: 'termin jutro (${formatIsoDate(due)})', en: 'due tomorrow (${formatIsoDate(due)})'),
+            < 0 => context.tr(
                 pl: 'po terminie ${-days} dni (${formatIsoDate(due)})',
                 en: 'overdue by ${-days} days (${formatIsoDate(due)})'),
             _ => context.tr(

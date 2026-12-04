@@ -1,3 +1,5 @@
+import '../../utils/decimal_math.dart';
+
 /// Reguła zapisana z ofertą, aby ponowne otwarcie starszego dokumentu
 /// zachowało jego cenę. Nowe oferty zaokrąglają dziesiętne połowy od zera.
 enum QuoteRounding {
@@ -20,23 +22,12 @@ enum QuoteRounding {
   }
 }
 
-// Odczyt najkrótszego zapisu dziesiętnego zachowuje zarówno 1.005,
-// jak i 1.004999999999. Dodanie epsilon zmieniłoby drugą wartość.
-(BigInt, int) _decimal(num value) {
-  final parts = value.toString().toLowerCase().split('e');
-  final digits = parts.first;
-  final point = digits.indexOf('.');
-  final fractionDigits = point < 0 ? 0 : digits.length - point - 1;
-  final exponent = parts.length == 1 ? 0 : int.parse(parts.last);
-  return (BigInt.parse(digits.replaceAll('.', '')), exponent - fractionDigits);
-}
-
 int _roundedProduct(num a, num b, int decimalShift) {
   if (a == 0 || b == 0) return 0;
-  final (left, leftExponent) = _decimal(a);
-  final (right, rightExponent) = _decimal(b);
+  final (left, leftScale) = decimalComponents(a);
+  final (right, rightScale) = decimalComponents(b);
   final product = left * right;
-  final exponent = leftExponent + rightExponent + decimalShift;
+  final exponent = decimalShift - leftScale - rightScale;
   if (exponent >= 0) return (product * BigInt.from(10).pow(exponent)).toInt();
   final divisor = BigInt.from(10).pow(-exponent);
   final absolute = product.abs();

@@ -51,6 +51,25 @@ String _value(WidgetTester tester, String unit) =>
     tester.widget<CopyOnLongPress>(_result(unit)).value;
 
 void main() {
+  testWidgets('odczyt z miarki w calach i stopach przechodzi w milimetry', (tester) async {
+    await tester.pumpWidget(_app());
+    await _unit(tester, 'in');
+    await _enter(tester, '2 3/8');
+    expect(_value(tester, 'mm'), '60.325');
+    expect(find.text('Na miarce: 2 3/8″'), findsOneWidget);
+    await _enter(tester, '4′ 2 1/2″');
+    expect(_value(tester, 'mm'), '1282.700');
+    await _enter(tester, '1/0');
+    expect(_result('mm'), findsNothing);
+    expect(tester.widget<TextField>(find.byType(TextField)).decoration!.errorText, isNotNull);
+    await _enter(tester, '1/2');
+    await _unit(tester, 'mm');
+    expect(_result('in (")'), findsNothing);
+    await _enter(tester, '60,325');
+    expect(find.text('Na miarce: 2 3/8″'), findsOneWidget);
+    await _enter(tester, '60');
+    expect(find.text('Na miarce: 2 3/8″'), findsNothing);
+  });
   testWidgets('landscape layout remains usable with enlarged text and validation', (tester) async {
     tester.view.physicalSize = const Size(812, 375);
     tester.view.devicePixelRatio = 1;

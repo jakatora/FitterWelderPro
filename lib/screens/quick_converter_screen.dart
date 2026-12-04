@@ -2,6 +2,7 @@ import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 import '../assistant/core/tool_bridge.dart';
 import '../domain/fitter/unit_conversion.dart';
+import '../domain/spool_check/spool_units.dart' show parseSpoolInches, spoolInchFraction;
 import '../i18n/app_language.dart';
 import '../utils/clipboard_helper.dart';
 import '../utils/decimal_input_text.dart';
@@ -139,8 +140,15 @@ class _ConversionTab extends StatefulWidget {
 
 class _ConversionTabState extends State<_ConversionTab>
     with AutomaticKeepAliveClientMixin {
+  bool get _inches => widget.kind == _Kind.length && _src == 'in';
+
+  double? get _inputValue {
+    final decimal = _parse(_ctrl.text);
+    return decimal ?? (_inches ? parseSpoolInches(_ctrl.text) : null);
+  }
+
   Map<String, Object?> get inputFields {
-    final value = _parse(_ctrl.text);
+    final value = _inputValue;
     return {
       'kind': widget.kind.name,
       'value': value != null && value.isFinite ? value : null,
@@ -219,6 +227,11 @@ class _ConversionTabState extends State<_ConversionTab>
   String? _error(double? value, ConversionIssue? issue) {
     if (_ctrl.text.trim().isEmpty) return null;
     if (value == null) {
+      if (_inches) {
+        return context.tr(
+            pl: 'Wpisz cale, np. 2 3/8, lub stopy i cale, np. 4′ 2 1/2″.',
+            en: 'Enter inches, e.g. 2 3/8, or feet and inches, e.g. 4′ 2 1/2″.');
+      }
       return context.tr(
           pl: 'Wpisz liczbę z jednym przecinkiem lub kropką, bez jednostki.',
           en: 'Enter a number with one decimal separator, without a unit.');
@@ -251,11 +264,13 @@ class _ConversionTabState extends State<_ConversionTab>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final value = _parse(_ctrl.text);
+    final value = _inputValue;
     final conversion = value == null ? null : _convert(value);
     final error = _error(value, conversion?.issue);
     final valid = value != null && error == null;
     final results = valid ? _bySymbol(conversion!) : const <String, double>{};
+    final inch = widget.kind == _Kind.length ? results['in'] : null;
+    final fraction = inch != null && inch > 0 && inch < 1e9 ? spoolInchFraction(inch) : null;
     final theme = Theme.of(context);
     return SingleChildScrollView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -284,7 +299,11 @@ class _ConversionTabState extends State<_ConversionTab>
                   child: Column(children: [
                     for (final entry in results.entries)
                       _ResultRow(
-                          unit: _label(entry.key), value: _fmt(entry.value))
+                          unit: _label(entry.key),
+                          value: _fmt(entry.value),
+                          fraction: entry.key == 'in' && fraction != null && fraction.contains('/')
+                              ? '$fraction″'
+                              : null)
                   ]),
                 )),
             const SizedBox(height: 8),
@@ -322,12 +341,15 @@ class _ConversionTabState extends State<_ConversionTab>
       // ACCEPTS '-' so a pasted negative stays visible and gets its error.
       // The shared formatter refuses (never trims) any other stray
       // character, so '1e5' cannot turn into '15' either.
-      keyboardType: numberKeyboard(signed: widget.kind == _Kind.temperature),
-      inputFormatters: numberInputFormatters(signed: true),
+      keyboardType: _inches ? TextInputType.text : numberKeyboard(signed: widget.kind == _Kind.temperature),
+      autocorrect: false,
+      enableSuggestions: false,
+      inputFormatters: _inches ? null : numberInputFormatters(signed: true),
       textInputAction: TextInputAction.done,
       onChanged: (_) => setState(() {}),
       decoration: InputDecoration(
           labelText: context.tr(pl: 'Wartość', en: 'Value'),
+          hintText: _inches ? context.tr(pl: 'np. 2 3/8', en: 'e.g. 2 3/8') : null,
           errorText: error,
           errorMaxLines: 4,
           border: const OutlineInputBorder()),
@@ -458,7 +480,8 @@ class _ConversionTabState extends State<_ConversionTab>
 }
 
 class _ResultRow extends StatelessWidget {
-  const _ResultRow({required this.unit, required this.value});
+  const _ResultRow({required this.unit, required this.value, this.fraction});
+  final String? fraction;
   final String unit;
   final String value;
   @override
@@ -483,6 +506,9 @@ class _ResultRow extends StatelessWidget {
                             fontFeatures: const [
                               FontFeature.tabularFigures()
                             ]))),
+                if (fraction != null)
+                  Text(context.tr(pl: 'Na miarce: $fraction', en: 'On the tape: $fraction'),
+                      style: theme.textTheme.bodyMedium),
               ])),
           const SizedBox(width: 8),
           IconButton(

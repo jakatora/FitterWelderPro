@@ -1,3 +1,4 @@
+import '../utils/search_text.dart';
 import '../data/help_entries.dart';
 import '../i18n/app_language.dart';
 
@@ -53,8 +54,6 @@ String _stem(String word) {
   return word;
 }
 
-final RegExp _spaces = RegExp(r'\s+');
-
 /// Results of [normalizeForSearch] for long, constant texts (help answers,
 /// tool titles and keywords are normalised on every search — the assistant
 /// searches on every unrecognised utterance). Bounded; cleared when full.
@@ -66,30 +65,7 @@ const int _normalizedLimit = 4096;
 String normalizeForSearch(String s) {
   final cached = _normalized[s];
   if (cached != null) return cached;
-  final lower = s.toLowerCase();
-  final buf = StringBuffer();
-  for (final ch in lower.runes) {
-    switch (ch) {
-      case 0x105: buf.write('a'); // ą
-      case 0x107: buf.write('c'); // ć
-      case 0x119: buf.write('e'); // ę
-      case 0x142: buf.write('l'); // ł
-      case 0x144: buf.write('n'); // ń
-      case 0xF3: buf.write('o'); // ó
-      case 0x15B: buf.write('s'); // ś
-      case 0x17A: buf.write('z'); // ź
-      case 0x17C: buf.write('z'); // ż
-      default:
-        // collapse anything non-alphanumeric to a single space so terms split
-        if ((ch >= 0x61 && ch <= 0x7A) || (ch >= 0x30 && ch <= 0x39)) {
-          buf.writeCharCode(ch);
-        } else {
-          buf.write(' ');
-        }
-    }
-  }
-  // Squash multiple spaces.
-  final out = buf.toString().replaceAll(_spaces, ' ').trim();
+  final out = foldSearchText(s);
   if (_normalized.length >= _normalizedLimit) _normalized.clear();
   _normalized[s] = out;
   return out;

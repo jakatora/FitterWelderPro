@@ -94,18 +94,26 @@ final PdfColor _kBad = PdfColor.fromHex('#C62828');
 class InstrumentExport {
   const InstrumentExport._();
 
-  static Future<void> shareCsv(List<Instrument> list) async {
+  static Future<void> shareCsv(List<Instrument> list, {bool Function()? mayShare}) async {
+    if (mayShare?.call() == false) return;
     final now = DateTime.now();
     final name = instrumentFileName('csv', now);
     final dir = await getTemporaryDirectory();
-    final f = File('${dir.path}/$name');
+    if (mayShare?.call() == false) return;
+    final export = await dir.createTemp('instrument-');
+    final f = File('${export.path}/$name');
     await f.writeAsBytes(utf8.encode(buildInstrumentCsv(list, now)),
         flush: true);
+    if (mayShare?.call() == false) {
+      await export.delete(recursive: true);
+      return;
+    }
     await Share.shareXFiles([XFile(f.path, mimeType: 'text/csv', name: name)],
         subject: 'Rejestr przyrządów / Instrument register');
   }
 
-  static Future<void> sharePdf(List<Instrument> list) async {
+  static Future<void> sharePdf(List<Instrument> list, {bool Function()? mayShare}) async {
+    if (mayShare?.call() == false) return;
     final now = DateTime.now();
     final doc = buildPdf(
       list: list,
@@ -117,8 +125,14 @@ class InstrumentExport {
     final bytes = await doc.save();
     final name = instrumentFileName('pdf', now);
     final dir = await getTemporaryDirectory();
-    final f = File('${dir.path}/$name');
+    if (mayShare?.call() == false) return;
+    final export = await dir.createTemp('instrument-');
+    final f = File('${export.path}/$name');
     await f.writeAsBytes(bytes, flush: true);
+    if (mayShare?.call() == false) {
+      await export.delete(recursive: true);
+      return;
+    }
     await Share.shareXFiles(
         [XFile(f.path, mimeType: 'application/pdf', name: name)],
         subject: 'Rejestr przyrządów / Instrument register');
@@ -174,6 +188,10 @@ class InstrumentExport {
               style: pw.TextStyle(fontSize: 9, color: _kMuted))
         else
           pw.Table(
+            columnWidths: const {
+              4: pw.FixedColumnWidth(62),
+              6: pw.FixedColumnWidth(55),
+            },
             border: pw.TableBorder.all(color: _kRule, width: 0.5),
             children: [
               pw.TableRow(
