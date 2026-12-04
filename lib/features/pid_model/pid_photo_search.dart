@@ -24,7 +24,7 @@ List<_PhotoHit> _photoHits(
   final represented = <PipeTrace>{};
   for (final n in notes) {
     if (n.text.trim().isEmpty || !sheet.overlaps(n.box)) continue;
-    final part = byTag[n.text.trim().toUpperCase()]?.singleOrNull;
+    final part = _partForLabel(n, byTag[n.text.trim().toUpperCase()] ?? const []);
     final area = n.box.intersect(sheet);
     hits.add(_PhotoHit(
         (note: n, part: part), n.text.trim(), area, n.caption(pl) ?? ''));

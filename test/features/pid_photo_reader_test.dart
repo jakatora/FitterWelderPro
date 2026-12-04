@@ -60,6 +60,29 @@ void main() {
     expect(markAt(n.box.center, [equipmentTag], [pump], 2)?.part, same(pump));
     expect(markAt(n.box.center, [equipmentTag], [pump, pump], 2)?.part, isNull);
   });
+  test('powtórzony numer urządzenia wiąże tylko miejscowy jednoznaczny symbol', () {
+    final note = PidNote('P-101', const Rect.fromLTWH(20, 20, 10, 10));
+    final left = PipeTrace(20, 20, 30, 30, TraceInk.symbol,
+        PidInfo(tag:'P-101', source:PidSource.reviewed, kind:PidKind.pump, evidence:note.box));
+    final right = PipeTrace(80, 80, 90, 90, TraceInk.symbol,
+        PidInfo(tag:'P-101', source:PidSource.reviewed, kind:PidKind.pump, evidence:note.box.shift(const Offset(60,60))));
+    expect(markAt(note.box.center,[note],[right,left],2)?.part,same(left));
+    final far = PidNote('P-101',note.box.shift(const Offset(300,0)));
+    expect(markAt(far.box.center,[far],[right,left],2)?.part,isNull);
+  });
+
+  test('na przecięciu dwóch tras kolejność odczytu nie wyznacza wskazanej rury', () {
+    const horizontal = PipeTrace(10, 50, 90, 50, TraceInk.red,
+        PidInfo(route: 'HV00-200', dn: '200', source: PidSource.reviewed));
+    const vertical = PipeTrace(50, 10, 50, 90, TraceInk.red,
+        PidInfo(route: 'HR00-80', dn: '80', source: PidSource.reviewed));
+    for (final parts in [[horizontal, vertical], [vertical, horizontal]]) {
+      expect(markAt(const Offset(50,50), [], parts, 5), isNull);
+      expect(markAt(const Offset(53,50), [], parts, 5)?.part, same(horizontal));
+      expect(markAt(const Offset(50,60), [], parts, 5)?.part, same(vertical));
+    }
+  });
+
   testWidgets('powtórzony napis na zdjęciu bez geometrii wskazuje wybrane wystąpienie',
       (t) async {
     final bytes = base64Decode(
@@ -209,6 +232,22 @@ void main() {
     await t.tap(find.text('Cały arkusz'));
     await t.pumpAndSettle();
     expect(ctrl.value.getMaxScaleOnAxis(), 1);
+    // On the supplied BG 27.04 sheet the DN 32 branch crosses header B.
+    final crossing = rect.topLeft + const Offset(775.2,205.73) * (rect.width / 1024);
+    await t.tapAt(crossing);
+    await t.pumpAndSettle();
+    expect(find.text('Którą linię chcesz sprawdzić?'),findsOneWidget);
+    expect(find.widgetWithText(ListTile, 'HV00-200-VA-6 · B'),findsOneWidget);
+    final branch=find.widgetWithText(ListTile,'HV00-32-VA-6');
+    expect(branch,findsOneWidget);
+    await capture('PID-wybor-przewodu');
+    await t.tap(branch);await t.pumpAndSettle();
+    expect(ctrl.value.getMaxScaleOnAxis(),greaterThanOrEqualTo(2.5));
+    expect(find.text('DN 32'),findsOneWidget);
+    expect(find.text('Linia · HV00-32-VA-6'),findsOneWidget);
+    await capture('PID-wybrana-linia');
+    await t.ensureVisible(find.text('Szczegóły'));await t.pumpAndSettle();
+    await t.tap(find.text('Szczegóły'));expect(inspected?.info.route,'HV00-32-VA-6');
     await t.tap(find.text('Słownik oznaczeń'));
     await t.pumpAndSettle();
     expect(find.text('Oznaczenia P&ID'), findsOneWidget);

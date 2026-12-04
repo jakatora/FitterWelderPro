@@ -323,7 +323,7 @@ class _FilletStrengthPageState extends State<FilletStrengthPage>
     final forceText = _force.text.trim();
     final forceParsed = parseDecimal(forceText);
     final forceEmpty = forceText.isEmpty;
-    final forceValid = forceParsed != null && forceParsed > 0;
+    final forceValid = forceParsed != null && forceParsed.isFinite && forceParsed > 0;
     final fEd = forceValid ? designForceKn(forceParsed, _forceKind) : null;
     // Liczby wyniku — te same na ekranie i w tekście do udostępnienia.
     final figures = result == null
@@ -340,6 +340,11 @@ class _FilletStrengthPageState extends State<FilletStrengthPage>
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(filletCalculationBasis(en: _en),
+                style: Theme.of(context).textTheme.bodyMedium),
+          ),
           _materialSection(),
           _weldSection(input),
           _methodSection(),
@@ -370,12 +375,14 @@ class _FilletStrengthPageState extends State<FilletStrengthPage>
                   backgroundColor: kArc,
                   foregroundColor: kOnArc,
                 ),
-                onPressed: _sharing
+                onPressed: _sharing || (!forceEmpty && !forceValid)
                     ? null
                     : () => unawaited(_share(result, forceValid ? forceParsed : null)),
                 icon: const Icon(Icons.share_outlined),
                 label: Text(
-                    context.tr(pl: 'Udostępnij wynik', en: 'Share the result'),
+                    !forceEmpty && !forceValid
+                        ? context.tr(pl: 'Popraw lub wyczyść siłę', en: 'Correct or clear the force')
+                        : context.tr(pl: 'Udostępnij wynik', en: 'Share the result'),
                     style: const TextStyle(fontWeight: FontWeight.w800)),
               ),
             ),
@@ -722,14 +729,12 @@ class _FilletStrengthPageState extends State<FilletStrengthPage>
               '${_fedText(fEd, figures)} kN',
               key: const ValueKey('fillet-fed')),
         _caption(context.tr(
-            pl: 'F_Ed z obliczeń/projektu ma już współczynniki. Jeśli znasz tylko '
-                'rzeczywiste obciążenie (charakterystyczne), pomnóż je: 1,35 — '
-                'stałe (ciężar), 1,5 — zmienne (użytkowe, śnieg, wiatr) wg '
-                'EN 1990. Gdy nie wiesz — bierz 1,5. 1 t ≈ 9,81 kN.',
-            en: 'An F_Ed from a calculation/design already has the factors. If '
-                'you only know the actual (characteristic) load, multiply it: '
-                '1.35 — permanent (dead weight), 1.5 — variable (imposed, snow, '
-                'wind) per EN 1990. If unsure — use 1.5. 1 t ≈ 9.81 kN.')),
+            pl: 'Siłę F_Ed przepisz z projektu. Przy sile charakterystycznej wybierz '
+                'współczynnik określony dla danego przypadku obciążenia. '
+                '1 t masy odpowiada ciężarowi około 9,81 kN.',
+            en: 'Use the design force F_Ed specified for the project. For a '
+                'characteristic load select the factor specified for that load case. '
+                'A mass of 1 t weighs about 9.81 kN.')),
       ],
     );
   }

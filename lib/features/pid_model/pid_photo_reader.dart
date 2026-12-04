@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../i18n/app_language.dart';
 import '../../widgets/local_record_scope.dart';
+import '../../widgets/account_session_popup.dart';
 import '../../services/help_search.dart' show normalizeForSearch;
 import 'pid_guide.dart';
 import 'pid_info.dart';
@@ -17,11 +18,24 @@ typedef PhotoMark = ({PidNote? note, PipeTrace? part});
 /// Coordinates and tolerances are expressed in the original drawing space.
 PhotoMark? markAt(
     Offset at, List<PidNote> notes, List<PipeTrace> parts, double tolerance) {
+  return _marksAt(at, notes, parts, tolerance).singleOrNull;
+}
+
+bool _isLine(PipeTrace part) =>
+    part.info.kind == PidKind.pipe || part.info.kind == PidKind.instrumentLine;
+
+PipeTrace? _partForLabel(PidNote note, Iterable<PipeTrace> matches) {
+  final nearby = matches.where((part) => part.info.evidence?.overlaps(note.box) == true);
+  return nearby.singleOrNull ?? matches.singleOrNull;
+}
+
+List<PhotoMark> _marksAt(
+    Offset at, List<PidNote> notes, List<PipeTrace> parts, double tolerance) {
   PidNote? label;
-  PipeTrace? symbol, segment;
+  PipeTrace? symbol;
+  final nearby = <(PipeTrace, double)>[];
   double labelArea = double.infinity,
-      symbolArea = double.infinity,
-      closest = tolerance;
+      symbolArea = double.infinity;
   for (final n in notes) {
     if (n.box.contains(at) && n.box.width * n.box.height < labelArea) {
       label = n;
@@ -32,17 +46,15 @@ PhotoMark? markAt(
     final tag = label.text.trim().toUpperCase();
     final linked = tag.isEmpty
         ? null
-        : parts
-            .where((p) =>
-                p.info.source != PidSource.candidate &&
-                p.info.tag.trim().toUpperCase() == tag)
-            .singleOrNull;
-    return (note: label, part: linked);
+        : _partForLabel(label, parts.where((p) =>
+            p.info.source != PidSource.candidate &&
+            p.info.tag.trim().toUpperCase() == tag));
+    return [(note: label, part: linked)];
   }
   for (final p in parts) {
     final box = p.info.evidence;
     if (box != null &&
-        p.info.kind != PidKind.pipe &&
+        !_isLine(p) &&
         box.contains(at) &&
         box.width * box.height < symbolArea) {
       symbol = p;
@@ -56,14 +68,20 @@ PhotoMark? markAt(
         : ((delta.dx * v.dx + delta.dy * v.dy) / v.distanceSquared)
             .clamp(0.0, 1.0);
     final distance = (at - a - v * t).distance;
-    if (distance < closest) {
-      closest = distance;
-      segment = p;
-    }
+    if (distance < tolerance) nearby.add((p, distance));
   }
-  if (symbol != null) return (note: null, part: symbol);
-  if (segment != null) return (note: null, part: segment);
-  return null;
+  if (symbol != null) return [(note: null, part: symbol)];
+  if (nearby.isEmpty) return const [];
+  final closest = nearby.reduce((a, b) => a.$2 <= b.$2 ? a : b);
+  if (!_isLine(closest.$1)) return [(note: null, part: closest.$1)];
+  // A small fraction of the tap tolerance accounts for photo pixels and finger
+  // placement. A distinct nearest line still opens with one tap.
+  final limit = closest.$2 + tolerance * .25;
+  final lines = {
+    for (final (part, distance) in nearby)
+      if (_isLine(part) && distance <= limit) part,
+  };
+  return [for (final part in lines) (note: null, part: part)];
 }
 
 class PidPhotoReader extends StatefulWidget {
@@ -105,6 +123,10 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
     if (!identical(old.drawing, widget.drawing) ||
         !identical(old.parts, widget.parts) ||
         !identical(old.notes, widget.notes)) {
+      if (!identical(old.drawing.preview, widget.drawing.preview) ||
+          old.drawing.width != widget.drawing.width || old.drawing.height != widget.drawing.height) {
+        transform.value = Matrix4.identity();
+      }
       pinned = null;
       hover = null;
       unknown = null;
@@ -122,23 +144,38 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
   Future<void> searchSheet() async {
     final drawing = widget.drawing;
     final session = LocalRecordSession.capture();
-    final hits = _photoHits(drawing, widget.notes, widget.parts,
+    final notes = widget.notes;
+    final parts = widget.parts;
+    final hits = _photoHits(drawing, notes, parts,
         context.language == AppLanguage.pl);
     final hit = await Navigator.of(context).push<_PhotoHit>(
       MaterialPageRoute(builder: (_) => LocalRecordScope(
           originSession: session, restartOnAccountChange: false,
           builder: (context, session) => _PhotoSearch(hits, drawing))),
     );
-    if (!mounted || !session.isCurrent || hit == null || !identical(widget.drawing, drawing)) return;
+    if (!mounted || !session.isCurrent || hit == null ||
+        !identical(widget.drawing, drawing) || !identical(widget.parts, parts) ||
+        !identical(widget.notes, notes)) {
+      return;
+    }
+    frameRegion(hit.region);
+    setState(() {
+      pinned = hit.mark;
+      hover = null;
+      unknown = null;
+    });
+  }
+
+  void frameRegion(Rect region, {double minimumZoom = 1}) {
     final viewSize = viewerKey.currentContext?.size;
     if (viewSize == null || viewSize.isEmpty) return;
-    final page = drawingRect(viewSize, drawing);
-    final scale = page.width / drawing.width;
-    final centre = page.topLeft + hit.region.center * scale;
+    final page = drawingRect(viewSize, widget.drawing);
+    final scale = page.width / widget.drawing.width;
+    final centre = page.topLeft + region.center * scale;
     final zoom = math.min(
-      viewSize.width / math.max(1, hit.region.width * scale * 2.5),
-      viewSize.height / math.max(1, hit.region.height * scale * 2.5),
-    ).clamp(1.0, 7.0);
+      viewSize.width / math.max(1, region.width * scale * 2.5),
+      viewSize.height / math.max(1, region.height * scale * 2.5),
+    ).clamp(minimumZoom, math.max(7.0, minimumZoom)).toDouble();
     final x = (viewSize.width / 2 - centre.dx * zoom)
         .clamp(viewSize.width * (1 - zoom), 0.0);
     final y = (viewSize.height / 2 - centre.dy * zoom)
@@ -146,12 +183,47 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
     transform.value = Matrix4.identity()
       ..translateByDouble(x, y, 0, 1)
       ..scaleByDouble(zoom, zoom, 1, 1);
+  }
+
+  Future<void> selectAt(Offset point, double tolerance) async {
+    final drawing = widget.drawing;
+    final parts = widget.parts;
+    final notes = widget.notes;
+    final marks = _marksAt(point, notes, parts, tolerance);
+    PhotoMark? selected = marks.singleOrNull;
+    if (marks.length > 1) {
+      final pl = context.language == AppLanguage.pl;
+      final chosen = await showOwnerBoundBottomSheet<PipeTrace>(
+        context: context,
+        builder: (ctx) => SafeArea(
+          child: ListView(shrinkWrap: true, children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Text(ctx.tr(pl: 'Którą linię chcesz sprawdzić?', en: 'Which line do you want to inspect?'),
+                  style: Theme.of(ctx).textTheme.titleLarge),
+            ),
+            for (final mark in marks)
+              _LineChoice(part: mark.part!, polish: pl),
+          ]),
+        ),
+      );
+      if (!mounted || chosen == null || !identical(widget.drawing, drawing) ||
+          !identical(widget.parts, parts) || !identical(widget.notes, notes)) {
+        return;
+      }
+      final currentZoom = transform.value.getMaxScaleOnAxis();
+      final area = Rect.fromCenter(center: point,
+          width: drawing.width * .16, height: drawing.height * .16);
+      frameRegion(area, minimumZoom: math.max(2.5, currentZoom));
+      selected = (note: null, part: chosen);
+    }
     setState(() {
-      pinned = hit.mark;
+      pinned = selected;
       hover = null;
-      unknown = null;
+      unknown = selected == null ? point : null;
     });
   }
+
   @override
   Widget build(BuildContext context) {
     final d = widget.drawing, pl = context.language == AppLanguage.pl;
@@ -167,7 +239,9 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
             ? [code, if (info!.tag != code) info.tag]
                 .where((s) => s.isNotEmpty)
                 .join(' ')
-            : info?.label(pl));
+            : p != null && _isLine(p) && info!.kind == PidKind.pipe
+                ? tr('Rurociąg', 'Pipe')
+                : info?.label(pl));
     final text = entry == null
         ? n?.caption(pl) ?? info?.instrumentMeaning(pl)
         : entry.body(pl);
@@ -184,6 +258,8 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
         final rect = drawingRect(size, d), scale = rect.width / d.width;
         Offset? locate(Offset pos) =>
             rect.contains(pos) ? (pos - rect.topLeft) / scale : null;
+        double tapTolerance() =>
+            math.min(10, 6 / (scale * transform.value.getMaxScaleOnAxis()));
         PhotoMark? hit(Offset pos) {
           final point = locate(pos);
           return point == null
@@ -192,8 +268,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                   point,
                   widget.notes,
                   widget.parts,
-                  math.min(
-                      10, 6 / (scale * transform.value.getMaxScaleOnAxis())));
+                  tapTolerance());
         }
 
         final highlight = n?.box ??
@@ -245,12 +320,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                               onTapUp: (event) {
                                 final point = locate(event.localPosition);
                                 if (point == null) return;
-                                final next = hit(event.localPosition);
-                                setState(() {
-                                  pinned = next;
-                                  hover = null;
-                                  unknown = next == null ? point : null;
-                                });
+                                selectAt(point, tapTolerance());
                               },
                               child: Stack(fit: StackFit.expand, children: [
                                 Image.memory(d.displayImage,
@@ -258,7 +328,17 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                                     semanticLabel: tr(
                                         'Oryginalny schemat instalacji',
                                         'Original process drawing')),
-                                if (highlight != null)
+                                if (p != null && n == null && _isLine(p))
+                                  Positioned.fill(child: IgnorePointer(
+                                    child: ListenableBuilder(listenable: transform, builder: (context, _) {
+                                      return CustomPaint(painter: _SelectedLine(
+                                        rect.topLeft + Offset(p.x1, p.y1) * scale,
+                                        rect.topLeft + Offset(p.x2, p.y2) * scale,
+                                        transform.value.getMaxScaleOnAxis(),
+                                      ));
+                                    }),
+                                  ))
+                                else if (highlight != null)
                                   ListenableBuilder(listenable: transform, builder: (context, child) {
                                     final zoom = transform.value.getMaxScaleOnAxis();
                                     final box = Rect.fromLTWH(
@@ -344,6 +424,15 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                         Text(tr(
                             'Sprawdź znak w legendzie projektu lub wyszukaj go w słowniku.',
                             'Check the project legend or search the dictionary.')),
+                      if (p != null && _isLine(p)) ...[
+                        if (p.info.route.isNotEmpty && !p.info.routeConflict)
+                          Text('${tr('Linia', 'Line')} · ${p.info.route}'),
+                        if (p.info.dn.isNotEmpty && p.info.dnOrigin != 'conflict')
+                          Text('DN ${p.info.dn}'),
+                        if (p.info.kind == PidKind.pipe && flow?.visible != true)
+                          Text(tr('Kierunek przepływu do sprawdzenia na schemacie.',
+                              'Check the flow direction on the drawing.')),
+                      ],
                       if (info?.needsReview == true)
                         Text(tr(
                             'Rozpoznanie wymaga potwierdzenia na schemacie.',
@@ -375,4 +464,49 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                     ]))),
     ]);
   }
+}
+
+
+class _LineChoice extends StatelessWidget {
+  const _LineChoice({required this.part, required this.polish});
+  final PipeTrace part;
+  final bool polish;
+
+  @override
+  Widget build(BuildContext context) {
+    final dx = (part.x2 - part.x1).abs(), dy = (part.y2 - part.y1).abs();
+    final orientation = dx > dy * 2.4 ? (polish ? 'Pozioma' : 'Horizontal')
+        : dy > dx * 2.4 ? (polish ? 'Pionowa' : 'Vertical')
+        : (polish ? 'Ukośna' : 'Diagonal');
+    final info = part.info;
+    final route = info.routeConflict ? '' : info.route.trim();
+    return ListTile(
+      leading: Icon(dx > dy * 2.4 ? Icons.horizontal_rule
+          : dy > dx * 2.4 ? Icons.more_vert : Icons.show_chart),
+      title: Text(route.isNotEmpty ? route : info.tag.isNotEmpty ? info.tag : info.label(polish)),
+      subtitle: Text([orientation,
+        if (info.dn.isNotEmpty && info.dnOrigin != 'conflict') 'DN ${info.dn}',
+        if (info.needsReview) polish ? 'do sprawdzenia' : 'needs review',
+      ].join(' · ')),
+      onTap: () => Navigator.pop(context, part),
+    );
+  }
+}
+
+class _SelectedLine extends CustomPainter {
+  const _SelectedLine(this.a, this.b, this.zoom);
+  final Offset a, b;
+  final double zoom;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // A translucent stroke keeps the arrow and printed line style visible.
+    canvas.drawLine(a, b, Paint()
+      ..color = Colors.deepOrange.withValues(alpha: .42)
+      ..strokeWidth = 6 / zoom
+      ..strokeCap = StrokeCap.round);
+  }
+
+  @override
+  bool shouldRepaint(_SelectedLine old) => a != old.a || b != old.b || zoom != old.zoom;
 }

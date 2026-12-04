@@ -377,6 +377,20 @@ void main() {
     expect(text, contains(filletDisclaimer(en: false)));
   });
 
+  testWidgets('błędna siła blokuje wysyłkę do czasu poprawy lub wyczyszczenia', (t) async {
+    final spy = _ShareSpy();
+    await _pump(t, spy: spy);
+    await _enter(t, 'fillet-force', '0');
+    await _tap(t, 'fillet-share');
+    expect(spy.calls, isEmpty);
+    await _enter(t, 'fillet-force', '');
+    await _tap(t, 'fillet-share');
+    expect(spy.calls, hasLength(1));
+    expect(spy.calls.single.$1, contains('PN-EN 1993-1-8:2006'));
+    expect(spy.calls.single.$1, contains('2025-11'));
+    expect(spy.calls.single.$1, isNot(contains('Wykorzystanie')));
+  });
+
   testWidgets('wersja EN', (tester) async {
     final spy = _ShareSpy();
     await _pump(tester, language: AppLanguage.en, spy: spy);

@@ -7,16 +7,11 @@
 // TYLKO spoinę — nie blachy, śruby, wyboczenie ani zmęczenie — i nie
 // zastępuje projektu konstruktora.
 //
-// __WYDANIE NORMY__: domyślnie (i jedynie) PN-EN 1993-1-8:2006 + AC:2009
-// (= EN 1993-1-8:2005) z załącznikiem krajowym — to wydanie obowiązuje
-// w Polsce. Nowe EN 1993-1-8:2024 (druga generacja Eurokodów) wprowadza
-// zmodyfikowany współczynnik korelacji przy równej wytrzymałości materiału
-// rodzimego i spoiwa oraz osobną regułę dla stali ≥ S460 z innym spoiwem
-// (σw,Rd = (0,25·fu,PM + 0,75·fu,FM) / (βw,mod·γM2)) i reguły do S700 [J].
-// Tabel nowego wydania nie dało się potwierdzić w źródle pierwotnym —
-// dlatego moduł ich nie używa. Dla S420/S460 wydanie 2005 daje βw = 1,0,
-// czyli nośność nie wyższą niż wartości spotykane dla wydania 2024
-// (0,88 / 0,85 w opracowaniach wtórnych — niepotwierdzone).
+// Podstawa kalkulatora: pierwsza generacja EN 1993-1-8:2005, w Polsce
+// PN-EN 1993-1-8:2006 z AC:2009. PKN zastąpił tę normę i jej załącznik
+// krajowy wydaniem PN-EN 1993-1-8:2025-11. Wybór podstawy konkretnego
+// projektu należy do projektanta. Katalog PKN:
+// https://sklep.pkn.pl/normy/pn-en-1993-1-8-2025-11p.html
 //
 // __ŹRÓDŁA__
 //  [N8] EN 1993-1-8:2005 (PN-EN 1993-1-8:2006):
@@ -778,6 +773,13 @@ class FilletFigures {
 
 // ── Tekst do udostępnienia ───────────────────────────────────────────────
 
+/// The resistance model uses the first-generation tables and coefficients.
+String filletCalculationBasis({required bool en}) => en
+    ? 'Calculation basis: EN 1993-1-8:2005 (PN-EN 1993-1-8:2006 with AC:2009). '
+      'PKN replaced this edition with PN-EN 1993-1-8:2025-11. Check the edition specified for the project.'
+    : 'Obliczenia według PN-EN 1993-1-8:2006 z AC:2009. PKN zastąpił to wydanie '
+      'normą PN-EN 1993-1-8:2025-11. Sprawdź wydanie wskazane w projekcie.';
+
 /// Zastrzeżenie — na ekranie i w udostępnianym tekście.
 String filletDisclaimer({required bool en}) => en
     ? 'Estimate per EN 1993-1-8 for the weld only; it does not check the '
@@ -822,6 +824,7 @@ String filletShareText({
   final lines = <String>[
     tr('Nośność spoiny pachwinowej — EN 1993-1-8',
         'Fillet weld resistance — EN 1993-1-8'),
+    filletCalculationBasis(en: en),
     '${s.label}: fu = ${n(s.fuMpa, 0)} MPa, βw = ${n(s.betaW, 2)}, γM2 = ${n(kWeldGammaM2, 2)}; '
         '${tr('części do ${v(i.maxPartThicknessMm)} mm', 'parts up to ${v(i.maxPartThicknessMm)} mm')}',
     'a = ${f.throat} mm'
