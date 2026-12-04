@@ -232,6 +232,49 @@ void main() {
     expect(find.text('Suma CUT: 842.0 mm'), findsOneWidget);
   });
 
+  testWidgets('lista pokazuje cięcie także gdy projekt nie potrafi przypisać odliczenia', (t) async {
+    final sketch = _sketch(deducts: [{'name': 'Uszczelka', 'value': '3'}]);
+    final items = sketch['items'] as List;
+    items.removeRange(1,items.length);
+    await boot(t, sketch);
+    await t.tap(find.text('Lista cięć')); await t.pumpAndSettle();
+    expect(find.text('R1 · Do cięcia 997 mm'), findsOneWidget);
+    expect(find.text('Do uzupełnienia przed cięciem'), findsNothing);
+    await t.tap(find.text('R1 · Do cięcia 997 mm')); await t.pumpAndSettle();
+    expect(find.text('Wymiar / cięcie odcinka'),findsOneWidget);
+    final field=find.byWidgetPredicate((w)=>w is TextField && w.controller?.text=='1000');
+    await t.enterText(field,'1000,5');
+    await t.tap(find.text('OK')); await t.pumpAndSettle();
+    expect(find.text('R1 · Do cięcia 997.5 mm'),findsOneWidget);
+    await t.tap(find.text('Szczegóły szkicu'));
+    await t.pumpAndSettle();
+    final details = t.widget<SelectableText>(find.byType(SelectableText)).data!;
+    expect(details, matches(RegExp(r'997\.5 mm\s+Rura \(suma cięć\)')));
+    await t.tap(find.text('Zamknij'));await t.pumpAndSettle();
+    expect(find.text('Suma CUT: 997.5 mm'), findsOneWidget);
+  });
+
+  testWidgets('brak pomiaru wstrzymuje sumę, odniesienie pozostaje opisem', (t) async {
+    final sketch = _sketch();
+    final items=sketch['items'] as List;
+    items.removeRange(1,items.length);
+    final first=items.first as Map;
+    items.add({...first,'a':[192.0,isoRow4],'b':[290.0,isoRow4],'calc':null});
+    items.add({...first,'a':[290.0,isoRow4],'b':[390.0,isoRow4],
+      'calc':{...(first['calc'] as Map),'iso':'(250)'}});
+    await boot(t,sketch);
+    final summary=IsoNotebookController.active!.summary!;
+    expect(summary.computedCutCount,1);
+    expect(find.text('Suma CUT: do uzupełnienia'),findsOneWidget);
+    await t.tap(find.text('Lista cięć'));await t.pumpAndSettle();
+    expect(find.textContaining('R2 · brak wymiaru'),findsOneWidget);
+    expect(find.text('Wymiary odniesienia'),findsOneWidget);
+    expect(find.textContaining('R3 · (250)'),findsOneWidget);
+    await t.tap(find.text('Szczegóły szkicu'));await t.pumpAndSettle();
+    final details=t.widget<SelectableText>(find.byType(SelectableText)).data!;
+    expect(details,contains('Potwierdzone odcinki: 1/2'));
+  });
+
   testWidgets('wymiar odniesienia nie daje cięcia w oknie edycji', (tester) async {
     await boot(tester, _sketch());
     await openDimension(tester);

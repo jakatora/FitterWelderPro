@@ -27,6 +27,7 @@ import '../services/iso_pdf_export.dart';
 import '../services/takeout_catalog.dart';
 import '../utils/haptic.dart';
 import '../widgets/help_button.dart';
+import '../widgets/field_pair.dart';
 import '../models/prefab/dim_ref.dart';
 import '../services/prefab_engine.dart' as prefab;
 import '../services/prefab_engine.dart' show SideStop;
@@ -219,7 +220,7 @@ class _Seg implements _Item, SketchPipe, SketchSpatialPipe {
 /// has that elbow's `cteMm` deducted from the ISO before showing CUT.
 typedef _CheckedPipe = ({SketchPlanNote? issue, SketchCutBreakdown? breakdown});
 
-enum _CutListAction { dimensions, project }
+enum _CutListAction { edit, dimensions, project }
 
 enum _ElbowSubtype { lr90, sr90, lr45, sr45 }
 
@@ -2863,6 +2864,7 @@ class _IsoState extends State<_IsoNotebookContent>
         freeReference ?? _dimRefForStops(a, b) ?? current?.ref ?? DimRef.centreToCentre;
 
     final rows = <(TextEditingController name, TextEditingController value)>[];
+    final removedRows = <(TextEditingController, TextEditingController)>[];
     for (final d in current?.deducts ?? const <_Deduct>[]) {
       rows.add((
         TextEditingController(text: d.name),
@@ -3066,8 +3068,8 @@ class _IsoState extends State<_IsoNotebookContent>
                   ),
               ],
             ),
-            content: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
+            content: SizedBox(
+              width: 420,
               child: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -3217,46 +3219,37 @@ class _IsoState extends State<_IsoNotebookContent>
                       const SizedBox(height: 4),
                       for (var i = 0; i < rows.length; i++) ...[
                         Padding(
-                          padding: const EdgeInsets.only(bottom: 6),
+                          key: ObjectKey(rows[i].$1),
+                          padding: const EdgeInsets.only(bottom: 8),
                           child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('−',
-                                  style: TextStyle(
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.w800,
-                                      color: cs.tertiary)),
-                              const SizedBox(width: 6),
                               Expanded(
-                                flex: 5,
-                                child: TextField(
-                                  controller: rows[i].$1,
-                                  decoration: InputDecoration(
-                                    isDense: true,
-                                    hintText: _tr('komponent',
-                                        'component'),
+                                child: FieldPair(
+                                  minColumnWidth: 130,
+                                  left: TextField(
+                                    controller: rows[i].$1,
+                                    decoration: InputDecoration(
+                                      isDense: true,
+                                      labelText: _tr('Komponent', 'Component'),
+                                    ),
+                                    onChanged: (_) => rebuild(),
                                   ),
-                                  onChanged: (_) => rebuild(),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                flex: 4,
-                                child: TextField(
-                                  controller: rows[i].$2,
-                                  keyboardType: numberKeyboard(),
-                                  inputFormatters:
-                                      isoExpressionInputFormatters(),
-                                  decoration: InputDecoration(
-                                    isDense: true,
-                                    hintText: '76',
-                                    suffixText: 'mm',
-                                    errorText: badRows.contains(i)
-                                        ? _tr('nieczytelne', 'unreadable')
-                                        : null,
+                                  right: TextField(
+                                    controller: rows[i].$2,
+                                    keyboardType: numberKeyboard(),
+                                    inputFormatters: isoExpressionInputFormatters(),
+                                    decoration: InputDecoration(
+                                      isDense: true,
+                                      labelText: _tr('Odliczenie', 'Deduction'),
+                                      suffixText: 'mm',
+                                      errorText: badRows.contains(i)
+                                          ? _tr('nieczytelne', 'unreadable')
+                                          : null,
+                                    ),
+                                    onTap: () => setLocal(() => activeExpr = i),
+                                    onChanged: (_) => rebuild(),
                                   ),
-                                  onTap: () =>
-                                      setLocal(() => activeExpr = i),
-                                  onChanged: (_) => rebuild(),
                                 ),
                               ),
                               IconButton(
@@ -3265,7 +3258,7 @@ class _IsoState extends State<_IsoNotebookContent>
                                 constraints: const BoxConstraints(
                                     minWidth: 48, minHeight: 48),
                                 onPressed: () => setLocal(() {
-                                  rows.removeAt(i);
+                                  removedRows.add(rows.removeAt(i));
                                   if (activeExpr == i) {
                                     activeExpr = -1;
                                   } else if (activeExpr > i) {
@@ -3300,8 +3293,9 @@ class _IsoState extends State<_IsoNotebookContent>
                                 color: cs.error),
                           ),
                         ),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        spacing: 8,
                         children: [
                           TextButton.icon(
                             icon: const Icon(Icons.add, size: 18),
@@ -3321,7 +3315,7 @@ class _IsoState extends State<_IsoNotebookContent>
                             onPressed: () async {
                               final entry =
                                   await _pickFromCatalog(dctx);
-                              if (entry != null) {
+                              if (entry != null && dctx.mounted) {
                                 setLocal(() {
                                   rows.add((
                                     TextEditingController(text: entry.name),
@@ -3468,7 +3462,7 @@ class _IsoState extends State<_IsoNotebookContent>
       unawaited(route.completed.whenComplete(() {
         isoCtrl.dispose();
         slopeCtrl.dispose();
-        for (final r in rows) {
+        for (final r in [...rows, ...removedRows]) {
           r.$1.dispose();
           r.$2.dispose();
         }
@@ -4980,12 +4974,14 @@ class _IsoState extends State<_IsoNotebookContent>
     final checked = _checkedCuts;
     double sum = 0;
     var ready = 0;
+    var references = 0;
     var n = 0;
     for (final s in pipes) {
       final label = sketchPipeLabel(++n);
       final row = checked[s]!;
       final issue = row.issue;
       final c = s.calc;
+      if (c?.isReference == true) references++;
       if (issue != null || c == null || row.breakdown == null) {
         final reason = issue == null
             ? _tr('brak wymiaru', 'missing dimension')
@@ -5055,11 +5051,14 @@ class _IsoState extends State<_IsoNotebookContent>
       }
     }
     lines.add('  ${'-' * 24}');
-    if (ready == pipes.length) {
+    final manufacturingCount = pipes.length - references;
+    if (manufacturingCount == 0) {
+      lines.add('  ${_tr("Tylko wymiary odniesienia", "Reference dimensions only")}');
+    } else if (ready == manufacturingCount) {
       lines.add('  ${_tr("Suma CUT", "Total CUT")}: ${_cutTotalText(sum)}');
     } else {
       final subtotal = ready > 0 ? ' · ${_cutTotalText(sum)}' : '';
-      lines.add('  ${_tr("Potwierdzone odcinki", "Confirmed cuts")}: $ready/${pipes.length}$subtotal');
+      lines.add('  ${_tr("Potwierdzone odcinki", "Confirmed cuts")}: $ready/$manufacturingCount$subtotal');
     }
     if (ready > 0) lines.add('  ${_tr("Rozkrój sztang z rzazem znajdziesz w projekcie CUT.", "Open the CUT project for a bar layout including saw kerf.")}');
 
@@ -5075,12 +5074,13 @@ class _IsoState extends State<_IsoNotebookContent>
       lines.add('  ${'=' * 44}');
       // Column widths tuned for a 44-char monospace block (matches the
       // PDF / share-sheet layout). NO  | QTY    | DESCRIPTION | DN    | SPEC
-      lines.add('  ${_pad("NO", 3)} ${_pad("QTY", 8)} '
+      final quantityWidth = rows.fold<int>(8, (w, r) => math.max(w, r.qty.length));
+      lines.add('  ${_pad("NO", 3)} ${_pad("QTY", quantityWidth)} '
           '${_pad(isPl ? "OPIS" : "DESCRIPTION", 18)} '
           '${_pad("DN", 6)} ${_pad("SPEC", 5)}');
       lines.add('  ${'-' * 44}');
       for (final r in rows) {
-        lines.add('  ${_pad("${r.item}", 3)} ${_pad(r.qty, 8)} '
+        lines.add('  ${_pad("${r.item}", 3)} ${_pad(r.qty, quantityWidth)} '
             '${_pad(r.description, 18)} ${_pad(r.dn, 6)} ${_pad(r.spec, 5)}');
       }
     }
@@ -5224,14 +5224,17 @@ class _IsoState extends State<_IsoNotebookContent>
     // Pipe lengths bucketed by inferred DN (string key — DN-unknown bucket
     // labelled "-").
     final pipeLenByDn = <String, double>{};
-    for (final seg in _pipes) {
-      if (seg.calc == null) continue;
-      final row = _checkedCuts[seg]!;
-      if (row.issue != null) continue;
-      final cut = row.breakdown!.cutMm;
+    final incompleteDn = <String>{};
+    for (final entry in _checkedCuts.entries) {
+      final seg = entry.key;
+      if (seg.calc?.isReference == true) continue;
       final dn = _inferredDnFor(seg);
       final key = dn != null ? 'DN$dn' : '-';
-      pipeLenByDn[key] = (pipeLenByDn[key] ?? 0) + cut;
+      if (entry.value.issue != null) {
+        incompleteDn.add(key);
+        continue;
+      }
+      pipeLenByDn[key] = (pipeLenByDn[key] ?? 0) + entry.value.breakdown!.cutMm;
     }
 
     // Fittings: group by (tool, dn) into a count.
@@ -5278,12 +5281,12 @@ class _IsoState extends State<_IsoNotebookContent>
     for (final dn in pipeKeys) {
       n++;
       final lenMm = pipeLenByDn[dn]!;
-      final lenStr =
-          lenMm >= 1000 ? '${(lenMm / 1000).toStringAsFixed(2)} m' : '${lenMm.toStringAsFixed(0)} mm';
       rows.add((
         item: n,
-        qty: lenStr,
-        description: isPl ? 'Rura (suma cięć)' : 'Pipe (cut total)',
+        qty: '${_fmtMm(lenMm)} mm',
+        description: incompleteDn.contains(dn)
+            ? _tr('Rura (potwierdzone cięcia)', 'Pipe (confirmed cuts)')
+            : _tr('Rura (suma cięć)', 'Pipe (cut total)'),
         dn: dn,
         spec: '—',
       ));
@@ -5324,7 +5327,11 @@ class _IsoState extends State<_IsoNotebookContent>
     var hasUnconfirmedCuts = false;
     final checked = _checkedCuts;
     for (final it in _items) {
-      if (it is! _Seg || it.calc == null) continue;
+      if (it is! _Seg) continue;
+      if (it.calc == null) {
+        if (it.t == _Tool.pipe) hasUnconfirmedCuts = true;
+        continue;
+      }
       final row = checked[it];
       if (row == null) {
         cutBySeg[it] = _breakdown(it)?.cutMm ?? double.nan;
@@ -5890,152 +5897,185 @@ class _IsoState extends State<_IsoNotebookContent>
   /// so the brygadzista can paste the list into a message / order to the
   /// prefab shop.
   Future<void> _showCutListResult() async {
-    final lines = _cutListLines();
-    if (lines.isEmpty) return;
-    final plan = _planCuts(_pipes);
-    final missingByReason = <String, List<String>>{};
-    for (final pipe in plan.skipped) {
-      final reason = _tr(pipe.reason.pl, pipe.reason.en);
-      (missingByReason[reason] ??= []).add(pipe.label);
-    }
-    final pending = [
-      for (final entry in missingByReason.entries) '${entry.value.join(', ')} · ${entry.key}',
-    ];
-    final pendingTitle = _tr('Do uzupełnienia przed cięciem', 'Complete before cutting');
-    final action = await showOwnerBoundBottomSheet<_CutListAction>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) {
-        final cs = Theme.of(ctx).colorScheme;
-        return DraggableScrollableSheet(
-          initialChildSize: 0.7,
-          maxChildSize: 0.95,
-          minChildSize: 0.4,
-          expand: false,
-          builder: (ctx2, scroll) {
-            return Material(
-              color: cs.surface,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-              child: Column(
-                children: [
-                  const SizedBox(height: 8),
-                  Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: cs.onSurfaceVariant.withValues(alpha: 0.3),
-                      borderRadius: BorderRadius.circular(2),
+    final drawingId = _drawingId;
+    while (mounted && !_sessionFrozen && drawingId == _drawingId) {
+      final rows = _checkedCuts;
+      if (rows.isEmpty) return;
+      final ready = <(_Seg, String, double)>[];
+      final references = <String>[];
+      final missingByReason = <String, List<String>>{};
+      var index = 0;
+      for (final entry in rows.entries) {
+        final pipe = entry.key;
+        final label = sketchPipeLabel(++index);
+        final issue = entry.value.issue;
+        if (pipe.calc?.isReference == true) {
+          references.add('$label · ${pipe.calc!.iso}');
+        } else if (issue != null) {
+          (missingByReason[_tr(issue.pl, issue.en)] ??= []).add(label);
+        } else {
+          ready.add((pipe, label, entry.value.breakdown!.cutMm));
+        }
+      }
+      _Seg? selectedPipe;
+      String? details;
+      String detailText() => details ??= _cutListLines().join('\n');
+      final pending = [
+        for (final entry in missingByReason.entries) '${entry.value.join(', ')} · ${entry.key}',
+      ];
+      final pendingTitle = _tr('Do uzupełnienia przed cięciem', 'Complete before cutting');
+      if (!mounted) return;
+      final action = await showOwnerBoundBottomSheet<_CutListAction>(
+        context: context,
+        isScrollControlled: true,
+        builder: (ctx) {
+          final cs = Theme.of(ctx).colorScheme;
+          return DraggableScrollableSheet(
+            initialChildSize: 0.7,
+            maxChildSize: 0.95,
+            minChildSize: 0.4,
+            expand: false,
+            builder: (ctx2, scroll) {
+              return Material(
+                color: cs.surface,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+                child: Column(
+                  children: [
+                    const SizedBox(height: 8),
+                    Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: cs.onSurfaceVariant.withValues(alpha: 0.3),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
                     ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-                    child: Row(
-                      children: [
-                        Icon(Icons.content_cut, color: cs.primary),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            _tr('Lista cięć', 'Cut list'),
-                            style: Theme.of(ctx2).textTheme.titleMedium,
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.copy_outlined),
-                          tooltip: _tr('Kopiuj', 'Copy'),
-                          onPressed: () async {
-                            await Clipboard.setData(
-                              ClipboardData(text: lines.join('\n')),
-                            );
-                            if (!ctx2.mounted) return;
-                            ScaffoldMessenger.of(ctx2).showSnackBar(SnackBar(
-                              content: Text(_tr(
-                                  'Skopiowano do schowka',
-                                  'Copied to clipboard')),
-                              duration: const Duration(seconds: 2),
-                            ));
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: ListView(
-                      controller: scroll,
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                      children: [
-                        for (final pipe in plan.segments)
-                          ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: Text('${pipe.label} · ${_tr("Do cięcia", "Cut length")} '
-                                '${_fmtMm(pipe.cutMm)} mm', style: Theme.of(ctx2).textTheme.titleMedium),
-                            subtitle: Text('${_tr("Wymiar ISO", "ISO measurement")} '
-                                '${_fmtMm(pipe.isoMm)} mm'),
-                          ),
-                        if (pending.isNotEmpty) ...[
-                          Text(pendingTitle,
-                              style: Theme.of(ctx2).textTheme.titleSmall),
-                          for (final row in pending) Text(row),
-                          Align(
-                            alignment: AlignmentDirectional.centerStart,
-                            child: TextButton.icon(
-                              onPressed: () => Navigator.pop(ctx2, _CutListAction.dimensions),
-                              icon: const Icon(Icons.edit_outlined),
-                              label: Text(_tr('Uzupełnij wymiary', 'Enter missing dimensions')),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                      child: Row(
+                        children: [
+                          Icon(Icons.content_cut, color: cs.primary),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              _tr('Lista cięć', 'Cut list'),
+                              style: Theme.of(ctx2).textTheme.titleMedium,
                             ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.copy_outlined),
+                            tooltip: _tr('Kopiuj', 'Copy'),
+                            onPressed: () async {
+                              await Clipboard.setData(
+                                ClipboardData(text: detailText()),
+                              );
+                              if (!ctx2.mounted) return;
+                              ScaffoldMessenger.of(ctx2).showSnackBar(SnackBar(
+                                content: Text(_tr(
+                                    'Skopiowano do schowka',
+                                    'Copied to clipboard')),
+                                duration: const Duration(seconds: 2),
+                              ));
+                            },
                           ),
                         ],
-                        if (plan.segments.isNotEmpty)
-                          Align(
-                            alignment: AlignmentDirectional.centerStart,
-                            child: TextButton.icon(
-                              onPressed: () => Navigator.pop(ctx2, _CutListAction.project),
-                              icon: const Icon(Icons.folder_open_outlined),
-                              label: Text(_tr('Utwórz projekt CUT', 'Create CUT project')),
-                            ),
-                          ),
-                        ExpansionTile(
-                          title: Text(_tr('Szczegóły szkicu', 'Sketch details')),
-                          childrenPadding: const EdgeInsets.all(12),
-                          children: [SelectableText(
-                            lines.join('\n'),
-                            style: const TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 12,
-                              height: 1.4,
-                            ),
-                          )],
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
-                  SafeArea(
-                    top: false,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                      child: SizedBox(
-                        width: double.infinity,
-                        child: FilledButton(
-                          onPressed: () => Navigator.pop(ctx2),
-                          child: Text(_tr('Zamknij', 'Close')),
+                    Expanded(
+                      child: ListView(
+                        controller: scroll,
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                        children: [
+                          for (final (pipe, label, cut) in ready)
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: Text('$label · ${_tr("Do cięcia", "Cut length")} '
+                                  '${_fmtMm(cut)} mm', style: Theme.of(ctx2).textTheme.titleMedium),
+                              subtitle: Text('${_tr("Wymiar ISO", "ISO measurement")} '
+                                  '${pipe.calc!.iso} mm'),
+                              trailing: const Icon(Icons.edit_outlined),
+                              onTap: () {
+                                selectedPipe = pipe;
+                                Navigator.pop(ctx2, _CutListAction.edit);
+                              },
+                            ),
+                          if (pending.isNotEmpty) ...[
+                            Text(pendingTitle,
+                                style: Theme.of(ctx2).textTheme.titleSmall),
+                            for (final row in pending) Text(row),
+                            Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: TextButton.icon(
+                                onPressed: () => Navigator.pop(ctx2, _CutListAction.dimensions),
+                                icon: const Icon(Icons.edit_outlined),
+                                label: Text(_tr('Uzupełnij wymiary', 'Enter missing dimensions')),
+                              ),
+                            ),
+                          ],
+                          if (references.isNotEmpty) ...[
+                            Text(_tr('Wymiary odniesienia', 'Reference dimensions'),
+                                style: Theme.of(ctx2).textTheme.titleSmall),
+                            for (final label in references) Text(label),
+                          ],
+                          if (ready.isNotEmpty)
+                            Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: TextButton.icon(
+                                onPressed: () => Navigator.pop(ctx2, _CutListAction.project),
+                                icon: const Icon(Icons.folder_open_outlined),
+                                label: Text(_tr('Utwórz projekt CUT', 'Create CUT project')),
+                              ),
+                            ),
+                          ExpansionTile(
+                            title: Text(_tr('Szczegóły szkicu', 'Sketch details')),
+                            childrenPadding: const EdgeInsets.all(12),
+                            children: [Builder(builder: (_) => SelectableText(
+                              detailText(),
+                              style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 12,
+                                height: 1.4,
+                              ),
+                            ))],
+                          ),
+                        ],
+                      ),
+                    ),
+                    SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                        child: SizedBox(
+                          width: double.infinity,
+                          child: FilledButton(
+                            onPressed: () => Navigator.pop(ctx2),
+                            child: Text(_tr('Zamknij', 'Close')),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      );
 
-    if (!mounted || _sessionFrozen || action == null) return;
-    switch (action) {
-      case _CutListAction.dimensions:
-        await _enterAllDimensions();
-      case _CutListAction.project:
-        await _createProjectFromSketch();
-    }  }
+      if (!mounted || _sessionFrozen || drawingId != _drawingId || action == null) return;
+      switch (action) {
+        case _CutListAction.edit:
+          final pipe = selectedPipe;
+          if (pipe != null && _items.contains(pipe)) await _editPipeDimension(pipe);
+        case _CutListAction.dimensions:
+          await _enterAllDimensions();
+          return;
+        case _CutListAction.project:
+          await _createProjectFromSketch();
+          return;
+      }
+    }
+  }
 
   // Prefix catalogue — kept in sync with the early-return branches in _drawNote.
   // Order matches the painting precedence (HT- before HT, etc.).
@@ -6865,7 +6905,10 @@ class _IsoState extends State<_IsoNotebookContent>
               showAdd: pipeCount > 0 || _items.isNotEmpty || _hintHidden,
               dimensioned: dimensioned,
               totalCut: hasUnconfirmedCuts
-                  ? _tr('do uzupełnienia', 'incomplete') : _cutTotalText(totalMm),
+                  ? _tr('do uzupełnienia', 'incomplete')
+                  : pipeCount > 0 && pipes.every((p) => p.calc?.isReference == true)
+                      ? _tr('tylko odniesienia', 'references only')
+                      : _cutTotalText(totalMm),
               cs: cs,
             ),
         ],
@@ -7611,6 +7654,7 @@ class _Painter extends CustomPainter {
     var pipeCount = 0;
     var dimensioned = 0;
     var compCount = 0;
+    var hasCut = false;
     double total = 0;
     for (final it in items) {
       if (it is _Seg) {
@@ -7624,7 +7668,10 @@ class _Painter extends CustomPainter {
         // exported PDF disagree with the table printed beneath it. Negative /
         // non-finite rows are excluded from the printed total.
         final v = cutBySeg[it];
-        if (v != null && v.isFinite && v >= 0) total += v;
+        if (v != null && v.isFinite && v > 0) {
+          hasCut = true;
+          total += v;
+        }
       } else if (it is _Comp) {
         if (it.t == _Tool.northArrow || it.t == _Tool.flowArrow) continue;
         compCount++;
@@ -7640,7 +7687,7 @@ class _Painter extends CustomPainter {
       (projectName.isEmpty ? 'ISO' : 'LINE', projectName.isEmpty ? '—' : projectName),
       ('DATE', dateStamp),
       ('SEG', '$dimensioned / $pipeCount'),
-      ('CUT', hasUnconfirmedCuts ? '—' : '${total.toStringAsFixed(0)} mm'),
+      ('CUT', hasUnconfirmedCuts || !hasCut ? '—' : '${_IsoState._fmtMm(total)} mm'),
       ('BOM', '$compCount'),
     ];
 
