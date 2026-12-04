@@ -101,6 +101,8 @@ class AiTitleBlock {
 
   bool get hasAnything =>
       drawingNumber != null ||
+      sheet != null ||
+      revision != null ||
       lineNumber != null ||
       pipeClass != null ||
       material != null ||
@@ -109,24 +111,24 @@ class AiTitleBlock {
   factory AiTitleBlock.fromJson(Map<String, dynamic>? j) {
     if (j == null) return AiTitleBlock();
     return AiTitleBlock(
-      drawingNumber: j['drawingNumber'] as String?,
-      sheet: j['sheet'] as String?,
-      revision: j['revision'] as String?,
-      lineNumber: j['lineNumber'] as String?,
-      pipeClass: j['pipeClass'] as String?,
-      designPressure: j['designPressure'] as String?,
-      designTemperature: j['designTemperature'] as String?,
-      fluidService: j['fluidService'] as String?,
-      material: j['material'] as String?,
-      schedule: j['schedule'] as String?,
-      insulationType: j['insulationType'] as String?,
-      insulationThickness: j['insulationThickness'] as String?,
-      paintCode: j['paintCode'] as String?,
-      fromEquipment: j['fromEquipment'] as String?,
-      toEquipment: j['toEquipment'] as String?,
-      hydrotestPressure: j['hydrotestPressure'] as String?,
-      pwht: j['pwht'] as String?,
-      units: (j['units'] as String?) ?? 'mm',
+      drawingNumber: _jStr(j['drawingNumber']),
+      sheet: _jStr(j['sheet']),
+      revision: _jStr(j['revision']),
+      lineNumber: _jStr(j['lineNumber']),
+      pipeClass: _jStr(j['pipeClass']),
+      designPressure: _jStr(j['designPressure']),
+      designTemperature: _jStr(j['designTemperature']),
+      fluidService: _jStr(j['fluidService']),
+      material: _jStr(j['material']),
+      schedule: _jStr(j['schedule']),
+      insulationType: _jStr(j['insulationType']),
+      insulationThickness: _jStr(j['insulationThickness']),
+      paintCode: _jStr(j['paintCode']),
+      fromEquipment: _jStr(j['fromEquipment']),
+      toEquipment: _jStr(j['toEquipment']),
+      hydrotestPressure: _jStr(j['hydrotestPressure']),
+      pwht: _jStr(j['pwht']),
+      units: (_jStr(j['units'])) ?? 'mm',
     );
   }
 }

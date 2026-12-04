@@ -26,6 +26,7 @@ import '../utils/decimal_parse.dart';
 import '../widgets/premium_gate.dart';
 import '../widgets/scan_consent_gate.dart';
 import 'scan_review_screen.dart';
+import 'iso_scan_archive.dart';
 
 String scanRecognitionMessage(AppLanguage language, int segments, int components,
     {int? tookMs}) {
@@ -168,13 +169,15 @@ class _IsoScannerBody extends StatefulWidget {
 
 class _IsoScannerScreenState extends State<_IsoScannerBody> {
   late final _scans = IsoScanDao(captureOwner: widget.session.captureOwner);
-  bool _readingSaved = false;
+  ({String id, String name})? _stored;
+  bool _renaming = false;
+  bool get _readingSaved => _stored != null;
   String? _imagePath;
   final _projectName = TextEditingController();
 
   /// Readings stored on this phone (newest first) — reopened without a
   /// second, paid scan.
-  List<IsoScanRecord> _savedScans = const [];
+  List<StoredIsoReading> _savedScans = const [];
   final TransformationController _viewer = TransformationController();
 
   bool _aiBusy = false;
@@ -195,14 +198,16 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     unawaited(_loadSavedScans());
   }
 
-  Future<void> _loadSavedScans() async {
+  Future<bool> _loadSavedScans() async {
     try {
-      final list = await _scans.listRecent(limit: 10);
-      if (!mounted) return;
-      setState(() => _savedScans = list);
+      final list = await _scans.listRecent();
+      if (!mounted || !widget.session.isCurrent) return false;
+      setState(() => _savedScans = list.map(StoredIsoReading.new).toList());
+      return true;
     } catch (e) {
       // No stored readings to offer is not a reason to fail the screen.
       debugPrint('ISO scanner: reading stored scans failed: $e');
+      return false;
     }
   }
 
@@ -222,8 +227,9 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     }
     try {
       final name = _projectName.text.trim();
+      final id = const Uuid().v4();
       await _scans.insert(IsoScanRecord(
-        id: const Uuid().v4(),
+        id: id,
         name: name.isEmpty ? result.titleBlock.lineNumber : name,
         imagePath: kept,
         envelopeJson: jsonEncode(envelope),
@@ -231,7 +237,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
       ));
       if (!mounted || !widget.session.isCurrent) return;
       setState(() {
-        _readingSaved = true;
+        _stored = (id: id, name: name);
         if (kept != null) _imagePath = kept;
       });
       await _loadSavedScans();
@@ -242,70 +248,77 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
   }
 
   /// Puts a stored reading back on screen — no network, no budget.
-  void _reopenScan(IsoScanRecord r) {
+  Future<void> _reopenScan(IsoScanRecord r) async {
+    if (_aiBusy || !widget.session.isCurrent) return;
     final env = r.envelope;
-    if (env == null) {
-      _toast(_tr('Tego odczytu nie da się otworzyć.',
-          'This reading cannot be opened.'));
+    late final AiScanResult scan;
+    try {
+      if (env == null || env['result'] is! Map) {
+        throw const FormatException('Missing stored reading');
+      }
+      scan = AiScanResult.fromEnvelope(env);
+    } catch (e) {
+      _toast(_tr('Tego odczytu nie da się otworzyć.', 'This reading cannot be opened.'));
       return;
     }
-    final scan = AiScanResult.fromEnvelope(env);
+    if (_isDirty && !await _confirmDiscard(replacing: true)) return;
+    if (!mounted || !widget.session.isCurrent || _aiBusy) return;
     final photo = r.imagePath;
     setState(() {
       _lastScan = scan;
-      _readingSaved = true;
       _imagePath = (photo != null && File(photo).existsSync()) ? photo : null;
       _aiStatus = null;
       final storedName = (r.name ?? '').trim();
       _projectName.text = _lineName(storedName.isEmpty ? scan.titleBlock.lineNumber : storedName);
+      _stored = (id: r.id, name: _projectName.text.trim());
       _viewer.value = Matrix4.identity();
     });
   }
 
-  Future<void> _pickSavedScan() async {
-    await _loadSavedScans();
-    if (!mounted) return;
-    if (_savedScans.isEmpty) {
-      _toast(_tr('Nie ma zapisanych skanów.', 'There are no stored scans.'));
-      return;
+  Future<void> _saveReadingName() async {
+    final record = _stored;
+    if (record == null || _renaming || !widget.session.isCurrent) return;
+    final typed = _projectName.text.trim();
+    final name = typed.isEmpty ? _lineName(_lastScan?.titleBlock.lineNumber) : typed;
+    setState(() => _renaming = true);
+    try {
+      final saved = await _scans.rename(record.id, name);
+      if (!mounted || !widget.session.isCurrent || _stored?.id != record.id) return;
+      if (!saved) {
+        _toast(_tr('Tego skanu nie ma już w archiwum.', 'This scan is no longer in the archive.'));
+        return;
+      }
+      setState(() {
+        _stored = (id: record.id, name: name);
+        if (_projectName.text.trim() == typed && typed != name) _projectName.text = name;
+      });
+      await _loadSavedScans();
+      if (mounted && widget.session.isCurrent && _stored?.id == record.id) {
+        _toast(_tr('Nazwa skanu zapisana.', 'Scan name saved.'));
+      }
+    } catch (e) {
+      if (mounted && widget.session.isCurrent && _stored?.id == record.id) {
+        _toast(_tr('Nie udało się zapisać nazwy. Spróbuj ponownie.',
+            'Could not save the name. Try again.'));
+      }
+    } finally {
+      if (mounted) setState(() => _renaming = false);
     }
-    final picked = await showOwnerBoundBottomSheet<IsoScanRecord>(
-      context: context,
-      backgroundColor: _kCard,
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: Text(
-                _tr('Zapisane skany — otwarcie nie zużywa limitu',
-                    'Stored scans — reopening costs no scan'),
-                style: const TextStyle(
-                    fontSize: 15, fontWeight: FontWeight.w800),
-              ),
-            ),
-            for (final r in _savedScans)
-              ListTile(
-                minVerticalPadding: 12,
-                leading: const Icon(Icons.history, color: _kOrange),
-                title: Text((r.name ?? '').isEmpty
-                    ? _tr('Skan bez nazwy', 'Unnamed scan')
-                    : r.name!),
-                subtitle: Text(_scanDate(r.createdAt)),
-                onTap: () => Navigator.pop(ctx, r),
-              ),
-          ],
-        ),
-      ),
-    );
-    if (picked != null && mounted) _reopenScan(picked);
   }
 
-  String _scanDate(int ms) {
-    final d = DateTime.fromMillisecondsSinceEpoch(ms);
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${d.year}-${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}';
+  Future<void> _pickSavedScan() async {
+    final loaded = await _loadSavedScans();
+    if (!mounted || !widget.session.isCurrent || _aiBusy) return;
+    if (!loaded || _savedScans.isEmpty) {
+      _toast(loaded ? _tr('Nie ma zapisanych skanów.', 'There are no stored scans.')
+          : _tr('Nie udało się odczytać archiwum. Spróbuj ponownie.',
+              'Could not load stored scans. Try again.'));
+      return;
+    }
+    final picked = await Navigator.of(context).push(ownerBoundPageRoute<IsoScanRecord>(
+      builder: (_) => IsoScanArchive(readings: _savedScans),
+    ));
+    if (picked != null && mounted && widget.session.isCurrent) await _reopenScan(picked);
   }
 
   Future<void> _refreshBudget() async {
@@ -332,7 +345,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
         allowMultiple: false,
       );
       final path = res?.files.single.path;
-      if (!mounted || path == null) return;
+      if (!mounted || !widget.session.isCurrent || path == null || path == _imagePath) return;
 
       // P1-02: validate picked image before any AI call. Cloud-stub photos,
       // zero-byte temp files and 12 MP HDR shots burn Claude Vision tokens
@@ -387,12 +400,17 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
         return;
       }
 
+      if ((_lastScan != null || _imagePath != null) &&
+          _isDirty && !await _confirmDiscard(replacing: true)) {
+        return;
+      }
+      if (!mounted || !widget.session.isCurrent || _aiBusy) return;
       setState(() {
         if (_lastScan != null) _projectName.clear();
         _viewer.value = Matrix4.identity();
         _imagePath = path;
         _aiStatus = null;
-        _readingSaved = false;
+        _stored = null;
         _lastScan = null; // a new photo invalidates the previous AI read
       });
     } catch (_) {
@@ -658,7 +676,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
       _projectName.text = name;
     }
     setState(() {
-      _readingSaved = false;
+      _stored = null;
       _lastScan = result;
     });
   }
@@ -871,33 +889,23 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     );
   }
 
-  // Dirty when the fitter has a photo loaded, an AI scan result or a project
-  // name. Accidental swipe-back on a shop-floor phone would otherwise wipe
-  // them without a word (a finished reading is stored, see _persistScan,
-  // and the dialog says so).
-  bool get _isDirty {
-    if (_imagePath != null) return true;
-    if (_lastScan != null) return true;
-    if (_projectName.text.trim().isNotEmpty) return true;
-    return false;
-  }
+  bool get _isDirty => _readingSaved
+      ? _projectName.text.trim() != _stored!.name
+      : _imagePath != null || _lastScan != null || _projectName.text.trim().isNotEmpty;
 
-  Future<bool> _confirmDiscard() async {
+  Future<bool> _confirmDiscard({bool replacing = false}) async {
     final stored = _readingSaved;
     final ok = await showOwnerBoundDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(_tr('Wyjść ze skanera?', 'Leave the scanner?')),
+        title: Text(replacing ? _tr('Zastąpić bieżący odczyt?', 'Replace the current reading?')
+            : _tr('Wyjść ze skanera?', 'Leave the scanner?')),
         content: Text(stored
             ? _tr(
-                'Odczyt AI jest zapisany w telefonie — otworzysz go z '
-                    '„Zapisane skany” bez ponownego skanowania.',
-                'The AI reading is stored on the phone — reopen it from '
-                    '“Stored scans” without scanning again.')
-            : _tr(
-                'Zdjęcie i niezapisany wynik zostaną utracone.',
-                'The photo and any unsaved result will be lost.',
-              )),
+                'Zmieniona nazwa nie została zapisana. Odczyt pozostanie w archiwum.',
+                'The edited name has not been saved. The reading will stay in the archive.')
+            : _tr('Bieżące zmiany w skanerze zostaną utracone.',
+                'Your current changes in the scanner will be lost.')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -1093,13 +1101,17 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                 child: ListTile(
                   minVerticalPadding: 12,
                   leading: const Icon(Icons.history, color: _kOrange),
-                  title: Text((r.name ?? '').isEmpty
-                      ? _tr('Skan bez nazwy', 'Unnamed scan')
-                      : r.name!),
-                  subtitle: Text(
-                      '${_scanDate(r.createdAt)} · ${_tr('otwarcie bez limitu', 'no scan spent')}'),
-                  onTap: _aiBusy ? null : () => _reopenScan(r),
+                  title: Text(r.title(context)),
+                  subtitle: Text([r.details(context), r.date].where((s) => s.isNotEmpty).join(' · ')),
+                  onTap: _aiBusy ? null : () => _reopenScan(r.record),
                 ),
+              ),
+            if (_savedScans.length > 3)
+              TextButton.icon(
+                onPressed: _aiBusy ? null : _pickSavedScan,
+                icon: const Icon(Icons.history),
+                label: Text(_tr('Wszystkie skany (${_savedScans.length})',
+                    'All scans (${_savedScans.length})')),
               ),
           ],
         ],
@@ -1315,6 +1327,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                         color: _kCard,
                         child: TextField(
                           controller: _projectName,
+                          onChanged: (_) => setState(() {}),
                           // P1-13: cap project name length and strip newlines so the
                           // value is safe for clipboard, PDF watermark and AI prompts.
                           maxLength: 80,
@@ -1333,6 +1346,13 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                           ),
                         ),
                       ),
+
+                      if (_readingSaved && _isDirty)
+                        Align(alignment: Alignment.centerRight, child: TextButton.icon(
+                          icon: const Icon(Icons.save_outlined),
+                          label: Text(_tr('Zapisz nazwę w archiwum', 'Save name in archive')),
+                          onPressed: _renaming || _aiBusy ? null : _saveReadingName,
+                        )),
 
                       // ── What was read, and the one way to a cut list ───────────────
                       // This screen shows the drawing's dimensions as read, never a
@@ -1478,6 +1498,9 @@ class _TitleBlockStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final tb = scan.titleBlock;
     final chips = <(String, String)>[
+      if (tb.drawingNumber != null) (tr('Rysunek', 'Drawing'), tb.drawingNumber!),
+      if (tb.revision != null) (tr('Rewizja', 'Revision'), tb.revision!),
+      if (tb.sheet != null) (tr('Arkusz', 'Sheet'), tb.sheet!),
       if (tb.lineNumber != null) (tr('Linia', 'Line'), tb.lineNumber!),
       if (tb.pipeClass != null) (tr('Klasa', 'Class'), tb.pipeClass!),
       if (tb.material != null) (tr('Materiał', 'Material'), tb.material!),

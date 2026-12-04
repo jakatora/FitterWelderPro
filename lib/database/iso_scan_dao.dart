@@ -131,6 +131,17 @@ class IsoScanDao {
     return rows.map(IsoScanRecord.fromRow).toList();
   }
 
+  Future<bool> rename(String id, String name) async {
+    final (owner, db) = await _owned.ownerAndDb();
+    return db.transaction((txn) async {
+      owner.requireCurrent();
+      final changed = await txn.update(table, {'name': name.trim()},
+          where: _owned.where('id = ?'), whereArgs: [owner.key, id]);
+      owner.requireCurrent();
+      return changed == 1;
+    });
+  }
+
   Future<void> deleteById(String id) async {
     final (owner, db) = await _owned.ownerAndDb();
     final path = await db.transaction((txn) async {

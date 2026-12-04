@@ -353,4 +353,124 @@ void main() {
     // Nothing was spent: the counter still shows the full day.
     expect(find.textContaining('Pozostało dziś'), findsOneWidget);
   });
+  testWidgets('pełne archiwum rozróżnia rewizje, arkusze i uszkodzone wpisy',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      final dao = IsoScanDao();
+      for (var i = 0; i < 30; i++) {
+        final envelope = _envelope();
+        envelope['result']['titleBlock'].addAll({
+          'drawingNumber': 'ISO-42',
+          'revision': i == 0
+              ? 2
+              : i == 3
+                  ? 20
+                  : 3,
+          'sheet': (i % 3) + 1,
+        });
+        await dao.insert(IsoScanRecord(
+          id: 'scan-$i',
+          name: 'Łódź CH-12',
+          createdAt: i,
+          envelopeJson:
+              i == 1 ? '{"result":{"segments":"?"}}' : jsonEncode(envelope),
+        ));
+      }
+    });
+    final start = Builder(
+        builder: (ctx) => TextButton(
+            onPressed: () => Navigator.push(
+                ctx,
+                MaterialPageRoute<void>(
+                    builder: (_) => const IsoScannerScreen())),
+            child: const Text('Otwórz skaner')));
+    await tester.pumpWidget(app(Scaffold(body: start)));
+    await tester.tap(find.text('Otwórz skaner'));
+    await settle(tester);
+    final history = find.byTooltip('Zapisane skany');
+    await tester.tap(history);
+    await settle(tester);
+    final search = find.byType(TextField);
+    await tester.enterText(search, 'lodz ISO42 rew 2 arkusz 1');
+    await tester.pump();
+    expect(find.byType(ListTile), findsOneWidget);
+    expect(find.textContaining('Rew. 2 · Arkusz 1'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('scan-0')));
+    await settle(tester);
+    expect(find.text('Rewizja: 2', findRichText: true), findsOneWidget);
+    expect(find.text('Arkusz: 1', findRichText: true), findsOneWidget);
+    await tester.tap(history);
+    await settle(tester);
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('scan-1')), 400,
+        scrollable: find.byType(Scrollable).first);
+    await Scrollable.ensureVisible(tester.element(find.byKey(const ValueKey('scan-1'))), alignment: .5);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('scan-1')).hitTestable(), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('scan-1')));
+    await settle(tester);
+    expect(find.text('Tego odczytu nie da się otworzyć.'), findsOneWidget);
+    expect(find.text('Rewizja: 2', findRichText: true), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text('Otwórz skaner'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  testWidgets(
+      'zmiana nazwy blokuje zastąpienie i cofnięcie, dopóki użytkownik decyduje',
+      (tester) async {
+    tester.view.physicalSize = const Size(1050, 1700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() => IsoScanDao().insert(IsoScanRecord(
+          id: 'rys',
+          name: 'Linia CH',
+          envelopeJson: jsonEncode(_envelope()),
+          createdAt: 1,
+        )));
+    await tester.pumpWidget(app(const IsoScannerScreen()));
+    await settle(tester);
+    final name = find.byType(TextField);
+    await tester.enterText(name, 'Moja nazwa');
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text('Wyjść ze skanera?'), findsOneWidget);
+    await tester.tap(find.text('Wróć'));
+    await settle(tester);
+    final recent = find.text('Linia CH');
+    await tester.ensureVisible(recent);
+    await tester.tap(recent);
+    await settle(tester);
+    expect(find.text('Zastąpić bieżący odczyt?'), findsOneWidget);
+    await tester.tap(find.text('Wróć'));
+    await settle(tester);
+    expect(tester.widget<TextField>(name).controller!.text, 'Moja nazwa');
+    await tester.tap(recent);
+    await settle(tester);
+    await tester.tap(find.text('Porzuć'));
+    await settle(tester);
+    expect(tester.widget<TextField>(name).controller!.text, 'Linia CH');
+    await tester.enterText(name, 'Linia CH — zmiana');
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.textContaining('Zmieniona nazwa'), findsOneWidget);
+    await tester.tap(find.text('Wróć'));
+    await settle(tester);
+    final save = find.text('Zapisz nazwę w archiwum');
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await settle(tester);
+    expect(save, findsNothing);
+    final record = await tester.runAsync(() => IsoScanDao().latest());
+    expect(record!.name, 'Linia CH — zmiana');
+    expect(record.envelope, _envelope());
+    await tester.tap(find.byTooltip('Zapisane skany'));
+    await settle(tester);
+    expect(find.text('Linia CH — zmiana'), findsOneWidget);
+  });
 }

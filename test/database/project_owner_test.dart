@@ -235,11 +235,16 @@ void main() {
       await IsoScanDao().insert(r('a-$i', 100 + i));
     }
     expect(await IsoScanDao().listRecent(limit: 100), hasLength(IsoScanDao.keep));
+    expect(await IsoScanDao().rename('guest-1', 'Błędna linia'), isFalse);
+    expect(await IsoScanDao().rename('a-0', 'Usunięty arkusz'), isFalse);
+    expect(await IsoScanDao().rename('a-31', 'Nowa nazwa'), isTrue);
+    expect((await IsoScanDao().latest())!.name, 'Nowa nazwa');
     await IsoScanDao().deleteById('guest-1');
     await expectLater(IsoScanDao().insert(r('guest-1', 5)),
         throwsA(isA<AccountException>()));
 
     await seedGuestAccount();
+    expect((await IsoScanDao().latest())!.name, isNull);
     expect((await IsoScanDao().listRecent()).map((x) => x.id), ['guest-1'],
         reason: 'limit konta A nie skasował odczytu gościa');
   });
