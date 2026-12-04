@@ -3,6 +3,7 @@ import '../assistant/core/calculator_result_readback.dart';
 // ignore_for_file: prefer_const_constructors
 
 import 'package:flutter/material.dart';
+import '../services/account_service.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -313,6 +314,15 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   double? _wpsMinKjMm;
   double? _wpsMaxKjMm;
   WpsRecord? _wpsSource;
+  late final AccountService _account;
+  late int _accountRevision;
+
+  void _onAccountChanged() {
+    final next = _account.sessionRevision;
+    if (next == _accountRevision) return;
+    _accountRevision = next;
+    if (mounted) setState(_clearWpsRange);
+  }
 
   void _clearWpsRange() {
     _wpsMinCtrl.clear();
@@ -581,9 +591,10 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   /// the WPS library — the range means something only in the WPS's own
   /// convention (EN 1011-1 with η vs ASME IX without).
   Future<void> _pickWps() async {
+    final revision = _accountRevision;
     final w = await showWpsPickerSheet(context,
         currentId: _wpsSource?.id, load: widget.wpsLoader);
-    if (w == null || !mounted) return;
+    if (w == null || !mounted || revision != _accountRevision) return;
     if (w.heatInputMinKjMm == null && w.heatInputMaxKjMm == null) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(context.tr(
@@ -665,6 +676,9 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   @override
   void initState() {
     super.initState();
+    _account = AccountService.instance;
+    _accountRevision = _account.sessionRevision;
+    _account.addListener(_onAccountChanged);
     _assistantTabs = TabController(length: 2, vsync: this);
     // P2-05: rehydrate the last DN/SCH pick so the hint chip shows up
     // immediately on the Preheat tab.
@@ -673,6 +687,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
 
   @override
   void dispose() {
+    _account.removeListener(_onAccountChanged);
     _assistantTabs.dispose();
     _voltsCtrl.dispose();
     _ampsCtrl.dispose();
@@ -1000,6 +1015,15 @@ class _HeatInputScreenState extends State<HeatInputScreen>
     final IconData icon;
     final String verdictText;
     final range = _fmtRange(wpsMin, wpsMax);
+    final documentNote = switch (_wpsSource?.docStatus) {
+      WpsDocStatus.withdrawn => context.tr(
+          pl: 'WPS wycofana. Do nowej spoiny wybierz aktualną instrukcję.',
+          en: 'Withdrawn WPS. Select a current procedure for a new weld.'),
+      WpsDocStatus.preliminary => context.tr(
+          pl: 'Instrukcja wstępna (pWPS). Sprawdź zatwierdzoną WPS przed spawaniem produkcyjnym.',
+          en: 'Preliminary procedure (pWPS). Check the approved WPS before production welding.'),
+      _ => null,
+    };
     switch (verdict) {
       case WpsRangeVerdict.notSet when hi == null:
         okColour = _kTextMut;
@@ -1021,6 +1045,13 @@ class _HeatInputScreenState extends State<HeatInputScreen>
         verdictText = context.tr(
           pl: 'Sprawdź zakres WPS — wpisz poprawne granice, min ≤ max i max > 0.',
           en: 'Check the WPS range — enter valid limits with min ≤ max and max > 0.',
+        );
+      case WpsRangeVerdict.inRange when documentNote != null:
+        okColour = _kGold;
+        icon = Icons.info_outline;
+        verdictText = context.tr(
+          pl: 'Energia w granicach dokumentu ($range). $documentNote',
+          en: 'Energy is within the document limits ($range). $documentNote',
         );
       case WpsRangeVerdict.inRange:
         okColour = _kGreen;
@@ -1271,6 +1302,11 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                     style: const TextStyle(
                         fontSize: 11, color: _kTextSec, height: 1.4),
                   ),
+                ),
+              if (documentNote != null && verdict != WpsRangeVerdict.inRange)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(documentNote, style: const TextStyle(color: _kTextSec)),
                 ),
             ],
           ),

@@ -116,31 +116,6 @@ class _WpsLibraryPageState extends State<_WpsLibrary>
     });
   }
 
-  List<WpsRecord> get _visible {
-    final q = _search.text.trim().toLowerCase();
-    if (q.isEmpty) return _all;
-    return _all.where((w) {
-      final hay = [
-        w.wpsNo,
-        w.revision,
-        w.pqrRef,
-        w.processes,
-        w.materialGroup,
-        w.filler,
-        w.positions,
-        encodeJointKinds(w.jointKinds),
-        w.shieldingGas,
-        w.backingGas,
-        w.standard.labelPl,
-        w.standard.labelEn,
-        w.docStatus.labelPl,
-        w.docStatus.labelEn,
-        w.notes,
-      ].join(' ').toLowerCase();
-      return q.split(RegExp(r'\s+')).every(hay.contains);
-    }).toList();
-  }
-
   void _snack(String pl, String en) {
     if (!mounted || !widget.session.isCurrent) return;
     ScaffoldMessenger.of(context)
@@ -357,7 +332,7 @@ class _WpsLibraryPageState extends State<_WpsLibrary>
 
   @override
   Widget build(BuildContext context) {
-    final visible = _visible;
+    final visible = filterWpsRecords(_all, _search.text);
     return Scaffold(
       appBar: workshopAppBar(context,
         title: Text(context.tr(pl: 'Biblioteka WPS', en: 'WPS library')),

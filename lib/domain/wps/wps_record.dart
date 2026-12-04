@@ -94,6 +94,32 @@ String? _nullableText(Object? v) {
   return t.isEmpty ? null : t;
 }
 
+List<WpsRecord> filterWpsRecords(List<WpsRecord> records, String query) {
+  final q = query.trim().toLowerCase();
+  if (q.isEmpty) return records;
+  final terms = q.split(RegExp(r'\s+'));
+  return records.where((w) {
+    final hay = [
+      w.wpsNo,
+      w.revision,
+      w.pqrRef,
+      w.processes,
+      w.materialGroup,
+      w.filler,
+      w.positions,
+      encodeJointKinds(w.jointKinds),
+      w.shieldingGas,
+      w.backingGas,
+      w.standard.labelPl,
+      w.standard.labelEn,
+      w.docStatus.labelPl,
+      w.docStatus.labelEn,
+      w.notes,
+    ].join(' ').toLowerCase();
+    return terms.every(hay.contains);
+  }).toList();
+}
+
 class WpsRecord {
   final String id;
 

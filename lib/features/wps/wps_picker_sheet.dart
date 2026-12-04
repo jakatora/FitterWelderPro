@@ -12,6 +12,7 @@ import '../../domain/welding/heat_input.dart';
 import '../../domain/wps/wps_record.dart';
 import '../../i18n/app_language.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/account_session_popup.dart';
 import '../qualification/form_bits.dart' show formatDecimalField;
 import 'wps_library_page.dart';
 
@@ -23,21 +24,23 @@ Future<WpsRecord?> showWpsPickerSheet(
   String? currentId,
   WpsLoader? load,
 }) =>
-    showModalBottomSheet<WpsRecord>(
+    showOwnerBoundBottomSheet<WpsRecord>(
       context: context,
       isScrollControlled: true,
       backgroundColor: kCard,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => SafeArea(
-        child: ConstrainedBox(
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+        child: SafeArea(
+            child: ConstrainedBox(
           constraints:
               BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.75),
           child: WpsPickerList(
             currentId: currentId,
             load: load ?? () => WpsDao().listAll(),
           ),
-        ),
+        )),
       ),
     );
 
@@ -61,11 +64,9 @@ String wpsSummaryLine(WpsRecord w, {required bool en}) {
   };
   return [
     if (w.docStatus == WpsDocStatus.preliminary) 'pWPS',
-    if (w.docStatus == WpsDocStatus.withdrawn)
-      en ? 'WITHDRAWN' : 'WYCOFANA',
+    if (w.docStatus == WpsDocStatus.withdrawn) en ? 'WITHDRAWN' : 'WYCOFANA',
     if (w.processes.trim().isNotEmpty) w.processes.trim(),
-    if (w.materialGroup.trim().isNotEmpty)
-      '${en ? 'gr.' : 'gr.'} ${w.materialGroup.trim()}',
+    if (w.materialGroup.trim().isNotEmpty) 'gr. ${w.materialGroup.trim()}',
     if (t.isNotEmpty) 't $t mm',
     if (d.isNotEmpty) 'D $d mm',
     if (w.positions.trim().isNotEmpty) w.positions.trim(),
@@ -85,6 +86,13 @@ class WpsPickerList extends StatefulWidget {
 
 class _WpsPickerListState extends State<WpsPickerList> {
   late Future<List<WpsRecord>> _future = widget.load();
+  final _query = TextEditingController();
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
 
   Future<void> _openLibrary() async {
     await Navigator.of(context).push<void>(
@@ -96,115 +104,130 @@ class _WpsPickerListState extends State<WpsPickerList> {
   @override
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            context.tr(pl: 'WPS z Biblioteki WPS', en: 'WPS from the library'),
-            style: const TextStyle(
-                color: kArc, fontSize: 15, fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 10),
-          Flexible(
-            child: FutureBuilder<List<WpsRecord>>(
-              future: _future,
-              builder: (_, snap) {
-                if (snap.hasError) {
-                  return Text(
-                      context.tr(
-                          pl: 'Nie udało się wczytać Biblioteki WPS.',
-                          en: 'Failed to load the WPS library.'),
-                      style: const TextStyle(color: kFail));
-                }
-                if (!snap.hasData) {
-                  return const Padding(
-                    padding: EdgeInsets.all(24),
-                    child:
-                        Center(child: CircularProgressIndicator(color: kArc)),
-                  );
-                }
-                final list = snap.data!;
-                if (list.isEmpty) {
-                  return Text(
-                    context.tr(
-                      pl: 'Biblioteka WPS jest pusta. Dodaj WPS (ręcznie albo '
-                          'z pliku od koordynatora) — potem wybierzesz ją '
-                          'tutaj. Numer możesz też wpisać ręcznie.',
-                      en: 'The WPS library is empty. Add a WPS (by hand or '
-                          'from a file from your coordinator) — then pick it '
-                          'here. You can also type the number by hand.',
-                    ),
-                    style: const TextStyle(color: kTextMut),
-                  );
-                }
-                return ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: list.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 6),
-                  itemBuilder: (_, i) {
-                    final w = list[i];
-                    final selected = w.id == widget.currentId;
-                    final summary = wpsSummaryLine(w, en: en);
-                    return InkWell(
-                      onTap: () => Navigator.pop(context, w),
-                      borderRadius: BorderRadius.circular(10),
-                      child: Container(
-                        constraints:
-                            const BoxConstraints(minHeight: kMinTapTarget),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: selected ? kArc.withValues(alpha: 0.12) : kBg,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: selected ? kArc : kBorder),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(w.displayName,
-                                style: const TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w800,
-                                    color: kText)),
-                            if (summary.isNotEmpty)
-                              Text(summary,
-                                  style: const TextStyle(
-                                      fontSize: 12, color: kTextSec)),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                );
-              },
+    return FutureBuilder<List<WpsRecord>>(
+      future: _future,
+      builder: (context, snap) {
+        final records = snap.data ?? const <WpsRecord>[];
+        final matches = filterWpsRecords(records, _query.text);
+        return CustomScrollView(
+          shrinkWrap: true,
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+              sliver: SliverToBoxAdapter(
+                  child: Row(children: [
+                Expanded(
+                    child: Text(context.tr(pl: 'Wybierz WPS', en: 'Pick WPS'),
+                        style: Theme.of(context).textTheme.titleMedium)),
+                IconButton(
+                    tooltip:
+                        context.tr(pl: 'Biblioteka WPS', en: 'WPS library'),
+                    onPressed: _openLibrary,
+                    icon: const Icon(Icons.library_books_outlined)),
+                CloseButton(onPressed: () => Navigator.pop(context)),
+              ])),
             ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: TextButton.icon(
-                  style: TextButton.styleFrom(
-                      minimumSize: const Size(kMinTapTarget, kMinTapTarget)),
-                  onPressed: _openLibrary,
-                  icon: const Icon(Icons.library_books_outlined, size: 20),
-                  label:
-                      Text(context.tr(pl: 'Biblioteka WPS', en: 'WPS library')),
-                ),
+            if (records.length > 1)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                sliver: SliverToBoxAdapter(
+                    child: TextField(
+                  key: const ValueKey('wps-picker-search'),
+                  controller: _query,
+                  textInputAction: TextInputAction.search,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search),
+                    hintText: context.tr(
+                        pl: 'Numer, proces lub pozycja',
+                        en: 'Number, process or position'),
+                    suffixIcon: _query.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: context.tr(pl: 'Wyczyść', en: 'Clear'),
+                            onPressed: () => setState(_query.clear),
+                            icon: const Icon(Icons.clear)),
+                  ),
+                )),
               ),
-              TextButton(
-                style: TextButton.styleFrom(
-                    minimumSize: const Size(kMinTapTarget, kMinTapTarget)),
-                onPressed: () => Navigator.pop(context),
-                child: Text(context.tr(pl: 'Anuluj', en: 'Cancel')),
+            if (snap.hasError || !snap.hasData || matches.isEmpty)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
+                sliver: SliverToBoxAdapter(
+                    child: snap.hasError
+                        ? TextButton.icon(
+                            onPressed: () =>
+                                setState(() => _future = widget.load()),
+                            icon: const Icon(Icons.refresh),
+                            label: Text(context.tr(
+                                pl: 'Nie udało się odczytać WPS. Ponów',
+                                en: 'Could not load WPSs. Retry')))
+                        : !snap.hasData
+                            ? const Center(child: CircularProgressIndicator())
+                            : Text(records.isEmpty
+                                ? context.tr(
+                                    pl:
+                                        'Biblioteka WPS jest pusta. Otwórz bibliotekę, aby dodać instrukcję.',
+                                    en:
+                                        'Your WPS library is empty. Open the library to add a procedure.')
+                                : context.tr(
+                                    pl: 'Brak pasujących WPS',
+                                    en: 'No matching WPS'))),
+              )
+            else
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                sliver: SliverList.builder(
+                    itemCount: matches.length,
+                    itemBuilder: (_, i) {
+                      final w = matches[i];
+                      final selected = w.id == widget.currentId;
+                      final summary = wpsSummaryLine(w, en: en);
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Semantics(
+                            selected: selected,
+                            button: true,
+                            child: InkWell(
+                              key: ValueKey('wps-pick-${w.id}'),
+                              onTap: () => Navigator.pop(context, w),
+                              borderRadius: BorderRadius.circular(10),
+                              child: Container(
+                                constraints: const BoxConstraints(
+                                    minHeight: kMinTapTarget),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 12, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: selected
+                                      ? kArc.withValues(alpha: 0.12)
+                                      : kBg,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                      color: selected ? kArc : kBorder),
+                                ),
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(w.displayName,
+                                          style: const TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w800,
+                                              color: kText)),
+                                      if (summary.isNotEmpty)
+                                        Text(summary,
+                                            style: const TextStyle(
+                                                fontSize: 12, color: kTextSec)),
+                                    ]),
+                              ),
+                            )),
+                      );
+                    }),
               ),
-            ],
-          ),
-        ],
-      ),
+          ],
+        );
+      },
     );
   }
 }
