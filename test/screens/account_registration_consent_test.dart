@@ -8,6 +8,9 @@ import 'package:http/testing.dart';
 import 'package:cut_list_app/screens/account_screen.dart';
 import 'package:cut_list_app/services/account_service.dart';
 import 'package:cut_list_app/services/chat_service.dart';
+import 'package:cut_list_app/services/user_profile.dart';
+import 'package:cut_list_app/services/legal_consent.dart';
+import 'package:cut_list_app/widgets/community_gate.dart';
 import 'package:cut_list_app/feedback/feedback_consent.dart';
 import 'package:cut_list_app/legal/legal_texts.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
@@ -89,6 +92,11 @@ void main() {
               ? matches(RegExp(r'^FWP-[0-9a-f]{12}$'))
               : equals(chosenName));
       expect(await ChatService.instance.getNickname(), stored);
+      expect(await UserProfileService.instance.get(), isNull);
+      await LegalConsent.instance.accept();
+      final accountContext = t.element(find.byType(AccountScreen));
+      expect(await ensureCommunityAccess(accountContext), isTrue);
+      expect(find.byType(AccountScreen), findsOneWidget);
       expect(jsonDecode(requests.single.body)['legalVersion'], kLegalVersion);
       expect(account.account!['id'], 'fixture-account');
       await t.pumpAndSettle();
