@@ -5173,11 +5173,15 @@ class _IsoState extends State<_IsoNotebookContent>
         visited.add(active);
         final other = (active.a - current).distance < tol ? active.b : active.a;
         final row = _checkedCuts[active]!;
-        final cut = row.issue == null ? row.breakdown!.cutMm : double.nan;
         final dn = _inferredDnFor(active);
-        final cutStr = cut.isFinite && cut >= 0 ? '${_fmtMm(cut)} mm' : '—';
-        out.add('    ${isPl ? "Rura" : "Pipe"} ${sequenceNumbers[active]}'
-            '${dn != null ? " · DN $dn" : ""} · CUT $cutStr');
+        final issue = row.issue;
+        final status = active.calc?.isReference == true
+            ? '${isPl ? "Odniesienie" : "Reference"} ${active.calc!.iso}'
+            : issue != null
+                ? (isPl ? issue.pl : issue.en)
+                : 'CUT ${_fmtMm(row.breakdown!.cutMm)} mm';
+        final label = sketchPipeLabel(sequenceNumbers[active]!);
+        out.add('    $label${dn != null ? " · DN $dn" : ""} · $status');
         final comp = compAt(other);
         if (comp != null) {
           final name = compName(comp.t, isPl);
@@ -7955,8 +7959,11 @@ class _Painter extends CustomPainter {
     // Axis label on every pipe — small chip at midpoint, opposite side from
     // the dimension chip if the segment has one. Off-axis lines get a warning
     // colour to flag drafting errors (sloped pipes are rare in iso).
+    var pipeNumber = 0;
     for (final it in items) {
-      if (it is _Seg && it.t == _Tool.pipe) _drawAxisTag(canvas, it);
+      if (it is _Seg && it.t == _Tool.pipe) {
+        _drawAxisTag(canvas, it, ++pipeNumber);
+      }
     }
     for (final it in items) {
       if (it is _Seg && it.calc != null) _drawDim(canvas, it);
@@ -8163,15 +8170,15 @@ class _Painter extends CustomPainter {
   /// Tiny coloured chip with the axis Roman numeral ("I", "II", "III") so the
   /// monter sees at a glance which 3D direction this pipe runs in. Drawn on
   /// the opposite side from the dim chip to avoid overlap.
-  void _drawAxisTag(Canvas canvas, _Seg seg) {
+  void _drawAxisTag(Canvas canvas, _Seg seg, int pipeNumber) {
     final axis = _hasSpatialSlope(seg) ? _Axis.off : _classifyAxis(seg.a, seg.b);
     final mid = (seg.a + seg.b) / 2;
     final d = seg.b - seg.a;
     final len = d.distance;
-    if (len < s * 0.6) return; // too short to bother
+    if (len == 0 || (!printMode && len < s * 0.6)) return;
     final norm = Offset(-d.dy / len, d.dx / len);
-    // Sit on the same side as the dim chip if there's no dim, otherwise flip.
-    final side = seg.calc != null ? -1.0 : 1.0;
+    // On paper, keep the identifiers in one lane even if a measurement is missing.
+    final side = printMode || seg.calc != null ? -1.0 : 1.0;
     final pos = mid + norm * 15 * side;
 
     final color = seg.spatialDirection != null && axis == _Axis.off ? cs.secondary : switch (axis) {
@@ -8180,12 +8187,14 @@ class _Painter extends CustomPainter {
       _Axis.iii => const Color(0xFFE8C14B), // gold
       _Axis.off => cs.error,
     };
-    final text = _pipeAxisTagText(seg, mapping);
+    final axisText = _pipeAxisTagText(seg, mapping);
+    final text = printMode ? '${sketchPipeLabel(pipeNumber)} · $axisText' : axisText;
+    final ink = printMode ? Color.alphaBlend(Colors.black54, color) : color;
     final tp = TextPainter(
       text: TextSpan(
         text: text,
         style: TextStyle(fontFamily: kWorkshopFontFamily, 
-          color: color,
+          color: ink,
           fontSize: 10,
           fontWeight: FontWeight.w900,
           letterSpacing: 0.5,
@@ -8198,12 +8207,12 @@ class _Painter extends CustomPainter {
     final rr = RRect.fromRectAndRadius(rect, const Radius.circular(4));
     canvas.drawRRect(
       rr,
-      Paint()..color = color.withValues(alpha: 0.14),
+      Paint()..color = printMode ? Colors.white : color.withValues(alpha: 0.14),
     );
     canvas.drawRRect(
       rr,
       Paint()
-        ..color = color.withValues(alpha: 0.45)
+        ..color = ink.withValues(alpha: printMode ? 0.65 : 0.45)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 0.8,
     );

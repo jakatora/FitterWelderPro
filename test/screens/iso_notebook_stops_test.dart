@@ -273,6 +273,11 @@ void main() {
     await t.tap(find.text('Szczegóły szkicu'));await t.pumpAndSettle();
     final details=t.widget<SelectableText>(find.byType(SelectableText)).data!;
     expect(details,contains('Potwierdzone odcinki: 1/2'));
+    final route = details.split('Kolejność czytania trasy').last;
+    expect(route, contains('R1 · CUT 1000 mm'));
+    expect(route, contains('R2 · brak wymiaru'));
+    expect(route, contains('R3 · Odniesienie (250)'));
+    expect(route, isNot(contains('CUT —')));
   });
 
   testWidgets('R012 wskazuje właściwy odcinek szkicu i pozwala go zmierzyć', (t) async {
