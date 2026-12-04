@@ -75,14 +75,16 @@ String _localizedNum(String raw) => AppLanguageController.isEnglish
     : raw.replaceAll('.', ',');
 
 class WeldJournalScreen extends StatelessWidget {
-  const WeldJournalScreen({super.key});
+  const WeldJournalScreen({super.key, this.initialFilter = const WeldJournalFilter()});
+  final WeldJournalFilter initialFilter;
   @override
   Widget build(BuildContext context) => JournalAccountView(
-      builder: (context, session) => _JournalScreen(session: session));
+      builder: (context, session) => _JournalScreen(session: session, initialFilter: initialFilter));
 }
 
 class _JournalScreen extends StatefulWidget {
-  const _JournalScreen({required this.session});
+  const _JournalScreen({required this.session, required this.initialFilter});
+  final WeldJournalFilter initialFilter;
   final JournalViewSession session;
   @override
   State<_JournalScreen> createState() => _WeldJournalScreenState();
@@ -106,8 +108,8 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
   /// Coupon log rows by id (deleted included) — the live coupon link.
   /// `null` when the log could not be read.
   Map<String, CouponEntry>? _coupons;
-  WeldJournalFilter _filter = const WeldJournalFilter();
-  final _query = TextEditingController();
+  late WeldJournalFilter _filter = widget.initialFilter;
+  late final _query = TextEditingController(text: _filter.query);
   String _lastWeldId = '';
   int _loadVersion = 0;
   bool _loading = true;

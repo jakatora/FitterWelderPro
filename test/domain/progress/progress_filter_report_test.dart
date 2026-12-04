@@ -14,6 +14,15 @@ import 'package:cut_list_app/domain/weld_journal/weld_ndt.dart';
 import '../../support/weld_fixtures.dart';
 
 void main() {
+  test('okno raportu zawiera 31 dat z kalendarza podczas zmiany czasu', () {
+    final range = DayRange(DateTime(2026, 3, 8), DateTime(2026, 4, 8));
+    expect(range.days, 32);
+    final chart = chartWindow(range: range, today: range.to);
+    expect(chart.from, DateTime(2026, 3, 9));
+    expect(chart.days, 31);
+    expect(dailySeries([], chart), hasLength(31));
+  });
+
   // Środa 2026-10-14.
   final today = DateTime(2026, 10, 14, 9);
 

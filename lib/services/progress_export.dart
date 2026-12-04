@@ -216,7 +216,7 @@ class ProgressExport {
                 [
                   dayLabel(d.day, en: en),
                   '${d.welds}',
-                  progressNum(d.di, en: en),
+                  progressDi(d.di, en: en, missingDiameters: d.missingDiameters, withUnit: false),
                 ]
             ],
             rightAligned: const {1, 2},
@@ -238,8 +238,7 @@ class ProgressExport {
                 [
                   w.isUnstamped ? (en ? 'no stamp' : 'bez stempla') : w.stamp,
                   '${w.welds}${w.sharedWelds == 0 ? '' : ' (${w.sharedWelds})'}',
-                  progressDi(w.diShare, en: en, approx: w.diApprox)
-                      .replaceAll(' DI', ''),
+                  progressDi(w.diShare, en: en, approx: w.diApprox, missingDiameters: w.missingDiameters, withUnit: false),
                   '${w.quality.r1} / ${w.quality.r2plus}',
                   '${w.quality.volumetricRejected} / '
                       '${w.quality.volumetricExamined}',
@@ -250,8 +249,7 @@ class ProgressExport {
               [
                 en ? 'Crew (each weld once)' : 'Brygada (każda spoina raz)',
                 '${s.welds}',
-                progressDi(s.di, en: en, approx: s.diApprox)
-                    .replaceAll(' DI', ''),
+                progressDi(s.di, en: en, approx: s.diApprox, missingDiameters: s.noOdWelds, withUnit: false),
                 '${s.crew.r1} / ${s.crew.r2plus}',
                 '${s.crew.volumetricRejected} / ${s.crew.volumetricExamined}',
                 s.crew.repairRatePct == null

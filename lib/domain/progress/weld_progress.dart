@@ -117,7 +117,11 @@ class DayProgress {
   final DateTime day;
   final int welds;
   final double di;
-  const DayProgress(this.day, {this.welds = 0, this.di = 0});
+  final int missingDiameters;
+  const DayProgress(this.day, {this.welds = 0, this.di = 0, this.missingDiameters = 0});
+
+  DayProgress addWeld(WeldDi? size) => DayProgress(day, welds: welds + 1,
+      di: di + (size?.inches ?? 0), missingDiameters: missingDiameters + (size == null ? 1 : 0));
 }
 
 /// Jeden spawacz.
@@ -139,6 +143,7 @@ class WelderProgress {
 
   /// Część DI z OD spoza tabeli (≈).
   final bool diApprox;
+  final int missingDiameters;
 
   final QualityCounts quality;
 
@@ -149,6 +154,7 @@ class WelderProgress {
     required this.weldsShare,
     required this.diShare,
     required this.diApprox,
+    this.missingDiameters = 0,
     required this.quality,
   });
 
@@ -236,6 +242,7 @@ class _WelderAcc {
   int welds = 0, shared = 0, r1 = 0, r2plus = 0, vol = 0, volNok = 0;
   double share = 0, di = 0;
   bool approx = false;
+  int missingDiameters = 0;
   _WelderAcc(this.stamp);
 }
 
@@ -251,7 +258,7 @@ ProgressSummary summarizeProgress(Iterable<WeldEntry> entries) {
   var approx = 0, noOd = 0, undated = 0;
   var ok = 0, nok = 0, pending = 0, other = 0;
   var r1 = 0, r2plus = 0, vol = 0, volNok = 0;
-  final days = <DateTime, (int, double)>{};
+  final days = <DateTime, DayProgress>{};
   final welders = <String, _WelderAcc>{};
 
   for (final e in live) {
@@ -277,8 +284,7 @@ ProgressSummary summarizeProgress(Iterable<WeldEntry> entries) {
     if (day == null) {
       undated++;
     } else {
-      final prev = days[day] ?? (0, 0.0);
-      days[day] = (prev.$1 + 1, prev.$2 + inches);
+      days[day] = (days[day] ?? DayProgress(day)).addWeld(d);
     }
     final eR1 = _r1(e), eR2 = _r2plus(e);
     final eVol = weldVolumetricExaminedEver(e);
@@ -293,6 +299,7 @@ ProgressSummary summarizeProgress(Iterable<WeldEntry> entries) {
     for (final s in stamps) {
       final a = welders.putIfAbsent(s.toLowerCase(), () => _WelderAcc(s));
       a.welds++;
+      if (d == null) a.missingDiameters++;
       if (stamps.length > 1) a.shared++;
       a.share += part;
       a.di += inches * part;
@@ -319,6 +326,7 @@ ProgressSummary summarizeProgress(Iterable<WeldEntry> entries) {
         weldsShare: a.share,
         diShare: a.di,
         diApprox: a.approx,
+        missingDiameters: a.missingDiameters,
         quality: QualityCounts(
           welds: a.welds,
           repairs: byWelder[a.stamp.toLowerCase()]?.repairs ?? 0,
@@ -340,10 +348,7 @@ ProgressSummary summarizeProgress(Iterable<WeldEntry> entries) {
       return x.stamp.toLowerCase().compareTo(y.stamp.toLowerCase());
     });
 
-  final dayList = [
-    for (final e in days.entries)
-      DayProgress(e.key, welds: e.value.$1, di: e.value.$2),
-  ]..sort((a, b) => a.day.compareTo(b.day));
+  final dayList = days.values.toList()..sort((a, b) => a.day.compareTo(b.day));
 
   return ProgressSummary(
     welds: live.length,
@@ -390,6 +395,7 @@ class ProgressPace {
 
   final int welds;
   final double di;
+  final int missingDiameters;
 
   const ProgressPace({
     required this.from,
@@ -398,6 +404,7 @@ class ProgressPace {
     required this.requestedDays,
     required this.welds,
     required this.di,
+    this.missingDiameters = 0,
   });
 
   double get weldsPerDay => workingDays == 0 ? 0 : welds / workingDays;
@@ -432,10 +439,13 @@ ProgressPace? computePace(
   if (start.isAfter(end)) return null;
   var welds = 0;
   var di = 0.0;
+  var missing = 0;
   for (final (d, e) in dated) {
     if (d.isBefore(start) || d.isAfter(end)) continue;
     welds++;
-    di += weldDiameterInches(e)?.inches ?? 0;
+    final size = weldDiameterInches(e);
+    if (size == null) missing++;
+    di += size?.inches ?? 0;
   }
   final days = math.max(1, week.countWorkingDays(start, end));
   return ProgressPace(
@@ -443,6 +453,7 @@ ProgressPace? computePace(
     to: end,
     workingDays: days,
     requestedDays: n,
+    missingDiameters: missing,
     welds: welds,
     di: di,
   );

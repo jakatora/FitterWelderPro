@@ -1,3 +1,4 @@
+import 'dart:async';
 // Ekran „Postęp robót" na prawdziwej bazie testowej: pusty dziennik → jedno
 // dotknięcie do dziennika spoin; spoiny wpisane przez DAO → DI dziś /
 // w tygodniu, warsztat/obiekt, pakiet, spawacze bez podwójnego liczenia,
@@ -40,6 +41,14 @@ class _FailingScopeStore extends ProgressScopeStore {
       String project, String testPackage, ProgressScope scope) async {
     throw StateError('disk unavailable');
   }
+}
+
+class _DelayedScopeStore extends ProgressScopeStore {
+  final second = Completer<ProgressScope>();
+
+  @override
+  Future<ProgressScope> load(String project, String testPackage) =>
+      project == 'Inny' ? second.future : Future.value(const ProgressScope(total: 40));
 }
 
 /// Środa 2026-10-14, po południu.
@@ -126,6 +135,73 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({
         kLastWeldProjectPrefsKey: 'Blok 4',
       }));
+
+  testWidgets('brak OD prowadzi do właściwej spoiny, po uzupełnieniu wraca prognoza DI', (tester) async {
+    await _clear(tester);
+    await tester.runAsync(() async {
+      final dao = WeldJournalDao();
+      for (final (id, project, number, od) in [('one', 'Blok 4', 'W-001', '60.3'),
+          ('two', 'Blok 4', 'W-002', ''), ('other', 'Drugi', 'W-002', '')]) {
+        await dao.insert(weld(id, project: project, weldNo: number, date: '2026-10-14', iso: 'ISO-A12').copyWith(od: od), by: 'JK-12');
+      }
+    });
+    await _pump(tester);
+    expect(_inTotal('2'), findsOneWidget);
+    expect(_inTotal('Spoiny z podaną średnicą: 1 z 2'), findsOneWidget);
+    final scope = find.widgetWithText(TextField, 'Zakres do wykonania');
+    await _scrollTo(tester, scope);
+    await tester.enterText(scope, '12'); await _settle(tester); await tester.pumpAndSettle();
+    final link = find.byKey(const ValueKey('progress-find-missing-od'));
+    await _scrollTo(tester, link);
+    expect(find.text('Pokaż W-002 w dzienniku'), findsOneWidget);
+    expect(find.byKey(const ValueKey('progress-forecast-finish')), findsNothing);
+    await tester.tap(link); await _settle(tester); await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byKey(const ValueKey('weld-journal-search'))).controller!.text, 'W-002');
+    expect(find.text('Znalezione spoiny: 1'), findsOneWidget);
+    await tester.tap(find.text('W-002').last); await _settle(tester); await tester.pumpAndSettle();
+    final od = find.widgetWithText(TextField, 'OD (mm)');
+    if (od.evaluate().isEmpty) {
+      final joint = find.text('Złącze i materiał');
+      await tester.ensureVisible(joint); await tester.tap(joint); await tester.pumpAndSettle();
+    }
+    await tester.ensureVisible(od); await tester.enterText(od, '114,3'); await tester.pumpAndSettle();
+    final save = find.text('Zapisz').last;
+    await tester.ensureVisible(save); await tester.tap(save); await _settle(tester); await tester.pumpAndSettle();
+    final saved = (await tester.runAsync(() => WeldJournalDao().listAll()))!;
+    expect(double.parse(saved.singleWhere((w) => w.id == 'two').od.replaceAll(',', '.')), 114.3);
+    expect(saved.singleWhere((w) => w.id == 'other').od, isEmpty);
+    await _settle(tester);
+    await tester.pumpAndSettle();
+    expect(find.byType(WeldJournalScreen), findsOneWidget);
+    final back = find.byType(BackButton);
+    await tester.tap(back);
+    await tester.pump(const Duration(milliseconds: 350));
+    await _settle(tester);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('progress-list')), findsOneWidget);
+    final pct = find.byKey(const ValueKey('progress-forecast-pct'));
+    await _scrollTo(tester, pct);
+    expect(find.descendant(of: pct, matching: find.text('50%'), matchRoot: true), findsOneWidget);
+    expect(link, findsNothing);
+  });
+
+  testWidgets('zmiana okresu podczas odczytu projektu zachowuje zakres nowego projektu', (tester) async {
+    await _clear(tester);
+    await _seed(tester);
+    final store = _DelayedScopeStore();
+    await _pump(tester, store: store);
+    await tester.tap(find.byKey(const ValueKey('progress-project-Blok 4')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Inny').last);
+    await tester.pump(const Duration(milliseconds: 350));
+    final period = find.byKey(const ValueKey('progress-period-week'));
+    await tester.ensureVisible(period); await tester.tap(period); await tester.pump();
+    store.second.complete(const ProgressScope(unit: ScopeUnit.welds, total: 17));
+    await _settle(tester); await tester.pumpAndSettle();
+    final scope = find.widgetWithText(TextField, 'Zakres do wykonania');
+    await _scrollTo(tester, scope);
+    expect(tester.widget<TextField>(scope).controller!.text, '17');
+  });
 
   testWidgets('błąd zapisu zakresu jest widoczny na ekranie', (tester) async {
     await _clear(tester);

@@ -8,6 +8,24 @@ import 'package:cut_list_app/domain/progress/progress_forecast.dart';
 import 'package:cut_list_app/domain/progress/work_calendar.dart';
 
 void main() {
+  test('brak OD wstrzymuje datę wyłącznie w prognozie DI; zakres spoza kalendarza jest jawny', () {
+    ProgressForecast forecast(ScopeUnit unit, double total, double pace) =>
+        computeForecast(unit: unit, done: 2, total: total, pacePerDay: pace,
+          today: DateTime(2026, 12, 4), todayLogged: true, week: const WorkWeek(),
+          due: DateTime(2026, 12, 10), missingDiameters: 1);
+    final di = forecast(ScopeUnit.di, 12, 2);
+    expect(di.incompleteDi, isTrue);
+    expect(di.finish, isNull); expect(di.onTrack, isNull); expect(di.requiredPerDay, isNull);
+    expect(forecast(ScopeUnit.welds, 12, 2).finish, DateTime(2026, 12, 11));
+    final distant = forecast(ScopeUnit.welds, 1e99, 0.00001);
+    expect(distant.outsideCalendar, isTrue); expect(distant.finish, isNull);
+  });
+  test('duży zakres prefabrykacji zachowuje poprawny dzień tygodnia', () {
+    const week = WorkWeek();
+    final friday = DateTime(2026, 12, 4);
+    expect(week.nthWorkingDayAfter(friday, 100000), DateTime(2410, 3, 26));
+  });
+
   group('kalendarz dni roboczych', () {
     const week = WorkWeek();
     const sat = WorkWeek(saturdays: true);

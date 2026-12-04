@@ -46,12 +46,14 @@ class ProgressDailyChart extends StatelessWidget {
   Widget build(BuildContext context) {
     final total = days.fold<double>(0, (s, d) => s + _value(d));
     final unit = showDi ? 'DI' : (en ? 'welds' : 'spoin');
+    final missing = showDi ? days.fold<int>(0, (n, d) => n + d.missingDiameters) : 0;
+    final amount = showDi ? progressDi(total, en: en, missingDiameters: missing) : '${progressNum(total, en: en)} $unit';
     final semantics = days.isEmpty
         ? ''
         : '${en ? 'Daily chart' : 'Wykres dzienny'}: '
             '${dayLabel(days.first.day, en: en)} – '
             '${dayLabel(days.last.day, en: en)}, '
-            '${progressNum(total, en: en)} $unit';
+            '$amount';
     return Semantics(
       label: semantics,
       child: SizedBox(

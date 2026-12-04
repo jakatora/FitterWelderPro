@@ -21,7 +21,7 @@ import '../../domain/weld_journal/weld_dates.dart';
 import '../../domain/weld_journal/weld_defaults.dart' show loadLastWeldProject;
 import '../../domain/weld_journal/weld_entry.dart';
 import '../../i18n/app_language.dart';
-import '../../screens/weld_journal_screen.dart' show WeldJournalScreen;
+import '../../screens/weld_journal_screen.dart' show WeldJournalScreen, WeldJournalFilter;
 import '../../services/progress_export.dart';
 import '../../services/progress_scope_store.dart';
 import '../../theme/app_theme.dart';
@@ -126,10 +126,13 @@ class _ProgressPageState extends State<_ProgressBody>
       if (matches.isEmpty) return {'project'};
       project = matches.first;
     }
+    final revision = ++_scopeRevision;
     final scope = await widget.store.load(project, '');
-    if (!mounted) return fields.keys.toSet();
+    if (!mounted || !widget.session.isCurrent || revision != _scopeRevision) return fields.keys.toSet();
     setState(() {
       _all = all;
+      _scopeLoading = false;
+      _loading = false;
       _filter = ProgressFilter(project: project, period: ProgressPeriod.today);
       _scope = scope;
       _failed = false;
@@ -147,6 +150,8 @@ class _ProgressPageState extends State<_ProgressBody>
   bool _chartDi = true;
   bool _sortByRepairs = false;
   bool _loading = true;
+  bool _scopeLoading = false;
+  int _scopeRevision = 0;
   bool _failed = false;
   bool _exporting = false;
 
@@ -161,6 +166,8 @@ class _ProgressPageState extends State<_ProgressBody>
   }
 
   Future<void> _load({bool first = false}) async {
+    final revision = ++_scopeRevision;
+    if (!_loading) setState(() => _loading = true);
     var failed = false;
     var all = const <WeldEntry>[];
     try {
@@ -182,12 +189,13 @@ class _ProgressPageState extends State<_ProgressBody>
     }
     filter = _validated(filter, all);
     final scope = await widget.store.load(filter.project, filter.testPackage);
-    if (!mounted || !widget.session.isCurrent) return;
+    if (!mounted || !widget.session.isCurrent || revision != _scopeRevision) return;
     setState(() {
       _all = all;
       _failed = failed;
       _filter = filter;
       _scope = scope;
+      _scopeLoading = false;
       _loading = false;
     });
     if (!failed) markReady();
@@ -218,14 +226,23 @@ class _ProgressPageState extends State<_ProgressBody>
           testPackage: testPackage ?? _filter.testPackage,
         ),
         _all);
-    setState(() => _filter = next);
+    if (next.project == _filter.project && next.testPackage == _filter.testPackage) return;
+    final revision = ++_scopeRevision;
+    setState(() {
+      _filter = next;
+      _scope = const ProgressScope();
+      _scopeLoading = true;
+    });
     final scope = await widget.store.load(next.project, next.testPackage);
-    if (!mounted || !widget.session.isCurrent || _filter != next) return;
-    setState(() => _scope = scope);
+    if (!mounted || !widget.session.isCurrent || revision != _scopeRevision) return;
+    setState(() {
+      _scope = scope;
+      _scopeLoading = false;
+    });
   }
 
   void _saveScope(ProgressScope s) {
-    if (!widget.session.isCurrent) return;
+    if (_scopeLoading || !widget.session.isCurrent) return;
     setState(() => _scope = s);
     final f = _filter;
     unawaited(
@@ -244,9 +261,17 @@ class _ProgressPageState extends State<_ProgressBody>
     }));
   }
 
-  Future<void> _openJournal() async {
-    await Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => const WeldJournalScreen()));
+  Future<void> _openJournal([WeldEntry? weld]) async {
+    if (!widget.session.isCurrent) return;
+    final page = weld == null ? const WeldJournalScreen() : LocalRecordScope(
+      originSession: widget.session,
+      restartOnAccountChange: false,
+      builder: (_, __) => WeldJournalScreen(initialFilter: WeldJournalFilter(
+        project: weld.projectName, query: weld.weldNo,
+        line: weld.isoDrawing.trim().isEmpty ? weld.pipeName : weld.isoDrawing,
+      )),
+    );
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
     if (!mounted || !widget.session.isCurrent) return;
     await _load();
   }
@@ -314,6 +339,7 @@ class _ProgressPageState extends State<_ProgressBody>
         unit: s.unit,
         done: di ? scopeSummary.di : scopeSummary.welds.toDouble(),
         total: s.total!,
+        missingDiameters: di ? scopeSummary.noOdWelds : 0,
         pacePerDay:
             pace == null ? null : (di ? pace.diPerDay : pace.weldsPerDay),
         today: today,
@@ -640,8 +666,12 @@ class _ProgressPageState extends State<_ProgressBody>
         Readout(
           key: const ValueKey('progress-total'),
           label: _tr('Cale-średnice (DI)', 'Dia-inches (DI)'),
-          value: '${s.diApprox ? '≈ ' : ''}${progressNum(s.di, en: en)}',
-          unit: '${weldsCount(s.welds, en: en)} · ${report.periodText(en: en)}',
+          value: progressDi(s.di, en: en, approx: s.diApprox,
+              missingDiameters: s.di == 0 ? s.noOdWelds : 0, withUnit: false),
+          unit: s.noOdWelds == 0
+              ? '${weldsCount(s.welds, en: en)} · ${report.periodText(en: en)}'
+              : _tr('Spoiny z podaną średnicą: ${s.welds - s.noOdWelds} z ${s.welds}',
+                  'Welds with a recorded diameter: ${s.welds - s.noOdWelds} of ${s.welds}'),
           hot: true,
         ),
         const SizedBox(height: 12),
@@ -660,11 +690,10 @@ class _ProgressPageState extends State<_ProgressBody>
               key: const ValueKey('progress-pace'),
               icon: Icons.speed,
               label: _tr('Tempo DI / dzień rob.', 'Pace DI / working day'),
-              value: pace == null ? '—' : progressNum(pace.diPerDay, en: en),
+              value: pace == null ? '—' : progressDi(pace.diPerDay, en: en, missingDiameters: pace.missingDiameters, withUnit: false),
               sub: pace == null
                   ? _tr('brak spoin z datą', 'no dated welds')
-                  : '${progressNum(pace.weldsPerDay, en: en)} '
-                      '${_tr('spoin/dzień', 'welds/day')} · '
+                  : '${weldPace(pace.weldsPerDay, en: en)} · '
                       '${pace.workingDays} ${_tr('dni rob.', 'w. days')}',
             ),
             if (showToday)
@@ -672,7 +701,7 @@ class _ProgressPageState extends State<_ProgressBody>
                 key: const ValueKey('progress-today'),
                 icon: Icons.today,
                 label: _tr('Dziś', 'Today'),
-                value: '${progressNum(v.todayOutput.di, en: en)} DI',
+                value: progressDi(v.todayOutput.di, en: en, missingDiameters: v.todayOutput.missingDiameters),
                 sub: weldsCount(v.todayOutput.welds, en: en),
               ),
             FactTile(
@@ -682,7 +711,7 @@ class _ProgressPageState extends State<_ProgressBody>
               sub: daysWithWork == 0
                   ? null
                   : '${_tr('śr.', 'avg')} '
-                      '${progressNum(s.di / daysWithWork, en: en)} DI '
+                      '${progressDi(s.di / daysWithWork, en: en, missingDiameters: s.noOdWelds)} '
                       '${_tr('na taki dzień', 'per such day')}',
             ),
           ],
@@ -726,7 +755,7 @@ class _ProgressPageState extends State<_ProgressBody>
   // ─── Wykres ────────────────────────────────────────────────────────────
 
   Widget _chartSection(_View v, bool en) {
-    final avg = v.pace == null
+    final avg = v.pace == null || (_chartDi && v.pace!.missingDiameters > 0)
         ? null
         : (_chartDi ? v.pace!.diPerDay : v.pace!.weldsPerDay);
     return QuoteSection(
@@ -747,6 +776,8 @@ class _ProgressPageState extends State<_ProgressBody>
           ],
         ),
         const SizedBox(height: 10),
+        if (_chartDi && v.chart.any((day) => day.missingDiameters > 0))
+          Text(_tr('Słupki DI obejmują spoiny z podaną średnicą rury.', 'DI bars include welds with a recorded pipe diameter.')),
         ProgressDailyChart(
           key: const ValueKey('progress-chart'),
           days: v.chart,
@@ -813,10 +844,19 @@ class _ProgressPageState extends State<_ProgressBody>
   // ─── Prognoza ──────────────────────────────────────────────────────────
 
   Widget _forecastSection(_View v, bool en) {
+    if (_scopeLoading) {
+      return QuoteSection(title: _tr('Prognoza', 'Forecast'), children: [
+        LinearProgressIndicator(key: const ValueKey('progress-loading-scope'),
+            semanticsLabel: _tr('Odczyt zakresu projektu', 'Loading project scope')),
+      ]);
+    }
     final s = _scope;
     final f = v.forecast;
     final key = ProgressScope.keyFor(_filter.project, _filter.testPackage);
     final who = _filter.describeScope(en: en);
+    final missing = f?.incompleteDi == true
+        ? _filter.scopeOf(_all).where((w) => weldDiameterInches(w) == null).firstOrNull
+        : null;
     return QuoteSection(
       title: _tr('Prognoza', 'Forecast'),
       subtitle: _tr(
@@ -910,6 +950,15 @@ class _ProgressPageState extends State<_ProgressBody>
           )
         else
           _ForecastView(f: f, en: en),
+        if (missing != null)
+          OutlinedButton.icon(
+            key: const ValueKey('progress-find-missing-od'),
+            onPressed: () => _openJournal(missing),
+            icon: const Icon(Icons.manage_search),
+            label: Text(missing.weldNo.trim().isEmpty
+                ? _tr('Pokaż w dzienniku spoin', 'Show in the weld journal')
+                : _tr('Pokaż ${missing.weldNo} w dzienniku', 'Find ${missing.weldNo} in the journal')),
+          ),
       ],
     );
   }
@@ -1018,7 +1067,7 @@ class _WelderRow extends StatelessWidget {
                         color: kText)),
               ),
               Text(
-                progressDi(w.diShare, en: en, approx: w.diApprox),
+                progressDi(w.diShare, en: en, approx: w.diApprox, missingDiameters: w.missingDiameters),
                 style: const TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w800,
@@ -1132,6 +1181,10 @@ class _ForecastView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (f.incompleteDi) {
+      final lines = forecastLines(f, en: en);
+      return QuoteNotice(text: lines.join('\n'));
+    }
     final verdictColor = f.isDone
         ? kPass
         : (f.dueMissed
@@ -1195,7 +1248,7 @@ class _ForecastView extends StatelessWidget {
               sub: f.finish == null
                   ? (f.isDone
                       ? null
-                      : context.tr(pl: 'brak tempa', en: 'no pace yet'))
+                      : f.outsideCalendar ? context.tr(pl: 'poza zakresem dat', en: 'outside date range') : context.tr(pl: 'brak tempa', en: 'no pace yet'))
                   : '${weekdayShort(f.finish!, en: en)} · '
                       '${f.workingDaysNeeded} ${context.tr(pl: 'dni rob.', en: 'w. days')}',
             ),

@@ -11,6 +11,7 @@
 library;
 
 import '../weld_journal/weld_dates.dart';
+import '../qualification/qualification_dates.dart' show calendarDaysBetween;
 
 /// Sam dzień (północ) z [d].
 DateTime dayOnly(DateTime d) => DateTime(d.year, d.month, d.day);
@@ -45,26 +46,32 @@ class WorkWeek {
 
   /// Dni robocze w [from]..[to] włącznie; 0, gdy [to] jest przed [from].
   int countWorkingDays(DateTime from, DateTime to) {
-    var d = dayOnly(from);
-    final end = dayOnly(to);
-    var n = 0;
-    while (!d.isAfter(end)) {
-      if (isWorkingDay(d)) n++;
-      d = addDays(d, 1);
+    final span = calendarDaysBetween(from, to) + 1;
+    if (span <= 0) return 0;
+    final daysPerWeek = saturdays ? 6 : 5;
+    var count = (span ~/ 7) * daysPerWeek;
+    for (var i = 0; i < span % 7; i++) {
+      if ((from.weekday - 1 + i) % 7 < daysPerWeek) count++;
     }
-    return n;
+    return count;
   }
 
   /// [n]-ty dzień roboczy PO [from] (sam [from] się nie liczy); [n] ≥ 1.
   DateTime nthWorkingDayAfter(DateTime from, int n) {
     assert(n >= 1);
-    var d = dayOnly(from);
-    var left = n;
-    while (left > 0) {
-      d = addDays(d, 1);
-      if (isWorkingDay(d)) left--;
+    final daysPerWeek = saturdays ? 6 : 5;
+    var day = addDays(from, 1);
+    while (!isWorkingDay(day)) {
+      day = addDays(day, 1);
     }
-    return d;
+    final remaining = n - 1;
+    day = addDays(day, 7 * (remaining ~/ daysPerWeek));
+    var left = remaining % daysPerWeek;
+    while (left > 0) {
+      day = addDays(day, 1);
+      if (isWorkingDay(day)) left--;
+    }
+    return day;
   }
 
   /// Najpóźniejszy dzień roboczy ≤ [d].

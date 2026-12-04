@@ -11,6 +11,7 @@
 library;
 
 import '../weld_journal/weld_dates.dart';
+import '../qualification/qualification_dates.dart' show calendarDaysBetween;
 import '../weld_journal/weld_entry.dart';
 import '../weld_journal/weld_filter.dart';
 import 'work_calendar.dart';
@@ -47,7 +48,7 @@ class DayRange {
   bool contains(DateTime d) => !d.isBefore(from) && !d.isAfter(to);
 
   /// Dni kalendarzowe w zakresie.
-  int get days => to.difference(from).inDays.abs() + 1;
+  int get days => calendarDaysBetween(from, to).abs() + 1;
 
   @override
   bool operator ==(Object other) =>

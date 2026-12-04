@@ -24,8 +24,12 @@ String progressPct(double v, {required bool en}) =>
     '${progressNum(v, en: en, decimals: v.abs() >= 10 ? 0 : 1)}%';
 
 /// DI z „≈", gdy część spoin liczono z OD / 25,4.
-String progressDi(double di, {required bool en, bool approx = false}) =>
-    '${approx ? '≈ ' : ''}${progressNum(di, en: en)} DI';
+String progressDi(double di, {required bool en, bool approx = false, int missingDiameters = 0, bool withUnit = true}) {
+  if (missingDiameters > 0 && di == 0) return en ? 'OD missing' : 'Brak OD';
+  final value = '${approx ? '≈ ' : ''}${progressNum(di, en: en)}${withUnit ? ' DI' : ''}';
+  if (missingDiameters == 0) return value;
+  return en ? '$value (partial)' : '$value (część)';
+}
 
 /// „1 spoina", „3 spoiny", „5 spoin" / „1 weld", „3 welds".
 String weldsCount(int n, {required bool en}) {
@@ -71,18 +75,16 @@ String dayLabel(DateTime d, {required bool en}) =>
 
 /// Każdy dzień kalendarzowy [window] z liczbą spoin i DI (zera też).
 List<DayProgress> dailySeries(Iterable<WeldEntry> entries, DayRange window) {
-  final acc = <DateTime, (int, double)>{};
+  final acc = <DateTime, DayProgress>{};
   for (final e in entries) {
     if (e.isDeleted) continue;
     final d = parseIsoDay(e.date);
     if (d == null || !window.contains(d)) continue;
-    final prev = acc[d] ?? (0, 0.0);
-    acc[d] = (prev.$1 + 1, prev.$2 + (weldDiameterInches(e)?.inches ?? 0));
+    acc[d] = (acc[d] ?? DayProgress(d)).addWeld(weldDiameterInches(e));
   }
   final out = <DayProgress>[];
   for (var d = window.from; !d.isAfter(window.to); d = addDays(d, 1)) {
-    final v = acc[d];
-    out.add(DayProgress(d, welds: v?.$1 ?? 0, di: v?.$2 ?? 0));
+    out.add(acc[d] ?? DayProgress(d));
   }
   return out;
 }
@@ -97,7 +99,7 @@ DayRange chartWindow({
   final end = range?.to ?? dayOnly(today);
   var start = range?.from ?? firstWeld ?? end;
   if (start.isAfter(end)) start = end;
-  final span = end.difference(start).inDays + 1;
+  final span = DayRange(start, end).days;
   if (span > 31) start = addDays(end, -30);
   if (span < 7) start = addDays(end, -6);
   return DayRange(start, end);
@@ -158,7 +160,7 @@ class ProgressReport {
 /// „Wykonano" — spoiny i DI.
 String doneLine(ProgressSummary s, {required bool en}) =>
     '${weldsCount(s.welds, en: en)} · '
-    '${progressDi(s.di, en: en, approx: s.diApprox)}';
+    '${progressDi(s.di, en: en, approx: s.diApprox, missingDiameters: s.noOdWelds)}';
 
 /// „OK 2 · NOK 0 · czeka na odbiór 3".
 String statusLine(ProgressSummary s, {required bool en}) => [
@@ -171,9 +173,19 @@ String statusLine(ProgressSummary s, {required bool en}) => [
 /// Tempo, np. „9,5 DI/dzień rob. · 4,2 spoiny/dzień rob.".
 String paceLine(ProgressPace p, {required bool en}) {
   final perDay = en ? '/working day' : '/dzień rob.';
-  return '${progressNum(p.diPerDay, en: en)} DI$perDay · '
-      '${progressNum(p.weldsPerDay, en: en)} '
-      '${en ? 'welds' : 'spoin'}$perDay';
+  final di = progressDi(p.diPerDay, en: en, missingDiameters: p.missingDiameters);
+  final diPace = p.missingDiameters > 0 && p.di == 0 ? di : '$di$perDay';
+  return '$diPace · ${weldPace(p.weldsPerDay, en: en)}';
+}
+
+/// Weld count per working day, including fractional daily averages.
+String weldPace(double count, {required bool en}) {
+  final display = progressNum(count, en: en);
+  final whole = int.tryParse(display);
+  final amount = whole == null
+      ? (en ? '$display welds' : '$display spoiny')
+      : weldsCount(whole, en: en);
+  return en ? '$amount/working day' : '$amount/dzień rob.';
 }
 
 /// Okno tempa, np. „ostatnie 10 dni rob.: 2026-10-01 – 2026-10-14".
@@ -210,7 +222,7 @@ String welderLine(WelderProgress w, {required bool en}) {
   final shared =
       w.sharedWelds == 0 ? '' : ' (${sharedCount(w.sharedWelds, en: en)})';
   return '$name — ${weldsCount(w.welds, en: en)}$shared · '
-      '${progressDi(w.diShare, en: en, approx: w.diApprox)} · '
+      '${progressDi(w.diShare, en: en, approx: w.diApprox, missingDiameters: w.missingDiameters)} · '
       '${repairsText(w.quality, en: en)} · '
       '${en ? 'repair rate' : 'odsetek napraw'} '
       '${repairRateText(w.quality, en: en)}';
@@ -219,6 +231,15 @@ String welderLine(WelderProgress w, {required bool en}) {
 /// Opis prognozy (kilka linii).
 List<String> forecastLines(ProgressForecast f, {required bool en}) {
   final u = f.unit;
+  if (f.incompleteDi) {
+    final known = progressDi(f.done, en: en, missingDiameters: f.missingDiameters);
+    final welds = weldsCount(f.missingDiameters, en: en);
+    return [
+      "${en ? 'Scope' : 'Zakres'}: ${scopeAmount(f.total, u, en: en)} · $known",
+      en ? 'Missing pipe OD for $welds. Add the diameter in the weld journal or plan by weld count.'
+          : 'Brak średnicy zewnętrznej rury (OD): $welds. Uzupełnij średnicę w dzienniku lub planuj według liczby spoin.',
+    ];
+  }
   final out = <String>[
     '${en ? 'Scope' : 'Zakres'}: ${scopeAmount(f.total, u, en: en)} · '
         '${en ? 'done' : 'wykonano'} ${scopeAmount(f.done, u, en: en)} '
@@ -230,7 +251,10 @@ List<String> forecastLines(ProgressForecast f, {required bool en}) {
     return out;
   }
   final finish = f.finish;
-  if (finish == null) {
+  if (f.outsideCalendar) {
+    out.add(en ? 'The forecast falls outside the report calendar. Check the scope and pace.'
+        : 'Data końca wykracza poza kalendarz raportu. Sprawdź zakres i tempo.');
+  } else if (finish == null) {
     out.add(en
         ? 'Finish date: no pace yet — log some welds first.'
         : 'Data końca: brak tempa — najpierw muszą być spoiny w dzienniku.');
@@ -337,7 +361,7 @@ String buildProgressReportText(ProgressReport r, {required bool en}) {
     final days = s.days.length > 31 ? s.days.sublist(s.days.length - 31) : s.days;
     for (final d in days) {
       b.writeln('• ${dayLabel(d.day, en: en)} — ${weldsCount(d.welds, en: en)}'
-          ' · ${progressNum(d.di, en: en)} DI');
+          ' · ${progressDi(d.di, en: en, missingDiameters: d.missingDiameters)}');
     }
   }
   if (s.welders.isNotEmpty) {

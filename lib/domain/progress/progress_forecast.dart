@@ -98,6 +98,7 @@ class ProgressScope {
 
 class ProgressForecast {
   final ScopeUnit unit;
+  final int missingDiameters;
   final double done;
   final double total;
 
@@ -125,6 +126,7 @@ class ProgressForecast {
 
   const ProgressForecast({
     required this.unit,
+    this.missingDiameters = 0,
     required this.done,
     required this.total,
     required this.pacePerDay,
@@ -136,6 +138,8 @@ class ProgressForecast {
     required this.requiredPerDay,
   });
 
+  bool get incompleteDi => unit == ScopeUnit.di && missingDiameters > 0;
+  bool get outsideCalendar => !incompleteDi && !isDone && pacePerDay != null && finish == null;
   bool get isDone => total > 0 && done >= total - 1e-9;
   double get remaining => math.max(0, total - done);
 
@@ -144,7 +148,7 @@ class ProgressForecast {
 
   /// Termin minął (albo nie zostały dni robocze), a praca nie jest skończona.
   bool get dueMissed =>
-      due != null && !isDone && (workingDaysToDue ?? 0) == 0;
+      due != null && !incompleteDi && !isDone && (workingDaysToDue ?? 0) == 0;
 
   /// Obecne tempo wystarcza na termin.
   bool? get onTrack {
@@ -163,18 +167,25 @@ ProgressForecast computeForecast({
   required bool todayLogged,
   required WorkWeek week,
   DateTime? due,
+  int missingDiameters = 0,
 }) {
   final t = dayOnly(today);
   final firstDay = todayLogged ? addDays(t, 1) : t;
   final remaining = math.max(0.0, total - done);
   final finished = total > 0 && remaining <= 1e-9;
-  final pace = pacePerDay != null && pacePerDay > 0 ? pacePerDay : null;
+  final incompleteDi = unit == ScopeUnit.di && missingDiameters > 0;
+  final pace = !incompleteDi && pacePerDay != null && pacePerDay.isFinite && pacePerDay > 0 ? pacePerDay : null;
 
   int? needed;
   DateTime? finish;
   if (!finished && pace != null) {
-    needed = math.max(1, (remaining / pace - 1e-9).ceil());
-    finish = week.nthWorkingDayAfter(addDays(firstDay, -1), needed);
+    final rawDays = remaining / pace;
+    // The journal and report accept four-digit calendar years.
+    final lastDate = DateTime(9999, 12, 31);
+    if (rawDays.isFinite && rawDays <= week.countWorkingDays(firstDay, lastDate) + 1e-9) {
+      needed = math.max(1, (rawDays - 1e-9).ceil());
+      finish = week.nthWorkingDayAfter(addDays(firstDay, -1), needed);
+    }
   }
 
   int? toDue;
@@ -182,11 +193,12 @@ ProgressForecast computeForecast({
   final dueDay = due == null ? null : dayOnly(due);
   if (dueDay != null) {
     toDue = week.countWorkingDays(firstDay, dueDay);
-    if (!finished && toDue > 0) required = remaining / toDue;
+    if (!incompleteDi && !finished && toDue > 0) required = remaining / toDue;
   }
 
   return ProgressForecast(
     unit: unit,
+    missingDiameters: missingDiameters,
     done: done,
     total: total,
     pacePerDay: pacePerDay,
