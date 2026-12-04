@@ -1260,6 +1260,9 @@ class _ParentRestore {
 // Historical function name retained for callers. All account-owned tables
 // must be pruned, including their bytes in SQLite free pages.
 Future<void> pruneWeldParamsSnapshot(Database db, String owner) async {
+  // This pragma returns a result row. Android's SQLiteDatabase rejects it
+  // through execSQL, even though desktop SQLite permits the same statement.
+  await db.rawQuery('PRAGMA secure_delete = ON');
   var found = false;
   for (final table in _ownedLocalTables) {
     final tables = await db.rawQuery(
@@ -1268,7 +1271,6 @@ Future<void> pruneWeldParamsSnapshot(Database db, String owner) async {
     if (tables.isEmpty) continue;
     found = true;
     final columns = await db.rawQuery('PRAGMA table_info($table)');
-    await db.execute('PRAGMA secure_delete = ON');
     if (columns.any((r) => r['name'] == 'owner_scope')) {
       await db.delete(table, where: 'owner_scope != ?', whereArgs: [owner]);
     } else if (table == 'projects') {
@@ -1287,7 +1289,6 @@ Future<void> pruneWeldParamsSnapshot(Database db, String owner) async {
         [child]);
     if (exists.isEmpty) continue;
     found = true;
-    await db.execute('PRAGMA secure_delete = ON');
     if (projectsLeft.isEmpty) {
       if (owner != LocalRecordOwner.guest) await db.delete(child);
     } else {
@@ -1302,7 +1303,6 @@ Future<void> pruneWeldParamsSnapshot(Database db, String owner) async {
         [child]);
     if (children.isEmpty) continue;
     found = true;
-    await db.execute('PRAGMA secure_delete = ON');
     final parents = await db.rawQuery(
         "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
         [entry.key]);

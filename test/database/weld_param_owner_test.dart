@@ -193,7 +193,9 @@ void main() {
       await live.execute('VACUUM INTO ?', [snapshotPath]);
       final snapshot = await databaseFactory.openDatabase(snapshotPath);
       try {
+        await snapshot.rawQuery('PRAGMA secure_delete = OFF');
         await pruneWeldParamsSnapshot(snapshot, 'account:A');
+        expect((await snapshot.rawQuery('PRAGMA secure_delete')).single.values.single, 1);
         expect(
             (await snapshot.query('weld_params')).map((r) => r['id']), ['a']);
       } finally {
