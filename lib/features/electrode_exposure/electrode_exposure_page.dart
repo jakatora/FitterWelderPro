@@ -544,6 +544,8 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
   Widget build(BuildContext context) {
     final now = widget.now();
     final active = sortActive(_batches, now);
+    final compactTabs = MediaQuery.sizeOf(context).width /
+        MediaQuery.textScalerOf(context).scale(14) < 23;
     return DefaultTabController(
       length: 2,
       child: Builder(builder: (tabContext) {
@@ -554,6 +556,7 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
             title: Text(context.tr(
                 pl: 'Elektrody zasadowe', en: 'Low-hydrogen electrodes')),
             bottom: TabBar(
+              labelPadding: const EdgeInsets.symmetric(horizontal: 6),
               indicatorColor: kArc,
               labelColor: kArc,
               unselectedLabelColor: kTextSec,
@@ -561,8 +564,8 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
                 Tab(
                   key: const ValueKey('electrode-tab-active'),
                   text: context.tr(
-                      pl: 'Na stanowisku (${active.length})',
-                      en: 'At the station (${active.length})'),
+                      pl: compactTabs ? 'Partie (${active.length})' : 'Na stanowisku (${active.length})',
+                      en: compactTabs ? 'Batches (${active.length})' : 'At the station (${active.length})'),
                 ),
                 Tab(
                   key: const ValueKey('electrode-tab-log'),
@@ -630,6 +633,9 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
 
   Widget _activeTab(List<ElectrodeBatch> active, DateTime now) {
     const bottom = 12.0;
+    final upcoming = _remindersOn
+        ? active.where((batch) => batch.deadline?.isAfter(now) == true).length
+        : 0;
     return ListView(
       key: const ValueKey('electrode-active-list'),
       controller: _activeScroll,
@@ -691,16 +697,21 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
           // w trybie oszczędzania baterii powiadomienie bywa spóźnione.
           Text(
             context.tr(
-                pl: 'Telefon może dostarczyć przypomnienie kilka minut '
-                    'później (oszczędzanie baterii). Liczy się licznik na '
-                    'ekranie. Przy limitach do 1 h przypominamy też w połowie '
-                    'czasu.',
-                en: 'The phone may deliver a reminder a few minutes late '
-                    '(battery saving). The timer on screen is what counts. '
-                    'For limits up to 1 h we also remind you halfway.'),
+                pl: 'Telefon może dostarczyć powiadomienie z opóźnieniem. '
+                    'Sprawdź na karcie partii godzinę końca i pozostały czas.',
+                en: 'Your phone may deliver notifications late. '
+                    'Check the end time and time remaining on the batch card.'),
             key: const ValueKey('electrode-reminder-note'),
             style: const TextStyle(fontSize: 12, color: kTextMut, height: 1.35),
           ),
+          if (upcoming > kElectrodeReminderSlots)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(context.tr(
+                pl: 'Aktywne terminy: $upcoming. Alarmy końca obejmują $kElectrodeReminderSlots najbliższych. Otwórz ponownie moduł po zakończeniu partii, aby zaplanować kolejne.',
+                en: '$upcoming active deadlines. End alarms cover the next $kElectrodeReminderSlots. Reopen this tool after a batch ends to schedule the next deadlines.',
+              )),
+            ),
         ] else if (!kIsWeb)
           Padding(
             padding: const EdgeInsets.only(bottom: 6),

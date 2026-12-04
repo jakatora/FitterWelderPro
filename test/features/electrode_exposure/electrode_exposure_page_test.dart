@@ -859,6 +859,14 @@ void main() {
     expect(prefs.getString(kElectrodeBatchesCorruptPrefsKey), raw);
   });
 
+  testWidgets('17 aktywnych terminów pokazuje faktyczny zasięg alarmów', (tester) async {
+    await seed([for (var i = 0; i < 17; i++) _seed('partia-$i')], remindersOn: true);
+    clock.now = at(7, 5);
+    await pump(tester);
+    expect(find.textContaining('Alarmy końca obejmują 16 najbliższych'), findsOneWidget);
+    expect(platform.scheduled.last, hasLength(16));
+  });
+
   testWidgets('A6: krótki limit — przypomnienie w połowie i nota o opóźnieniu',
       (tester) async {
     await seed([_seed('s', c: ElectrodeClass.e11018X)], remindersOn: true);
@@ -867,6 +875,6 @@ void main() {
     expect(platform.scheduled.last, [at(7, 15), at(7, 20), at(7, 30)]);
     expect(
         find.byKey(const ValueKey('electrode-reminder-note')), findsOneWidget);
-    expect(find.textContaining('kilka minut później'), findsOneWidget);
+    expect(find.textContaining('powiadomienie z opóźnieniem'), findsOneWidget);
   });
 }

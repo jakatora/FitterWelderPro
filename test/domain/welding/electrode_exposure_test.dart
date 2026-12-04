@@ -123,6 +123,31 @@ void main() {
       expect(b.usedFraction(at(13)), 1.0);
     });
 
+    test('krótkie limity mają przypomnienie w połowie także po wcześniejszym ostrzeżeniu', () {
+      expect(reminderLeadsFor(12), [10, 6, 0]);
+      expect(reminderLeadsFor(10), [5, 0]);
+      expect(reminderLeadsFor(1), [0]);
+      for (var limit = 1; limit <= 60; limit++) {
+        final row = batch(ElectrodeClass.e7018, limitMinutes: limit);
+        final plan = planElectrodeReminders([row], now: at(7), english: false);
+        expect(plan.map((r) => r.fireAt), contains(t0.add(Duration(minutes: limit - limit ~/ 2))));
+        expect(plan.last.fireAt, t0.add(Duration(minutes: limit)));
+        expect(plan.map((r) => r.id).toSet().length, plan.length);
+        expect(plan.every((r) => r.fireAt.isAfter(t0)), isTrue);
+      }
+    });
+
+    test('przy wielu partiach najbliższe zakończenia mają pierwszeństwo przed wcześniejszymi ostrzeżeniami', () {
+      final rows = List.generate(20, (i) => batch(ElectrodeClass.e7018,
+          limitMinutes: 21 + i, id: 'lot-$i'));
+      final limited = planElectrodeReminders(rows.reversed, now: t0, english: true);
+      expect(limited.map((r) => r.certificateId), [for (var i = 0; i < 16; i++) 'lot-$i']);
+      expect(limited.every((r) => r.fireAt == r.deadline), isTrue);
+      final mixed = planElectrodeReminders(rows.take(5), now: t0, english: false, maxCount: 6);
+      expect(mixed.where((r) => r.fireAt == r.deadline), hasLength(5));
+      expect(mixed.first.fireAt.isBefore(mixed.last.fireAt), isTrue);
+    });
+
     test('E11018-X 30 min: ostrzeżenie 10 min przed końcem', () {
       final b = batch(ElectrodeClass.e11018X);
       expect(b.stateAt(at(7, 19)), ExposureState.ok);
@@ -351,15 +376,15 @@ void main() {
       final plan = planElectrodeReminders([b], now: at(8), english: false);
       expect(plan.map((r) => r.fireAt), [at(10, 30), at(11)]);
       expect(plan.map((r) => r.id).toSet(), hasLength(2));
-      expect(plan.first.title, 'Elektrody: zostało 30 min');
-      expect(plan.last.title, 'Elektrody: koniec czasu na powietrzu');
+      expect(plan.first.title, 'Limit elektrod o 11:00');
+      expect(plan.last.title, 'Minął limit elektrod');
       expect(plan.first.certificateId, 'b1');
       expect(plan.first.kind, ReminderKind.expiry);
 
       final later = planElectrodeReminders([b], now: at(10, 45), english: true);
       expect(later.map((r) => r.fireAt), [at(11)]);
       expect(later.single.id, plan.last.id, reason: 'stabilne id');
-      expect(later.single.title, 'Electrodes: exposure limit reached');
+      expect(later.single.title, 'Electrode exposure limit reached');
 
       expect(
           planElectrodeReminders([b.returnToOven(at(9))],
@@ -578,13 +603,13 @@ void main() {
           [batch(ElectrodeClass.e11018X, id: 's')],
           now: at(7), english: false);
       expect(short.map((r) => r.fireAt), [at(7, 15), at(7, 20), at(7, 30)]);
-      expect(short.first.title, 'Elektrody: połowa limitu — zostało 15 min');
+      expect(short.first.title, 'Limit elektrod o 07:30');
       expect(short.map((r) => r.id).toSet(), hasLength(3));
       final hour = planElectrodeReminders(
           [batch(ElectrodeClass.e9018X, id: 'h')],
           now: at(7), english: true);
       expect(hour.map((r) => r.fireAt), [at(7, 30), at(7, 45), at(8)]);
-      expect(hour.first.title, 'Electrodes: half the limit used — 30 min left');
+      expect(hour.first.title, 'Electrode limit at 08:00');
     });
   });
 }

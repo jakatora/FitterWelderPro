@@ -1007,20 +1007,20 @@ List<ElectrodeBatch> batchesForLog(
 
 /// Limit, od którego w dół dokładamy przypomnienie w połowie limitu [min].
 const int kHalfwayReminderMaxLimitMinutes = 60;
+const int kElectrodeReminderSlots = 16;
 
-/// Chwile przypomnień partii jako „minuty przed końcem”, malejąco:
-/// połowa limitu (tylko limity ≤ [kHalfwayReminderMaxLimitMinutes] —
-/// Android w trybie Doze może spóźnić powiadomienie o kilka minut, a przy
-/// 30 min limitu ostrzeżenie [warnLeadMinutes] to tylko 10 min zapasu),
-/// potem [warnLeadMinutes] i 0 (koniec).
+/// Minutes before expiry, latest lead first. For short custom limits the
+/// halfway point can fall after the usual ten-minute warning.
 List<int> reminderLeadsFor(int limitMinutes) {
+  if (limitMinutes <= 0) return const [];
   final lead = warnLeadMinutes(limitMinutes);
-  final half = limitMinutes ~/ 2;
-  return [
-    if (limitMinutes <= kHalfwayReminderMaxLimitMinutes && half > lead) half,
-    lead,
+  final halfway = limitMinutes ~/ 2;
+  final leads = {
+    if (lead < limitMinutes) lead,
+    if (limitMinutes <= kHalfwayReminderMaxLimitMinutes && halfway > 0) halfway,
     0,
-  ];
+  }.toList()..sort((a, b) => b.compareTo(a));
+  return leads;
 }
 
 /// Przypomnienia dla partii na powietrzu: w połowie krótkiego limitu,
@@ -1031,7 +1031,7 @@ List<PlannedReminder> planElectrodeReminders(
   Iterable<ElectrodeBatch> batches, {
   required DateTime now,
   required bool english,
-  int maxCount = 16,
+  int maxCount = kElectrodeReminderSlots,
 }) {
   final out = <PlannedReminder>[];
   for (final b in batches) {
@@ -1049,28 +1049,31 @@ List<PlannedReminder> planElectrodeReminders(
         daysBefore: 0,
         deadline: end,
         title: minutesBefore == 0
-            ? (english
-                ? 'Electrodes: exposure limit reached'
-                : 'Elektrody: koniec czasu na powietrzu')
-            : minutesBefore > warnLeadMinutes(b.limitMinutes)
-                ? (english
-                    ? 'Electrodes: half the limit used — $minutesBefore min left'
-                    : 'Elektrody: połowa limitu — zostało $minutesBefore min')
-                : (english
-                    ? 'Electrodes: $minutesBefore min left'
-                    : 'Elektrody: zostało $minutesBefore min'),
+            ? (english ? 'Electrode exposure limit reached' : 'Minął limit elektrod')
+            : (english ? 'Electrode limit at ${electrodeClockLabel(end)}'
+                : 'Limit elektrod o ${electrodeClockLabel(end)}'),
         body: minutesBefore == 0
             ? (english
-                ? '$name — return to re-drying or scrap. Do not weld with them.'
-                : '$name — do ponownego suszenia albo na złom. Nie spawaj nimi.')
+                ? '$name · ${formatYmd(end)} ${electrodeClockLabel(end)}. Return for re-drying or scrap. Do not weld with them.'
+                : '$name · ${formatYmd(end)} ${electrodeClockLabel(end)}. Do ponownego suszenia albo na złom. Nie spawaj nimi.')
             : (english
-                ? '$name — limit ends at ${electrodeClockLabel(end)}. Put them back in the oven.'
-                : '$name — limit mija o ${electrodeClockLabel(end)}. Odłóż do piecyka.'),
+                ? '$name · ${formatYmd(end)}. Check the batch timer before use.'
+                : '$name · ${formatYmd(end)}. Przed użyciem sprawdź licznik partii.'),
       ));
     }
   }
-  out.sort((a, b) => a.fireAt.compareTo(b.fireAt));
-  return out.length > maxCount ? out.sublist(0, maxCount) : out;
+  int chronological(PlannedReminder a, PlannedReminder b) {
+    final time = a.fireAt.compareTo(b.fireAt);
+    return time != 0 ? time : a.certificateId.compareTo(b.certificateId);
+  }
+  out.sort(chronological);
+  if (maxCount <= 0) return const [];
+  if (out.length <= maxCount) return out;
+  // Reserve the available slots for the nearest actual batch expiries first.
+  // Early warnings from one busy shift must not displace its end alarms.
+  final selected = out.where((r) => r.fireAt == r.deadline).take(maxCount).toList();
+  selected.addAll(out.where((r) => r.fireAt != r.deadline).take(maxCount - selected.length));
+  return selected..sort(chronological);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
