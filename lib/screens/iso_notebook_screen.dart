@@ -2807,8 +2807,8 @@ class _IsoState extends State<_IsoNotebookContent>
   Future<_CalcResult?> _askCalc(_CutCalc? current,
       {String slope = '',
       bool insulated = false,
-      Offset? segA,
-      Offset? segB,
+      required Offset segA,
+      required Offset segB,
       bool newPipe = false}) async {
     final isoCtrl = TextEditingController(text: current?.iso ?? '');
     final slopeCtrl = TextEditingController(text: slope);
@@ -2824,12 +2824,8 @@ class _IsoState extends State<_IsoNotebookContent>
     final tol = _s * 0.45;
     final compsNow = _comps.toList(growable: false);
     final pipesNow = _pipes;
-    final kindA = segA == null
-        ? SketchEndKind.free
-        : sketchEndKindAt(segA, compsNow, tol);
-    final kindB = segB == null
-        ? SketchEndKind.free
-        : sketchEndKindAt(segB, compsNow, tol);
+    final kindA = sketchEndKindAt(segA, compsNow, tol);
+    final kindB = sketchEndKindAt(segB, compsNow, tol);
     bool bodied(SketchEndKind k) =>
         k == SketchEndKind.flange || k == SketchEndKind.body;
     final showStops = bodied(kindA) || bodied(kindB);
@@ -2841,7 +2837,7 @@ class _IsoState extends State<_IsoNotebookContent>
     if (current != null && current.hasStops) {
       stopA = current.stopA!;
       stopB = current.stopB!;
-    } else if (current != null && segA != null && segB != null) {
+    } else if (current != null) {
       final legacy = _Seg(segA, segB, _Tool.pipe, calc: current);
       legacyUnconfirmed = sketchRefUnconfirmed(legacy, compsNow, tol);
       if (!legacyUnconfirmed) {
@@ -2909,7 +2905,8 @@ class _IsoState extends State<_IsoNotebookContent>
           final hasDimension = isoCtrl.text.trim().isNotEmpty;
           final invalidDimension =
               hasDimension && (isoMm == null || !isoMm.isFinite || isoMm <= 0);
-          final needsReference = chooseReference && freeReference == null;
+          final referenceOnly = _CutCalc(isoCtrl.text).isReference;
+          final needsReference = !referenceOnly && chooseReference && freeReference == null;
           double deductSum = 0;
           // Rows whose value does not parse ("3+" — an operator key pressed
           // last). They block OK: a row the fitter typed and the arithmetic
@@ -2939,50 +2936,26 @@ class _IsoState extends State<_IsoNotebookContent>
                 stopA: showStops ? a : null,
                 stopB: showStops ? b : null,
               );
-          // Live CUT, through the SAME engine the drawing and the cut list
-          // use. The preview used to be ISO minus the typed rows only, so a
-          // segment between two DN100 elbows promised 2000 mm here and then
-          // appeared as 1696 mm everywhere else the moment OK was pressed.
-          // A throwaway _Seg carries the in-progress calc into _resolvedCut;
-          // the take-out lookups are positional, so an uncommitted segment
-          // resolves exactly as the committed one will.
-          double? cutMm;
-          bool missingTakeout = false;
-          // Take-outs the engine read off the drawing itself, i.e. the part
-          // of the reduction the typed rows do NOT explain.
-          double autoDeduct = 0;
-          // The sketch's weld gap, shown as its own row so the fittings row
-          // keeps meaning "fittings".
-          double gapDeduct = 0;
-          if (isoMm != null && !invalidDimension && !needsReference && !blockedByRows) {
-            final pa = segA;
-            final pb = segB;
-            if (pa != null && pb != null) {
-              final preview = _Seg(
-                pa,
-                pb,
-                _Tool.pipe,
-                calc: previewCalc(stopA, stopB),
-              );
-              final breakdown = _breakdown(preview);
-              missingTakeout = breakdown != null && breakdown.axial.missing.isNotEmpty;
-              final v = breakdown?.cutMm ?? double.nan;
-              // NaN means the engine rejected it (unreadable / non-positive).
-              // Fall back to the raw subtraction so the card can still show
-              // the negative number and its "components longer than ISO"
-              // warning instead of going blank — but never for an unreadable
-              // row: that is "no cut", not a number.
-              cutMm = v.isFinite
-                  ? v
-                  : isoMm - deductSum;
-              if (v.isFinite && _gapMm > 0) {
-                gapDeduct = _gapMm *
-                    sketchWeldCount(preview, compsNow, tol, pipes: pipesNow);
-              }
-              autoDeduct = isoMm - deductSum - cutMm - gapDeduct;
-            } else {
-              cutMm = isoMm - deductSum;
-            }
+          // Evaluate each possible pair of stops once using the same checks as
+          // the saved cut list. An editable reference may still be saved.
+          final previews = <(SideStop, SideStop), _CheckedPipe>{};
+          _CheckedPipe preview(SideStop a, SideStop b) =>
+              previews.putIfAbsent((a, b), () {
+                final pipe = _Seg(segA, segB, _Tool.pipe, calc: previewCalc(a, b));
+                return _checkPipe(pipe, compsNow, pipesNow);
+              });
+          final canPreview = hasDimension && !invalidDimension && !needsReference && !blockedByRows;
+          final selected = canPreview ? preview(stopA, stopB) : null;
+          final breakdown = selected?.breakdown;
+          final issue = selected?.issue;
+          final cutMm = issue == null ? breakdown?.cutMm : null;
+          final gapDeduct = breakdown?.gapTotalMm ?? 0;
+          final autoDeduct = breakdown == null ? 0.0 :
+              breakdown.deductAMm + breakdown.deductBMm + breakdown.midPhysicalMm;
+          double optionCut(SideStop a, SideStop b) {
+            if (!canPreview) return double.nan;
+            final row = preview(a, b);
+            return row.issue == null ? row.breakdown!.cutMm : double.nan;
           }
 
           void rebuild() => setLocal(() {});
@@ -2992,6 +2965,23 @@ class _IsoState extends State<_IsoNotebookContent>
           // P1-18: live-result card extracted so it can sit ABOVE the
           // ISO input as the new headline. Welder no longer has to scroll
           // past 5+ controls to see the CUT value while typing.
+          Widget measurementRow(String label, String value, {bool deducted = false}) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: Text(label, style: TextStyle(
+                    fontSize: 11, color: cs.onSurfaceVariant))),
+                const SizedBox(width: 8),
+                Flexible(child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: Text(value, textAlign: TextAlign.end, style: TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w700,
+                      color: deducted ? cs.tertiary : cs.onSurface)),
+                )),
+              ],
+            );
+          }
+
           Widget buildLiveResultCard() => Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
@@ -3003,85 +2993,22 @@ class _IsoState extends State<_IsoNotebookContent>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Row(
-                      children: [
-                        Text(_tr('ISO', 'ISO'),
-                            style: TextStyle(
-                                fontSize: 11,
-                                color: cs.onSurfaceVariant)),
-                        const Spacer(),
-                        Text(
-                          isoMm == null
-                              ? '—'
-                              : '${isoMm.toStringAsFixed(1)} mm',
-                          style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: cs.onSurface),
-                        ),
-                      ],
-                    ),
+                    measurementRow('ISO', isoMm == null
+                        ? '—' : '${isoMm.toStringAsFixed(1)} mm'),
                     if (calcMode && rows.isNotEmpty) ...[
                       const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          Text(_tr('Suma odejmowań', 'Total deducts'),
-                              style: TextStyle(
-                                  fontSize: 11,
-                                  color: cs.onSurfaceVariant)),
-                          const Spacer(),
-                          Text(
-                            '− ${deductSum.toStringAsFixed(1)} mm',
-                            style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: cs.tertiary),
-                          ),
-                        ],
-                      ),
+                      measurementRow(_tr('Suma odejmowań', 'Total deducts'),
+                          '− ${deductSum.toStringAsFixed(1)} mm', deducted: true),
                     ],
-                    // Gap between "ISO − typed rows" and the engine's CUT:
-                    // the take-outs read straight off the drawing (elbow /
-                    // tee CTEs, valve and flange bodies). Without this row
-                    // the headline would drop several hundred millimetres
-                    // with nothing on screen to account for it.
                     if (autoDeduct.abs() > 0.05) ...[
                       const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          Text(
-                              _tr('Kształtki z rysunku',
-                                  'Fittings on the drawing'),
-                              style: TextStyle(
-                                  fontSize: 11, color: cs.onSurfaceVariant)),
-                          const Spacer(),
-                          Text(
-                            '− ${autoDeduct.toStringAsFixed(1)} mm',
-                            style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: cs.tertiary),
-                          ),
-                        ],
-                      ),
+                      measurementRow(_tr('Kształtki z rysunku', 'Fittings on the drawing'),
+                          '− ${autoDeduct.toStringAsFixed(1)} mm', deducted: true),
                     ],
                     if (gapDeduct > 0) ...[
                       const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          Text(_tr('Szczelina spoin', 'Weld gap'),
-                              style: TextStyle(
-                                  fontSize: 11, color: cs.onSurfaceVariant)),
-                          const Spacer(),
-                          Text(
-                            '− ${gapDeduct.toStringAsFixed(1)} mm',
-                            style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: cs.tertiary),
-                          ),
-                        ],
-                      ),
+                      measurementRow(_tr('Szczelina spoin', 'Weld gap'),
+                          '− ${gapDeduct.toStringAsFixed(1)} mm', deducted: true),
                     ],
                     const Divider(height: 18),
                     Text(
@@ -3096,15 +3023,12 @@ class _IsoState extends State<_IsoNotebookContent>
                     const SizedBox(height: 6),
                     Center(
                       child: Text(
-                        missingTakeout || cutMm == null
-                            ? '—'
-                            : '${cutMm.toStringAsFixed(1)} mm',
+                        cutMm == null ? '—' : '${cutMm.toStringAsFixed(1)} mm',
+                        key: cutMm == null ? null : const ValueKey('iso-preview-cut-value'),
                         style: TextStyle(
                             fontSize: 26,
                             fontWeight: FontWeight.w900,
-                            color: (cutMm != null && cutMm < 0)
-                                ? cs.error
-                                : cs.primary,
+                            color: cs.primary,
                             letterSpacing: -0.5,
                             height: 1.1),
                       ),
@@ -3112,19 +3036,12 @@ class _IsoState extends State<_IsoNotebookContent>
                     if (needsReference && hasDimension && !invalidDimension)
                       Text(_tr('Wybierz poniżej oś–oś lub czoło–czoło.',
                           'Choose centre-to-centre or face-to-face below.')),
-                    if (missingTakeout)
-                      Text(_tr('Uzupełnij wymiar oś–czoło kształtki.',
-                          'Enter the centre-to-end dimension of the fitting.')),
-                    if (cutMm != null && cutMm < 0)
+                    if (issue != null)
                       Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(
-                          _tr(
-                              'Komponenty dłuższe niż ISO — sprawdź wymiary.',
-                              'Components longer than ISO — check dimensions.'),
-                          style: TextStyle(
-                              fontSize: 11, color: cs.error),
-                        ),
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(_tr(issue.pl, issue.en),
+                            style: TextStyle(color: referenceOnly
+                                ? cs.onSurfaceVariant : cs.error)),
                       ),
                   ],
                 ),
@@ -3179,7 +3096,7 @@ class _IsoState extends State<_IsoNotebookContent>
                     ),
                     const SizedBox(height: 14),
 
-                    if (chooseReference) ...[
+                    if (chooseReference && !referenceOnly) ...[
                       Text(_tr('Między którymi punktami mierzysz?', 'Which points are you measuring between?'),
                           style: Theme.of(dctx).textTheme.labelLarge),
                       Wrap(
@@ -3239,7 +3156,7 @@ class _IsoState extends State<_IsoNotebookContent>
 
                     // ── Where the dimension stops (flange / valve / reducer /
                     // cap on an end) — in words, with the CUT of each choice.
-                    if (showStops && segA != null && segB != null) ...[
+                    if (showStops && !referenceOnly) ...[
                       const SizedBox(height: 14),
                       _StopPicker(
                         tr: _tr,
@@ -3257,17 +3174,10 @@ class _IsoState extends State<_IsoNotebookContent>
                                     (
                                       stop: st,
                                       words: sketchStopWords(kind, st),
-                                      cutMm: isoMm == null
-                                          ? double.nan
-                                          : _resolvedCut(_Seg(
-                                              segA,
-                                              segB,
-                                              _Tool.pipe,
-                                              calc: previewCalc(
-                                                isA ? st : stopA,
-                                                isA ? stopB : st,
-                                              ),
-                                            )),
+                                      cutMm: optionCut(
+                                        isA ? st : stopA,
+                                        isA ? stopB : st,
+                                      ),
                                     ),
                                 ],
                                 selected: isA ? stopA : stopB,
@@ -4978,18 +4888,22 @@ class _IsoState extends State<_IsoNotebookContent>
   /// the title block, the cut list, the BOM, the PDF and a CUT project created
   /// from this sketch all use.
   ///
-  /// The formula is [sketchCutMm] (lib/domain/iso_notebook/sketch_cut.dart):
-  /// PrefabEngine with the drawing's take-outs, minus the typed rows, minus
-  /// the sketch's weld gap once per welded end. There is deliberately no
-  /// second formula anywhere in this file. Returns NaN when the ISO itself is
-  /// unreadable, the dimension is a "(reference)" one, or the engine rejects
-  /// the result.
-  double _resolvedCut(_Seg seg) =>
-      sketchCutMm(seg, _comps, tol: _s * 0.45, gapMm: _gapMm, pipes: _pipes);
+  /// A manufacturing length for this saved segment, once its dimensions and
+  /// fittings have been checked for the cut list.
+  double _resolvedCut(_Seg seg) {
+    final row = _checkedCuts[seg];
+    return row == null || row.issue != null ? double.nan : row.breakdown!.cutMm;
+  }
 
-  /// Everything [_resolvedCut] is made of, for the cut list and the flags.
+  /// Take-outs, weld gaps and hand-entered deductions for a pipe.
   SketchCutBreakdown? _breakdown(_Seg seg) => sketchCutBreakdown(seg, _comps,
       tol: _s * 0.45, gapMm: _gapMm, pipes: _pipes);
+
+  _CheckedPipe _checkPipe(_Seg pipe, List<_Comp> components, List<_Seg> pipes) {
+    final tol = _s * .45;
+    final breakdown = sketchCutBreakdown(pipe, components, tol: tol, gapMm: _gapMm, pipes: pipes);
+    return (issue: sketchCutIssue(pipe, components, breakdown, tol: tol), breakdown: breakdown);
+  }
 
   int _checkedCutVersion = -1;
   Map<_Seg, _CheckedPipe> _checkedCutRows = {};
@@ -5000,12 +4914,7 @@ class _IsoState extends State<_IsoNotebookContent>
     if (_checkedCutVersion == _version) return _checkedCutRows;
     final pipes = _pipes;
     final components = _comps.toList(growable: false);
-    final tol = _s * .45;
-    final rows = <_Seg, _CheckedPipe>{};
-    for (final pipe in pipes) {
-      final breakdown = sketchCutBreakdown(pipe, components, tol: tol, gapMm: _gapMm, pipes: pipes);
-      rows[pipe] = (issue: sketchCutIssue(pipe, components, breakdown, tol: tol), breakdown: breakdown);
-    }
+    final rows = {for (final pipe in pipes) pipe: _checkPipe(pipe, components, pipes)};
     _checkedCutRows = rows;
     _checkedCutVersion = _version;
     return _checkedCutRows;

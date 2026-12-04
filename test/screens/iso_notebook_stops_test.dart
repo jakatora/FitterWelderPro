@@ -148,6 +148,9 @@ void main() {
 
   testWidgets('niepotwierdzony kołnierz nie wysyła długości na piłę', (tester) async {
     await boot(tester, _sketch());
+    final summary = IsoNotebookController.active!.summary!;
+    expect(summary.computedCutCount, 0);
+    expect(summary.computedCutTotalMm, 0);
     String? copied;
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
@@ -227,6 +230,50 @@ void main() {
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
     expect(find.text('Suma CUT: 842.0 mm'), findsOneWidget);
+  });
+
+  testWidgets('wymiar odniesienia nie daje cięcia w oknie edycji', (tester) async {
+    await boot(tester, _sketch());
+    await openDimension(tester);
+    final field = find.byWidgetPredicate(
+        (w) => w is TextField && w.controller?.text == '1000');
+    await tester.enterText(field, '(1000)');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('wymiar odniesienia w nawiasie'), findsOneWidget);
+    expect(find.textContaining('CUT 766'), findsNothing);
+    expect(find.byKey(const ValueKey('iso-preview-cut-value')), findsNothing);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('Suma CUT: 766.0 mm'), findsNothing);
+  });
+
+  testWidgets('rura krótsza od kształtek nie daje długości na piłę', (tester) async {
+    await boot(tester, _sketch());
+    await openDimension(tester);
+    final field = find.byWidgetPredicate(
+        (w) => w is TextField && w.controller?.text == '1000');
+    await tester.enterText(field, '200');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('CUT ≤ 0'), findsOneWidget);
+    expect(find.byKey(const ValueKey('iso-preview-cut-value')), findsNothing);
+    // Dla wymiaru do spoiny prawidłowe cięcie wynosi 200 − 152 − 6.
+    expect(find.text('CUT 42.0'), findsOneWidget);
+    await tester.tap(find.text('do spoiny kołnierza (koniec szyjki, bez Y)'));
+    await tester.pumpAndSettle();
+    expect(find.text('42.0 mm'), findsOneWidget);
+  });
+
+  testWidgets('brak długości korpusu nie jest zerowym odliczeniem', (tester) async {
+    final sketch = _sketch();
+    ((sketch['items'] as List).last as Map)['physicalLengthMm'] = null;
+    await boot(tester, sketch);
+    await openDimension(tester);
+    expect(find.textContaining('bez długości zabudowy'), findsOneWidget);
+    expect(find.byKey(const ValueKey('iso-preview-cut-value')), findsNothing);
+    expect(find.text('842.0 mm'), findsNothing);
+    await tester.tap(find.text('do spoiny kołnierza (koniec szyjki, bez Y)'));
+    await tester.pumpAndSettle();
+    expect(find.text('842.0 mm'), findsOneWidget);
   });
 
   testWidgets('ukryte odliczenie znika z podglądu oraz zapisu wymiaru', (tester) async {
