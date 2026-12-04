@@ -415,6 +415,7 @@ class ElectrodeBatch {
 
   /// Ilość / notatka („40 szt.”, „pół paczki”).
   final String quantity;
+  final String lot;
   final String location;
 
   /// Limit czasu na powietrzu [min] (domyślnie z tabeli, edytowalny).
@@ -450,6 +451,7 @@ class ElectrodeBatch {
     required this.takenOutAt,
     this.diameterMm,
     this.quantity = '',
+    this.lot = '',
     this.location = '',
     this.redryCount = 0,
     this.exposureStart,
@@ -469,6 +471,7 @@ class ElectrodeBatch {
     ElectrodeSource source = ElectrodeSource.oven,
     double? diameterMm,
     String quantity = '',
+    String lot = '',
     String location = '',
     int? limitMinutes,
     int? maxRedries,
@@ -479,6 +482,7 @@ class ElectrodeBatch {
         source: source,
         diameterMm: diameterMm,
         quantity: quantity.trim(),
+        lot: lot.trim(),
         location: location.trim(),
         limitMinutes: (limitMinutes ?? defaultLimitMinutes(electrode, source))
             .clamp(1, 7 * 24 * 60),
@@ -568,6 +572,7 @@ class ElectrodeBatch {
         source: source,
         diameterMm: diameterMm,
         quantity: quantity,
+        lot: lot,
         location: location,
         limitMinutes: limitMinutes ?? this.limitMinutes,
         maxRedries: maxRedries ?? this.maxRedries,
@@ -692,6 +697,7 @@ class ElectrodeBatch {
         'src': source.name,
         if (diameterMm != null) 'd': diameterMm,
         'qty': quantity,
+        if (lot.isNotEmpty) 'lot': lot,
         'loc': location,
         'lim': limitMinutes,
         'maxR': maxRedries,
@@ -784,6 +790,7 @@ class ElectrodeBatch {
       source: ElectrodeSource.values.byName(j['src'] as String? ?? 'oven'),
       diameterMm: (j['d'] as num?)?.toDouble(),
       quantity: j['qty'] as String? ?? '',
+      lot: j['lot'] is String ? (j['lot'] as String).trim() : '',
       location: j['loc'] as String? ?? '',
       limitMinutes: rawLimit.toInt().clamp(1, 7 * 24 * 60),
       maxRedries: rawMaxRedries.toInt().clamp(0, 99),
@@ -890,14 +897,62 @@ List<ElectrodeBatch> restoreBatch(
   return out;
 }
 
-/// Godzina wybrana w zegarze („o której wyjąłeś”) jako chwila: dziś,
-/// a gdy wypada po [now] — wczoraj. Wczoraj liczone KALENDARZOWO
-/// (`day - 1`), nie jako 24 h: w dobie zmiany czasu (23 h / 25 h)
-/// odejmowanie 24 h przesunęłoby godzinę i zaniżyło czas na powietrzu.
+/// Preserve the actual instant even when a night shift crosses a clock change.
+DateTime electrodeMinute(DateTime at) => at.subtract(Duration(
+    seconds: at.second,
+    milliseconds: at.millisecond,
+    microseconds: at.microsecond));
+
+List<DateTime> _wallTimes(DateTime day, int hour, int minute) {
+  final wall = DateTime.utc(day.year, day.month, day.day, hour, minute);
+  if (day.isUtc) return [wall];
+  final previous =
+      wall.subtract(const Duration(days: 1)).toLocal().timeZoneOffset;
+  final next = wall.add(const Duration(days: 1)).toLocal().timeZoneOffset;
+  final matches = <DateTime>[];
+  for (final offset in {previous, next}) {
+    final t = wall.subtract(offset).toLocal();
+    if (t.year == day.year &&
+        t.month == day.month &&
+        t.day == day.day &&
+        t.hour == hour &&
+        t.minute == minute) {
+      matches.add(t);
+    }
+  }
+  return matches..sort();
+}
+
+/// Past occurrences of the selected clock time. A repeated hour can have two
+/// valid instants. A skipped spring time has none and requires a new selection.
+List<DateTime> electrodeTimeChoices(DateTime now, int hour, int minute) {
+  final today =
+      _wallTimes(now, hour, minute).where((t) => !t.isAfter(now)).toList();
+  if (today.isNotEmpty || hour * 60 + minute <= now.hour * 60 + now.minute) {
+    return today;
+  }
+  final yesterday = now.isUtc
+      ? DateTime.utc(now.year, now.month, now.day - 1)
+      : DateTime(now.year, now.month, now.day - 1);
+  return _wallTimes(yesterday, hour, minute);
+}
+
+/// Single-time convenience for existing callers. The picker uses
+/// [electrodeTimeChoices] so the operator can choose between repeated times.
 DateTime resolvePickedTime(DateTime now, int hour, int minute) {
+  final times = electrodeTimeChoices(now, hour, minute);
+  if (times.isNotEmpty) return times.last;
   final today = DateTime(now.year, now.month, now.day, hour, minute);
-  if (!today.isAfter(now)) return today;
-  return DateTime(now.year, now.month, now.day - 1, hour, minute);
+  return today.isAfter(now)
+      ? DateTime(now.year, now.month, now.day - 1, hour, minute)
+      : today;
+}
+
+String electrodeClockLabel(DateTime at) {
+  final time = formatHm(at);
+  if (at.isUtc || _wallTimes(at, at.hour, at.minute).length < 2) return time;
+  final offset = at.timeZoneOffset.inMinutes;
+  return '$time (UTC${offset < 0 ? '-' : '+'}${_two(offset.abs() ~/ 60)}:${_two(offset.abs() % 60)})';
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1009,8 +1064,8 @@ List<PlannedReminder> planElectrodeReminders(
                 ? '$name — return to re-drying or scrap. Do not weld with them.'
                 : '$name — do ponownego suszenia albo na złom. Nie spawaj nimi.')
             : (english
-                ? '$name — limit ends at ${formatHm(end)}. Put them back in the oven.'
-                : '$name — limit mija o ${formatHm(end)}. Odłóż do piecyka.'),
+                ? '$name — limit ends at ${electrodeClockLabel(end)}. Put them back in the oven.'
+                : '$name — limit mija o ${electrodeClockLabel(end)}. Odłóż do piecyka.'),
       ));
     }
   }
@@ -1051,6 +1106,7 @@ extension ElectrodeBatchLabel on ElectrodeBatch {
   String label({required bool en}) => [
         electrode.code,
         if (diameterMm != null) 'Ø${formatDiameter(diameterMm!, en: en)}',
+        if (lot.isNotEmpty) 'LOT $lot',
         if (quantity.isNotEmpty) quantity,
       ].join(' · ');
 }

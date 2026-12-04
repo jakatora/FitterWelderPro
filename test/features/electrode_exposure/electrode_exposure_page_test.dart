@@ -57,6 +57,15 @@ class _FailingElectrodeBatchStore extends ElectrodeBatchStore {
   }
 }
 
+class _RetryReadStore extends ElectrodeBatchStore {
+  int loads = 0;
+  @override
+  Future<List<ElectrodeBatch>> load() async {
+    if (loads++ == 0) throw StateError('Storage unavailable');
+    return super.load();
+  }
+}
+
 class _DelayedFirstSaveStore extends ElectrodeBatchStore {
   final firstStarted = Completer<void>();
   final releaseFirst = Completer<void>();
@@ -260,6 +269,82 @@ void main() {
     expect(saved.single.limitMinutes, 240);
   });
 
+  testWidgets('odmowa odczytu wymaga ponowienia przed wydaniem elektrod',
+      (tester) async {
+    await seed([_seed('poprzednia')]);
+    await pump(tester, store: _RetryReadStore());
+    expect(find.text('Nie udało się odczytać dziennika elektrod.'),
+        findsOneWidget);
+    expect(
+        tester
+            .widget<FloatingActionButton>(
+                find.byKey(const ValueKey('electrode-add')))
+            .onPressed,
+        isNull);
+    await tester.tap(find.text('Ponów odczyt'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('electrode-card-poprzednia')),
+        findsOneWidget);
+  });
+
+  testWidgets(
+      'dwie paczki tej samej elektrody, limit w minutach i raport tylko dla LOT',
+      (tester) async {
+    await seed([_seed('inna')]);
+    String? report;
+    await pump(tester, logical: const Size(540, 1400), shareText: (s) async {
+      report = s;
+    });
+    await tapKey(tester, 'electrode-add');
+    await tester.enterText(
+        find.byKey(const ValueKey('electrode-lot')), 'MK-17/AB');
+    await tester.enterText(
+        find.byKey(const ValueKey('electrode-location')), 'Łódź, hala B');
+    final limit = find.byKey(const ValueKey('electrode-limit'));
+    await tester.ensureVisible(limit);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Jednostka czasu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Minuty (min)'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(limit).controller!.text, '240');
+    await tester.enterText(limit, '45');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Jednostka czasu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Godziny (h)'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(limit).controller!.text, '0,75');
+    await tapKey(tester, 'electrode-save');
+    final data = await const ElectrodeBatchStore().load();
+    final batch = data.singleWhere((b) => b.lot == 'MK-17/AB');
+    expect(batch.limitMinutes, 45);
+    expect(batch.returnToOven(at(7, 5)).lot, batch.lot);
+    expect(
+        planElectrodeReminders(data, now: at(7), english: false)
+            .where((r) => r.certificateId == batch.id)
+            .every((r) => r.body.contains('LOT MK-17/AB')),
+        isTrue);
+    await tapKey(tester, 'electrode-tab-log');
+    await tester.tap(find.byTooltip('Szukaj partii'));
+    await tester.pumpAndSettle();
+    final q = find.byKey(const ValueKey('electrode-log-search'));
+    await tester.enterText(q, 'lodz mk17ab');
+    await tester.pumpAndSettle();
+    expect(find.text('Do raportu: 1'), findsOneWidget);
+    await tapKey(tester, 'electrode-share-text');
+    expect(report, contains('LOT MK-17/AB'));
+    expect(report, isNot(contains('40 szt.')));
+    await tester.enterText(q, 'niewydana');
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<OutlinedButton>(
+                find.byKey(const ValueKey('electrode-share-pdf')))
+            .onPressed,
+        isNull);
+  });
+
   testWidgets('odmowa zapisu cofa dodanie i nie pokazuje sukcesu',
       (tester) async {
     await pump(tester, store: const _FailingElectrodeBatchStore());
@@ -457,7 +542,13 @@ void main() {
     expect(card('stara'), findsNothing);
 
     await tapKey(tester, 'electrode-range-all');
+    final log = find.descendant(
+        of: find.byKey(const ValueKey('electrode-log-list')),
+        matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(card('stara'), 180, scrollable: log);
     expect(card('stara'), findsOneWidget);
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('electrode-share-text')),
+        -180, scrollable: log);
 
     await tapKey(tester, 'electrode-share-text');
     expect(sharedText, contains('DZIENNIK ELEKTROD ZASADOWYCH'));

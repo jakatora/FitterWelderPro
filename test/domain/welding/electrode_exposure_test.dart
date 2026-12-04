@@ -435,6 +435,30 @@ void main() {
   });
 
   group('godzina z zegara (A2)', () {
+    test('wyjęcie w trakcie powtórzonej godziny zachowuje rzeczywistą chwilę',
+        () {
+      final first = DateTime.utc(2026, 10, 25, 0, 30, 42).toLocal();
+      final second = first.add(const Duration(hours: 1));
+      for (final t in [first, second, first.toUtc(), second.toUtc()]) {
+        expect(t.difference(electrodeMinute(t)), const Duration(seconds: 42));
+      }
+      if (first.hour == second.hour &&
+          first.timeZoneOffset != second.timeZoneOffset) {
+        final beforeSecond =
+            electrodeTimeChoices(first, first.hour, first.minute);
+        expect(beforeSecond, [electrodeMinute(first)]);
+        final both = electrodeTimeChoices(second, second.hour, second.minute);
+        expect(both, [electrodeMinute(first), electrodeMinute(second)]);
+        expect(electrodeClockLabel(both.first),
+            isNot(electrodeClockLabel(both.last)));
+      }
+      final beforeGap = DateTime.utc(2026, 3, 29, 0, 30).toLocal();
+      final afterGap = beforeGap.add(const Duration(hours: 1));
+      if (afterGap.hour == beforeGap.hour + 2) {
+        expect(electrodeTimeChoices(afterGap, beforeGap.hour + 1, 15), isEmpty);
+      }
+    });
+
     test('godzina po „teraz” to wczoraj — kalendarzowo, także w dobie 25 h',
         () {
       // 25.10.2026 — w Polsce koniec czasu letniego (doba 25 h). 23:45

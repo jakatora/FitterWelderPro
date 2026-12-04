@@ -27,6 +27,19 @@ class _RefuseWritePreferences extends InMemorySharedPreferencesStore {
   }
 }
 
+class _TransientReadFailure extends InMemorySharedPreferencesStore {
+  _TransientReadFailure() : super.empty();
+  bool failNextRead = false;
+  @override
+  Future<Map<String, Object>> getAll() async {
+    if (failNextRead) {
+      failNextRead = false;
+      throw StateError('Disk unavailable');
+    }
+    return super.getAll();
+  }
+}
+
 class _DelayFirstWritePreferences extends InMemorySharedPreferencesStore {
   _DelayFirstWritePreferences() : super.empty();
 
@@ -46,6 +59,17 @@ class _DelayFirstWritePreferences extends InMemorySharedPreferencesStore {
 
 void main() {
   const store = ElectrodeBatchStore();
+
+  test('awaria odczytu nie zamienia istniejącej partii w pusty dziennik',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final disk = _TransientReadFailure();
+    SharedPreferencesStorePlatform.instance = disk;
+    await store.save([_batch('MK-17')]);
+    disk.failNextRead = true;
+    await expectLater(store.load(), throwsStateError);
+    expect((await store.load()).single.id, 'MK-17');
+  });
 
   test('odczyt podczas zapisu czeka na nową partię', () async {
     SharedPreferences.setMockInitialValues({});

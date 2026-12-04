@@ -38,13 +38,8 @@ class ElectrodeBatchStore {
     final prefs = await OwnedPrefs.instance(captureOwner);
     // `get`, nie `getString`: pod kluczem może leżeć inny typ (ręczna
     // edycja, stara wersja) — `getString` by wtedy rzucił.
-    final Object? raw;
-    try {
-      await prefs.reload();
-      raw = prefs.get(key);
-    } catch (_) {
-      return [];
-    }
+    await prefs.reload();
+    final raw = prefs.get(key);
     if (raw == null) return [];
     if (raw is! String) {
       await _backup(prefs, _describe(raw));

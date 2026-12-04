@@ -80,8 +80,8 @@ String electrodeStatusLine(ElectrodeBatch b, DateTime now, {required bool en}) {
   final until = end == null
       ? ''
       : en
-          ? ' (until ${formatHm(end)})'
-          : ' (do ${formatHm(end)})';
+          ? ' (until ${electrodeClockLabel(end)})'
+          : ' (do ${electrodeClockLabel(end)})';
   return switch (s) {
     ExposureState.ok || ExposureState.endingSoon => en
         ? '$label — ${formatSpan(left)} left$until'
@@ -105,8 +105,8 @@ String buildElectrodeLogText(
 }) {
   final b = StringBuffer()
     ..writeln(en
-        ? 'LOW-HYDROGEN ELECTRODE LOG — ${formatYmd(now)} ${formatHm(now)}'
-        : 'DZIENNIK ELEKTROD ZASADOWYCH — ${formatYmd(now)} ${formatHm(now)}')
+        ? 'LOW-HYDROGEN ELECTRODE LOG — ${formatYmd(now)} ${electrodeClockLabel(now)}'
+        : 'DZIENNIK ELEKTROD ZASADOWYCH — ${formatYmd(now)} ${electrodeClockLabel(now)}')
     ..writeln(en
         ? 'Range: ${_rangeLabel(range, en: true)} · batches: ${batches.length}'
         : 'Zakres: ${_rangeLabel(range, en: false)} · partie: ${batches.length}');
@@ -129,7 +129,7 @@ String buildElectrodeLogText(
               ' · suszenia ${batch.redryCount}/${batch.maxRedries}')
       ..writeln('  ${electrodeStatusLine(batch, now, en: en)}');
     for (final e in batch.events) {
-      b.writeln('  ${formatYmd(e.at)} ${formatHm(e.at)}  '
+      b.writeln('  ${formatYmd(e.at)} ${electrodeClockLabel(e.at)}  '
           '${electrodeEventLabel(e, batch, en: en)}');
     }
   }
@@ -186,7 +186,8 @@ class ElectrodeLogExport {
     if (mayShare != null && !mayShare()) return;
     final name = electrodeLogFileName('pdf', now);
     final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}/$name');
+    final export = await dir.createTemp('electrode-');
+    final file = File('${export.path}/$name');
     await file.writeAsBytes(bytes, flush: true);
     if (!await file.exists() || (await file.length()) < 100) {
       throw StateError(
@@ -245,7 +246,7 @@ class ElectrodeLogExport {
                       color: _kInk)),
             ),
             pw.Text(
-                '${formatYmd(now)} ${formatHm(now)} · ${ctx.pageNumber}/${ctx.pagesCount}',
+                '${formatYmd(now)} ${electrodeClockLabel(now)} · ${ctx.pageNumber}/${ctx.pagesCount}',
                 style: pw.TextStyle(fontSize: 8.5, color: _kMuted)),
           ],
         ),
@@ -302,7 +303,7 @@ class ElectrodeLogExport {
               ),
               for (final e in b.events)
                 pw.TableRow(children: [
-                  cell('${formatYmd(e.at)} ${formatHm(e.at)}'),
+                  cell('${formatYmd(e.at)} ${electrodeClockLabel(e.at)}'),
                   cell(electrodeEventLabel(e, b, en: false)),
                   cell(electrodeEventLabel(e, b, en: true)),
                 ]),

@@ -14,6 +14,8 @@ import 'package:flutter/material.dart';
 import '../../domain/welding/electrode_exposure.dart';
 import '../../domain/welding/electrode_reference.dart';
 import '../../assistant/core/tool_bridge.dart';
+import '../../utils/search_text.dart';
+import '../../widgets/account_session_popup.dart';
 import '../../i18n/app_language.dart';
 import '../../services/electrode_log_export.dart';
 import '../../services/electrode_reminders.dart';
@@ -150,6 +152,10 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
 
   List<ElectrodeBatch> _batches = const [];
   bool _loading = true;
+  bool _loadFailed = false;
+  final _query = TextEditingController();
+  bool _searching = false;
+  List<String> _tokens = const [];
   bool _saving = false;
   Completer<void>? _saveDone;
   bool _remindersOn = false;
@@ -174,17 +180,32 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
   void dispose() {
     _ticker?.cancel();
     _activeScroll.dispose();
+    _query.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
-    var batches = <ElectrodeBatch>[];
-    var reminders = false;
+    setState(() {
+      _loading = true;
+      _loadFailed = false;
+    });
+    late final List<ElectrodeBatch> batches;
     try {
       batches = await widget.store.load();
+    } catch (e) {
+      if (mounted && widget.session.isCurrent) {
+        setState(() {
+          _loadFailed = true;
+          _loading = false;
+        });
+      }
+      return;
+    }
+    var reminders = false;
+    try {
       reminders = await _reminders.isEnabled();
-    } catch (_) {
-      // Pusty dziennik zamiast zablokowanego ekranu.
+    } catch (e) {
+      debugPrint('Electrode reminders: $e');
     }
     if (!mounted || !widget.session.isCurrent) return;
     setState(() {
@@ -208,7 +229,9 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
     // Po zamknięciu ekranu (np. „Cofnij” w snackbarze, który żyje dalej
     // w ScaffoldMessengerze aplikacji) — żadnego setState; cofnięcie po
     // wyjściu idzie przez [_undoBatch] wprost na zapisie.
-    if (!mounted || !widget.session.isCurrent) return false;
+    if (!mounted || !widget.session.isCurrent || _loadFailed || _loading) {
+      return false;
+    }
     if (_saving) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           key: const ValueKey('electrode-save-in-progress'),
@@ -278,9 +301,9 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
       ..showSnackBar(SnackBar(
           content: Text(context.tr(
               pl: 'Start odliczania: ${batch.label(en: false)} — limit do '
-                  '${formatHm(end)}.',
+                  '${electrodeClockLabel(end)}.',
               en: 'Countdown started: ${batch.label(en: true)} — limit until '
-                  '${formatHm(end)}.'))));
+                  '${electrodeClockLabel(end)}.'))));
   }
 
   Future<bool> _replace(ElectrodeBatch next, {String? undoText}) async {
@@ -493,7 +516,7 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
   Future<void> _share({required bool pdf}) async {
     if (!widget.session.isCurrent) return;
     final now = widget.now();
-    final list = batchesForLog(_batches, _range, now);
+    final list = _logEntries(now);
     try {
       if (pdf) {
         await (widget.sharePdf ??
@@ -526,7 +549,8 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
       child: Builder(builder: (tabContext) {
         _tabs = DefaultTabController.of(tabContext);
         return Scaffold(
-          appBar: workshopAppBar(context,
+          appBar: workshopAppBar(
+            context,
             title: Text(context.tr(
                 pl: 'Elektrody zasadowe', en: 'Low-hydrogen electrodes')),
             bottom: TabBar(
@@ -547,24 +571,56 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
               ],
             ),
           ),
-          floatingActionButton: FloatingActionButton.extended(
-            key: const ValueKey('electrode-add'),
-            backgroundColor: kArc,
-            foregroundColor: kOnArc,
-            onPressed: _loading ? null : () => unawaited(_add()),
-            icon: const Icon(Icons.outbox_outlined),
-            label: Text(
-                context.tr(pl: 'Wyjąłem elektrody', en: 'Took electrodes out'),
-                style: const TextStyle(fontWeight: FontWeight.w800)),
-          ),
-          body: WorkspaceBody(child: _loading
-              ? const Center(child: CircularProgressIndicator(color: kArc))
-              : TabBarView(
-                  children: [
-                    _activeTab(active, now),
-                    _logTab(now),
-                  ],
-                )),
+          bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
+              ? null
+              : SafeArea(
+                  top: false,
+                  child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 5, 16, 8),
+                      child: Align(
+                          alignment: Alignment.centerRight,
+                          heightFactor: 1,
+                          child: FloatingActionButton.extended(
+                            elevation: 0,
+                            key: const ValueKey('electrode-add'),
+                            backgroundColor: kArc,
+                            foregroundColor: kOnArc,
+                            onPressed: _loading || _loadFailed
+                                ? null
+                                : () => unawaited(_add()),
+                            icon: const Icon(Icons.outbox_outlined),
+                            label: Text(
+                                context.tr(
+                                    pl: 'Wyjąłem elektrody',
+                                    en: 'Took electrodes out'),
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w800)),
+                          )))),
+          body: WorkspaceBody(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator(color: kArc))
+                  : _loadFailed
+                      ? Center(
+                          child: SingleChildScrollView(
+                          padding: const EdgeInsets.all(20),
+                          child:
+                              Column(mainAxisSize: MainAxisSize.min, children: [
+                            Text(context.tr(
+                                pl: 'Nie udało się odczytać dziennika elektrod.',
+                                en: 'Could not load the electrode log.')),
+                            TextButton.icon(
+                                icon: const Icon(Icons.refresh),
+                                onPressed: _load,
+                                label: Text(context.tr(
+                                    pl: 'Ponów odczyt', en: 'Retry loading'))),
+                          ]),
+                        ))
+                      : TabBarView(
+                          children: [
+                            _activeTab(active, now),
+                            _logTab(now),
+                          ],
+                        )),
         );
       }),
     );
@@ -573,7 +629,7 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
   // ── Na stanowisku ──────────────────────────────────────────────────────
 
   Widget _activeTab(List<ElectrodeBatch> active, DateTime now) {
-    final bottom = 96 + MediaQuery.viewPaddingOf(context).bottom;
+    const bottom = 12.0;
     return ListView(
       key: const ValueKey('electrode-active-list'),
       controller: _activeScroll,
@@ -751,13 +807,63 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
 
   // ── Dziennik ───────────────────────────────────────────────────────────
 
-  Widget _logTab(DateTime now) {
+  List<ElectrodeBatch> _logEntries(DateTime now) {
     final list = batchesForLog(_batches, _range, now);
-    final bottom = 96 + MediaQuery.viewPaddingOf(context).bottom;
+    if (_tokens.isEmpty) return list;
+    return list.where((b) {
+      final fields =
+          [b.lot, b.electrode.code, b.quantity, b.location].map(foldSearchText);
+      final haystack =
+          fields.expand((f) => [f, f.replaceAll(' ', '')]).join(' ');
+      return _tokens.every(haystack.contains);
+    }).toList();
+  }
+
+  void _filterLog(String value) => setState(() {
+        _tokens = foldSearchText(value)
+            .split(' ')
+            .where((s) => s.isNotEmpty)
+            .toList();
+      });
+
+  Widget _logTab(DateTime now) {
+    final list = _logEntries(now);
+    const bottom = 12.0;
     return ListView(
       key: const ValueKey('electrode-log-list'),
       padding: EdgeInsets.fromLTRB(16, 12, 16, bottom),
       children: [
+        if (_searching)
+          Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: TextField(
+                key: const ValueKey('electrode-log-search'),
+                controller: _query,
+                onChanged: _filterLog,
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  labelText:
+                      context.tr(pl: 'Szukaj partii', en: 'Find a batch'),
+                  hintText: context.tr(
+                      pl: 'LOT, klasa lub miejsce',
+                      en: 'Lot, class or location'),
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: IconButton(
+                      icon: const Icon(Icons.close),
+                      tooltip: _query.text.isEmpty
+                          ? context.tr(
+                              pl: 'Zamknij wyszukiwanie', en: 'Close search')
+                          : context.tr(pl: 'Wyczyść', en: 'Clear'),
+                      onPressed: () {
+                        if (_query.text.isEmpty) {
+                          setState(() => _searching = false);
+                          return;
+                        }
+                        _query.clear();
+                        _filterLog('');
+                      }),
+                ),
+              )),
         Wrap(
           spacing: 8,
           runSpacing: 4,
@@ -774,9 +880,19 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
                 selected: _range == r,
                 onSelected: (_) => setState(() => _range = r),
               ),
+            if (_batches.length > 1 && !_searching)
+              IconButton(
+                tooltip: context.tr(pl: 'Szukaj partii', en: 'Find a batch'),
+                icon: const Icon(Icons.search),
+                onPressed: () => setState(() => _searching = true),
+              ),
           ],
         ),
         const SizedBox(height: 8),
+        if (_tokens.isNotEmpty && list.isNotEmpty)
+          Text(context.tr(
+              pl: 'Do raportu: ${list.length}',
+              en: 'In report: ${list.length}')),
         Wrap(
           spacing: 8,
           runSpacing: 8,
@@ -784,14 +900,18 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
             OutlinedButton.icon(
               key: const ValueKey('electrode-share-text'),
               style: _gloveStyle(kText),
-              onPressed: () => unawaited(_share(pdf: false)),
+              onPressed: list.isEmpty && _tokens.isNotEmpty
+                  ? null
+                  : () => unawaited(_share(pdf: false)),
               icon: const Icon(Icons.share_outlined, size: 20),
               label: Text(context.tr(pl: 'Udostępnij tekst', en: 'Share text')),
             ),
             OutlinedButton.icon(
               key: const ValueKey('electrode-share-pdf'),
               style: _gloveStyle(kText),
-              onPressed: () => unawaited(_share(pdf: true)),
+              onPressed: list.isEmpty && _tokens.isNotEmpty
+                  ? null
+                  : () => unawaited(_share(pdf: true)),
               icon: const Icon(Icons.picture_as_pdf_outlined, size: 20),
               label: Text(context.tr(pl: 'PDF dla QC', en: 'PDF for QC')),
             ),
@@ -803,8 +923,12 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody>
             padding: const EdgeInsets.symmetric(vertical: 24),
             child: Text(
               context.tr(
-                  pl: 'Brak wpisów w tym zakresie.',
-                  en: 'No entries in this range.'),
+                  pl: _tokens.isEmpty
+                      ? 'Brak wpisów w tym zakresie.'
+                      : 'Brak partii pasujących do wyszukiwania w tym okresie.',
+                  en: _tokens.isEmpty
+                      ? 'No entries in this range.'
+                      : 'No matching batches in this period.'),
               key: const ValueKey('electrode-log-empty'),
               textAlign: TextAlign.center,
               style: const TextStyle(color: kTextSec),
@@ -861,8 +985,8 @@ class _BatchCard extends StatelessWidget {
           pl: 'PRZEKROCZONO o ${formatSpan(left)}',
           en: 'OVER by ${formatSpan(left)}'),
       ExposureState.inOven => context.tr(
-          pl: 'W piecyku od ${formatHm(ovenSince)}',
-          en: 'In the oven since ${formatHm(ovenSince)}'),
+          pl: 'W piecyku od ${electrodeClockLabel(ovenSince)}',
+          en: 'In the oven since ${electrodeClockLabel(ovenSince)}'),
       _ => context.tr(
           pl: 'zostało ${formatSpan(left)}', en: '${formatSpan(left)} left'),
     };
@@ -878,10 +1002,10 @@ class _BatchCard extends StatelessWidget {
           en: 'Exposed ${formatSpan(b.exposureAt(now))} · limit '
               '${formatSpan(b.limit)}'),
       _ => context.tr(
-          pl: 'Start ${formatHm(start)} · limit '
-              '${formatSpan(b.limit)} · koniec ${formatHm(end)}',
-          en: 'Start ${formatHm(start)} · limit '
-              '${formatSpan(b.limit)} · ends ${formatHm(end)}'),
+          pl: 'Start ${electrodeClockLabel(start)} · limit '
+              '${formatSpan(b.limit)} · koniec ${electrodeClockLabel(end)}',
+          en: 'Start ${electrodeClockLabel(start)} · limit '
+              '${formatSpan(b.limit)} · ends ${electrodeClockLabel(end)}'),
     };
     final reset = b.resetRemainingAt(now);
 
@@ -1161,7 +1285,7 @@ class _LogCard extends StatelessWidget {
                     children: [
                       SizedBox(
                         width: 50,
-                        child: Text(formatHm(e.at),
+                        child: Text(electrodeClockLabel(e.at),
                             style: const TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w700,
@@ -1193,7 +1317,8 @@ class _LogCard extends StatelessWidget {
 // DIALOG LIMITU
 // ═══════════════════════════════════════════════════════════════════════════
 
-String _hoursText(int minutes, {required bool en}) {
+String _limitText(int minutes, {required bool en, required bool inMinutes}) {
+  if (inMinutes) return minutes.toString();
   final h = minutes / 60;
   final s = h == h.roundToDouble()
       ? h.toStringAsFixed(0)
@@ -1202,12 +1327,44 @@ String _hoursText(int minutes, {required bool en}) {
 }
 
 /// Godziny z pola („4”, „0,5”) → minuty; `null` — poza 1 min … 7 dni.
-int? _parseHours(String text) {
+int? _readLimit(String text, {required bool inMinutes}) {
+  if (inMinutes) {
+    final minutes = int.tryParse(text.trim());
+    return minutes == null || minutes < 1 || minutes > 7 * 24 * 60
+        ? null
+        : minutes;
+  }
   final v = parseDecimal(text.trim());
-  if (v == null || !v.isFinite) return null;
+  if (v == null || !v.isFinite || v < 1 / 60 || v > 168) return null;
   final m = (v * 60).round();
   if (m < 1 || m > 7 * 24 * 60) return null;
   return m;
+}
+
+class _LimitUnitButton extends StatelessWidget {
+  const _LimitUnitButton({required this.inMinutes, required this.onChanged});
+  final bool inMinutes;
+  final ValueChanged<bool> onChanged;
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<bool>(
+        tooltip: context.tr(pl: 'Jednostka czasu', en: 'Time unit'),
+        initialValue: inMinutes,
+        onSelected: onChanged,
+        itemBuilder: (_) => [
+          PopupMenuItem(
+              value: false,
+              child: Text(context.tr(pl: 'Godziny (h)', en: 'Hours (h)'))),
+          PopupMenuItem(
+              value: true,
+              child: Text(context.tr(pl: 'Minuty (min)', en: 'Minutes (min)'))),
+        ],
+        child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Text(inMinutes ? 'min' : 'h'),
+              const Icon(Icons.arrow_drop_down),
+            ])),
+      );
 }
 
 class _LimitDialog extends StatefulWidget {
@@ -1224,6 +1381,7 @@ class _LimitDialog extends StatefulWidget {
 
 class _LimitDialogState extends State<_LimitDialog> {
   late final TextEditingController _hours;
+  bool _inMinutes = false;
   late final TextEditingController _redries;
   bool _initialized = false;
 
@@ -1234,7 +1392,8 @@ class _LimitDialogState extends State<_LimitDialog> {
     _initialized = true;
     final en = context.language == AppLanguage.en;
     _hours = TextEditingController(
-        text: _hoursText(widget.batch.limitMinutes, en: en));
+        text: _limitText(widget.batch.limitMinutes,
+            en: en, inMinutes: _inMinutes));
     _redries = TextEditingController(text: '${widget.batch.maxRedries}');
   }
 
@@ -1247,7 +1406,7 @@ class _LimitDialogState extends State<_LimitDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final minutes = _parseHours(_hours.text);
+    final minutes = _readLimit(_hours.text, inMinutes: _inMinutes);
     final redries = int.tryParse(_redries.text.trim());
     final raiseBlocked = !widget.canRaise &&
         minutes != null &&
@@ -1278,19 +1437,33 @@ class _LimitDialogState extends State<_LimitDialog> {
             TextField(
               key: const ValueKey('electrode-limit-edit'),
               controller: _hours,
-              keyboardType: numberKeyboard(),
-              inputFormatters: numberInputFormatters(),
+              keyboardType: numberKeyboard(decimal: !_inMinutes),
+              inputFormatters: numberInputFormatters(decimal: !_inMinutes),
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
                 labelText: context.tr(
                     pl: 'Czas na powietrzu', en: 'Atmospheric exposure'),
-                suffixText: 'h',
+                suffixIcon: _LimitUnitButton(
+                    inMinutes: _inMinutes,
+                    onChanged: (value) {
+                      if (value == _inMinutes) return;
+                      setState(() {
+                        _inMinutes = value;
+                        _hours.text = minutes == null
+                            ? ''
+                            : _limitText(minutes,
+                                en: context.language == AppLanguage.en,
+                                inMinutes: value);
+                      });
+                    }),
                 helperText: context.tr(
                     pl: 'Z tabeli: ${formatSpan(Duration(minutes: tableMinutes))}',
                     en: 'Table: ${formatSpan(Duration(minutes: tableMinutes))}'),
                 errorMaxLines: 3,
                 errorText: minutes == null
-                    ? context.tr(pl: 'Podaj 0,1–168 h', en: 'Enter 0.1–168 h')
+                    ? context.tr(
+                        pl: 'Podaj czas od 1 min do 168 h',
+                        en: 'Enter a time from 1 min to 168 h')
                     : raiseBlocked
                         ? context.tr(
                             pl: 'Nie więcej niż '
@@ -1359,16 +1532,15 @@ class _TakeOutPageState extends State<_TakeOutPage> {
   ElectrodeSource _source = ElectrodeSource.oven;
   double? _diameter = 3.2;
   final _qty = TextEditingController();
+  final _lot = TextEditingController();
   final _location = TextEditingController();
   final _limit = TextEditingController();
   final _redries = TextEditingController();
   bool _limitEdited = false;
+  bool _inMinutes = false;
   bool _redriesEdited = false;
-  late DateTime _at = _minute(widget.now());
+  late DateTime _at = electrodeMinute(widget.now());
   bool _initialized = false;
-
-  static DateTime _minute(DateTime t) =>
-      DateTime(t.year, t.month, t.day, t.hour, t.minute);
 
   bool get _en => context.language == AppLanguage.en;
 
@@ -1382,7 +1554,7 @@ class _TakeOutPageState extends State<_TakeOutPage> {
 
   @override
   void dispose() {
-    for (final c in [_qty, _location, _limit, _redries]) {
+    for (final c in [_qty, _lot, _location, _limit, _redries]) {
       c.dispose();
     }
     super.dispose();
@@ -1390,13 +1562,14 @@ class _TakeOutPageState extends State<_TakeOutPage> {
 
   void _syncDefaults() {
     if (!_limitEdited) {
-      _limit.text = _hoursText(defaultLimitMinutes(_class, _source), en: _en);
+      _limit.text = _limitText(defaultLimitMinutes(_class, _source),
+          en: _en, inMinutes: _inMinutes);
     }
     if (!_redriesEdited) _redries.text = '${defaultMaxRedries(_class)}';
   }
 
   void _shift(int minutes) {
-    final now = _minute(widget.now());
+    final now = electrodeMinute(widget.now());
     setState(() => _at = now.subtract(Duration(minutes: minutes)));
   }
 
@@ -1415,15 +1588,38 @@ class _TakeOutPageState extends State<_TakeOutPage> {
       ),
     );
     if (picked == null || !mounted || !widget.session.isCurrent) return;
-    // Godzina „z przyszłości” to wczoraj (nocna zmiana) — kalendarzowo,
-    // bez odejmowania 24 h (doba zmiany czasu).
-    final at = resolvePickedTime(widget.now(), picked.hour, picked.minute);
-    setState(() => _at = at);
+    final choices =
+        electrodeTimeChoices(widget.now(), picked.hour, picked.minute);
+    if (choices.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(context.tr(
+              pl: 'Po zmianie czasu ta godzina nie wystąpiła. Wybierz godzinę ponownie.',
+              en: 'The clock skipped this time. Choose another time.'))));
+      return;
+    }
+    final at = choices.length == 1
+        ? choices.single
+        : await showOwnerBoundDialog<DateTime>(
+            context: context,
+            builder: (ctx) => SimpleDialog(
+                  title: Text(ctx.tr(
+                      pl: 'Które wyjęcie podczas zmiany czasu?',
+                      en: 'Which occurrence of this time?')),
+                  children: [
+                    for (final t in choices)
+                      SimpleDialogOption(
+                          onPressed: () => Navigator.pop(ctx, t),
+                          child: Text(electrodeClockLabel(t)))
+                  ],
+                ));
+    if (at != null && mounted && widget.session.isCurrent) {
+      setState(() => _at = at);
+    }
   }
 
   void _save() {
     if (!widget.session.isCurrent) return;
-    final minutes = _parseHours(_limit.text);
+    final minutes = _readLimit(_limit.text, inMinutes: _inMinutes);
     final redries = int.tryParse(_redries.text.trim());
     if (minutes == null || redries == null || redries < 0) return;
     Navigator.of(context).pop(ElectrodeBatch.takenOut(
@@ -1433,6 +1629,7 @@ class _TakeOutPageState extends State<_TakeOutPage> {
       at: _at,
       diameterMm: _diameter,
       quantity: _qty.text,
+      lot: _lot.text,
       location: _location.text,
       limitMinutes: minutes,
       maxRedries: redries,
@@ -1450,7 +1647,7 @@ class _TakeOutPageState extends State<_TakeOutPage> {
 
   @override
   Widget build(BuildContext context) {
-    final minutes = _parseHours(_limit.text);
+    final minutes = _readLimit(_limit.text, inMinutes: _inMinutes);
     final redries = int.tryParse(_redries.text.trim());
     final valid = minutes != null && redries != null && redries >= 0;
     final now = widget.now();
@@ -1465,7 +1662,8 @@ class _TakeOutPageState extends State<_TakeOutPage> {
               context.tr(pl: 'Wyjąłem elektrody', en: 'Took electrodes out'))),
       // Formularz krótki — SingleChildScrollView buduje wszystkie pola od
       // razu (domyślne wartości limitu widać i testuje się bez przewijania).
-      body: WorkspaceBody(child: SingleChildScrollView(
+      body: WorkspaceBody(
+          child: SingleChildScrollView(
         key: const ValueKey('electrode-form-list'),
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -1574,6 +1772,20 @@ class _TakeOutPageState extends State<_TakeOutPage> {
                 ),
                 const SizedBox(height: 12),
                 TextField(
+                  key: const ValueKey('electrode-lot'),
+                  controller: _lot,
+                  maxLength: 80,
+                  textInputAction: TextInputAction.next,
+                  decoration: InputDecoration(
+                    counterText: '',
+                    labelText: context.tr(
+                        pl: 'Numer partii z opakowania (LOT)',
+                        en: 'Batch number on the pack (LOT)'),
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
                   key: const ValueKey('electrode-qty'),
                   controller: _qty,
                   textInputAction: TextInputAction.next,
@@ -1603,7 +1815,7 @@ class _TakeOutPageState extends State<_TakeOutPage> {
               children: [
                 Text(
                   '${sameDay ? context.tr(pl: 'dziś', en: 'today') : formatYmd(_at)} '
-                  '${formatHm(_at)}',
+                  '${electrodeClockLabel(_at)}',
                   key: const ValueKey('electrode-time'),
                   style: const TextStyle(
                       fontSize: 22, fontWeight: FontWeight.w900, color: kText),
@@ -1666,16 +1878,29 @@ class _TakeOutPageState extends State<_TakeOutPage> {
                 TextField(
                   key: const ValueKey('electrode-limit'),
                   controller: _limit,
-                  keyboardType: numberKeyboard(),
-                  inputFormatters: numberInputFormatters(),
+                  keyboardType: numberKeyboard(decimal: !_inMinutes),
+                  inputFormatters: numberInputFormatters(decimal: !_inMinutes),
                   onChanged: (_) => setState(() => _limitEdited = true),
                   decoration: InputDecoration(
                     labelText: context.tr(
                         pl: 'Czas na powietrzu', en: 'Atmospheric exposure'),
-                    suffixText: 'h',
+                    suffixIcon: _LimitUnitButton(
+                        inMinutes: _inMinutes,
+                        onChanged: (value) {
+                          if (value == _inMinutes) return;
+                          setState(() {
+                            _inMinutes = value;
+                            _limit.text = minutes == null
+                                ? ''
+                                : _limitText(minutes,
+                                    en: context.language == AppLanguage.en,
+                                    inMinutes: value);
+                          });
+                        }),
                     errorText: minutes == null
                         ? context.tr(
-                            pl: 'Podaj 0,1–168 h', en: 'Enter 0.1–168 h')
+                            pl: 'Podaj czas od 1 min do 168 h',
+                            en: 'Enter a time from 1 min to 168 h')
                         : null,
                     border: const OutlineInputBorder(),
                   ),
