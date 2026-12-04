@@ -23,13 +23,13 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
-        reports.finish(false)
+        reports.finish(null)
         super.onDestroy()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "fitterwelder/report_pdf")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "fitterwelder/report_document")
             .setMethodCallHandler { call, result ->
                 if (call.method == "share") {
                     reports.share(call.argument<String>("path"), call.argument<String>("subject"), result)

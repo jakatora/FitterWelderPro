@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
+import 'share_workshop_file.dart';
 
 import '../domain/instruments/instrument.dart';
 import '../domain/qualification/qualification_dates.dart';
@@ -108,8 +109,10 @@ class InstrumentExport {
       await export.delete(recursive: true);
       return;
     }
-    await Share.shareXFiles([XFile(f.path, mimeType: 'text/csv', name: name)],
-        subject: 'Rejestr przyrządów / Instrument register');
+    await shareWorkshopFile(
+      XFile(f.path, mimeType: 'text/csv', name: name),
+      canDeliver: mayShare,
+      subject: 'Rejestr przyrządów / Instrument register');
   }
 
   static Future<void> sharePdf(List<Instrument> list, {bool Function()? mayShare}) async {
@@ -133,9 +136,10 @@ class InstrumentExport {
       await export.delete(recursive: true);
       return;
     }
-    await Share.shareXFiles(
-        [XFile(f.path, mimeType: 'application/pdf', name: name)],
-        subject: 'Rejestr przyrządów / Instrument register');
+    await shareWorkshopFile(
+      XFile(f.path, mimeType: 'application/pdf', name: name),
+      canDeliver: mayShare,
+      subject: 'Rejestr przyrządów / Instrument register');
   }
 
   static pw.Document buildPdf({

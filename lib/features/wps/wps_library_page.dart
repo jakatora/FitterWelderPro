@@ -16,8 +16,8 @@ import 'package:flutter/material.dart';
 import '../../widgets/empty_state.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../../services/share_workshop_file.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../assistant/core/tool_bridge.dart';
@@ -274,11 +274,13 @@ class _WpsLibraryPageState extends State<_WpsLibrary>
       return;
     }
     try {
-      final dir = await getTemporaryDirectory();
+      final dir = await createWorkshopShareDirectory('wps_');
+      if (!mounted || !widget.session.isCurrent) return;
       final file = File(p.join(dir.path, wpsExportFileName(wps)));
       await file.writeAsString(json, flush: true);
-      await Share.shareXFiles(
-        [XFile(file.path, mimeType: 'application/json')],
+      await shareWorkshopFile(
+        XFile(file.path, mimeType: 'application/json'),
+        canDeliver: () => mounted && widget.session.isCurrent,
         subject: 'WPS ${wps.displayName}',
       );
     } catch (_) {
@@ -302,7 +304,7 @@ class _WpsLibraryPageState extends State<_WpsLibrary>
       return;
     }
     try {
-      await Share.shareXFiles([XFile(path)], subject: 'WPS ${wps.displayName}');
+      await shareWorkshopFile(XFile(path), canDeliver: () => mounted && widget.session.isCurrent, subject: 'WPS ${wps.displayName}');
     } catch (_) {
       _snack('Nie udało się otworzyć pliku.', 'Could not open the file.');
     }

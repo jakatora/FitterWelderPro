@@ -16,6 +16,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
+import 'share_workshop_file.dart';
 
 import '../domain/qualification/certificate_status.dart';
 import '../domain/qualification/qualification_dates.dart';
@@ -151,8 +152,9 @@ class QualificationExport {
       await dir.delete(recursive: true);
       return;
     }
-    await Share.shareXFiles(
-      [XFile(file.path, mimeType: 'text/csv', name: name)],
+    await shareWorkshopFile(
+      XFile(file.path, mimeType: 'text/csv', name: name),
+      canDeliver: mayShare,
       subject: 'Rejestr uprawnień spawacza / Welder qualification register',
     );
   }
@@ -184,8 +186,9 @@ class QualificationExport {
       await dir.delete(recursive: true);
       return;
     }
-    await Share.shareXFiles(
-      [XFile(file.path, mimeType: 'application/pdf', name: name)],
+    await shareWorkshopFile(
+      XFile(file.path, mimeType: 'application/pdf', name: name),
+      canDeliver: mayShare,
       subject: 'Rejestr uprawnień spawacza / Welder qualification register',
     );
   }

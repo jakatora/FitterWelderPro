@@ -18,6 +18,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
+import 'share_workshop_file.dart';
 
 import '../domain/quotes/quote_calculator.dart';
 import '../domain/quotes/quote_labels.dart';
@@ -108,6 +109,7 @@ class QuoteExport {
     required QuoteSettings settings,
     required bool internal,
     required bool en,
+    bool Function()? canDeliver,
   }) async {
     final now = DateTime.now();
     final doc = buildPdfDocument(
@@ -127,8 +129,9 @@ class QuoteExport {
     final dir = await (await getTemporaryDirectory()).createTemp('fwp_quote_');
     final file = File('${dir.path}/$name');
     await file.writeAsBytes(bytes, flush: true);
-    return Share.shareXFiles(
-      [XFile(file.path, mimeType: 'application/pdf', name: name)],
+    return shareWorkshopFile(
+      XFile(file.path, mimeType: 'application/pdf', name: name),
+      canDeliver: canDeliver,
       subject: name.replaceAll('.pdf', '').replaceAll('_', ' '),
     );
   }

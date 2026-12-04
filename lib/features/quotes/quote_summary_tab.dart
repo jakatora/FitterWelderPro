@@ -2,6 +2,7 @@
 // wskaźniki (zł/spoinę, zł/DI, zł/m) oraz wysyłka oferty.
 
 import '../../widgets/account_session_popup.dart';
+import '../../widgets/local_record_scope.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -79,7 +80,7 @@ class QuoteSummaryTab extends StatelessWidget {
   }
 
   void _markSent(ShareResult res) {
-    if (res.status == ShareResultStatus.dismissed) return;
+    if (res.status != ShareResultStatus.success) return;
     final update = onUpdate;
     if (update != null) {
       update((cur) => cur.status == QuoteStatus.draft
@@ -91,13 +92,17 @@ class QuoteSummaryTab extends StatelessWidget {
   }
 
   Future<void> _pdf(BuildContext context, {required bool internal}) async {
+    final session = LocalRecordSession.capture();
+    bool current() => context.mounted && session.isCurrent;
     final en = context.language == AppLanguage.en;
     if (!internal && !await _confirmSend(context)) return;
+    if (!current()) return;
     await beforeExport();
+    if (!current()) return;
     try {
       final res = await QuoteExport.sharePdf(
-          quote: quote, settings: settings, internal: internal, en: en);
-      if (!internal) _markSent(res);
+          quote: quote, settings: settings, internal: internal, en: en, canDeliver: current);
+      if (!internal && current()) _markSent(res);
     } catch (_) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -230,9 +235,12 @@ class QuoteSummaryTab extends StatelessWidget {
   }
 
   Future<void> _text(BuildContext context) async {
+    final session = LocalRecordSession.capture();
+    bool current() => context.mounted && session.isCurrent;
     final en = context.language == AppLanguage.en;
-    if (!await _confirmSend(context)) return;
+    if (!await _confirmSend(context) || !current()) return;
     await beforeExport();
+    if (!current()) return;
     final text = buildQuoteShareText(
         quote: quote, result: result, settings: settings, en: en);
     if (kIsWeb) {
@@ -245,9 +253,11 @@ class QuoteSummaryTab extends StatelessWidget {
       return;
     }
     try {
-      _markSent(await QuoteExport.shareText(
-          quote: quote, settings: settings, en: en));
+      final result = await QuoteExport.shareText(
+          quote: quote, settings: settings, en: en);
+      if (current()) _markSent(result);
     } catch (_) {
+      if (!current()) return;
       await Clipboard.setData(ClipboardData(text: text));
     }
   }

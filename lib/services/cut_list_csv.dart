@@ -4,6 +4,7 @@ import 'dart:ui' show Rect;
 
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'share_workshop_file.dart';
 
 import '../models/project.dart';
 import '../utils/decimal_input_text.dart';
@@ -221,9 +222,10 @@ Future<void> shareCutListCsvFile({
     await dir.delete();
     return;
   }
-  await Share.shareXFiles(
-    [XFile(file.path, mimeType: 'text/csv', name: name)],
-    subject: subject ?? 'CUT LIST — $projectName',
+  await shareWorkshopFile(
+      XFile(file.path, mimeType: 'text/csv', name: name),
+      canDeliver: current,
+      subject: subject ?? 'CUT LIST — $projectName',
     sharePositionOrigin: sharePositionOrigin,
   );
 }

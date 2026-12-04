@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16,6 +17,7 @@ import 'package:cut_list_app/domain/quotes/quote_process.dart';
 import 'package:cut_list_app/domain/quotes/weld_geometry.dart';
 import 'package:cut_list_app/domain/quotes/weld_quote.dart';
 import 'package:cut_list_app/features/quotes/quote_edit_page.dart';
+import 'package:cut_list_app/features/quotes/quote_summary_tab.dart';
 import 'package:cut_list_app/features/quotes/quote_joint_page.dart';
 import 'package:cut_list_app/features/quotes/quote_widgets.dart';
 import 'package:cut_list_app/features/quotes/quote_list_page.dart';
@@ -80,6 +82,45 @@ void main() {
   useTestDatabase();
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  for (final (target, sent) in [
+    ('', false),
+    ('dev.fluttercommunity.plus/share/unavailable', false),
+    ('pl.fwp.qa.receipt/.Receive', true),
+  ]) {
+    testWidgets('status oferty po przekazaniu do systemu: "$target"',
+        (tester) async {
+      const share = MethodChannel('dev.fluttercommunity.plus/share');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var requests = 0;
+      messenger.setMockMethodCallHandler(share, (call) async {
+        expect(call.method, 'share');
+        requests++;
+        return target;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(share, null));
+      final quote = _sample();
+      final changes = <QuoteStatus>[];
+      await tester.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(home: Scaffold(body: QuoteSummaryTab(
+          quote: quote,
+          result: computeQuote(quote),
+          settings: const QuoteSettings(),
+          beforeExport: () async {},
+          onChanged: (value) => changes.add(value.status),
+        ))),
+      ));
+      final button = find.byKey(const ValueKey('share-text'));
+      await tester.scrollUntilVisible(button, 450,
+          scrollable: find.byType(Scrollable).first);
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(requests, 1);
+      expect(changes, sent ? [QuoteStatus.sent] : isEmpty);
+    });
+  }
 
   test('schemat v26: tabela weld_quotes istnieje', () async {
     final db = await AppDatabase.get();

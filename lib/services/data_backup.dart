@@ -8,7 +8,7 @@
 ///
 /// ## Nothing is uploaded
 /// The archive is written to the app's temporary directory and handed to the
-/// OS share sheet ([Share.shareXFiles]). The archive is never uploaded to the
+/// OS share sheet ([shareWorkshopFile]). The archive is never uploaded to the
 /// backend. Resolving an existing session may refresh account identity; where
 /// the archive goes is the user's decision in the system share sheet.
 ///
@@ -118,6 +118,7 @@ import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'share_workshop_file.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
@@ -2048,8 +2049,9 @@ class DataBackup {
   static Future<void> shareBackupFile(File file, {Rect? sharePositionOrigin}) async {
     _requireArchiveOwner(file);
     final name = p.basename(file.path);
-    await Share.shareXFiles(
-      [XFile(file.path, mimeType: 'application/zip', name: name)],
+    await shareWorkshopFile(
+      XFile(file.path, mimeType: 'application/zip', name: name),
+      validateOwner: () => _requireArchiveOwner(file),
       subject: 'Fitter Welder Pro — $name',
       sharePositionOrigin: sharePositionOrigin,
     );

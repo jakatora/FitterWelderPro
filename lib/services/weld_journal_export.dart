@@ -30,6 +30,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
+import 'share_workshop_file.dart';
 
 import '../domain/weld_journal/weld_entry.dart';
 import '../domain/weld_journal/weld_filter.dart';
@@ -669,8 +670,9 @@ class WeldJournalExport {
     final file = File('${exportDir.path}/$name');
     await file.writeAsBytes(utf8.encode(csv), flush: true);
     validateOwner?.call();
-    await Share.shareXFiles(
-      [XFile(file.path, mimeType: 'text/csv', name: name)],
+    await shareWorkshopFile(
+      XFile(file.path, mimeType: 'text/csv', name: name),
+      validateOwner: validateOwner,
       subject: _subject(records, filterLabel),
     );
   }
@@ -728,8 +730,9 @@ class WeldJournalExport {
       );
     }
     validateOwner?.call();
-    await Share.shareXFiles(
-      [XFile(file.path, mimeType: 'application/pdf', name: name)],
+    await shareWorkshopFile(
+      XFile(file.path, mimeType: 'application/pdf', name: name),
+      validateOwner: validateOwner,
       subject: _subject(records, filterLabel),
     );
   }

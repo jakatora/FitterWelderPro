@@ -14,6 +14,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
+import 'share_workshop_file.dart';
 
 import '../domain/welding/interpass_log.dart';
 import '../domain/welding/interpass_text.dart';
@@ -77,8 +78,9 @@ class InterpassExport {
     final file = File('${exportDir.path}/$name');
     await file.writeAsBytes(bytes, flush: true);
     validateOwner?.call();
-    await Share.shareXFiles(
-      [XFile(file.path, mimeType: 'application/pdf', name: name)],
+    await shareWorkshopFile(
+      XFile(file.path, mimeType: 'application/pdf', name: name),
+      validateOwner: validateOwner,
       subject: interpassSubject(english: english),
     );
   }

@@ -1,13 +1,12 @@
 import 'dart:io';
-import 'dart:ui' show Offset, PlatformDispatcher, Rect;
+import 'dart:ui' show Rect;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show MethodChannel;
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'write_selected_file.dart';
+import 'share_workshop_file.dart';
 
 /// A path is available after a native save or a file-backed share.
 class PdfDelivery {
@@ -73,17 +72,13 @@ Future<PdfDelivery> sharePdfAttachment(
   bool current() => canDeliver?.call() ?? true;
   const cancelled = PdfDelivery(false);
   if (!current()) return cancelled;
-  if (bytes.length < 100)
+  if (bytes.length < 100) {
     throw const FormatException('Incomplete PDF document');
+  }
   final name = _pdfName(fileName);
   File? file;
   if (!kIsWeb) {
-    var root = await getTemporaryDirectory();
-    if (Platform.isAndroid) {
-      root = await Directory(p.join(root.path, 'fwp_reports'))
-          .create(recursive: true);
-    }
-    final dir = await root.createTemp('fwp_pdf_');
+    final dir = await createWorkshopShareDirectory('fwp_pdf_');
     file = File(p.join(dir.path, name));
     try {
       await file.writeAsBytes(bytes, flush: true);
@@ -101,31 +96,14 @@ Future<PdfDelivery> sharePdfAttachment(
       return cancelled;
     }
   }
-  if (!kIsWeb && Platform.isAndroid && file != null) {
-    // The recipient may open the URI after a newer edition has been shared.
-    final selected = await const MethodChannel('fitterwelder/report_pdf')
-        .invokeMethod<bool>('share', {'path': file.path, 'subject': subject});
-    return PdfDelivery(selected == true, file.path);
-  }
-  // iPad requires a nonempty popover origin. Some callers export from a
-  // background action without a live button; anchor those to their window.
-  final view = PlatformDispatcher.instance.implicitView;
-  final bounds =
-      view == null ? null : view.physicalSize / view.devicePixelRatio;
-  final origin = sharePositionOrigin ??
-      (bounds == null || bounds.isEmpty
-          ? null
-          : Rect.fromCenter(
-              center: bounds.center(Offset.zero), width: 1, height: 1));
-  final result = await Share.shareXFiles(
-    [
-      file == null
-          ? XFile.fromData(bytes, mimeType: 'application/pdf', name: name)
-          : XFile(file.path, mimeType: 'application/pdf', name: name)
-    ],
+  final result = await shareWorkshopFile(
+    file == null
+        ? XFile.fromData(bytes, mimeType: 'application/pdf', name: name)
+        : XFile(file.path, mimeType: 'application/pdf', name: name),
     subject: subject,
-    fileNameOverrides: [name],
-    sharePositionOrigin: origin,
+    fileName: name,
+    sharePositionOrigin: sharePositionOrigin,
+    canDeliver: current,
   );
   return PdfDelivery(result.status == ShareResultStatus.success, file?.path);
 }

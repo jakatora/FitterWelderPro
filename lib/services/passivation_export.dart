@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
+import 'share_workshop_file.dart';
 
 import 'save_or_share_pdf.dart';
 import '../domain/passivation/passivation_record.dart';
@@ -79,8 +80,8 @@ class PassivationExport {
     final file = File('${dir.path}/$name');
     await file.writeAsBytes(utf8.encode(buildPassivationCsv(records)),
         flush: true);
-    await Share.shareXFiles(
-      [XFile(file.path, mimeType: 'text/csv', name: name)],
+    await shareWorkshopFile(
+      XFile(file.path, mimeType: 'text/csv', name: name),
       subject: 'Rejestr trawienia i pasywacji / Pickling & passivation log',
     );
   }
