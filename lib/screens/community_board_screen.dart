@@ -828,21 +828,159 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
   String? key, sentText, error;
   Uint8List? photo;
   bool busy = false;
+  late final AccountService _account;
   late final int revision;
+  bool _loading = true, _choosingExit = false;
+  LocalRecordOwner? _owner;
+  BoardPostDraft? _saved;
+  bool get _current =>
+      identical(_account, AccountService.instance) &&
+      _account.sessionRevision == revision;
+  bool get _hasContent => text.text.trim().isNotEmpty || photo != null;
+  bool get _unchanged => _saved == null
+      ? !_hasContent
+      : _saved!.text == text.text && identical(_saved!.photo, photo);
+
   @override
   void initState() {
     super.initState();
-    revision = AccountService.instance.sessionRevision;
+    _account = AccountService.instance;
+    revision = _account.sessionRevision;
+    _account.addListener(_identityChanged);
+    unawaited(_restoreDraft());
   }
 
   @override
   void dispose() {
+    _account.removeListener(_identityChanged);
     text.dispose();
     super.dispose();
   }
 
+  void _identityChanged() {
+    if (mounted && !_current) setState(() {});
+  }
+
+  Future<void> _restoreDraft() async {
+    try {
+      final owner = await LocalRecordOwner.capture();
+      final draft = await BoardPostDraft.read(owner);
+      if (!mounted || !_current || !owner.isCurrent) return;
+      _owner = owner;
+      _saved = draft;
+      if (draft != null) {
+        text.text = draft.text;
+        photo = draft.photo;
+        key = draft.requestId;
+        sentText = draft.text.trim();
+      }
+    } catch (_) {
+      if (!mounted || !_current) return;
+      error = context.tr(
+        pl: 'Nie udało się odczytać szkicu. Możesz napisać nowy wpis.',
+        en: 'Could not load the draft. You can still write a new post.',
+      );
+    } finally {
+      if (mounted && _current) setState(() => _loading = false);
+    }
+  }
+
+  String _requestId() {
+    final value = text.text.trim();
+    if (key == null || sentText != value) {
+      key = ChatService.newIdempotencyKey();
+      sentText = value;
+    }
+    return key!;
+  }
+
+  Future<void> _keepDraft() async {
+    final owner = _owner ?? await LocalRecordOwner.capture();
+    if (!_current) throw StateError('session');
+    final draft = BoardPostDraft(
+      text: text.text,
+      photo: photo,
+      requestId: _requestId(),
+    );
+    await BoardPostDraft.replace(owner, _saved?.requestId, draft);
+    owner.requireCurrent();
+    _owner = owner;
+    _saved = draft;
+  }
+
+  Future<void> _close({bool discardSaved = false}) async {
+    if (_choosingExit || busy && _current) return;
+    if (!_current || _unchanged && !discardSaved) {
+      Navigator.pop(context);
+      return;
+    }
+    _choosingExit = true;
+    try {
+      final choice = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(
+            discardSaved
+                ? ctx.tr(pl: 'Usunąć szkic?', en: 'Delete this draft?')
+                : ctx.tr(pl: 'Zamknąć wpis?', en: 'Close this post?'),
+          ),
+          content: Text(
+            discardSaved
+                ? ctx.tr(
+                    pl: 'Usuniesz z tego urządzenia treść szkicu i wybrane zdjęcie.',
+                    en: 'This will remove the draft and its photo from this device.',
+                  )
+                : ctx.tr(
+                    pl: 'Szkic zachowa treść i zdjęcie na tym urządzeniu.',
+                    en: 'A draft keeps your text and photo on this device.',
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(ctx.tr(pl: 'Wróć do edycji', en: 'Keep editing')),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'discard'),
+              child: Text(
+                discardSaved
+                    ? ctx.tr(pl: 'Usuń szkic', en: 'Delete draft')
+                    : ctx.tr(pl: 'Odrzuć', en: 'Discard'),
+              ),
+            ),
+            if (_hasContent && !discardSaved)
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, 'keep'),
+                child: Text(ctx.tr(pl: 'Zachowaj szkic', en: 'Keep draft')),
+              ),
+          ],
+        ),
+      );
+      if (!mounted || !_current || choice == null) return;
+      setState(() => busy = true);
+      if (choice == 'keep') {
+        await _keepDraft();
+      } else if (_saved != null) {
+        await BoardPostDraft.replace(_owner!, _saved!.requestId, null);
+      }
+      if (mounted && _current) Navigator.pop(context);
+    } catch (_) {
+      if (mounted && _current) {
+        setState(
+          () => error = context.tr(
+            pl: 'Nie udało się zmienić zapisanego szkicu. Treść pozostaje w edytorze.',
+            en: 'Could not update the saved draft. Your content is still in the editor.',
+          ),
+        );
+      }
+    } finally {
+      _choosingExit = false;
+      if (mounted && _current) setState(() => busy = false);
+    }
+  }
+
   Future<void> pickPhoto() async {
-    if (busy) return;
+    if (busy || !_current || _loading) return;
     setState(() {
       busy = true;
       error = null;
@@ -850,7 +988,7 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
     try {
       final data = await widget.choosePhoto();
       if (data == null) return;
-      if (mounted) {
+      if (mounted && _current) {
         setState(() {
           photo = data;
           key = null;
@@ -858,9 +996,12 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
       }
     } catch (_) {
       if (mounted) {
-        setState(() => error = context.tr(
+        setState(
+          () => error = context.tr(
             pl: 'Nie udało się otworzyć zdjęcia. Wybierz inny plik.',
-            en: 'Could not open this photo. Choose another file.'));
+            en: 'Could not open this photo. Choose another file.',
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -868,12 +1009,15 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
   }
 
   Future<void> send() async {
-    if (busy) return;
+    if (busy || !_current || _loading) return;
     final value = text.text.trim();
     if ((value.isEmpty && photo == null) || value.length > 400) {
-      setState(() => error = context.tr(
+      setState(
+        () => error = context.tr(
           pl: 'Dodaj zdjęcie lub wpisz treść (do 400 znaków).',
-          en: 'Add a photo or write up to 400 characters.'));
+          en: 'Add a photo or write up to 400 characters.',
+        ),
+      );
       return;
     }
     setState(() {
@@ -888,18 +1032,43 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
       if (revision != AccountService.instance.sessionRevision) {
         throw StateError('session');
       }
-      if (key == null || sentText != value) {
-        key = ChatService.newIdempotencyKey();
-        sentText = value;
-      }
+      final id = _requestId();
+      if (_saved != null && !_unchanged) await _keepDraft();
+      if (!mounted || !_current) return;
       await ChatService.instance.postMessage(
-          room: 'board', text: value, photo: photo, idempotencyKey: key);
-      if (mounted) Navigator.pop(context, true);
+        room: 'board',
+        text: value,
+        photo: photo,
+        idempotencyKey: id,
+      );
+      if (!mounted || !_current) return;
+      if (_saved != null) {
+        try {
+          await BoardPostDraft.replace(_owner!, _saved!.requestId, null);
+        } catch (_) {
+          if (mounted && _current) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  context.tr(
+                    pl: 'Wpis opublikowany. Nie udało się usunąć lokalnego szkicu.',
+                    en: 'Post published. Could not remove the local draft.',
+                  ),
+                ),
+              ),
+            );
+          }
+        }
+      }
+      if (mounted && _current) Navigator.pop(context, true);
     } catch (_) {
       if (mounted) {
-        setState(() => error = context.tr(
+        setState(
+          () => error = context.tr(
             pl: 'Nie potwierdzono publikacji. Treść pozostała w formularzu.',
-            en: 'Publication not confirmed. Your text is still here.'));
+            en: 'Publication not confirmed. Your text is still here.',
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -909,58 +1078,125 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
   @override
   Widget build(BuildContext context) {
     final tr = context.tr;
-    return Scaffold(
-        appBar: workshopAppBar(context,
-            title: Text(tr(pl: 'Nowy wpis', en: 'New post'))),
-        body: WorkspaceBody(
-            maxWidth: 660,
-            child: ListView(padding: const EdgeInsets.all(20), children: [
-              Text(tr(
-                  pl: 'Wpis publiczny pod Twoim imieniem i nazwiskiem.',
-                  en: 'This public post will show your profile name.')),
-              const SizedBox(height: 16),
-              TextField(
-                  controller: text,
-                  enabled: !busy,
-                  maxLength: 400,
-                  minLines: 4,
-                  maxLines: 9,
-                  decoration: InputDecoration(
-                      labelText: tr(pl: 'Treść wpisu', en: 'Post text'),
-                      alignLabelWithHint: true,
-                      hintText: tr(
-                          pl: 'O co chcesz zapytać innych fachowców?',
-                          en: 'What would you like to ask other tradespeople?'))),
-              if (photo != null) ...[
-                ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child:
-                        Image.memory(photo!, height: 180, fit: BoxFit.contain)),
-                TextButton.icon(
-                    onPressed: busy
-                        ? null
-                        : () => setState(() {
-                              photo = null;
-                              key = null;
-                            }),
+    if (!_current) {
+      return Scaffold(
+        appBar: workshopAppBar(
+          context,
+          title: Text(tr(pl: 'Nowy wpis', en: 'New post')),
+        ),
+        body: Center(
+          child: Text(
+            tr(
+              pl: 'Zmieniono konto. Otwórz wpis z tablicy.',
+              en: 'Account changed. Open the composer from the board.',
+            ),
+          ),
+        ),
+      );
+    }
+    return PopScope<Object?>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_close());
+      },
+      child: Scaffold(
+        appBar: workshopAppBar(
+          context,
+          actions: _saved == null
+              ? null
+              : [
+                  IconButton(
+                    tooltip: tr(pl: 'Usuń szkic', en: 'Delete draft'),
+                    onPressed: busy ? null : () => _close(discardSaved: true),
                     icon: const Icon(Icons.delete_outline),
-                    label: Text(tr(pl: 'Usuń zdjęcie', en: 'Remove photo'))),
-              ],
-              OutlinedButton.icon(
-                  onPressed: busy ? null : pickPhoto,
-                  icon: const Icon(Icons.add_photo_alternate_outlined),
-                  label: Text(photo == null
-                      ? tr(pl: 'Dodaj zdjęcie', en: 'Add photo')
-                      : tr(pl: 'Zmień zdjęcie', en: 'Change photo'))),
-              const SizedBox(height: 12),
-              if (error != null)
-                Text(error!,
-                    style:
-                        TextStyle(color: Theme.of(context).colorScheme.error)),
-              FilledButton.icon(
-                  onPressed: busy ? null : send,
-                  icon: const Icon(Icons.send_outlined),
-                  label: Text(tr(pl: 'Opublikuj', en: 'Publish')))
-            ])));
+                  ),
+                ],
+          title: Text(
+            _saved == null
+                ? tr(pl: 'Nowy wpis', en: 'New post')
+                : tr(pl: 'Szkic wpisu', en: 'Post draft'),
+          ),
+        ),
+        body: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : WorkspaceBody(
+                maxWidth: 660,
+                child: ListView(
+                  padding: const EdgeInsets.all(20),
+                  children: [
+                    Text(
+                      _saved == null
+                          ? tr(
+                              pl: 'Wpis publiczny pod Twoim imieniem i nazwiskiem.',
+                              en: 'This public post will show your profile name.',
+                            )
+                          : tr(
+                              pl: 'Szkic na tym urządzeniu. Opublikujesz go pod swoim nazwiskiem.',
+                              en: 'Draft on this device. Your published post will show your profile name.',
+                            ),
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: text,
+                      enabled: !busy,
+                      maxLength: 400,
+                      minLines: 4,
+                      maxLines: 9,
+                      decoration: InputDecoration(
+                        labelText: tr(pl: 'Treść wpisu', en: 'Post text'),
+                        alignLabelWithHint: true,
+                        hintText: tr(
+                          pl: 'Opisz problem. Przy pytaniu o spoinę podaj metodę, materiał i grubość.',
+                          en: 'Describe the issue. For a weld, include the process, material and thickness.',
+                        ),
+                      ),
+                    ),
+                    if (photo != null) ...[
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: Image.memory(
+                          photo!,
+                          height: 180,
+                          fit: BoxFit.contain,
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: busy
+                            ? null
+                            : () => setState(() {
+                                photo = null;
+                                key = null;
+                              }),
+                        icon: const Icon(Icons.delete_outline),
+                        label: Text(tr(pl: 'Usuń zdjęcie', en: 'Remove photo')),
+                      ),
+                    ],
+                    OutlinedButton.icon(
+                      onPressed: busy ? null : pickPhoto,
+                      icon: const Icon(Icons.add_photo_alternate_outlined),
+                      label: Text(
+                        photo == null
+                            ? tr(pl: 'Dodaj zdjęcie', en: 'Add photo')
+                            : tr(pl: 'Zmień zdjęcie', en: 'Change photo'),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    if (error != null)
+                      Text(
+                        error!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    FilledButton.icon(
+                      onPressed: busy ? null : send,
+                      icon: const Icon(Icons.send_outlined),
+                      label: Text(tr(pl: 'Opublikuj', en: 'Publish')),
+                    ),
+                  ],
+                ),
+              ),
+      ),
+    );
   }
 }

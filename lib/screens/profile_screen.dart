@@ -1,6 +1,7 @@
 import '../widgets/app_language_button.dart';
 import '../widgets/trade_avatar.dart';
 import '../services/board_bookmarks.dart';
+import '../services/board_post_draft.dart';
 import '../widgets/workshop_app_bar.dart';
 import 'dart:async';
 import 'dart:io';
@@ -798,6 +799,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
     bool bookmarksCleared = false;
     try { await BoardBookmarks.clear(owner); bookmarksCleared = true; } catch (_) {}
+    bool draftCleared = false;
+    try { await BoardPostDraft.clear(owner); draftCleared = true; } catch (_) {}
     final profileCleared = await UserProfileService.instance.clear();
     final legalCleared = await LegalConsent.instance.clear();
     // Zgoda na wysyłkę zdjęć do skanera to osobna zgoda — bez tego skaner po
@@ -815,7 +818,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final blockedCleared = await BlockedUsers.instance.clear();
     final installationCleared =
         !resetIdentity || await PremiumService.instance.resetIdentity();
-    return bookmarksCleared && installationCleared &&
+    return bookmarksCleared && draftCleared && installationCleared &&
         correctionMemoryCleared &&
         legalCleared &&
         profileCleared &&

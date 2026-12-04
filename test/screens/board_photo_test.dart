@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:cut_list_app/database/local_record_owner.dart';
+import 'package:cut_list_app/services/board_post_draft.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/screens/chat_screen.dart';
 import 'package:cut_list_app/services/api_client.dart';
@@ -18,6 +20,27 @@ import '../support/test_account.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('szkic konta i gościa są osobne, równoległy poprzedni widok nie kasuje nowszej treści', () async {
+    SharedPreferences.setMockInitialValues({});
+    await seedGuestAccount();
+    final guest = await LocalRecordOwner.capture();
+    final first = BoardPostDraft(text: 'Pytanie montera', requestId: 'w1');
+    await BoardPostDraft.replace(guest, null, first);
+    final edited = BoardPostDraft(text: 'Pytanie po pomiarze', requestId: 'w2');
+    await BoardPostDraft.replace(guest, first.requestId, edited);
+    await expectLater(BoardPostDraft.replace(guest, first.requestId, null), throwsStateError);
+    expect((await BoardPostDraft.read(guest))!.text, edited.text);
+    await seedSignedInAccount();
+    final owner = await LocalRecordOwner.capture();
+    expect(await BoardPostDraft.read(owner), isNull);
+    await expectLater(BoardPostDraft.replace(guest, edited.requestId, null), throwsException);
+    await BoardPostDraft.replace(owner, null, const BoardPostDraft(text: 'Moja spoina', requestId: 's1'));
+    await BoardPostDraft.clear(owner);
+    expect(await BoardPostDraft.read(owner), isNull);
+    await seedGuestAccount();
+    expect((await BoardPostDraft.read(await LocalRecordOwner.capture()))!.requestId, 'w2');
+  });
+
   testWidgets(
       'zdjęcie bez opisu: podgląd, usunięcie, zachowanie po błędzie, ponowienie tym samym kluczem',
       (t) async {
@@ -83,6 +106,16 @@ void main() {
     await t.pumpAndSettle();
     expect(find.textContaining('Nie potwierdzono publikacji'), findsOneWidget);
     expect(find.text('Usuń zdjęcie'), findsOneWidget);
+    await t.binding.handlePopRoute(); await t.pumpAndSettle();
+    expect(find.text('Zamknąć wpis?'), findsOneWidget);
+    await t.tap(find.text('Wróć do edycji')); await t.pumpAndSettle();
+    expect(find.text('Usuń zdjęcie'), findsOneWidget);
+    await t.tap(find.byType(BackButton)); await t.pumpAndSettle();
+    await t.tap(find.text('Zachowaj szkic')); await t.pumpAndSettle();
+    expect(keys, hasLength(1));
+    await t.tap(find.text('Otwórz')); await t.pumpAndSettle();
+    expect(find.text('Szkic wpisu'), findsOneWidget);
+    expect(find.text('Usuń zdjęcie'), findsOneWidget);
     await t.ensureVisible(find.text('Opublikuj'));
     await t.tap(find.text('Opublikuj'));
     await t.pumpAndSettle();
@@ -90,5 +123,8 @@ void main() {
     expect(keys, hasLength(2));
     expect(keys.first, isNotEmpty);
     expect(keys.last, keys.first);
+    await t.tap(find.text('Otwórz')); await t.pumpAndSettle();
+    expect(find.text('Nowy wpis'), findsOneWidget);
+    expect(find.text('Dodaj zdjęcie'), findsOneWidget);
   });
 }

@@ -12,6 +12,8 @@ import 'package:http/testing.dart';
 import 'package:cut_list_app/services/account_service.dart';
 import 'package:cut_list_app/services/api_client.dart';
 import 'package:cut_list_app/services/board_bookmarks.dart';
+import 'package:cut_list_app/services/board_post_draft.dart';
+import 'package:cut_list_app/services/legal_consent.dart';
 import 'package:cut_list_app/database/local_record_owner.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/screens/chat_screen.dart';
@@ -83,6 +85,30 @@ void main() {
       expect(boxes.map((box) => box.top).toSet(), hasLength(1), reason: label);
     }
   });
+  testWidgets('systemowe Wstecz chroni wpis wewnątrz zakładki, szkic przeżywa ponowne otwarcie', (t) async {
+    await seedSignedInAccount();
+    await LegalConsent.instance.accept();
+    await t.pumpWidget(app(const RootGate())); await t.pumpAndSettle();
+    await t.tap(find.text('Dodaj wpis')); await t.pumpAndSettle();
+    final editor = find.widgetWithText(TextField, 'Treść wpisu');
+    await t.enterText(editor, 'TIG 141 · rura 2 mm. Jak ustawić szczelinę?');
+    await t.binding.handlePopRoute(); await t.pumpAndSettle();
+    expect(find.text('Zamknąć wpis?'), findsOneWidget);
+    await t.tap(find.text('Zachowaj szkic')); await t.pumpAndSettle();
+    final owner = await LocalRecordOwner.capture();
+    final draft = await BoardPostDraft.read(owner);
+    expect(draft!.text, contains('TIG 141'));
+    final requestsBefore = reads.length;
+    await t.pumpWidget(const SizedBox()); await t.pump();
+    await t.pumpWidget(app(const RootGate())); await t.pumpAndSettle();
+    await t.tap(find.text('Dodaj wpis')); await t.pumpAndSettle();
+    expect(t.widget<TextField>(editor).controller!.text, draft.text);
+    await t.tap(find.byTooltip('Usuń szkic')); await t.pumpAndSettle();
+    await t.tap(find.text('Usuń szkic')); await t.pumpAndSettle();
+    expect(await BoardPostDraft.read(owner), isNull);
+    expect(reads.skip(requestsBefore).where((url) => url.path.contains('photo-posts')), isEmpty);
+  });
+
   testWidgets('Narzędzia dostępne z dołu bez zgody na społeczność', (t) async {
     await t.pumpWidget(app(const RootGate()));
     await t.pumpAndSettle();

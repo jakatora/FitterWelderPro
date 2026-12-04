@@ -176,7 +176,7 @@ class _RootGateState extends State<RootGate> {
                   onPopWithResult: (result) {
                     final nav = stacks[i].currentState;
                     if (tab == i && nav != null && nav.canPop()) {
-                      nav.pop(result);
+                      unawaited(nav.maybePop(result));
                     }
                   },
                   child: HeroControllerScope.none(
