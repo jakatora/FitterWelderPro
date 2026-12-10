@@ -194,6 +194,22 @@ workflows:
           flutter pub get --enforce-lockfile
           flutter test --no-pub test/config/app_version_test.dart
           cp ios/Flutter/AppStore.xcconfig.example ios/Flutter/AppStore.xcconfig
+      - name: Test cold launch on iOS 27 or later
+        script: |
+          set -eu
+          flutter build ios --simulator --debug --no-pub
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          runtimes = json.load(sys.stdin)["devices"]
+          choices = [(tuple(map(int, key.rsplit("iOS-", 1)[1].split("-"))), d["udid"])
+                     for key, devices in runtimes.items() if ".iOS-" in key
+                     for d in devices if d["name"].startswith("iPhone")]
+          print(max(item for item in choices if item[0][0] >= 27)[1])')
+          xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
+            -destination "id=$device" -parallel-testing-enabled NO \
+            -only-testing:RunnerTests/RunnerTests/testColdLaunchDisplaysFlutter \
+            -resultBundlePath "$CM_BUILD_DIR/cold-launch.xcresult" CODE_SIGNING_ALLOWED=NO
+          xcrun xcresulttool export attachments --path cold-launch.xcresult --output-path cold-launch-evidence
       - name: Install app signing profile and certificate
         script: |
           set -eu
@@ -221,3 +237,5 @@ workflows:
           test "$(/usr/libexec/PlistBuddy -c 'Print BUNDLE_ID' "$app/GoogleService-Info.plist")" = com.jakatora.fitterwelderpro
     artifacts:
       - build/ios/ipa/*.ipa
+      - cold-launch-evidence/*.png
+      - cold-launch.xcresult

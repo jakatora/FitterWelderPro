@@ -5,7 +5,7 @@ import Vision
 import UserNotifications
 
 @main
-@objc class AppDelegate: FlutterAppDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -15,8 +15,13 @@ import UserNotifications
     // otwartej aplikacji (README wtyczki, „iOS setup"). O zgodę na
     // powiadomienia aplikacja pyta dopiero przy włączeniu przypomnień.
     UNUserNotificationCenter.current().delegate = self as UNUserNotificationCenterDelegate
-    GeneratedPluginRegistrant.register(with: self)
-    if let registrar = self.registrar(forPlugin: "FitterPidPdf") {
+    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    let registry = engineBridge.pluginRegistry
+    GeneratedPluginRegistrant.register(with: registry)
+    if let registrar = registry.registrar(forPlugin: "FitterPidPdf") {
       FlutterMethodChannel(name: "fitterwelder/pid_pdf", binaryMessenger: registrar.messenger())
         .setMethodCallHandler { call, reply in
           guard call.method == "render" else { reply(FlutterMethodNotImplemented); return }
@@ -63,7 +68,7 @@ import UserNotifications
           }
         }
     }
-    if let registrar = self.registrar(forPlugin: "FitterPidOcr") {
+    if let registrar = registry.registrar(forPlugin: "FitterPidOcr") {
       FlutterMethodChannel(name: "fitterwelder/pid_ocr", binaryMessenger: registrar.messenger()).setMethodCallHandler { call, reply in
         guard call.method == "read", let bytes = call.arguments as? FlutterStandardTypedData,
               let image = UIImage(data: bytes.data)?.cgImage else { reply(FlutterMethodNotImplemented); return }
@@ -93,6 +98,5 @@ import UserNotifications
         }
       }
     }
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 }
