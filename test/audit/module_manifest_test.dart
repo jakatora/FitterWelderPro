@@ -19,6 +19,7 @@ Set<String> discoverPublicScreens(Directory root) {
         final path = file.path.replaceAll('\\', '/');
         return (path.startsWith('lib/screens/') &&
                 path.endsWith('_screen.dart')) ||
+            path == 'lib/widgets/tool_tiles.dart' ||
             (path.contains('/modules/') &&
                 path.contains('/ui/') &&
                 path.endsWith('_screen.dart'));
@@ -29,12 +30,13 @@ Set<String> discoverPublicScreens(Directory root) {
   final pages = files
       .where((file) {
         final path = file.path.replaceAll('\\', '/');
-        return path.startsWith('lib/features/') && path.endsWith('_page.dart');
+        return path.startsWith('lib/features/') && path.endsWith('.dart');
       })
       .expand((file) => _pageClass
           .allMatches(file.readAsStringSync())
           .map((match) => match.group(1)!));
-  return {...screens, ...pages};
+  // These full-screen routes use functional names instead of Screen or Page.
+  return {...screens, ...pages, 'RootGate', 'BoardPostComposer', 'CommunityNotificationSettings'};
 }
 
 void main() {

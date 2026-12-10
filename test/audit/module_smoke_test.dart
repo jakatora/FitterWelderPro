@@ -1,8 +1,16 @@
+import 'package:cut_list_app/screens/root_gate.dart';
+import 'package:cut_list_app/features/pid_model/pid_guide.dart';
+import 'package:cut_list_app/widgets/tool_registry.dart';
+import 'package:cut_list_app/widgets/tool_tiles.dart';
 import 'package:cut_list_app/screens/trade_following_screen.dart';
 import 'package:cut_list_app/screens/trade_contacts_screen.dart';
 import 'package:cut_list_app/screens/product_feedback_screen.dart';
 import 'package:cut_list_app/screens/community_activity_screen.dart';
 import 'dart:io';
+import 'dart:ui' as ui;
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import '../support/workshop_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -186,6 +194,11 @@ class _OfflineHttpClient implements HttpClient {
 }
 
 Widget buildAuditedScreen(String entryPoint) => switch (entryPoint) {
+      'RootGate' => const RootGate(),
+      'ToolGroupScreen' => const ToolGroupScreen(group: ToolGroup.cutProjects),
+      'PidGuidePage' => const PidGuidePage(),
+      'BoardPostComposer' => const BoardPostComposer(),
+      'CommunityNotificationSettings' => const CommunityNotificationSettings(),
       'CommunityActivityScreen' => CommunityActivityScreen(openPost: (_) async {}),
       'CommunityBoardScreen' => const CommunityBoardScreen(),
       'ProductFeedbackScreen' => const ProductFeedbackScreen(),
@@ -342,6 +355,7 @@ Widget _testApp(Widget child, {double textScale = 1.3}) {
   return AppLanguageScope(
     controller: language,
     child: MaterialApp(
+      debugShowCheckedModeBanner: false,
       locale: const Locale('pl'),
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
@@ -372,11 +386,20 @@ Future<void> _settleStart(WidgetTester tester) async {
 }
 
 void main() {
+  final renderPath = Platform.environment['FWP_SCREEN_RENDERS'];
+  final output = renderPath == null ? null : Directory(renderPath);
   final originalHttpOverrides = HttpOverrides.current;
   late Directory smokeDirectory;
   late String smokeDatabasePath;
 
   setUpAll(() async {
+    if (output != null) {
+      await output.create(recursive: true);
+      await loadWorkshopFonts();
+      await (FontLoader('MaterialIcons')
+            ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf')))
+          .load();
+    }
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
     HttpOverrides.global = _OfflineHttpOverrides();
@@ -443,13 +466,37 @@ void main() {
   for (final entry in moduleManifest) {
     testWidgets('${entry.entryPoint} renderuje przy skali tekstu 1,3',
         (tester) async {
-      tester.view.physicalSize = const Size(1200, 2600);
+      tester.view.physicalSize = output == null ? const Size(1200, 2600) : const Size(390, 844);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
 
-      await tester.pumpWidget(_testApp(buildAuditedScreen(entry.entryPoint)));
+      final screen = _testApp(buildAuditedScreen(entry.entryPoint));
+      final boundary = GlobalKey();
+      await tester.pumpWidget(output == null ? screen : RepaintBoundary(key: boundary, child: screen));
       await _settleStart(tester);
-
+      if (output != null) {
+        final assets = find.byType(Image).evaluate()
+            .map((element) => (element.widget as Image).image)
+            .whereType<AssetImage>()
+            .toSet();
+        final context = tester.element(find.byKey(boundary));
+        await tester.runAsync(() async {
+          for (final asset in assets) {
+            await precacheImage(asset, context);
+          }
+        });
+        await tester.pump();
+        final repaint = tester.renderObject<RenderRepaintBoundary>(find.byKey(boundary));
+        await tester.runAsync(() async {
+          final image = await repaint.toImage();
+          try {
+            final data = await image.toByteData(format: ui.ImageByteFormat.png);
+            await File('${output.path}/${entry.entryPoint}.png').writeAsBytes(data!.buffer.asUint8List());
+          } finally {
+            image.dispose();
+          }
+        });
+      }
       expect(tester.takeException(), isNull);
       expect(find.byType(Scaffold), findsWidgets);
 
