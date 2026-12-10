@@ -9,7 +9,8 @@ import 'theme/app_theme.dart';
 import 'widgets/weld_timer_alarm_overlay.dart';
 
 class CutListApp extends StatefulWidget {
-  const CutListApp({super.key});
+  const CutListApp({super.key, this.startupDrawing});
+  final String? startupDrawing;
 
   @override
   State<CutListApp> createState() => _CutListAppState();
@@ -79,7 +80,7 @@ class _CutListAppState extends State<CutListApp> {
                 ),
               );
             },
-            home: const RootGate(),
+            home: RootGate(startupDrawing: widget.startupDrawing),
           );
         },
       ),

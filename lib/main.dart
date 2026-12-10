@@ -4,8 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app.dart';
-import 'app_navigator.dart';
-import 'features/pid_model/pid_model_page.dart';
 import 'data/db_bootstrap.dart';
 import 'data/database_location_problem.dart';
 import 'domain/qualification/certificate_status.dart';
@@ -120,8 +118,7 @@ Future<void> main([List<String> arguments = const []]) async {
     reminders: electrodeReminders,
   ).start();
 
-  runApp(const CutListApp());
-  openStartupDrawing(arguments);
+  runApp(CutListApp(startupDrawing: startupDrawingPath(arguments)));
 
   // Rejestr uprawnień spawacza: jednorazowe przeniesienie starego „WPQR"
   // z tożsamości, przeliczenie terminów (daty biegną, dziennik mógł dostać
@@ -134,16 +131,10 @@ Future<void> main([List<String> arguments = const []]) async {
   });
 }
 
-/// Open a drawing supplied by the desktop shell once the navigator is ready.
-void openStartupDrawing(List<String> arguments) {
-  if (arguments.length == 1 &&
-      RegExp(r'\.(jpe?g|png|pdf|xml)$', caseSensitive: false)
-          .hasMatch(arguments.single)) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      appNavigatorKey.currentState?.push(MaterialPageRoute<void>(
-        settings: const RouteSettings(name: 'tool:pid_model'),
-        builder: (_) => PidModelPage(imagePath: arguments.single),
-      ));
-    });
-  }
+String? startupDrawingPath(List<String> arguments) {
+  if (arguments.length != 1) return null;
+  final path = arguments.single;
+  return RegExp(r'\.(jpe?g|png|pdf|xml)$', caseSensitive: false).hasMatch(path)
+      ? path
+      : null;
 }

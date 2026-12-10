@@ -3,6 +3,7 @@ import '../services/community_push.dart';
 import 'community_activity_screen.dart';
 import 'package:flutter/material.dart';
 import '../config/feature_flags.dart';
+import '../features/pid_model/pid_model_page.dart';
 import '../i18n/app_language.dart';
 import '../services/account_service.dart';
 import '../services/legal_consent.dart';
@@ -14,7 +15,8 @@ import 'product_feedback_screen.dart';
 import 'profile_screen.dart';
 
 class RootGate extends StatefulWidget {
-  const RootGate({super.key});
+  const RootGate({super.key, this.startupDrawing});
+  final String? startupDrawing;
   @override
   State<RootGate> createState() => _RootGateState();
 }
@@ -42,6 +44,12 @@ class _RootGateState extends State<RootGate> {
   @override
   void initState() {
     super.initState();
+    if (widget.startupDrawing != null) {
+      tab = 1;
+      visited
+        ..clear()
+        ..add(tab);
+    }
     accountRevision = AccountService.instance.sessionRevision;
     AccountService.instance.addListener(_identity);
     pushOpened = CommunityPush.instance.opened.listen((_) => _openActivity());
@@ -190,6 +198,18 @@ class _RootGateState extends State<RootGate> {
                         : 'social-$i-$accessGeneration'),
                     child: Navigator(
                         key: stacks[i],
+                        onGenerateInitialRoutes: i == 1 && widget.startupDrawing != null
+                            ? (_, __) => [
+                                  MaterialPageRoute<void>(
+                                    settings: const RouteSettings(name: '/'),
+                                    builder: (_) => page(i),
+                                  ),
+                                  MaterialPageRoute<void>(
+                                    settings: const RouteSettings(name: 'tool:pid_model'),
+                                    builder: (_) => PidModelPage(imagePath: widget.startupDrawing),
+                                  ),
+                                ]
+                            : Navigator.defaultGenerateInitialRoutes,
                         onGenerateRoute: (_) =>
                             MaterialPageRoute<void>(builder: (_) => page(i))),
                   )),

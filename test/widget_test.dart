@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/test_database.dart';
 
 import 'package:cut_list_app/app.dart';
+import 'package:cut_list_app/main.dart' show startupDrawingPath;
+import 'package:cut_list_app/features/pid_model/pid_model_page.dart';
 import 'package:cut_list_app/database/project_dao.dart';
 import 'package:cut_list_app/models/project.dart';
 import 'package:cut_list_app/screens/chat_screen.dart';
@@ -15,6 +17,15 @@ import 'test_prefs.dart';
 
 void main() {
   useTestDatabase();
+
+  test('start z pliku przyjmuje tylko pojedynczy obsługiwany rysunek', () {
+    for (final ext in ['JPG', 'jpeg', 'png', 'PDF', 'XML']) {
+      expect(startupDrawingPath(['projekt 27.$ext']), 'projekt 27.$ext');
+    }
+    expect(startupDrawingPath([]), isNull);
+    expect(startupDrawingPath(['notatki.txt']), isNull);
+    expect(startupDrawingPath(['a.pdf', 'b.pdf']), isNull);
+  });
 
   /// Ekran główny czyta profil, zgodę, bazę i listę ostatnio używanych
   /// narzędzi — kilka klatek to za mało.
@@ -29,6 +40,27 @@ void main() {
     await tester.tap(find.widgetWithText(NavigationDestination, 'Narzędzia'));
     await settle(tester);
   }
+
+  testWidgets('plik otwiera się w Narzędziach i pozostaje tam po zmianie zakładki', (tester) async {
+    seedFreshInstall();
+    const path = 'brakujacy-rysunek-testowy.pdf';
+    await tester.pumpWidget(const CutListApp(startupDrawing: path));
+    await settle(tester);
+    final page = find.byType(PidModelPage);
+    expect(tester.widget<PidModelPage>(page).imagePath, path);
+    expect(tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex, 1);
+    final route = ModalRoute.of(tester.element(page));
+    expect(route?.settings.name, 'tool:pid_model');
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Tablica'));
+    await settle(tester);
+    expect(find.text('Otwórz społeczność'), findsOneWidget);
+    await openTools(tester);
+    expect(ModalRoute.of(tester.element(page)), same(route));
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(page, findsNothing);
+    expect(find.byType(HomeScreen), findsOneWidget);
+  });
 
   /// Domyślne płótno testu (800×600) jest niższe niż telefon.
   void useTallSurface(WidgetTester tester) {

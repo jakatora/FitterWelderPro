@@ -1,0 +1,7 @@
+DEXPI Example C01, C01V04-VER.EX01, DEXPI e.V.
+https://gitlab.com/dexpi/TrainingTestCases/-/tree/master/dexpi%201.3/example%20pids/C01%20DEXPI%20Reference%20P%26ID
+CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+The XML and SVG are original. C01-PID.png and C01-preview.png are rasterized reproductions for OCR and visual comparison.
+drawing.png is the C01-PID.png raster. labels.json contains local OCR observations in the application coordinate system.
+
+two_sheets.pdf is a two-page import fixture. Page 1 is an added drawing register. Page 2 reproduces the official C01V04 SVG as a vector PDF via MuPDF under the same CC BY 4.0 license. Neither page contains owner data.
