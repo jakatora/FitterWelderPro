@@ -817,8 +817,13 @@ class _BoardPhoto extends StatelessWidget {
 }
 
 class BoardPostComposer extends StatefulWidget {
-  const BoardPostComposer({super.key, this.choosePhoto = pickBoardPhoto});
+  const BoardPostComposer({
+    super.key,
+    this.choosePhoto = pickBoardPhoto,
+    this.capturePhoto = takeBoardPhoto,
+  });
   final Future<Uint8List?> Function() choosePhoto;
+  final Future<Uint8List?> Function() capturePhoto;
   @override
   State<BoardPostComposer> createState() => _BoardPostComposerState();
 }
@@ -979,14 +984,14 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
     }
   }
 
-  Future<void> pickPhoto() async {
+  Future<void> pickPhoto({bool camera = false}) async {
     if (busy || !_current || _loading) return;
     setState(() {
       busy = true;
       error = null;
     });
     try {
-      final data = await widget.choosePhoto();
+      final data = await (camera ? widget.capturePhoto() : widget.choosePhoto());
       if (data == null) return;
       if (mounted && _current) {
         setState(() {
@@ -995,13 +1000,12 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
         });
       }
     } catch (_) {
-      if (mounted) {
-        setState(
-          () => error = context.tr(
-            pl: 'Nie udało się otworzyć zdjęcia. Wybierz inny plik.',
-            en: 'Could not open this photo. Choose another file.',
-          ),
-        );
+      if (mounted && _current) {
+        setState(() {
+          error = camera
+              ? context.tr(pl: 'Nie udało się zrobić zdjęcia. Możesz wybrać zdjęcie z galerii.', en: 'Could not take a photo. You can choose one from the gallery.')
+              : context.tr(pl: 'Nie udało się otworzyć zdjęcia. Wybierz inny plik.', en: 'Could not open this photo. Choose another file.');
+        });
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -1010,6 +1014,7 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
 
   Future<void> send() async {
     if (busy || !_current || _loading) return;
+    FocusScope.of(context).unfocus();
     final value = text.text.trim();
     if ((value.isEmpty && photo == null) || value.length > 400) {
       setState(
@@ -1121,77 +1126,101 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
             ? const Center(child: CircularProgressIndicator())
             : WorkspaceBody(
                 maxWidth: 660,
-                child: ListView(
-                  padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      _saved == null
-                          ? tr(
-                              pl: 'Przy wpisie będzie widoczny podpis z Twojego konta.',
-                              en: 'This public post will show your profile name.',
-                            )
-                          : tr(
-                              pl: 'Szkic na tym urządzeniu. Po publikacji będzie widoczny podpis z Twojego konta.',
-                              en: 'Draft on this device. Your published post will show your profile name.',
+                    Expanded(
+                      child: ListView(
+                        padding: const EdgeInsets.all(20),
+                        children: [
+                          Text(
+                            _saved == null
+                                ? tr(
+                                    pl: 'Przy wpisie będzie widoczny podpis z Twojego konta.',
+                                    en: 'This public post will show your profile name.',
+                                  )
+                                : tr(
+                                    pl: 'Szkic na tym urządzeniu. Po publikacji będzie widoczny podpis z Twojego konta.',
+                                    en: 'Draft on this device. Your published post will show your profile name.',
+                                  ),
+                          ),
+                          const SizedBox(height: 16),
+                          TextField(
+                            controller: text,
+                            enabled: !busy,
+                            maxLength: 400,
+                            minLines: 4,
+                            maxLines: 9,
+                            decoration: InputDecoration(
+                              labelText: tr(pl: 'Treść wpisu', en: 'Post text'),
+                              alignLabelWithHint: true,
+                              hintText: tr(
+                                pl: 'Opisz problem. Przy pytaniu o spoinę podaj metodę, materiał i grubość.',
+                                en: 'Describe the issue. For a weld, include the process, material and thickness.',
+                              ),
                             ),
-                    ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: text,
-                      enabled: !busy,
-                      maxLength: 400,
-                      minLines: 4,
-                      maxLines: 9,
-                      decoration: InputDecoration(
-                        labelText: tr(pl: 'Treść wpisu', en: 'Post text'),
-                        alignLabelWithHint: true,
-                        hintText: tr(
-                          pl: 'Opisz problem. Przy pytaniu o spoinę podaj metodę, materiał i grubość.',
-                          en: 'Describe the issue. For a weld, include the process, material and thickness.',
-                        ),
+                          ),
+                          if (photo != null) ...[
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: Image.memory(
+                                photo!,
+                                height: 180,
+                                fit: BoxFit.contain,
+                              ),
+                            ),
+                            TextButton.icon(
+                              onPressed: busy
+                                  ? null
+                                  : () => setState(() {
+                                      photo = null;
+                                      key = null;
+                                    }),
+                              icon: const Icon(Icons.delete_outline),
+                              label: Text(tr(pl: 'Usuń zdjęcie', en: 'Remove photo')),
+                            ),
+                          ],
+                          if (canTakeBoardPhoto) ...[
+                            OutlinedButton.icon(
+                              onPressed: busy ? null : () => pickPhoto(camera: true),
+                              icon: const Icon(Icons.photo_camera_outlined),
+                              label: Text(tr(pl: 'Zrób zdjęcie', en: 'Take photo')),
+                            ),
+                            const SizedBox(height: 8),
+                          ],
+                          OutlinedButton.icon(
+                            onPressed: busy ? null : () => pickPhoto(),
+                            icon: const Icon(Icons.add_photo_alternate_outlined),
+                            label: Text(
+                              photo == null
+                                  ? tr(pl: 'Wybierz zdjęcie', en: 'Choose photo')
+                                  : tr(pl: 'Wybierz inne zdjęcie', en: 'Choose another photo'),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    if (photo != null) ...[
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(12),
-                        child: Image.memory(
-                          photo!,
-                          height: 180,
-                          fit: BoxFit.contain,
-                        ),
-                      ),
-                      TextButton.icon(
-                        onPressed: busy
-                            ? null
-                            : () => setState(() {
-                                photo = null;
-                                key = null;
-                              }),
-                        icon: const Icon(Icons.delete_outline),
-                        label: Text(tr(pl: 'Usuń zdjęcie', en: 'Remove photo')),
-                      ),
-                    ],
-                    OutlinedButton.icon(
-                      onPressed: busy ? null : pickPhoto,
-                      icon: const Icon(Icons.add_photo_alternate_outlined),
-                      label: Text(
-                        photo == null
-                            ? tr(pl: 'Dodaj zdjęcie', en: 'Add photo')
-                            : tr(pl: 'Zmień zdjęcie', en: 'Change photo'),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
                     if (error != null)
-                      Text(
-                        error!,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
+                      Semantics(
+                        liveRegion: true,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          child: Text(
+                            error!,
+                            style: TextStyle(color: Theme.of(context).colorScheme.error),
+                          ),
                         ),
                       ),
-                    FilledButton.icon(
-                      onPressed: busy ? null : send,
-                      icon: const Icon(Icons.send_outlined),
-                      label: Text(tr(pl: 'Opublikuj', en: 'Publish')),
+                    SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 6, 20, 8),
+                        child: FilledButton.icon(
+                          onPressed: busy ? null : send,
+                          icon: const Icon(Icons.send_outlined),
+                          label: Text(tr(pl: 'Opublikuj', en: 'Publish')),
+                        ),
+                      ),
                     ),
                   ],
                 ),

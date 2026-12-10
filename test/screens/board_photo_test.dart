@@ -56,6 +56,7 @@ void main() {
     expect(decoded.width, lessThanOrEqualTo(1400));
     expect(decoded.height, lessThanOrEqualTo(1400));
     expect(jpeg.length, lessThanOrEqualTo(360000));
+    var cameraCalls = 0;
     final keys = <String?>[];
     ApiClient.instance.debugSetClient(MockClient((request) async {
       expect(request.url.path, '/api/fitter/chat/board/photo-posts');
@@ -90,18 +91,22 @@ void main() {
                             c,
                             MaterialPageRoute(
                                 builder: (_) => BoardPostComposer(
+                                    capturePhoto: () async => ++cameraCalls == 1 ? null : jpeg,
                                     choosePhoto: () async => jpeg)))))))));
     await t.tap(find.text('Otwórz'));
     await t.pumpAndSettle();
-    await t.tap(find.text('Dodaj zdjęcie'));
+    await t.tap(find.text('Wybierz zdjęcie'));
     await t.pumpAndSettle();
     expect(find.text('Usuń zdjęcie'), findsOneWidget);
     await t.tap(find.text('Usuń zdjęcie'));
     await t.pumpAndSettle();
-    expect(find.text('Dodaj zdjęcie'), findsOneWidget);
-    await t.tap(find.text('Dodaj zdjęcie'));
+    expect(find.text('Wybierz zdjęcie'), findsOneWidget);
+    await t.tap(find.text('Zrób zdjęcie'));
     await t.pumpAndSettle();
-    await t.ensureVisible(find.text('Opublikuj'));
+    expect(find.text('Usuń zdjęcie'), findsNothing);
+    await t.tap(find.text('Zrób zdjęcie'));
+    await t.pumpAndSettle();
+    expect(find.text('Opublikuj').hitTestable(), findsOneWidget);
     await t.tap(find.text('Opublikuj'));
     await t.pumpAndSettle();
     expect(find.textContaining('Nie potwierdzono publikacji'), findsOneWidget);
@@ -116,7 +121,7 @@ void main() {
     await t.tap(find.text('Otwórz')); await t.pumpAndSettle();
     expect(find.text('Szkic wpisu'), findsOneWidget);
     expect(find.text('Usuń zdjęcie'), findsOneWidget);
-    await t.ensureVisible(find.text('Opublikuj'));
+    expect(find.text('Opublikuj').hitTestable(), findsOneWidget);
     await t.tap(find.text('Opublikuj'));
     await t.pumpAndSettle();
     expect(find.text('Otwórz'), findsOneWidget);
@@ -125,6 +130,6 @@ void main() {
     expect(keys.last, keys.first);
     await t.tap(find.text('Otwórz')); await t.pumpAndSettle();
     expect(find.text('Nowy wpis'), findsOneWidget);
-    expect(find.text('Dodaj zdjęcie'), findsOneWidget);
+    expect(find.text('Wybierz zdjęcie'), findsOneWidget);
   });
 }

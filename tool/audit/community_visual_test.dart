@@ -219,8 +219,8 @@ void main() {
     if (layouts?.any((s) => s.startsWith('poziom-')) ?? false)
       ('poziom', const Size(844, 390)),
   ]) {
-    for (final light in [false, true]) {
-      final label = mode + (light ? '-jasny' : '-ciemny');
+    for (final materialReference in [false, true]) {
+      final label = mode + (materialReference ? '-material' : '-jasny');
       if (layouts != null && !layouts.contains(label)) continue;
       for (final item in scenes.entries) {
         if (ids != null && !ids.contains(item.key)) continue;
@@ -425,7 +425,7 @@ void main() {
           tester.view.devicePixelRatio = 1;
           tester.view.physicalSize = size;
           addTearDown(tester.view.reset);
-          final theme = light
+          final theme = materialReference
               ? ThemeData(
                   colorScheme: ColorScheme.fromSeed(
                       seedColor: kArc, brightness: Brightness.light),
@@ -882,7 +882,7 @@ void main() {
               expect(confirm.hitTestable(), findsOneWidget);
             }
           }
-          if (mode == 'telefon' && !light && scale == 1) {
+          if (mode == 'telefon' && !materialReference && scale == 1) {
             final semantics = tester.ensureSemantics();
             try {
               await tester.pump();
