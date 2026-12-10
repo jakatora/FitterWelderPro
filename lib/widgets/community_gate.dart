@@ -24,7 +24,7 @@ Future<bool> ensureCommunityAccess(BuildContext context) async {
   await LegalConsent.instance.load();
   if (hasCommunityAccess) return true;
   if (!context.mounted) return false;
-  final navigator = Navigator.of(context, rootNavigator: true);
+  final navigator = Navigator.of(context);
   if (account.account == null && profile == null) {
     final signedIn = await navigator.push<bool>(MaterialPageRoute(
       builder: (routeContext) => AccountScreen(

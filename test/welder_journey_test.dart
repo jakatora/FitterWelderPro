@@ -95,6 +95,14 @@ void main() {
     final fields = find.byType(TextFormField);
     expect(fields, findsNWidgets(2));
     await tester.enterText(fields.at(0), 'qa@example.test');
+    final toolsTab = find.widgetWithText(NavigationDestination, 'Narzędzia');
+    final boardTab = find.widgetWithText(NavigationDestination, 'Tablica');
+    await tester.tap(toolsTab);
+    await settle(tester);
+    expect(find.text('Monter'), findsOneWidget);
+    await tester.tap(boardTab);
+    await settle(tester);
+    expect(tester.widget<TextFormField>(fields.first).controller!.text, 'qa@example.test');
     await tester.enterText(fields.at(1), 'sample-password');
     final login = find.widgetWithText(FilledButton, 'Zaloguj się');
     await tester.ensureVisible(login);
@@ -105,6 +113,13 @@ void main() {
     await tester.ensureVisible(check);
     await tester.tap(check);
     await settle(tester);
+    await tester.tap(toolsTab);
+    await settle(tester);
+    expect(find.byType(ConsentScreen), findsNothing);
+    expect(LegalConsent.instance.isAccepted, isFalse);
+    await tester.tap(boardTab);
+    await settle(tester);
+    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
     final accept = find.widgetWithText(FilledButton, 'Akceptuję');
     await tester.ensureVisible(accept);
     await tester.tap(accept);
