@@ -12,10 +12,6 @@ final class RunnerTests: XCTestCase {
         if let window = scene.windows.first(where: { $0.isKeyWindow }),
            let controller = window.rootViewController as? FlutterViewController,
            controller.isDisplayingFlutterUI {
-          let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-          screenshot.name = "FitterWelder cold launch"
-          screenshot.lifetime = .keepAlways
-          add(screenshot)
           return
         }
       }

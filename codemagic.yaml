@@ -188,7 +188,8 @@ workflows:
       groups:
         - fitter_push_archive
     scripts:
-      - name: Resolve dependencies and check version
+      - &ios_resolve_dependencies
+        name: Resolve dependencies and check version
         script: |
           set -eu
           flutter pub get --enforce-lockfile
@@ -219,7 +220,8 @@ workflows:
           codesign -d --entitlements :- "$app" > "$TMPDIR/fitter-entitlements.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print aps-environment' "$TMPDIR/fitter-entitlements.plist")" = production
           test "$(/usr/libexec/PlistBuddy -c 'Print BUNDLE_ID' "$app/GoogleService-Info.plist")" = com.jakatora.fitterwelderpro
-      - name: Test cold launch on iOS 27 or later
+      - &ios_cold_launch
+        name: Test cold launch on iOS 27 or later
         script: |
           set -eu
           flutter build ios --simulator --debug --no-pub
@@ -236,8 +238,26 @@ workflows:
             -destination "id=$device" -parallel-testing-enabled NO \
             -only-testing:RunnerTests/RunnerTests/testColdLaunchDisplaysFlutter \
             -resultBundlePath "$CM_BUILD_DIR/cold-launch.xcresult" CODE_SIGNING_ALLOWED=NO
-          xcrun xcresulttool export attachments --path cold-launch.xcresult --output-path cold-launch-evidence
+          mkdir -p cold-launch-evidence
+          xcrun simctl launch --terminate-running-process "$device" com.jakatora.fitterwelderpro
+          sleep 5
+          xcrun simctl io "$device" screenshot cold-launch-evidence/first-screen.png
     artifacts:
       - build/ios/ipa/*.ipa
+      - cold-launch-evidence/*.png
+      - cold-launch.xcresult
+
+  ios-launch-test:
+    name: iOS cold launch verification
+    max_build_duration: 45
+    instance_type: mac_mini_m2
+    environment:
+      flutter: 3.47.5
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - *ios_resolve_dependencies
+      - *ios_cold_launch
+    artifacts:
       - cold-launch-evidence/*.png
       - cold-launch.xcresult
