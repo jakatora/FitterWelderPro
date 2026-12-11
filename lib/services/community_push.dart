@@ -17,10 +17,10 @@ class CommunityPush {
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS);
   static const _ownerKey = 'community_push_owner_v1';
-  final _opened = StreamController<void>.broadcast();
-  final _received = StreamController<void>.broadcast();
-  Stream<void> get opened => _opened.stream;
-  Stream<void> get received => _received.stream;
+  final _opened = StreamController<int?>.broadcast();
+  final _received = StreamController<int?>.broadcast();
+  Stream<int?> get opened => _opened.stream;
+  Stream<int?> get received => _received.stream;
   Future<void>? _ready;
   Future<void> _tail = Future.value();
   String? get _owner => AccountService.instance.account?['id'] as String?;
@@ -32,13 +32,20 @@ class CommunityPush {
     return result;
   }
 
+  static int? activityId(Map<String, dynamic> data) {
+    final id = int.tryParse(data['activity_id']?.toString() ?? '');
+    return id != null && id > 0 && id < 9007199254740991 ? id : null;
+  }
+
   Future<void> _initialize() async {
     await Firebase.initializeApp();
     FirebaseMessaging.onMessageOpenedApp.listen((m) {
-      if (_enabled && m.data['screen'] == 'activity') _opened.add(null);
+      if (_enabled && m.data['screen'] == 'activity')
+        _opened.add(activityId(m.data));
     });
     FirebaseMessaging.onMessage.listen((m) {
-      if (_enabled && m.data['screen'] == 'activity') _received.add(null);
+      if (_enabled && m.data['screen'] == 'activity')
+        _received.add(activityId(m.data));
     });
     FirebaseMessaging.instance.onTokenRefresh.listen((token) {
       final owner = _owner;
@@ -111,7 +118,7 @@ class CommunityPush {
         }
         final first = await FirebaseMessaging.instance.getInitialMessage();
         if (_owner == owner && first?.data['screen'] == 'activity')
-          _opened.add(null);
+          _opened.add(activityId(first!.data));
         _requireOwner(owner);
         await _register(await _token(), owner);
       });

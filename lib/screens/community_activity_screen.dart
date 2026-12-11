@@ -1,3 +1,4 @@
+import 'dart:async';
 import '../services/community_push.dart';
 import 'package:flutter/material.dart';
 import '../services/community_activity.dart';
@@ -59,7 +60,9 @@ String _action(BuildContext c, ActivityItem item) {
 }
 
 class CommunityActivityScreen extends StatefulWidget {
-  const CommunityActivityScreen({super.key, required this.openPost});
+  const CommunityActivityScreen(
+      {super.key, required this.openPost, this.initialActivityId});
+  final int? initialActivityId;
   final Future<void> Function(int) openPost;
   @override
   State<CommunityActivityScreen> createState() => _ActivityState();
@@ -72,6 +75,12 @@ class _ActivityState extends State<CommunityActivityScreen> {
   bool unreadOnly = false, marking = false;
   int? next, unreadCount, through;
   int request = 0;
+  late int? pendingActivityId = widget.initialActivityId;
+
+  bool visible(ActivityItem item) =>
+      !BlockedUsers.instance.isBlockedAny([item.author]) &&
+      (item.postId == null ||
+          !ReportedMessages.instance.isReported(item.postId!));
   @override
   void initState() {
     super.initState();
@@ -99,14 +108,25 @@ class _ActivityState extends State<CommunityActivityScreen> {
         }
         items = [
           if (older) ...items,
-          ...page.items.where((e) =>
-              (!unreadOnly || !e.seen) &&
-              !BlockedUsers.instance.isBlockedAny([e.author]) &&
-              (e.postId == null ||
-                  !ReportedMessages.instance.isReported(e.postId!)))
+          ...page.items.where((e) => (!unreadOnly || !e.seen) && visible(e))
         ];
         next = page.next;
       });
+      final id = pendingActivityId;
+      if (id == null) return;
+      var target = page.items.where((item) => item.id == id).firstOrNull;
+      if (target == null && page.next != null && id < page.next!) {
+        final olderPage = await CommunityActivity.page(id + 1);
+        target = olderPage.items.where((item) => item.id == id).firstOrNull;
+      }
+      if (!mounted || request != sequence || pendingActivityId != id) return;
+      pendingActivityId = null;
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      if (target != null && visible(target)) {
+        unawaited(open(target));
+      } else {
+        unavailable();
+      }
     } catch (_) {
       if (mounted && request == sequence) setState(() => failed = true);
     } finally {
@@ -114,8 +134,17 @@ class _ActivityState extends State<CommunityActivityScreen> {
     }
   }
 
+  void unavailable() {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(context.tr(
+      pl: 'To powiadomienie jest już niedostępne.',
+      en: 'This notification is no longer available.',
+    ))));
+  }
+
   Future<void> open(ActivityItem item) async {
     if (opening || marking) return;
+    pendingActivityId = null;
     opening = true;
     try {
       if (!item.seen && !read.contains(item.id)) {
@@ -129,11 +158,13 @@ class _ActivityState extends State<CommunityActivityScreen> {
       }
       if (item.postId != null) {
         await widget.openPost(item.postId!);
-      } else {
+      } else if (item.kind == 'invite' || item.kind == 'accepted') {
         await Navigator.push(
             context,
             MaterialPageRoute(
                 builder: (_) => TradeContactsScreen(authorId: item.author)));
+      } else {
+        unavailable();
       }
     } catch (_) {
       if (mounted)
@@ -148,6 +179,7 @@ class _ActivityState extends State<CommunityActivityScreen> {
 
   void filter(bool value) {
     if (unreadOnly == value) return;
+    pendingActivityId = null;
     setState(() {
       unreadOnly = value;
       items = [];

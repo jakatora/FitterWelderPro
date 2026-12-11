@@ -28,14 +28,16 @@ class _RootGateState extends State<RootGate> {
   int accessGeneration = 0;
   late int accountRevision;
   bool access = false;
-  StreamSubscription<void>? pushOpened, pushReceived;
-  void _openActivity() {
+  StreamSubscription<int?>? pushOpened, pushReceived;
+  void _openActivity(int? activityId) {
     if (!mounted || !access || AccountService.instance.account == null) return;
+    final revision = accountRevision;
     select(0);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !access) return;
+      if (!mounted || !access || revision != accountRevision) return;
       stacks[0].currentState?.push(MaterialPageRoute(
           builder: (c) => CommunityActivityScreen(
+              initialActivityId: activityId,
               openPost: (id) => openActivityPost(c, id))));
     });
     WidgetsBinding.instance.ensureVisualUpdate();
@@ -52,16 +54,20 @@ class _RootGateState extends State<RootGate> {
     }
     accountRevision = AccountService.instance.sessionRevision;
     AccountService.instance.addListener(_identity);
-    pushOpened = CommunityPush.instance.opened.listen((_) => _openActivity());
-    pushReceived = CommunityPush.instance.received.listen((_) {
+    pushOpened = CommunityPush.instance.opened.listen(_openActivity);
+    pushReceived = CommunityPush.instance.received.listen((activityId) {
       if (!mounted || !access || AccountService.instance.account == null)
         return;
+      final revision = accountRevision;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(
               context.tr(pl: 'Nowe powiadomienie', en: 'New notification')),
           action: SnackBarAction(
               label: context.tr(pl: 'Otwórz', en: 'Open'),
-              onPressed: _openActivity)));
+              onPressed: () {
+                if (mounted && revision == accountRevision)
+                  _openActivity(activityId);
+              })));
     });
     _readAccess();
   }
@@ -198,15 +204,18 @@ class _RootGateState extends State<RootGate> {
                         : 'social-$i-$accessGeneration'),
                     child: Navigator(
                         key: stacks[i],
-                        onGenerateInitialRoutes: i == 1 && widget.startupDrawing != null
+                        onGenerateInitialRoutes: i == 1 &&
+                                widget.startupDrawing != null
                             ? (_, __) => [
                                   MaterialPageRoute<void>(
                                     settings: const RouteSettings(name: '/'),
                                     builder: (_) => page(i),
                                   ),
                                   MaterialPageRoute<void>(
-                                    settings: const RouteSettings(name: 'tool:pid_model'),
-                                    builder: (_) => PidModelPage(imagePath: widget.startupDrawing),
+                                    settings: const RouteSettings(
+                                        name: 'tool:pid_model'),
+                                    builder: (_) => PidModelPage(
+                                        imagePath: widget.startupDrawing),
                                   ),
                                 ]
                             : Navigator.defaultGenerateInitialRoutes,
