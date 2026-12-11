@@ -12,6 +12,80 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../support/test_account.dart';
 
 void main() {
+  testWidgets('zaproszenie otwiera aktualną relację z właściwym autorem',
+      (t) async {
+    SharedPreferences.setMockInitialValues({});
+    BlockedUsers.instance.resetForTest();
+    ReportedMessages.instance.resetForTest();
+    await seedSignedInAccount();
+    var accepted = false, removed = false;
+    ApiClient.instance.debugSetClient(MockClient((request) async {
+      final path = request.url.path;
+      if (path.endsWith('/activity')) {
+        return http.Response(
+            jsonEncode({
+              'items': [
+                {
+                  'id': 42,
+                  'kind': 'invite',
+                  'author_id': 'a2',
+                  'name': 'Jan Kowal',
+                  'seen': true,
+                  'created_at': 1
+                }
+              ]
+            }),
+            200);
+      }
+      if (path.endsWith('/contacts')) {
+        return http.Response(
+            jsonEncode({
+              'contacts': [
+                for (final id in ['a1', if (!removed) 'a2'])
+                  {
+                    'id': 'rel-$id',
+                    'author_id': id,
+                    'name': 'Jan Kowal',
+                    'profession': id == 'a1' ? 'Monter' : 'Spawacz TIG',
+                    'outgoing': false,
+                    'state': id == 'a2' && accepted ? 'accepted' : 'pending'
+                  }
+              ]
+            }),
+            200);
+      }
+      expect(path, endsWith('/contacts/rel-a2/reply'));
+      expect(jsonDecode(request.body)['action'], 'accept');
+      accepted = true;
+      return http.Response('{}', 200);
+    }));
+    addTearDown(() => ApiClient.instance.debugSetClient(null));
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(
+            theme: buildAppTheme(),
+            home: CommunityActivityScreen(
+                openPost: (_) async => fail('Unexpected post')))));
+    await t.pumpAndSettle();
+    final notification = find.text('Jan Kowal wysyła zaproszenie do kontaktów');
+    await t.tap(notification);
+    await t.pumpAndSettle();
+    expect(find.text('Spawacz TIG'), findsOneWidget);
+    expect(find.text('Monter'), findsNothing);
+    await t.tap(find.text('Akceptuj'));
+    await t.pumpAndSettle();
+    expect(accepted, isTrue);
+    expect(find.text('Kontakty'), findsOneWidget);
+    expect(find.text('Akceptuj'), findsNothing);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    removed = true;
+    await t.tap(notification);
+    await t.pumpAndSettle();
+    expect(find.text('Kontakt niedostępny'), findsOneWidget);
+    expect(find.text('Monter'), findsNothing);
+    expect(find.text('Akceptuj'), findsNothing);
+  });
   testWidgets('aktywność otwiera właściwy wpis i zapisuje wybór powiadomień',
       (t) async {
     SharedPreferences.setMockInitialValues({});

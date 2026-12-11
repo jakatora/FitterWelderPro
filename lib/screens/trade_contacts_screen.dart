@@ -9,9 +9,10 @@ import '../i18n/app_language.dart';
 
 class TradeContactsScreen extends StatefulWidget {
   const TradeContactsScreen(
-      {super.key, this.invitationsOnly = false, this.contactId});
+      {super.key, this.invitationsOnly = false, this.contactId, this.authorId});
   final bool invitationsOnly;
   final String? contactId;
+  final String? authorId;
   @override
   State<TradeContactsScreen> createState() => _TradeContactsState();
 }
@@ -91,9 +92,11 @@ class _TradeContactsState extends State<TradeContactsScreen> {
   @override
   Widget build(BuildContext context) {
     final tr = context.tr, theme = Theme.of(context);
+    final specific = widget.authorId != null || widget.contactId != null;
     final visible = contacts.where((c) =>
         (!widget.invitationsOnly || !c.accepted) &&
-        (widget.contactId == null || c.id == widget.contactId));
+        (widget.contactId == null || c.id == widget.contactId) &&
+        (widget.authorId == null || c.authorId == widget.authorId));
     final groups = [
       (
         tr(pl: 'Otrzymane zaproszenia', en: 'Received invitations'),
@@ -107,9 +110,11 @@ class _TradeContactsState extends State<TradeContactsScreen> {
     ];
     return Scaffold(
         appBar: workshopAppBar(context,
-            title: Text(widget.invitationsOnly
-                ? tr(pl: 'Zaproszenia', en: 'Invitations')
-                : tr(pl: 'Moje kontakty', en: 'My contacts'))),
+            title: Text(specific
+                ? tr(pl: 'Kontakt', en: 'Contact')
+                : widget.invitationsOnly
+                    ? tr(pl: 'Zaproszenia', en: 'Invitations')
+                    : tr(pl: 'Moje kontakty', en: 'My contacts'))),
         body: WorkspaceBody(
             maxWidth: 720,
             child: RefreshIndicator(
@@ -136,19 +141,29 @@ class _TradeContactsState extends State<TradeContactsScreen> {
                                   size: 42, color: theme.colorScheme.primary),
                               const SizedBox(height: 12),
                               Text(
-                                  widget.invitationsOnly
+                                  specific
                                       ? tr(
-                                          pl: 'Brak zaproszeń',
-                                          en: 'No invitations')
-                                      : tr(
-                                          pl: 'Nie masz jeszcze kontaktów',
-                                          en: 'No contacts yet'),
+                                          pl: 'Kontakt niedostępny',
+                                          en: 'Contact unavailable')
+                                      : widget.invitationsOnly
+                                          ? tr(
+                                              pl: 'Brak zaproszeń',
+                                              en: 'No invitations')
+                                          : tr(
+                                              pl: 'Nie masz jeszcze kontaktów',
+                                              en: 'No contacts yet'),
                                   style: theme.textTheme.titleMedium),
                               const SizedBox(height: 6),
                               Text(
-                                  tr(
-                                      pl: 'Otwórz profil autora na tablicy i wybierz „Zaproś do kontaktów”.',
-                                      en: 'Open an author’s profile on the board and choose “Invite to contacts”.'),
+                                  specific
+                                      ? tr(
+                                          pl:
+                                              'Zaproszenie lub kontakt nie jest już aktywny.',
+                                          en:
+                                              'This invitation or connection is no longer active.')
+                                      : tr(
+                                          pl: 'Otwórz profil autora na tablicy i wybierz „Zaproś do kontaktów”.',
+                                          en: 'Open an author’s profile on the board and choose “Invite to contacts”.'),
                                   textAlign: TextAlign.center)
                             ])),
                       for (final group in groups)

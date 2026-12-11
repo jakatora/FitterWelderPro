@@ -133,8 +133,7 @@ class _ActivityState extends State<CommunityActivityScreen> {
         await Navigator.push(
             context,
             MaterialPageRoute(
-                builder: (_) => TradeContactsScreen(
-                    invitationsOnly: item.kind == 'invite')));
+                builder: (_) => TradeContactsScreen(authorId: item.author)));
       }
     } catch (_) {
       if (mounted)
