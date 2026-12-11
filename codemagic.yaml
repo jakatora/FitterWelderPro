@@ -234,16 +234,13 @@ workflows:
                      for d in devices if d["name"].startswith("iPhone")]
           print(max(item for item in choices if item[0][0] >= 27)[1])')
           echo "Cold launch on simulator $device"
-          mkdir -p cold-launch-evidence
-          xcrun simctl bootstatus "$device" -b
-          xcrun simctl install "$device" build/ios/iphonesimulator/Runner.app
-          xcrun simctl launch --terminate-running-process "$device" com.jakatora.fitterwelderpro
-          sleep 5
-          xcrun simctl io "$device" screenshot cold-launch-evidence/first-screen.png
           xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
             -destination "id=$device" -parallel-testing-enabled NO \
             -only-testing:RunnerTests/RunnerTests/testColdLaunchDisplaysFlutter \
             -resultBundlePath "$CM_BUILD_DIR/cold-launch.xcresult" CODE_SIGNING_ALLOWED=NO
+          xcrun simctl bootstatus "$device" -b
+          flutter drive --no-pub -d "$device" --target=test_driver/app.dart \
+            --driver=test_driver/ios_launch_screenshot.dart
     artifacts:
       - build/ios/ipa/*.ipa
       - cold-launch-evidence/*.png
