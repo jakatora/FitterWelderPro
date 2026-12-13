@@ -87,6 +87,16 @@ const _grid = <double>[
 ];
 
 void main() {
+  test('reads drawing ratios and percentages with Polish or English decimals', () {
+    expect(parsePipeSlopePercent('1 : 150'), closeTo(2 / 3, 1e-12));
+    expect(parsePipeSlopePercent('2,5:100'), 2.5);
+    expect(parsePipeSlopePercent('1.25 %'), 1.25);
+    expect(parsePipeSlopePercent('0,67'), 0.67);
+    for (final input in ['', '1:', ':100', '0:100', '1:0', '1:3:4', '1:50%', '-1', 'NaN']) {
+      expect(parsePipeSlopePercent(input), isNull, reason: input);
+    }
+  });
+
   test('rzędna końca w metrach, oba kierunki i przejście przez zero', () {
     expect(slopeEndElevationMeters(startMeters: 100, riseMm: 75, downward: true), 99.925);
     expect(slopeEndElevationMeters(startMeters: 100, riseMm: 75, downward: false), 100.075);

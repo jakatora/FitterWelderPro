@@ -14,6 +14,7 @@
 //   mm/m  = 10
 
 import 'dart:math' as math;
+import '../../utils/decimal_parse.dart';
 
 /// One solved slope: all three related dimensions plus the derived angle and
 /// mm per horizontal metre. Lengths in mm, slope in %, angle in degrees.
@@ -122,6 +123,20 @@ double? slopePercentFromRatio(double rise, double run) {
   if (!_positive(rise) || !_positive(run)) return null;
   final percent = (rise / run) * 100;
   return _positive(percent) ? percent : null;
+}
+
+/// Reads the percentage or rise:run ratio printed on a drawing.
+double? parsePipeSlopePercent(String input) {
+  final parts = input.trim().split(':');
+  if (parts.length == 2) {
+    final rise = parseDecimal(parts.first);
+    final run = parseDecimal(parts.last);
+    if (rise == null || run == null) return null;
+    return slopePercentFromRatio(rise, run);
+  }
+  if (parts.length != 1) return null;
+  final percent = parseDecimal(parts.single.replaceFirst(RegExp(r'%$'), ''));
+  return percent != null && _positive(percent) ? percent : null;
 }
 
 /// The actual native input shortcuts; 0.67% is a rounded 1:150 label.

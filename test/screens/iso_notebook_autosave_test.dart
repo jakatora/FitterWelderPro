@@ -99,6 +99,37 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('a recovered ISO drawing can be edited without overwriting the original', (tester) async {
+    final dao = IsoDrawingDao();
+    final drawing = representativeIsoSketch();
+    final items = drawing['items'] as List<Object?>;
+    items.add({'kind': 'comp', 'tool': 'gateValve', 'pos': [0, 0], 'dir': 7});
+    final original = jsonEncode(drawing);
+    await dao.upsert(IsoDrawingRecord(
+      id: 'damaged-fitting', name: 'Rurociąg A', json: original,
+      createdAt: 1000, updatedAt: 1000,
+    ));
+    await bootLauncher(tester);
+    await _openNotebook(tester);
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('Części elementów (1)'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    await _drawPipe(tester);
+    await _leaveNotebook(tester);
+
+    expect((await dao.getById('damaged-fitting'))!.json, original);
+    final copy = (await dao.listAll()).singleWhere((s) => s.id != 'damaged-fitting');
+    final recovered = jsonDecode((await dao.getById(copy.id))!.json)['items'] as List;
+    final intact = representativeIsoSketch()['items'] as List;
+    expect(recovered.take(intact.length).toList(), intact);
+    expect(recovered.skip(intact.length).any((it) => it['kind'] == 'seg'), isTrue);
+    await _openNotebook(tester);
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('Części elementów (1)'), findsNothing);
+    await _leaveNotebook(tester);
+  });
+
   testWidgets(
       'spatial drawing renders and survives a real edit, autosave and reopen',
       (tester) async {

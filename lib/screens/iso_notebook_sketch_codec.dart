@@ -239,10 +239,24 @@ Offset _decodeOffset(Object? raw) {
   return o;
 }
 
+int? _wholeNumber(Object? raw) {
+  if (raw is int) return raw;
+  if (raw is! double || !raw.isFinite) return null;
+  final value = raw.toInt();
+  return value == raw ? value : null;
+}
+
 int? _optionalInt(Object? raw) {
   if (raw == null) return null;
-  if (raw is! num) throw const _UnreadableItem();
-  return raw.toInt();
+  return _wholeNumber(raw) ?? (throw const _UnreadableItem());
+}
+
+int? _decodeHeading(Object? raw) {
+  final heading = _optionalInt(raw);
+  if (heading != null && (heading < 0 || heading >= _isoHeadings.length)) {
+    throw const _UnreadableItem();
+  }
+  return heading;
 }
 
 String _string(Object? raw) {
@@ -362,8 +376,8 @@ _Item _decodeItem(Object? raw) {
       return _Comp(
         _decodeOffset(raw['pos']),
         tool,
-        dir: _optionalInt(raw['dir']) ?? 0,
-        dir2: _optionalInt(raw['dir2']),
+        dir: _decodeHeading(raw['dir']) ?? 0,
+        dir2: _decodeHeading(raw['dir2']),
         label: _string(raw['label']),
         dn: _optionalInt(raw['dn']),
         elbowSubtype: subtype,
@@ -448,19 +462,19 @@ _IsoSketch _decodeIsoSketch(Object? raw) {
       for (final v in values) {
         if (v is! Map) continue;
         final tool = v['tool'] is String ? _toolByName[v['tool']] : null;
-        final dn = v['dn'];
-        final mm = v['mm'];
-        if (tool == null || dn is! num || mm is! num) continue;
-        takeoutByDn[(tool, dn.toInt())] = mm.toInt();
+        final dn = _wholeNumber(v['dn']);
+        final mm = _wholeNumber(v['mm']);
+        if (tool == null || dn == null || mm == null) continue;
+        takeoutByDn[(tool, dn)] = mm;
       }
     }
     final last = memory['lastDn'];
     if (last is Map) {
       for (final e in last.entries) {
         final tool = e.key is String ? _toolByName[e.key] : null;
-        final dn = e.value;
-        if (tool == null || dn is! num) continue;
-        lastDn[tool] = dn.toInt();
+        final dn = _wholeNumber(e.value);
+        if (tool == null || dn == null) continue;
+        lastDn[tool] = dn;
       }
     }
   }

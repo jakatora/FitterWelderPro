@@ -13,6 +13,33 @@ import 'package:cut_list_app/screens/iso_notebook_screen.dart';
 import '../support/iso_sketch_fixture.dart';
 
 void main() {
+  test('invalid fitting headings do not prevent recovery of the rest of the sheet', () {
+    final sketch = representativeIsoSketch();
+    final items = sketch['items'] as List<Object?>;
+    final fitting = items.whereType<Map>().firstWhere((it) => it['kind'] == 'comp');
+    items.addAll([
+      {...fitting, 'dir': 6},
+      {...fitting, 'dir2': -1},
+      {...fitting, 'dir': 1.5},
+    ]);
+    final source = jsonEncode(sketch);
+    expect(isoSketchSkippedItemsForTesting(source), 3);
+    expect(jsonDecode(isoSketchRoundTripForTesting(source))['items'],
+        representativeIsoSketch()['items']);
+  });
+
+  test('an unreadable take-out preset leaves the drawing and other presets intact', () {
+    final sketch = representativeIsoSketch();
+    final memory = sketch['takeoutMemory'] as Map;
+    (memory['values'] as List).add({'tool': 'ballValve', 'dn': 65, 'mm': 'overflow'});
+    (memory['lastDn'] as Map)['ballValve'] = 'overflow';
+    final source = jsonEncode(sketch).replaceAll('"overflow"', '1e999');
+    final back = jsonDecode(isoSketchRoundTripForTesting(source));
+    expect(isoSketchSkippedItemsForTesting(source), 0);
+    expect(back['items'], representativeIsoSketch()['items']);
+    expect(back['takeoutMemory'], representativeIsoSketch()['takeoutMemory']);
+  });
+
   test('every element of a representative sketch survives JSON → model → JSON',
       () {
     final original = representativeIsoSketch();

@@ -61,7 +61,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
     final PipeSlopeResult? result;
     if (_mode == 'length_to_rise') {
       final length = _parse(_lengthController.text);
-      final slope = _parse(_slopeController.text);
+      final slope = parsePipeSlopePercent(_slopeController.text) ?? 0;
       if (!length.isFinite || !slope.isFinite || length <= 0 || slope <= 0) {
         _showError(context.tr(
             pl: 'Wpisz długość i nachylenie > 0',
@@ -77,7 +77,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
       _riseController.text = result.riseMm.toStringAsFixed(1);
     } else if (_mode == 'rise_to_length') {
       final rise = _parse(_riseController.text);
-      final slope = _parse(_slopeController.text);
+      final slope = parsePipeSlopePercent(_slopeController.text) ?? 0;
       if (!rise.isFinite || !slope.isFinite || rise <= 0 || slope <= 0) {
         _showError(context.tr(
             pl: 'Wpisz wznios i nachylenie > 0',
@@ -244,31 +244,21 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
               const SizedBox(height: 12),
             ],
 
-            if (_mode == 'length_to_rise') ...[
-              _field(
-                _slopeController,
-                label: context.tr(pl: 'Nachylenie', en: 'Slope'),
-                suffix: '%',
-                helperText: context.tr(
-                  pl: '1% = 10 mm/m = 1:100',
-                  en: '1% = 10 mm/m = 1:100',
-                ),
-              ),
-              if (_mode == 'length_to_rise') ...[
-                const SizedBox(height: 8),
-                _slopePresets(),
-              ],
-              const SizedBox(height: 12),
-            ],
-
-            if (_mode == 'rise_to_length') ...[
-              _field(
-                _slopeController,
-                label: context.tr(pl: 'Nachylenie', en: 'Slope'),
-                suffix: '%',
-                helperText: context.tr(
-                  pl: '1% = 10 mm/m = 1:100',
-                  en: '1% = 10 mm/m = 1:100',
+            if (_mode != 'slope_from_lr') ...[
+              TextField(
+                controller: _slopeController,
+                onChanged: (_) => setState(_clearComputed),
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: InputDecoration(
+                  labelText: context.tr(pl: 'Nachylenie', en: 'Slope'),
+                  suffixText: _slopeController.text.contains(RegExp(r'[:%]')) ? null : '%',
+                  helperText: context.tr(
+                    pl: 'Wpisz procent (np. 1,25) lub spadek z rysunku (1:150).',
+                    en: 'Enter a percentage (e.g. 1.25) or a drawing ratio (1:150).',
+                  ),
+                  helperMaxLines: 3,
+                  border: const OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 8),
@@ -464,7 +454,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
           spacing: 8,
           runSpacing: 6,
           children: presets.map((p) {
-            final selected = _parse(_slopeController.text) == _parse(p.$1);
+            final selected = parsePipeSlopePercent(_slopeController.text) == _parse(p.$1);
             return Tooltip(
               message: context.tr(
                 pl: 'Wstaw ${p.$1}% (${p.$2}) i od razu przelicz',

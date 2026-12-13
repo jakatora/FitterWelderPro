@@ -4,6 +4,36 @@ import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/screens/pipe_slope_screen.dart';
 
 void main() {
+  testWidgets('a ratio from the drawing works in both directions and clears on invalid input', (tester) async {
+    tester.view.physicalSize = const Size(950, 2200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(AppLanguageScope(
+      controller: AppLanguageController(AppLanguage.pl),
+      child: const MaterialApp(home: PipeSlopeScreen()),
+    ));
+    Finder field(String label, {bool output = false}) => find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.labelText == label && w.readOnly == output);
+    Future<void> calculate() async {
+      await tester.tap(find.text('OBLICZ'));
+      await tester.pumpAndSettle();
+    }
+
+    await tester.enterText(field('Długość rury'), '6000');
+    await tester.enterText(field('Nachylenie'), '1:150');
+    await calculate();
+    expect(tester.widget<TextField>(field('Wznios (Rise)', output: true)).controller!.text, '40.0');
+    await tester.tap(find.text('Wznios → Długość'));
+    await tester.pumpAndSettle();
+    await tester.enterText(field('Wznios (Rise)'), '40');
+    await calculate();
+    final length = tester.widget<TextField>(field('Długość rury', output: true)).controller!;
+    expect(length.text, '6000.0');
+    await tester.enterText(field('Nachylenie'), '1:0');
+    await calculate();
+    expect(length.text, isEmpty);
+  });
+
   testWidgets('rzędna zmienia kierunek i znika po edycji długości', (tester) async {
     tester.view.physicalSize = const Size(950, 2200);
     tester.view.devicePixelRatio = 1;
