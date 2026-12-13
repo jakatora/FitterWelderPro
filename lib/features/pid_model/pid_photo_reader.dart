@@ -249,7 +249,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
     final focused = mark != null || unknown != null;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text(tr(
-          'Wskaż oznaczenie na zdjęciu. Powiększ rysunek, aby rozdzielić bliskie symbole.',
+          'Wskaż oznaczenie na rysunku. Powiększ rysunek, aby rozdzielić bliskie symbole.',
           'Point to or tap a mark. Zoom in to separate nearby symbols.')),
       const SizedBox(height: 8),
       LayoutBuilder(builder: (context, constraints) {
@@ -286,7 +286,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                 key: const ValueKey('pid-photo-search'),
                 onPressed: searchSheet,
                 icon: const Icon(Icons.search),
-                label: Text(tr('Szukaj na zdjęciu', 'Search photo')),
+                label: Text(tr('Szukaj na rysunku', 'Search drawing')),
               ),
             ListenableBuilder(listenable: transform, builder: (context, _) {
               if (transform.value.getMaxScaleOnAxis() < 1.01) return const SizedBox.shrink();
@@ -451,7 +451,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                           TextButton(
                               onPressed: () => widget.onUnknown(unknown!),
                               child: Text(
-                                  tr('Oznacz na zdjęciu', 'Mark on photo'))),
+                                  tr('Oznacz na rysunku', 'Mark on drawing'))),
                         TextButton(
                             onPressed: () => Navigator.push(
                                 context,

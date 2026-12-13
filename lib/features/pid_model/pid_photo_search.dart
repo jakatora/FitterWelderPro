@@ -89,7 +89,7 @@ class _PhotoSearchState extends State<_PhotoSearch> {
         : [...exact, ...found.where((hit) => hit.code != code)];
     return Scaffold(
       appBar: AppBar(
-          title: Text(context.tr(pl: 'Szukaj na zdjęciu', en: 'Search photo'))),
+          title: Text(context.tr(pl: 'Szukaj na rysunku', en: 'Search drawing'))),
       body: SafeArea(
           child: Column(children: [
         Padding(
@@ -110,8 +110,8 @@ class _PhotoSearchState extends State<_PhotoSearch> {
                     child: Padding(
                         padding: const EdgeInsets.all(16),
                         child: Text(context.tr(
-                            pl: 'Brak takiego odczytu na zdjęciu.',
-                            en: 'No matching mark on this photo.'))))
+                            pl: 'Brak takiego oznaczenia na rysunku.',
+                            en: 'No matching mark on this drawing.'))))
                 : ListView.builder(
                     keyboardDismissBehavior:
                         ScrollViewKeyboardDismissBehavior.onDrag,

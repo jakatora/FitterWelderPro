@@ -219,7 +219,7 @@ void main() {
     await capture('PID-wyszukiwanie');
     await t.enterText(find.byType(TextField), 'zzzz');
     await t.pumpAndSettle();
-    expect(find.text('Brak takiego odczytu na zdjęciu.'), findsOneWidget);
+    expect(find.text('Brak takiego oznaczenia na rysunku.'), findsOneWidget);
     await t.enterText(find.byType(TextField), 'pic 27 04 05');
     await t.pumpAndSettle();
     await t.tap(find.widgetWithText(ListTile, 'PIC 27.04.05'));

@@ -267,7 +267,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                           t.x2 == current.x2 &&
                           t.y2 == current.y2)))
               .firstOrNull;
-      model = updated.origin == 'dexpi' && traces.isNotEmpty;
+      if (traces.isEmpty) model = false;
     });
     loadingProject = false;
     await loadSchedules(updated);
@@ -2780,9 +2780,8 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                         upload
                                       ]),
                                   const SizedBox(height: 12),
-                                  if(project?.origin!='dexpi')
-                                    PidPhotoReader(key: ValueKey(('photo-reader',project?.id)),drawing:d,notes:project?.notes??const [],parts:traces,onPart:inspectPart,onNote:openDrawingNote,onUnknown:inspectUnmodeled),
-                                  ExpansionTile(key:ValueKey(('analysis-views',project?.id)),initiallyExpanded:project?.origin=='dexpi',
+                                  PidPhotoReader(key: ValueKey(('photo-reader',project?.id)),drawing:d,notes:project?.notes??const [],parts:traces,onPart:inspectPart,onNote:openDrawingNote,onUnknown:inspectUnmodeled),
+                                  ExpansionTile(key:ValueKey(('analysis-views',project?.id)),
                                     title:Text(tr('Edycja i widoki pomocnicze','Editing and reference views')),children:[
                                   Wrap(
                                       crossAxisAlignment: WrapCrossAlignment.center,
