@@ -251,9 +251,18 @@ void main() {
     await t.tap(find.text('Słownik oznaczeń'));
     await t.pumpAndSettle();
     expect(find.text('Oznaczenia P&ID'), findsOneWidget);
-    await t.enterText(find.byType(TextField), 'Kugelhahn');
+    final entries = await GuideEntry.load();
+    for (final tag in ['P', 'PIC 27.04.05', 'DN 150']) {
+      await t.enterText(find.byType(TextField), tag);
+      await t.pumpAndSettle();
+      expect(find.text(guideForMark(tag, entries)!.body(true)), findsOneWidget);
+      expect(find.text('Zawór kulowy'), findsNothing);
+      if (tag == 'P') await capture('PID-litera-P');
+    }
+    await t.enterText(find.byType(TextField), 'P-101');
     await t.pumpAndSettle();
-    await t.tap(find.text('Zawór kulowy'));
+    expect(find.text(guideForMark('P', entries)!.body(true)), findsNothing);
+    await t.enterText(find.byType(TextField), 'Kugelhahn');
     await t.pumpAndSettle();
     expect(find.textContaining('kula z otworem'), findsOneWidget);
     await t.runAsync(() async {

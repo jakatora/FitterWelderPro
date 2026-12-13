@@ -233,10 +233,9 @@ class _PidGuidePageState extends State<PidGuidePage> {
                               }
                               final all = snap.data!;
                               final exact = guideForMark(text.text, all);
-                              final rows = all
-                                  .where(
-                                      (e) => e == exact || e.matches(text.text))
-                                  .toList();
+                              final rows = exact == null
+                                  ? all.where((e) => e.matches(text.text)).toList()
+                                  : [exact];
                               if (rows.isEmpty) {
                                 return Padding(
                                     padding: const EdgeInsets.all(12),
@@ -263,7 +262,8 @@ class _PidGuidePageState extends State<PidGuidePage> {
                                               for (final e in rows.where(
                                                   (r) => r.group == group.key))
                                                 ExpansionTile(
-                                                    key: ValueKey(e.original),
+                                                    key: ValueKey((e.original, e == exact)),
+                                                    initiallyExpanded: e == exact,
                                                     title: Text(e.title(pl)),
                                                     subtitle: Text(e.original),
                                                     leading: e.image == null

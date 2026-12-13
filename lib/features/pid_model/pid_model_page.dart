@@ -2720,8 +2720,8 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                           upload,
                                           TextButton.icon(icon: const Icon(Icons.menu_book_outlined), label: Text(tr('Oznaczenia i nauka P&ID','P&ID symbols and learning')), onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const PidGuidePage()))),
                                           const SizedBox(height: 12),
-                                          Text(tr('Wybierz rurę lub zawór na schemacie, aby sprawdzić jego oznaczenie i połączenia.',
-                                              'Select a pipe or valve on the drawing to inspect its tag and connections.')),
+                                          Text(tr('Otwórz arkusz i dotknij oznaczenia, aby zobaczyć jego opis. Dotknij przewodu, aby sprawdzić rozpoznane połączenia.',
+                                              'Open a sheet and tap a mark to read its description. Tap a line to inspect its identified connections.')),
                                           const SizedBox(height: 8),
                                           Text(canReadPidPdf
                                               ? tr('PDF wielostronicowy, zdjęcie JPG/PNG lub projekt DEXPI XML',
@@ -2957,13 +2957,15 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                                                   'Nie udało się odczytać obrazu. Wybierz plik JPG lub PNG.',
                                                                   'Could not read this image. Choose a JPG or PNG file.'),
                                           style: TextStyle(color: theme.colorScheme.error))),
-                                const SizedBox(height: 16),
-                                const Divider(),
-                                const SizedBox(height: 6),
-                                Text(
+                                if (d != null && model) ...[
+                                  const SizedBox(height: 16),
+                                  const Divider(),
+                                  const SizedBox(height: 6),
+                                  Text(
                                     tr('Model poglądowy bez skali montażowej. Położenie na schemacie nie określa rzeczywistych wysokości ani długości rur.',
                                         'Schematic model. Drawing positions do not specify physical elevations or pipe lengths.'),
-                                    style: theme.textTheme.bodySmall)
+                                    style: theme.textTheme.bodySmall),
+                                ],
                               ])))
                     ]))));
   }
