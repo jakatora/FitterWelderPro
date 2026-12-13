@@ -2452,7 +2452,10 @@ class _ProcessSelector extends StatelessWidget {
             child: GestureDetector(
               onTap: () => onChanged(opt),
               child: Container(
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 40),
+                constraints: const BoxConstraints(
+                  minWidth: kMinInteractiveDimension,
+                  minHeight: kMinInteractiveDimension,
+                ),
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 decoration: BoxDecoration(
@@ -2463,13 +2466,16 @@ class _ProcessSelector extends StatelessWidget {
                     width: active ? 1.5 : 1,
                   ),
                 ),
-                child: ExcludeSemantics(
-                  child: Text(
-                    opt,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: active ? FontWeight.w800 : FontWeight.w500,
-                      color: active ? _kAccent : _kTextSec,
+                child: Center(
+                  widthFactor: 1,
+                  child: ExcludeSemantics(
+                    child: Text(
+                      opt,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: active ? FontWeight.w800 : FontWeight.w500,
+                        color: active ? _kAccent : _kTextSec,
+                      ),
                     ),
                   ),
                 ),

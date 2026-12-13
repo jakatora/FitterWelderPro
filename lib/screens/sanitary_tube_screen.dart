@@ -308,6 +308,7 @@ class _Row extends StatelessWidget {
         );
 
     return FitterSizeRow(
+      semanticLabel: context.tr(pl: 'Wymiary rury ${t.size}', en: '${t.size} tube dimensions'),
       margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
       onTap: openDetails,

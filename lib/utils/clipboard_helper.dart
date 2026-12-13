@@ -72,7 +72,13 @@ class CopyOnLongPress extends StatelessWidget {
       onTap: onTap,
       onLongPress: () => copyToClipboard(context, value, label: label),
       borderRadius: BorderRadius.circular(10),
-      child: child,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          minWidth: kMinInteractiveDimension,
+          minHeight: kMinInteractiveDimension,
+        ),
+        child: Center(widthFactor: 1, heightFactor: 1, child: child),
+      ),
     );
   }
 }

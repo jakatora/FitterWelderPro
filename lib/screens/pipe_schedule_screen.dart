@@ -117,7 +117,8 @@ class _PipeScheduleScreenState extends State<PipeScheduleScreen> {
     final rows = _rows;
     final width = MediaQuery.sizeOf(context).width;
     final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
-    final compact = width - 48 < (80 + 42 * schedules.length) * scale;
+    final compact = width - 48 <
+        (80 + kMinInteractiveDimension * schedules.length) * scale.clamp(1.0, double.infinity);
     return Scaffold(
       appBar: workshopAppBar(
         context,
@@ -402,6 +403,7 @@ class _Row extends StatelessWidget {
     }
 
     return FitterSizeRow(
+      semanticLabel: context.tr(pl: 'Wymiary rury DN ${row.dn}', en: 'DN ${row.dn} pipe dimensions'),
       margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
       onTap: openDetails,

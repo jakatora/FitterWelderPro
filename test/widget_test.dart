@@ -48,6 +48,12 @@ void main() {
     await settle(tester);
     final page = find.byType(PidModelPage);
     expect(tester.widget<PidModelPage>(page).imagePath, path);
+    final semantics = tester.ensureSemantics();
+    try {
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    } finally {
+      semantics.dispose();
+    }
     expect(tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex, 1);
     final route = ModalRoute.of(tester.element(page));
     expect(route?.settings.name, 'tool:pid_model');

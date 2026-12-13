@@ -115,6 +115,8 @@ void main() {
       await tester.scrollUntilVisible(button, 450,
           scrollable: find.byType(Scrollable).first);
       await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      expect(button.hitTestable(), findsOneWidget);
       await tester.tap(button);
       await tester.pumpAndSettle();
       expect(requests, 1);

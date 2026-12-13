@@ -28,6 +28,23 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('Sch', () {
+    testWidgets('wiersz DN ma nazwę dla czytnika, miejsce na dotyk i otwiera szczegóły', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final semantics = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(_app(const PipeScheduleScreen()));
+        await tester.pumpAndSettle();
+        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+        await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+        await tester.tap(find.bySemanticsLabel(RegExp('Wymiary rury DN 15')));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('DN 15 · NPS'), findsOneWidget);
+      } finally {
+        semantics.dispose();
+      }
+    });
     testWidgets('2" znajduje DN50', (tester) async {
       await _big(tester);
       await tester.pumpWidget(_app(const PipeScheduleScreen()));

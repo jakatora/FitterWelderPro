@@ -6639,22 +6639,28 @@ class _IsoState extends State<_IsoNotebookContent> {
           message: _tr(
               'Dotknij, aby zmienić nazwę projektu',
               'Tap to rename the project'),
-          child: GestureDetector(
+          child: InkWell(
             onTap: _editName,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(
-                  child: Text(
-                    _projectName.isEmpty ? defaultTitle : _projectName,
-                    maxLines: _projectName.isEmpty ? 2 : 1,
-                    softWrap: _projectName.isEmpty,
-                    overflow: TextOverflow.ellipsis,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minHeight: kMinInteractiveDimension,
+                minWidth: kMinInteractiveDimension,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      _projectName.isEmpty ? defaultTitle : _projectName,
+                      maxLines: _projectName.isEmpty ? 2 : 1,
+                      softWrap: _projectName.isEmpty,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 6),
-                Icon(Icons.edit_outlined, size: 16, color: theme.colorScheme.onSurfaceVariant),
-              ],
+                  const SizedBox(width: 6),
+                  Icon(Icons.edit_outlined, size: 16, color: theme.colorScheme.onSurfaceVariant),
+                ],
+              ),
             ),
           ),
         ),
@@ -6763,6 +6769,7 @@ class _IsoState extends State<_IsoNotebookContent> {
                         onPointerUp: (e) => _canvasPointerStarts.remove(e.pointer),
                         onPointerCancel: (e) => _canvasPointerStarts.remove(e.pointer),
                         child: GestureDetector(
+                          excludeFromSemantics: true,
                           // Scale = one-finger drag (draw / scroll) + two-finger
                           // pinch-zoom and pan; see _scaleStart.
                           onScaleStart: _scaleStart,
@@ -6815,8 +6822,9 @@ class _IsoState extends State<_IsoNotebookContent> {
                                   // (the user has plainly learned the colour key by
                                   // then) and otherwise honours the persisted
                                   // preference.
-                                  showColorLegend: locatedIndex < 0 && _showColorLegend &&
+                                  showColorLegend: _items.isNotEmpty && locatedIndex < 0 && _showColorLegend &&
                                       pipeCount < _kColorLegendAutoHideThreshold,
+                                  slopeKeyLabel: _tr('spadek', 'slope'),
                                   paperMode: _paperMode,
                                   viewOffset: _viewOffset,
                                   viewScale: _viewScale,
@@ -7484,6 +7492,7 @@ class _Painter extends CustomPainter {
   final bool axisLock;
   final bool showStatusBox;
   final bool showColorLegend;
+  final String slopeKeyLabel;
   final bool paperMode;
   final bool printMode;
   final Offset viewOffset;
@@ -7529,6 +7538,7 @@ class _Painter extends CustomPainter {
     this.axisLock = false,
     this.showStatusBox = true,
     this.showColorLegend = true,
+    this.slopeKeyLabel = 'slope',
     this.paperMode = false,
     this.printMode = false,
     this.viewOffset = Offset.zero,
@@ -7629,7 +7639,7 @@ class _Painter extends CustomPainter {
     );
     final tpSlope = TextPainter(
       text: TextSpan(
-        text: 'slope',
+        text: slopeKeyLabel,
         style: TextStyle(fontFamily: kWorkshopFontFamily, 
           color: cs.onSurface,
           fontSize: 9,
@@ -10227,6 +10237,7 @@ class _Painter extends CustomPainter {
       axisLock != old.axisLock ||
       showStatusBox != old.showStatusBox ||
       showColorLegend != old.showColorLegend ||
+      slopeKeyLabel != old.slopeKeyLabel ||
       paperMode != old.paperMode ||
       viewOffset != old.viewOffset ||
       viewScale != old.viewScale;

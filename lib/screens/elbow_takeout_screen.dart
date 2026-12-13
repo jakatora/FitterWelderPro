@@ -246,6 +246,7 @@ class _Row extends StatelessWidget {
         );
 
     return FitterSizeRow(
+      semanticLabel: context.tr(pl: 'Wymiary kolana DN ${e.dn}', en: 'DN ${e.dn} elbow dimensions'),
       margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       onTap: openDetails,

@@ -1128,17 +1128,21 @@ class _TryChip extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        constraints: const BoxConstraints(minHeight: kMinInteractiveDimension),
         decoration: BoxDecoration(
           color: _kBg,
           borderRadius: BorderRadius.circular(18),
           border: Border.all(color: _kAccentChipBorder),
         ),
-        child: Text(
-          label,
-          style: const TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: _kAccent,
+        child: Center(
+          widthFactor: 1,
+          child: Text(
+            label,
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: _kAccent,
+            ),
           ),
         ),
       ),

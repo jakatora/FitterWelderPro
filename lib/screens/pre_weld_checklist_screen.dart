@@ -960,11 +960,11 @@ class _PreWeldChecklistScreenState extends State<_PreWeldChecklistBody> {
                         ),
                         // „Nie dotyczy” — osobno od „sprawdzone”.
                         SizedBox(
-                          height: 40,
+                          height: kMinInteractiveDimension,
                           child: TextButton(
                             key: ValueKey('checklist-na-${c.id}'),
                             style: TextButton.styleFrom(
-                              minimumSize: const Size(48, 40),
+                              minimumSize: const Size.square(kMinInteractiveDimension),
                               foregroundColor: na ? _kOrange : _kSec,
                             ),
                             onPressed: () => _toggleNa(c),

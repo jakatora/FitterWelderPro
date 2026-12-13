@@ -62,6 +62,7 @@ class _CutListAppState extends State<CutListApp> {
             builder: (context, child) {
               final media = MediaQuery.of(context);
               return GestureDetector(
+                excludeFromSemantics: true,
                 onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
                 child: MediaQuery(
                   data: media.copyWith(),

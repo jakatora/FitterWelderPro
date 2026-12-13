@@ -149,6 +149,7 @@ class FitterTableHint extends StatelessWidget {
 class FitterSizeRow extends StatelessWidget {
   const FitterSizeRow({
     super.key,
+    required this.semanticLabel,
     required this.onTap,
     required this.child,
     required this.padding,
@@ -156,6 +157,7 @@ class FitterSizeRow extends StatelessWidget {
   });
 
   final VoidCallback onTap;
+  final String semanticLabel;
   final Widget child;
   final EdgeInsets padding, margin;
 
@@ -171,11 +173,15 @@ class FitterSizeRow extends StatelessWidget {
           side: BorderSide(color: theme.dividerColor),
         ),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Padding(padding: padding, child: child),
+        child: Semantics(
+          button: true,
+          label: semanticLabel,
+          child: InkWell(
+            onTap: onTap,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: kMinInteractiveDimension),
+              child: Padding(padding: padding, child: child),
+            ),
           ),
         ),
       ),

@@ -210,7 +210,9 @@ void main() {
     await c.draw(const [IsoPipe(lengthMm:1000)],stepDelay:Duration.zero);
     final before=await _stored(tester);
     final revision=c.revision;
-    await tester.tap(find.byTooltip('Dotknij, aby zmienić nazwę projektu'));
+    final rename = find.byTooltip('Dotknij, aby zmienić nazwę projektu');
+    expect(tester.getSize(rename).height, greaterThanOrEqualTo(kMinInteractiveDimension));
+    await tester.tap(rename);
     await tester.pumpAndSettle();
     await tester.enterText(find.descendant(of:find.byType(AlertDialog),matching:find.byType(TextField)),'Native CW');
     await tester.tap(find.widgetWithText(ElevatedButton,'OK'));

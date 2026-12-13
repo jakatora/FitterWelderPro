@@ -369,7 +369,11 @@ class _HardnessPageState extends State<HardnessPage> {
             for (final m in HardnessMaterial.values)
               ChoiceChip(
                 key: ValueKey('hard-mat-${m.name}'),
-                label: Text(hardnessMaterialLabel(m, en: _en)),
+                label: Text(
+                  hardnessMaterialLabel(m, en: _en),
+                  softWrap: true,
+                  maxLines: 5,
+                ),
                 selected: _material == m,
                 onSelected: (_) => setState(() => _material = m),
               ),
