@@ -92,6 +92,10 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
       if (!mounted) return;
       if (result.sent == 1) {
         setState(() => _receipt = signal.id.substring(0, 8));
+      } else if (result.status == UploadStatus.rateLimited) {
+        setState(() => _notice = context.tr(
+            pl: 'Osiągnięto dzienny limit wysyłki. Zgłoszenie jest zapisane. Spróbuj ponownie jutro.',
+            en: 'The daily sending limit was reached. Your report is saved. Try again tomorrow.'));
       } else {
         setState(() => _notice = context.tr(
             pl: 'Brak potwierdzenia odbioru. Zgłoszenie czeka poniżej na ponowienie.',
@@ -99,6 +103,40 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
       }
     } finally {
       await _reload();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _reviewPending(FeedbackSignal item) async {
+    if (_busy) return;
+    final remove = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+              scrollable: true,
+              title: Text(dialog.tr(pl: 'Oczekujące zgłoszenie', en: 'Pending report')),
+              content: SelectableText(item.text),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(dialog, false),
+                    child: Text(dialog.tr(pl: 'Zamknij', en: 'Close'))),
+                TextButton(
+                    onPressed: () => Navigator.pop(dialog, true),
+                    child: Text(dialog.tr(pl: 'Usuń z kolejki', en: 'Remove from queue'))),
+              ],
+            ));
+    if (remove != true || !mounted || _busy) return;
+    setState(() => _busy = true);
+    try {
+      final removed = await FeedbackStore.instance.remove(item.id);
+      if (!mounted) return;
+      setState(() {
+        _receipt = null;
+        _notice = removed ? null : context.tr(
+            pl: 'Nie udało się usunąć zgłoszenia. Sprawdź listę i spróbuj ponownie.',
+            en: 'Could not remove the report. Check the list and try again.');
+      });
+      await _reload();
+    } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -214,6 +252,7 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
                       for (final item in _pending)
                         ListTile(
                             contentPadding: EdgeInsets.zero,
+                            onTap: _busy ? null : () => _reviewPending(item),
                             title: Text(item.text,
                                 maxLines: 3, overflow: TextOverflow.ellipsis),
                             trailing: IconButton(

@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'package:cut_list_app/feedback/feedback_uploader.dart';
+import 'package:cut_list_app/feedback/feedback_store.dart';
+import 'package:cut_list_app/feedback/feedback_consent.dart';
 import 'package:cut_list_app/screens/product_feedback_screen.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +12,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   testWidgets('a private report survives failed delivery and reopening; retry uses the same ID', (tester) async {
+    FeedbackStore.instance.resetForTest();
+    FeedbackConsent.instance.resetForTest();
+    FeedbackUploader.instance.resetForTest();
     SharedPreferences.setMockInitialValues({});
     final ids = <String>[];
     final client = MockClient((req) async {
@@ -45,4 +50,52 @@ void main() {
     expect(ids.length,2);
     expect(ids[1],ids[0]);
   });
+  testWidgets('reviewing and removing one pending report makes no network request', (tester) async {
+    FeedbackStore.instance.resetForTest();
+    FeedbackConsent.instance.resetForTest();
+    FeedbackUploader.instance.resetForTest();
+    SharedPreferences.setMockInitialValues({});
+    var requests = 0;
+    final client = MockClient((req) async {
+      requests++;
+      return http.Response('{}', 429);
+    });
+    final lang = AppLanguageController(AppLanguage.pl);
+    Future<void> open() async {
+      await tester.pumpWidget(AppLanguageScope(controller: lang, child: MaterialApp(
+        home: ProductFeedbackScreen(sendReport: (id) => FeedbackUploader.instance.sendExplicit(id, client: client)))));
+      await tester.pumpAndSettle();
+    }
+    await open();
+    const first = 'Opisy rur na małym ekranie';
+    const second = 'Eksport listy projektu';
+    for (final body in [first, second]) {
+      await tester.enterText(find.byType(TextFormField), body);
+      final send = find.text('Wyślij prywatnie');
+      await tester.ensureVisible(send);
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('dzienny limit'), findsOneWidget);
+    }
+    await tester.pumpWidget(const SizedBox());
+    await open();
+    Future<void> details() async {
+      final item = find.text(first);
+      await tester.scrollUntilVisible(item, 180, scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first);
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+      expect(find.byType(SelectableText), findsOneWidget);
+      expect(tester.widget<SelectableText>(find.byType(SelectableText)).data, first);
+    }
+    await details();
+    await tester.tap(find.text('Zamknij'));
+    await tester.pumpAndSettle();
+    expect((await FeedbackStore.instance.list()).length, 2);
+    await details();
+    await tester.tap(find.text('Usuń z kolejki'));
+    await tester.pumpAndSettle();
+    expect((await FeedbackStore.instance.list()).map((item) => item.text), [second]);
+    expect(requests, 2);
+  });
+
 }
