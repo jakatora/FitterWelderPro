@@ -12,7 +12,7 @@ final _sheetFont = (FontLoader('PidSheetText')
       ..addFont(rootBundle.load('assets/fonts/Roboto-Regular.ttf')))
     .load();
 
-const pidXmlRevision = 10;
+const pidXmlRevision = 11;
 
 Future<PidProject> openPidXml(Uint8List bytes, String filename, LocalRecordOwner owner) async {
   final id = 'xml-${sha256.convert(bytes)}';
@@ -80,7 +80,19 @@ Future<({PidDrawing drawing, List<PidNote> notes})> renderPidXmlSheet(DexpiSheet
       ..pushStyle(ui.TextStyle(color: ui.Color(t.color)))
       ..addText(t.text);
     final para = builder.build()..layout(const ui.ParagraphConstraints(width: 10000));
-    final w = para.maxIntrinsicWidth, h = para.height;
+    final naturalWidth = para.maxIntrinsicWidth, h = para.height;
+    var w = naturalWidth;
+    final frame = t.frame;
+    if (frame != null && frame.contains(t.at) && t.angle.abs() < 1e-8) {
+      final leftRoom = t.at.dx - frame.left, rightRoom = frame.right - t.at.dx;
+      final inset = math.min(t.height / 2, math.min(leftRoom, rightRoom));
+      final available = t.align.startsWith('Right')
+          ? leftRoom - inset
+          : t.align.startsWith('Center')
+              ? 2 * math.min(leftRoom, rightRoom) - inset
+              : rightRoom - inset;
+      if (available > 0) w = math.min(naturalWidth, available);
+    }
     final x = t.align.startsWith('Right')
         ? -w
         : t.align.startsWith('Center')
@@ -94,7 +106,9 @@ Future<({PidDrawing drawing, List<PidNote> notes})> renderPidXmlSheet(DexpiSheet
     canvas.save();
     canvas.translate(t.at.dx, t.at.dy);
     canvas.rotate(t.angle);
-    canvas.drawParagraph(para, ui.Offset(x, y));
+    canvas.translate(x, y);
+    if (naturalWidth > 0) canvas.scale(w / naturalWidth, 1);
+    canvas.drawParagraph(para, ui.Offset.zero);
     canvas.restore();
     final c = math.cos(t.angle), s = math.sin(t.angle);
     ui.Offset turn(double u, double v) => t.at + ui.Offset(u * c - v * s, u * s + v * c);

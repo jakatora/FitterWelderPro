@@ -7,6 +7,7 @@ typedef DexpiText = ({
   Offset at,
   double height,
   double angle,
+  Rect? frame,
   String align,
   int color
 });
@@ -147,7 +148,24 @@ class _ProteusArt {
     }
   }
 
-  void walk(XmlElement e) {
+  // Some Proteus labels include their own closed border alongside their text.
+  // Limit text only inside that explicit rectangle, never from nearby piping.
+  Rect? labelFrame(XmlElement label) {
+    final border = label.findElements('PolyLine').singleOrNull;
+    if (border == null) return null;
+    final points = border.findElements('Coordinate').take(6).map(_xy).toList();
+    if (points.length != 5 || points.any((p) => p == null) ||
+        points.first != points.last) return null;
+    final corners = points.take(4).cast<Offset>().toList();
+    if (corners.toSet().length != 4) return null;
+    for (var i = 0; i < 4; i++) {
+      final a = corners[i], b = corners[(i + 1) % 4];
+      if (a.dx != b.dx && a.dy != b.dy) return null;
+    }
+    return Rect.fromPoints(sheet.pixel(corners[0]), sheet.pixel(corners[2]));
+  }
+
+  void walk(XmlElement e, {Rect? frame}) {
     final tag = e.name.local;
     if (skip.contains(tag)) return;
     if (unsupported.contains(tag)) {
@@ -155,7 +173,7 @@ class _ProteusArt {
       return;
     }
     if (primitive.contains(tag)) {
-      draw(e, (v) => v, 1);
+      draw(e, (v) => v, 1, frame: frame);
       return;
     }
     final key = e.getAttribute('ComponentName'), c = _position(e);
@@ -178,12 +196,13 @@ class _ProteusArt {
         unrendered++;
       }
     }
+    final border = tag == 'Label' ? labelFrame(e) : null;
     for (final n in e.childElements) {
-      walk(n);
+      walk(n, frame: border);
     }
   }
 
-  void draw(XmlElement e, Offset Function(Offset) map, double scale) {
+  void draw(XmlElement e, Offset Function(Offset) map, double scale, {Rect? frame}) {
     final tag = e.name.local;
     final basis =
         tag == 'TrimmedCurve' ? (e.getElement('Circle') ?? e.getElement('Ellipse')) : null;
@@ -206,6 +225,7 @@ class _ProteusArt {
         at: pos,
         height: h,
         angle: -angle,
+        frame: frame,
         align: e.getAttribute('Justification') ?? 'LeftBottom',
         color: tone
       ));
