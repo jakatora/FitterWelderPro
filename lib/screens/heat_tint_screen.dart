@@ -44,7 +44,8 @@ class _HeatTintScreenState extends State<HeatTintScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(
             context.tr(pl: 'Przebarwienia spoiny', en: 'Weld discoloration')),
       ),
@@ -69,9 +70,7 @@ class _HeatTintScreenState extends State<HeatTintScreen> {
               const SizedBox(height: 12),
               ...kHeatTintLevels.map((l) => KeyedSubtree(
                   key: _tileKeys[l.level],
-                  child: _LevelTile(
-                      level: l,
-                      aboveLimit: l.level > _limit))),
+                  child: _LevelTile(level: l, aboveLimit: l.level > _limit))),
               const SizedBox(height: 14),
               _LegendCard(),
               const SizedBox(height: 12),
@@ -143,16 +142,29 @@ class _LevelTile extends StatelessWidget {
   /// Poziom ponad limitem akceptacji projektu.
   final bool aboveLimit;
 
-  const _LevelTile(
-      {required this.level, this.aboveLimit = false});
+  const _LevelTile({required this.level, this.aboveLimit = false});
 
   @override
   Widget build(BuildContext context) {
     final vc = _verdictColor(level.verdict);
     final name = context.tr(pl: level.namePl, en: level.nameEn);
     final sampleGas = context.tr(
-      pl: 'Gaz próbki: ${_localizedO2(context, level.approxO2)} O₂',
-      en: 'Sample gas: ${_localizedO2(context, level.approxO2)} O₂',
+      pl: 'Tlen w gazie próbki: ${_localizedO2(context, level.approxO2)}',
+      en: 'Sample gas oxygen: ${_localizedO2(context, level.approxO2)}',
+    );
+    final badge = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: vc.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: vc.withValues(alpha: 0.4)),
+      ),
+      child: Text(_verdictLabel(context, level.verdict),
+          style: TextStyle(
+              color: Color.alphaBlend(Colors.black.withValues(alpha: 0.52), vc),
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.2)),
     );
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -167,74 +179,70 @@ class _LevelTile extends StatelessWidget {
         child: InkWell(
           key: ValueKey('heat-tint-sample-${level.level}'),
           onTap: () => _showSample(context, name, sampleGas),
-          child: Row(
-            children: [
-              // Colour swatch with the level number.
-              Container(
-                width: 64,
-                height: 64,
-                color: level.swatch,
-                alignment: Alignment.center,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.45),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text('${level.level}',
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w900)),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(name,
-                        style: const TextStyle(
-                            color: Color(0xFF203039),
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 2),
-                    Text(sampleGas,
-                        style: const TextStyle(
-                            color: _kSec,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600)),
-                    if (aboveLimit)
-                      Text(
-                        context.tr(
-                            pl: 'ponad limit projektu',
-                            en: 'above the project limit'),
-                        style: const TextStyle(
-                            color: _kRed,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700),
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: LayoutBuilder(builder: (context, constraints) {
+              final scaledFont = MediaQuery.textScalerOf(context).scale(14);
+              final stackBadge = constraints.maxWidth < 26 * scaledFont;
+              return Row(
+                crossAxisAlignment: stackBadge
+                    ? CrossAxisAlignment.start
+                    : CrossAxisAlignment.center,
+                children: [
+                  // Colour swatch with the level number.
+                  Container(
+                    width: 64,
+                    height: 64,
+                    color: level.swatch,
+                    alignment: Alignment.center,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.60),
+                        borderRadius: BorderRadius.circular(6),
                       ),
-                  ],
-                ),
-              ),
-              Container(
-                margin: const EdgeInsets.only(right: 12),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                decoration: BoxDecoration(
-                  color: vc.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: vc.withValues(alpha: 0.4)),
-                ),
-                child: Text(_verdictLabel(context, level.verdict),
-                    style: TextStyle(
-                        color: vc,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.2)),
-              ),
-            ],
+                      child: Text('${level.level}',
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w900)),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(name,
+                            style: const TextStyle(
+                                color: Color(0xFF203039),
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 2),
+                        Text(sampleGas,
+                            style: const TextStyle(
+                                color: _kSec,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600)),
+                        if (aboveLimit)
+                          Text(
+                            context.tr(
+                                pl: 'ponad limit projektu',
+                                en: 'above the project limit'),
+                            style: const TextStyle(
+                                color: _kRed,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700),
+                          ),
+                        if (stackBadge) ...[const SizedBox(height: 6), badge],
+                      ],
+                    ),
+                  ),
+                  if (!stackBadge) ...[const SizedBox(width: 12), badge],
+                ],
+              );
+            }),
           ),
         ),
       ),
@@ -425,7 +433,8 @@ class _LimitCard extends StatelessWidget {
                 divisions: 9,
                 label: '$limit',
                 semanticFormatterCallback: (v) => context.tr(
-                    pl: 'Poziom ${v.round()} z 10', en: 'Level ${v.round()} of 10'),
+                    pl: 'Poziom ${v.round()} z 10',
+                    en: 'Level ${v.round()} of 10'),
                 onChanged: (v) => onChanged(v.round()),
               ),
             ),
