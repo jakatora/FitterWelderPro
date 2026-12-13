@@ -20,6 +20,17 @@ void main() {
     }
 
     await tester.enterText(field('Długość rury'), '6000');
+    final shortcut = find.descendant(
+      of: find.byType(ActionChip),
+      matching: find.textContaining('1:150'),
+    );
+    await tester.tap(shortcut);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field('Wznios (Rise)', output: true)).controller!.text, '40.0');
+    expect(tester.widget<TextField>(field('Nachylenie')).controller!.text, '1:150');
+    await tester.enterText(field('Nachylenie'), '0,67');
+    await calculate();
+    expect(tester.widget<TextField>(field('Wznios (Rise)', output: true)).controller!.text, '40.2');
     await tester.enterText(field('Nachylenie'), '1:150');
     await calculate();
     expect(tester.widget<TextField>(field('Wznios (Rise)', output: true)).controller!.text, '40.0');

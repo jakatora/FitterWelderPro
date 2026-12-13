@@ -453,23 +453,23 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
         Wrap(
           spacing: 8,
           runSpacing: 6,
-          children: presets.map((p) {
-            final selected = parsePipeSlopePercent(_slopeController.text) == _parse(p.$1);
+          children: presets.map((preset) {
+            final (ratio, percent) = preset;
+            final selected = parsePipeSlopePercent(_slopeController.text) == parsePipeSlopePercent(ratio);
+            final displayPercent = context.tr(pl: percent.replaceAll('.', ','), en: percent);
             return Tooltip(
               message: context.tr(
-                pl: 'Wstaw ${p.$1}% (${p.$2}) i od razu przelicz',
-                en: 'Set ${p.$1}% (${p.$2}) and recalc immediately',
+                pl: 'Wstaw spadek $ratio i przelicz',
+                en: 'Apply slope $ratio and recalculate',
               ),
               child: ActionChip(
-                label: Text('${p.$1}%  (${p.$1 == '0.67' ? '≈' : ''}${p.$2})',
+                label: Text('$ratio  ($displayPercent%)',
                     style: const TextStyle(fontSize: 12)),
                 backgroundColor:
                     selected ? cs.primaryContainer : cs.surfaceContainerHigh,
                 side: BorderSide(
                     color: selected ? cs.primary : cs.outlineVariant),
-                onPressed: () {
-                  _selectPreset(p.$1);
-                },
+                onPressed: () => _selectPreset(ratio),
               ),
             );
           }).toList(),

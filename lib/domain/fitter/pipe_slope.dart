@@ -139,12 +139,12 @@ double? parsePipeSlopePercent(String input) {
   return percent != null && _positive(percent) ? percent : null;
 }
 
-/// The actual native input shortcuts; 0.67% is a rounded 1:150 label.
+/// The first value is entered exactly. The second is a percentage for display.
 const pipeSlopePresets = <(String, String)>[
-  ('0.5', '1:200'),
-  ('0.67', '1:150'),
-  ('1', '1:100'),
-  ('2', '1:50'),
+  ('1:200', '0.5'),
+  ('1:150', '≈0.67'),
+  ('1:100', '1'),
+  ('1:50', '2'),
 ];
 
 /// Rzędne obu końców dotyczą tego samego punktu przekroju i układu odniesienia.
