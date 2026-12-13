@@ -257,6 +257,21 @@ void main() {
       expect(find.byType(HelpScreen), findsOneWidget);
     });
 
+    testWidgets('pojedyncze ostatnie narzędzie ma dostępny obszar własnego kafla',
+        (tester) async {
+      final semantics = tester.ensureSemantics();
+      seedOnboardedUser(extra: {
+        ToolUsageStore.recentKey: ['pid_model'],
+      });
+      await boot(tester);
+      final tile = key('recent-pid_model');
+      final label = find.descendant(of: tile, matching: find.text('Czytnik P&ID'));
+      final node = tester.getSemantics(label);
+      expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+      expect(node.rect.width, closeTo(tester.getSize(tile).width, 1));
+      semantics.dispose();
+    });
+
     testWidgets('ostatnio używane: najwyżej 4, najnowsze pierwsze',
         (tester) async {
       seedOnboardedUser(extra: {

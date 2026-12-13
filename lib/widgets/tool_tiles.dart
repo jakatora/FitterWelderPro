@@ -203,6 +203,7 @@ class ToolCompactTile extends StatelessWidget {
         side: const BorderSide(color: kBorder),
       ),
       child: Semantics(
+        container: true,
         button: true,
         onLongPressHint: _pinHint(context, pinned),
         child: InkWell(
