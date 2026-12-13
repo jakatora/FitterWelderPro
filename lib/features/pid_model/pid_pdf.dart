@@ -120,6 +120,8 @@ class PidPdfFile {
       }
       if (count <= page || await target.length() == 0) throw const FormatException('pdf');
       return (image: await target.readAsBytes(), count: count);
+    } on PlatformException {
+      throw const FormatException('pdf');
     } finally {
       worker?.kill();
       if (await target.exists()) await target.delete();

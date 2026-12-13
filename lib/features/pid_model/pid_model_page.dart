@@ -19,7 +19,6 @@ import 'package:image_picker/image_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, compute;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
-import 'package:flutter/services.dart' show PlatformException;
 import '../../i18n/app_language.dart';
 import 'pid_reader.dart';
 import 'pid_dexpi.dart';
@@ -496,7 +495,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     } catch (e) {
       if (mounted) {
         notify(e is FormatException && e.message == 'size'
-            ? tr('Wybierz plik XML do 16 MB.', 'Choose an XML file up to 16 MB.')
+            ? tr('Wybierz plik XML do 16\u00a0MB.', 'Choose an XML file up to 16\u00a0MB.')
             : tr('Nie udało się porównać pliku. Wybierz rysunek DEXPI w formacie Proteus XML.',
                 'Could not compare the file. Choose a DEXPI drawing in Proteus XML format.'));
       }
@@ -574,9 +573,9 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
       progress = null;
       error = '';
     });
+    PlatformFile? file = input;
     try {
-      final file = input ??
-          (await FilePicker.platform.pickFiles(
+      file ??= (await FilePicker.platform.pickFiles(
                   type: FileType.custom,
                   allowedExtensions: ['jpg', 'jpeg', 'png', 'xml', if (canReadPidPdf) 'pdf'],
                   withData: false,
@@ -660,14 +659,15 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
       display(next);
       await refreshRecent();
     } catch (e) {
-      if (mounted) {
-        setState(() => error = e is FormatException && e.message == 'size'
-            ? 'size'
-            : e is FormatException && e.message == 'dexpiGeometry'
-                ? 'dexpiGeometry'
-                : e is FormatException && e.message == 'pdf' || e is PlatformException
-                    ? 'pdf'
-                    : 'read');
+      if (mounted && session.isCurrent) {
+        final reason = e is FormatException ? e.message : null;
+        setState(() => error = switch (reason) {
+          'size' => file?.name.toLowerCase().endsWith('.xml') == true ? 'xmlSize' : 'size',
+          'dexpiGeometry' => 'dexpiGeometry',
+          'format' => 'image',
+          'pdf' => 'pdf',
+          _ => file == null ? 'picker' : 'read',
+        });
       }
     } finally {
       if (mounted) {
@@ -2664,6 +2664,23 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
   Widget notesPanel() => PidDrawingNotes(
       key: ValueKey(('notes', project!.id)), notes: project!.notes, onOpen: openDrawingNote);
 
+  String _errorMessage() => switch (error) {
+    'picker' => tr('Nie udało się otworzyć okna wyboru pliku. Dotknij przycisku ponownie.',
+        'Could not open the file picker. Tap the button to try again.'),
+    'camera' => tr('Nie udało się otworzyć aparatu. Możesz wczytać zdjęcie z pliku.',
+        'Could not open the camera. You can open a photo from a file.'),
+    'store' => tr('Nie udało się zapisać lub otworzyć projektu.', 'Could not save or open the project.'),
+    'dexpiGeometry' => tr('Nie udało się odczytać układu arkusza. Wybierz plik DEXPI w formacie Proteus XML z geometrią 2D.',
+        'Could not read this sheet layout. Choose a DEXPI Proteus XML file with 2D geometry.'),
+    'xmlSize' => tr('Wybierz plik DEXPI XML do 16\u00a0MB.', 'Choose a DEXPI XML file up to 16\u00a0MB.'),
+    'size' => tr('Wybierz obraz do 16 MB i 20 megapikseli.', 'Choose an image up to 16 MB and 20 megapixels.'),
+    'pdf' => tr('Nie udało się otworzyć strony PDF. Sprawdź, czy dokument się otwiera i czy wymaga hasła.',
+        'Could not open this PDF page. Check whether the document opens and whether it requires a password.'),
+    'image' => tr('Nie udało się odczytać obrazu. Wybierz plik JPG lub PNG.', 'Could not read this image. Choose a JPG or PNG file.'),
+    _ => tr('Nie udało się odczytać pliku. Sprawdź, czy jest dostępny na urządzeniu, i otwórz go ponownie.',
+        'Could not read the file. Check that it is available on this device and open it again.'),
+  };
+
   @override
   Widget build(BuildContext context) {
     final d = drawing, theme = Theme.of(context);
@@ -2694,6 +2711,14 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                               constraints: BoxConstraints(maxWidth: d == null ? 800 : 1280),
                               child:
                                   Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                                if (error.isNotEmpty)
+                                  Semantics(
+                                    liveRegion: true,
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(bottom: 12),
+                                      child: Text(_errorMessage(), style: TextStyle(color: theme.colorScheme.error)),
+                                    ),
+                                  ),
                                 if (busy) ...[
                                   const LinearProgressIndicator(),
                                   const SizedBox(height: 6),
@@ -2929,34 +2954,6 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                             },
                                           ),
                                       ]),
-                                if (error.isNotEmpty)
-                                  Padding(
-                                      padding: const EdgeInsets.only(top: 12),
-                                      child: Text(
-                                          error == 'camera'
-                                              ? tr(
-                                                  'Nie udało się otworzyć aparatu. Możesz wczytać zdjęcie z pliku.',
-                                                  'Could not open the camera. You can open a photo from a file.')
-                                              : error == 'store'
-                                                  ? tr(
-                                                      'Nie udało się zapisać lub otworzyć projektu.',
-                                                      'Could not save or open the project.')
-                                                  : error == 'dexpiGeometry'
-                                                      ? tr(
-                                                          'Nie udało się odczytać układu arkusza. Wybierz plik DEXPI w formacie Proteus XML z geometrią 2D.',
-                                                          'Could not read this sheet layout. Choose a DEXPI Proteus XML file with 2D geometry.')
-                                                      : error == 'size'
-                                                          ? tr(
-                                                              'Wybierz obraz do 16 MB i 20 megapikseli.',
-                                                              'Choose an image up to 16 MB and 20 megapixels.')
-                                                          : error == 'pdf'
-                                                              ? tr(
-                                                                  'Nie udało się otworzyć strony PDF. Sprawdź, czy dokument się otwiera i czy wymaga hasła.',
-                                                                  'Could not open this PDF page. Check whether the document opens and whether it requires a password.')
-                                                              : tr(
-                                                                  'Nie udało się odczytać obrazu. Wybierz plik JPG lub PNG.',
-                                                                  'Could not read this image. Choose a JPG or PNG file.'),
-                                          style: TextStyle(color: theme.colorScheme.error))),
                                 if (d != null && model) ...[
                                   const SizedBox(height: 16),
                                   const Divider(),
