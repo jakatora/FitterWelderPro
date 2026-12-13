@@ -20,6 +20,35 @@ import '../support/test_account.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('licznik wpisu uwzględnia emoji, zachowuje wklejony tekst i pozwala go poprawić', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    await seedSignedInAccount();
+    var requests = 0;
+    ApiClient.instance.debugSetClient(MockClient((_) async {
+      requests++;
+      return http.Response('{}', 500);
+    }));
+    addTearDown(() => ApiClient.instance.debugSetClient(null));
+    await t.pumpWidget(AppLanguageScope(
+      controller: AppLanguageController(AppLanguage.pl),
+      child: MaterialApp(theme: buildAppTheme(), home: const BoardPostComposer()),
+    ));
+    await t.pumpAndSettle();
+    final field = find.byType(TextField);
+    final excess = '🧤' * 201;
+    await t.enterText(field, excess);
+    await t.pumpAndSettle();
+    expect(t.widget<TextField>(field).controller!.text, excess);
+    expect(find.text('402 / 400'), findsOneWidget);
+    await t.tap(find.text('Opublikuj'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Skróć wpis'), findsOneWidget);
+    await t.enterText(field, '  ${'🧤' * 200}  ');
+    await t.pumpAndSettle();
+    expect(find.text('400 / 400'), findsOneWidget);
+    expect(find.textContaining('Skróć wpis'), findsNothing);
+    expect(requests, 0);
+  });
   test('szkic konta i gościa są osobne, równoległy poprzedni widok nie kasuje nowszej treści', () async {
     SharedPreferences.setMockInitialValues({});
     await seedGuestAccount();

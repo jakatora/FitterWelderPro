@@ -1645,6 +1645,35 @@ class _MessageBubble extends StatelessWidget {
   }
 }
 
+// Both endpoints validate the trimmed message in UTF-16 code units.
+InputCounterWidgetBuilder _messageCounter(
+  TextEditingController controller, {
+  required int showFrom,
+}) {
+  return (context, {required currentLength, required isFocused, required maxLength}) {
+    final serverLength = controller.text.trim().length;
+    if (serverLength < showFrom || maxLength == null) return null;
+    final colors = Theme.of(context).colorScheme;
+    final remaining = (maxLength - serverLength).clamp(0, maxLength);
+    return Semantics(
+      liveRegion: true,
+      label: context.tr(
+        pl: serverLength > maxLength ? 'Wiadomość przekracza limit $maxLength znaków' : 'Pozostało znaków: $remaining',
+        en: serverLength > maxLength ? 'Message exceeds the $maxLength character limit' : 'Characters remaining: $remaining',
+      ),
+      child: ExcludeSemantics(
+        child: Text(
+          '$serverLength / $maxLength',
+          style: TextStyle(
+            color: serverLength > maxLength ? colors.error : colors.onSurfaceVariant,
+            fontSize: 12,
+          ),
+        ),
+      ),
+    );
+  };
+}
+
 class _Composer extends StatelessWidget {
   final TextEditingController controller;
   final bool sending;
@@ -1689,23 +1718,7 @@ class _Composer extends StatelessWidget {
                 // The server counts UTF-16 code units. Keep overlong pasted
                 // text editable and explain the limit instead of discarding it.
                 maxLengthEnforcement: MaxLengthEnforcement.none,
-                buildCounter: (context, {required currentLength,
-                    required isFocused, required maxLength}) {
-                  final serverLength = controller.text.length;
-                  if (serverLength < 350 || maxLength == null) return null;
-                  final remaining = (maxLength - serverLength).clamp(0, maxLength);
-                  return Semantics(
-                    liveRegion: true,
-                    label: context.tr(
-                      pl: serverLength > maxLength ? 'Wiadomość przekracza limit $maxLength znaków' : 'Pozostało znaków: $remaining',
-                      en: serverLength > maxLength ? 'Message exceeds the $maxLength character limit' : 'Characters remaining: $remaining',
-                    ),
-                    child: ExcludeSemantics(
-                      child: Text('$serverLength / $maxLength',
-                          style: TextStyle(color: serverLength > maxLength ? colors.error : colors.onSurfaceVariant, fontSize: 12)),
-                    ),
-                  );
-                },
+                buildCounter: _messageCounter(controller, showFrom: 350),
                 textInputAction: TextInputAction.send,
                 // P3-13 — composer font 15 → 16 for outdoor readability
                 // (sweat / tinted visor / direct sun).

@@ -1016,13 +1016,18 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
     if (busy || !_current || _loading) return;
     FocusScope.of(context).unfocus();
     final value = text.text.trim();
-    if ((value.isEmpty && photo == null) || value.length > 400) {
-      setState(
-        () => error = context.tr(
-          pl: 'Dodaj zdjęcie lub wpisz treść (do 400 znaków).',
-          en: 'Add a photo or write up to 400 characters.',
-        ),
-      );
+    if (value.isEmpty && photo == null) {
+      setState(() => error = context.tr(
+            pl: 'Dodaj zdjęcie lub wpisz treść.',
+            en: 'Add a photo or write a post.',
+          ));
+      return;
+    }
+    if (value.length > 400) {
+      setState(() => error = context.tr(
+            pl: 'Skróć wpis do 400 znaków. Niektóre emoji liczą się jako kilka znaków.',
+            en: 'Shorten the post to 400 characters. Some emoji count as multiple characters.',
+          ));
       return;
     }
     setState(() {
@@ -1149,6 +1154,11 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
                             controller: text,
                             enabled: !busy,
                             maxLength: 400,
+                            maxLengthEnforcement: MaxLengthEnforcement.none,
+                            buildCounter: _messageCounter(text, showFrom: 0),
+                            onChanged: (_) {
+                              if (error != null) setState(() => error = null);
+                            },
                             minLines: 4,
                             maxLines: 9,
                             decoration: InputDecoration(
