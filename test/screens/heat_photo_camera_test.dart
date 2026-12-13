@@ -6,6 +6,7 @@
 // <documents>/heat_photos (objęte kopią). Picker to atrapa.
 
 import 'dart:io';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -23,6 +24,8 @@ import 'package:cut_list_app/models/project.dart';
 import 'package:cut_list_app/screens/heat_photos_screen.dart';
 import 'package:cut_list_app/screens/project_components_screen.dart';
 import 'package:cut_list_app/services/heat_photo_capture.dart';
+import 'package:cut_list_app/services/android_photo_recovery.dart';
+import 'package:cut_list_app/database/local_record_owner.dart';
 import 'package:cut_list_app/services/heat_photo_storage.dart';
 import 'package:cut_list_app/widgets/heat_photo_source_buttons.dart';
 
@@ -130,9 +133,30 @@ void main() {
   });
 
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     debugHeatPhotosDirectoryOverride = heatDir;
     picker = _FakePicker(cameraShot.path);
     HeatPhotoPicker.instance = picker;
+  });
+
+  test('only an outstanding Android picker carries a heat-project destination', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final owner = await LocalRecordOwner.capture();
+    final prefs = await SharedPreferences.getInstance();
+    const marker = 'pending_heat_photo_project_v1';
+    await AndroidPhotoRecovery.pick(() async {
+      expect(prefs.getStringList(marker), [owner.key, _projectId]);
+      await expectLater(AndroidPhotoRecovery.pick(() async => null), throwsStateError);
+      expect(prefs.getStringList(marker), [owner.key, _projectId]);
+      return null;
+    }, owner: owner, projectId: _projectId);
+    expect(prefs.containsKey(marker), isFalse);
+    await prefs.setStringList(marker, [owner.key, _projectId]);
+    await AndroidPhotoRecovery.pick(() async {
+      expect(prefs.containsKey(marker), isFalse);
+      return null;
+    });
   });
 
   Future<void> pumpScreen(WidgetTester tester, Widget screen) async {
@@ -171,8 +195,16 @@ void main() {
       // v23: osobne pole na numer wytopu (dotąd tylko notatka).
       await tester.enterText(
           find.byKey(const ValueKey('heat-photo-heat-no')), '4471-B');
+      await tester.ensureVisible(find.text('Enlarge photo'));
+      await tester.tap(find.text('Enlarge photo'));
+      await tester.pumpAndSettle();
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      expect(find.text('Heat 4471-B'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('4471-B'), findsOneWidget);
       await tester.tap(find.text('Save'));
-      await _pumpUntil(tester, () => find.byType(Image).evaluate().isNotEmpty);
+      await _pumpUntil(tester, () => find.text('Heat: 4471-B').evaluate().isNotEmpty);
       expect(find.text('Heat: 4471-B'), findsOneWidget);
 
       final rows = await tester
@@ -206,6 +238,9 @@ void main() {
 
     testWidgets('Android zabił aplikację przy aparacie: zdjęcie wraca po '
         'ponownym otwarciu', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'pending_heat_photo_project_v1': <String>['guest', _projectId],
+      });
       picker.lost = cameraShot.path;
       await pumpScreen(tester, const HeatPhotosScreen(projectId: _projectId));
       await _pumpUntil(tester,
@@ -214,6 +249,25 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
     });
+
+    for (final (label, destination) in [
+      ('another project', ['guest', 'other-project']),
+      ('another account', ['account:other', _projectId]),
+      ('an unknown destination', <String>[]),
+    ]) {
+      testWidgets('the heat register does not consume an Android photo for $label', (tester) async {
+        SharedPreferences.setMockInitialValues({
+          if (destination.isNotEmpty) 'pending_heat_photo_project_v1': destination,
+        });
+        picker.lost = cameraShot.path;
+        await pumpScreen(tester, const HeatPhotosScreen(projectId: _projectId));
+        await _pumpUntil(tester, () => find.byType(FloatingActionButton).evaluate().isNotEmpty &&
+            find.byType(CircularProgressIndicator).evaluate().isEmpty);
+        await tester.pumpAndSettle();
+        expect(find.text('Add HEAT number (optional)'), findsNothing);
+        expect(picker.lost, cameraShot.path);
+      });
+    }
 
     testWidgets('brak zgody na aparat: komunikat, nic nie zapisane',
         (tester) async {

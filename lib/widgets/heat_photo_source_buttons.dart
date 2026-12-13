@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../i18n/app_language.dart';
+import '../database/local_record_owner.dart';
+import '../services/android_photo_recovery.dart';
 import '../services/heat_photo_capture.dart';
 
 /// Minimalna wysokość przycisku źródła zdjęcia (rękawice).
@@ -26,9 +28,12 @@ IconData heatPhotoSourceIcon(HeatPhotoSource source) => switch (source) {
 
 /// Otwiera wybrane źródło. `null` = anulowano albo błąd (komunikat
 /// pokazany na dole ekranu).
-Future<String?> pickHeatPhoto(BuildContext context, HeatPhotoSource source) async {
+Future<String?> pickHeatPhoto(BuildContext context, HeatPhotoSource source,
+    {LocalRecordOwner? owner, String? projectId}) async {
   try {
-    return await HeatPhotoPicker.instance.pick(source);
+    if (source == HeatPhotoSource.files) return await HeatPhotoPicker.instance.pick(source);
+    return await AndroidPhotoRecovery.pick(() => HeatPhotoPicker.instance.pick(source),
+        owner: owner, projectId: projectId);
   } on PlatformException catch (e) {
     debugPrint('pickHeatPhoto($source): ${e.code} ${e.message}');
     if (!context.mounted) return null;
@@ -58,7 +63,8 @@ Future<String?> pickHeatPhoto(BuildContext context, HeatPhotoSource source) asyn
 
 /// Arkusz „Aparat / Galeria”; przy jednym źródle (desktop) od razu wybór
 /// pliku, bez arkusza.
-Future<String?> showHeatPhotoSourceSheet(BuildContext context) async {
+Future<String?> showHeatPhotoSourceSheet(BuildContext context,
+    {required LocalRecordOwner owner, required String projectId}) async {
   final sources = currentHeatPhotoSources();
   if (sources.length == 1) return pickHeatPhoto(context, sources.single);
   final source = await showModalBottomSheet<HeatPhotoSource>(
@@ -96,7 +102,7 @@ Future<String?> showHeatPhotoSourceSheet(BuildContext context) async {
     ),
   );
   if (source == null || !context.mounted) return null;
-  return pickHeatPhoto(context, source);
+  return pickHeatPhoto(context, source, owner: owner, projectId: projectId);
 }
 
 /// Przyciski źródeł w jednym rzędzie (np. w oknie „Dodaj HEAT”).

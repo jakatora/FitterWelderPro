@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
+import 'android_photo_recovery.dart';
 
 bool get canTakeBoardPhoto => ImagePicker().supportsImageSource(ImageSource.camera);
 
@@ -10,7 +11,8 @@ Future<Uint8List?> takeBoardPhoto() => _pickBoardPhoto(ImageSource.camera);
 Future<Uint8List?> pickBoardPhoto() => _pickBoardPhoto(ImageSource.gallery);
 
 Future<Uint8List?> _pickBoardPhoto(ImageSource source) async {
-  final file = await ImagePicker().pickImage(source: source);
+  final file = await AndroidPhotoRecovery.pick(() =>
+      ImagePicker().pickImage(source: source, requestFullMetadata: false));
   return file == null ? null : prepareBoardPhoto(file);
 }
 

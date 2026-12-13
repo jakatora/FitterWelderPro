@@ -13,6 +13,7 @@ import '../database/segment_dao.dart';
 import '../i18n/app_language.dart';
 import '../models/heat_photo.dart';
 import '../services/heat_photo_capture.dart';
+import '../services/android_photo_recovery.dart';
 import '../services/heat_photo_storage.dart';
 import '../widgets/heat_photo_source_buttons.dart';
 import '../widgets/help_button.dart';
@@ -116,11 +117,14 @@ class _HeatPhotosScreenState extends State<_HeatPhotosBody> {
     if (!mounted || _project == null) return;
     String? lost;
     try {
-      lost = await HeatPhotoPicker.instance.retrieveLost();
+      final owner = await widget.session.captureOwner();
+      if (!mounted) return;
+      lost = await AndroidPhotoRecovery.recoverHeatPhoto(
+        owner, widget.projectId, HeatPhotoPicker.instance.retrieveLost);
     } catch (e) {
       debugPrint('HeatPhotos retrieveLost: $e');
     }
-    if (lost == null || !mounted) return;
+    if (lost == null || !mounted || !widget.session.isCurrent) return;
     await _addFromPath(lost);
   }
 
@@ -128,9 +132,19 @@ class _HeatPhotosScreenState extends State<_HeatPhotosBody> {
     if (_picking || _project == null) return;
     setState(() => _picking = true);
     try {
-      final path = await showHeatPhotoSourceSheet(context);
-      if (path == null || !mounted) return;
+      final owner = await widget.session.captureOwner();
+      if (!mounted || !owner.isCurrent) return;
+      final path = await showHeatPhotoSourceSheet(context, owner: owner, projectId: widget.projectId);
+      if (path == null || !mounted || !owner.isCurrent) return;
       await _addFromPath(path);
+    } catch (error) {
+      debugPrint('HeatPhotos add: ${error.runtimeType}');
+      if (mounted && widget.session.isCurrent) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+          context.tr(pl: 'Nie udało się dodać zdjęcia. Spróbuj ponownie.',
+              en: 'Could not add the photo. Please try again.'),
+        )));
+      }
     } finally {
       if (mounted) setState(() => _picking = false);
     }
@@ -156,6 +170,19 @@ class _HeatPhotosScreenState extends State<_HeatPhotosBody> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: Image.file(File(path), width: 52, height: 52,
+                    fit: BoxFit.cover, cacheWidth: 160, excludeFromSemantics: true,
+                    errorBuilder: (_, __, ___) => const Icon(Icons.image_outlined)),
+                ),
+                title: Text(ctx.tr(pl: 'Powiększ zdjęcie', en: 'Enlarge photo')),
+                trailing: const Icon(Icons.zoom_in),
+                onTap: () => _showFull(ctx, File(path), heatNo: heat),
+              ),
+              const SizedBox(height: 8),
               // The screen is called "Heat numbers" but had no field for one:
               // the number could only go into the free-text note.
               TextField(
@@ -273,15 +300,15 @@ class _HeatPhotosScreenState extends State<_HeatPhotosBody> {
     await _load();
   }
 
-  void _showFull(HeatPhoto photo, File file) {
+  void _showFull(BuildContext from, File file, {String? heatNo}) {
     final session = widget.session;
     Navigator.push(
-        context,
+        from,
         MaterialPageRoute<void>(
           builder: (_) => LocalRecordScope(
             originSession: session,
             restartOnAccountChange: false,
-            builder: (_, __) => _HeatPhotoPreview(photo: photo, file: file),
+            builder: (_, __) => _HeatPhotoPreview(heatNo: heatNo, file: file),
           ),
         ));
   }
@@ -497,7 +524,7 @@ class _HeatPhotosScreenState extends State<_HeatPhotosBody> {
                                               // read the number off the label.
                                               ? GestureDetector(
                                                   onTap: () =>
-                                                      _showFull(it, file),
+                                                      _showFull(context, file, heatNo: it.heatNo),
                                                   child: Image.file(
                                                     file,
                                                     fit: BoxFit.contain,
@@ -531,8 +558,8 @@ class _HeatPhotosScreenState extends State<_HeatPhotosBody> {
 }
 
 class _HeatPhotoPreview extends StatefulWidget {
-  const _HeatPhotoPreview({required this.photo, required this.file});
-  final HeatPhoto photo;
+  const _HeatPhotoPreview({required this.heatNo, required this.file});
+  final String? heatNo;
   final File file;
 
   @override
@@ -550,7 +577,7 @@ class _HeatPhotoPreviewState extends State<_HeatPhotoPreview> {
 
   @override
   Widget build(BuildContext context) {
-    final heat = widget.photo.heatNo?.trim();
+    final heat = widget.heatNo?.trim();
     final title = heat == null || heat.isEmpty
         ? context.tr(pl: 'Zdjęcie wytopu', en: 'Heat photo')
         : context.tr(pl: 'Wytop $heat', en: 'Heat $heat');

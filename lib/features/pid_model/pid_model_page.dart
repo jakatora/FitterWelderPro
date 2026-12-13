@@ -59,6 +59,7 @@ import 'pid_translation.dart';
 import '../../database/local_record_owner.dart';
 import '../../widgets/local_record_scope.dart';
 import '../../services/write_selected_file.dart';
+import '../../services/android_photo_recovery.dart';
 import 'pid_viewport.dart';
 
 enum _EditMode { inspect, add, part, remove }
@@ -508,8 +509,9 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     if (busy) return;
     setState(() => busy = true);
     try {
-      final shot = await ImagePicker()
-          .pickImage(source: ImageSource.camera, maxWidth: 3600, maxHeight: 3600, imageQuality: 92);
+      final shot = await AndroidPhotoRecovery.pick(() => ImagePicker()
+          .pickImage(source: ImageSource.camera, maxWidth: 3600, maxHeight: 3600,
+              imageQuality: 92, requestFullMetadata: false));
       if (shot != null && mounted) {
         await open(
             PlatformFile(name: shot.name, size: await shot.length(), readStream: shot.openRead()));
