@@ -545,6 +545,15 @@ BackupContents describeBackup({
     }
   }
 
+  if (photoEntries.length < manifest.photoCount) {
+    throw BackupFormatException(
+      messagePl: 'Kopia jest niekompletna. Znaleziono ${photoEntries.length} '
+          'z ${manifest.photoCount} załączników. Wybierz pełną kopię.',
+      messageEn: 'The backup is incomplete. Found ${photoEntries.length} of '
+          '${manifest.photoCount} attachments. Choose a complete backup.',
+    );
+  }
+
   return BackupContents(
     manifest: manifest,
     databaseEntries: databaseEntries,

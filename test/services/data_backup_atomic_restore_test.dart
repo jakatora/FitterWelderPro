@@ -353,6 +353,28 @@ void main() {
     expect(await _projectNames(), ['Keep project']);
   });
 
+  test('missing declared heat photo prevents replacing the current project', () async {
+    final archive = await _legacyBackup(sandbox, 18);
+    final source = BytesZipSource(await archive.readAsBytes());
+    final output = BytesBuilder();
+    final zip = ZipBuilder(output.add);
+    for (final entry in readZipDirectory(source)) {
+      if (!entry.name.startsWith(kPhotoEntryPrefix)) {
+        zip.addFile(entry.name, readZipEntryBytes(source, entry));
+      }
+    }
+    zip.finish();
+    await archive.writeAsBytes(output.takeBytes());
+
+    await _useCurrentPhone(phoneB);
+    await _insertProject('keep', 'Current job');
+    final incomplete = throwsA(isA<BackupFormatException>()
+        .having((error) => error.messageEn, 'message', contains('attachment')));
+    await expectLater(DataBackup.inspect(archive.path), incomplete);
+    await expectLater(DataBackup.restore(archive.path), incomplete);
+    expect(await _projectNames(), ['Current job']);
+  });
+
   test('photo aliases are rejected before changing projects or existing photos', () async {
     await _insertProject('a', 'Source A');
     final archive = await backupAndCarry();
