@@ -108,6 +108,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
   final viewerKey = GlobalKey();
   List<GuideEntry> guide = [];
   PhotoMark? pinned, hover;
+  _PhotoSelection? selection;
   Offset? unknown;
   @override
   void initState() {
@@ -128,6 +129,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
         transform.value = Matrix4.identity();
       }
       pinned = null;
+      selection = null;
       hover = null;
       unknown = null;
     }
@@ -147,19 +149,25 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
     final notes = widget.notes;
     final parts = widget.parts;
     final hits = _photoHits(drawing, notes, parts,
-        context.language == AppLanguage.pl);
-    final hit = await Navigator.of(context).push<_PhotoHit>(
+        context.language == AppLanguage.pl, guide);
+    final result = await Navigator.of(context).push<_PhotoSelection>(
       MaterialPageRoute(builder: (_) => LocalRecordScope(
           originSession: session, restartOnAccountChange: false,
-          builder: (context, session) => _PhotoSearch(hits, drawing))),
+          builder: (context, session) => _PhotoSearch(hits, drawing, selection?.query ?? ''))),
     );
-    if (!mounted || !session.isCurrent || hit == null ||
+    if (!mounted || !session.isCurrent || result == null ||
         !identical(widget.drawing, drawing) || !identical(widget.parts, parts) ||
         !identical(widget.notes, notes)) {
       return;
     }
+    showResult(result);
+  }
+
+  void showResult(_PhotoSelection result) {
+    final hit = result.hits[result.index];
     frameRegion(hit.region);
     setState(() {
+      selection = result;
       pinned = hit.mark;
       hover = null;
       unknown = null;
@@ -218,6 +226,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
       selected = (note: null, part: chosen);
     }
     setState(() {
+      selection = null;
       pinned = selected;
       hover = null;
       unknown = selected == null ? point : null;
@@ -236,17 +245,27 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
     final entry = guideForPart(info, guide) ?? guideForMark(code ?? raw, guide);
     final title = n?.text ??
         (code != null
-            ? [code, if (info!.tag != code) info.tag]
+            ? [if (!info!.tag.toUpperCase().startsWith(code)) code, info.tag]
                 .where((s) => s.isNotEmpty)
                 .join(' ')
             : p != null && _isLine(p) && info!.kind == PidKind.pipe
                 ? tr('Rurociąg', 'Pipe')
-                : info?.label(pl));
+                : info == null
+                    ? null
+                    : [
+                        info.noun(pl),
+                        if (info.tag.isNotEmpty) info.tag,
+                        if (_searchableDn(info).isNotEmpty) 'DN ${_searchableDn(info)}',
+                      ].join(' '));
+    final showGuideTitle = entry != null &&
+        title != entry.title(pl) &&
+        title?.startsWith('${entry.title(pl)} ') != true;
     final text = entry == null
         ? n?.caption(pl) ?? info?.instrumentMeaning(pl)
         : entry.body(pl);
     final flow = info?.flowMark;
     final focused = mark != null || unknown != null;
+    final results = selection;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text(tr(
           'Wskaż oznaczenie na rysunku. Powiększ rysunek, aby rozdzielić bliskie symbole.',
@@ -280,8 +299,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Wrap(spacing: 8, children: [
             if (widget.notes.any((n) => n.text.trim().isNotEmpty) ||
-                widget.parts.any((p) => p.info.tag.isNotEmpty ||
-                    p.info.route.isNotEmpty || p.info.original.isNotEmpty))
+                widget.parts.any((p) => _searchablePart(p.info)))
               TextButton.icon(
                 key: const ValueKey('pid-photo-search'),
                 onPressed: searchSheet,
@@ -297,6 +315,10 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
               );
             }),
           ]),
+          if (results != null && results.query.trim().isNotEmpty && results.hits.length > 1)
+            _PhotoPager(results,
+                onShow: showResult,
+                onClose: () => setState(() => selection = null)),
           SizedBox.fromSize(
             key: viewerKey,
             size: size,
@@ -371,9 +393,11 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                               title ??
                               tr('Sprawdź znak w legendzie',
                                   'Check the project legend');
-                          final line = title != null && title != summary
-                              ? '$title · $summary'
-                              : summary;
+                          final line = title == null || title == summary
+                              ? summary
+                              : entry != null && !showGuideTitle
+                                  ? title
+                                  : '$title · $summary';
                           return IgnorePointer(
                               child: Align(
                                   alignment: screen.dy < size.height / 2
@@ -417,7 +441,11 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                               tr('Nieodczytane oznaczenie',
                                   'Unidentified mark'),
                           style: Theme.of(context).textTheme.titleMedium),
-                      if (entry != null) Text(entry.title(pl)),
+                      if (showGuideTitle) Text(entry.title(pl)),
+                      if (p != null && !_isLine(p) && n == null &&
+                          p.info.tag.isEmpty && p.info.route.isNotEmpty &&
+                          !p.info.routeConflict && code == null)
+                        Text('${tr('Linia', 'Line')} · ${p.info.routeLabel(pl)}'),
                       if (text != null && text != title)
                         Text(text)
                       else if (n != null || unknown != null)

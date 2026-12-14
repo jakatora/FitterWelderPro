@@ -1,5 +1,16 @@
 part of 'pid_photo_reader.dart';
 
+typedef _PhotoSelection = ({List<_PhotoHit> hits, int index, String query});
+
+String _searchableDn(PidInfo info) =>
+    info.dnOrigin == 'conflict' ? '' : info.dn.trim();
+
+bool _searchablePart(PidInfo info) =>
+    info.tag.trim().isNotEmpty ||
+    info.route.trim().isNotEmpty ||
+    info.original.trim().isNotEmpty ||
+    _searchableDn(info).isNotEmpty;
+
 class _PhotoHit {
   _PhotoHit(this.mark, this.title, this.region, String extra)
       : words = normalizeForSearch('$title $extra'),
@@ -7,11 +18,41 @@ class _PhotoHit {
   final PhotoMark mark;
   final String title, words, code;
   final Rect region;
+
+  bool hasDn(String size) {
+    final info = mark.part?.info;
+    if (info != null && info.dnOrigin == 'conflict') return false;
+    if (info != null && info.dn.trim().isNotEmpty) {
+      return _searchableDn(info) == size;
+    }
+    // A standalone printed label is a search target, not a pipe assignment.
+    return mark.note != null && code == 'dn$size';
+  }
 }
 
-List<_PhotoHit> _photoHits(
-    PidDrawing drawing, List<PidNote> notes, List<PipeTrace> parts, bool pl) {
+List<_PhotoHit> _photoHits(PidDrawing drawing, List<PidNote> notes,
+    List<PipeTrace> parts, bool pl, List<GuideEntry> guide) {
   final hits = <_PhotoHit>[];
+  String aliases(PidInfo info) {
+    final code = info.instrumentCode;
+    final entry = guideForPart(info, guide) ??
+        (code == null ? null : guideForMark(code, guide));
+    return [
+      info.noun(true),
+      info.noun(false),
+      info.original,
+      info.route,
+      info.article,
+      if (code != null) code,
+      if (_searchableDn(info).isNotEmpty) 'DN ${_searchableDn(info)}',
+      if (entry != null) ...[
+        entry.title(true),
+        entry.title(false),
+        entry.original
+      ],
+    ].join(' ');
+  }
+
   final byTag = <String, List<PipeTrace>>{};
   for (final part in parts) {
     final tag = part.info.tag.trim().toUpperCase();
@@ -24,10 +65,11 @@ List<_PhotoHit> _photoHits(
   final represented = <PipeTrace>{};
   for (final n in notes) {
     if (n.text.trim().isEmpty || !sheet.overlaps(n.box)) continue;
-    final part = _partForLabel(n, byTag[n.text.trim().toUpperCase()] ?? const []);
+    final part =
+        _partForLabel(n, byTag[n.text.trim().toUpperCase()] ?? const []);
     final area = n.box.intersect(sheet);
-    hits.add(_PhotoHit(
-        (note: n, part: part), n.text.trim(), area, n.caption(pl) ?? ''));
+    hits.add(_PhotoHit((note: n, part: part), n.text.trim(), area,
+        [n.caption(pl) ?? '', if (part != null) aliases(part.info)].join(' ')));
     if (part != null && part.info.evidence?.overlaps(area) == true) {
       represented.add(part);
     }
@@ -35,6 +77,7 @@ List<_PhotoHit> _photoHits(
   for (final p in parts) {
     if (represented.contains(p)) continue;
     final info = p.info;
+    if (!_searchablePart(info)) continue;
     final tag = info.tag.trim();
     final route = info.route.trim();
     final code = info.instrumentCode;
@@ -42,15 +85,17 @@ List<_PhotoHit> _photoHits(
         ? (code != null && !tag.toUpperCase().startsWith(code)
             ? '$code $tag'
             : tag)
-        : route.isNotEmpty
-            ? route
-            : info.original.trim();
-    if (title.isEmpty) continue;
+        : code ??
+            (route.isNotEmpty
+                ? route
+                : info.original.trim().isNotEmpty
+                    ? info.original.trim()
+                    : '${info.noun(pl)} DN ${_searchableDn(info)}');
     final region = info.evidence ??
         Rect.fromPoints(Offset(p.x1, p.y1), Offset(p.x2, p.y2)).inflate(2);
     if (!region.isFinite || !sheet.overlaps(region)) continue;
-    hits.add(_PhotoHit((note: null, part: p), title, region.intersect(sheet),
-        '${info.label(pl)} $route ${info.original}'));
+    hits.add(_PhotoHit(
+        (note: null, part: p), title, region.intersect(sheet), aliases(info)));
   }
   hits.sort((a, b) {
     final row = a.region.center.dy.compareTo(b.region.center.dy);
@@ -60,7 +105,8 @@ List<_PhotoHit> _photoHits(
 }
 
 class _PhotoSearch extends StatefulWidget {
-  const _PhotoSearch(this.hits, this.drawing);
+  const _PhotoSearch(this.hits, this.drawing, this.initialQuery);
+  final String initialQuery;
   final PidDrawing drawing;
   final List<_PhotoHit> hits;
   @override
@@ -68,17 +114,29 @@ class _PhotoSearch extends StatefulWidget {
 }
 
 class _PhotoSearchState extends State<_PhotoSearch> {
-  String query = '';
+  late final text = TextEditingController(text: widget.initialQuery);
+  static final _size = RegExp(r'\bdn *(\d+)\b');
+
+  @override
+  void dispose() {
+    text.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final query = text.text;
     final normalized = normalizeForSearch(query);
-    final words = normalized.split(' ');
-    final code = normalized.replaceAll(' ', '');
+    final sizes = _size.allMatches(normalized).map((m) => m[1]!).toSet();
+    final remainder = normalized.replaceAll(_size, ' ').trim();
+    final words = remainder.split(' ');
+    final code = remainder.replaceAll(' ', '');
     final found = normalized.isEmpty
         ? widget.hits
         : widget.hits
             .where((hit) =>
-                hit.code.contains(code) || words.every(hit.words.contains))
+                sizes.every(hit.hasDn) &&
+                (hit.code.contains(code) || words.every(hit.words.contains)))
             .toList();
     // Exact tag first, with repeated labels left in their order on the sheet.
     final exact = code.isEmpty
@@ -87,23 +145,48 @@ class _PhotoSearchState extends State<_PhotoSearch> {
     final matches = exact.isEmpty
         ? found
         : [...exact, ...found.where((hit) => hit.code != code)];
+    void choose(int index) => Navigator.pop<_PhotoSelection>(
+        context, (hits: matches, index: index, query: query));
+
     return Scaffold(
       appBar: AppBar(
-          title: Text(context.tr(pl: 'Szukaj na rysunku', en: 'Search drawing'))),
+          title:
+              Text(context.tr(pl: 'Szukaj na rysunku', en: 'Search drawing'))),
       body: SafeArea(
           child: Column(children: [
         Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
             child: TextField(
                 autofocus: true,
+                controller: text,
+                onSubmitted: (_) {
+                  if (matches.length == 1) choose(0);
+                },
                 textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
                     prefixIcon: const Icon(Icons.search),
+                    suffixIcon: query.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: context.tr(
+                                pl: 'Wyczyść wyszukiwanie', en: 'Clear search'),
+                            icon: const Icon(Icons.clear),
+                            onPressed: () => setState(text.clear),
+                          ),
                     labelText: context.tr(
-                        pl: 'Oznaczenie lub opis', en: 'Tag or description'),
-                    hintText:
-                        context.tr(pl: 'np. PIC-101', en: 'e.g. PIC-101')),
-                onChanged: (value) => setState(() => query = value))),
+                        pl: 'Znak, opis lub DN', en: 'Tag, name or DN'),
+                    hintText: context.tr(
+                        pl: 'np. zawór DN15', en: 'e.g. valve DN15')),
+                onChanged: (_) => setState(() {}))),
+        if (matches.isNotEmpty)
+          Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+                child: Text(
+                    '${context.tr(pl: 'Wyniki', en: 'Results')} · ${matches.length}',
+                    style: Theme.of(context).textTheme.labelLarge),
+              )),
         Expanded(
             child: matches.isEmpty
                 ? Center(
@@ -149,24 +232,100 @@ class _PhotoSearchState extends State<_PhotoSearch> {
                               'bottom centre',
                               'bottom right'
                             ])[row * 3 + column];
+                      final info = hit.mark.part?.info;
                       final description = hit.mark.note?.caption(pl) ??
-                          hit.mark.part?.info.label(pl);
+                          (info == null
+                              ? null
+                              : [
+                                  info.noun(pl),
+                                  if (_searchableDn(info).isNotEmpty)
+                                    'DN ${_searchableDn(info)}',
+                                ].join(' '));
                       return ListTile(
                           title: Text(hit.title,
                               maxLines: 2, overflow: TextOverflow.ellipsis),
                           subtitle: Text(
-                              [
-                                if (description != null &&
-                                    description != hit.title)
-                                  description,
-                                place
-                              ].join(' · '),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis),
+                            [
+                              if (description != null &&
+                                  description != hit.title)
+                                description,
+                              if (info?.needsReview == true)
+                                context.tr(
+                                    pl: 'Do sprawdzenia', en: 'Check on sheet'),
+                              place
+                            ].join(' · '),
+                          ),
                           trailing: const Icon(Icons.my_location_outlined),
-                          onTap: () => Navigator.pop(context, hit));
+                          onTap: () => choose(i));
                     })),
       ])),
+    );
+  }
+}
+
+class _PhotoPager extends StatelessWidget {
+  const _PhotoPager(this.results,
+      {required this.onShow, required this.onClose});
+  final _PhotoSelection results;
+  final ValueChanged<_PhotoSelection> onShow;
+  final VoidCallback onClose;
+
+  void move(int delta) {
+    onShow((
+      hits: results.hits,
+      index: (results.index + delta) % results.hits.length,
+      query: results.query
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final compact = MediaQuery.sizeOf(context).width < 380 ||
+        MediaQuery.textScalerOf(context).scale(14) > 18;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Material(
+        color: colors.primaryContainer,
+        borderRadius: BorderRadius.circular(12),
+        child: Flex(
+            direction: compact ? Axis.vertical : Axis.horizontal,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                  flex: compact ? 0 : 1,
+                  fit: FlexFit.tight,
+                  child: Padding(
+                      padding: EdgeInsets.fromLTRB(12, compact ? 6 : 0, 0, 0),
+                      child: Text(results.query,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: colors.onPrimaryContainer)))),
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                IconButton(
+                    onPressed: () => move(-1),
+                    tooltip: context.tr(
+                        pl: 'Poprzedni wynik', en: 'Previous result'),
+                    icon: const Icon(Icons.chevron_left)),
+                Semantics(
+                    liveRegion: true,
+                    child: Text('${results.index + 1} / ${results.hits.length}',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: colors.onPrimaryContainer))),
+                IconButton(
+                    onPressed: () => move(1),
+                    tooltip:
+                        context.tr(pl: 'Następny wynik', en: 'Next result'),
+                    icon: const Icon(Icons.chevron_right)),
+                IconButton(
+                    onPressed: onClose,
+                    icon: const Icon(Icons.close),
+                    tooltip:
+                        context.tr(pl: 'Ukryj wyniki', en: 'Hide results')),
+              ]),
+            ]),
+      ),
     );
   }
 }

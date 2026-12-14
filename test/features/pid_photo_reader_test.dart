@@ -112,6 +112,65 @@ void main() {
     expect(opened, same(notes.last));
   });
 
+  testWidgets('DN to pełny wymiar, również dla odcinków bez numeru linii', (t) async {
+    const short = PipeTrace(10, 30, 95, 30, TraceInk.red,
+        PidInfo(dn: '15', source: PidSource.reviewed));
+    const large = PipeTrace(10, 70, 95, 70, TraceInk.red,
+        PidInfo(dn: '150', route: 'HV00-150', source: PidSource.reviewed));
+    const conflict = PipeTrace(10, 120, 95, 120, TraceInk.red,
+        PidInfo(dn: '15', dnOrigin: 'conflict', route: 'HV00-15', source: PidSource.reviewed));
+    const second = PipeTrace(120, 160, 235, 160, TraceInk.red,
+        PidInfo(dn: '15', route: 'B-10', source: PidSource.reviewed));
+    final bytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=');
+    PipeTrace? opened;
+    await t.pumpWidget(AppLanguageScope(controller: AppLanguageController(),
+        child: MaterialApp(home: Scaffold(body: ListView(children: [
+          PidPhotoReader(drawing: PidDrawing(300, 225, bytes, const []),
+              notes: const [], parts: const [short, large, conflict, second],
+              onPart: (p) => opened = p, onUnknown: (_) {}, onNote: (_) {}),
+        ])))));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('pid-photo-search')));
+    await t.pumpAndSettle();
+    for (final query in ['DN 15', 'rura dn15', 'DN-15']) {
+      await t.enterText(find.byType(TextField), query);
+      await t.pumpAndSettle();
+      expect(find.byType(ListTile), findsNWidgets(2), reason: query);
+      expect(find.text('HV00-150'), findsNothing);
+      expect(find.text('HV00-15'), findsNothing);
+    }
+    await t.tap(find.text('B-10'));
+    await t.pumpAndSettle();
+    expect(find.text('2 / 2'), findsOneWidget);
+    await t.tap(find.byTooltip('Poprzedni wynik'));
+    await t.pumpAndSettle();
+    expect(find.text('1 / 2'), findsOneWidget);
+    await t.ensureVisible(find.text('Szczegóły'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Szczegóły'));
+    expect(opened, same(short));
+    await t.ensureVisible(find.byTooltip('Następny wynik'));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Następny wynik'));
+    await t.pumpAndSettle();
+    expect(find.text('Linia · B-10'), findsOneWidget);
+    await t.ensureVisible(find.byKey(const ValueKey('pid-photo-search')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('pid-photo-search')));
+    await t.pumpAndSettle();
+    expect(t.widget<TextField>(find.byType(TextField)).controller!.text, 'DN-15');
+    await t.tap(find.byTooltip('Wyczyść wyszukiwanie'));
+    await t.pumpAndSettle();
+    expect(find.byType(ListTile), findsNWidgets(4));
+    await t.enterText(find.byType(TextField), 'pipe DN 150');
+    await t.pumpAndSettle();
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await t.pumpAndSettle();
+    expect(find.text('DN 150'), findsOneWidget);
+    expect(find.byTooltip('Następny wynik'), findsNothing);
+  });
+
   testWidgets('BG 27.04 hover, tap, zoom and look up a mark', (t) async {
     const photo = String.fromEnvironment('PID_QA_PHOTO');
     const qa = String.fromEnvironment('PID_QA_DIR');
@@ -211,6 +270,23 @@ void main() {
     await t.tapAt(rect.topLeft + point * (1.5 * rect.width / 1024));
     await t.pumpAndSettle();
     expect(find.text('PIC 27.04.05'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('pid-photo-search')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), 'zawor DN15');
+    await t.pumpAndSettle();
+    expect(find.text('Wyniki · 17'), findsOneWidget);
+    await capture('PID-zawory');
+    await t.enterText(find.byType(TextField), 'regulator cisnienia');
+    await t.pumpAndSettle();
+    expect(find.text('Wyniki · 4'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, 'PIC'), findsOneWidget);
+    await t.tap(find.widgetWithText(ListTile, 'PIC 27.04.05'));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Następny wynik'));
+    await t.pumpAndSettle();
+    expect(find.text('1 / 4'), findsOneWidget);
+    expect(find.textContaining('27.04.05'), findsNothing);
+    await capture('PID-przegladanie');
     await t.tap(find.byKey(const ValueKey('pid-photo-search')));
     await t.pumpAndSettle();
     await t.enterText(find.byType(TextField), 'PIC270405');

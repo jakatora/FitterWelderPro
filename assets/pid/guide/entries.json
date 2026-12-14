@@ -461,8 +461,8 @@
   ],
   "titlePl": "Regulator ciśnienia ze wskazaniem",
   "titleEn": "Pressure indicating controller",
-  "bodyPl": "P oznacza ciśnienie, I wskazanie, a C regulację. Na BG 27.04 jeden z takich przyrządów ma numer 27.04.05.",
-  "bodyEn": "P identifies pressure, I indication and C control. One example on BG 27.04 is 27.04.05.",
+  "bodyPl": "P oznacza ciśnienie, I wskazanie, a C regulację. Numer pod literami odczytaj z wybranego symbolu.",
+  "bodyEn": "P identifies pressure, I indication and C control. Read the number below the letters on the selected symbol.",
   "source": "isa"
  },
  {
@@ -472,8 +472,8 @@
   ],
   "titlePl": "Wskaźnik ciśnienia",
   "titleEn": "Pressure indicator",
-  "bodyPl": "Pokazuje wartość ciśnienia. Przykład na arkuszu BG 27.04 to PI 27.04.33.",
-  "bodyEn": "Indicates pressure. PI 27.04.33 is an example on sheet BG 27.04.",
+  "bodyPl": "P oznacza ciśnienie, a I wskazanie. Aby odróżnić kilka wskaźników, porównaj ich numery.",
+  "bodyEn": "P identifies pressure and I indicates a reading. Compare tag numbers to distinguish the indicators.",
   "source": "isa"
  },
  {
