@@ -647,6 +647,69 @@ void main() {
 
     Finder key(String name) => find.byKey(ValueKey(name));
 
+    testWidgets('podgląd końca uwzględnia obie szczeliny i nie modyfikuje szkicu', (t) async {
+      await _boot(t, size: const Size(360, 800));
+      final c = await _open(t);
+      await c.draw(const [
+        IsoPipe(dir: IsoDir.right, lengthMm: 1500),
+        IsoTurn(dn: 100),
+        IsoPipe(dir: IsoDir.forward, lengthMm: 2000),
+      ], stepDelay: Duration.zero);
+      await t.pumpAndSettle();
+      await c.setRootGap(2.5, expectedRevision: c.revision);
+      await t.pumpAndSettle();
+      final before = await _stored(t);
+      await tap(t, find.text('Dodaj odcinek'));
+      expect(t.widget<OutlinedButton>(key('iso-direction-back')).onPressed, isNull);
+      expect(t.widget<OutlinedButton>(key('iso-direction-forward')).onPressed, isNotNull);
+      await tap(t, key('iso-end-elbow'));
+      expect(find.text('R2 · 1691 mm'), findsOneWidget);
+      expect(find.text('Przed zmianą 1845.5 mm'), findsOneWidget);
+      await tap(t, key('iso-end-elbow'));
+      expect(find.byKey(const ValueKey('iso-end-preview')), findsNothing);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(await _stored(t), before);
+      await tap(t, find.text('Dodaj odcinek'));
+      await tap(t, key('iso-end-elbow'));
+      await tap(t, key('iso-direction-right'));
+      expect(find.text('Suma CUT: 3036.5 mm'), findsOneWidget);
+      await _leave(t);
+    });
+
+    testWidgets('DN spoza tabeli pozostaje na szkicu bez odliczenia innej średnicy', (t) async {
+      await _boot(t, size: const Size(360, 800));
+      final c = await _open(t);
+      await c.draw(const [
+        IsoPipe(dir: IsoDir.right, lengthMm: 1200),
+        IsoTurn(dn: 100),
+        IsoPipe(dir: IsoDir.forward, lengthMm: 1200),
+        IsoTurn(dn: 110),
+        IsoPipe(dir: IsoDir.right, lengthMm: 1500),
+      ], stepDelay: Duration.zero);
+      await t.pumpAndSettle();
+      final elbows = _comps(await _stored(t), 'elbow90');
+      expect(elbows.last['dn'], 110);
+      expect(elbows.last['cteMm'], isNull);
+      expect(find.text('Suma CUT: do uzupełnienia'), findsOneWidget);
+      await tap(t, find.text('Dodaj odcinek'));
+      await tap(t, key('iso-end-elbow'));
+      expect(find.text('Uzupełnij wymiar kolana przed cięciem.'), findsOneWidget);
+      await tap(t, key('iso-direction-up'));
+      final last = _comps(await _stored(t), 'elbow90').last;
+      expect(last['cteMm'], isNull);
+      await tap(t, find.text('Kolano 90°').first);
+      final view = c.debugVisibleWorld!, rect = t.getRect(_canvas);
+      await t.tapAt(rect.topLeft + (_pt(last['pos']) - view.topLeft) * (rect.width / view.width));
+      await t.pumpAndSettle();
+      expect(t.widget<TextField>(find.byType(TextField)).controller!.text, isEmpty);
+      await t.enterText(find.byType(TextField), '143');
+      await tap(t, find.text('OK'));
+      expect(_comps(await _stored(t), 'elbow90').last['cteMm'], 143);
+      expect(t.takeException(), isNull);
+      await _leave(t);
+    });
+
     testWidgets('drugie kolano zmienia CUT, zapisuje się i przyjmuje rurę tylko na wylocie', (t) async {
       await _boot(t, size: const Size(360, 800));
       var c = await _open(t);
@@ -660,6 +723,8 @@ void main() {
       expect(find.text('Suma CUT: 3196.0 mm'), findsOneWidget);
       await tap(t, find.text('Dodaj odcinek'));
       await tap(t, key('iso-end-elbow'));
+      expect(find.text('R2 · 1696 mm'), findsOneWidget);
+      expect(find.text('Przed zmianą 1848 mm'), findsOneWidget);
       for (final name in ['forward', 'back']) {
         expect(t.widget<OutlinedButton>(key('iso-direction-$name')).onPressed, isNull);
       }
@@ -1423,6 +1488,30 @@ void main() {
       final v = _b(pipe) - _a(pipe);
       expect(v.dy, lessThan(0), reason: 'up the screen');
       expect(_heading(v), IsoDir.up.index);
+      await _leave(tester);
+    });
+
+    testWidgets('obrót północy o 180° odświeża kompas na tej samej osi', (tester) async {
+      final anchor = Offset(160, 4 * _dy);
+      await _seed('north', _sketch('ISO', [_northArrow(anchor, 1)]));
+      await _boot(tester);
+      final c = await _open(tester);
+      CustomPainter compass() => tester.widget<CustomPaint>(
+          find.byKey(const ValueKey('iso-axis-compass'))).painter!;
+      final previous = compass();
+      final north = c.dirForCompass(IsoCompass.north);
+      final south = c.dirForCompass(IsoCompass.south);
+      expect(north, isNot(south));
+      await tester.tap(find.text('Północ'));
+      await tester.pumpAndSettle();
+      final view = c.debugVisibleWorld!, rect = tester.getRect(_canvas);
+      final point = rect.topLeft + (anchor - view.topLeft) * (rect.width / view.width);
+      for (var i = 0; i < 3; i++) {
+        await tester.tapAt(point);
+        await tester.pumpAndSettle();
+      }
+      expect(c.dirForCompass(IsoCompass.north), south);
+      expect(compass().shouldRepaint(previous), isTrue);
       await _leave(tester);
     });
 

@@ -797,14 +797,19 @@ class IsoNotebookController extends ChangeNotifier {
           // in the elbow sheet: _maybeInsertElbows picks it up from there.
           final cte = s._recallCompDim(_Tool.elbow90, dn) ??
               isoStandardElbowCteMm(dn, 'lr90');
-          s._rememberCompDim(_Tool.elbow90, dn, cte);
+          // An unlisted DN must not inherit the previous elbow's DN or CTE.
+          if (cte > 0) {
+            s._rememberCompDim(_Tool.elbow90, dn, cte);
+          } else {
+            s._lastDnByTool.remove(_Tool.elbow90);
+          }
         }
         final seg = _Seg(plan.world(op.from), plan.world(op.to), _Tool.pipe,
             calc: op.calc, spatialDirection: op.spatialDirection);
         final before = _elbowCount(s);
         s._mutate(() => s._items.add(seg));
         if (op.spatialDirection == null) {
-          s._maybeInsertElbows(seg);
+          s._maybeInsertElbows(seg, requestedDn: dn);
         } else if (op.spatialBend != null) {
           final bend = op.spatialBend!;
           final is45 = (bend.degrees - 45).abs() < 1e-7;
@@ -818,7 +823,7 @@ class IsoNotebookController extends ChangeNotifier {
               dir: s._closestIsoHeading(seg.a - seg.b),
               dn: dn,
               elbowSubtype: subtype,
-              cteMm: cte,
+              cteMm: cte != null && cte > 0 ? cte : null,
               spatialBend: bend)));
           s._mutate(() =>
               s._addSpatialWeldsAt(seg.a, [bend.incoming * -1, bend.outgoing]));

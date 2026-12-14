@@ -159,6 +159,15 @@ void main() {
     });
   });
 
+  test('brak DN w tabeli nie pozwala zastąpić go innym kolanem', () {
+    for (final dn in [0, 10, 110, 175, 550, 700]) {
+      for (final style in ['lr90', 'sr90', 'lr45']) {
+        expect(isoStandardElbowCteMm(dn, style), 0, reason: 'DN$dn $style');
+      }
+    }
+    expect(isoStandardElbowCteMm(90, 'lr90'), 133);
+  });
+
   group('isoStandardElbowCteMm — only values ASME B16.9 actually lists', () {
     test('LR 90° / LR 45° / SR 90° DN100 = 152 / 64 / 102', () {
       expect(isoStandardElbowCteMm(100, 'lr90'), 152);

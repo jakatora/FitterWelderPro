@@ -245,7 +245,8 @@ extension _ElbowSubtypeX on _ElbowSubtype {
 ///
 /// Public + string-keyed so it can be unit-tested without the private enum.
 int isoStandardElbowCteMm(int dn, String subtype) {
-  final row = closestByDn(dn);
+  final row = elbowTakeoutForDn(dn);
+  if (row == null) return 0;
   return switch (subtype) {
     'lr90' => row.lr90,
     'sr90' => row.sr90 ?? 0,
@@ -432,6 +433,7 @@ class _Comp implements _Item, SketchComponent, SketchSpatialTee {
   @override
   final int? dn;
   final _ElbowSubtype? elbowSubtype;
+  bool get shortRadius => elbowSubtype == _ElbowSubtype.sr90 || elbowSubtype == _ElbowSubtype.sr45;
   @override
   final int? cteMm;
 
@@ -2090,7 +2092,7 @@ class _IsoState extends State<_IsoNotebookContent> {
   /// leg) so the iso reads the same way as a fabrication drawing. Skips if a
   /// component already sits at the junction so the user can still rotate
   /// manually.
-  void _maybeInsertElbows(_Seg newSeg) {
+  void _maybeInsertElbows(_Seg newSeg, {int? requestedDn}) {
     for (final endpoint in [newSeg.a, newSeg.b]) {
       // Collect EVERY pipe touching this endpoint (incl. the new one). 2 pipes
       // → elbow, 3 pipes → tee. Four-way junctions are ambiguous in real iso
@@ -2157,12 +2159,12 @@ class _IsoState extends State<_IsoNotebookContent> {
               dir: legs[0], dir2: legs[1]);
           // Apply the last-known DN+CTE for elbow90 so a prefab job with
           // a single DN gets every auto-inserted elbow already specced.
-          final cached = _autoFillFor(_Tool.elbow90);
-          if (cached != null) {
+          final dn = requestedDn ?? _lastDnByTool[_Tool.elbow90];
+          if (dn != null) {
             newElbow = newElbow.withElbowSpec(
-              dn: cached.dn,
+              dn: dn,
               subtype: _ElbowSubtype.lr90,
-              cte: cached.value,
+              cte: _recallCompDim(_Tool.elbow90, dn),
             );
           }
           _items.add(newElbow);
@@ -2486,9 +2488,8 @@ class _IsoState extends State<_IsoNotebookContent> {
     return outlet != null && outlet % 3 != inlet % 3 ? outlet : null;
   }
 
-  void _placeEndElbow(_Seg pipe, Offset point, int outlet) {
+  _Comp _endElbowFor(_Seg pipe, Offset point, int outlet) {
     final inlet = _closestIsoHeading(_outgoing(pipe, point));
-    if (inlet % 3 == outlet % 3 || _endComponent(point) != null) return;
     final other = _endComponent((pipe.a - point).distance < _s * .25 ? pipe.b : pipe.a);
     // Copy only the matching elbow on this pipe, never a remembered size
     // from another line. An unknown size stays unconfirmed in CUT.
@@ -2501,21 +2502,68 @@ class _IsoState extends State<_IsoNotebookContent> {
     final dn = _inferredDnFor(pipe);
     final subtype = source?.elbowSubtype ?? _ElbowSubtype.lr90;
     final cte = source?.cteMm ?? (dn == null ? null : _stdCte(dn, subtype));
+    return _Comp(
+      point,
+      _Tool.elbow90,
+      dir: inlet,
+      dir2: outlet,
+      dn: dn,
+      elbowSubtype: subtype,
+      cteMm: cte != null && cte > 0 ? cte : null,
+    );
+  }
+
+  void _placeEndElbow(_Seg pipe, Offset point, int outlet) {
+    final elbow = _endElbowFor(pipe, point, outlet);
+    if (elbow.dir % 3 == outlet % 3 || _endComponent(point) != null) return;
     _push();
     _mutate(() {
-      _items.add(
-        _Comp(
-          point,
-          _Tool.elbow90,
-          dir: inlet,
-          dir2: outlet,
-          dn: dn,
-          elbowSubtype: subtype,
-          cteMm: cte != null && cte > 0 ? cte : null,
-        ),
-      );
-      _addAutoWeldsAt(point, [inlet]);
+      _items.add(elbow);
+      _addAutoWeldsAt(point, [elbow.dir]);
     });
+  }
+
+  Widget _endCutPreview(_Seg pipe, Offset point, int number, int inlet) {
+    // All four legal outlets have the same deduction on the incoming pipe.
+    // Use the cut list's checks, including explicit stops, weld gaps and manual rows.
+    final elbow = _endElbowFor(pipe, point, (inlet + 1) % 6);
+    final after = _checkPipe(pipe, [..._comps, elbow], _pipes);
+    final before = _resolvedCut(pipe);
+    final issue = after.issue;
+    final colors = Theme.of(context).colorScheme;
+    final valid = issue == null;
+    final caption = valid
+        ? 'R$number · ${_fmtMm(after.breakdown!.cutMm)} mm'
+        : _tr('R$number · Sprawdź wymiary', 'R$number · Check dimensions');
+    final details = [
+      if (elbow.dn != null) 'DN${elbow.dn}',
+      if (elbow.cteMm != null) 'CTE ${elbow.cteMm} mm',
+      if (_gapMm > 0) _tr('Szczelina ${_fmtMm(_gapMm)} mm', 'Gap ${_fmtMm(_gapMm)} mm'),
+    ];
+    return Container(
+      key: const ValueKey('iso-end-preview'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: valid ? colors.primaryContainer : colors.errorContainer,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: DefaultTextStyle(
+        style: Theme.of(context).textTheme.bodyMedium!.copyWith(
+          color: valid ? colors.onPrimaryContainer : colors.onErrorContainer,
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(_tr('Do cięcia po dodaniu kolana', 'Cut length with elbow')),
+          Text(caption, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17)),
+          if (valid && before.isFinite)
+            Text(_tr('Przed zmianą ${_fmtMm(before)} mm', 'Before ${_fmtMm(before)} mm')),
+          if (details.isNotEmpty) Text(details.join(' · ')),
+          if (issue != null)
+            Text(elbow.cteMm == null
+                ? _tr('Uzupełnij wymiar kolana przed cięciem.', 'Enter the elbow take-out before cutting.')
+                : _tr(issue.pl, issue.en)),
+        ]),
+      ),
+    );
   }
 
   Future<void> _addGuidedPipe({Offset? elbowEnd}) async {
@@ -2536,7 +2584,9 @@ class _IsoState extends State<_IsoNotebookContent> {
     final number = pipe == null ? next - 1 : pipesBefore.indexOf(pipe) + 1;
     bool enabled(IsoDir d) {
       final heading = _gridDirOf(d, _currentMapping);
-      return finish ? heading % 3 != inlet! % 3 : outlet == null || heading == outlet;
+      if (finish) return heading % 3 != inlet! % 3;
+      if (outlet != null) return heading == outlet;
+      return heading != inlet;
     }
 
     final dir = await showOwnerBoundBottomSheet<IsoDir>(
@@ -2560,8 +2610,8 @@ class _IsoState extends State<_IsoNotebookContent> {
                 Text(
                   finish
                       ? _tr(
-                          'Wybierz kierunek wylotu. Wymiar ISO pozostaje bez zmian.',
-                          'Choose the outlet direction. The pipe dimension stays the same.',
+                          'Wybierz kierunek wylotu. Wymiar ISO się nie zmieni.',
+                          'Choose the outlet. The ISO dimension stays the same.',
                         )
                       : outlet != null
                       ? _tr('Dalej zgodnie z wylotem kolana.', 'Follow the elbow outlet.')
@@ -2572,6 +2622,10 @@ class _IsoState extends State<_IsoNotebookContent> {
                         )
                       : _tr('Od końca rury R${next - 1}.', 'From the end of pipe R${next - 1}.'),
                 ),
+                if (finish && canFinish) ...[
+                  const SizedBox(height: 10),
+                  _endCutPreview(pipe, point, number, inlet!),
+                ],
                 const SizedBox(height: 12),
                 for (final pair in const [
                   [IsoDir.left, IsoDir.right],
@@ -2604,7 +2658,7 @@ class _IsoState extends State<_IsoNotebookContent> {
                     ),
                   ),
                 if (canFinish && elbowEnd == null)
-                  TextButton.icon(
+                  FilledButton.tonalIcon(
                     key: const ValueKey('iso-end-elbow'),
                     icon: Icon(finish ? Icons.arrow_back : Icons.turn_right),
                     label: Text(
@@ -3819,11 +3873,12 @@ class _IsoState extends State<_IsoNotebookContent> {
     // standard ASME table value. Saves a typing pass on prefab jobs that
     // have a dozen DN50 LR 90 elbows.
     final initialCte =
-        comp.cteMm ?? _recallCompDim(comp.t, dn) ?? _stdCte(dn, subtype);
-    final cteCtrl = TextEditingController(text: initialCte.toString());
+        comp.cteMm ?? (comp.shortRadius ? null : _recallCompDim(comp.t, dn)) ?? _stdCte(dn, subtype);
+    var cteText = initialCte > 0 ? '$initialCte' : '';
 
     void refillCte() {
-      cteCtrl.text = _stdCte(dn, subtype).toString();
+      final value = _stdCte(dn, subtype);
+      cteText = value > 0 ? '$value' : '';
     }
 
     final saved = await showOwnerBoundBottomSheet<bool>(
@@ -3841,7 +3896,11 @@ class _IsoState extends State<_IsoNotebookContent> {
           child: StatefulBuilder(
             builder: (sheetCtx, setLocal) {
               final cs = Theme.of(sheetCtx).colorScheme;
-              final row = closestByDn(dn);
+              final row = elbowTakeoutForDn(dn);
+              String sizeLabel(int value) {
+                final spec = elbowTakeoutForDn(value);
+                return spec == null ? 'DN$value' : 'DN$value  ·  ${spec.nps}"';
+              }
               return SingleChildScrollView(
                 padding: const EdgeInsets.all(16),
                 child: Column(
@@ -3881,12 +3940,12 @@ class _IsoState extends State<_IsoNotebookContent> {
                                 isExpanded: true,
                                 value: dn,
                                 items: <int>{
-                                  15, 20, 25, 32, 40, 50, 65, 80, 100,
-                                  125, 150, 200, 250, 300, 350, 400, 450, 500, 600, dn,
+                                  for (final entry in kElbowTakeouts) entry.dn,
+                                  dn,
                                 }
                                     .map((d) => DropdownMenuItem(
                                           value: d,
-                                          child: Text('DN$d  ·  ${closestByDn(d).nps}"'),
+                                          child: Text(sizeLabel(d)),
                                         ))
                                     .toList(),
                                 onChanged: (v) {
@@ -3934,12 +3993,15 @@ class _IsoState extends State<_IsoNotebookContent> {
                       ],
                     ),
                     const SizedBox(height: 12),
-                    TextField(
-                      controller: cteCtrl,
+                    TextFormField(
+                      key: ValueKey((dn, subtype)),
+                      initialValue: cteText,
+                      onChanged: (value) => cteText = value,
                       keyboardType: numberKeyboard(decimal: false),
                       inputFormatters: numberInputFormatters(decimal: false),
                       decoration: InputDecoration(
                         labelText: _tr('CTE — oś do czoła', 'CTE — centre to end'),
+                        helperMaxLines: 5,
                         helperText: _stdCte(dn, subtype) <= 0
                             ? _tr(
                                 'Brak wartości normowej B16.9 dla DN$dn ${subtype.label} — wpisz wymiar z karty kształtki',
@@ -3956,7 +4018,7 @@ class _IsoState extends State<_IsoNotebookContent> {
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
                       child: Text(
-                        '${row.nps}" · ${subtype.label}',
+                        row == null ? 'DN$dn · ${subtype.label}' : '${row.nps}" · ${subtype.label}',
                         style: TextStyle(
                           fontSize: 11,
                           color: cs.onSurfaceVariant,
@@ -4000,9 +4062,8 @@ class _IsoState extends State<_IsoNotebookContent> {
       },
     );
 
-    if (!mounted) return;
-    if (saved == null) {
-      cteCtrl.dispose();
+    if (!mounted || saved == null || _sessionFrozen ||
+        idx >= _items.length || !identical(comp, _items[idx])) {
       return;
     }
     _push();
@@ -4018,17 +4079,17 @@ class _IsoState extends State<_IsoNotebookContent> {
             dir: inlet, dir2: next, label: comp.label, dn: comp.dn,
             elbowSubtype: comp.elbowSubtype, cteMm: comp.cteMm));
       }
-      cteCtrl.dispose();
       return;
     }
-    final cteParsed = int.tryParse(cteCtrl.text.trim()) ?? _stdCte(dn, subtype);
-    _rememberCompDim(comp.t, dn, cteParsed);
+    final cteParsed = int.tryParse(cteText.trim());
+    if (cteParsed != null && (subtype == _ElbowSubtype.lr90 || subtype == _ElbowSubtype.lr45)) {
+      _rememberCompDim(comp.t, dn, cteParsed);
+    }
     _mutate(() => _items[idx] = comp.withElbowSpec(
           dn: dn,
           subtype: subtype,
-          cte: cteParsed,
+          cte: cteParsed != null && cteParsed > 0 ? cteParsed : null,
         ));
-    cteCtrl.dispose();
   }
 
   /// Reducer face-to-face defaults pulled from ASME B16.9 concentric reducer
@@ -5823,7 +5884,8 @@ class _IsoState extends State<_IsoNotebookContent> {
       final own = c.cteMm;
       if (own != null && own > 0) return own.toString();
       if (dn == null) return '';
-      final cached = _recallCompDim(c.t, dn);
+      // The per-tool cache has no radius key. Only reuse long-radius dimensions.
+      final cached = c.shortRadius ? null : _recallCompDim(c.t, dn);
       if (cached != null) return cached.toString();
       if (c.t == _Tool.tee) return TakeoutCatalog.tee[dn]?.toString() ?? '';
       return '';
@@ -5963,7 +6025,7 @@ class _IsoState extends State<_IsoNotebookContent> {
             final dn = _dnForComp(c);
             // Cache the value so any other same-(type, DN) components
             // placed later in this session pre-fill with it.
-            if (dn != null) _rememberCompDim(c.t, dn, v);
+            if (dn != null && !c.shortRadius) _rememberCompDim(c.t, dn, v);
             if (c.isElbow) {
               _items[idx] = c.withElbowSpec(
                 dn: dn,
@@ -7756,11 +7818,22 @@ class _Painter extends CustomPainter {
     _drawItems(canvas, size);
     if (dragA != null && dragB != null) _drawPreview(canvas);
     canvas.restore();
-    if (showStatusBox) _drawTitleBlock(canvas, size);
+    if (_statusFits(size)) _drawTitleBlock(canvas, size);
     // P2-04: legend visibility now driven by the user toggle + the
     // auto-hide threshold computed in the parent build().
-    if (showColorLegend) _drawColorLegend(canvas, size);
+    if (_legendFits(size)) _drawColorLegend(canvas, size);
   }
+
+  // Let the sketch take priority if a fitting would be hidden under a
+  // fixed overlay. The summary remains available below the canvas.
+  bool _coversFitting(Rect area) => items.whereType<_Comp>().any((item) =>
+      area.inflate(18 * viewScale).contains(item.pos * viewScale + viewOffset));
+
+  bool _statusFits(Size size) => showStatusBox &&
+      !_coversFitting(Rect.fromLTWH(0, size.height - 110, 184, 110));
+
+  bool _legendFits(Size size) => showColorLegend &&
+      !_coversFitting(Rect.fromLTWH(size.width - 80, size.height - 88, 80, 88));
 
   void _drawColorLegend(Canvas canvas, Size size) {
     const boxW = 60.0;
@@ -8055,10 +8128,10 @@ class _Painter extends CustomPainter {
       if (showCompass)
         Rect.fromLTWH(viewport.right - 185 / viewScale, viewport.top,
             185 / viewScale, 182 / viewScale),
-      if (showStatusBox)
+      if (_statusFits(size))
         Rect.fromLTWH(viewport.left, viewport.bottom - 110 / viewScale,
             184 / viewScale, 110 / viewScale),
-      if (showColorLegend)
+      if (_legendFits(size))
         Rect.fromLTWH(viewport.right - 80 / viewScale, viewport.bottom - 88 / viewScale,
             80 / viewScale, 88 / viewScale),
       for (final c in items.whereType<_Comp>())
@@ -8553,32 +8626,18 @@ class _Painter extends CustomPainter {
       textDirection: TextDirection.ltr,
     )..layout();
 
-    final mid = (extA + extB) / 2;
-    // Move text just above the dim line on the side away from the pipe.
-    final textCentre = mid + norm * (tp.height * 0.5 + 1);
-    final rect = Rect.fromCenter(
-      center: textCentre,
-      width: tp.width + 8,
-      height: tp.height + 2,
-    );
-    canvas.drawRect(
-      rect,
-      Paint()..color = cs.surface.withValues(alpha: 0.95),
-    );
-    occupied.add(rect);
-    tp.paint(canvas, Offset(rect.left + 4, rect.top));
-
-    // Second line shows the ISO the fitter typed whenever the headline number
-    // is a CUT — so the drawing carries both, and the two can be reconciled
-    // against the cut list without opening a dialog.
+    // Lay out the two horizontal labels as a single block. Moving the
+    // second row along the pipe normal used to cover the CUT on diagonals.
+    TextPainter? sub;
     if (isCut && cutUsable && base.isFinite && base != cutMm) {
       final isoStr = base == base.roundToDouble()
           ? base.toStringAsFixed(0)
           : base.toStringAsFixed(1);
-      final sub = TextPainter(
+      sub = TextPainter(
         text: TextSpan(
           text: 'ISO $isoStr',
-          style: TextStyle(fontFamily: kWorkshopFontFamily, 
+          style: TextStyle(
+            fontFamily: kWorkshopFontFamily,
             color: cs.onSurfaceVariant,
             fontSize: 9,
             fontWeight: FontWeight.w700,
@@ -8586,17 +8645,34 @@ class _Painter extends CustomPainter {
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      final subRect = Rect.fromCenter(
-        center: textCentre + norm * (tp.height + 2),
-        width: sub.width + 6,
-        height: sub.height + 1,
-      );
-      canvas.drawRect(
-        subRect,
-        Paint()..color = cs.surface.withValues(alpha: 0.95),
-      );
-      occupied.add(subRect);
-      sub.paint(canvas, Offset(subRect.left + 3, subRect.top));
+    }
+    final width = math.max(tp.width, sub?.width ?? 0.0) + 6;
+    final height = tp.height + (sub?.height ?? 0.0) + 2;
+    final mid = (extA + extB) / 2;
+    final clearance = (width * norm.dx.abs() + height * norm.dy.abs()) / 2 + 1;
+    final anchor = mid + norm * clearance;
+    // Keep the label on this dimension line and clear of earlier labels.
+    Rect? best;
+    var lowest = double.infinity;
+    for (final shift in const [0.0, .18, -.18, .32, -.32]) {
+      final rect = Rect.fromCenter(center: anchor + d * shift, width: width, height: height);
+      var cost = 0.0;
+      for (final box in occupied) {
+        final overlap = rect.inflate(2).intersect(box);
+        if (!overlap.isEmpty) cost += overlap.width * overlap.height;
+      }
+      if (cost < lowest) {
+        best = rect;
+        lowest = cost;
+        if (cost == 0) break;
+      }
+    }
+    final chip = best!;
+    canvas.drawRect(chip, Paint()..color = cs.surface.withValues(alpha: 0.95));
+    occupied.add(chip);
+    tp.paint(canvas, Offset(chip.center.dx - tp.width / 2, chip.top + 1));
+    if (sub != null) {
+      sub.paint(canvas, Offset(chip.center.dx - sub.width / 2, chip.top + 1 + tp.height));
     }
   }
 
@@ -9905,13 +9981,13 @@ class _Painter extends CustomPainter {
   void _drawElbowSpecLabel(Canvas canvas, _Comp c, Rect viewport, List<Rect> occupied) {
     final dn = c.dn;
     if (dn == null) return;
-    final row = closestByDn(dn);
+    final row = elbowTakeoutForDn(dn);
     final subtype = c.elbowSubtype ??
         (c.t == _Tool.elbow45 ? _ElbowSubtype.lr45 : _ElbowSubtype.lr90);
     final cte = c.cteMm ?? _stdCte(dn, subtype);
 
     final line1 = TextSpan(
-      text: 'DN$dn  ${row.nps}"',
+      text: row == null ? 'DN$dn' : 'DN$dn  ${row.nps}"',
       style: TextStyle(fontFamily: kWorkshopFontFamily, 
         color: cs.onSurface,
         fontSize: 9.5,
@@ -9928,7 +10004,7 @@ class _Painter extends CustomPainter {
           ),
         ),
         TextSpan(
-          text: '$cte mm',
+          text: cte > 0 ? '$cte mm' : 'CTE ?',
           style: TextStyle(fontFamily: kWorkshopFontFamily, 
             color: cs.tertiary,
             fontSize: 9.5,
@@ -9945,7 +10021,7 @@ class _Painter extends CustomPainter {
         _stdCte(dn, isLR ? _ElbowSubtype.lr90 : _ElbowSubtype.sr90);
     final line3 = TextSpan(
       text: radiusMm <= 0
-          ? (isLR ? 'R=1.5D' : 'R=1.0D')
+          ? 'R ?'
           : isLR
               ? 'R=1.5D · R=$radiusMm mm'
               : 'R=1.0D · R=$radiusMm mm',
@@ -10794,9 +10870,9 @@ class _AxisCompass extends StatelessWidget {
   final _AxisMapping? mapping;
   const _AxisCompass({required this.cs, required this.mapping});
 
-  static const _blue = Color(0xFF4A9EFF);
-  static const _green = Color(0xFF2ECC71);
-  static const _gold = Color(0xFFE8C14B);
+  static const _blue = Color(0xFF2469AE);
+  static const _green = Color(0xFF11784D);
+  static const _gold = Color(0xFF916300);
 
   static const _axisColors = <_Axis, Color>{
     _Axis.i: _blue,
@@ -10849,7 +10925,10 @@ class _AxisCompass extends StatelessWidget {
             // legend rows below already announce the same info to screen
             // readers, so hide the painter to avoid duplicate semantics.
             child: ExcludeSemantics(
-              child: CustomPaint(painter: _AxisCompassPainter(mapping: mapping)),
+              child: CustomPaint(
+                key: const ValueKey('iso-axis-compass'),
+                painter: _AxisCompassPainter(mapping: mapping),
+              ),
             ),
           ),
           const SizedBox(height: 6),
@@ -10913,13 +10992,18 @@ class _AxisCompass extends StatelessWidget {
 }
 
 class _AxisCompassPainter extends CustomPainter {
-  static const _blue = Color(0xFF4A9EFF);
-  static const _green = Color(0xFF2ECC71);
-  static const _gold = Color(0xFFE8C14B);
-  static const _sqrt3 = 1.7320508075688772;
-
+  static const _blue = Color(0xFF2469AE);
+  static const _green = Color(0xFF11784D);
+  static const _gold = Color(0xFF916300);
   final _AxisMapping? mapping;
   const _AxisCompassPainter({required this.mapping});
+
+  Offset _positive(_Axis axis, int fallback) {
+    final m = mapping;
+    if (m == null) return _isoHeadings[fallback];
+    if (axis == m.nsAxis) return m.northVec;
+    return axis == m.upAxis ? m.upVec : m.eastVec;
+  }
 
   String _labelFor(_Axis a) {
     if (mapping == null) return a.label;
@@ -10930,13 +11014,13 @@ class _AxisCompassPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final c = Offset(size.width / 2, size.height / 2);
-    const r = 24.0;
-
-    // Three axes through centre: I = horizontal (0°), II = 60°, III = 120°.
+    const r = 21.0;
+    // Keep the colours attached to grid axes. The arrowheads must follow
+    // the same positive directions as pipe labels and the North symbol.
     final dirs = <(Offset, Color, _Axis)>[
-      (Offset(r, 0), _blue, _Axis.i),
-      (Offset(r * 0.5, r * _sqrt3 / 2), _green, _Axis.ii),
-      (Offset(-r * 0.5, r * _sqrt3 / 2), _gold, _Axis.iii),
+      (_positive(_Axis.i, 0) * r, _blue, _Axis.i),
+      (_positive(_Axis.ii, 5) * r, _green, _Axis.ii),
+      (_positive(_Axis.iii, 4) * r, _gold, _Axis.iii),
     ];
 
     for (final d in dirs) {
@@ -10958,20 +11042,21 @@ class _AxisCompassPainter extends CustomPainter {
         text: TextSpan(
           text: label,
           style: TextStyle(
+            fontFamily: kWorkshopFontFamily,
             color: color,
-            fontSize: 9,
+            fontSize: 10,
             fontWeight: FontWeight.w900,
           ),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      tp.paint(canvas, tip + unit * 3 - Offset(tp.width / 2, tp.height / 2));
+      tp.paint(canvas, tip + unit * 7 - Offset(tp.width / 2, tp.height / 2));
     }
   }
 
   @override
   bool shouldRepaint(covariant _AxisCompassPainter old) =>
-      old.mapping?.nsAxis != mapping?.nsAxis;
+      old.mapping?.northVec != mapping?.northVec;
 }
 
 // ─── P1-18 — Icon-only "Usuń" header button with second-tap confirm ──────────
