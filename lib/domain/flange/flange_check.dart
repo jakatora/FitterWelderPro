@@ -422,10 +422,12 @@ class FlangeMeasurements {
 
   List<double> get enteredGaps => [
         for (final g in gapsMm)
-          if (g != null) g
+          if (g != null && g.isFinite && g >= 0) g
       ];
 
-  bool get allGapsEntered => gapsMm.every((g) => g != null);
+  bool get allGapsEntered =>
+      kGapPointCounts.contains(gapPointCount) &&
+      gapsMm.every((g) => g != null && g.isFinite && g >= 0);
 
   /// Jest choć jeden pomiar długości (przesunięcia, szczelina). Zależą od
   /// nich werdykty liczone w jednostce protokołu — patrz
@@ -588,7 +590,14 @@ class CriterionResult {
 }
 
 CheckVerdict _against(double? value, double? limit) {
-  if (value == null || limit == null) return CheckVerdict.missing;
+  if (value == null ||
+      !value.isFinite ||
+      value < 0 ||
+      limit == null ||
+      !limit.isFinite ||
+      limit <= 0) {
+    return CheckVerdict.missing;
+  }
   return value <= limit + _kEpsMm ? CheckVerdict.ok : CheckVerdict.fail;
 }
 
@@ -715,9 +724,10 @@ class FlangeCheck {
     }
 
     final t = joint.gasketThicknessMm;
-    final spacingLimit = t != null && t > 0 && t.isFinite && tol.gapFactor > 0
-        ? tol.gapFactor * t
-        : null;
+    final spacingLimit =
+        t != null && t > 0 && tol.gapFactorValid && (tol.gapFactor * t).isFinite
+            ? tol.gapFactor * t
+            : null;
 
     return FlangeEvaluation(
       criteria: [
@@ -913,7 +923,7 @@ String fmtNum(double v, {int decimals = 2, required bool en}) {
 }
 
 /// Cale: ułamek do 1/64 („1/16"”, „1 1/8"”), inaczej dziesiętnie („0,039"”).
-String formatInch(double inch, {required bool en}) {
+String formatInch(double inch, {required bool en, int decimals = 3}) {
   for (final den in const [1, 2, 4, 8, 16, 32, 64]) {
     final n = inch * den;
     if ((n - n.round()).abs() < 1e-6) {
@@ -924,29 +934,29 @@ String formatInch(double inch, {required bool en}) {
       return whole == 0 ? '$rest/$den"' : '$whole $rest/$den"';
     }
   }
-  return '${fmtNum(inch, decimals: 3, en: en)}"';
+  return '${fmtNum(inch, decimals: decimals, en: en)}"';
 }
 
 /// Pomiar w jednostce protokołu: „1,25 mm” albo „0,0625"”.
 String formatLength(double mm, LengthUnit unit, {required bool en}) =>
-    unit == LengthUnit.mm
-        ? '${fmtNum(mm, decimals: 2, en: en)} mm'
-        : '${fmtNum(mm / kMmPerInch, decimals: 4, en: en)}"';
+    '${fieldText(mm, unit, en: en)}${unit == LengthUnit.mm ? ' mm' : '"'}';
 
 /// Granica w obu układach, pierwsza w jednostce protokołu:
 /// „1,5 mm (1/16")” albo „1/16" (1,5 mm)”.
 String formatLimit(DualLimit l, LengthUnit primary, {required bool en}) {
-  final mm = '${fmtNum(l.mm, decimals: 2, en: en)} mm';
-  final inch = formatInch(l.inch, en: en);
+  final mm = formatLength(l.mm, LengthUnit.mm, en: en);
+  final inch = primary == LengthUnit.inch
+      ? formatInch(l.inch, en: en, decimals: 8)
+      : formatInch(l.inch, en: en);
   return primary == LengthUnit.mm ? '$mm ($inch)' : '$inch ($mm)';
 }
 
 /// Wartość do pola tekstowego w jednostce [u] (bez jednostki).
 String fieldText(double? mm, LengthUnit u, {required bool en}) {
   if (mm == null) return '';
-  return u == LengthUnit.mm
-      ? fmtNum(mm, decimals: 2, en: en)
-      : fmtNum(mm / kMmPerInch, decimals: 4, en: en);
+  // A rounded value such as 1.50 instead of 1.501 can contradict the
+  // verdict. Eight decimal places preserve the comparison epsilon in inches.
+  return fmtNum(mmToUnit(mm, u), decimals: 8, en: en);
 }
 
 // ── JSON helpers ─────────────────────────────────────────────────────────────

@@ -8,6 +8,23 @@ import '../../domain/flange/flange_labels.dart';
 import '../../i18n/app_language.dart';
 import '../../theme/app_theme.dart';
 
+extension FlangePalette on BuildContext {
+  Color flangeColor(Color light) {
+    final colors = Theme.of(this).colorScheme;
+    if (colors.brightness == Brightness.light) return light;
+    return switch (light) {
+      kPass => const Color(0xff91dfb4),
+      kFail => colors.error,
+      kWarn => const Color(0xffffd18b),
+      kArc => colors.primary,
+      kBorder => colors.outlineVariant,
+      kText => colors.onSurface,
+      kCard => colors.surfaceContainerLow,
+      _ => colors.onSurfaceVariant,
+    };
+  }
+}
+
 Color checkVerdictColor(CheckVerdict v) => switch (v) {
       CheckVerdict.ok => kPass,
       CheckVerdict.fail => kFail,
@@ -33,7 +50,7 @@ class VerdictPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = checkVerdictColor(verdict);
+    final color = context.flangeColor(checkVerdictColor(verdict));
     final en = context.language == AppLanguage.en;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -61,7 +78,7 @@ class FlangeVerdictBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
     final v = evaluation.verdict;
-    final color = protocolVerdictColor(v);
+    final color = context.flangeColor(protocolVerdictColor(v));
     final ok = evaluation.count(CheckVerdict.ok);
     final total = evaluation.criteria.length;
     return Container(
@@ -94,11 +111,13 @@ class FlangeVerdictBanner extends StatelessWidget {
                           '${evaluation.checkedCount}/${evaluation.checklistTotal}',
                       en: 'Measurements OK: $ok/$total · list: '
                           '${evaluation.checkedCount}/${evaluation.checklistTotal}'),
-                  style: const TextStyle(fontSize: 12.5, color: kTextSec),
+                  style: TextStyle(
+                      fontSize: 12.5, color: context.flangeColor(kTextSec)),
                 ),
                 if (v == ProtocolVerdict.incomplete)
                   Text(missingSummary(evaluation, en: en),
-                      style: const TextStyle(fontSize: 12, color: kTextMut)),
+                      style: TextStyle(
+                          fontSize: 12, color: context.flangeColor(kTextMut))),
                 // Błędne dane (np. tolerancje uszkodzone w zapisie) — wprost,
                 // nie tylko jako licznik.
                 for (final p in evaluation.problems)
@@ -106,9 +125,9 @@ class FlangeVerdictBanner extends StatelessWidget {
                     padding: const EdgeInsets.only(top: 4),
                     child: Text(problemLabel(p, en: en),
                         key: ValueKey('flange-problem-${p.name}'),
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontSize: 12.5,
-                            color: kFail,
+                            color: context.flangeColor(kFail),
                             fontWeight: FontWeight.w600)),
                   ),
                 if (looserWarning(evaluation.looserThanPcc1, en: en)
@@ -118,15 +137,15 @@ class FlangeVerdictBanner extends StatelessWidget {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Icon(Icons.warning_amber_rounded,
-                            color: kWarn, size: 18),
+                        Icon(Icons.warning_amber_rounded,
+                            color: context.flangeColor(kWarn), size: 18),
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(warning,
                               key: const ValueKey('flange-looser'),
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 12.5,
-                                  color: kWarn,
+                                  color: context.flangeColor(kWarn),
                                   fontWeight: FontWeight.w700)),
                         ),
                       ],
@@ -170,10 +189,10 @@ class CriterionTile extends StatelessWidget {
               Expanded(
                 flex: 3,
                 child: Text(criterionTitle(c, en: en),
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 14.5,
                         fontWeight: FontWeight.w700,
-                        color: kText)),
+                        color: context.flangeColor(kText))),
               ),
               const SizedBox(width: 8),
               // Flexible: przy dużej czcionce na wąskim ekranie pigułka
@@ -196,12 +215,16 @@ class CriterionTile extends StatelessWidget {
               style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
-                  color: result.verdict == CheckVerdict.fail ? kFail : kText,
+                  color: result.verdict == CheckVerdict.fail
+                      ? context.flangeColor(kFail)
+                      : context.flangeColor(kText),
                   fontFeatures: const [FontFeature.tabularFigures()])),
           const SizedBox(height: 2),
           Text(criterionHint(c, en: en),
-              style:
-                  const TextStyle(fontSize: 12, color: kTextMut, height: 1.35)),
+              style: TextStyle(
+                  fontSize: 12,
+                  color: context.flangeColor(kTextMut),
+                  height: 1.35)),
         ],
       ),
     );
@@ -233,11 +256,11 @@ class ChoiceRow extends StatelessWidget {
       onTap: onTap,
       leading: Icon(
           selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-          color: selected ? color : kTextSec),
+          color: selected ? color : context.flangeColor(kTextSec)),
       title: Text(label,
           style: TextStyle(
               fontSize: 14,
-              color: selected ? color : kText,
+              color: selected ? color : context.flangeColor(kText),
               fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
     );
   }
@@ -262,7 +285,9 @@ class DefectDepthTable extends StatelessWidget {
                     style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: head ? FontWeight.w800 : FontWeight.w600,
-                        color: head ? kTextSec : kText)),
+                        color: head
+                            ? context.flangeColor(kTextSec)
+                            : context.flangeColor(kText))),
               ),
           ],
         );
@@ -271,8 +296,9 @@ class DefectDepthTable extends StatelessWidget {
       children: [
         Table(
           columnWidths: const {0: FlexColumnWidth(1.3)},
-          border: const TableBorder(
-              horizontalInside: BorderSide(color: kBorder, width: 1)),
+          border: TableBorder(
+              horizontalInside:
+                  BorderSide(color: context.flangeColor(kBorder), width: 1)),
           children: [
             row([
               context.tr(pl: 'Zasięg rysy', en: 'Defect reach'),
@@ -298,7 +324,10 @@ class DefectDepthTable extends StatelessWidget {
                   'peaks; do not grind locally. Flatness (Table D-1): hard '
                   '< ${fmtNum(kPcc1FlatnessHardMm, en: en)} mm, soft '
                   '< ${fmtNum(kPcc1FlatnessSoftMm, en: en)} mm.'),
-          style: const TextStyle(fontSize: 11.5, color: kTextMut, height: 1.35),
+          style: TextStyle(
+              fontSize: 11.5,
+              color: context.flangeColor(kTextMut),
+              height: 1.35),
         ),
       ],
     );
@@ -328,7 +357,7 @@ class FlangeHistoryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
     final v = check.evaluate().verdict;
-    final color = protocolVerdictColor(v);
+    final color = context.flangeColor(protocolVerdictColor(v));
     final j = check.joint;
     final meta = [
       if (j.dn != null) flangeSizeLabel(j.dn!),
@@ -338,13 +367,13 @@ class FlangeHistoryCard extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
-        color: kCard,
+        color: context.flangeColor(kCard),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
           side: BorderSide(
               color: v == ProtocolVerdict.rejected
-                  ? kFail.withValues(alpha: 0.6)
-                  : kBorder),
+                  ? context.flangeColor(kFail).withValues(alpha: 0.6)
+                  : context.flangeColor(kBorder)),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -369,12 +398,13 @@ class FlangeHistoryCard extends StatelessWidget {
                               ? context.tr(
                                   pl: '(bez oznaczenia)', en: '(no tag)')
                               : j.tag.trim(),
-                          style: const TextStyle(
+                          style: TextStyle(
                               fontWeight: FontWeight.w700, fontSize: 15)),
                       if (meta.isNotEmpty)
                         Text(meta,
-                            style: const TextStyle(
-                                fontSize: 12.5, color: kTextSec)),
+                            style: TextStyle(
+                                fontSize: 12.5,
+                                color: context.flangeColor(kTextSec))),
                       Text(protocolVerdictLabel(v, en: en),
                           style: TextStyle(
                               fontSize: 12.5,

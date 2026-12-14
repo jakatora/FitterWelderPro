@@ -25,6 +25,7 @@ class QuoteSection extends StatelessWidget {
   final List<Widget> children;
   final Widget? trailing;
   final EdgeInsetsGeometry padding;
+  final bool adaptToDark;
 
   const QuoteSection({
     super.key,
@@ -32,8 +33,14 @@ class QuoteSection extends StatelessWidget {
     required this.children,
     this.subtitle,
     this.trailing,
+    this.adaptToDark = false,
     this.padding = const EdgeInsets.fromLTRB(14, 12, 14, 14),
   });
+
+  ColorScheme? _dark(BuildContext context) =>
+      adaptToDark && Theme.of(context).brightness == Brightness.dark
+          ? Theme.of(context).colorScheme
+          : null;
 
   @override
   Widget build(BuildContext context) {
@@ -43,10 +50,10 @@ class QuoteSection extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Material(
-        color: kCard,
+        color: _dark(context)?.surfaceContainerLow ?? kCard,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
-          side: const BorderSide(color: kBorder),
+          side: BorderSide(color: _dark(context)?.outlineVariant ?? kBorder),
         ),
         clipBehavior: Clip.antiAlias,
         child: Padding(
@@ -72,7 +79,7 @@ class QuoteSection extends StatelessWidget {
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
                         letterSpacing: 0.7,
-                        color: kText,
+                        color: _dark(context)?.onSurface ?? kText,
                       ),
                 ),
               ),
@@ -83,8 +90,10 @@ class QuoteSection extends StatelessWidget {
         if (subtitle != null) ...[
           const SizedBox(height: 4),
           Text(subtitle!,
-              style:
-                  const TextStyle(fontSize: 13, color: kTextSec, height: 1.4)),
+              style: TextStyle(
+                  fontSize: 13,
+                  color: _dark(context)?.onSurfaceVariant ?? kTextSec,
+                  height: 1.4)),
         ],
         const SizedBox(height: 10),
         ...children,

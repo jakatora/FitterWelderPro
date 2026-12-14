@@ -29,9 +29,9 @@ String criterionHint(FlangeCriterion c, {required bool en}) => switch (c) {
       FlangeCriterion.parallelism => _t(
           en,
           'Szczelinomierz na zewnętrznej średnicy powierzchni uszczelniającej. '
-              'Różnica najmniejszej i największej szczeliny.',
+              'Różnica max − min. Przy ocenie równoległości nie przekraczaj 10% maksymalnego momentu lub obciążenia żadnej śruby.',
           'Feeler gauge at the OD of the gasket seating surface. Difference '
-              'between the smallest and the largest gap.'),
+              'between the smallest and the largest gap. For parallelism, stay within 10% of the maximum torque or load of each bolt.'),
       FlangeCriterion.rotation => _t(
           en,
           'Śruba ma przejść przez oba otwory pod kątem prostym. Wpisz '
@@ -40,9 +40,9 @@ String criterionHint(FlangeCriterion c, {required bool en}) => switch (c) {
               'bolt-hole offset.'),
       FlangeCriterion.spacing => _t(
           en,
-          'Kołnierze w spoczynku, bez ściągania. Największa szczelina ≤ '
+          'Kołnierze w spoczynku. Próg kontroli wstępnej wg PCC-1 to '
               '${fmtNum(kPcc1GapFactor, en: en)} × grubość uszczelki.',
-          'Flanges at rest, not pulled. Largest gap ≤ '
+          'Flanges at rest. The PCC-1 screening threshold is '
               '${fmtNum(kPcc1GapFactor, en: en)} × gasket thickness.'),
       FlangeCriterion.force => _t(
           en,
@@ -111,9 +111,9 @@ String checklistHint(FlangeChecklistItem i, {required bool en}) => switch (i) {
           en,
           'Wzór krzyżowy. PCC-1 Legacy: dociągnięcie ≤ 20 %, R1 20–30 %, '
               'R2 50–70 %, R3 100 %, R4 okrężnie do braku obrotu nakrętek, '
-              'R5 po ≥ 4 h. Szczelina równa po każdej rundzie.',
+              'R5 po min. 4 h, jeśli czas pozwala. Szczelina równa po każdej rundzie.',
           'Star pattern. PCC-1 Legacy: snug ≤ 20 %, R1 20–30 %, R2 50–70 %, '
-              'R3 100 %, R4 circular until nuts stop turning, R5 after ≥ 4 h. '
+              'R3 100 %, R4 circular until nuts stop turning, R5 after at least 4 h if time permits. '
               'Even gap after every round.'),
     };
 
@@ -126,7 +126,7 @@ String checkVerdictLabel(CheckVerdict v, {required bool en}) => switch (v) {
 String protocolVerdictLabel(ProtocolVerdict v, {required bool en}) =>
     switch (v) {
       ProtocolVerdict.accepted =>
-        _t(en, 'Zgodny — można skręcać', 'Accepted — ready to bolt up'),
+        _t(en, 'Spełnia wybrane kryteria', 'Meets selected criteria'),
       ProtocolVerdict.rejected =>
         _t(en, 'Niezgodny — popraw osiowanie', 'Rejected — correct alignment'),
       ProtocolVerdict.incomplete => _t(en, 'Niekompletny', 'Incomplete'),
@@ -176,6 +176,29 @@ String missingSummary(FlangeEvaluation e, {required bool en}) {
   ].join(' · ');
 }
 
+/// Locate all extrema, including ties. Always report the sample count so a
+/// partial set cannot be mistaken for a full circumference.
+String? gapSummary(FlangeCheck check, {required bool en}) {
+  final gaps = check.measurements.gapsMm;
+  final values = check.measurements.enteredGaps;
+  if (values.length < 2) return null;
+  final low = values.reduce((a, b) => a < b ? a : b);
+  final high = values.reduce((a, b) => a > b ? a : b);
+  String point(double v) {
+    final angles = [
+      for (final (i, g) in gaps.indexed)
+        if (g == v) '${gapPointAngle(i, gaps.length).round()}°'
+    ].join(', ');
+    return '${formatLength(v, check.unit, en: en)} ($angles)';
+  }
+
+  final n = '${values.length}/${gaps.length}';
+  if (low == high) {
+    return '$n · ${_t(en, 'Równe odczyty', 'Equal readings')} · ${formatLength(low, check.unit, en: en)}';
+  }
+  return '$n · Min ${point(low)} · Max ${point(high)}';
+}
+
 /// Wartość i granica kryterium jednym wierszem:
 /// „0,6 mm ≤ 0,8 mm (1/32")”, „4,2 mm ≤ 2 × 4,5 mm = 9 mm”.
 String criterionValueLine(FlangeCheck check, CriterionResult r,
@@ -197,14 +220,17 @@ String criterionValueLine(FlangeCheck check, CriterionResult r,
     FlangeCriterion.spacing => _spacingLimit(check, en: en),
     FlangeCriterion.force => '',
   };
-  return '$value ≤ $limit';
+  if (r.verdict == CheckVerdict.missing) {
+    return '$value · limit $limit';
+  }
+  return '$value ${r.verdict == CheckVerdict.fail ? '>' : '≤'} $limit';
 }
 
 String _spacingLimit(FlangeCheck check, {required bool en}) {
   if (!check.tolerances.gapFactorValid) {
     return _t(en, '? (współczynnik nieważny)', '? (invalid factor)');
   }
-  final factor = fmtNum(check.tolerances.gapFactor, en: en);
+  final factor = fmtNum(check.tolerances.gapFactor, decimals: 8, en: en);
   final t = check.joint.gasketThicknessMm;
   if (t == null || t <= 0) {
     return _t(en, '$factor × grubość uszczelki (podaj grubość)',

@@ -39,6 +39,67 @@ ByteData _font(String f) =>
     ByteData.sublistView(File('assets/fonts/$f').readAsBytesSync());
 
 void main() {
+  test('Brak potwierdzenia dla niepełnego zestawu i niefizycznego odczytu', () {
+    for (final m in [
+      const FlangeMeasurements(
+          centerlineMm: 0,
+          rotationMm: 0,
+          gapsMm: [2, 2],
+          force: AlignmentForce.light),
+      const FlangeMeasurements(
+          centerlineMm: -0.01,
+          rotationMm: 0,
+          gapsMm: [2, 2, 2, 2],
+          force: AlignmentForce.light),
+      const FlangeMeasurements(
+          centerlineMm: 0,
+          rotationMm: 0,
+          gapsMm: [0, 0, -0.1, 0],
+          force: AlignmentForce.light),
+    ]) {
+      expect(
+          _protocol()
+              .copyWith(
+                  measurements: m, checked: FlangeChecklistItem.values.toSet())
+              .evaluate()
+              .verdict,
+          ProtocolVerdict.incomplete);
+    }
+  });
+
+  test(
+      'Tekst po odczycie z historii zachowuje tysięczne mm, znak i kąty remisów',
+      () {
+    final c = _protocol().copyWith(
+        measurements: const FlangeMeasurements(
+            centerlineMm: 1.501,
+            rotationMm: 3,
+            gapsMm: [3.2, 4.501, 3.2, 4.501]));
+    final restored = decodeFlangeChecks(encodeFlangeChecks([c])).single;
+    final report = buildFlangeCheckText(restored, en: false);
+    expect(report, contains('1,501 mm > 1,5 mm'));
+    expect(report, contains('1,301 mm > 0,8 mm'));
+    expect(report, contains('3 mm ≤ 3 mm'));
+    expect(report,
+        contains('4/4 · Min 3,2 mm (0°, 180°) · Max 4,501 mm (90°, 270°)'));
+    expect(
+        fieldText(restored.measurements.centerlineMm, LengthUnit.mm, en: true),
+        '1.501');
+  });
+
+  test(
+      'Tekst calowy odróżnia pomiar ponad 1/16 i własne granice od zaokrąglenia',
+      () {
+    final c = _protocol(unit: LengthUnit.inch).copyWith(
+        measurements: const FlangeMeasurements(
+            centerlineMm: 0.06251 * 25.4, rotationMm: 0.12005 * 25.4),
+        tolerances: FlangeTolerances.pcc1
+            .copyWith(rotation: DualLimit.fromInch(0.12004)));
+    final report = buildFlangeCheckText(c, en: true);
+    expect(report, contains('0.06251" > 1/16"'));
+    expect(report, contains('0.12005" > 0.12004"'));
+  });
+
   test('tekst PL: werdykt, dane, kryteria z przecinkiem, lista', () {
     final t = buildFlangeCheckText(_protocol(), en: false);
     expect(t, contains('PROTOKÓŁ ODBIORU POŁĄCZENIA KOŁNIERZOWEGO'));
@@ -52,7 +113,7 @@ void main() {
     expect(
         t,
         contains(
-            'Przesunięcie obrotowe otworów: 3,5 mm ≤ 3 mm (1/8") — Poza tolerancją'));
+            'Przesunięcie obrotowe otworów: 3,5 mm > 3 mm (1/8") — Poza tolerancją'));
     expect(t, contains('0,6 mm ≤ 0,8 mm (1/32") — OK'));
     expect(t, contains('3,6 mm ≤ 2 × 4,5 mm = 9 mm — OK'));
     expect(t, contains('0°: 3 · 90°: 3,4 · 180°: 3,2 · 270°: 3,6'));
@@ -138,7 +199,8 @@ void main() {
     final c = _protocol().copyWith(tolerances: FlangeTolerances.fromJson(null));
     final t = buildFlangeCheckText(c, en: false);
     expect(t, contains('! Tolerancje nieważne'));
-    expect(t, contains('1,2 mm ≤ ? (tolerancja nieważna) — Brak pomiaru'));
+    expect(
+        t, contains('1,2 mm · limit ? (tolerancja nieważna) — Brak pomiaru'));
   });
 
   test('PDF z bardzo długimi uwagami (5000 znaków) — kilka stron, bez wyjątku',

@@ -11,7 +11,6 @@
 ///   * PLATFORM — [shareFlangeCheck]: zapis i arkusz udostępniania.
 library;
 
-
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -108,10 +107,12 @@ String buildFlangeCheckText(FlangeCheck c, {required bool en}) {
         '${criterionValueLine(c, r, en: en)} — '
         '${checkVerdictLabel(r.verdict, en: en)}');
   }
+  final summary = gapSummary(c, en: en);
   buf
     ..writeln('  ${_t(en, 'Szczelina', 'Gap')} '
         '(${c.measurements.gapPointCount} ${_t(en, 'pkt', 'pts')}): '
         '${flangeGapReadings(c, en: en)}')
+    ..write(summary == null ? '' : '  $summary\n')
     ..writeln()
     ..writeln(_t(en, 'Montaż', 'Assembly'));
   for (final i in FlangeChecklistItem.values) {
@@ -341,7 +342,8 @@ pw.Document buildFlangeCheckPdf(
             decoration: pw.BoxDecoration(color: _kHeadFill),
             children: [
               cell(_t(en, 'Kryterium', 'Criterion'), style: head),
-              cell(_t(en, 'Pomiar ≤ granica', 'Measured ≤ limit'), style: head),
+              cell(_t(en, 'Pomiar i granica', 'Reading and limit'),
+                  style: head),
               cell(_t(en, 'Wynik', 'Result'), style: head),
             ],
           ),
@@ -364,6 +366,8 @@ pw.Document buildFlangeCheckPdf(
           '${c.unit == LengthUnit.mm ? 'mm' : 'in'}): '
           '${flangeGapReadings(c, en: en)}',
           style: small),
+      if (gapSummary(c, en: en) case final summary?)
+        pw.Text(summary, style: head),
       section(_t(en, 'Montaż', 'Assembly')),
       pw.Table(
         border: pw.TableBorder.all(color: _kRule, width: 0.5),
@@ -415,8 +419,7 @@ pw.Document buildFlangeCheckPdf(
 
 /// Domyślne udostępnianie: tekst przez arkusz systemu albo PDF z pliku
 /// tymczasowego.
-Future<void> shareFlangeCheck(
-    FlangeCheck c, FlangeShareFormat format, bool en,
+Future<void> shareFlangeCheck(FlangeCheck c, FlangeShareFormat format, bool en,
     {bool Function()? mayShare}) async {
   if (mayShare != null && !mayShare()) return;
   final subject = _t(en, 'Protokół odbioru kołnierza ${c.joint.tag}'.trim(),

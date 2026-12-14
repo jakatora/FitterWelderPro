@@ -2,6 +2,7 @@
 // historii, duplikat, usunięcie z cofnięciem, cale, tolerancje zakładu,
 // udostępnianie przez wstrzykniętą funkcję, wąski ekran i cele dotyku.
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -26,6 +27,18 @@ class _FailingStore extends FlangeCheckStore {
   Future<void> save(List<FlangeCheck> checks,
           {bool afterFailedRead = false}) async =>
       throw StateError('brak miejsca');
+}
+
+class _SlowStore extends FlangeCheckStore {
+  int writes = 0;
+  final done = Completer<void>();
+  @override
+  Future<void> save(List<FlangeCheck> checks,
+      {bool afterFailedRead = false}) async {
+    writes++;
+    await done.future;
+    await super.save(checks, afterFailedRead: afterFailedRead);
+  }
 }
 
 class _FlakyReadStore extends FlangeCheckStore {
@@ -120,7 +133,137 @@ FlangeCheck _saved(String id, String tag, int updatedAt) => FlangeCheck(
       updatedAt: updatedAt,
     );
 
+Future<void> _select150(WidgetTester t) async {
+  await _tap(t, 'flange-dn');
+  await t.tap(find.text('DN150 / 6"').last);
+  await t.pumpAndSettle();
+  await _enter(t, 'flange-rating', 'CL150');
+}
+
 void main() {
+  testWidgets(
+      'CL150 → CL300 → PN40 usuwa poprzedni automatyczny dobór, zachowuje ręczny',
+      (t) async {
+    await _pump(t);
+    await _select150(t);
+    String count() => _field(t, 'flange-bolt-count');
+    expect(count(), '8');
+    await _enter(t, 'flange-rating', 'Class 300 #');
+    expect(count(), '12');
+    await _enter(t, 'flange-rating', 'PN40');
+    expect(count(), isEmpty);
+    await _enter(t, 'flange-bolt-count', '16');
+    await _enter(t, 'flange-rating', 'CL150');
+    expect(count(), '16');
+    await _tap(t, 'flange-apply-count');
+    expect(count(), '8');
+    await _enter(t, 'flange-rating', '300');
+    expect(count(), '12');
+    await _enter(t, 'flange-tag', 'CW-102-F7');
+    await _tap(t, 'flange-save');
+    expect((await const FlangeCheckStore().load()).single.joint.boltCount, 12);
+    await _drainSnackBars(t);
+  });
+
+  testWidgets(
+      'Przenosi DN, klasę i gatunek, nie miesza z ostatnim kalkulatorem',
+      (t) async {
+    await _pump(t, prefs: {'bolt_torque.bolt_size': 'M24'});
+    await _select150(t);
+    await _enter(t, 'flange-rating', '300');
+    await _enter(t, 'flange-bolt-grade', 'A193 B7M / A194 2HM');
+    await _tap(t, 'flange-torque');
+    expect(find.text('12 × 3/4" śrub'), findsOneWidget);
+    expect(_key('torque-grade-B7M'), findsOneWidget);
+    expect(_key('torque-result'), findsNothing);
+    await _tap(t, 'torque-confirm-joint');
+    expect(_key('torque-result'), findsOneWidget);
+    await _tap(t, 'torque-mode-metric');
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(_field(t, 'flange-rating'), '300');
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('bolt_torque.bolt_size'), 'M24');
+    expect(prefs.containsKey('bolt_torque.setup_v2'), isFalse);
+  });
+
+  testWidgets(
+      'Niezgodna liczba śrub nie otwiera kołnierza z tabeli ani z preferencji',
+      (t) async {
+    await _pump(t,
+        prefs: {'bolt_torque.flange_dn': 300, 'bolt_torque.flange_class': 150});
+    await _select150(t);
+    await _enter(t, 'flange-bolt-count', '16');
+    await _tap(t, 'flange-torque');
+    expect(find.textContaining('Dobór ręczny'), findsOneWidget);
+    expect(_key('torque-result'), findsNothing);
+    expect(find.textContaining('ASME B16.5'), findsNothing);
+  });
+
+  testWidgets('Skróty sekcji i powrót do brakującego oznaczenia na telefonie',
+      (t) async {
+    await _pump(t, size: const Size(390, 844));
+    await _tap(t, 'flange-jump');
+    await _tap(t, 'flange-to-gap');
+    expect(_key('flange-gap-0').hitTestable(), findsOneWidget);
+    await _enter(t, 'flange-gap-0', '2,81');
+    await _enter(t, 'flange-gap-1', '4,001');
+    expect(find.text('2/4 · Min 2,81 mm (0°) · Max 4,001 mm (90°)'),
+        findsOneWidget);
+    await _tap(t, 'flange-jump');
+    await _tap(t, 'flange-to-export');
+    await _tap(t, 'flange-save');
+    expect(_key('flange-tag').hitTestable(), findsOneWidget);
+    expect(_field(t, 'flange-gap-0'), '2,81');
+    await _drainSnackBars(t);
+  });
+
+  testWidgets('Cofnięcie usunięcia nie ukrywa zmian niezapisanego formularza',
+      (t) async {
+    await _pump(t, prefs: {
+      FlangeCheckStore.key: encodeFlangeChecks([_saved('a', 'F-1', 1)])
+    });
+    await _tap(t, 'flange-tab-history');
+    await t.tap(find.text('F-1'));
+    await t.pumpAndSettle();
+    await _enter(t, 'flange-centerline', '1,501');
+    await _tap(t, 'flange-tab-history');
+    await _tap(t, 'flange-h-menu-a');
+    await t.tap(find.text('Usuń'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Cofnij'));
+    await t.pumpAndSettle();
+    await _tap(t, 'flange-new');
+    expect(find.text('Niezapisane zmiany'), findsOneWidget);
+    await t.tap(find.text('Anuluj'));
+    await t.pumpAndSettle();
+    await _tap(t, 'flange-tab-check');
+    expect(_field(t, 'flange-centerline'), '1,501');
+    expect(
+        (await const FlangeCheckStore().load())
+            .single
+            .measurements
+            .centerlineMm,
+        0.5);
+  });
+
+  testWidgets('Powolny zapis blokuje kolejne zapisy i nie gubi nowych poprawek',
+      (t) async {
+    final store = _SlowStore();
+    await _pump(t, store: store);
+    await _enter(t, 'flange-tag', 'L-2');
+    await _tap(t, 'flange-save');
+    await _enter(t, 'flange-tag', 'L-3');
+    await _tap(t, 'flange-save');
+    expect(store.writes, 1);
+    store.done.complete();
+    await t.pumpAndSettle();
+    expect(_field(t, 'flange-tag'), 'L-3');
+    expect((await store.load()).single.joint.tag, 'L-2');
+    await _tap(t, 'flange-new');
+    expect(find.text('Niezapisane zmiany'), findsOneWidget);
+  });
+
   testWidgets('wpisanie pomiarów zmienia werdykt', (tester) async {
     await _pump(tester);
     expect(_verdict(tester), 'Niekompletny');
@@ -158,7 +301,7 @@ void main() {
     expect(find.textContaining('brak pomiarów: 5'), findsOneWidget);
 
     await _measureAllOk(tester);
-    expect(_verdict(tester), 'Zgodny — można skręcać');
+    expect(_verdict(tester), 'Spełnia wybrane kryteria');
 
     // „Brak oceny siły” to znowu brak, nie OK.
     await _tap(tester, 'flange-force-light');
@@ -284,7 +427,7 @@ void main() {
     expect(_verdict(tester), 'Incomplete');
     await _enter(tester, 'flange-centerline', '2.0');
     expect(_pill('centerline', 'Out of tolerance'), findsOneWidget);
-    expect(find.text('2 mm ≤ 1.5 mm (1/16")'), findsOneWidget);
+    expect(find.text('2 mm > 1.5 mm (1/16")'), findsOneWidget);
     expect(_verdict(tester), 'Rejected — correct alignment');
     await _tap(tester, 'flange-tab-history');
     expect(find.textContaining('No saved protocols yet'), findsOneWidget);
@@ -306,7 +449,7 @@ void main() {
     await _pump(tester);
     await _tickAll(tester);
     await _measureAllOk(tester);
-    expect(_verdict(tester), 'Zgodny — można skręcać');
+    expect(_verdict(tester), 'Spełnia wybrane kryteria');
     // 1,55 mm: poza w mm; ta sama liczba w calach (granica 1/16" = 1,5875 mm)
     // przeszłaby, gdyby przełączenie zostawiło wartość.
     await _enter(tester, 'flange-centerline', '1,55');
@@ -327,7 +470,7 @@ void main() {
     expect(_pill('centerline', 'Brak pomiaru'), findsOneWidget);
     expect(_verdict(tester), 'Niekompletny');
     // Grubość uszczelki zostaje (w calach), ocena siły też.
-    expect(_field(tester, 'flange-gasket-t'), '0,1772');
+    expect(_field(tester, 'flange-gasket-t'), '0,17716535');
     expect(_pill('force', 'OK'), findsOneWidget);
   });
 
@@ -372,7 +515,7 @@ void main() {
     await _pump(tester);
     await _tickAll(tester);
     await _measureAllOk(tester);
-    expect(_verdict(tester), 'Zgodny — można skręcać');
+    expect(_verdict(tester), 'Spełnia wybrane kryteria');
     expect(_key('flange-looser'), findsNothing);
 
     await _tap(tester, 'flange-tol-tile');
@@ -383,7 +526,7 @@ void main() {
     expect(_key('flange-problem-tolerances'), findsOneWidget);
 
     await _enter(tester, 'flange-tol-centerline', '1,6');
-    expect(_verdict(tester), 'Zgodny — można skręcać');
+    expect(_verdict(tester), 'Spełnia wybrane kryteria');
     expect(
         tester.widget<Text>(_key('flange-looser')).data,
         'UWAGA: tolerancje luźniejsze niż PCC-1 '

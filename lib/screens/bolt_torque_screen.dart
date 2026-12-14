@@ -30,8 +30,16 @@ import '../utils/clipboard_helper.dart';
 //   Arithmetic lives in lib/domain/bolting/bolt_torque.dart (tested there).
 //
 class BoltTorqueScreen extends StatefulWidget {
-  const BoltTorqueScreen({super.key, this.initialSize});
+  const BoltTorqueScreen({super.key, this.initialSize}) : _joint = null;
+
+  /// Look up a joint without mixing in (or overwriting) an unrelated setup.
+  const BoltTorqueScreen.fromJoint(
+      {super.key, int? dn, int? cls, String? grade})
+      : initialSize = null,
+        _joint = (dn: dn, cls: cls, grade: grade);
+
   final String? initialSize;
+  final ({int? dn, int? cls, String? grade})? _joint;
 
   @override
   State<BoltTorqueScreen> createState() => _BoltTorqueScreenState();
@@ -141,7 +149,7 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
       _stressAreaMm2 = r.stressAreaMm2;
       _threadDesignation = size.threadDesignation;
     });
-    if (persist) _savePrefs();
+    if (persist && widget._joint == null) _savePrefs();
   }
 
   // Autosave so a fitter who backs out mid-pick doesn't lose their setup
@@ -217,6 +225,9 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
   bool _sharing = false;
   bool _hasEdited = false;
   bool _reading = false;
+  bool _needsConfirmation = false;
+  bool _matchedFlange = false;
+  bool _matchedGrade = false;
 
   Future<void> _loadPrefs() async {
     bool invalid = false;
@@ -337,6 +348,21 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
   @override
   void initState() {
     super.initState();
+    final joint = widget._joint;
+    if (joint != null) {
+      final dn = joint.dn, cls = joint.cls;
+      if (dn != null && cls != null && FlangeCatalog.lookup(dn, cls) != null) {
+        _applyFlangePreset(dn, cls, persist: false);
+        _matchedFlange = true;
+        if (_grades.containsKey(joint.grade)) {
+          _grade = joint.grade!;
+          _matchedGrade = true;
+        }
+      }
+      _needsConfirmation = true;
+      _recalculate(persist: false);
+      return;
+    }
     final requested = widget.initialSize;
     if (requested != null && torqueBoltSize(requested) is MetricTorqueBolt) {
       // A lookup is temporary. Do not overwrite or mix in an old flange preset.
@@ -464,6 +490,26 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
             child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (_needsConfirmation)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(
+                        !_matchedFlange
+                            ? _tr(
+                                'Dobór ręczny. Wybierz rozmiar i gatunek śruby z dokumentacji. Sprawdź smar i naprężenie.',
+                                'Manual setup. Select size and grade from the joint specification. Check lubricant and stress.')
+                            : !_matchedGrade
+                                ? _tr(
+                                    'Przeniesiono DN i klasę. Sprawdź gatunek śruby, smar i naprężenie.',
+                                    'DN and class imported. Verify bolt grade, lubricant and stress.')
+                                : _tr(
+                                    'Przeniesiono DN, klasę i gatunek. Sprawdź smar i naprężenie.',
+                                    'DN, class and grade imported. Verify lubricant and stress.'),
+                        style: TextStyle(
+                            color: colors.onSurface,
+                            fontWeight: FontWeight.w600),
+                      ),
+                    ),
                   if (_loadFailed || _saveFailed)
                     Material(
                       color: colors.errorContainer,
@@ -619,7 +665,16 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
                             fontSize: 13,
                             height: 1.35)),
                   ]),
-                  if (_reading && !_hasEdited)
+                  if (_needsConfirmation)
+                    FilledButton.icon(
+                      key: const ValueKey('torque-confirm-joint'),
+                      icon: const Icon(Icons.calculate_outlined),
+                      onPressed: () =>
+                          setState(() => _needsConfirmation = false),
+                      label: Text(_tr('Potwierdzam dane i obliczam',
+                          'Confirm inputs and calculate')),
+                    )
+                  else if (_reading && !_hasEdited)
                     Text(_tr('Odczyt ustawień…', 'Loading settings…'))
                   else if (_torqueNm != null)
                     _result()

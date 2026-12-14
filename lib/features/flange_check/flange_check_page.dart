@@ -83,6 +83,99 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
   bool _dirty = false;
   bool _tagError = false;
   bool _sharing = false;
+  bool _writing = false;
+  bool _autoCount = true;
+
+  final _sections = {
+    for (final id in [
+      'summary',
+      'joint',
+      'measure',
+      'gap',
+      'tolerances',
+      'checklist',
+      'notes',
+      'export'
+    ])
+      id: GlobalKey(),
+  };
+
+  void _jump(String id) {
+    if (!mounted || !widget.session.isCurrent) return;
+    FocusScope.of(context).unfocus();
+    _tabs.animateTo(0);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.session.isCurrent) return;
+      final target = _sections[id]?.currentContext;
+      if (target != null) {
+        unawaited(Scrollable.ensureVisible(target,
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOut));
+      }
+    });
+  }
+
+  Widget _sectionPicker() {
+    final e = _draft.evaluate();
+    final count = e.count(CheckVerdict.ok);
+    final items = [
+      (
+        'summary',
+        Icons.fact_check_outlined,
+        protocolVerdictLabel(e.verdict, en: _en)
+      ),
+      (
+        'joint',
+        Icons.assignment_outlined,
+        context.tr(pl: 'Dane połączenia', en: 'Joint data')
+      ),
+      (
+        'measure',
+        Icons.straighten,
+        '${context.tr(pl: 'Pomiary', en: 'Measurements')}  $count/${e.criteria.length}'
+      ),
+      (
+        'gap',
+        Icons.pie_chart_outline,
+        '${context.tr(pl: 'Szczelina', en: 'Gap')}  ${_draft.measurements.enteredGaps.length}/${_draft.measurements.gapPointCount}'
+      ),
+      (
+        'tolerances',
+        Icons.tune,
+        context.tr(pl: 'Tolerancje', en: 'Tolerances')
+      ),
+      (
+        'checklist',
+        Icons.checklist,
+        '${context.tr(pl: 'Montaż', en: 'Assembly')}  ${e.checkedCount}/${e.checklistTotal}'
+      ),
+      ('notes', Icons.notes, context.tr(pl: 'Uwagi', en: 'Notes')),
+      (
+        'export',
+        Icons.save_outlined,
+        context.tr(pl: 'Zapis i PDF', en: 'Save and PDF')
+      ),
+    ];
+    return PopupMenuButton<String>(
+      key: const ValueKey('flange-jump'),
+      tooltip: context.tr(pl: 'Przejdź do sekcji', en: 'Go to section'),
+      icon: const Icon(Icons.format_list_bulleted),
+      onSelected: _jump,
+      itemBuilder: (_) => [
+        for (final (id, icon, title) in items)
+          PopupMenuItem<String>(
+            value: id,
+            key: ValueKey('flange-to-$id'),
+            child: Row(children: [
+              Icon(icon, size: 20),
+              const SizedBox(width: 12),
+              Expanded(child: Text(title)),
+            ]),
+          ),
+      ],
+    );
+  }
+
   String _profileName = '';
 
   /// Zapis historii był uszkodzony (kopia trafi pod
@@ -212,6 +305,8 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
     _gasketType.text = j.gasketType;
     _boltGrade.text = j.boltGrade;
     _boltCount.text = j.boltCount?.toString() ?? '';
+    // A saved number may be a deliberate override, even if it matches today.
+    _autoCount = j.boltCount == null;
     _location.text = j.location;
     _fitter.text = j.fitter;
     _notes.text = d.notes;
@@ -241,14 +336,14 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
     // Wartość spoza zakresu też widać (z błędem pola); uszkodzona — puste.
     String lim(DualLimit l) {
       final v = l.inUnit(u);
-      return v.isFinite && v > 0 ? fmtNum(v, decimals: 4, en: en) : '';
+      return v.isFinite && v > 0 ? fmtNum(v, decimals: 8, en: en) : '';
     }
 
     _tolCenter.text = lim(t.centerline);
     _tolPar.text = lim(t.parallelism);
     _tolRot.text = lim(t.rotation);
     _tolFactor.text = t.gapFactor.isFinite && t.gapFactor > 0
-        ? fmtNum(t.gapFactor, decimals: 2, en: en)
+        ? fmtNum(t.gapFactor, decimals: 8, en: en)
         : '';
   }
 
@@ -267,7 +362,9 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
 
   double? _mm(String text) {
     final v = parseDecimal(text);
-    return v == null ? null : unitToMm(v, _draft.unit);
+    if (v == null) return null;
+    final mm = unitToMm(v, _draft.unit);
+    return mm.isFinite ? mm : null;
   }
 
   /// Zmiana mm ↔ cale. Przy wpisanych pomiarach — tylko za zgodą i z ich
@@ -351,9 +448,9 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
 
   /// Puste pole liczby śrub dostaje wartość z B16.5 po wyborze DN i klasy.
   void _autofillBolts() {
+    if (!_autoCount) return;
     final n = _catalogBolts;
-    if (n == null || _boltCount.text.trim().isNotEmpty) return;
-    _boltCount.text = '$n';
+    _boltCount.text = n?.toString() ?? '';
     _draft = _draft.copyWith(joint: _draft.joint.copyWith(boltCount: () => n));
   }
 
@@ -410,6 +507,13 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
   /// zmieniamy dopiero po udanym zapisie.
   Future<bool> _persist(List<FlangeCheck> list) async {
     if (!widget.session.isCurrent) return false;
+    if (_writing) {
+      _snack(context.tr(
+          pl: 'Trwa zapis. Spróbuj za chwilę.',
+          en: 'Saving. Try again shortly.'));
+      return false;
+    }
+    setState(() => _writing = true);
     try {
       await widget.store.save(list, afterFailedRead: _historyReadFailed);
       if (mounted && widget.session.isCurrent) {
@@ -424,6 +528,8 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
             en: 'Could not save on the phone.'));
       }
       return false;
+    } finally {
+      if (mounted) setState(() => _writing = false);
     }
   }
 
@@ -431,7 +537,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
     if (!widget.session.isCurrent) return;
     if (_draft.joint.tag.trim().isEmpty) {
       setState(() => _tagError = true);
-      _tabs.animateTo(0);
+      _jump('joint');
       Haptic.error();
       _snack(context.tr(
           pl: 'Podaj oznaczenie połączenia (nr linii / kołnierza).',
@@ -517,7 +623,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
       _tagError = false;
       _bind();
     });
-    _tabs.animateTo(0);
+    _jump('summary');
   }
 
   Future<void> _newProtocol() => _openDraft(_newDraft());
@@ -539,7 +645,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
       _tagError = false;
       _bind();
     });
-    _tabs.animateTo(0);
+    _jump('joint');
     final tag = source.joint.tag.trim();
     _snack(tag.isEmpty
         ? context.tr(
@@ -581,7 +687,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
     }
     setState(() {
       _history = restored;
-      if (_draft.id == c.id) _dirty = false;
+      if (identical(_draft, c)) _dirty = false;
     });
   }
 
@@ -603,8 +709,18 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
 
   void _openBoltTorque() {
     if (!widget.session.isCurrent) return;
-    unawaited(Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => const BoltTorqueScreen())));
+    final j = _draft.joint;
+    final matched = _catalogBolts != null && j.boltCount == _catalogBolts;
+    final grade = RegExp(
+            r'^(?:ASTM\s+)?(?:A193\s+)?(B7M|B7|B16)(?:\s*/\s*(?:ASTM\s+)?A194\s+\w+)?$')
+        .firstMatch(j.boltGrade.trim().toUpperCase())
+        ?.group(1);
+    final cls = _asmeClass;
+    unawaited(Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => BoltTorqueScreen.fromJoint(
+            dn: matched ? j.dn : null,
+            cls: matched ? cls : null,
+            grade: grade))));
   }
 
   // ── Budowa ekranu ─────────────────────────────────────────────────────────
@@ -622,9 +738,11 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
         }
       },
       child: Scaffold(
-        appBar: workshopAppBar(context,
+        appBar: workshopAppBar(
+          context,
           title: Text(context.tr(pl: 'Odbiór kołnierza', en: 'Flange check')),
           actions: [
+            _sectionPicker(),
             IconButton(
               key: const ValueKey('flange-new'),
               tooltip: context.tr(pl: 'Nowy protokół', en: 'New protocol'),
@@ -634,9 +752,9 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
           ],
           bottom: TabBar(
             controller: _tabs,
-            indicatorColor: kArc,
-            labelColor: kText,
-            unselectedLabelColor: kTextSec,
+            indicatorColor: context.flangeColor(kArc),
+            labelColor: context.flangeColor(kText),
+            unselectedLabelColor: context.flangeColor(kTextSec),
             tabs: [
               Tab(
                   key: const ValueKey('flange-tab-check'),
@@ -649,10 +767,12 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
             ],
           ),
         ),
-        body: WorkspaceBody(maxWidth: 880, child: TabBarView(
-          controller: _tabs,
-          children: [_checkTab(), _historyTab()],
-        )),
+        body: WorkspaceBody(
+            maxWidth: 880,
+            child: TabBarView(
+              controller: _tabs,
+              children: [_checkTab(), _historyTab()],
+            )),
       ),
     );
   }
@@ -675,6 +795,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
         key: key,
         controller: c,
         maxLines: maxLines,
+        textInputAction: maxLines == 2 ? TextInputAction.done : null,
         minLines: 1,
         textCapitalization: TextCapitalization.sentences,
         onChanged: onChanged,
@@ -718,29 +839,34 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
   Widget _checkTab() {
     final en = _en;
     final e = _draft.evaluate();
-    return ListView(
+    Widget section(String id, Widget child) =>
+        KeyedSubtree(key: _sections[id], child: child);
+    return SingleChildScrollView(
       key: const ValueKey('flange-check-list'),
       padding: _pagePadding,
-      children: [
-        FlangeVerdictBanner(evaluation: e),
-        _jointSection(),
-        _alignmentSection(e, en),
-        _tolerancesSection(en),
-        _checklistSection(e, en),
-        QuoteSection(
-          title: context.tr(pl: 'Uwagi', en: 'Notes'),
-          children: [
-            _textField(
-              _notes,
-              context.tr(pl: 'Uwagi do protokołu', en: 'Protocol notes'),
-              key: const ValueKey('flange-notes'),
-              maxLines: 4,
-              onChanged: (v) => _update(_draft.copyWith(notes: v)),
-            ),
-          ],
-        ),
-        _actionsSection(),
-      ],
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        section('summary', FlangeVerdictBanner(evaluation: e)),
+        section('joint', _jointSection()),
+        section('measure', _alignmentSection(e, en)),
+        section('tolerances', _tolerancesSection(en)),
+        section('checklist', _checklistSection(e, en)),
+        section(
+            'notes',
+            QuoteSection(
+              adaptToDark: true,
+              title: context.tr(pl: 'Uwagi', en: 'Notes'),
+              children: [
+                _textField(
+                  _notes,
+                  context.tr(pl: 'Uwagi do protokołu', en: 'Protocol notes'),
+                  key: const ValueKey('flange-notes'),
+                  maxLines: 4,
+                  onChanged: (v) => _update(_draft.copyWith(notes: v)),
+                ),
+              ],
+            )),
+        section('export', _actionsSection()),
+      ]),
     );
   }
 
@@ -753,6 +879,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
         j.gasketThicknessMm != null && !(j.gasketThicknessMm! > 0);
     final catalog = _catalogBolts;
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Dane połączenia', en: 'Joint data'),
       children: [
         _textField(
@@ -761,6 +888,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
               pl: 'Oznaczenie (nr linii / kołnierza)',
               en: 'Tag (line / flange no.)'),
           key: const ValueKey('flange-tag'),
+          maxLines: 2,
           error: _tagError && j.tag.trim().isEmpty
               ? context.tr(pl: 'Wymagane do zapisu', en: 'Required to save')
               : null,
@@ -804,6 +932,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
           _gasketType,
           context.tr(pl: 'Typ uszczelki', en: 'Gasket type'),
           key: const ValueKey('flange-gasket-type'),
+          maxLines: 2,
           helper: context.tr(
               pl: 'np. spiralna z pierścieniem wewn., płaska 3 mm',
               en: 'e.g. spiral-wound with inner ring, 3 mm sheet'),
@@ -829,6 +958,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
           _boltGrade,
           context.tr(pl: 'Gatunek śrub / nakrętek', en: 'Stud / nut grade'),
           key: const ValueKey('flange-bolt-grade'),
+          maxLines: 2,
           helper: context.tr(
               pl: 'np. A193 B7 / A194 2H', en: 'e.g. A193 B7 / A194 2H'),
           onChanged: (v) => _updateJoint(_draft.joint.copyWith(boltGrade: v)),
@@ -849,9 +979,25 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
           error: boltsInvalid
               ? problemLabel(FlangeDataProblem.boltCount, en: _en)
               : null,
-          onChanged: (v) => _updateJoint(
-              _draft.joint.copyWith(boltCount: () => int.tryParse(v))),
+          onChanged: (v) {
+            _autoCount = v.trim().isEmpty;
+            _updateJoint(
+                _draft.joint.copyWith(boltCount: () => int.tryParse(v)));
+          },
         ),
+        if (catalog != null && catalog != j.boltCount)
+          OutlinedButton.icon(
+            key: const ValueKey('flange-apply-count'),
+            onPressed: () => setState(() {
+              _autoCount = true;
+              _autofillBolts();
+              _dirty = true;
+            }),
+            icon: const Icon(Icons.refresh),
+            label: Text(context.tr(
+                pl: 'Wstaw z tabeli ASME ($catalog)',
+                en: 'Use ASME count ($catalog)')),
+          ),
         const SizedBox(height: 12),
         _textField(
           _location,
@@ -871,8 +1017,8 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
           key: const ValueKey('flange-date'),
           style: OutlinedButton.styleFrom(
             minimumSize: const Size.fromHeight(kMinTapTarget),
-            foregroundColor: kText,
-            side: const BorderSide(color: kBorder),
+            foregroundColor: context.flangeColor(kText),
+            side: BorderSide(color: context.flangeColor(kBorder)),
             alignment: Alignment.centerLeft,
           ),
           onPressed: _pickDate,
@@ -890,10 +1036,11 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
     String line(FlangeCriterion c) =>
         criterionValueLine(_draft, e.of(c), en: en);
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Pomiary osiowania', en: 'Alignment checks'),
       subtitle: context.tr(
-          pl: 'Przed skręceniem, kołnierze w spoczynku. Wg $kPcc1Edition zał. E.',
-          en: 'Before bolting up, flanges at rest. Per $kPcc1Edition Appendix E.'),
+          pl: 'Przed skręceniem, kołnierze w spoczynku. $kPcc1Edition zał. E. Sprawdź wymagania projektu, zwłaszcza przy pompach i sztywnych rurociągach.',
+          en: 'Before bolting up, flanges at rest. $kPcc1Edition Appendix E. Check project requirements, especially at pumps and on stiff piping.'),
       children: [
         SegmentedButton<LengthUnit>(
           showSelectedIcon: false,
@@ -939,8 +1086,10 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
           context.tr(
               pl: 'Szczelina między powierzchniami — punkty po obwodzie',
               en: 'Gap between the faces — points round the circumference'),
-          style: const TextStyle(
-              fontSize: 14.5, fontWeight: FontWeight.w700, color: kText),
+          style: TextStyle(
+              fontSize: 14.5,
+              fontWeight: FontWeight.w700,
+              color: context.flangeColor(kText)),
         ),
         const SizedBox(height: 8),
         SegmentedButton<int>(
@@ -965,10 +1114,30 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
                 en: '0° = top (12 o’clock), then clockwise. For DN ≥ '
                     '$kEightPointMinDn — 8 points (PCC-1 §11.3: ≥ 8 places '
                     'while tightening).'),
-            style: const TextStyle(fontSize: 12, color: kTextMut, height: 1.35),
+            style: TextStyle(
+                fontSize: 12,
+                color: context.flangeColor(kTextMut),
+                height: 1.35),
           ),
         ),
-        _gapGrid(m),
+        Padding(
+            key: _sections['gap'],
+            padding: const EdgeInsets.only(top: 8),
+            child: _gapGrid(m)),
+        if (gapSummary(_draft, en: en) case final summary?)
+          Container(
+            margin: const EdgeInsets.only(top: 10),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(summary,
+                key: const ValueKey('flange-extremes'),
+                style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurface,
+                    fontWeight: FontWeight.w700)),
+          ),
         const SizedBox(height: 12),
         CriterionTile(
           result: e.of(FlangeCriterion.parallelism),
@@ -988,7 +1157,9 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
                 ChoiceRow(
                   key: ValueKey('flange-force-${f.name}'),
                   selected: m.force == f,
-                  color: f == AlignmentForce.light ? kPass : kFail,
+                  color: f == AlignmentForce.light
+                      ? context.flangeColor(kPass)
+                      : context.flangeColor(kFail),
                   label: forceLabel(f, en: en),
                   onTap: () => _updateMeasurements(_draft.measurements.copyWith(
                       force: () => _draft.measurements.force == f ? null : f)),
@@ -1003,7 +1174,12 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
   Widget _gapGrid(FlangeMeasurements m) {
     final n = m.gapPointCount;
     return LayoutBuilder(builder: (context, c) {
-      final cols = c.maxWidth >= 440 ? 4 : 2;
+      final minWidth = MediaQuery.textScalerOf(context).scale(108);
+      final cols = c.maxWidth >= 4 * minWidth + 24
+          ? 4
+          : c.maxWidth >= 2 * minWidth + 8
+              ? 2
+              : 1;
       const gap = 8.0;
       final w = (c.maxWidth - gap * (cols - 1)) / cols;
       return Wrap(
@@ -1049,29 +1225,30 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
         ? (
             context.tr(
                 pl: '$kPcc1Edition zał. E', en: '$kPcc1Edition Appendix E'),
-            kText
+            context.flangeColor(kText)
           )
         : !t.isValid
             ? (
                 context.tr(
                     pl: 'Nieważne — popraw albo przywróć PCC-1',
                     en: 'Invalid — correct or restore PCC-1'),
-                kFail
+                context.flangeColor(kFail)
               )
             : looser.isNotEmpty
                 ? (
                     context.tr(
                         pl: 'Własne — luźniejsze niż PCC-1',
                         en: 'Custom — looser than PCC-1'),
-                    kFail
+                    context.flangeColor(kFail)
                   )
                 : (
                     context.tr(
                         pl: 'Własne (specyfikacja zakładu)',
                         en: 'Custom (plant specification)'),
-                    kWarn
+                    context.flangeColor(kWarn)
                   );
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Tolerancje', en: 'Tolerances'),
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
       children: [
@@ -1089,33 +1266,26 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
           subtitle: Text(
             '${lim(t.centerline)} · ${lim(t.parallelism)} · '
             '${lim(t.rotation)} · '
-            '${t.gapFactorValid ? fmtNum(t.gapFactor, en: en) : '?'} × '
+            '${t.gapFactorValid ? fmtNum(t.gapFactor, decimals: 8, en: en) : '?'} × '
             '${context.tr(pl: 'uszczelka', en: 'gasket')}',
-            style: const TextStyle(fontSize: 12, color: kTextSec),
+            style:
+                TextStyle(fontSize: 12, color: context.flangeColor(kTextSec)),
           ),
           childrenPadding: const EdgeInsets.only(bottom: 12),
           children: [
             Text(
               context.tr(
-                  pl: 'Domyślnie $kPcc1Edition zał. E. Wydanie 2022 przebudowało '
-                      'załącznik — źródła podają te same liczby, ale aplikacja '
-                      'trzyma się wydania 2019. Specyfikacja zakładu bywa '
-                      'ostrzejsza: wpisz jej wartości. Granice w mm i calach są '
-                      'jak w normie (1/16" to nie dokładnie 1,5 mm) — ocena '
-                      'w jednostce pomiaru.',
-                  en: 'Default: $kPcc1Edition Appendix E. The 2022 edition '
-                      'restructured the appendix — sources give the same '
-                      'numbers, but the app follows the 2019 edition. A plant '
-                      'specification may be stricter: enter its values. mm and '
-                      'inch limits are as in the standard (1/16" is not exactly '
-                      '1.5 mm) — judged in the unit measured.'),
-              style:
-                  const TextStyle(fontSize: 12, color: kTextMut, height: 1.35),
+                  pl: 'Domyślnie $kPcc1Edition zał. E. Wpisz wymagania zakładu w jednostce pomiaru. Granice w calach i mm różnią się po przeliczeniu.',
+                  en: 'Defaults follow $kPcc1Edition Appendix E. Enter plant limits in the unit measured. Inch and metric limits differ after conversion.'),
+              style: TextStyle(
+                  fontSize: 12,
+                  color: context.flangeColor(kTextMut),
+                  height: 1.35),
             ),
             const SizedBox(height: 12),
             _numField(
               _tolCenter,
-              criterionTitle(FlangeCriterion.centerline, en: en),
+              context.tr(pl: 'Przesunięcie osi', en: 'Centerline offset'),
               key: const ValueKey('flange-tol-centerline'),
               unit: _unitSuffix,
               error: err(t.centerline),
@@ -1125,7 +1295,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
             const SizedBox(height: 10),
             _numField(
               _tolPar,
-              criterionTitle(FlangeCriterion.parallelism, en: en),
+              context.tr(pl: 'Równoległość', en: 'Parallelism'),
               key: const ValueKey('flange-tol-parallelism'),
               unit: _unitSuffix,
               error: err(t.parallelism),
@@ -1135,7 +1305,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
             const SizedBox(height: 10),
             _numField(
               _tolRot,
-              criterionTitle(FlangeCriterion.rotation, en: en),
+              context.tr(pl: 'Przesunięcie otworów', en: 'Hole offset'),
               key: const ValueKey('flange-tol-rotation'),
               unit: _unitSuffix,
               error: err(t.rotation),
@@ -1145,10 +1315,11 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
             const SizedBox(height: 10),
             _numField(
               _tolFactor,
-              context.tr(
-                  pl: 'Największa szczelina ≤ … × grubość uszczelki',
-                  en: 'Largest gap ≤ … × gasket thickness'),
+              context.tr(pl: 'Mnożnik szczeliny', en: 'Gap factor'),
               key: const ValueKey('flange-tol-factor'),
+              helper: context.tr(
+                  pl: 'Limit szczeliny = mnożnik × grubość uszczelki',
+                  en: 'Gap limit = factor × gasket thickness'),
               unit: '×',
               error: t.gapFactorValid
                   ? null
@@ -1186,6 +1357,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
 
   Widget _checklistSection(FlangeEvaluation e, bool en) {
     return QuoteSection(
+      adaptToDark: true,
       title:
           context.tr(pl: 'Lista kontrolna montażu', en: 'Assembly checklist'),
       subtitle: context.tr(
@@ -1199,8 +1371,10 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
             controlAffinity: ListTileControlAffinity.leading,
             contentPadding: EdgeInsets.zero,
             value: _draft.checked.contains(i),
-            activeColor: kPass,
-            checkColor: Colors.black,
+            activeColor: context.flangeColor(kPass),
+            checkColor: Theme.of(context).brightness == Brightness.dark
+                ? Colors.black
+                : Colors.white,
             onChanged: (v) {
               final next = {..._draft.checked};
               if (v ?? false) {
@@ -1211,11 +1385,12 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
               _update(_draft.copyWith(checked: next));
             },
             title: Text(checklistTitle(i, en: en),
-                style: const TextStyle(
-                    fontSize: 14.5, fontWeight: FontWeight.w600)),
+                style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
             subtitle: Text(checklistHint(i, en: en),
-                style: const TextStyle(
-                    fontSize: 12, color: kTextMut, height: 1.35)),
+                style: TextStyle(
+                    fontSize: 12,
+                    color: context.flangeColor(kTextMut),
+                    height: 1.35)),
           ),
         ExpansionTile(
           key: const ValueKey('flange-defects'),
@@ -1226,7 +1401,8 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
               context.tr(
                   pl: 'PCC-1 zał. D — dopuszczalne rysy i wżery',
                   en: 'PCC-1 Appendix D — allowable scratches and pits'),
-              style: const TextStyle(fontSize: 13.5, color: kTextSec)),
+              style: TextStyle(
+                  fontSize: 13.5, color: context.flangeColor(kTextSec))),
           childrenPadding: const EdgeInsets.only(bottom: 12),
           children: const [DefectDepthTable()],
         ),
@@ -1249,6 +1425,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
 
   Widget _actionsSection() {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Protokół', en: 'Protocol'),
       children: [
         FilledButton.icon(
@@ -1258,10 +1435,10 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
             backgroundColor: kArc,
             foregroundColor: kOnArc,
           ),
-          onPressed: _loading ? null : _save,
+          onPressed: _loading || _writing ? null : _save,
           icon: const Icon(Icons.save_outlined),
           label: Text(context.tr(pl: 'Zapisz protokół', en: 'Save protocol'),
-              style: const TextStyle(fontWeight: FontWeight.w800)),
+              style: TextStyle(fontWeight: FontWeight.w800)),
         ),
         const SizedBox(height: 10),
         Row(
@@ -1301,7 +1478,8 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
 
   Widget _historyTab() {
     if (_loading) {
-      return const Center(child: CircularProgressIndicator(color: kArc));
+      return Center(
+          child: CircularProgressIndicator(color: context.flangeColor(kArc)));
     }
     final sorted = [..._history]
       ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
@@ -1312,7 +1490,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
         if (_historyReadFailed)
           QuoteNotice(
             key: const ValueKey('flange-history-read-failed'),
-            color: kFail,
+            color: context.flangeColor(kFail),
             icon: Icons.report_problem_outlined,
             text: context.tr(
                 pl: 'Nie udało się odczytać zapisanej historii. Przed zapisem '
@@ -1323,7 +1501,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
         else if (_historyDamaged)
           QuoteNotice(
             key: const ValueKey('flange-history-damaged'),
-            color: kFail,
+            color: context.flangeColor(kFail),
             icon: Icons.report_problem_outlined,
             text: context.tr(
                 pl: 'Zapisana historia była częściowo nieczytelna — pokazano to, '
@@ -1343,7 +1521,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
                   en: 'No saved protocols yet. Fill in the protocol and tap '
                       '“Save protocol”.'),
               textAlign: TextAlign.center,
-              style: const TextStyle(color: kTextSec),
+              style: TextStyle(color: context.flangeColor(kTextSec)),
             ),
           ),
         for (final c in sorted)
