@@ -353,6 +353,44 @@ void main() {
     // Nothing was spent: the counter still shows the full day.
     expect(find.textContaining('Pozostało dziś'), findsOneWidget);
   });
+  for (final hygienic in [false, true]) {
+    testWidgets('archiwum pozwala sprawdzić braki lokalnie, BPE=$hygienic', (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final env = _envelope();
+      final result = env['result'] as Map;
+      result['isHygienic'] = hygienic;
+      result['needsUserInput'] = [
+        {'type': 'takeout', 'ask': 'Kolano DN100 90° LR', 'componentId': 'E1'},
+        {'type': 'takeout', 'ask': 'Kolano DN100 45° SR', 'componentId': 'E2'},
+        {'type': 'material', 'ask': 'Materiał DN100?', 'componentId': 'R2'},
+      ];
+      result['uncertainty'] = ['Nieczytelny numer linii'];
+      await tester.runAsync(() => IsoScanDao().insert(IsoScanRecord(
+          id: 'local', name: 'ISO 01', envelopeJson: jsonEncode(env), createdAt: 12345)));
+      await tester.pumpWidget(app(const IsoScannerScreen()));
+      await settle(tester);
+      await tester.ensureVisible(find.text('ISO 01'));
+      await tester.tap(find.text('ISO 01'));
+      await settle(tester);
+      final details = find.byKey(const ValueKey('scan-open-details'));
+      await tester.ensureVisible(details);
+      await tester.tap(details);
+      await settle(tester);
+      expect(find.text('E1 · Kolano DN100 90° LR'), findsOneWidget);
+      expect(find.text('Oś do czoła · 152 mm'), hygienic ? findsNothing : findsOneWidget);
+      expect(find.textContaining('64 mm'), findsNothing);
+      expect(find.text('Sprawdź wymiar w dokumentacji elementu.'), findsNWidgets(hygienic ? 0 : 1));
+      expect(find.text('Nieczytelny numer linii'), findsOneWidget);
+      await tester.tap(find.byTooltip('Zamknij').last);
+      await settle(tester);
+      expect(details, findsOneWidget);
+      expect(find.textContaining('Pozostało dziś'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('pełne archiwum rozróżnia rewizje, arkusze i uszkodzone wpisy',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);

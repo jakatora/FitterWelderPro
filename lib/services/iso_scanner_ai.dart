@@ -24,6 +24,7 @@ import 'package:image/image.dart' as img;
 import '../config/backend_config.dart';
 import '../config/feature_flags.dart';
 import '../data/elbow_takeouts.dart';
+import 'scan_markings.dart';
 import '../i18n/app_language.dart';
 import '../utils/decimal_parse.dart';
 import 'premium_service.dart';
@@ -639,11 +640,6 @@ class AiElevation {
   AiElevation({required this.atId, required this.value, this.elevationMm});
 }
 
-/// A standalone "45" in a question / hint: not part of a longer number, so
-/// `DN450` or a component id like `E-145` never reads as a 45° elbow, while
-/// `45°`, `45 deg` and `elbow45` still do.
-final RegExp _fortyFiveRe = RegExp(r'(?<!\d)45(?!\d)');
-
 class AiNeedsInput {
   final String ask;
   final String? componentId;
@@ -664,65 +660,40 @@ class AiNeedsInput {
         type: j['type'] as String? ?? 'other',
       );
 
-  /// Tries to pull a DN size out of the hint / question — used to look up
-  /// a default take-out value from our own ASME B16.9 table.
-  /// Returns null if no DN can be inferred.
+  late final _text = '${hint ?? ''} $ask';
+  late final _marking = ScanElbowMarking(_text);
+
   int? guessDn() {
-    final text = '${hint ?? ''} $ask'.toLowerCase();
-    final m = RegExp(r'\bdn\s*(\d{2,4})\b').firstMatch(text);
-    if (m != null) return int.tryParse(m.group(1)!);
-    // NPS in inches like 2", 4"
-    final inch = RegExp(r'(\d+(?:[./]\d+)?)\s*"').firstMatch(text);
-    if (inch != null) {
-      final v = double.tryParse(inch.group(1)!.replaceAll('/', '.'));
-      if (v != null) {
-        // Crude inch→DN map for common sizes (parallel arrays — can't use
-        // a const Map<double,…> because double overrides ==).
-        const inches = <double>[
-          0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 6.0, 8.0, 10.0, 12.0,
-        ];
-        const dns = <int>[
-          15, 20, 25, 32, 40, 50, 65, 80, 100, 150, 200, 250, 300,
-        ];
-        for (var i = 0; i < inches.length; i++) {
-          if ((inches[i] - v).abs() < 0.05) return dns[i];
-        }
-      }
-    }
-    return null;
+    final text = normalizeScanSizes(_text);
+    if (RegExp(r'\d\s*[X×*]\s*\d').hasMatch(text)) return null;
+    return scanExplicitSize(text, (inches) => kElbowTakeouts
+        .where((row) => row.npsIn == inches)
+        .firstOrNull?.dn).dn;
   }
 
-  bool get isLongRadius {
-    final t = '${hint ?? ''} $ask'.toLowerCase();
-    return t.contains(' lr') || t.contains('long radius');
-  }
+  bool get isLongRadius => _marking.long;
+  bool get isShortRadius => _marking.short;
+  bool get is45 => _marking.angles.singleOrNull == 45;
 
-  bool get isShortRadius {
-    final t = '${hint ?? ''} $ask'.toLowerCase();
-    return t.contains(' sr') || t.contains('short radius');
-  }
-
-  /// Whether the question is about a 45° elbow.
-  ///
-  /// A plain substring check used to fire on `DN450` or `E-145` and suggest
-  /// the much smaller 45° take-out for a 90° elbow — the fitter would then
-  /// deduct too little and cut the pipe too long.
-  bool get is45 {
-    final t = '${hint ?? ''} $ask';
-    return _fortyFiveRe.hasMatch(t);
-  }
-
-  /// Best-effort suggested take-out in millimetres for this missing input,
-  /// using our offline ASME B16.9 table. Returns null when we can't infer
-  /// either the DN or the elbow style.
+  /// Only a supported elbow may get a local table suggestion. The review
+  /// screen still owns the actual deduction and the fitter's overrides.
   int? suggestedTakeoutMm() {
+    if (type != 'takeout' && type != 'other') return null;
+    final text = _text.toLowerCase();
+    if (RegExp(r'\b(?:sw|socket|thd|threaded|bpe|tee|reducer|flange|valve)\b').hasMatch(text)) return null;
+    if (!RegExp(r'\b(?:elbow|kolan|kolank)').hasMatch(text) &&
+        !(RegExp(r'take[- ]?out').hasMatch(text) && (isShortRadius || isLongRadius))) {
+      return null;
+    }
     final dn = guessDn();
-    if (dn == null) return null;
-    final t = closestByDn(dn);
-    if (is45) return t.lr45;
-    if (isShortRadius) return t.sr90;
-    // Default to long-radius 90°, the common process-piping choice.
-    return t.lr90;
+    if (dn == null || _marking.ambiguousRadius) return null;
+    final row = elbowTakeoutForDn(dn);
+    if (row == null) return null;
+    final angles = _marking.angles;
+    if (angles.length > 1 || angles.any((a) => a != 45 && a != 90)) return null;
+    if (angles.isEmpty && !isLongRadius && !isShortRadius) return null;
+    if (is45) return isShortRadius ? null : row.lr45;
+    return isShortRadius ? row.sr90 : row.lr90;
   }
 }
 
@@ -789,6 +760,31 @@ class AiScanResult {
   bool get isError =>
       error != null ||
       warnings.any((w) => w.toLowerCase().contains('not_an_isometric'));
+
+  /// Never suggest a butt-weld elbow value when the component record
+  /// contradicts the question, even for an archived reading.
+  int? tableHintFor(AiNeedsInput need) {
+    if (isHygienic) return null;
+    final value = need.suggestedTakeoutMm();
+    final id = need.componentId?.trim();
+    if (value == null || id == null || id.isEmpty) return value;
+    final part = components.where((c) => c.id == id).singleOrNull;
+    final angle = need.is45 ? 45 : 90;
+    if (part == null || part.type != 'elbow$angle' ||
+        (part.angleDeg != null && part.angleDeg != angle) ||
+        (part.endType != null && part.endType!.toUpperCase() != 'BW')) {
+      return null;
+    }
+    final label = part.label ?? '';
+    final combined = AiNeedsInput(
+        ask: need.ask, type: need.type, hint: '${need.hint ?? ''} $label');
+    if (combined.guessDn() != need.guessDn() ||
+        combined.isShortRadius != need.isShortRadius ||
+        combined.suggestedTakeoutMm() != value) {
+      return null;
+    }
+    return value;
+  }
 
   List<AiComponent> get welds =>
       components.where((c) => c.isWeld).toList(growable: false);

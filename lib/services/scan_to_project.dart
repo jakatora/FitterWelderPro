@@ -31,6 +31,8 @@
 library;
 
 import '../data/pipe_schedules.dart';
+import '../domain/fitter/size_query.dart';
+import 'scan_markings.dart';
 import '../models/prefab/component_behaviour.dart';
 import '../models/prefab/dim_ref.dart';
 import 'component_classification.dart';
@@ -1779,19 +1781,19 @@ class _SizeLink {
   var a = parse(c.sizeLarge);
   var b = parse(c.sizeSmall);
   if (a == null && b == null) {
-    final t = (c.label ?? '').toUpperCase().replaceAll(',', '.');
+    final t = normalizeScanSizes(c.label ?? '');
     final dn = RegExp(r'DN\s*(\d{1,4})\s*[X×*]\s*(?:DN\s*)?(\d{1,4})')
         .firstMatch(t);
     if (dn != null) {
       a = _knownDn(int.parse(dn.group(1)!));
       b = _knownDn(int.parse(dn.group(2)!));
     } else {
-      const num = r'(\d+(?:\.\d+)?(?:\s+\d+/\d+|/\d+)?)';
+      const num = '($scanNpsNumber)';
       final inch = RegExp('$num\\s*(?:"|”|″)\\s*[X×*]\\s*$num\\s*(?:"|”|″)')
           .firstMatch(t);
       if (inch != null) {
-        a = _dnForInches(_parseInches(inch.group(1)!));
-        b = _dnForInches(_parseInches(inch.group(2)!));
+        a = _dnForInches(parseNpsInches(inch.group(1)!));
+        b = _dnForInches(parseNpsInches(inch.group(2)!));
       }
     }
   }
@@ -3097,10 +3099,17 @@ _AxialTakeout _axialTakeout(
   switch (tool) {
     case 'elbow90':
     case 'elbow45':
-      final marking =
-          '${component.label ?? ''} ${component.type}'.toUpperCase();
-      final isShort =
-          RegExp(r'\bSR\b').hasMatch(marking) || marking.contains('SHORT');
+      final marking = ScanElbowMarking(component.label ?? '');
+      final isShort = marking.short;
+      final referenceAngle = component.angleDeg ?? (tool == 'elbow90' ? 90.0 : 45.0);
+      if (marking.ambiguousRadius ||
+          (tool == 'elbow45' && isShort) ||
+          marking.angles.any((a) => (a - referenceAngle).abs() > kAngleToleranceDeg)) {
+        return const _AxialTakeout.missing(
+          'sprawdź kąt i promień kolana, wpisz wymiar od osi do czoła z karty elementu',
+          'check the elbow angle and radius and enter the centre-to-end dimension from the fitting sheet',
+        );
+      }
       final angle = component.angleDeg;
       final nominal = tool == 'elbow90' ? 90.0 : 45.0;
       if (angle != null &&
@@ -3137,7 +3146,7 @@ _AxialTakeout _axialTakeout(
       if (lr == null) return const _AxialTakeout.missing();
       // Long radius is the process-piping default, but it IS a default — the
       // plan says so out loud instead of hiding it.
-      assumedLongRadius.add(component.id);
+      if (!marking.long) assumedLongRadius.add(component.id);
       return _AxialTakeout.value(lr.toDouble(), 'ASME B16.9 · 90° LR · DN$dn');
     case 'tee':
       final run = ctx.runDn ?? dn;
@@ -3398,28 +3407,18 @@ int? _dnForOd(double od) {
 /// the user is asked.
 int? _parseSizeToDn(String? raw, String sizeNotation) {
   if (raw == null) return null;
-  final text = raw.toUpperCase().replaceAll(',', '.');
+  final text = normalizeScanSizes(raw).replaceAll(',', '.');
+  final explicit = scanExplicitSize(text, _dnForInches);
+  if (explicit.marked) return _knownDn(explicit.dn);
 
-  final dnMatch = RegExp(r'\bDN\s*(\d{1,4})\b').firstMatch(text);
-  if (dnMatch != null) return _knownDn(int.tryParse(dnMatch.group(1)!));
-
-  const number = r'(\d+(?:\s+\d+\s*/\s*\d+|\s*/\s*\d+|\.\d+)?)';
-
-  final inchMatch =
-      RegExp('(?:\\bNPS\\s*)?$number\\s*(?:"|”|″|\\bIN\\b|\\bINCH\\b)')
-          .firstMatch(text);
-  if (inchMatch != null) return _dnForInches(_parseInches(inchMatch.group(1)!));
-
-  final npsMatch = RegExp('\\bNPS\\s*$number').firstMatch(text);
-  if (npsMatch != null) return _dnForInches(_parseInches(npsMatch.group(1)!));
-
+  const number = '($scanNpsNumber)';
   final bare = RegExp('\\b$number').firstMatch(text);
   if (bare == null) return null;
   switch (sizeNotation) {
     case 'DN':
       return _knownDn(int.tryParse(bare.group(1)!.trim()));
     case 'NPS':
-      return _dnForInches(_parseInches(bare.group(1)!));
+      return _dnForInches(parseNpsInches(bare.group(1)!));
     case 'OD':
       final od = double.tryParse(bare.group(1)!.trim());
       return od == null ? null : _dnForOd(od);
@@ -3434,29 +3433,11 @@ int? _knownDn(int? dn) {
   return _rowForDn(dn) == null ? null : dn;
 }
 
-/// Parses `4`, `4.5`, `3/4`, `1 1/2` into inches.
-double? _parseInches(String raw) {
-  final t = raw.trim().replaceAll(RegExp(r'\s*/\s*'), '/');
-  final mixed = RegExp(r'^(\d+)\s+(\d+)/(\d+)$').firstMatch(t);
-  if (mixed != null) {
-    final den = double.parse(mixed.group(3)!);
-    if (den == 0) return null;
-    return double.parse(mixed.group(1)!) + double.parse(mixed.group(2)!) / den;
-  }
-  final frac = RegExp(r'^(\d+)/(\d+)$').firstMatch(t);
-  if (frac != null) {
-    final den = double.parse(frac.group(2)!);
-    if (den == 0) return null;
-    return double.parse(frac.group(1)!) / den;
-  }
-  return double.tryParse(t);
-}
-
 int? _dnForInches(double? inches) {
   if (inches == null) return null;
   for (final row in kPipeWalls) {
-    final nps = _parseInches(row.nps);
-    if (nps != null && (nps - inches).abs() < 0.01) return row.dn;
+    final nps = parseNpsInches(row.nps);
+    if (nps == inches) return row.dn;
   }
   return null;
 }

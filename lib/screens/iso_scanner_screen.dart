@@ -688,11 +688,8 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
 
   /// Bottom-sheet review of AI findings — the key UX moment.
   ///
-  /// For every "missing input" the AI reported (typically a fitting
-  /// take-out it could not read from the drawing), we look up a suggested
-  /// value in our own offline ASME B16.9 / B16.28 table and present it
-  /// with one-tap accept. Hygienic / BPE drawings get a hint about
-  /// orbital welds skipping the take-out catalogue entirely.
+  /// Reopening this summary is local and never submits the drawing again.
+  /// Table hints do not change the cut list.
   Future<void> _showAiReview(AiScanResult result) async {
     await showOwnerBoundBottomSheet<void>(
       context: context,
@@ -729,23 +726,21 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                         const SizedBox(height: 10),
                         Row(
                           children: [
-                            const Icon(Icons.auto_awesome,
-                                color: _kOrange, size: 20),
-                            const SizedBox(width: 8),
-                            Text(
-                              _tr('Wynik analizy AI', 'AI analysis result'),
+                            Expanded(child: Text(
+                              _tr('Szczegóły odczytu', 'Scan details'),
                               style: const TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w800,
                                   color: Color(0xFF203039)),
+                            )),
+                            IconButton(
+                              tooltip: _tr('Zamknij', 'Close'),
+                              icon: const Icon(Icons.close),
+                              onPressed: () => Navigator.pop(ctx),
                             ),
-                            const Spacer(),
-                            // Standard / size-notation pill so the fitter
-                            // immediately sees "is this ASME inch or ISO DN"
-                            // — drives everything downstream.
-                            _StdPill(result: result, tr: _tr),
                           ],
                         ),
+                        Align(alignment: Alignment.centerLeft, child: _StdPill(result: result, tr: _tr)),
                         if (result.isHygienic)
                           Padding(
                             padding: const EdgeInsets.only(top: 8),
@@ -766,8 +761,8 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                                   Expanded(
                                     child: Text(
                                       _tr(
-                                        'Rurociąg sanitarny / BPE wykryty. Spoiny orbitalne — take-outów dla butt-weldów się NIE odejmuje. Sprawdź czystość, purge, Ra powierzchni.',
-                                        'Hygienic / BPE pipework detected. Orbital butt welds carry no take-outs. Mind cleanliness, purge, surface Ra.',
+                                        'Instalacja higieniczna. Sprawdź wymiary w dokumentacji kształtek.',
+                                        'Hygienic pipework. Check dimensions against the fitting data sheets.',
                                       ),
                                       style: const TextStyle(
                                           color: Color(0xFF203039),
@@ -784,12 +779,12 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                         // ── Missing inputs with B16.9 suggestions ────────────
                         if (result.needsUserInput.isNotEmpty) ...[
                           _SectionLabel(
-                            text: _tr('Brakujące wymiary',
-                                'Missing dimensions'),
+                            text: _tr('Do uzupełnienia', 'Missing details'),
                           ),
                           const SizedBox(height: 6),
                           for (final need in result.needsUserInput)
-                            _MissingInputRow(need: need, tr: _tr),
+                            _MissingInputRow(need: need, tr: _tr,
+                                scan: result),
                           const SizedBox(height: 10),
                         ],
 
@@ -1134,13 +1129,21 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
             ),
           ),
         ),
+        if (scan.needsUserInput.isNotEmpty || scan.uncertainty.isNotEmpty ||
+            scan.warnings.isNotEmpty || scan.welds.isNotEmpty || scan.isHygienic) ...[
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            key: const ValueKey('scan-open-details'),
+            icon: const Icon(Icons.notes_outlined),
+            onPressed: _aiBusy ? null : () => _showAiReview(scan),
+            label: Text(_tr('Szczegóły odczytu', 'Scan details')),
+          ),
+        ],
         const SizedBox(height: 8),
         Text(
           _tr(
-              'Poniżej wymiary tak, jak je odczytała AI (ISO z rysunku) — to '
-                  'NIE są długości cięcia. CUT liczy przegląd.',
-              'Below: the dimensions as the AI read them (ISO from the '
-                  'drawing) — NOT cut lengths. The review computes the CUT.'),
+              'Wymiary ISO z rysunku to NIE są długości cięcia. Sprawdź je w przeglądzie.',
+              'ISO dimensions are not cut lengths. Check the cuts in the review.'),
           style: const TextStyle(fontSize: 12.5, height: 1.35, color: _kSec),
         ),
         const SizedBox(height: 8),
@@ -1504,7 +1507,10 @@ class _TitleBlockStrip extends StatelessWidget {
       if (tb.lineNumber != null) (tr('Linia', 'Line'), tb.lineNumber!),
       if (tb.pipeClass != null) (tr('Klasa', 'Class'), tb.pipeClass!),
       if (tb.material != null) (tr('Materiał', 'Material'), tb.material!),
-      if (tb.schedule != null) (tr('Sch', 'Sch'), tb.schedule!),
+      if (tb.schedule != null)
+        ('Sch', tb.schedule!.replaceFirst(
+          RegExp(r'^sch(?:edule)?\.?\s*(?=\d)', caseSensitive: false), '')),
+
       if (tb.designPressure != null) ('P', tb.designPressure!),
       if (tb.designTemperature != null) ('T', tb.designTemperature!),
       if (tb.fluidService != null) (tr('Medium', 'Fluid'), tb.fluidService!),
@@ -1579,7 +1585,8 @@ class _SectionLabel extends StatelessWidget {
   const _SectionLabel({required this.text, this.count});
   @override
   Widget build(BuildContext context) {
-    return Row(
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text(
           text.toUpperCase(),
@@ -1604,12 +1611,14 @@ class _SectionLabel extends StatelessWidget {
 class _MissingInputRow extends StatelessWidget {
   final AiNeedsInput need;
   final String Function(String, String) tr;
-  const _MissingInputRow({required this.need, required this.tr});
+  final AiScanResult scan;
+  const _MissingInputRow({required this.need, required this.tr, required this.scan});
 
   @override
   Widget build(BuildContext context) {
-    final suggested = need.suggestedTakeoutMm();
+    final suggested = scan.tableHintFor(need);
     final dn = need.guessDn();
+    final id = need.componentId?.trim() ?? '';
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.all(10),
@@ -1627,7 +1636,7 @@ class _MissingInputRow extends StatelessWidget {
               const Icon(Icons.help_outline, color: _kOrange, size: 16),
               const SizedBox(width: 6),
               Expanded(
-                child: Text(need.ask,
+                child: Text([if (id.isNotEmpty) id, need.ask].join(' · '),
                     style: const TextStyle(
                         color: Color(0xFF203039),
                         fontSize: 13,
@@ -1646,18 +1655,33 @@ class _MissingInputRow extends StatelessWidget {
             ),
           ],
           if (suggested != null) ...[
-            const SizedBox(height: 6),
-            Padding(
-              padding: const EdgeInsets.only(left: 22),
-              child: Text(
-                '${tr('Tabela', 'Table')}: $suggested mm  ·  ASME B16.9 '
-                    'DN${dn ?? ""}'
-                    '${need.is45 ? " 45°" : need.isShortRadius ? " SR" : " LR"}'
-                    ' — ${tr('ustawisz w przeglądzie', 'set it on the review')}',
-                style: const TextStyle(
-                    color: _kBlue, fontSize: 12, fontWeight: FontWeight.w700),
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFE7F4F0),
+                borderRadius: BorderRadius.circular(10),
               ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(tr('Oś do czoła · $suggested mm', 'Centre to end · $suggested mm'),
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _kOrange)),
+                Text('DN$dn · ${need.is45 ? 45 : 90}° ${need.isShortRadius ? "SR" : "LR"} · ASME B16.9',
+                    style: const TextStyle(fontSize: 13, color: _kSec)),
+                const SizedBox(height: 4),
+                Text(need.isLongRadius || need.isShortRadius
+                    ? tr('Porównaj z kartą kolana przed zatwierdzeniem.',
+                        'Check the fitting sheet before confirming.')
+                    : tr('Przyjęto długi promień. Sprawdź typ kolana.',
+                        'Long radius assumed. Check the elbow type.'),
+                    style: const TextStyle(fontSize: 12, color: _kSec)),
+              ]),
             ),
+          ] else if (!scan.isHygienic && need.type == 'takeout') ...[
+            const SizedBox(height: 8),
+            Text(tr('Sprawdź wymiar w dokumentacji elementu.',
+                'Check the dimension on the fitting sheet.'),
+                style: const TextStyle(color: _kRed, fontSize: 13, fontWeight: FontWeight.w600)),
           ],
         ],
       ),

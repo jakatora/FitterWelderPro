@@ -433,7 +433,39 @@ void main() {
     });
   });
 
+  test('parser odczytu i zestawienia zachowuje ułamki oraz odrzuca sprzeczne DN', () {
+    for (final text in ['1-1/2"', '1½″', 'NPS 1-1/2', '1 1/2 in']) {
+      expect(scanSizeToDn(text, 'NPS'), 40, reason: text);
+    }
+    expect(scanSizeToDn('DN 100 / 2"', 'DN'), isNull);
+    expect(scanSizeToDn('DN 100 / 4"', 'DN'), 100);
+    expect(scanSizeToDn('2.005"', 'NPS'), isNull);
+    expect(scanSizeToDn('DN100x80', 'DN'), isNull);
+    expect(scanSizeToDn('DN100/80', 'DN'), isNull);
+    expect(scanSizeToDn('DN100.5', 'DN'), isNull);
+    expect(scanComponentSizes(_comp('r', 'reducer', label: '2-1/2"×1-1/2"'), 'NPS'), (65, 40));
+  });
+
   group('elbow — pipe — elbow', () {
+    test('sprzeczny promień i SR 45 wymagają wymiaru montera', () {
+      for (final label in ['45° SR', '45° SHORT RADIUS', '45° LR/SR', '45° 3D', '90° LR']) {
+        final plan = planFromScan(_scan(
+          components: [_comp('e', 'elbow45', label: label)],
+          segments: [_seg('s', from: 'e', mm: 900)],
+        ));
+        expect(plan.segments.single.start.takeoutMm, isNull, reason: label);
+        expect(plan.canSave, isFalse);
+      }
+    });
+
+    test('jawne 90 LR nie powoduje ostrzeżenia o domyślnym promieniu', () {
+      final plan = planFromScan(_scan(
+        components: [_comp('e', 'elbow90', label: 'LR 90°')],
+        segments: [_seg('s', from: 'e', mm: 900)],
+      ));
+      expect(plan.segments.single.cutMm, 748);
+      expect(_codes(plan.warnings), isNot(contains(ScanIssueCode.takeoutAssumedLongRadius)));
+    });
     test('two axial ends need no question and CUT is computed', () {
       final plan = planFromScan(_scan(
         components: [_comp('e1', 'elbow90'), _comp('e2', 'elbow90')],

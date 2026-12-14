@@ -59,6 +59,60 @@ void main() {
       expect(need.suggestedTakeoutMm(), 152);
     });
 
+    test('ułamki i zapis NPS oznaczają cały rozmiar, również z myślnikiem', () {
+      for (final (size, dn, value) in const [
+        ('1/2"', 15, 38), ('3/4″', 20, 38), ('1-1/4"', 32, 48),
+        ('1 1/2"', 40, 57), ('1½″', 40, 57), ('2,5"', 65, 95),
+        ('NPS 3 1/2', 90, 133), ('NPS 5', 125, 190), ('24"', 600, 914),
+      ]) {
+        final n = AiNeedsInput(ask: 'Kolano $size LR 90°');
+        expect(n.guessDn(), dn, reason: size);
+        expect(n.suggestedTakeoutMm(), value, reason: size);
+      }
+    });
+
+    test('skaner nie podstawia innego rozmiaru ani domyślnego LR za SR', () {
+      for (final text in [
+        'DN110 LR 90°', 'DN100 45° SR', 'DN100 45° LR/SR',
+        'DN100 22.5° LR', 'DN100 LR 45° / 90°', 'DN100 LR 90° SW',
+        'DN100 / DN80 LR', 'DN100 2" LR', 'DN100 LR 3D', '1/0" LR',
+        '2.04" LR', 'DN100 × 80', 'DN100', 'DN100 45° SR/LR',
+      ]) {
+        expect(AiNeedsInput(ask: 'Kolano $text').suggestedTakeoutMm(), isNull,
+            reason: text);
+      }
+      for (final hint in ['SR 90°', '90SR', 'SR90']) {
+        expect(AiNeedsInput(ask: 'Kolano DN100', hint: hint).suggestedTakeoutMm(), 102);
+      }
+    });
+
+    test('numer elementu, średnica i pytanie o materiał nie są kątem', () {
+      for (final text in ['E-45', 'DN45', 'E45', '45 mm']) {
+        expect(AiNeedsInput(ask: 'Elbow $text').is45, isFalse, reason: text);
+      }
+      expect(AiNeedsInput(ask: 'Elbow E-45 DN100 LR').suggestedTakeoutMm(), 152);
+      expect(AiNeedsInput(ask: 'Materiał kolana DN100 LR?', type: 'material')
+          .suggestedTakeoutMm(), isNull);
+      expect(AiNeedsInput(ask: 'Tee DN100', type: 'takeout').suggestedTakeoutMm(), isNull);
+    });
+
+    test('podpowiedź nie zastępuje wymiaru przy konflikcie z elementem odczytu', () {
+      final need = AiNeedsInput(ask: 'Kolano DN100 90° LR', type: 'takeout', componentId: 'E1');
+      final part = AiComponent(id: 'E1', type: 'elbow90', label: 'LR 90°');
+      expect(AiScanResult(components: [part]).tableHintFor(need), 152);
+      for (final parts in <List<AiComponent>>[
+        [part, part],
+        [AiComponent(id:'E1', type:'elbow90', label:'SR 90°')],
+        [AiComponent(id:'E1', type:'elbow90', label:'DN150')],
+        [AiComponent(id:'E1', type:'elbow90', angleDeg:60)],
+        [AiComponent(id:'E1', type:'elbow90', endType:'SW')],
+        [AiComponent(id:'E1', type:'elbow45')],
+        [AiComponent(id:'E1', type:'tee')],
+      ]) {
+        expect(AiScanResult(components: parts).tableHintFor(need), isNull);
+      }
+    });
+
     test('pytanie bez średnicy nie daje żadnej podpowiedzi', () {
       final need = AiNeedsInput(ask: 'Jaka jest grubość ścianki?');
       expect(need.guessDn(), isNull);
