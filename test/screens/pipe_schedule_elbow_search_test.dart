@@ -29,6 +29,65 @@ Future<void> _big(WidgetTester tester) async {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  for (final screen in [
+    const ElbowTakeoutScreen(),
+    const PipeScheduleScreen()
+  ]) {
+    testWidgets('OD metryczne ASME w ${screen.runtimeType}', (tester) async {
+      await _big(tester);
+      await tester.pumpWidget(_app(screen));
+      await tester.pumpAndSettle();
+      final input = find.byType(TextField);
+      for (final (q, dn) in [
+        ('Ø73', 65),
+        ('Ø323,8', 300),
+        ('Ø457', 450),
+        ('Ø610', 600)
+      ]) {
+        await tester.enterText(input, q);
+        await tester.pumpAndSettle();
+        expect(find.text('DN$dn'), findsOneWidget, reason: q);
+      }
+      await tester.enterText(input, 'Ø323,9');
+      await tester.pumpAndSettle();
+      expect(find.text('DN300'), findsNothing);
+    });
+  }
+
+  testWidgets(
+      'DN300 pokazuje wybór serii i nie zaokrągla pomiaru do jednej z nich',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(_app(const DnMmScreen()));
+    await tester.tap(find.text('OD'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '323,85');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Sprawdź serię'), findsOneWidget);
+    expect(find.text('Ø323,8 mm'), findsOneWidget);
+    expect(find.text('Ø323,9 mm'), findsOneWidget);
+    await tester.tap(find.text('Ø323,9 mm'));
+    await tester.pumpAndSettle();
+    expect(find.text('457 mm'), findsOneWidget);
+    expect(find.textContaining('EN 10253-2'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '609,6');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Poza zakresem'), findsOneWidget);
+    expect(find.text('Ø610 mm'), findsOneWidget);
+    await tester.tap(find.text('Ø610 mm'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Pomiar OD ≈ 609,60 mm'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '609,4');
+    await tester.pumpAndSettle();
+    expect(find.text('Ø610 mm'), findsNothing);
+  });
+
   group('Sch', () {
     testWidgets(
         'wiersz DN ma nazwę dla czytnika, miejsce na dotyk i otwiera szczegóły',
@@ -234,7 +293,7 @@ void main() {
     expect(find.textContaining('DN100'), findsOneWidget);
     await tester.tap(find.textContaining('DN100'));
     await tester.pumpAndSettle();
-    expect(find.text('114.30 mm'), findsOneWidget);
+    expect(find.text('114,3 mm'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.close));
     await tester.pumpAndSettle();
     await tester.enterText(field, '1/2');

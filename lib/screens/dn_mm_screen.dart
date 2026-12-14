@@ -113,6 +113,11 @@ class _DnMmScreenState extends State<DnMmScreen> {
   @override
   Widget build(BuildContext context) {
     final rows = _filter();
+    // An inch OD converted to mm can lie just outside the measurement
+    // window (e.g. 24 in = 609.6 mm). Never label it as an exact match.
+    final near = _mode != _SizeSearch.marking && rows.isEmpty
+        ? b169RowForOd(_measuredOd ?? 0)
+        : null;
     return Scaffold(
       appBar: workshopAppBar(
         context,
@@ -205,6 +210,15 @@ class _DnMmScreenState extends State<DnMmScreen> {
                 if (rows.isNotEmpty) ...[
                   const FitterTableHint(),
                   _table(context, rows),
+                ] else if (near != null) ...[
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Text(context.tr(
+                      pl: 'Poza zakresem ±0,25 mm. Najbliższy wymiar do sprawdzenia w dokumentacji',
+                      en: 'Outside ±0.25 mm. Nearest size to check against the drawing',
+                    )),
+                  ),
+                  _table(context, [near], suggestion: true),
                 ] else
                   Padding(
                       padding: const EdgeInsets.symmetric(vertical: 24),
@@ -221,30 +235,60 @@ class _DnMmScreenState extends State<DnMmScreen> {
     );
   }
 
-  Widget _table(BuildContext context, List<NpsRow> rows) {
+  Widget _table(BuildContext context, List<NpsRow> rows,
+      {bool suggestion = false}) {
+    String seriesText(NpsRow row) {
+      final label = _seriesLabel(context, row.series);
+      if (!suggestion) return label;
+      return context.tr(
+        pl: '$label · Propozycja do sprawdzenia. Pomiar OD ≈ ${_measuredOd!.toStringAsFixed(2).replaceAll(".", ",")} mm.',
+        en: '$label · Check this candidate. Measured OD ≈ ${_measuredOd!.toStringAsFixed(2)} mm.',
+      );
+    }
+
+    String reading(double v) {
+      final text = v.toString().replaceFirst(RegExp(r'\.0$'), '');
+      return context.language == AppLanguage.pl
+          ? text.replaceAll('.', ',')
+          : text;
+    }
+
     String fmt(double v) => v.toStringAsFixed(v % 1 == 0 ? 0 : 2);
     void details(NpsRow r) {
       FocusScope.of(context).unfocus();
       showFitterSizeSheet(
         context,
         title: 'DN ${r.dn} · NPS ${r.nps}',
-        subtitle: _seriesLabel(context, r.series),
+        subtitle: seriesText(r),
         readings: [
           (
             context.tr(
                 pl: 'Średnica zewnętrzna (OD)', en: 'Outside diameter (OD)'),
-            '${fmt(r.odMm)} mm'
+            '${reading(r.odMm)} mm'
           ),
           (
-            context.tr(pl: 'Promień kolana LR (R)', en: 'LR elbow radius (R)'),
-            '${fmt(r.rMm)} mm'
+            switch (r.series) {
+              OdSeries.en1 =>
+                context.tr(pl: 'Promień R · EN 3D', en: 'Radius R · EN 3D'),
+              OdSeries.asme ||
+              OdSeries.asmeAndEn1 =>
+                context.tr(pl: 'Promień R · LR 90°', en: 'Radius R · LR 90°'),
+              _ => context.tr(
+                  pl: 'Promień orientacyjny', en: 'Approximate radius'),
+            },
+            '${r.hasB169Elbows ? '' : '≈ '}${reading(r.rMm)} mm'
           ),
         ],
         note: switch (r.series) {
           OdSeries.en2 || OdSeries.en3 || OdSeries.other => context.tr(
               pl: 'Promień jest orientacyjny dla tej serii. Sprawdź kartę kolana.',
               en: 'The radius is indicative for this series. Check the elbow datasheet.'),
-          _ => null,
+          OdSeries.en1 => context.tr(
+              pl: 'EN 10253-2 · model 3D. Sprawdź oznaczenie kolana na rysunku.',
+              en: 'EN 10253-2 · model 3D. Check the elbow marking on the drawing.'),
+          OdSeries.asme || OdSeries.asmeAndEn1 => context.tr(
+              pl: 'OD wg ASME B36.10M. R to wymiar A kolana LR 90° wg ASME B16.9 w tabeli metrycznej.',
+              en: 'OD per ASME B36.10M. R is dimension A for a 90° LR elbow in the ASME B16.9 metric table.'),
         },
       );
     }
@@ -252,20 +296,13 @@ class _DnMmScreenState extends State<DnMmScreen> {
     void copy(NpsRow r) {
       copyToClipboard(
         context,
-        '${r.nps}  DN${r.dn}  OD ${fmt(r.odMm)} mm  R ${r.hasB169Elbows ? '' : '≈ '}${fmt(r.rMm)} mm · ${_seriesLabel(context, r.series)}',
+        '${r.nps}  DN${r.dn}  OD ${fmt(r.odMm)} mm  R ${r.hasB169Elbows ? '' : '≈ '}${fmt(r.rMm)} mm · ${seriesText(r)}',
         label: 'DN/OD',
       );
     }
 
     final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
     final compact = MediaQuery.sizeOf(context).width < 560 * scale;
-    String odText(NpsRow r) {
-      final number = r.odMm.toString().replaceFirst(RegExp(r'\.0$'), '');
-      return context.language == AppLanguage.pl
-          ? number.replaceAll('.', ',')
-          : number;
-    }
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -289,7 +326,7 @@ class _DnMmScreenState extends State<DnMmScreen> {
                         Text('DN${r.dn} · NPS ${r.nps}',
                             style: Theme.of(context).textTheme.titleMedium),
                         const SizedBox(height: 3),
-                        Text('Ø${odText(r)} mm',
+                        Text('Ø${reading(r.odMm)} mm',
                             style: Theme.of(context)
                                 .textTheme
                                 .titleMedium
@@ -362,12 +399,12 @@ class _DnMmScreenState extends State<DnMmScreen> {
           children: [
             Text(
               context.tr(
-                pl: 'R — promień kolana LR (= wymiar A kolana 90°) wg ASME B16.9 / EN 10253-2 dla serii ASME i EN s.1. '
-                    'Dla EN s.2 / s.3 i „inna” wartość orientacyjna — sprawdź kartę kolana. '
-                    'NPS 3 1/2" to DN90.',
-                en: 'R — LR elbow radius (= dimension A of the 90° elbow) per ASME B16.9 / EN 10253-2 for the ASME and EN s.1 series. '
-                    'For EN s.2 / s.3 and "other" it is indicative only — check the elbow datasheet. '
-                    'NPS 3 1/2" is DN90.',
+                pl: 'Dla ASME podajemy wymiar A kolana LR 90° wg B16.9, dla EN s.1 promień R modelu 3D wg EN 10253-2. '
+                    'Model EN 3D różni się od ASME 3D. Wymiary z tabel metrycznych mogą się różnić od przeliczeń z cali. '
+                    'Dla pozostałych serii sprawdź promień w karcie kolana.',
+                en: 'ASME uses dimension A of a 90° LR elbow per B16.9. EN series 1 uses the radius R of model 3D per EN 10253-2. '
+                    'EN model 3D differs from ASME 3D. Metric tables may differ from inch conversions. '
+                    'For other series check the elbow datasheet.',
               ),
               style: Theme.of(context).textTheme.bodySmall,
             )

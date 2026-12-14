@@ -248,7 +248,7 @@ class _Row extends StatelessWidget {
         readings: [
           if (_elbowOd[e.dn] case final od?)
             (
-              context.tr(pl: 'Średnica zewnętrzna', en: 'Outside diameter'),
+              context.tr(pl: 'OD na końcu kolana', en: 'OD at bevel'),
               '${context.language == AppLanguage.pl ? od.toString().replaceAll(".", ",") : od} mm'
             ),
           (

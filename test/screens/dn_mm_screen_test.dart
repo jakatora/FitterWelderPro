@@ -65,7 +65,7 @@ void main() {
     expect(find.text('60.30'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
-  testWidgets('DN100 → wiersz OD 114.30 z R 152.40 i serią ASME / EN s.1',
+  testWidgets('DN100 → wiersz OD 114.30 z R 152 i serią ASME / EN s.1',
       (tester) async {
     tester.view.physicalSize = const Size(900, 1800);
     tester.view.devicePixelRatio = 1;
@@ -79,7 +79,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('114.30'), findsOneWidget);
-    expect(find.text('152.40'), findsOneWidget);
+    expect(find.text('152'), findsOneWidget);
     expect(find.text('ASME / EN s.1'), findsOneWidget);
     // Pozostałe OD dla DN100 zostają, z oznaczoną serią.
     expect(find.text('104'), findsOneWidget);

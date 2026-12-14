@@ -1,7 +1,40 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cut_list_app/data/nps_dn_od_r.dart';
 
+import 'package:cut_list_app/data/pipe_schedules.dart';
+import 'package:cut_list_app/data/elbow_takeouts.dart';
+import 'package:cut_list_app/domain/fitter/pipe_size_lookup.dart';
+
 void main() {
+  test('Każdy rozmiar Sch ma dokładnie jeden identyczny OD ASME', () {
+    for (final pipe in kPipeWalls) {
+      final match = kNpsTable.singleWhere((r) =>
+          r.dn == pipe.dn &&
+          (r.series == OdSeries.asme || r.series == OdSeries.asmeAndEn1));
+      expect(match.odMm, pipe.od, reason: 'DN${pipe.dn}');
+      expect(odForDn(pipe.dn), pipe.od);
+    }
+  });
+
+  test('R w metrycznej tabeli zgadza się z A kolana LR 90°', () {
+    for (final e in kElbowTakeouts) {
+      final sizes = kNpsTable.where((r) => r.dn == e.dn && r.hasB169Elbows);
+      expect(sizes, isNotEmpty);
+      for (final r in sizes) {
+        expect(r.rMm, e.lr90, reason: 'DN${r.dn} OD ${r.odMm}');
+      }
+    }
+  });
+
+  test('DN300 rozróżnia ASME i EN oraz zachowuje dopasowanie pomiarów', () {
+    expect(odForNps(12), 323.8);
+    expect(b169RowForOd(323.8, toleranceMm: 0)!.series, OdSeries.asme);
+    expect(b169RowForOd(323.9, toleranceMm: 0)!.series, OdSeries.en1);
+    expect(b169RowForOd(609.6)!.dn, 600);
+    expect(b169RowForOd(457.2)!.dn, 450);
+    expect(b169RowForOd(73.03)!.dn, 65);
+  });
+
   group('kNpsTable — spójność DN/NPS/OD wg ASME B36.10', () {
     NpsRow rowForDn(int dn) => kNpsTable.firstWhere((r) => r.dn == dn);
 
@@ -11,15 +44,15 @@ void main() {
       expect(r.nps, '20"');
     });
 
-    test('DN550 → OD 558.8 mm (NPS 22")', () {
+    test('DN550 → OD 559.0 mm (NPS 22")', () {
       final r = rowForDn(550);
-      expect(r.odMm, 558.8);
+      expect(r.odMm, 559.0);
       expect(r.nps, '22"');
     });
 
-    test('DN600 → OD 609.6 mm (NPS 24")', () {
+    test('DN600 → OD 610.0 mm (NPS 24")', () {
       final r = rowForDn(600);
-      expect(r.odMm, 609.6);
+      expect(r.odMm, 610.0);
       expect(r.nps, '24"');
     });
 
@@ -56,18 +89,16 @@ void main() {
       expect(r.dn, 90);
     });
 
-    // Promień kolana ~1,5D (A kolana 90° LR):
-    //   ASME B16.9-2018 Tab. 6.1-1: NPS 1/2 i 3/4 → 38 mm (1.50 in),
-    //                               NPS 12 → 457 mm (18.00 in);
-    //   EN 10253-2:2007 Tab. 11 (model 3D): 21,3 → 38; 26,9 → 38;
-    //                               323,9 → 457.
-    // Tabela miała 28 / 29 / 455 — wartości z żadnej z tych norm.
-    test('R dla 21.3 / 26.9 / 323.9 zgodny z B16.9 i EN 10253-2', () {
+    test('Promienie LR i EN model 3D pochodzą z kolumn metrycznych', () {
       double r(double od) => kNpsTable.singleWhere((x) => x.odMm == od).rMm;
-      expect(r(21.3), closeTo(38.1, 0.1));
-      expect(r(26.9), closeTo(38.1, 0.1));
-      expect(r(323.9), closeTo(457.2, 0.3));
-      expect(r(114.3), closeTo(152.4, 0.1));
+      expect(r(21.3), 38);
+      expect(r(26.9), 38);
+      expect(r(114.3), 152);
+      expect(r(141.3), 190); // 7.5 cala po przeliczeniu dałoby 190,5
+      expect(r(323.8), 457);
+      expect(r(323.9), 457);
+      expect(r(660), 991); // ASME, nie wymiar EN
+      expect(r(864), 1295);
     });
 
     test('b169RowForOd: OD rury → wiersz z kolanami B16.9 / EN 10253', () {

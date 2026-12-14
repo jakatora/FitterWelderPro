@@ -44,7 +44,7 @@ Future<void> showFitterSizeSheet(
           top: false,
           child: ConstrainedBox(
             constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(sheetContext).height * .78),
+                maxHeight: MediaQuery.sizeOf(sheetContext).height * .88),
             child: ListView(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
               shrinkWrap: true,

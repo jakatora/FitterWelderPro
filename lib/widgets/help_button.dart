@@ -364,23 +364,21 @@ final kHelpFitterTools = ScreenHelp(
 );
 
 final kHelpDnMm = ScreenHelp(
-  titlePl: 'Tablica DN ↔ OD (mm) + NPS',
-  titleEn: 'DN ↔ OD (mm) + NPS table',
+  titlePl: 'Średnice rur',
+  titleEn: 'Pipe sizes',
   bodyPl:
-      'Tabela przeliczeniowa nominalna: DN (metryczne), NPS (calowe) i rzeczywista zewnętrzna średnica OD w milimetrach. Szukaj po oznaczeniu, średnicy lub obwodzie zmierzonym taśmą.',
+      'DN i NPS to oznaczenia nominalne. OD to średnica zewnętrzna w milimetrach.',
   bodyEn:
-      'Nominal conversion table: DN (metric), NPS (inch) and actual outside diameter OD in millimetres. Look up a marking, outside diameter or measured circumference.',
+      'DN and NPS are nominal sizes. OD is the outside diameter in millimetres.',
   stepsPl: [
-    HelpStep('🔢', 'Wpisz DN aby znaleźć odpowiednie OD i NPS.'),
-    HelpStep('📐',
-        'Wpisz OD (mm) aby znaleźć najbliższy DN/NPS (tolerancja ±0.25 mm).'),
-    HelpStep('🔍', 'Obwód: zmierz rurę taśmą bez izolacji. OD = obwód / π. Przy kilku wynikach sprawdź serię.'),
+    HelpStep('🔢', 'Wpisz DN lub NPS i sprawdź serię. Dla DN300 tabela ASME B36.10M podaje 323,8 mm, a EN s.1 podaje 323,9 mm.'),
+    HelpStep('📐', 'W trybie OD podaj średnicę. Zakres wyszukiwania ±0,25 mm nie określa tolerancji wykonania. Propozycję spoza zakresu sprawdź na rysunku.'),
+    HelpStep('🔍', 'W trybie Obwód zmierz taśmą rurę bez izolacji. Aplikacja podzieli obwód przez π, aby obliczyć OD.'),
   ],
   stepsEn: [
-    HelpStep('🔢', 'Enter DN to find the corresponding OD and NPS.'),
-    HelpStep(
-        '📐', 'Enter OD (mm) to find the closest DN/NPS (tolerance ±0.25 mm).'),
-    HelpStep('🔍', 'Circumference: measure around the bare pipe. OD = circumference / π. Check the series if several sizes match.'),
+    HelpStep('🔢', 'Enter DN or NPS and check the series. For DN300, ASME B36.10M lists 323.8 mm and EN series 1 lists 323.9 mm.'),
+    HelpStep('📐', 'Enter the diameter in OD mode. The ±0.25 mm search range does not specify manufacturing tolerances. Check any suggestion outside this range against the drawing.'),
+    HelpStep('🔍', 'In Circumference mode, measure around the bare pipe. The app divides the circumference by π to calculate OD.'),
   ],
 );
 
