@@ -16,8 +16,10 @@ import '../utils/decimal_parse.dart';
 class SupportSpan {
   final int dn;
   final String nps;
+
   /// Max spacing for VAPOR / gas / steam service (empty pipe).
   final int vaporMm;
+
   /// Max spacing for WATER (liquid-filled) service.
   final int waterMm;
   const SupportSpan({
@@ -30,26 +32,26 @@ class SupportSpan {
 
 const List<SupportSpan> kSupportSpans = [
   // MSS SP-58 Tab. 4 — water ft / vapor ft → metric column.
-  SupportSpan(dn: 15,  nps: '1/2',   vaporMm: 2400,  waterMm: 2100), //  7 /  8 ft
-  SupportSpan(dn: 20,  nps: '3/4',   vaporMm: 2700,  waterMm: 2100), //  7 /  9 ft
-  SupportSpan(dn: 25,  nps: '1',     vaporMm: 2700,  waterMm: 2100), //  7 /  9 ft
-  SupportSpan(dn: 32,  nps: '1 1/4', vaporMm: 2700,  waterMm: 2100), //  7 /  9 ft
-  SupportSpan(dn: 40,  nps: '1 1/2', vaporMm: 3700,  waterMm: 2700), //  9 / 12 ft
-  SupportSpan(dn: 50,  nps: '2',     vaporMm: 4000,  waterMm: 3000), // 10 / 13 ft
-  SupportSpan(dn: 65,  nps: '2 1/2', vaporMm: 4300,  waterMm: 3400), // 11 / 14 ft
-  SupportSpan(dn: 80,  nps: '3',     vaporMm: 4600,  waterMm: 3700), // 12 / 15 ft
-  SupportSpan(dn: 90,  nps: '3 1/2', vaporMm: 4900,  waterMm: 4000), // 13 / 16 ft
-  SupportSpan(dn: 100, nps: '4',     vaporMm: 5200,  waterMm: 4300), // 14 / 17 ft
-  SupportSpan(dn: 125, nps: '5',     vaporMm: 5800,  waterMm: 4900), // 16 / 19 ft
-  SupportSpan(dn: 150, nps: '6',     vaporMm: 6400,  waterMm: 5200), // 17 / 21 ft
-  SupportSpan(dn: 200, nps: '8',     vaporMm: 7300,  waterMm: 5800), // 19 / 24 ft
-  SupportSpan(dn: 250, nps: '10',    vaporMm: 7900,  waterMm: 6700), // 22 / 26 ft
-  SupportSpan(dn: 300, nps: '12',    vaporMm: 9100,  waterMm: 7000), // 23 / 30 ft
-  SupportSpan(dn: 350, nps: '14',    vaporMm: 9800,  waterMm: 7600), // 25 / 32 ft
-  SupportSpan(dn: 400, nps: '16',    vaporMm: 10700, waterMm: 8200), // 27 / 35 ft
-  SupportSpan(dn: 450, nps: '18',    vaporMm: 11300, waterMm: 8500), // 28 / 37 ft
-  SupportSpan(dn: 500, nps: '20',    vaporMm: 11900, waterMm: 9100), // 30 / 39 ft
-  SupportSpan(dn: 600, nps: '24',    vaporMm: 12800, waterMm: 9800), // 32 / 42 ft
+  SupportSpan(dn: 15, nps: '1/2', vaporMm: 2400, waterMm: 2100), //  7 /  8 ft
+  SupportSpan(dn: 20, nps: '3/4', vaporMm: 2700, waterMm: 2100), //  7 /  9 ft
+  SupportSpan(dn: 25, nps: '1', vaporMm: 2700, waterMm: 2100), //  7 /  9 ft
+  SupportSpan(dn: 32, nps: '1 1/4', vaporMm: 2700, waterMm: 2100), //  7 /  9 ft
+  SupportSpan(dn: 40, nps: '1 1/2', vaporMm: 3700, waterMm: 2700), //  9 / 12 ft
+  SupportSpan(dn: 50, nps: '2', vaporMm: 4000, waterMm: 3000), // 10 / 13 ft
+  SupportSpan(dn: 65, nps: '2 1/2', vaporMm: 4300, waterMm: 3400), // 11 / 14 ft
+  SupportSpan(dn: 80, nps: '3', vaporMm: 4600, waterMm: 3700), // 12 / 15 ft
+  SupportSpan(dn: 90, nps: '3 1/2', vaporMm: 4900, waterMm: 4000), // 13 / 16 ft
+  SupportSpan(dn: 100, nps: '4', vaporMm: 5200, waterMm: 4300), // 14 / 17 ft
+  SupportSpan(dn: 125, nps: '5', vaporMm: 5800, waterMm: 4900), // 16 / 19 ft
+  SupportSpan(dn: 150, nps: '6', vaporMm: 6400, waterMm: 5200), // 17 / 21 ft
+  SupportSpan(dn: 200, nps: '8', vaporMm: 7300, waterMm: 5800), // 19 / 24 ft
+  SupportSpan(dn: 250, nps: '10', vaporMm: 7900, waterMm: 6700), // 22 / 26 ft
+  SupportSpan(dn: 300, nps: '12', vaporMm: 9100, waterMm: 7000), // 23 / 30 ft
+  SupportSpan(dn: 350, nps: '14', vaporMm: 9800, waterMm: 7600), // 25 / 32 ft
+  SupportSpan(dn: 400, nps: '16', vaporMm: 10700, waterMm: 8200), // 27 / 35 ft
+  SupportSpan(dn: 450, nps: '18', vaporMm: 11300, waterMm: 8500), // 28 / 37 ft
+  SupportSpan(dn: 500, nps: '20', vaporMm: 11900, waterMm: 9100), // 30 / 39 ft
+  SupportSpan(dn: 600, nps: '24', vaporMm: 12800, waterMm: 9800), // 32 / 42 ft
 ];
 
 SupportSpan? supportSpanForDn(int dn) {
@@ -106,7 +108,61 @@ int? supportsOnRun(int runMm, int spacingMm) {
 int? runLengthMm(String text) {
   final v = parseDecimal(text);
   if (v == null || !v.isFinite) return null;
-  return (v * 1000).round();
+  final mm = v * 1000;
+  if (!mm.isFinite || mm.abs() >= 9.22e18) return null;
+  return mm.round();
+}
+
+/// Długość do rozkładu podpór. Odmowa zaokrąglenia w dół jest istotna
+/// tuż za granicą przęsła. Wklejone wymiary mogą zawierać jednostkę.
+enum SupportLengthError { invalid, tooLong, fraction }
+
+typedef SupportLength = ({int? mm, SupportLengthError? error});
+
+SupportLength parseSupportLength(String text) {
+  final clean = text.trim().toLowerCase();
+  if (clean.isEmpty) return (mm: null, error: null);
+  final match = RegExp(
+    r'^((?:\d{1,3}(?:\s\d{3})+|\d+)(?:[.,]\d*)?|[.,]\d+)\s*(mm|m)?$',
+  ).firstMatch(clean);
+  if (match == null) return (mm: null, error: SupportLengthError.invalid);
+  final raw = match.group(1)!;
+  final inMm = match.group(2) == 'mm';
+  final value = parseDecimal(raw);
+  if (value == null || value > (inMm ? 500000 : 500)) {
+    return (mm: null, error: SupportLengthError.tooLong);
+  }
+  final parts = raw.split(RegExp('[.,]'));
+  final digits = inMm ? 0 : 3;
+  if (parts.length == 2 &&
+      parts.last.length > digits &&
+      parts.last.substring(digits).contains(RegExp('[1-9]'))) {
+    return (mm: null, error: SupportLengthError.fraction);
+  }
+  final mm = inMm ? value.round() : runLengthMm(raw);
+  if (mm == null || mm < 1) {
+    return (mm: null, error: SupportLengthError.invalid);
+  }
+  return (mm: mm, error: null);
+}
+
+/// Model geometryczny z dwiema podporami skrajnymi. Każdy punkt liczony
+/// od początku, więc zaokrąglenia kolejnych przęseł się nie kumulują.
+class SupportLayout {
+  SupportLayout._(this.positions);
+  final List<int> positions;
+  int get spans => positions.length - 1;
+  int get intermediate => spans - 1;
+  int get shortestMm => positions.last ~/ spans;
+  int get longestMm => (positions.last + spans - 1) ~/ spans;
+
+  static SupportLayout? calculate(int lengthMm, int limitMm) {
+    if (lengthMm < 1 || lengthMm > 500000 || limitMm < 1) return null;
+    final n = supportsOnRun(lengthMm, limitMm)! - 1;
+    return SupportLayout._(List.unmodifiable([
+      for (var i = 0; i <= n; i++) (lengthMm * i + n ~/ 2) ~/ n,
+    ]));
+  }
 }
 
 /// Millimetres shown as metres without hiding significant digits:
@@ -160,8 +216,9 @@ const List<SupportTypeInfo> kSupportTypes = [
     role: SupportRole.guide,
     namePl: 'Prowadnica (guide)',
     nameEn: 'Guide',
-    descPl: 'Pozwala na osiowy ruch (kompensacja), blokuje boczne i obrotowe.',
-    descEn: 'Allows axial movement (expansion), blocks lateral / rotational.',
+    descPl: 'Kieruje ruchem rury. Sprawdź kierunek przesuwu i luzy na rysunku.',
+    descEn:
+        'Directs pipe movement. Check the travel direction and gaps on the drawing.',
     wherePl: 'Wzdłuż odcinków prostych pomiędzy punktami stałymi, '
         'przed i za kompensatorem.',
     whereEn: 'Along straight runs between anchors, before and after expansion '
@@ -171,8 +228,8 @@ const List<SupportTypeInfo> kSupportTypes = [
     role: SupportRole.rest,
     namePl: 'Oparcie / shoe',
     nameEn: 'Resting support / shoe',
-    descPl: 'Przenosi ciężar w dół; rura może się przesuwać po podporze.',
-    descEn: 'Carries weight down; pipe slides freely on the support.',
+    descPl: 'Przenosi ciężar rury. Możliwość przesuwu zależy od zamocowania.',
+    descEn: 'Carries the pipe weight. Travel depends on the restraint details.',
     wherePl: 'Estakady, mosty rurowe, ślizgi nad belką nośną.',
     whereEn: 'Pipe racks, pipe bridges, slides over a support beam.',
   ),
@@ -189,10 +246,13 @@ const List<SupportTypeInfo> kSupportTypes = [
     role: SupportRole.spring,
     namePl: 'Zawieszenie sprężynowe',
     nameEn: 'Spring hanger',
-    descPl: 'Utrzymuje stałe obciążenie podczas ruchu termicznego rury.',
-    descEn: 'Holds a constant load while the pipe moves with temperature.',
+    descPl:
+        'Przejmuje pionowy ruch rury. Siła zależy od skoku w typie zmiennosiłowym, a w stałosiłowym pozostaje prawie stała.',
+    descEn:
+        'Accommodates vertical travel. A variable spring changes force with travel. A constant support maintains nearly constant force.',
     wherePl: 'Linie o znacznym rozszerzeniu termicznym, w pobliżu maszyn.',
-    whereEn: 'Lines with significant thermal expansion, near rotating machinery.',
+    whereEn:
+        'Lines with significant thermal expansion, near rotating machinery.',
   ),
   SupportTypeInfo(
     role: SupportRole.uBolt,
@@ -218,57 +278,35 @@ class PlacementRule {
 
 const List<PlacementRule> kPlacementRules = [
   PlacementRule(
-    'Podpora w odległości ≤ 1 m od każdego kolana / trójnika '
-    'po stronie krótszego ramienia.',
-    'A support within ≤ 1 m of every elbow / tee on the short-arm side.',
+    'Sprawdź numer linii, rewizję izometrii i rysunek podpór. Zaznacz punkty stałe, prowadnice i kierunki ruchu.',
+    'Check the line number, isometric revision and support drawing. Identify anchors, guides and directions of travel.',
   ),
   PlacementRule(
-    'Podpora bezpośrednio za ciężkim zaworem (zasuwa, kulowy DN ≥ 100) '
-    'i przed nim, jeśli pozwala trasa.',
-    'A support immediately downstream of every heavy valve (gate, ball ≥ DN 100) '
-    'and upstream where the route allows.',
+    'Rozstaw tabelaryczny dotyczy prostego poziomego odcinka ze stali o standardowej lub grubszej ściance. Dla pionów, rur cienkościennych, miedzi i tworzyw sprawdź wymagania projektu.',
+    'Tabulated spacing covers straight horizontal runs of standard or heavier steel pipe. Check the project requirements for risers, thin walls, copper and plastics.',
   ),
   PlacementRule(
-    'Punkt stały między dwoma kompensatorami i przed wejściem do aparatu '
-    '(pompa, wymiennik) aby chronić króciec.',
-    'An anchor between any two expansion joints and ahead of a piece of equipment '
-    '(pump, exchanger) to protect the nozzle.',
+    'Przy kolanie lub trójniku sprawdź podparcie obu ramion i odgałęzienia. Nie przenoś automatycznie rozstawu przez zmianę kierunku.',
+    'At an elbow or tee check both legs and the branch. Do not extend the straight-run spacing around a change of direction.',
   ),
   PlacementRule(
-    'Pionowe odcinki: podpora nośna na górze (utrzymanie ciężaru), prowadnice '
-    'wg rysunku podpór — tabela rozstawu MSS / B31.1 dotyczy tylko odcinków '
-    'poziomych.',
-    'Vertical runs: a load-carrying support at the top, guides per the support '
-    'drawing — the MSS / B31.1 spacing table covers horizontal runs only.',
+    'Zawory, kołnierze i inne obciążenia skupione między podporami wykluczają prosty dobór z tabeli. Sprawdź ich podparcie w dokumentacji.',
+    'Valves, flanges and other concentrated loads between supports rule out simple table selection. Check how they are supported in the drawings.',
   ),
   PlacementRule(
-    'Trójnik / odgałęzienie ≥ DN 80: osobna podpora na odgałęzieniu '
-    'w pobliżu pnia, niezależna od głównego rurociągu.',
-    'Branch ≥ DN 80 off a tee: a separate support on the branch near the header, '
-    'independent of the main line.',
+    'Przy kompensatorach i króćcach urządzeń porównaj położenie ograniczników, luzy i kierunki przesuwu z rysunkiem. Zmiany uzgodnij z projektantem.',
+    'At expansion joints and equipment nozzles, check stops, clearances and movement directions against the drawing. Refer changes to the designer.',
   ),
   PlacementRule(
-    'Tabela ASME B31.1 121.5 zakłada już rurę izolowaną wypełnioną wodą — '
-    'zwykła izolacja nie wymaga obniżki rozstawu. Obciążenia skupione między '
-    'podporami (zawory, kołnierze, armatura) wymagają podpory bliżej — tabela '
-    'ich nie obejmuje.',
-    'ASME B31.1 Table 121.5 already assumes insulated pipe filled with water — '
-    'normal insulation needs no spacing reduction. Concentrated loads between '
-    'supports (valves, flanges, specialties) need a closer support — the table '
-    'does not cover them.',
+    'Potwierdź masę medium i izolacji oraz warunki próby wodnej. Dla linii gazowej obciążenie w czasie próby może być inne niż w pracy.',
+    'Confirm fluid and insulation weights and hydrotest conditions. The test load on a gas line may differ from its operating load.',
   ),
   PlacementRule(
-    'Tabela dotyczy rury stalowej o ściance standard i grubszej. Rury '
-    'cienkościenne (5S/10S, sanitarne), miedź i tworzywa mają znacznie '
-    'mniejszy rozstaw — wg ich norm / producenta.',
-    'The table is for standard-wall (and heavier) steel pipe. Thin-wall pipe '
-    '(5S/10S, sanitary tube), copper and plastics need much closer spacing — '
-    'per their own standard / manufacturer.',
+    'Przy podporze sprężynowej sprawdź oznaczenie, przewidziany skok i położenie na zimno według karty producenta i projektu.',
+    'For a spring support, check the tag, specified travel and cold position against the vendor sheet and design.',
   ),
   PlacementRule(
-    'Rurociąg na stali nierdzewnej sanitarnej (food / pharma): unikać '
-    'kontaktu z stalą węglową — używaj wkładek z PTFE lub stali nierdzewnej.',
-    'Sanitary stainless lines (food / pharma): avoid carbon-steel contact — '
-    'use PTFE or stainless inserts.',
+    'Sprawdź materiał stykający się z rurą i przekładki wymagane w projekcie, zwłaszcza dla instalacji ze stali nierdzewnej.',
+    'Check contact materials and specified liners, particularly on stainless steel lines.',
   ),
 ];

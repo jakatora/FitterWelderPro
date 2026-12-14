@@ -3,6 +3,94 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:cut_list_app/data/support_spacing.dart';
 
 void main() {
+  group('Długość i rozkład podpór', () {
+    test('długość w metrach, mm, ze spacjami i jednostką', () {
+      for (final v in [
+        '12,501',
+        '12.5010 m',
+        '12501mm',
+        '12 501 mm',
+        '12\u00a0501,0 MM'
+      ]) {
+        expect(parseSupportLength(v).mm, 12501, reason: v);
+      }
+      expect(parseSupportLength('500').mm, 500000);
+      expect(parseSupportLength('0,001').mm, 1);
+      expect(parseSupportLength(',5').mm, 500);
+      expect(parseSupportLength(''), (mm: null, error: null));
+    });
+    test('odrzuca przekroczenie 500 m i części mm przed zaokrągleniem', () {
+      for (final v in ['500,0004', '500001 mm', '9' * 306, '9' * 309]) {
+        expect(parseSupportLength(v).error, SupportLengthError.tooLong,
+            reason: v);
+      }
+      expect(runLengthMm('9' * 306), isNull);
+      for (final v in [
+        '3.0004',
+        '5,5 mm',
+        '0.000001',
+        '3.00000000000000000001'
+      ]) {
+        expect(parseSupportLength(v).error, SupportLengthError.fraction,
+            reason: v);
+      }
+      for (final v in [
+        '-1',
+        '1 2',
+        '10cm',
+        '0',
+        'NaN',
+        '1.2.3',
+        '1e2',
+        '−2',
+        '-0.1 m'
+      ]) {
+        expect(parseSupportLength(v).error, SupportLengthError.invalid,
+            reason: v);
+      }
+    });
+    test('oba końce, przęsła i brak skumulowanego błędu zaokrąglenia', () {
+      expect(SupportLayout.calculate(6000, 3000)!.positions, [0, 3000, 6000]);
+      expect(SupportLayout.calculate(6001, 3000)!.positions,
+          [0, 2000, 4001, 6001]);
+      expect(SupportLayout.calculate(12501, 3000)!.positions,
+          [0, 2500, 5000, 7501, 10001, 12501]);
+      expect(SupportLayout.calculate(1, 3000)!.positions, [0, 1]);
+      expect(SupportLayout.calculate(0, 3000), isNull);
+      expect(SupportLayout.calculate(10, 0), isNull);
+      expect(SupportLayout.calculate(500001, 3000), isNull);
+    });
+    test('wszystkie średnice, media i zapas po obu stronach granicy przęsła',
+        () {
+      for (final s in kSupportSpans) {
+        for (final water in [true, false]) {
+          for (final margin in [0.0, 10.0]) {
+            final limit = maxSupportSpacingMm(s.dn,
+                liquidFilled: water, ownMarginPct: margin);
+            for (final n in [1, 2, 9, 23]) {
+              for (final delta in [-1, 0, 1]) {
+                final mm = limit * n + delta;
+                final layout = SupportLayout.calculate(mm, limit)!;
+                final p = layout.positions;
+                expect(layout.spans, n + (delta > 0 ? 1 : 0));
+                expect(layout.intermediate, p.length - 2);
+                expect(p.first, 0);
+                expect(p.last, mm);
+                expect(layout.longestMm, lessThanOrEqualTo(limit));
+                expect(
+                    layout.longestMm - layout.shortestMm, lessThanOrEqualTo(1));
+                for (var i = 1; i < p.length; i++) {
+                  expect(p[i] - p[i - 1],
+                      inInclusiveRange(layout.shortestMm, layout.longestMm));
+                }
+              }
+            }
+          }
+        }
+      }
+    });
+  });
+
   group('support spacing table', () {
     test('covers DN15 through DN600', () {
       expect(kSupportSpans.first.dn, 15);

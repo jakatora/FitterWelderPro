@@ -1,513 +1,578 @@
-import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
-import '../widgets/workspace_body.dart';
+import 'package:flutter/services.dart';
 
 import '../data/support_spacing.dart';
 import '../i18n/app_language.dart';
-import '../theme/app_theme.dart' show kTextMut;
 import '../utils/clipboard_helper.dart';
 import '../widgets/number_field.dart';
+import '../widgets/workshop_app_bar.dart';
+import '../widgets/workspace_body.dart';
 
-const _kCard   = Color(0xFFFFFFFF);
-const _kBorder = Color(0xFFD8E3DD);
-const _kOrange = Color(0xFF09695E);
-const _kBlue   = Color(0xFF316781);
-const _kGreen  = Color(0xFF256949);
-const _kRed    = Color(0xFFA63535);
-const _kSec    = Color(0xFF41594F);
-const _kMuted  = kTextMut; // token motywu (kontrast ≥ 4,5:1)
-
-/// Pipe support configuration — spacing calculator + reference + support
-/// types + placement rules. The "must-have" knowledge fitters carry between
-/// projects so they don't re-derive it on every site.
-class SupportConfigScreen extends StatelessWidget {
+class SupportConfigScreen extends StatefulWidget {
   const SupportConfigScreen({super.key});
+  @override
+  State<SupportConfigScreen> createState() => _SupportConfigScreenState();
+}
+
+class _SupportConfigScreenState extends State<SupportConfigScreen> {
+  int _dn = 50;
+  bool _waterFilled = true;
+  bool _ownMargin = false;
+  final _length = TextEditingController();
+  final _scroll = ScrollController();
+  final _tableScroll = ScrollController();
+
+  @override
+  void dispose() {
+    _length.dispose();
+    _scroll.dispose();
+    _tableScroll.dispose();
+    super.dispose();
+  }
+
+  String _tr(String pl, String en) => context.tr(pl: pl, en: en);
+  String get _service =>
+      _waterFilled ? _tr('Woda', 'Water') : _tr('Gaz / para', 'Gas / vapor');
+  String _metres(int mm) =>
+      _tr(formatMmAsMetres(mm).replaceAll('.', ','), formatMmAsMetres(mm));
 
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
       length: 4,
       child: Scaffold(
-        appBar: workshopAppBar(context,
-          title: Text(context.tr(
-              pl: 'Konfiguracja podpór', en: 'Support configuration')),
+        appBar: workshopAppBar(
+          context,
+          title: Text(_tr('Konfiguracja podpór', 'Support configuration')),
           bottom: TabBar(
+            onTap: (_) => FocusScope.of(context).unfocus(),
             isScrollable: true,
+            tabAlignment: TabAlignment.start,
             tabs: [
-              Tab(text: context.tr(pl: 'Kalkulator', en: 'Calculator')),
-              Tab(text: context.tr(pl: 'Tabela MSS', en: 'MSS table')),
-              Tab(text: context.tr(pl: 'Typy', en: 'Types')),
-              Tab(text: context.tr(pl: 'Zasady', en: 'Rules')),
+              Tab(text: _tr('Kalkulator', 'Calculator')),
+              Tab(text: _tr('Tabela MSS', 'MSS table')),
+              Tab(text: _tr('Typy', 'Types')),
+              Tab(text: _tr('Zasady', 'Rules')),
             ],
           ),
         ),
-        body: WorkspaceBody(child: const TabBarView(
+        body: WorkspaceBody(
+            child: TabBarView(
           children: [
-            _CalcTab(),
-            _TableTab(),
-            _TypesTab(),
-            _RulesTab(),
+            _calculator(),
+            Builder(builder: _table),
+            const _TypesTab(),
+            const _RulesTab(),
           ],
         )),
       ),
     );
   }
-}
 
-// ─── CALCULATOR ─────────────────────────────────────────────────────────────
+  String get _scope => _tr(
+        'Tylko prosty, poziomy odcinek stalowy o standardowej lub grubszej ściance, bez obciążeń skupionych między podporami. Przy zaworach, kołnierzach, zmianie kierunku lub odrębnych obliczeniach stosuj projekt.',
+        'Straight horizontal runs of standard or heavier steel pipe without concentrated loads between supports. Follow the design for valves, flanges, changes of direction or calculated spans.',
+      );
 
-class _CalcTab extends StatefulWidget {
-  const _CalcTab();
-  @override
-  State<_CalcTab> createState() => _CalcTabState();
-}
-
-class _CalcTabState extends State<_CalcTab> {
-  int _dn = 50;
-  bool _waterFilled = true;
-
-  /// User's own, non-normative margin (off by default — the table already
-  /// assumes insulated pipe per ASME B31.1 Table 121.5).
-  bool _ownMargin = false;
-  static const double _kOwnMarginPct = 10;
-  final _length = TextEditingController();
-
-  @override
-  void dispose() {
-    _length.dispose();
-    super.dispose();
-  }
-
-  String _tr(String pl, String en) => context.tr(pl: pl, en: en);
-
-  @override
-  Widget build(BuildContext context) {
-    final spacingMm = maxSupportSpacingMm(
-      _dn,
-      liquidFilled: _waterFilled,
-      ownMarginPct: _ownMargin ? _kOwnMarginPct : 0,
-    );
-    final lengthText = _length.text;
-    final lengthMm = runLengthMm(lengthText);
-    // Sanity cap: longest realistic straight pipe run is ~500 m. Larger values
-    // almost always mean a unit slip (mm typed as m) — surface it, don't
-    // silently emit a count of thousands of supports.
-    final lengthErr = lengthText.isEmpty
-        ? null
-        : ((lengthMm == null || lengthMm <= 0)
-            ? _tr('Wpisz > 0', 'Enter > 0')
-            : (lengthMm > 500000
-                ? _tr('Maks. 500 m (sprawdź jednostki)',
-                    'Max 500 m (check units)')
-                : null));
-    final supportCount = (lengthErr == null && lengthMm != null)
-        ? supportsOnRun(lengthMm, spacingMm)
-        : null;
-    final spacingText = formatMmAsMetres(spacingMm);
-    final lengthShown = lengthMm == null ? '' : formatMmAsMetres(lengthMm);
-
-    return ListView(
+  Widget _calculator() {
+    final colors = Theme.of(context).colorScheme;
+    final spacing = maxSupportSpacingMm(_dn,
+        liquidFilled: _waterFilled, ownMarginPct: _ownMargin ? 10 : 0);
+    final input = parseSupportLength(_length.text);
+    final error = switch (input.error) {
+      SupportLengthError.invalid => _tr('Wpisz dodatnią długość w m lub mm.',
+          'Enter a positive length in m or mm.'),
+      SupportLengthError.tooLong =>
+        _tr('Maks. 500 m. Sprawdź jednostkę.', 'Max 500 m. Check the unit.'),
+      SupportLengthError.fraction => _tr('Podaj pełne milimetry, np. 3,001 m.',
+          'Use whole millimetres, e.g. 3.001 m.'),
+      null => null,
+    };
+    final layout =
+        input.mm == null ? null : SupportLayout.calculate(input.mm!, spacing);
+    return SingleChildScrollView(
+      controller: _scroll,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: EdgeInsets.fromLTRB(
-          16, 16, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
-      children: [
-        // ── DN selector ───────────────────────────────────────────────────
-        Text(_tr('ŚREDNICA NOMINALNA', 'NOMINAL DIAMETER'),
-            style: const TextStyle(
-                color: _kMuted,
-                fontSize: 10,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 1)),
-        const SizedBox(height: 8),
+          16, 18, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         DropdownButtonFormField<int>(
-          // Klucz z wartością: zmiana DN z asystenta przebudowuje pole.
           key: ValueKey('support-dn-$_dn'),
           initialValue: _dn,
           isExpanded: true,
           itemHeight: null,
-          items: kSupportSpans
-              .map((s) => DropdownMenuItem(
-                    value: s.dn,
-                    child: Text('DN${s.dn}  (NPS ${s.nps}")'),
-                  ))
-              .toList(),
-          onChanged: (v) => setState(() => _dn = v ?? 50),
-        ),
-        const SizedBox(height: 14),
-
-        // ── Service ───────────────────────────────────────────────────────
-        Text(_tr('CZYNNIK', 'SERVICE'),
-            style: const TextStyle(
-                color: _kMuted,
-                fontSize: 10,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 1)),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: _Choice(
-                label: _tr('Ciecz / pełna', 'Liquid / full'),
-                selected: _waterFilled,
-                onTap: () => setState(() => _waterFilled = true),
-                color: _kBlue,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _Choice(
-                label: _tr('Gaz / para', 'Gas / vapor'),
-                selected: !_waterFilled,
-                onTap: () => setState(() => _waterFilled = false),
-                color: _kOrange,
-              ),
-            ),
+          decoration: InputDecoration(
+              labelText: _tr('Średnica nominalna', 'Nominal diameter')),
+          items: [
+            for (final s in kSupportSpans)
+              DropdownMenuItem(
+                  value: s.dn, child: Text('DN${s.dn}  (NPS ${s.nps}")')),
           ],
+          onChanged: (v) {
+            if (v != null) setState(() => _dn = v);
+          },
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
+        Row(children: [
+          Expanded(child: _choice(true, _tr('Woda', 'Water'))),
+          const SizedBox(width: 8),
+          Expanded(child: _choice(false, _tr('Gaz / para', 'Gas / vapor'))),
+        ]),
         SwitchListTile.adaptive(
           contentPadding: EdgeInsets.zero,
-          dense: true,
           value: _ownMargin,
           onChanged: (v) => setState(() => _ownMargin = v),
-          title: Text(
-            _tr('Własny zapas −10 % (nie z normy)',
-                'Own margin −10 % (not from the standard)'),
-            style: const TextStyle(fontSize: 13),
-          ),
+          title: Text(_tr('Własny zapas −10%', 'Own margin −10%'),
+              style:
+                  const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
           subtitle: Text(
-            _tr(
-                'Tabela B31.1 121.5 zakłada już rurę izolowaną — izolacja nie '
-                    'wymaga obniżki. Zapas to Twoja decyzja, nie wymóg normy.',
-                'B31.1 Table 121.5 already assumes insulated pipe — insulation '
-                    'needs no reduction. The margin is your call, not a code '
-                    'requirement.'),
-            style: const TextStyle(fontSize: 11, color: _kMuted),
-          ),
+              _tr('Opcjonalne zmniejszenie rozstawu',
+                  'Optional spacing reduction'),
+              style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant)),
         ),
-        const SizedBox(height: 14),
-
-        // ── Optional length ───────────────────────────────────────────────
-        Text(_tr('DŁUGOŚĆ LINII (opcjonalnie)', 'LINE LENGTH (optional)'),
-            style: const TextStyle(
-                color: _kMuted,
-                fontSize: 10,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 1)),
-        const SizedBox(height: 8),
+        const SizedBox(height: 6),
         TextField(
+          key: const ValueKey('support-length'),
           controller: _length,
           keyboardType: numberKeyboard(),
-          inputFormatters: numberInputFormatters(),
+          // Zachowaj błędny wklejony wymiar w polu, aby stary wynik zniknął.
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[^\r\n]+'))
+          ],
+          textInputAction: TextInputAction.done,
           decoration: InputDecoration(
-            labelText: _tr('Długość prostego odcinka', 'Straight run length'),
-            suffixText: 'm',
-            errorText: lengthErr,
+            labelText: _length.text.trim().toLowerCase().endsWith('mm')
+                ? _tr('Długość (mm)', 'Length (mm)')
+                : _tr('Długość (m)', 'Length (m)'),
+            hintText: _tr('np. 12,5 lub 12500 mm', 'e.g. 12.5 or 12500 mm'),
+            errorText: error,
+            errorMaxLines: 3,
+            suffixIcon: _length.text.isEmpty
+                ? null
+                : IconButton(
+                    key: const ValueKey('support-clear'),
+                    tooltip: _tr('Wyczyść długość', 'Clear length'),
+                    onPressed: () => setState(_length.clear),
+                    icon: const Icon(Icons.close),
+                  ),
           ),
           onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 18),
-
-        // ── RESULT ────────────────────────────────────────────────────────
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: _kCard,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: _kOrange.withValues(alpha: 0.4)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(_tr('Maks. rozstaw', 'Max. spacing'),
-                        style: const TextStyle(color: _kSec, fontSize: 13)),
-                  ),
-                  _CopyValue(
-                    value: spacingMm.toString(),
-                    label: 'DN$_dn ${_waterFilled ? "water" : "vapor"}',
-                    suffix: ' mm',
-                    color: _kOrange,
-                    big: true,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '$spacingText m',
-                style: const TextStyle(color: _kMuted, fontSize: 12),
-              ),
-              if (supportCount != null) ...[
-                const Divider(height: 18, color: _kBorder),
-                Row(
+        const SizedBox(height: 14),
+        if (error == null)
+          Card(
+            margin: EdgeInsets.zero,
+            child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Expanded: na wąskim telefonie etykieta się zawija
-                    // zamiast wypychać liczbę poza ekran.
-                    Expanded(
-                      child: Text(
-                          _tr('Liczba podpór na linii', 'Supports on the run'),
-                          style: const TextStyle(color: _kSec, fontSize: 13)),
-                    ),
-                    _CopyValue(
-                      value: supportCount.toString(),
-                      label: 'supports',
-                      suffix: _tr(' szt.', ' pcs'),
-                      color: _kGreen,
-                      big: true,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  _tr(
-                      '⌈$lengthShown m ÷ $spacingText m⌉ + 1 (pierwsza)',
-                      '⌈$lengthShown m ÷ $spacingText m⌉ + 1 (start)'),
-                  style: const TextStyle(color: _kMuted, fontSize: 11),
-                ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: _kBlue.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: _kBlue.withValues(alpha: 0.3)),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Icon(Icons.info_outline, size: 16, color: _kBlue),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  _tr(
-                    'MSS SP-58 Tab. 4 (dawniej SP-69) / ASME B31.1 Tab. 121.5: '
-                    'rura stalowa ścianka standard i grubsza, odcinek poziomy, '
-                    '≤ 400 °C. Nie dotyczy obciążeń skupionych (zawory, '
-                    'kołnierze) ani rur cienkościennych (5S/10S, sanitarne), '
-                    'miedzi i tworzyw. Wiążący rozstaw podaje stress engineer.',
-                    'MSS SP-58 Table 4 (formerly SP-69) / ASME B31.1 Table '
-                    '121.5: standard-wall and heavier steel pipe, horizontal '
-                    'run, ≤ 400 °C. Not for concentrated loads (valves, '
-                    'flanges) or thin-wall pipe (5S/10S, sanitary), copper or '
-                    'plastics. The binding spacing is set by the stress engineer.',
-                  ),
-                  style: const TextStyle(color: _kSec, fontSize: 12, height: 1.4),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _Choice extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  final Color color;
-  const _Choice({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    required this.color,
-  });
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: kMinInteractiveDimension),
-        alignment: Alignment.center,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-        decoration: BoxDecoration(
-          color: selected ? color.withValues(alpha: 0.14) : _kCard,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: selected ? color : _kBorder,
-            width: selected ? 1.5 : 1,
-          ),
-        ),
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: selected ? color : _kSec,
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CopyValue extends StatelessWidget {
-  final String value;
-  final String label;
-  final String suffix;
-  final Color color;
-  final bool big;
-  const _CopyValue({
-    required this.value,
-    required this.label,
-    required this.suffix,
-    required this.color,
-    this.big = false,
-  });
-  @override
-  Widget build(BuildContext context) {
-    return CopyOnLongPress(
-      value: value,
-      label: label,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.baseline,
-        textBaseline: TextBaseline.alphabetic,
-        children: [
-          Text(value,
-              style: TextStyle(
-                  color: color,
-                  fontSize: big ? 22 : 16,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: -0.3)),
-          Text(suffix,
-              style: TextStyle(
-                  color: color, fontSize: 13, fontWeight: FontWeight.w700)),
-        ],
-      ),
-    );
-  }
-}
-
-// ─── TABLE ──────────────────────────────────────────────────────────────────
-
-class _TableTab extends StatelessWidget {
-  const _TableTab();
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Container(
-          margin: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          decoration: BoxDecoration(
-            color: _kCard,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: _kBorder),
-          ),
-          child: Row(
-            children: [
-              const SizedBox(width: 70,
-                  child: Text('DN / NPS',
-                      style: TextStyle(
-                          color: _kMuted,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800))),
-              Expanded(
-                child: Text(context.tr(pl: 'GAZ / PARA', en: 'GAS / VAPOR'),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                        color: _kOrange,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.5)),
-              ),
-              Expanded(
-                child: Text(context.tr(pl: 'CIECZ', en: 'LIQUID'),
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                        color: _kBlue,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.5)),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(8, 4, 8, 16),
-            itemCount: kSupportSpans.length,
-            itemBuilder: (_, i) {
-              final s = kSupportSpans[i];
-              return Container(
-                margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-                decoration: BoxDecoration(
-                  color: _kCard,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: _kBorder),
-                ),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 70,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('DN${s.dn}',
-                              style: const TextStyle(
-                                  color: Color(0xFF203039),
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w800)),
-                          Text('${s.nps}"',
-                              style: const TextStyle(
-                                  color: _kMuted, fontSize: 11)),
-                        ],
+                    Text('DN$_dn  ·  $_service${_ownMargin ? '  ·  −10%' : ''}',
+                        style: TextStyle(
+                            color: colors.primary,
+                            fontWeight: FontWeight.w700)),
+                    _metric(
+                        _tr('Limit rozstawu', 'Spacing limit'), spacing, 'mm'),
+                    if (layout == null)
+                      Text(
+                          _tr('Wpisz długość, aby zobaczyć liczbę i położenie podpór.',
+                              'Enter the length to see the support count and positions.'),
+                          style: TextStyle(
+                              color: colors.onSurfaceVariant, fontSize: 13))
+                    else ...[
+                      const Divider(height: 8),
+                      _metric(_tr('Podpory łącznie', 'Total supports'),
+                          layout.positions.length, _tr('szt.', 'pcs')),
+                      Text(
+                          _tr('Na końcach 2  ·  Pośrednie ${layout.intermediate}',
+                              'End supports 2  ·  Intermediate ${layout.intermediate}'),
+                          style: TextStyle(
+                              color: colors.onSurfaceVariant, fontSize: 13)),
+                      const SizedBox(height: 12),
+                      _preview(layout),
+                      const SizedBox(height: 12),
+                      FilledButton.icon(
+                        key: const ValueKey('support-open'),
+                        onPressed: () => _openPlan(layout, spacing),
+                        icon: const Icon(Icons.straighten),
+                        label: Text(_tr('Pokaż odległości', 'View positions')),
                       ),
-                    ),
-                    _Cell(value: s.vaporMm, color: _kOrange,
-                        label: 'DN${s.dn} vapor'),
-                    _Cell(value: s.waterMm, color: _kBlue,
-                        label: 'DN${s.dn} water'),
+                      TextButton.icon(
+                        key: const ValueKey('support-copy'),
+                        onPressed: () =>
+                            copyToClipboard(context, _report(layout, spacing)),
+                        icon: const Icon(Icons.copy_rounded, size: 18),
+                        label: Text(_tr('Kopiuj zestawienie', 'Copy summary')),
+                      ),
+                    ],
                   ],
-                ),
-              );
-            },
+                )),
           ),
-        ),
-      ],
+        const SizedBox(height: 12),
+        Text(_tr('Rozstaw orientacyjny', 'Indicative spacing'),
+            style: TextStyle(
+                color: colors.onSurface, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 4),
+        Text(_scope,
+            style: TextStyle(
+                color: colors.onSurfaceVariant, fontSize: 13, height: 1.4)),
+        const SizedBox(height: 8),
+        Text(
+            _tr('MSS SP-58 (2018), tab. 4. Dla wspólnych średnic zobacz też ASME B31.1 (2022), tab. 121.5-1, do 400 °C. Potwierdź masę medium, izolację i dopuszczalne ugięcie w projekcie.',
+                'MSS SP-58 (2018), Table 4. For shared sizes see also ASME B31.1 (2022), Table 121.5-1, up to 400 °C. Confirm fluid weight, insulation and permitted sag in the design.'),
+            style: TextStyle(
+                color: colors.onSurfaceVariant, fontSize: 12, height: 1.4)),
+      ]),
     );
   }
-}
 
-class _Cell extends StatelessWidget {
-  final int value;
-  final Color color;
-  final String label;
-  const _Cell({required this.value, required this.color, required this.label});
-  @override
-  Widget build(BuildContext context) {
+  Widget _choice(bool water, String label) {
+    final colors = Theme.of(context).colorScheme;
+    final selected = water == _waterFilled;
+    return Semantics(
+        selected: selected,
+        child: OutlinedButton.icon(
+          key: ValueKey(water ? 'support-water' : 'support-gas'),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+            foregroundColor: selected ? colors.onPrimary : colors.onSurface,
+            backgroundColor: selected ? colors.primary : colors.surface,
+            side: BorderSide(
+                color: selected ? colors.primary : colors.outlineVariant),
+          ),
+          onPressed: () => setState(() => _waterFilled = water),
+          icon: Icon(
+              selected
+                  ? Icons.check
+                  : water
+                      ? Icons.water_drop_outlined
+                      : Icons.air,
+              size: 18),
+          label: Text(label,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 14)),
+        ));
+  }
+
+  Widget _metric(String label, int n, String unit) {
+    final colors = Theme.of(context).colorScheme;
+    return Row(children: [
+      Expanded(
+          flex: 10,
+          child: Text(label,
+              style: TextStyle(fontSize: 14, color: colors.onSurfaceVariant))),
+      const SizedBox(width: 6),
+      Flexible(
+          flex: n >= 10000 ? 13 : 10,
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: CopyOnLongPress(
+                value: '$n',
+                label: label,
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text('$n',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 22,
+                            color: colors.primary)),
+                    Text(' $unit',
+                        style: TextStyle(color: colors.primary, fontSize: 13))
+                  ],
+                )),
+          )),
+    ]);
+  }
+
+  String _range(SupportLayout layout) => layout.shortestMm == layout.longestMm
+      ? '${layout.longestMm} mm'
+      : '${layout.shortestMm}–${layout.longestMm} mm';
+
+  Widget _preview(SupportLayout layout) {
+    final colors = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+          color: colors.primaryContainer,
+          borderRadius: BorderRadius.circular(10)),
+      child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: DefaultTextStyle.merge(
+            style: TextStyle(
+                color: colors.onPrimaryContainer,
+                fontSize: 13,
+                fontWeight: FontWeight.w600),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Wrap(spacing: 8, children: [
+                Text(_tr(
+                    'Przęsła (${layout.spans})', 'Spans (${layout.spans})')),
+                Text(_range(layout)),
+              ]),
+              if (layout.spans <= 12) ...[
+                const SizedBox(height: 8),
+                ExcludeSemantics(
+                    child: Stack(alignment: Alignment.topCenter, children: [
+                  Padding(
+                      padding: const EdgeInsets.fromLTRB(7, 3, 7, 0),
+                      child: Container(
+                          height: 4, color: colors.onPrimaryContainer)),
+                  Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        for (final _ in layout.positions)
+                          Flexible(
+                              child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Icon(Icons.change_history,
+                                      size: 15,
+                                      color: colors.onPrimaryContainer))),
+                      ]),
+                ])),
+              ],
+              const SizedBox(height: 4),
+              Row(children: [
+                const Text('0 m'),
+                Expanded(
+                    child: Text('${_metres(layout.positions.last)} m',
+                        textAlign: TextAlign.end)),
+              ]),
+            ]),
+          )),
+    );
+  }
+
+  String _report(SupportLayout layout, int limit) {
+    final positions = layout.positions;
+    return [
+      _tr('Wstępny rozkład podpór', 'Preliminary support layout'),
+      'DN$_dn · $_service · ${positions.last} mm',
+      _tr('Limit rozstawu $limit mm', 'Spacing limit $limit mm') +
+          (_ownMargin ? _tr(' (własny zapas −10%)', ' (own margin −10%)') : ''),
+      _tr('Podpory łącznie ${positions.length}, w tym 2 skrajne',
+          'Total supports ${positions.length} including 2 end supports'),
+      _tr('Przęsła (${layout.spans}) · ${_range(layout)}',
+          'Spans (${layout.spans}) · ${_range(layout)}'),
+      _tr('Nr | od początku [mm] | od poprzedniej [mm]',
+          'No. | from start [mm] | from previous [mm]'),
+      for (var i = 0; i < positions.length; i++)
+        '${i + 1} | ${positions[i]} | ${i == 0 ? "—" : positions[i] - positions[i - 1]}',
+      'MSS SP-58 (2018), ${_tr("tab. 4", "Table 4")}',
+      _scope,
+      _tr('Przed montażem sprawdź rysunek podpór.',
+          'Check the support drawing before installation.'),
+    ].join('\n');
+  }
+
+  void _openPlan(SupportLayout layout, int limit) {
+    FocusScope.of(context).unfocus();
+    final positions = layout.positions;
+    final report = _report(layout, limit);
+    final colors = Theme.of(context).colorScheme;
+    Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (page) => Scaffold(
+              appBar: workshopAppBar(page,
+                  title: Text(_tr('Odległości podpór', 'Support positions')),
+                  actions: [
+                    IconButton(
+                      key: const ValueKey('support-plan-copy'),
+                      tooltip: _tr('Kopiuj zestawienie', 'Copy summary'),
+                      onPressed: () => copyToClipboard(page, report),
+                      icon: const Icon(Icons.copy_rounded),
+                    ),
+                  ]),
+              body: WorkspaceBody(
+                  child: Column(children: [
+                if (MediaQuery.sizeOf(page).height >= 380)
+                  Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                      child: Text(
+                          'DN$_dn  ·  $_service  ·  ${_metres(positions.last)} m${_ownMargin ? '  ·  −10%' : ''}',
+                          style: TextStyle(
+                              color: colors.primary,
+                              fontWeight: FontWeight.w700))),
+                Container(
+                  color: colors.surfaceContainerHighest,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  child: Row(children: [
+                    const SizedBox(width: 44, child: Text('#')),
+                    Expanded(
+                        child: Text(_tr('Od początku', 'From start'),
+                            textAlign: TextAlign.end)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                        child: Text(_tr('Przęsło', 'Span'),
+                            textAlign: TextAlign.end)),
+                  ]),
+                ),
+                Expanded(
+                    child: ListView.builder(
+                  key: const ValueKey('support-plan-list'),
+                  padding: EdgeInsets.only(
+                      bottom: 24 + MediaQuery.viewPaddingOf(page).bottom),
+                  itemCount: positions.length + 1,
+                  itemBuilder: (_, i) {
+                    if (i == positions.length) {
+                      return Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Text(_scope));
+                    }
+                    final pos = positions[i];
+                    final edge = i == 0 || i == positions.length - 1;
+                    return Container(
+                      color: edge ? colors.primaryContainer : colors.surface,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 4),
+                      child: DefaultTextStyle.merge(
+                          style: TextStyle(
+                              fontSize: 14,
+                              color: edge
+                                  ? colors.onPrimaryContainer
+                                  : colors.onSurface),
+                          child: Row(children: [
+                            SizedBox(width: 44, child: Text('${i + 1}')),
+                            Expanded(
+                                child: Align(
+                                    alignment: Alignment.centerRight,
+                                    child: CopyOnLongPress(
+                                        value: '$pos',
+                                        child: Text('$pos mm',
+                                            key:
+                                                ValueKey('support-position-$i'),
+                                            textAlign: TextAlign.end,
+                                            style: const TextStyle(
+                                                fontWeight:
+                                                    FontWeight.w800))))),
+                            const SizedBox(width: 10),
+                            Expanded(
+                                child: Text(
+                                    i == 0
+                                        ? '—'
+                                        : '${pos - positions[i - 1]} mm',
+                                    textAlign: TextAlign.end)),
+                          ])),
+                    );
+                  },
+                )),
+                SafeArea(
+                    top: false,
+                    child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Text(
+                            _tr('Układ orientacyjny. Sprawdź rysunek podpór.',
+                                'Indicative layout. Check the support drawing.'),
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                fontSize: 12,
+                                color: colors.onSurfaceVariant)))),
+              ])),
+            )));
+  }
+
+  Widget _table(BuildContext tab) {
+    final colors = Theme.of(context).colorScheme;
+    return Column(children: [
+      if (MediaQuery.sizeOf(tab).height >= 420)
+        Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Text(
+                _tr('Wybierz rozstaw, aby ustawić DN i medium w kalkulatorze. Wartości bez zapasu.',
+                    'Select a spacing to set size and service in the calculator. Values exclude margin.'),
+                style:
+                    TextStyle(fontSize: 13, color: colors.onSurfaceVariant))),
+      Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(children: [
+            const Expanded(
+                child: Text('DN / NPS', textAlign: TextAlign.center)),
+            Expanded(
+                child: Text(_tr('Woda', 'Water'), textAlign: TextAlign.center)),
+            Expanded(
+                child: Text(_tr('Gaz / para', 'Gas / vapor'),
+                    textAlign: TextAlign.center)),
+          ])),
+      Expanded(
+          child: ListView.builder(
+        controller: _tableScroll,
+        padding: EdgeInsets.fromLTRB(
+            12, 0, 12, 24 + MediaQuery.viewPaddingOf(tab).bottom),
+        itemCount: kSupportSpans.length,
+        itemBuilder: (_, index) {
+          final s = kSupportSpans[index];
+          return Card(
+            margin: const EdgeInsets.only(bottom: 6),
+            clipBehavior: Clip.antiAlias,
+            child: Row(children: [
+              Expanded(
+                  child: Column(children: [
+                Text('DN${s.dn}',
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                Text('${s.nps}"',
+                    style: TextStyle(
+                        color: colors.onSurfaceVariant, fontSize: 13)),
+              ])),
+              for (final water in [true, false]) _cell(tab, s, water),
+            ]),
+          );
+        },
+      )),
+    ]);
+  }
+
+  Widget _cell(BuildContext tab, SupportSpan s, bool water) {
+    final colors = Theme.of(context).colorScheme;
+    final value = water ? s.waterMm : s.vaporMm;
+    final active = _dn == s.dn && _waterFilled == water;
+    final service =
+        water ? _tr("Woda", "Water") : _tr("Gaz / para", "Gas / vapor");
     return Expanded(
-      child: CopyOnLongPress(
-        value: value.toString(),
-        label: label,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Column(
-            children: [
+        child: Semantics(
+      button: true,
+      selected: active,
+      label: 'DN${s.dn} · $service',
+      child: Material(
+        color: active ? colors.primaryContainer : Colors.transparent,
+        child: CopyOnLongPress(
+          key: ValueKey('support-table-${s.dn}-${water ? "water" : "gas"}'),
+          value: '$value',
+          label: 'DN${s.dn} $service',
+          onTap: () {
+            FocusScope.of(tab).unfocus();
+            setState(() {
+              _dn = s.dn;
+              _waterFilled = water;
+            });
+            if (_scroll.hasClients) _scroll.jumpTo(0);
+            DefaultTabController.of(tab).animateTo(0);
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 3),
+            child: Column(children: [
               Text('$value mm',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                      color: color,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800)),
-              Text('${(value / 1000).toStringAsFixed(1)} m',
+                      fontSize: value >= 10000 &&
+                              MediaQuery.sizeOf(context).width < 360
+                          ? 12
+                          : 13,
+                      fontWeight: FontWeight.w700,
+                      color:
+                          active ? colors.onPrimaryContainer : colors.primary)),
+              Text('${_metres(value)} m',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
-                      color: _kSec, fontSize: 11, fontWeight: FontWeight.w600)),
-            ],
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: active
+                          ? colors.onPrimaryContainer
+                          : colors.onSurfaceVariant)),
+            ]),
           ),
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -517,6 +582,7 @@ class _TypesTab extends StatelessWidget {
   const _TypesTab();
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     final isPl = context.language == AppLanguage.pl;
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
@@ -525,9 +591,9 @@ class _TypesTab extends StatelessWidget {
           margin: const EdgeInsets.only(bottom: 10),
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: _kCard,
+            color: colors.surface,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: _kBorder),
+            border: Border.all(color: colors.outlineVariant),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -535,20 +601,22 @@ class _TypesTab extends StatelessWidget {
               Row(
                 children: [
                   Container(
-                    width: 36, height: 36,
+                    width: 36,
+                    height: 36,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color: _kOrange.withValues(alpha: 0.14),
+                      color: colors.primary.withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: Icon(_iconFor(t.role), size: 20, color: _kOrange),
+                    child:
+                        Icon(_iconFor(t.role), size: 20, color: colors.primary),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
                       isPl ? t.namePl : t.nameEn,
-                      style: const TextStyle(
-                          color: Color(0xFF203039),
+                      style: TextStyle(
+                          color: colors.onSurface,
                           fontSize: 15,
                           fontWeight: FontWeight.w800),
                     ),
@@ -558,19 +626,22 @@ class _TypesTab extends StatelessWidget {
               const SizedBox(height: 10),
               Text(
                 isPl ? t.descPl : t.descEn,
-                style: const TextStyle(color: _kSec, fontSize: 13, height: 1.4),
+                style: TextStyle(
+                    color: colors.onSurfaceVariant, fontSize: 13, height: 1.4),
               ),
               const SizedBox(height: 8),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.place_outlined, size: 14, color: _kBlue),
+                  Icon(Icons.place_outlined, size: 14, color: colors.primary),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
                       isPl ? t.wherePl : t.whereEn,
-                      style: const TextStyle(
-                          color: _kMuted, fontSize: 11, height: 1.4),
+                      style: TextStyle(
+                          color: colors.onSurfaceVariant,
+                          fontSize: 13,
+                          height: 1.4),
                     ),
                   ),
                 ],
@@ -584,12 +655,18 @@ class _TypesTab extends StatelessWidget {
 
   IconData _iconFor(SupportRole r) {
     switch (r) {
-      case SupportRole.anchor: return Icons.anchor;
-      case SupportRole.guide:  return Icons.swap_horiz;
-      case SupportRole.rest:   return Icons.crop_landscape;
-      case SupportRole.hanger: return Icons.vertical_align_top;
-      case SupportRole.spring: return Icons.expand;
-      case SupportRole.uBolt:  return Icons.u_turn_left;
+      case SupportRole.anchor:
+        return Icons.anchor;
+      case SupportRole.guide:
+        return Icons.swap_horiz;
+      case SupportRole.rest:
+        return Icons.crop_landscape;
+      case SupportRole.hanger:
+        return Icons.vertical_align_top;
+      case SupportRole.spring:
+        return Icons.expand;
+      case SupportRole.uBolt:
+        return Icons.u_turn_left;
     }
   }
 }
@@ -600,16 +677,18 @@ class _RulesTab extends StatelessWidget {
   const _RulesTab();
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     final isPl = context.language == AppLanguage.pl;
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
       children: [
         Text(
           context.tr(
-            pl: 'Zasady umieszczania podpór, na które patrzy odbiorca:',
-            en: 'Support placement rules a QA inspector looks for:',
+            pl: 'Co sprawdzić przed montażem i odbiorem',
+            en: 'Checks before installation and inspection',
           ),
-          style: const TextStyle(color: _kSec, fontSize: 13, height: 1.45),
+          style: TextStyle(
+              color: colors.onSurfaceVariant, fontSize: 13, height: 1.45),
         ),
         const SizedBox(height: 12),
         ...kPlacementRules.asMap().entries.map((e) {
@@ -619,23 +698,24 @@ class _RulesTab extends StatelessWidget {
             margin: const EdgeInsets.only(bottom: 8),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: _kCard,
+              color: colors.surface,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: _kBorder),
+              border: Border.all(color: colors.outlineVariant),
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Container(
-                  width: 24, height: 24,
+                  width: 32,
+                  height: 32,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: _kOrange.withValues(alpha: 0.14),
+                    color: colors.primary.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text('${i + 1}',
-                      style: const TextStyle(
-                          color: _kOrange,
+                      style: TextStyle(
+                          color: colors.primary,
                           fontSize: 12,
                           fontWeight: FontWeight.w800)),
                 ),
@@ -643,10 +723,8 @@ class _RulesTab extends StatelessWidget {
                 Expanded(
                   child: Text(
                     isPl ? r.pl : r.en,
-                    style: const TextStyle(
-                        color: Color(0xFF203039),
-                        fontSize: 13,
-                        height: 1.45),
+                    style: TextStyle(
+                        color: colors.onSurface, fontSize: 13, height: 1.45),
                   ),
                 ),
               ],
@@ -657,14 +735,14 @@ class _RulesTab extends StatelessWidget {
         Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: _kRed.withValues(alpha: 0.08),
+            color: colors.error.withValues(alpha: 0.08),
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: _kRed.withValues(alpha: 0.35)),
+            border: Border.all(color: colors.error.withValues(alpha: 0.35)),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Icon(Icons.warning_amber_rounded, color: _kRed, size: 18),
+              Icon(Icons.warning_amber_rounded, color: colors.error, size: 18),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -676,7 +754,10 @@ class _RulesTab extends StatelessWidget {
                         'layout is on the support drawing and in the stress-analysis '
                         'report.',
                   ),
-                  style: const TextStyle(color: _kSec, fontSize: 12, height: 1.4),
+                  style: TextStyle(
+                      color: colors.onSurfaceVariant,
+                      fontSize: 12,
+                      height: 1.4),
                 ),
               ),
             ],
