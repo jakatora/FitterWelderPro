@@ -46,6 +46,20 @@ void main() {
               points: pts, material: mat, method: method, odMm: od, wallMm: t)
           .amps;
 
+  test('Punkt z uszkodzonej tabeli nie daje prądu dla rury bez światła', () {
+    const invalid = PipeStartPoint(
+        material: 'SS', method: 'TIG_WIRE', odMm: 6, wallMm: 3, amps: 80);
+    expect(
+        pipeStartCurrent(
+                points: [invalid],
+                material: 'SS',
+                method: 'TIG_WIRE',
+                odMm: 6,
+                wallMm: 3)
+            .hasResult,
+        isFalse);
+  });
+
   test('ta sama rura: kalkulator = lista „Startowe” (każdy punkt)', () {
     expect(pts, isNotEmpty);
     for (final p in pts) {

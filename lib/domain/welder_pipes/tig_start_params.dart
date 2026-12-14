@@ -152,7 +152,7 @@ PipeCurrent pipeStartCurrent({
   required double odMm,
   required double wallMm,
 }) {
-  if (!(odMm > 0) || !(wallMm > 0)) {
+  if (!odMm.isFinite || !wallMm.isFinite || odMm <= 2 * wallMm || wallMm <= 0) {
     return const PipeCurrent(null, PipeCurrentSource.none);
   }
   List<PipeStartPoint> group(String m) =>
@@ -164,8 +164,8 @@ PipeCurrent pipeStartCurrent({
   // pewniejsza jest nierdzewna tej samej rury / 0,9 — i nigdy mniej niż SS.
   final ss = _fromPoints(group('SS'), odMm, wallMm);
   final ssAsCs = ss.hasResult
-      ? PipeCurrent(ss.amps! * kStainlessToCarbonCurrent,
-          PipeCurrentSource.fromStainless)
+      ? PipeCurrent(
+          ss.amps! * kStainlessToCarbonCurrent, PipeCurrentSource.fromStainless)
       : null;
   // Własny punkt CS zostaje zawsze (lista „Startowe” pokazuje tę samą
   // liczbę) — nawet gdy seed jest sprzeczny z SS (np. 219 × 6: CS 220 A,

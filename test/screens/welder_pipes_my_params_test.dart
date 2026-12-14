@@ -45,7 +45,8 @@ WeldParam _param(String id, String method,
       updatedAt: 1,
     );
 
-Future<void> _pump(WidgetTester tester, {AppLanguage lang = AppLanguage.pl}) async {
+Future<void> _pump(WidgetTester tester,
+    {AppLanguage lang = AppLanguage.pl}) async {
   tester.view.physicalSize = const Size(1200, 4000);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -84,6 +85,65 @@ void main() {
         }
       });
 
+  testWidgets(
+      'Nowy wpis przejmuje wymiary, wymaga prądu i zachowuje precyzję po edycji notatki',
+      (tester) async {
+    await seed(tester, []);
+    await _pump(tester);
+    Finder field(String name) => find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.labelText == name,
+        );
+    await tester.enterText(field('Średnica zewnętrzna rury OD [mm]'), '50,85');
+    await tester.enterText(field('Grubość ścianki t [mm]'), '1,655');
+    await _openMyParams(tester, 'Moje parametry');
+    await tester.tap(find.text('Dodaj'));
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<TextField>(field('Średnica rury OD [mm]'))
+            .controller!
+            .text,
+        '50,85');
+    expect(tester.widget<TextField>(field('Ampery [A]')).controller!.text,
+        isEmpty);
+    await tester.enterText(field('Średnica rury OD [mm]'), '3');
+    await tester.tap(find.text('Zapisz'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('cieńsza niż połowa'), findsOneWidget);
+    expect((await tester.runAsync(() => WeldParamDao().listAll()))!, isEmpty);
+    await tester.enterText(field('Średnica rury OD [mm]'), '50,85');
+    await tester.enterText(field('Ampery [A]'), '61,75');
+    await tester.enterText(field('Gaz na palnik [L/min]'), '7,25');
+    await tester.enterText(field('Ilość otworów wylotowych'), '');
+    await _openMyParams(tester, 'Zapisz');
+    await tester.tap(find.textContaining('Ø50.85 × t1.655'));
+    await tester.pumpAndSettle();
+    await tester.enterText(field('Notatka (opcjonalnie)'), 'test 15');
+    await _openMyParams(tester, 'Zapisz zmiany');
+    final saved =
+        (await tester.runAsync(() => WeldParamDao().listAll()))!.single;
+    expect(saved.diameterMm, 50.85);
+    expect(saved.wallThicknessMm, 1.655);
+    expect(saved.amps, 61.75);
+    expect(saved.torchGasLpm, 7.25);
+    expect(saved.purgeLpm, 0);
+    expect(saved.note, 'test 15');
+    final search = find.byKey(const ValueKey('pipe-search'));
+    await tester.enterText(search, '50,85 × 1,655');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Ø50.85 × t1.655'), findsOneWidget);
+    await tester.enterText(search, '50,85 × 1,66');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Ø50.85 × t1.655'), findsNothing);
+    expect(find.text('Brak pasujących parametrów.'), findsOneWidget);
+    await tester.enterText(search, '15 test TIG');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Usuń'));
+    await tester.pumpAndSettle();
+    await _openMyParams(tester, 'Usuń');
+    expect((await tester.runAsync(() => WeldParamDao().listAll()))!, isEmpty);
+  });
+
   test('0 = nie podano → „—"; wartość > 0 z jednostką', () {
     expect(weldParamValue(0, 1), '—');
     expect(weldParamValue(0, 1, unit: ' L/min'), '—');
@@ -113,15 +173,13 @@ void main() {
     expect(find.text('Zatwierdzone'), findsNothing);
     await _openMyParams(tester, 'Moje parametry');
 
-    expect(find.text('MMA (elektroda otulona) | CS | Ø— × t5.00'),
-        findsOneWidget);
+    expect(
+        find.text('MMA (elektroda otulona) | CS | Ø— × t5.00'), findsOneWidget);
     expect(find.text('MIG/MAG | CS | Ø60.3 × t5.00'), findsOneWidget);
     expect(find.text('Inny proces | DUPLEX | Ø— × t5.00'), findsOneWidget);
     expect(find.textContaining('Ø0.0'), findsNothing);
     expect(find.textContaining('0.0 L/min'), findsNothing);
-    expect(
-        find.textContaining(
-            'Elektroda: —  |  Palnik: —  |  Purge: —'),
+    expect(find.textContaining('Elektroda: —  |  Palnik: —  |  Purge: —'),
         findsNWidgets(2));
     expect(find.textContaining('Palnik: 14.0 L/min'), findsOneWidget);
     expect(find.textContaining(r'\n'), findsNothing,

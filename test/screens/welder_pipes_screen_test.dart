@@ -101,8 +101,7 @@ void main() {
       }
       await tester.pumpAndSettle();
       expect(
-          find.textContaining(
-              'Amps: 60 A\nElectrode: Ø1.0 | Torch: 6–8 L/min'),
+          find.textContaining('Amps: 60 A\nElectrode: Ø1.0 | Torch: 6–8 L/min'),
           findsOneWidget);
       expect(find.textContaining('the WPS / project specification is binding'),
           findsOneWidget);
@@ -121,7 +120,8 @@ void main() {
       expect(find.text('WZ8 (WZr8)'), findsOneWidget);
     });
 
-    testWidgets('CS dostaje więcej prądu niż SS (ta sama rura)', (tester) async {
+    testWidgets('CS dostaje więcej prądu niż SS (ta sama rura)',
+        (tester) async {
       await _pumpTall(tester, const WelderPipesScreen());
       await tester.enterText(_field('Wall thickness t [mm]'), '3');
       await tester.pumpAndSettle();
@@ -152,15 +152,12 @@ void main() {
     });
 
     testWidgets('PL: zdanie o WPS po polsku', (tester) async {
-      await _pumpTall(tester, const WelderPipesScreen(),
-          lang: AppLanguage.pl);
-      expect(
-          find.text('Wynik pomocniczy — wiąże WPS / specyfikacja projektu.'),
+      await _pumpTall(tester, const WelderPipesScreen(), lang: AppLanguage.pl);
+      expect(find.text('Wynik pomocniczy — wiąże WPS / specyfikacja projektu.'),
           findsOneWidget);
     });
 
-    testWidgets('aluminium: WZ8 biała, WP zielona (ISO 6848)',
-        (tester) async {
+    testWidgets('aluminium: WZ8 biała, WP zielona (ISO 6848)', (tester) async {
       await _pumpTall(tester, const WelderPipesScreen());
       await tester.tap(find.text('SS (stainless)'));
       await tester.pumpAndSettle();
@@ -197,6 +194,95 @@ void main() {
   });
 
   group('Rury spawacza — Gazy', () {
+    testWidgets(
+        'AMP i Gazy dotyczą tej samej rury, przepływ nie znika po odwiedzeniu zapisów',
+        (tester) async {
+      await _pumpTall(tester, const WelderPipesScreen());
+      await tester.enterText(_field('Pipe OD [mm]'), '114,3');
+      await tester.enterText(_field('Wall thickness t [mm]'), '2,15');
+      await _openGasTab(tester);
+      await tester.enterText(_field('Section length to purge L [mm]'), '1000');
+      await tester.enterText(_field('Internal gas flow Q [L/min]'), '10');
+      await tester.enterText(_field('Volume changes N'), '8');
+      await tester.pumpAndSettle();
+      expect(find.text('7 min 37 s'), findsOneWidget);
+      expect(find.text('Gas before welding ≈ 76.027 L'), findsOneWidget);
+      await tester.tap(find.byType(SwitchListTile));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('≈ 9.5 ppm'), findsOneWidget);
+      await tester.tap(find.byType(SwitchListTile));
+      await tester.pumpAndSettle();
+      expect(find.text('7 min 37 s'), findsOneWidget);
+      await tester.tap(find.text('My parameters'));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await flushTestDatabase(tester);
+      }
+      await tester.pumpAndSettle();
+      await _openGasTab(tester);
+      expect(find.text('7 min 37 s'), findsOneWidget);
+      await tester.enterText(_field('Pipe OD [mm]'), '50,8');
+      await tester.tap(find.text('AMP'));
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await flushTestDatabase(tester);
+      }
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(_field('Pipe OD [mm]')).controller!.text,
+          '50,8');
+    });
+
+    testWidgets(
+        'Brak wylotów, błędna geometria albo brak przepływu blokuje zegar',
+        (tester) async {
+      await _pumpTall(tester, const WelderPipesScreen());
+      await _openGasTab(tester);
+      Future<void> invalid(String label, String value) async {
+        await tester.enterText(_field(label), value);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Start timer (pre-purge)'));
+        await tester.pump();
+        expect(WeldTimerService.instance.running, isFalse);
+      }
+
+      await invalid('Number of holes (pcs)', '0');
+      expect(find.textContaining('Check the outlets'), findsOneWidget);
+      expect(find.text('2 min 15 s'), findsNothing);
+      expect(find.textContaining('≈ 521 ppm'), findsNothing);
+      await tester.enterText(_field('Number of holes (pcs)'), '2');
+      await invalid('Pipe OD [mm]', '4');
+      expect(find.textContaining('≈ 521 ppm'), findsNothing);
+      await tester.enterText(_field('Pipe OD [mm]'), '60.3');
+      await invalid('Internal gas flow Q [L/min]', '');
+      expect(find.textContaining('≈ 521 ppm'), findsNothing);
+      await invalid('Internal gas flow Q [L/min]', '0.0001');
+      expect(find.textContaining('24 h'), findsOneWidget);
+    });
+
+    testWidgets(
+        'Wybór pozycji Ø32 × 3 z listy prowadzi do tych samych wymiarów i prądu',
+        (tester) async {
+      await _pumpTall(tester, const WelderPipesScreen());
+      await tester.tap(find.text('Starter'));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await flushTestDatabase(tester);
+      }
+      await tester.pumpAndSettle();
+      await tester.enterText(_field('Search starter AMP'), 'Ø32,0 x 3');
+      await tester.pumpAndSettle();
+      expect(find.byType(ListTile), findsOneWidget);
+      await tester.tap(find.textContaining('Ø32.0 × t3.00'));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await flushTestDatabase(tester);
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('95 A'), findsOneWidget);
+      await _openGasTab(tester);
+      expect(find.textContaining('ID 26.0 mm'), findsOneWidget);
+    });
+
     testWidgets('N = 6 → ≈ 521 ppm O₂ i ostrzeżenie o analizatorze',
         (tester) async {
       await _pumpTall(tester, const WelderPipesScreen());
@@ -209,8 +295,7 @@ void main() {
       expect(find.textContaining('≈ 521 ppm'), findsOneWidget);
       expect(find.textContaining('AWS D18.2 sample: level 6 (500 ppm)'),
           findsOneWidget);
-      expect(
-          find.text('Time is indicative — verify with an O₂ analyser.'),
+      expect(find.text('Time is indicative — verify with an O₂ analyser.'),
           findsOneWidget);
 
       await tester.enterText(_field('Volume changes N'), '10');
@@ -222,8 +307,7 @@ void main() {
 
     testWidgets('PL: czas orientacyjny — zweryfikuj analizatorem O₂',
         (tester) async {
-      await _pumpTall(tester, const WelderPipesScreen(),
-          lang: AppLanguage.pl);
+      await _pumpTall(tester, const WelderPipesScreen(), lang: AppLanguage.pl);
       await tester.tap(find.text('Gazy'));
       await tester.pumpAndSettle();
       expect(find.text('Czas orientacyjny — zweryfikuj analizatorem O₂.'),
@@ -239,7 +323,8 @@ void main() {
       await tester.tap(find.text('Use calculated flow'));
       await tester.pumpAndSettle();
       expect(
-          tester.widget<TextField>(_field('Internal gas flow Q [L/min]'))
+          tester
+              .widget<TextField>(_field('Internal gas flow Q [L/min]'))
               .controller!
               .text,
           '1.1');
@@ -247,11 +332,14 @@ void main() {
       expect(find.textContaining('close to the comfort limit'), findsNothing);
       expect(find.textContaining('outlet velocity (indicator): 2.03 m/s'),
           findsOneWidget);
-      expect(find.text('Guidance only — the WPS / project specification is binding.'),
+      expect(
+          find.text(
+              'Guidance only — the WPS / project specification is binding.'),
           findsOneWidget);
     });
 
-    testWidgets('minutnik pre-purge → WeldTimerService (alarm), nie lokalny '
+    testWidgets(
+        'minutnik pre-purge → WeldTimerService (alarm), nie lokalny '
         'Timer', (tester) async {
       await _pumpTall(tester, const WelderPipesScreen());
       await _openGasTab(tester);

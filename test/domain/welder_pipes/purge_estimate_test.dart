@@ -6,6 +6,33 @@ import 'package:cut_list_app/data/heat_tint.dart';
 import 'package:cut_list_app/domain/welder_pipes/purge_estimate.dart';
 
 void main() {
+  test('Purge — zapotrzebowanie gazu i czas bez zaokrąglania objętości', () {
+    final p = estimatePipePurge(
+        odMm: 114.3, wallMm: 2.15, lengthMm: 1000, changes: 8, flowLpm: 10)!;
+    expect(p.volumeL, closeTo(3.025 * math.pi, 1e-10));
+    expect(p.demandL, closeTo(24.2 * math.pi, 1e-10));
+    expect((p.minutes * 60).ceil(), 457);
+  });
+
+  test('Purge — zero, brak światła rury i przepełnienie bez wyniku', () {
+    for (final x in [0.0, -1.0, double.infinity, double.nan, 1e200]) {
+      expect(
+          estimatePipePurge(
+              odMm: x, wallMm: 1, lengthMm: 300, changes: 6, flowLpm: 2),
+          isNull);
+    }
+    for (final input in [(2.0, 6, 2.0), (50.0, 0, 2.0), (50.0, 6, 0.0)]) {
+      expect(
+          estimatePipePurge(
+              odMm: input.$1,
+              wallMm: 1,
+              lengthMm: 300,
+              changes: input.$2,
+              flowLpm: input.$3),
+          isNull);
+    }
+  });
+
   group('purge — model wykładniczego rozcieńczania', () {
     // Ten sam model co zakładka O₂ w Narzędziach spawacza
     // (welder_tools_screen.dart): C = C₀·e^(−Q·t/V), gdzie Q·t/V = N,
@@ -35,8 +62,7 @@ void main() {
     });
 
     test('520 ppm to najbliżej wzorca AWS D18.2 nr 6 (500 ppm)', () {
-      final level =
-          heatTintLevelForO2Ppm(residualO2PpmAfterVolumeChanges(6));
+      final level = heatTintLevelForO2Ppm(residualO2PpmAfterVolumeChanges(6));
       expect(level.level, 6);
       expect(level.o2Ppm, 500);
     });
@@ -57,8 +83,7 @@ void main() {
   group('prędkość na wylotach i złoty środek', () {
     test('liczby', () {
       expect(ventAreaMm2(holes: 2, holeDiaMm: 2.4), closeTo(9.0478, 1e-3));
-      expect(
-          flowForVentVelocityLpm(velocityMs: 2, holes: 2, holeDiaMm: 2.4),
+      expect(flowForVentVelocityLpm(velocityMs: 2, holes: 2, holeDiaMm: 2.4),
           closeTo(1.0857, 1e-3));
       expect(ventVelocityMs(flowLpm: 6, holes: 2, holeDiaMm: 2.4),
           closeTo(11.05, 0.01));
@@ -78,8 +103,8 @@ void main() {
     test('brak otworów → nieskończona prędkość, zero przepływu', () {
       expect(ventVelocityMs(flowLpm: 2, holes: 0, holeDiaMm: 2.4),
           double.infinity);
-      expect(flowForVentVelocityLpm(velocityMs: 2, holes: 0, holeDiaMm: 2.4),
-          0);
+      expect(
+          flowForVentVelocityLpm(velocityMs: 2, holes: 0, holeDiaMm: 2.4), 0);
     });
   });
 }

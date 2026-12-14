@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart' show listEquals;
 import '../widgets/workshop_app_bar.dart';
 import '../widgets/workshop_form_dialog.dart';
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
@@ -26,6 +25,9 @@ import '../widgets/field_pair.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/field_caption.dart';
 
+// The bundled font lacks oxygen subscripts and some arrows.
+const _pipeFallback = ['Segoe UI', 'Noto Sans', 'Arial Unicode MS'];
+
 enum WeldingMethod { tigWire, tigNoWire }
 
 /// Etykieta metody z kolumny `weld_params.method`. Ekran zapisuje TIG
@@ -45,10 +47,36 @@ String weldParamMethodLabel(String method, {required bool en}) =>
 /// NOT NULL, więc brak (np. średnica niepodyktowana asystentowi, gaz przy
 /// MMA) leży w bazie jako 0 — „Ø0.0" wyglądało jak zmierzona wartość.
 String weldParamValue(double v, int digits, {String unit = ''}) =>
-    v > 0 ? '${v.toStringAsFixed(digits)}$unit' : '—';
+    v > 0 ? '${_editText(v, digits)}$unit' : '—';
 
 /// Tekst pola edycji: pusty dla „nie podano" (0).
-String _editText(double v, int digits) => v > 0 ? v.toStringAsFixed(digits) : '';
+String _editText(double v, int digits) {
+  if (!v.isFinite || v <= 0) return '';
+  final fixed = v.toStringAsFixed(digits);
+  return double.tryParse(fixed) == v ? fixed : v.toString();
+}
+
+// One physical pipe across AMP, purge and the new-record form. No automatic
+// transfer of estimates into the welder's actual machine settings.
+class _PipeDraft {
+  final diameter = TextEditingController(text: '60.3');
+  final wall = TextEditingController(text: '2.0');
+  String material = 'SS';
+
+  void dispose() {
+    diameter.dispose();
+    wall.dispose();
+  }
+}
+
+final _pipeSizePattern = RegExp(r'^ø?\s*([0-9.]+)\s*[×x*]\s*t?\s*([0-9.]+)$');
+
+/// Null means a text search, true/false a complete OD × wall query.
+bool? _matchesDimensions(String query, double diameter, double wall) {
+  final dims = _pipeSizePattern.firstMatch(query);
+  if (dims == null) return null;
+  return parseDecimal(dims[1]) == diameter && parseDecimal(dims[2]) == wall;
+}
 
 class WelderPipesScreen extends StatefulWidget {
   const WelderPipesScreen({super.key});
@@ -60,7 +88,16 @@ class WelderPipesScreen extends StatefulWidget {
 class _WelderPipesScreenState extends State<WelderPipesScreen> with SingleTickerProviderStateMixin {
   late final TabController _tab;
 
+  final _pipe = _PipeDraft();
   WeldingMethod _method = WeldingMethod.tigWire;
+
+  void _useStarter(ApprovedWeldParam item) {
+    FocusScope.of(context).unfocus();
+    _pipe.diameter.text = _editText(item.diameterMm, 1);
+    _pipe.wall.text = _editText(item.wallThicknessMm, 2);
+    _pipe.material = item.baseMaterial;
+    _tab.animateTo(item.wallThicknessMm <= 3 ? 0 : 1);
+  }
 
   String _tr(String pl, String en) => context.tr(pl: pl, en: en);
 
@@ -74,6 +111,7 @@ class _WelderPipesScreenState extends State<WelderPipesScreen> with SingleTicker
   @override
   void dispose() {
     _tab.dispose();
+    _pipe.dispose();
     super.dispose();
   }
 
@@ -99,7 +137,7 @@ class _WelderPipesScreenState extends State<WelderPipesScreen> with SingleTicker
         ),
       body: WorkspaceBody(child: Column(
           children: [
-            if (_tab.index != 1)
+            if (_tab.index != 1 && _tab.index != 3)
               Padding(
                 padding: EdgeInsets.fromLTRB(12, 12, 12, MediaQuery.viewPaddingOf(context).bottom),
                 child: Row(
@@ -127,10 +165,10 @@ class _WelderPipesScreenState extends State<WelderPipesScreen> with SingleTicker
               child: TabBarView(
                 controller: _tab,
                 children: [
-                  _AmpTab(methodGetter: () => _method),
-                  _GasTab(methodGetter: () => _method),
-                  _ApprovedAmpTab(methodGetter: () => _method),
-                  _MyParamsTab(methodGetter: () => _method),
+                  _AmpTab(methodGetter: () => _method, pipe: _pipe),
+                  _GasTab(pipe: _pipe),
+                  _ApprovedAmpTab(methodGetter: () => _method, pipe: _pipe, onUse: _useStarter),
+                  _MyParamsTab(methodGetter: () => _method, pipe: _pipe),
                 ],
               ),
             ),
@@ -142,7 +180,8 @@ class _WelderPipesScreenState extends State<WelderPipesScreen> with SingleTicker
 
 class _MyParamsTab extends StatefulWidget {
   final WeldingMethod Function() methodGetter;
-  const _MyParamsTab({required this.methodGetter});
+  final _PipeDraft pipe;
+  const _MyParamsTab({required this.methodGetter, required this.pipe});
 
   @override
   State<_MyParamsTab> createState() => _MyParamsTabState();
@@ -150,6 +189,7 @@ class _MyParamsTab extends StatefulWidget {
 
 class _MyParamsTabState extends State<_MyParamsTab> {
   final _dao = WeldParamDao();
+  final _search = TextEditingController();
   final _account = AccountService.instance;
   final _privateDialogs = <Route<bool>>{};
   late int _sessionRevision;
@@ -173,6 +213,7 @@ class _MyParamsTabState extends State<_MyParamsTab> {
       route.navigator?.removeRoute(route, false);
     }
     _privateDialogs.clear();
+    _search.clear();
     setState(_refresh);
   }
 
@@ -207,6 +248,7 @@ class _MyParamsTabState extends State<_MyParamsTab> {
   @override
   void dispose() {
     _account.removeListener(_accountChanged);
+    _search.dispose();
     super.dispose();
   }
 
@@ -236,8 +278,9 @@ class _MyParamsTabState extends State<_MyParamsTab> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () async {
           final created = await _showAddDialog(context);
-          if (created == true) {
-            setState(() => _refresh());
+          if (created == true && mounted) {
+            _search.clear();
+            setState(_refresh);
           }
         },
         icon: const Icon(Icons.add),
@@ -268,36 +311,97 @@ class _MyParamsTabState extends State<_MyParamsTab> {
           }
 
           if (items.isEmpty) {
-            return Center(
-              child: Text(_account.localOwnerId != null
-                  ? _tr('Na tym koncie nie ma zapisanych parametrów. Wpisy utworzone bez logowania pozostają w trybie gościa.',
-                      'This account has no saved parameters. Entries created without signing in remain in guest mode.')
-                  : _tr('Brak zapisanych pozycji. Dodaj swoje parametry (plus).', 'No saved entries. Add your own parameters (plus button).')),
+            return SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 20, 16, 100),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Icon(Icons.bookmark_border, color: Theme.of(context).colorScheme.primary),
+                    const SizedBox(height: 10),
+                    Text(_tr('Zachowaj swoje ustawienia', 'Keep your settings'),
+                        style: Theme.of(context).textTheme.titleMedium),
+                    const SizedBox(height: 8),
+                    Text(_tr('Wybierz „Dodaj”. Wymiary rury, materiał i metoda są już wpisane. Uzupełnij rzeczywisty prąd i opcjonalnie pozostałe ustawienia.',
+                        'Select Add. Pipe dimensions, material and method are filled in. Enter your actual current and any other settings.')),
+                    if (_account.localOwnerId != null) ...[
+                      const SizedBox(height: 12),
+                      Text(_tr('Wpisy utworzone bez logowania pozostają w trybie gościa.',
+                          'Entries created without signing in remain in guest mode.')),
+                    ],
+                  ]),
+                ),
+              ),
             );
           }
 
+          final query = _search.text.trim().toLowerCase().replaceAll(',', '.');
+          final filtered = items.where((p) {
+            if (query.isEmpty) return true;
+            if (_matchesDimensions(query, p.diameterMm, p.wallThicknessMm) case final match?) {
+              return match;
+            }
+            final text = [
+              _methodLabelDb(p.method), p.baseMaterial, p.welderModel, p.diameterMm,
+              p.wallThicknessMm, p.amps, p.nozzleType, p.nozzleSize, p.note,
+            ].whereType<Object>().join(' ').toLowerCase().replaceAll(',', '.');
+            return query.split(RegExp(r'\s+')).every(text.contains);
+          }).toList();
           return ListView.separated(
-            padding: EdgeInsets.fromLTRB(12, 12, 12, 12 + MediaQuery.viewPaddingOf(context).bottom),
-            itemCount: items.length,
+            padding: EdgeInsets.fromLTRB(12, 12, 12, 100 + MediaQuery.viewPaddingOf(context).bottom),
+            itemCount: filtered.length + 1,
             separatorBuilder: (_, __) => const SizedBox(height: 8),
             itemBuilder: (context, i) {
-              final p = items[i];
+              if (i == 0) {
+                return TextField(
+                  key: const ValueKey('pipe-search'),
+                  controller: _search,
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search),
+                    hintText: FieldCaption.expandedFor(context)
+                        ? _tr('Szukaj', 'Search')
+                        : _tr('Wymiar, spawarka, notatka', 'Size, welder, note'),
+                    suffixIcon: _search.text.isEmpty ? null : IconButton(
+                      tooltip: _tr('Wyczyść', 'Clear'),
+                      onPressed: () => setState(_search.clear),
+                      icon: const Icon(Icons.clear)),
+                    helperText: filtered.isEmpty ? _tr('Brak pasujących parametrów.', 'No matching settings.') : null,
+                    helperMaxLines: 2,
+                  ),
+                  onChanged: (_) => setState(() {}),
+                );
+              }
+              final p = filtered[i - 1];
               return Card(
                 child: ListTile(
                   title: Text(
                     '${_methodLabelDb(p.method)} | ${p.baseMaterial} | Ø${weldParamValue(p.diameterMm, 1)} × t${weldParamValue(p.wallThicknessMm, 2)}',
                   ),
-                  subtitle: Text(
-                    '${(p.welderModel != null && p.welderModel!.trim().isNotEmpty) ? "${_tr('Spawarka', 'Welder')}: ${p.welderModel}\n" : ""}'
-                    '${_tr('Elektroda', 'Electrode')}: ${weldParamValue(p.electrodeMm, 1)}  |  ${_tr('Palnik', 'Torch')}: ${weldParamValue(p.torchGasLpm, 1, unit: ' L/min')}  |  Purge: ${weldParamValue(p.purgeLpm, 1, unit: ' L/min')}\n'
-                    '${_tr('Dysza', 'Nozzle')}: ${_nozzleText(p)}  |  ${_tr('Ampery', 'Amps')}: ${weldParamValue(p.amps, 0, unit: ' A')}'
-                    '${(p.note != null && p.note!.trim().isNotEmpty) ? "\n${_tr('Notatka', 'Note')}: ${p.note}" : ""}',
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(weldParamValue(p.amps, 0, unit: ' A'),
+                        style: TextStyle(color: Theme.of(context).colorScheme.primary,
+                            fontSize: 18, fontWeight: FontWeight.w700)),
+                      if (p.welderModel?.trim().isNotEmpty == true)
+                        Text('${_tr('Spawarka', 'Welder')}: ${p.welderModel}'),
+                      if (p.electrodeMm > 0 || p.torchGasLpm > 0 || p.purgeLpm > 0 ||
+                          p.diameterMm <= 0)
+                        Text('${_tr('Elektroda', 'Electrode')}: ${weldParamValue(p.electrodeMm, 1)}  |  '
+                            '${_tr('Palnik', 'Torch')}: ${weldParamValue(p.torchGasLpm, 1, unit: ' L/min')}  |  '
+                            'Purge: ${weldParamValue(p.purgeLpm, 1, unit: ' L/min')}'),
+                      if (_nozzleText(p).isNotEmpty)
+                        Text('${_tr('Dysza', 'Nozzle')}: ${_nozzleText(p)}'),
+                      if (p.note?.trim().isNotEmpty == true)
+                        Text('${_tr('Notatka', 'Note')}: ${p.note}'),
+                    ],
                   ),
-                  isThreeLine: true,
                   onTap: () async {
                     final changed = await _showViewEditDialog(context, p);
-                    if (changed == true) {
-                      setState(() => _refresh());
+                    if (changed == true && mounted) {
+                      _search.clear();
+                      setState(_refresh);
                     }
                   },
                   trailing: IconButton(
@@ -338,7 +442,7 @@ class _MyParamsTabState extends State<_MyParamsTab> {
   String _nozzleText(WeldParam p) {
     final t = (p.nozzleType ?? '').trim();
     final s = (p.nozzleSize ?? '').trim();
-    if (t.isEmpty && s.isEmpty) return '-';
+    if (t.isEmpty && s.isEmpty) return '';
     if (t.isEmpty) return s;
     if (s.isEmpty) return t;
     return '$t $s';
@@ -356,26 +460,38 @@ class _MyParamsTabState extends State<_MyParamsTab> {
     }
   }
 
+  String? _checkWall(String? wall, String diameter) {
+    final t = parseDecimal(wall);
+    final od = parseDecimal(diameter);
+    if (t == null || t <= 0) return _tr('Wpisz liczbę > 0', 'Enter a number > 0');
+    if (od != null && od > 0 && 2 * t >= od) {
+      return _tr('Ścianka musi być cieńsza niż połowa OD.',
+          'Wall must be less than half the OD.');
+    }
+    return null;
+  }
+
   Future<bool?> _showAddDialog(BuildContext context) async {
     final formKey = GlobalKey<FormState>();
 
-    String baseMaterial = 'SS';
+    String baseMaterial = widget.pipe.material;
     WeldingMethod method = widget.methodGetter();
-    double electrode = 1.6;
+    double electrode = 0;
 
-    final diameterCtrl = TextEditingController(text: '60.3');
-    final wallCtrl = TextEditingController(text: '2.0');
+    final diameterCtrl = TextEditingController(text: widget.pipe.diameter.text);
+    final wallCtrl = TextEditingController(text: widget.pipe.wall.text);
     final welderModelCtrl = TextEditingController(text: '');
-    final torchGasCtrl = TextEditingController(text: '8');
+    final torchGasCtrl = TextEditingController();
     final nozzleTypeCtrl = TextEditingController(text: '');
     final nozzleSizeCtrl = TextEditingController(text: '');
-    final purgeCtrl = TextEditingController(text: '2');
-    final ampsCtrl = TextEditingController(text: '55');
+    final purgeCtrl = TextEditingController();
+    final ampsCtrl = TextEditingController();
     final noteCtrl = TextEditingController(text: '');
-    final outletHolesCtrl = TextEditingController(text: '0');
+    final outletHolesCtrl = TextEditingController();
     String tempo = 'NORMAL';
 
     String? reqInt0(String? v) {
+      if ((v ?? '').trim().isEmpty) return null;
       final x = int.tryParse((v ?? '').trim());
       if (x == null || x < 0) return _tr('Wpisz liczbę całkowitą ≥ 0', 'Enter an integer ≥ 0');
       return null;
@@ -437,6 +553,8 @@ class _MyParamsTabState extends State<_MyParamsTab> {
                               value: 'CS',
                               child: Text(_tr('CS (czarna)', 'CS (carbon steel)')),
                             ),
+                            const DropdownMenuItem(value: 'DUPLEX', child: Text('Duplex')),
+                            DropdownMenuItem(value: 'AL', child: Text(_tr('Aluminium', 'Aluminum'))),
                           ],
                           onChanged: (v) => baseMaterial = v ?? 'SS',
                         ),
@@ -480,11 +598,22 @@ class _MyParamsTabState extends State<_MyParamsTab> {
                         label: _tr('Grubość ścianki t [mm]', 'Wall thickness t [mm]'),
                         builder: (fieldLabel, _) => TextFormField(
                           controller: wallCtrl,
-                          validator: reqNum,
+                          validator: (v) => _checkWall(v, diameterCtrl.text),
                           keyboardType: numberKeyboard(),
                           inputFormatters: numberInputFormatters(),
                           decoration: InputDecoration(labelText: fieldLabel),
                         ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    FieldCaption(
+                      label: _tr('Ampery [A]', 'Amps [A]'),
+                      builder: (fieldLabel, _) => TextFormField(
+                        controller: ampsCtrl,
+                        validator: reqNum,
+                        keyboardType: numberKeyboard(),
+                        inputFormatters: numberInputFormatters(),
+                        decoration: InputDecoration(labelText: fieldLabel),
                       ),
                     ),
                     const SizedBox(height: 10),
@@ -499,13 +628,14 @@ class _MyParamsTabState extends State<_MyParamsTab> {
                         initialValue: electrode,
                         decoration: InputDecoration(labelText: fieldLabel),
                         items: const [
+                          DropdownMenuItem(value: 0.0, child: Text('—')),
                           DropdownMenuItem(value: 1.0, child: Text('1.0')),
                           DropdownMenuItem(value: 1.6, child: Text('1.6')),
                           DropdownMenuItem(value: 2.4, child: Text('2.4')),
                           DropdownMenuItem(value: 3.2, child: Text('3.2')),
                           DropdownMenuItem(value: 4.0, child: Text('4.0')),
                         ],
-                        onChanged: (v) => electrode = v ?? 1.6,
+                        onChanged: (v) => electrode = v ?? 0,
                       ),
                     ),
                     const SizedBox(height: 10),
@@ -563,17 +693,6 @@ class _MyParamsTabState extends State<_MyParamsTab> {
                             hintText: _tr('Np. #8', 'E.g. #8'),
                           ),
                         ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    FieldCaption(
-                      label: _tr('Ampery [A]', 'Amps [A]'),
-                      builder: (fieldLabel, _) => TextFormField(
-                        controller: ampsCtrl,
-                        validator: reqNum,
-                        keyboardType: numberKeyboard(),
-                        inputFormatters: numberInputFormatters(),
-                        decoration: InputDecoration(labelText: fieldLabel),
                       ),
                     ),
                     const SizedBox(height: 10),
@@ -653,7 +772,7 @@ class _MyParamsTabState extends State<_MyParamsTab> {
               nozzleSize: nozzleSizeCtrl.text.trim().isEmpty ? null : nozzleSizeCtrl.text.trim(),
               purgeLpm: parseDecimal(purgeCtrl.text) ?? 0,
               amps: parseDecimal(ampsCtrl.text)!,
-              outletHoles: int.parse(outletHolesCtrl.text.trim()),
+              outletHoles: int.tryParse(outletHolesCtrl.text.trim()) ?? 0,
               tempo: tempo,
               note: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
               createdAt: now,
@@ -677,7 +796,7 @@ class _MyParamsTabState extends State<_MyParamsTab> {
     String methodDb = existing.method;
     double electrode = existing.electrodeMm;
     const tigMethods = ['TIG_WIRE', 'TIG_AUTOGEN'];
-    const materials = ['SS', 'CS'];
+    const materials = ['SS', 'CS', 'AL', 'DUPLEX'];
     const electrodes = [1.0, 1.6, 2.4, 3.2, 4.0];
 
     final diameterCtrl = TextEditingController(text: _editText(existing.diameterMm, 1));
@@ -693,6 +812,7 @@ class _MyParamsTabState extends State<_MyParamsTab> {
     final noteCtrl = TextEditingController(text: existing.note ?? '');
 
     String? reqInt0(String? v) {
+      if ((v ?? '').trim().isEmpty) return null;
       final x = int.tryParse((v ?? '').trim());
       if (x == null || x < 0) return _tr('Wpisz liczbę całkowitą ≥ 0', 'Enter an integer ≥ 0');
       return null;
@@ -756,7 +876,9 @@ class _MyParamsTabState extends State<_MyParamsTab> {
                               value: 'CS',
                               child: Text(_tr('CS (czarna)', 'CS (carbon steel)')),
                             ),
-                            // DUPLEX / AL / OTHER from the assistant.
+                            const DropdownMenuItem(value: 'DUPLEX', child: Text('Duplex')),
+                            DropdownMenuItem(value: 'AL', child: Text(_tr('Aluminium', 'Aluminum'))),
+                            // Other materials from existing entries.
                             if (!materials.contains(existing.baseMaterial))
                               DropdownMenuItem(
                                 value: existing.baseMaterial,
@@ -805,11 +927,22 @@ class _MyParamsTabState extends State<_MyParamsTab> {
                         label: _tr('Grubość ścianki t [mm]', 'Wall thickness t [mm]'),
                         builder: (fieldLabel, _) => TextFormField(
                           controller: wallCtrl,
-                          validator: reqNum,
+                          validator: (v) => _checkWall(v, diameterCtrl.text),
                           keyboardType: numberKeyboard(),
                           inputFormatters: numberInputFormatters(),
                           decoration: InputDecoration(labelText: fieldLabel),
                         ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    FieldCaption(
+                      label: _tr('Ampery [A]', 'Amps [A]'),
+                      builder: (fieldLabel, _) => TextFormField(
+                        controller: ampsCtrl,
+                        validator: reqNum,
+                        keyboardType: numberKeyboard(),
+                        inputFormatters: numberInputFormatters(),
+                        decoration: InputDecoration(labelText: fieldLabel),
                       ),
                     ),
                     const SizedBox(height: 10),
@@ -896,17 +1029,6 @@ class _MyParamsTabState extends State<_MyParamsTab> {
                     ),
                     const SizedBox(height: 10),
                     FieldCaption(
-                      label: _tr('Ampery [A]', 'Amps [A]'),
-                      builder: (fieldLabel, _) => TextFormField(
-                        controller: ampsCtrl,
-                        validator: reqNum,
-                        keyboardType: numberKeyboard(),
-                        inputFormatters: numberInputFormatters(),
-                        decoration: InputDecoration(labelText: fieldLabel),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    FieldCaption(
                       label: _tr('Ilość otworów wylotowych', 'Number of outlet holes'),
                       helper: _tr(
                         'Opcjonalnie (np. dla purge)',
@@ -980,7 +1102,7 @@ class _MyParamsTabState extends State<_MyParamsTab> {
               nozzleSize: nozzleSizeCtrl.text.trim().isEmpty ? null : nozzleSizeCtrl.text.trim(),
               purgeLpm: optValue(purgeCtrl.text),
               amps: parseDecimal(ampsCtrl.text)!,
-              outletHoles: int.parse(outletHolesCtrl.text.trim()),
+              outletHoles: int.tryParse(outletHolesCtrl.text.trim()) ?? 0,
               tempo: tempo,
               note: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
               createdAt: existing.createdAt,
@@ -997,16 +1119,21 @@ class _MyParamsTabState extends State<_MyParamsTab> {
 
 class _AmpTab extends StatefulWidget {
   final WeldingMethod Function() methodGetter;
-  const _AmpTab({required this.methodGetter});
+  final _PipeDraft pipe;
+  const _AmpTab({required this.methodGetter, required this.pipe});
 
   @override
   State<_AmpTab> createState() => _AmpTabState();
 }
 
-class _AmpTabState extends State<_AmpTab> {
-  final _diamCtrl = TextEditingController(text: '60.3');
-  final _tCtrl = TextEditingController(text: '2.0');
-  String _material = 'SS';
+class _AmpTabState extends State<_AmpTab> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+
+  TextEditingController get _diamCtrl => widget.pipe.diameter;
+  TextEditingController get _tCtrl => widget.pipe.wall;
+  String get _material => widget.pipe.material;
 
   /// Punkty startowe (lista „Startowe”) — jedyne źródło prądu kalkulatora.
   List<PipeStartPoint>? _points;
@@ -1031,14 +1158,8 @@ class _AmpTabState extends State<_AmpTab> {
   }
 
   @override
-  void dispose() {
-    _diamCtrl.dispose();
-    _tCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
+    super.build(context);
     final d = parseDecimal(_diamCtrl.text) ?? 0;
     final t = parseDecimal(_tCtrl.text) ?? 0;
     final method = widget.methodGetter();
@@ -1074,6 +1195,7 @@ class _AmpTabState extends State<_AmpTab> {
                 ? null
                 : kMinInteractiveDimension,
             isExpanded: true,
+            key: ValueKey(_material),
             initialValue: _material,
             decoration: InputDecoration(labelText: fieldLabel),
             items: [
@@ -1091,7 +1213,7 @@ class _AmpTabState extends State<_AmpTab> {
                 child: Text(_tr('Aluminium', 'Aluminum')),
               ),
             ],
-            onChanged: (v) => setState(() => _material = v ?? 'SS'),
+            onChanged: (v) => setState(() => widget.pipe.material = v ?? 'SS'),
           ),
         ),
         const SizedBox(height: 10),
@@ -1125,7 +1247,11 @@ class _AmpTabState extends State<_AmpTab> {
         ),
         const SizedBox(height: 14),
 
-        if (overThick)
+        if (d > 0 && t > 0 && 2 * t >= d)
+          Text(_tr('Średnica zewnętrzna musi być większa niż dwie grubości ścianki.',
+              'The outside diameter must exceed twice the wall thickness.'),
+              style: TextStyle(color: Theme.of(context).colorScheme.error))
+        else if (overThick)
           Card(
             color: Theme.of(context).colorScheme.errorContainer,
             child: Padding(
@@ -1208,8 +1334,8 @@ class _AmpTabState extends State<_AmpTab> {
                 children: [
                   Text('${_tr('Metoda', 'Method')}: ${_methodLabel(method)}',
                       style: const TextStyle(fontWeight: FontWeight.w600)),
-                  Text('OD: ${d.toStringAsFixed(1)} mm · '
-                      't: ${t.toStringAsFixed(2)} mm · '
+                  Text('OD: ${_editText(d, 1)} mm · '
+                      't: ${_editText(t, 2)} mm · '
                       '$_material'),
                   const Divider(height: 22),
 
@@ -1224,7 +1350,7 @@ class _AmpTabState extends State<_AmpTab> {
                     value: '${calc.centerA.toStringAsFixed(0)} A',
                   ),
                   Text(_currentSourceNote(current!),
-                      style: const TextStyle(fontSize: 11)),
+                      style: const TextStyle(fontFamilyFallback: _pipeFallback, fontSize: 11)),
                   _ParamLine(
                     label: _tr('Elektroda wolframowa', 'Tungsten electrode'),
                     value: 'Ø ${calc.electrodeMm.toStringAsFixed(1)} mm  '
@@ -1255,7 +1381,7 @@ class _AmpTabState extends State<_AmpTab> {
                   Text(_ampNote(method), style: const TextStyle(fontSize: 12)),
                   const SizedBox(height: 8),
                   Text(_purgeFlowAdvice(context),
-                      style: const TextStyle(fontSize: 12)),
+                      style: const TextStyle(fontFamilyFallback: _pipeFallback, fontSize: 12)),
                   if (_material == 'AL') ...[
                     const SizedBox(height: 8),
                     Text(
@@ -1416,31 +1542,35 @@ class _ParamLine extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Expanded(
-            child: Text(label,
-                style: TextStyle(
-                    fontSize: 13, color: cs.onSurface.withValues(alpha: 0.75))),
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: LayoutBuilder(builder: (context, box) {
+        final stacked = box.maxWidth < 300 * MediaQuery.textScalerOf(context).scale(14) / 14;
+        final name = Text(label, style: TextStyle(
+            fontSize: 13, color: cs.onSurfaceVariant));
+        final reading = Text(value,
+          textAlign: stacked ? TextAlign.start : TextAlign.end,
+          style: TextStyle(
+            fontSize: primary ? 18 : 14,
+            fontWeight: primary ? FontWeight.w800 : FontWeight.w700,
+            color: primary ? cs.primary : cs.onSurface,
+            fontFeatures: const [FontFeature.tabularFigures()],
           ),
-          const SizedBox(width: 12),
-          Flexible(
-            flex: 2,
-            child: Text(
-              value,
-              textAlign: TextAlign.end,
-              style: TextStyle(
-                fontSize: primary ? 18 : 14,
-                fontWeight: primary ? FontWeight.w800 : FontWeight.w700,
-                color: primary ? cs.primary : cs.onSurface,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
-        ],
-      ),
+        );
+        if (stacked) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [name, reading],
+          );
+        }
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(flex: 2, child: name),
+            const SizedBox(width: 10),
+            Flexible(flex: 3, child: reading),
+          ],
+        );
+      }),
     );
   }
 }
@@ -1450,7 +1580,7 @@ String _fmtLpm(double v) =>
 
 /// ppm for display: one decimal below 100 ppm, whole numbers above.
 String _fmtPpm(double v) =>
-    v < 100 ? v.toStringAsFixed(1) : v.toStringAsFixed(0);
+    v < 0.05 ? '<0.05' : v < 100 ? v.toStringAsFixed(1) : v.toStringAsFixed(0);
 
 /// 210000 → "210 000".
 String _groupThousands(double v) => v
@@ -1478,17 +1608,26 @@ String _purgeFlowAdvice(BuildContext context) {
 }
 
 class _GasTab extends StatefulWidget {
-  final WeldingMethod Function() methodGetter;
-  const _GasTab({required this.methodGetter});
+  final _PipeDraft pipe;
+  const _GasTab({required this.pipe});
 
   @override
   State<_GasTab> createState() => _GasTabState();
 }
 
-class _GasTabState extends State<_GasTab> {
-  // Purge (inside pipe) inputs
-  final _odCtrl = TextEditingController(text: '60.3');
-  final _tCtrl = TextEditingController(text: '2.0');
+class _GasTabState extends State<_GasTab> with AutomaticKeepAliveClientMixin {
+  String _duration(int seconds) {
+    final hours = seconds ~/ 3600;
+    final minutes = (seconds ~/ 60) % 60;
+    final rest = (seconds % 60).toString().padLeft(2, '0');
+    return '${hours == 0 ? '' : '$hours h '}$minutes min $rest s';
+  }
+
+  @override
+  bool get wantKeepAlive => true;
+
+  TextEditingController get _odCtrl => widget.pipe.diameter;
+  TextEditingController get _tCtrl => widget.pipe.wall;
   final _lenCtrl = TextEditingController(text: '300'); // mm
   final _flowInCtrl = TextEditingController(text: '2'); // L/min
   final _ventsCtrl = TextEditingController(text: '2'); // holes count
@@ -1497,6 +1636,7 @@ class _GasTabState extends State<_GasTab> {
   // How many "volume changes" during pre-purge
   final _nChangesCtrl = TextEditingController(text: '6');
   bool _pharmaMode = false;
+  String _beforePharma = '6';
 
   /// Odliczanie purge żyje w WeldTimerService (alarm: wibracja, dźwięk,
   /// pełny ekran, powiadomienie w tle) — nie ginie przy zmianie zakładki
@@ -1507,8 +1647,6 @@ class _GasTabState extends State<_GasTab> {
 
   @override
   void dispose() {
-    _odCtrl.dispose();
-    _tCtrl.dispose();
     _lenCtrl.dispose();
     _flowInCtrl.dispose();
     _ventsCtrl.dispose();
@@ -1519,6 +1657,7 @@ class _GasTabState extends State<_GasTab> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final od = parseDecimal(_odCtrl.text) ?? 0;
     final t = parseDecimal(_tCtrl.text) ?? 0;
     final len = parseDecimal(_lenCtrl.text) ?? 0;
@@ -1529,24 +1668,26 @@ class _GasTabState extends State<_GasTab> {
 
     final id = od - 2 * t;
     final validGeometry = od > 0 && t > 0 && id > 0 && len > 0;
-    final volumeLiters = validGeometry
-        ? _pipeVolumeLiters(idMm: id, lenMm: len)
-        : double.nan;
-    final purgeMinutes = qIn > 0 && nChanges > 0
-        ? nChanges * volumeLiters / qIn
-        : double.nan;
+    // Vent hole model (indicator): user drills vent holes (default: Ø2.4 mm).
+    final area = ventAreaMm2(holes: nVents, holeDiaMm: ventDiaMm);
+    final validVents = area.isFinite && area > 0;
+    final ventVelocity =
+        ventVelocityMs(flowLpm: qIn, holes: nVents, holeDiaMm: ventDiaMm);
+
+    final purge = !validVents || !ventVelocity.isFinite ? null : estimatePipePurge(
+      odMm: od, wallMm: t, lengthMm: len, changes: nChanges, flowLpm: qIn,
+    );
+    final seconds = purge == null ? null : purge.minutes * 60;
+    final timerSeconds = seconds != null && seconds <= WeldTimerService.maxPurgeSeconds
+        ? seconds.ceil() : null;
+    final colors = Theme.of(context).colorScheme;
 
     // O₂ left after N volume changes — same exponential model as the O₂ tab
     // in Welder tools (C = C₀·e^(−N)), compared with the AWS D18.2 samples.
-    final estPpm = nChanges > 0
+    final estPpm = purge != null
         ? residualO2PpmAfterVolumeChanges(nChanges.toDouble())
         : null;
     final estLevel = estPpm == null ? null : heatTintLevelForO2Ppm(estPpm);
-
-    // Vent hole model (indicator): user drills vent holes (default: Ø2.4 mm).
-    final validVents = nVents > 0 && ventDiaMm > 0;
-    final ventVelocity =
-        ventVelocityMs(flowLpm: qIn, holes: nVents, holeDiaMm: ventDiaMm);
 
     // Złoty środek: Q dające docelową prędkość na wylotach w środku pasma
     // „rozsądnego” — te same progi co ostrzeżenie niżej, więc przycisk nigdy
@@ -1558,13 +1699,13 @@ class _GasTabState extends State<_GasTab> {
     final qRecMax = flowForVentVelocityLpm(
         velocityMs: kVentVelocityComfortMs, holes: nVents, holeDiaMm: ventDiaMm);
 
-    final canSetFlow = validVents && qRec.isFinite && qRec > 0;
+    final canSetFlow = validVents && qRecMax.isFinite && qRec > 0;
     String flowText(double flow) => flow >= .1
         ? flow.toStringAsFixed(1)
         : flow.toStringAsPrecision(2);
     final ventHint = _ventHint(qIn: qIn, nVents: nVents, vMs: ventVelocity);
     final pharmaHint = _pharmaMode
-      ? _tr('Tryb Pharma: celuje w brak przebarwień od środka - zwykle wymaga bardziej rygorystycznego purge (więcej "wymian objętości") i dobrej szczelności.', 'Pharma mode: aims for no discoloration on the inside and usually requires stricter purge conditions (more volume changes) and good sealing.')
+      ? _tr('10 wymian to założenie do obliczeń. Kryterium odbioru odczytaj z WPS lub specyfikacji.', '10 changes is a calculation preset. Check the WPS or specification for acceptance criteria.')
         : null;
 
     return ListView(
@@ -1672,42 +1813,36 @@ class _GasTabState extends State<_GasTab> {
         const SizedBox(height: 6),
         Text(
           canSetFlow
-              ? _tr('Dla prędkości wylotowej ~${kVentVelocityTargetMs.toStringAsFixed(0)} m/s na $nVents×Ø${ventDiaMm.toStringAsFixed(1)} → Q ≈ ${flowText(qRec)} L/min (1–${kVentVelocityComfortMs.toStringAsFixed(0)} m/s: ${flowText(qRecMin)}–${flowText(qRecMax)} L/min). Heurystyka, nie norma. Większy przepływ przedmuchu wymaga więcej lub większych otworów.',
-                  'At an outlet velocity of ~${kVentVelocityTargetMs.toStringAsFixed(0)} m/s through $nVents×Ø${ventDiaMm.toStringAsFixed(1)} → Q ≈ ${flowText(qRec)} L/min (1–${kVentVelocityComfortMs.toStringAsFixed(0)} m/s: ${flowText(qRecMin)}–${flowText(qRecMax)} L/min). A heuristic, not a code. A higher pre-purge flow needs more or larger holes.')
+              ? _tr('Dla prędkości wylotowej ~${kVentVelocityTargetMs.toStringAsFixed(0)} m/s na $nVents×Ø${_editText(ventDiaMm, 1)} → Q ≈ ${flowText(qRec)} L/min (1–${kVentVelocityComfortMs.toStringAsFixed(0)} m/s: ${flowText(qRecMin)}–${flowText(qRecMax)} L/min). Heurystyka, nie norma. Większy przepływ przedmuchu wymaga więcej lub większych otworów.',
+                  'At an outlet velocity of ~${kVentVelocityTargetMs.toStringAsFixed(0)} m/s through $nVents×Ø${_editText(ventDiaMm, 1)} → Q ≈ ${flowText(qRec)} L/min (1–${kVentVelocityComfortMs.toStringAsFixed(0)} m/s: ${flowText(qRecMin)}–${flowText(qRecMax)} L/min). A heuristic, not a code. A higher pre-purge flow needs more or larger holes.')
               : _tr('Podaj średnicę i liczbę otworów wylotowych, aby obliczyć przepływ.', 'Enter the outlet diameter and number of holes to calculate the flow.'),
-          style: const TextStyle(fontSize: 12),
+          style: const TextStyle(fontFamilyFallback: _pipeFallback, fontSize: 12),
         ),
         const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: FieldCaption(
-                label: _tr('Wymiany objętości N', 'Volume changes N'),
-                builder: (fieldLabel, _) => TextField(
-                  controller: _nChangesCtrl,
-                  keyboardType: numberKeyboard(decimal: false),
-                  inputFormatters: numberInputFormatters(decimal: false),
-                  decoration: InputDecoration(labelText: fieldLabel),
-                  onChanged: (_) => setState(() {}),
-                ),
-              ),
+        FieldPair(
+          minColumnWidth: 225,
+          left: FieldCaption(
+            label: _tr('Wymiany objętości N', 'Volume changes N'),
+            builder: (fieldLabel, _) => TextField(
+              controller: _nChangesCtrl,
+              keyboardType: numberKeyboard(decimal: false),
+              inputFormatters: numberInputFormatters(decimal: false),
+              decoration: InputDecoration(labelText: fieldLabel),
+              onChanged: (_) => setState(() => _pharmaMode = false),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                title: Text(_tr('Pharma (bez koloru)', 'Pharma (no discoloration)')),
-                value: _pharmaMode,
-                onChanged: (v) {
-                  setState(() {
-                    _pharmaMode = v;
-                    // Sensowny default: większa liczba wymian objętości.
-                    _nChangesCtrl.text = v ? '10' : '6';
-                  });
-                },
-              ),
-            ),
-          ],
+          ),
+          right: SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: Text(_tr('Pharma · 10 wymian', 'Pharma · 10 changes')),
+            value: _pharmaMode,
+            onChanged: (v) {
+              setState(() {
+                if (v) _beforePharma = _nChangesCtrl.text;
+                _pharmaMode = v;
+                _nChangesCtrl.text = v ? '10' : _beforePharma;
+              });
+            },
+          ),
         ),
         const SizedBox(height: 14),
         Card(
@@ -1716,18 +1851,39 @@ class _GasTabState extends State<_GasTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (validGeometry && volumeLiters.isFinite) ...[
-                  Text('OD: ${od.toStringAsFixed(1)} mm | t: ${t.toStringAsFixed(2)} mm | ID: ${id.toStringAsFixed(1)} mm'),
-                  Text('${_tr('Długość', 'Length')}: ${len.toStringAsFixed(0)} mm | ${_tr('Objętość', 'Volume')}: ${volumeLiters.toStringAsFixed(3)} L'),
-                ] else
-                  Text(_tr('Sprawdź średnicę zewnętrzną, grubość ścianki i długość odcinka. Średnica wewnętrzna musi być większa od zera.',
-                      'Check the outside diameter, wall thickness and pipe length. The inside diameter must be positive.')),
-                const SizedBox(height: 10),
-                if (purgeMinutes.isFinite && purgeMinutes > 0)
-                  Text('Pre-purge: N·V/Q = ${purgeMinutes.toStringAsFixed(2)} min')
-                else if (validGeometry)
-                  Text(_tr('Podaj dodatni przepływ gazu i liczbę wymian, aby obliczyć czas.',
-                      'Enter a positive gas flow and number of volume changes to calculate the time.')),
+                if (!validGeometry)
+                  Text(_tr('Sprawdź OD, ściankę i długość. Średnica wewnętrzna musi być większa od zera.',
+                      'Check OD, wall and length. The inside diameter must be positive.'),
+                      style: TextStyle(color: colors.error))
+                else if (!validVents || !ventVelocity.isFinite)
+                  Text(_tr('Sprawdź wyloty. Podaj dodatnią średnicę i liczbę otworów.',
+                      'Check the outlets. Enter a positive diameter and hole count.'),
+                      style: TextStyle(color: colors.error, fontWeight: FontWeight.w600))
+                else if (purge == null)
+                  Text(_tr('Sprawdź wymiary, przepływ i liczbę wymian. Użyj dodatnich wartości.',
+                      'Check dimensions, flow and volume changes. Use positive values.'),
+                      style: TextStyle(color: colors.error))
+                else ...[
+                  Text(_tr('Przedmuch · N = $nChanges', 'Pre-purge · N = $nChanges'),
+                    style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 4),
+                  Text(timerSeconds == null
+                      ? '${purge.minutes.toStringAsFixed(2)} min'
+                      : _duration(timerSeconds),
+                    style: TextStyle(fontWeight: FontWeight.w700,
+                        fontSize: 24, color: colors.primary)),
+                  Text(_tr('Gaz przed spawaniem ≈ ${_liters(purge.demandL)}',
+                      'Gas before welding ≈ ${_liters(purge.demandL)}'),
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                  const Divider(height: 20),
+                  Wrap(spacing: 16, runSpacing: 4, children: [
+                    Text('ID ${_editText(double.parse(id.toStringAsPrecision(12)), 1)} mm'),
+                    Text('${_tr('Długość', 'Length')} ${_editText(len, 0)} mm'),
+                    Text('${_tr('Objętość', 'Volume')} ${_liters(purge.volumeL)}'),
+                    Text('Q ${_editText(qIn, 0)} L/min'),
+                  ]),
+                  const SizedBox(height: 6),
+                ],
                 if (estPpm != null && estLevel != null) ...[
                   const SizedBox(height: 4),
                   Text(
@@ -1740,20 +1896,21 @@ class _GasTabState extends State<_GasTab> {
                             '(perfect-mixing model, C₀·e^(−N), C₀ = ${_groupThousands(kPurgeAirO2Ppm)} ppm) — '
                             'nearest AWS D18.2 sample: level ${estLevel.level} '
                             '(${estLevel.o2Ppm.toStringAsFixed(0)} ppm).'),
-                    style: const TextStyle(fontSize: 12),
+                    style: const TextStyle(fontFamilyFallback: _pipeFallback, fontSize: 12),
                   ),
                 ],
                 const SizedBox(height: 4),
                 Text(
                   _tr('Czas orientacyjny — zweryfikuj analizatorem O₂.',
                       'Time is indicative — verify with an O₂ analyser.'),
-                  style: const TextStyle(
+                  style: const TextStyle(fontFamilyFallback: _pipeFallback,
                       fontSize: 12, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 8),
-                if (validVents) Text('${_tr('Wyloty', 'Outlets')}: $nVents×Ø${ventDiaMm.toStringAsFixed(1)} mm | ${_tr('prędkość na wylotach (wskaźnik)', 'outlet velocity (indicator)')}: ${ventVelocity.isFinite ? ventVelocity.toStringAsFixed(2) : '-'} m/s'),
+                if (validVents && ventVelocity.isFinite) Text('${_tr('Wyloty', 'Outlets')}: $nVents×Ø${_editText(ventDiaMm, 1)} mm | ${_tr('prędkość na wylotach (wskaźnik)', 'outlet velocity (indicator)')}: ${ventVelocity.isFinite ? ventVelocity.toStringAsFixed(2) : '-'} m/s'),
                 const SizedBox(height: 8),
-                if (validVents) Text(ventHint, style: const TextStyle(fontSize: 12)),
+                if (validVents && ventVelocity.isFinite)
+                  Text(ventHint, style: const TextStyle(fontSize: 12)),
                 if (pharmaHint != null) ...[
                   const SizedBox(height: 8),
                   Text(pharmaHint, style: const TextStyle(fontSize: 12)),
@@ -1761,12 +1918,12 @@ class _GasTabState extends State<_GasTab> {
                 const SizedBox(height: 10),
                 SizedBox(
                   width: double.infinity,
-                  height: 56,
                   child: ElevatedButton.icon(
-                    onPressed: purgeMinutes.isFinite && purgeMinutes > 0 && purgeMinutes * 60 <= WeldTimerService.maxPurgeSeconds
+                    style: ElevatedButton.styleFrom(minimumSize: const Size(0, 56)),
+                    onPressed: timerSeconds != null
                         ? () => startPurgeCountdown(
                               context,
-                              Duration(seconds: (purgeMinutes * 60).ceil()),
+                              Duration(seconds: timerSeconds),
                               service: _weldTimer,
                             )
                         : null,
@@ -1774,7 +1931,7 @@ class _GasTabState extends State<_GasTab> {
                     label: Text(_tr('Start minutnika (pre-purge)', 'Start timer (pre-purge)')),
                   ),
                 ),
-                if (purgeMinutes.isFinite && purgeMinutes * 60 > WeldTimerService.maxPurgeSeconds)
+                if (seconds != null && timerSeconds == null)
                   Text(_tr('Minutnik obsługuje czas do 24 h.', 'The timer supports durations up to 24 h.')),
                 const SizedBox(height: 8),
                 ListenableBuilder(
@@ -1799,7 +1956,7 @@ class _GasTabState extends State<_GasTab> {
                 const SizedBox(height: 10),
                 Text(
                   _purgeFlowAdvice(context),
-                  style: const TextStyle(fontSize: 12),
+                  style: const TextStyle(fontFamilyFallback: _pipeFallback, fontSize: 12),
                 ),
               ],
             ),
@@ -1815,12 +1972,9 @@ class _GasTabState extends State<_GasTab> {
     );
   }
 
-  double _pipeVolumeLiters({required double idMm, required double lenMm}) {
-    if (idMm <= 0 || lenMm <= 0) return 0;
-    final r = idMm / 2;
-    final vMm3 = math.pi * r * r * lenMm;
-    return vMm3 / 1000000.0;
-  }
+  String _liters(double v) => v < .001
+      ? '${(v * 1000).toStringAsPrecision(3)} mL'
+      : '${v.toStringAsFixed(3)} L';
 
   String _ventHint({required double qIn, required int nVents, required double vMs}) {
     if (qIn <= 0) return _tr('Wpisz przepływ Q > 0.', 'Enter flow Q > 0.');
@@ -1848,7 +2002,9 @@ class _GasTabState extends State<_GasTab> {
 // ------------------------------
 class _ApprovedAmpTab extends StatefulWidget {
   final WeldingMethod Function() methodGetter;
-  const _ApprovedAmpTab({required this.methodGetter});
+  final _PipeDraft pipe;
+  final ValueChanged<ApprovedWeldParam> onUse;
+  const _ApprovedAmpTab({required this.methodGetter, required this.pipe, required this.onUse});
 
   @override
   State<_ApprovedAmpTab> createState() => _ApprovedAmpTabState();
@@ -1910,7 +2066,10 @@ class _ApprovedAmpTabState extends State<_ApprovedAmpTab> {
         final query = _q.text.trim().toLowerCase().replaceAll(',', '.');
         final filtered = items.where((p) {
           if (query.isEmpty) return true;
-          final hay = '${_methodLabelDb(p.method)} ${p.baseMaterial} ${p.method} ${p.diameterMm} ${p.wallThicknessMm} ${p.electrodeMm} ${p.torchGasLpm} ${p.purgeLpm} ${p.amps} ${p.note ?? ''}'.toLowerCase();
+          if (_matchesDimensions(query, p.diameterMm, p.wallThicknessMm) case final match?) {
+            return match;
+          }
+          final hay = '${_methodLabelDb(p.method)} ${p.baseMaterial} ${p.method} ${p.diameterMm} ${p.wallThicknessMm} ${_rowDetails(p)} ${p.note ?? ''}'.toLowerCase();
           return hay.replaceAll(',', '.').contains(query);
         }).toList();
 
@@ -1952,6 +2111,10 @@ class _ApprovedAmpTabState extends State<_ApprovedAmpTab> {
                 controller: _q,
                 decoration: InputDecoration(
                   prefixIcon: const Icon(Icons.search),
+                  hintText: _tr('Np. 60,3 × 2', 'E.g. 60.3 × 2'),
+                  suffixIcon: _q.text.isEmpty ? null : IconButton(
+                    tooltip: _tr('Wyczyść', 'Clear'),
+                    icon: const Icon(Icons.clear), onPressed: () => setState(_q.clear)),
                   labelText: fieldLabel,
                 ),
                 onChanged: (_) => setState(() {}),
@@ -1984,10 +2147,17 @@ class _ApprovedAmpTabState extends State<_ApprovedAmpTab> {
                 actionIcon: Icons.clear,
                 onAction: query.isEmpty ? null : () => setState(_q.clear),
               ),
+            if (filtered.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(_tr('Wybierz rurę do AMP i gazów. Powyżej 3 mm dostępne są tylko gazy.',
+                    'Select a pipe for AMP and gases. Above 3 mm only gases are available.')),
+              ),
             for (final p in filtered)
               Card(
                 child: ListTile(
-                  leading: const Icon(Icons.tune),
+                  onTap: () => widget.onUse(p),
+                  trailing: const Icon(Icons.chevron_right),
                   title: Text('${_methodLabelDb(p.method)} | ${p.baseMaterial} | Ø${p.diameterMm.toStringAsFixed(1)} × t${p.wallThicknessMm.toStringAsFixed(2)}'),
                   subtitle: Text(
                     '${_rowDetails(p)}'

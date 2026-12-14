@@ -8,6 +8,33 @@ import 'dart:math' as math;
 // change the real result, which is why the UI says to verify with an O₂
 // analyser.
 
+/// Ideal gas demand before ignition. Nominal flow is in L/min, geometry
+/// in mm. Keep the unrounded volume for the estimate and round the timer
+/// up once, only when it fits the service's supported range.
+typedef PipePurge = ({double volumeL, double demandL, double minutes});
+
+PipePurge? estimatePipePurge({
+  required double odMm,
+  required double wallMm,
+  required double lengthMm,
+  required int changes,
+  required double flowLpm,
+}) {
+  final id = odMm - 2 * wallMm;
+  if (![odMm, wallMm, id, lengthMm, flowLpm]
+          .every((v) => v.isFinite && v > 0) ||
+      changes <= 0) {
+    return null;
+  }
+  final volume = math.pi * id * id * lengthMm / 4e6;
+  final demand = volume * changes;
+  final minutes = demand / flowLpm;
+  if (!minutes.isFinite || minutes <= 0 || !(minutes * 60).isFinite) {
+    return null;
+  }
+  return (volumeL: volume, demandL: demand, minutes: minutes);
+}
+
 /// Starting O₂ in the section (air) — same default C₀ as the O₂ tab.
 const double kPurgeAirO2Ppm = 210000;
 
