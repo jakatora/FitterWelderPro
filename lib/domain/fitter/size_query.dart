@@ -65,7 +65,7 @@ int? markedDn(String query) {
   return m == null ? null : int.tryParse(m[1]!);
 }
 
-String _normaliseFraction(String q) {
+String normalizeInchFractions(String q) {
   const values = {
     '½': '1/2',
     '¼': '1/4',
@@ -93,7 +93,7 @@ bool sizeQueryMatches(String query,
     return digits != null && '$dn'.startsWith('$digits');
   }
   final explicitNps = q.startsWith('nps');
-  final number = _normaliseFraction(explicitNps ? q.substring(3).trim() : q);
+  final number = normalizeInchFractions(explicitNps ? q.substring(3).trim() : q);
   final inch = _inchSuffix.firstMatch(number);
   if (explicitNps || inch != null || number.contains('/')) {
     final text = inch?.group(1) ?? number;
@@ -137,7 +137,7 @@ bool sanitarySizeMatches(String query,
     return dn != null ? '$dn' == q : parseNpsInches(size) == parseDecimal(q);
   }
   if (dn != null || q.startsWith('nps')) return false;
-  final number = _normaliseFraction(q);
+  final number = normalizeInchFractions(q);
   final inch = _inchSuffix.firstMatch(number);
   if (inch == null && !number.contains('/')) return false;
   final text = inch?.group(1) ?? number;

@@ -1,21 +1,11 @@
-// Przelicznik jednostek (lib/domain/fitter/unit_conversion.dart).
-//
-// Wartości referencyjne przepisane z logiki ekranu
-// lib/screens/quick_converter_screen.dart sprzed refaktoru (_ConversionTabState
-// ._convert, tabele _lengthFactors / _pressureFactors / _flowFactors /
-// _temperatureFloors, kolejność błędów z _error):
-//   1 in = 25,4 mm;  1 ft = 304,8 mm
-//   100 °C = 373,15 K = 212 °F;  −40 °C = −40 °F
-//   10 bar / 0,0689476 = 145,0377… psi  (ekran: „145.038”)
-//   10 l/min / 0,4719474 = 21,1888… cfh; l/min ↔ slpm się NIE przelicza
-//
-// Test „zgodność z dawnym ekranem” porównuje bit w bit z kopią starego kodu.
-
+// Współczynniki referencyjne na podstawie NIST SP 811 i Handbook 44.
+// Oryginalny sposób liczenia i kolejność błędów, z precyzyjnym psi i cfh.
+// Temperatura w skali wejściowej zachowuje wartość przed konwersją na K.
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:cut_list_app/domain/fitter/unit_conversion.dart';
 
-// ── Kopia logiki ekranu sprzed refaktoru (wyrocznia) ─────────────────────────
+// Dane referencyjne dla wszystkich kombinacji jednostek.
 
 const _legacyLength = {
   'mm': 1.0,
@@ -28,7 +18,7 @@ const _legacyPressure = {
   'bar': 1.0,
   'MPa': 10.0,
   'kPa': 0.01,
-  'psi': 0.0689476,
+  'psi': 0.0689475729316836,
   'atm': 1.01325,
   'kgf/cm²': 0.980665,
   'mbar': 0.001,
@@ -36,8 +26,8 @@ const _legacyPressure = {
 const _legacyFlow = {
   'l/min': 1.0,
   'slpm': 1.0,
-  'cfh': 0.4719474,
-  'scfh': 0.4719474
+  'cfh': 0.4719474432,
+  'scfh': 0.4719474432
 };
 const _legacyFloors = {'°C': -273.15, '°F': -459.67, 'K': 0.0};
 
@@ -50,7 +40,8 @@ Map<String, double> _legacyConvert(String kind, String src, double value) {
       '°F' => (value + 459.67) / 1.8,
       _ => value,
     };
-    return {'°C': kelvin - 273.15, '°F': kelvin * 1.8 - 459.67, 'K': kelvin};
+    return {'°C': kelvin - 273.15, '°F': kelvin * 1.8 - 459.67, 'K': kelvin}
+      ..[src] = value;
   }
   final factors = switch (kind) {
     'length' => _legacyLength,
@@ -114,6 +105,34 @@ const _grid = <double>[
 ];
 
 void main() {
+  test('podziałka calowa, znak różnicy i przeniesienie do kolejnej stopy', () {
+    final exact = TapeMark.nearest(60.325, 16)!;
+    expect(exact.inches, 2.375);
+    expect(exact.exact, isTrue);
+    expect(TapeMark.nearest(60, 16)!.errorMm, closeTo(.325, 1e-10));
+    expect(TapeMark.nearest(60, 64)!.errorMm, closeTo(-.071875, 1e-10));
+    expect(TapeMark.nearest(304.79, 16)!.inches, 12);
+    expect(TapeMark.nearest(.1, 64), isNull);
+    expect(TapeMark.nearest(10, 0), isNull);
+    expect(TapeMark.nearest(double.infinity, 32), isNull);
+  });
+  test('odchyłka najbliższej kreski nie przekracza połowy działki', () {
+    for (final div in [16, 32, 64]) {
+      for (int i = 1; i <= 2000; i++) {
+        final mm = i * 1.231;
+        final mark = TapeMark.nearest(mm, div)!;
+        expect(mark.errorMm.abs(), lessThanOrEqualTo(12.7 / div + 1e-10));
+        expect(mark.inches * 25.4, closeTo(mm + mark.errorMm, 1e-9));
+      }
+    }
+  });
+  test('psi i cfh odtworzone z jednostek podstawowych', () {
+    expect(convertPressure(1, PressureUnit.psi, PressureUnit.kpa),
+        closeTo(6.894757293168, 1e-11));
+    expect(convertFlow(60, FlowUnit.cfh, FlowUnit.lpm),
+        closeTo(28.316846592, 1e-11));
+  });
+
   group('jednostki = jak na ekranie', () {
     test('kolejność i symbole', () {
       expect(LengthUnit.values.map((u) => u.symbol),
@@ -125,7 +144,7 @@ void main() {
           ['l/min', 'slpm', 'cfh', 'scfh']);
     });
 
-    test('współczynniki i zera bezwzględne ze starych tabel', () {
+    test('współczynniki i zera bezwzględne z tabel referencyjnych', () {
       for (final u in LengthUnit.values) {
         expect(u.toMm, _legacyLength[u.symbol], reason: u.symbol);
       }
@@ -178,9 +197,9 @@ void main() {
           -273.15);
     });
 
-    test('10 bar → psi wg stałej ekranu 0,0689476', () {
+    test('10 bar → psi wg definicji funta i cala', () {
       final psi = convertPressure(10, PressureUnit.bar, PressureUnit.psi)!;
-      expect(psi, 10 * 1.0 / 0.0689476);
+      expect(psi, 10 * 1.0 / 0.0689475729316836);
       expect(psi, closeTo(145.038, 5e-4));
       expect(convertPressure(1, PressureUnit.mpa, PressureUnit.bar), 10.0);
       expect(convertPressure(2, PressureUnit.bar, PressureUnit.kpa),
@@ -190,8 +209,8 @@ void main() {
     });
 
     test('przepływ: l/min ↔ cfh, slpm ↔ scfh, bez mieszania', () {
-      expect(convertFlow(10, FlowUnit.lpm, FlowUnit.cfh), 10 / 0.4719474);
-      expect(convertFlow(10, FlowUnit.slpm, FlowUnit.scfh), 10 / 0.4719474);
+      expect(convertFlow(10, FlowUnit.lpm, FlowUnit.cfh), 10 / 0.4719474432);
+      expect(convertFlow(10, FlowUnit.slpm, FlowUnit.scfh), 10 / 0.4719474432);
       expect(convertFlow(10, FlowUnit.lpm, FlowUnit.slpm), isNull);
       expect(convertFlow(10, FlowUnit.scfh, FlowUnit.cfh), isNull);
       expect(convertFlowAll(10, FlowUnit.lpm).values.keys,
@@ -252,7 +271,7 @@ void main() {
     });
   });
 
-  group('zgodność z dawnym ekranem (bit w bit)', () {
+  group('zgodność z tabelami referencyjnymi (bit w bit)', () {
     test('długość', () {
       for (final from in LengthUnit.values) {
         for (final v in _grid) {

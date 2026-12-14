@@ -1,9 +1,10 @@
 // Pure unit conversions behind "Konwerter jednostek"
 // (lib/screens/quick_converter_screen.dart). No Flutter imports — the screen
-// and the voice assistant both get their numbers from here; pinned by
+// and unit-based tools get their numbers from here. Verified by
 // test/domain/fitter/unit_conversion_test.dart.
 //
-// Factors retained from the original converter. Reference:
+// NIST SP 811 B.8 and Handbook 44, Appendix C. Use the defining units
+// for psi and cfh rather than prematurely rounding their scale factors.
 // https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b8
 
 /// A unit shown on the converter: [symbol] is the exact text of the screen's
@@ -48,7 +49,8 @@ enum PressureUnit implements MeasureUnit {
   bar('bar', 1.0),
   mpa('MPa', 10.0),
   kpa('kPa', 0.01),
-  psi('psi', 0.0689476),
+  // 1 lbf / in² in bar from the pound, standard gravity, inch and pascal.
+  psi('psi', 0.45359237 * 9.80665 / (0.0254 * 0.0254) / 100000),
   atm('atm', 1.01325),
   // Old gauges / gas tests. NIST SP 811 App. B: kgf/cm² = 9.80665 × 10⁴ Pa
   // (exact, standard gravity) = 0.980665 bar; mbar = 10⁻³ bar.
@@ -72,8 +74,9 @@ enum PressureUnit implements MeasureUnit {
 enum FlowUnit implements MeasureUnit {
   lpm('l/min', 1.0, standard: false),
   slpm('slpm', 1.0, standard: true),
-  cfh('cfh', 0.4719474, standard: false),
-  scfh('scfh', 0.4719474, standard: true);
+  // (0.3048 m)³ × 1000 L/m³ ÷ 60 min/h.
+  cfh('cfh', 0.4719474432, standard: false),
+  scfh('scfh', 0.4719474432, standard: true);
 
   const FlowUnit(this.symbol, this.toLpm, {required this.standard});
   @override
@@ -147,8 +150,10 @@ ConversionTable<TemperatureUnit> convertTemperatureAll(
         TemperatureUnit.kelvin => value,
       };
       return {
-        TemperatureUnit.celsius: kelvin - 273.15,
-        TemperatureUnit.fahrenheit: kelvin * 1.8 - 459.67,
+        TemperatureUnit.celsius:
+            from == TemperatureUnit.celsius ? value : kelvin - 273.15,
+        TemperatureUnit.fahrenheit:
+            from == TemperatureUnit.fahrenheit ? value : kelvin * 1.8 - 459.67,
         TemperatureUnit.kelvin: kelvin,
       };
     }, belowFloor: value < from.absoluteZero, negativeAllowed: true);
@@ -212,5 +217,29 @@ ConversionTable<MeasureUnit>? conversionBySymbol(
       return unit == null ? null : convertFlowAll(value, unit);
     default:
       return null;
+  }
+}
+
+/// The nearest graduation and its signed error relative to the drawing.
+/// Positive error means the mark is longer. No valid mark is returned if
+/// rounding would put a non-zero measurement at zero.
+class TapeMark {
+  const TapeMark._(this.inches, this.errorMm);
+  final double inches;
+  final double errorMm;
+  bool get exact => errorMm == 0;
+
+  static TapeMark? nearest(double mm, int divisions) {
+    if (!mm.isFinite ||
+        mm <= 0 ||
+        mm > 1e9 ||
+        !const {16, 32, 64}.contains(divisions)) {
+      return null;
+    }
+    final ticks = (mm * divisions / LengthUnit.inch.toMm).round();
+    if (ticks == 0) return null;
+    final inches = ticks / divisions;
+    final error = inches * LengthUnit.inch.toMm - mm;
+    return TapeMark._(inches, error.abs() < 1e-9 ? 0 : error);
   }
 }

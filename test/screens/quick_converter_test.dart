@@ -51,7 +51,115 @@ String _value(WidgetTester tester, String unit) =>
     tester.widget<CopyOnLongPress>(_result(unit)).value;
 
 void main() {
-  testWidgets('odczyt z miarki w calach i stopach przechodzi w milimetry', (tester) async {
+  testWidgets('rozwinięty wzór cfh nie wprowadza błędu zaokrąglenia',
+      (tester) async {
+    await tester.pumpWidget(_app());
+    await _tab(tester, 'Przepływ gazu');
+    await _unit(tester, 'cfh');
+    await _enter(tester, '60');
+    await _tap(tester, find.text('Pokaż jak'));
+    expect(find.textContaining('28.316846592 l/min'), findsOneWidget);
+    expect(find.textContaining('28.316846592 / 0.4719474432'), findsOneWidget);
+  });
+
+  testWidgets(
+      'wklejony wymiar nie pozostawia poprzedniego wyniku, można go odczytać jako cale',
+      (tester) async {
+    await tester.pumpWidget(_app());
+    await _enter(tester, '320');
+    await _enter(tester, '4′ 2½″');
+    expect(_result('mm'), findsNothing);
+    await _tap(tester, find.byKey(const ValueKey('as-inches')));
+    expect(_value(tester, 'mm'), '1282.700');
+    expect(find.text('4′ 2 1/2″'), findsOneWidget);
+    await _unit(tester, 'mm');
+    await _enter(tester, '60');
+    await _enter(tester, '1e5');
+    expect(find.byType(CopyOnLongPress), findsNothing);
+    expect(find.byKey(const ValueKey('converter-copy-all')), findsNothing);
+    expect(find.byKey(const ValueKey('as-inches')), findsNothing);
+  });
+  testWidgets('miarka podaje różnicę ze znakiem i zachowuje wymiar źródłowy',
+      (tester) async {
+    await tester.pumpWidget(_app());
+    await _enter(tester, '60');
+    expect(find.text('≈ 2 3/8″'), findsOneWidget);
+    expect(find.text('Dłużej o 0,325 mm'), findsOneWidget);
+    await _tap(tester, find.byKey(const ValueKey('tape-64')));
+    expect(find.text('≈ 2 23/64″'), findsOneWidget);
+    expect(find.text('Krócej o 0,071875 mm'), findsOneWidget);
+    expect(_value(tester, 'mm'), '60.000');
+    await _tap(tester, _result('in (")'));
+    final text =
+        tester.widget<TextField>(find.byType(TextField)).controller!.text;
+    expect(double.parse(text), closeTo(60 / 25.4, 1e-14));
+    expect(_value(tester, 'mm'), '60.000');
+    await _tap(tester, find.byTooltip('Wyczyść'));
+    expect(find.byKey(const ValueKey('converter-tape')), findsNothing);
+    await _enter(tester, '0.1');
+    expect(find.textContaining('mniejszy niż połowa'), findsOneWidget);
+  });
+  testWidgets('kopiowanie z jednostkami i przejście do innego wyniku przepływu',
+      (tester) async {
+    final m = tester.binding.defaultBinaryMessenger;
+    String? copied;
+    m.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = call.arguments['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(
+        () => m.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.pumpWidget(_app());
+    await _enter(tester, '1250');
+    final copy = find.byKey(const ValueKey('converter-copy-all'));
+    await _tap(tester, copy);
+    expect(copied, contains('1250 mm'));
+    expect(copied, contains('4′ 1 3/16″'));
+    expect(copied, contains('Krócej o 0,6375 mm'));
+    await _tab(tester, 'Przepływ gazu');
+    await _unit(tester, 'scfh');
+    await _enter(tester, '60');
+    await _tap(tester, copy);
+    expect(copied, contains('slpm = 28.317'));
+    expect(copied, isNot(contains('l/min')));
+    await _tap(tester, _result('slpm'));
+    expect(_value(tester, 'scfh'), '60.000');
+    expect(_result('cfh'), findsNothing);
+  });
+
+  testWidgets('cal zamiast utraty tysięcznych milimetra i długości ułamkowej',
+      (tester) async {
+    await tester.pumpWidget(_app());
+    await _unit(tester, 'in');
+    await _enter(tester, '1 1/64');
+    expect(_value(tester, 'mm'), '25.796875');
+    expect(_value(tester, 'm'), '0.025796875');
+    await _enter(tester, '1½″');
+    expect(_value(tester, 'mm'), '38.100');
+  });
+  testWidgets('200 bar na psi oraz 36000 cfh na litry bez zaokrąglania stałej',
+      (tester) async {
+    await tester.pumpWidget(_app());
+    await _tab(tester, 'Ciśnienie');
+    await _enter(tester, '200');
+    expect(double.parse(_value(tester, 'psi')), closeTo(2900.7547546, .0005));
+    await _tab(tester, 'Przepływ gazu');
+    await _unit(tester, 'cfh');
+    await _enter(tester, '36000');
+    expect(
+        double.parse(_value(tester, 'l/min')), closeTo(16990.1079552, .0005));
+  });
+  testWidgets('temperatura wejściowa blisko zera nie znika w kelwinach',
+      (tester) async {
+    await tester.pumpWidget(_app());
+    await _tab(tester, 'Temperatura');
+    await _enter(tester, '0.000000000000001');
+    expect(double.parse(_value(tester, '°C')), 1e-15);
+  });
+  testWidgets('odczyt z miarki w calach i stopach przechodzi w milimetry',
+      (tester) async {
     await tester.pumpWidget(_app());
     await _unit(tester, 'in');
     await _enter(tester, '2 3/8');
@@ -61,7 +169,9 @@ void main() {
     expect(_value(tester, 'mm'), '1282.700');
     await _enter(tester, '1/0');
     expect(_result('mm'), findsNothing);
-    expect(tester.widget<TextField>(find.byType(TextField)).decoration!.errorText, isNotNull);
+    expect(
+        tester.widget<TextField>(find.byType(TextField)).decoration!.errorText,
+        isNotNull);
     await _enter(tester, '1/2');
     await _unit(tester, 'mm');
     expect(_result('in (")'), findsNothing);
@@ -70,7 +180,9 @@ void main() {
     await _enter(tester, '60');
     expect(find.text('Na miarce: 2 3/8″'), findsNothing);
   });
-  testWidgets('landscape layout remains usable with enlarged text and validation', (tester) async {
+  testWidgets(
+      'landscape layout remains usable with enlarged text and validation',
+      (tester) async {
     tester.view.physicalSize = const Size(812, 375);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -78,7 +190,9 @@ void main() {
     await tester.pumpWidget(_app(scale: 2));
     await _tab(tester, 'Temperatura');
     await _enter(tester, '-273.16');
-    expect(tester.widget<TextField>(find.byType(TextField)).decoration!.errorText, isNotNull);
+    expect(
+        tester.widget<TextField>(find.byType(TextField)).decoration!.errorText,
+        isNotNull);
     await _tap(tester, find.text('Pokaż jak'));
     expect(tester.takeException(), isNull);
   });

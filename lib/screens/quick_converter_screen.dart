@@ -1,8 +1,11 @@
 import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../domain/fitter/unit_conversion.dart';
-import '../domain/spool_check/spool_units.dart' show parseSpoolInches, spoolInchFraction;
+import '../domain/fitter/size_query.dart' show normalizeInchFractions;
+import '../domain/spool_check/spool_units.dart'
+    show parseSpoolInches, spoolInchFraction;
 import '../i18n/app_language.dart';
 import '../utils/clipboard_helper.dart';
 import '../utils/decimal_input_text.dart';
@@ -20,12 +23,6 @@ class QuickConverterScreen extends StatefulWidget {
 class _QuickConverterScreenState extends State<QuickConverterScreen>
     with SingleTickerProviderStateMixin {
   late final _tabs = TabController(length: 4, vsync: this);
-  final _tabKeys = {
-    for (final kind in _Kind.values) kind: GlobalKey<_ConversionTabState>()
-  };
-
-  final _inputs = <_Kind, ({double value, String from, int revision})>{};
-
   @override
   void dispose() {
     _tabs.dispose();
@@ -34,22 +31,27 @@ class _QuickConverterScreenState extends State<QuickConverterScreen>
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: workshopAppBar(context,
+        appBar: workshopAppBar(
+          context,
           title:
               Text(context.tr(pl: 'Konwerter jednostek', en: 'Unit converter')),
-          bottom: TabBar(controller: _tabs, isScrollable: true, tabs: [
-            Tab(text: context.tr(pl: 'Długość', en: 'Length')),
-            Tab(text: context.tr(pl: 'Temperatura', en: 'Temperature')),
-            Tab(text: context.tr(pl: 'Ciśnienie', en: 'Pressure')),
-            Tab(text: context.tr(pl: 'Przepływ gazu', en: 'Gas flow')),
-          ]),
+          bottom: TabBar(
+              controller: _tabs,
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
+              labelPadding: const EdgeInsets.symmetric(horizontal: 10),
+              tabs: [
+                Tab(text: context.tr(pl: 'Długość', en: 'Length')),
+                Tab(text: context.tr(pl: 'Temperatura', en: 'Temperature')),
+                Tab(text: context.tr(pl: 'Ciśnienie', en: 'Pressure')),
+                Tab(text: context.tr(pl: 'Przepływ gazu', en: 'Gas flow')),
+              ]),
         ),
         body: SafeArea(
             top: false,
             child: TabBarView(controller: _tabs, children: [
               for (final kind in _Kind.values)
-                _ConversionTab(
-                    key: _tabKeys[kind], kind: kind, input: _inputs[kind]),
+                _ConversionTab(key: ValueKey(kind), kind: kind),
             ])),
       );
 }
@@ -69,6 +71,17 @@ double? _parse(String text) {
   // says "out of range" rather than "not a number".
   return parseDecimal(value) ?? double.infinity;
 }
+
+// Preserve invalid pastes so a failed edit cannot leave an older result
+// available for copying. Mixed feet and inches keep internal spaces.
+final _numericInput = NumberInputFormatter(signed: true);
+final _converterInput = TextInputFormatter.withFunction((oldValue, newValue) {
+  final normalized = _numericInput.normalise(newValue);
+  if (normalized.text.isEmpty || _decimal.hasMatch(normalized.text)) {
+    return normalized;
+  }
+  return newValue;
+});
 
 String _fmt(double value) {
   // Preserve useful fractions at large dimensions and don't display a
@@ -90,8 +103,7 @@ String _fmt(double value) {
 String _label(String unit) => unit == 'in' ? 'in (")' : unit;
 
 class _ConversionTab extends StatefulWidget {
-  const _ConversionTab({super.key, required this.kind, this.input});
-  final ({double value, String from, int revision})? input;
+  const _ConversionTab({super.key, required this.kind});
   final _Kind kind;
   @override
   State<_ConversionTab> createState() => _ConversionTabState();
@@ -103,40 +115,166 @@ class _ConversionTabState extends State<_ConversionTab>
 
   double? get _inputValue {
     final decimal = _parse(_ctrl.text);
-    return decimal ?? (_inches ? parseSpoolInches(_ctrl.text) : null);
+    return decimal ?? (_inches ? _asInches : null);
   }
 
-  Map<String, Object?> get inputFields {
-    final value = _inputValue;
-    return {
-      'kind': widget.kind.name,
-      'value': value != null && value.isFinite ? value : null,
-      'from': _src
-    };
-  }
+  double? get _asInches => _ctrl.text.length > 256
+      ? null
+      : parseSpoolInches(
+          normalizeInchFractions(_ctrl.text).replaceAll('”', '"'));
 
   final _ctrl = TextEditingController();
   late String _src = _units.first;
   @override
   bool get wantKeepAlive => true;
 
-  @override
-  void initState() {
-    super.initState();
-    _acceptInput();
+  int _divisions = 16;
+  final _scroll = ScrollController();
+
+  String _reading(String unit, double value) {
+    if (widget.kind == _Kind.length &&
+        value.abs() >= .001 &&
+        value.abs() < 1e9) {
+      return value
+          .toStringAsFixed(unit == 'm'
+              ? 9
+              : unit == 'cm'
+                  ? 7
+                  : 6)
+          .replaceFirstMapped(RegExp(r'(\.\d{3}\d*?)0+$'), (m) => m[1]!);
+    }
+    return _fmt(value);
   }
 
-  @override
-  void didUpdateWidget(covariant _ConversionTab oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.input != widget.input) _acceptInput();
+  void _useResult(String unit, double value) {
+    if (unit == _src || !value.isFinite) return;
+    FocusScope.of(context).unfocus();
+    final converted = decimalInputText(value);
+    setState(() {
+      _src = unit;
+      _ctrl.value = TextEditingValue(
+          text: converted,
+          selection: TextSelection.collapsed(offset: converted.length));
+    });
+    if (_scroll.hasClients) {
+      _scroll.animateTo(0,
+          duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+    }
   }
 
-  void _acceptInput() {
-    final input = widget.input;
-    if (input == null) return;
-    _ctrl.text = decimalInputText(input.value);
-    _src = input.from;
+  String _markText(TapeMark mark) {
+    final inch = mark.inches;
+    final feet = inch ~/ 12;
+    final remainder = inch - feet * 12;
+    final f = spoolInchFraction(remainder)!;
+    final label = feet == 0
+        ? '$f″'
+        : remainder == 0
+            ? '$feet′'
+            : '$feet′ $f″';
+    return mark.exact ? label : '≈ $label';
+  }
+
+  String _deviation(TapeMark mark) {
+    if (mark.exact) {
+      return context.tr(pl: 'Dokładny wymiar', en: 'Exact measurement');
+    }
+    final delta = mark.errorMm.abs();
+    final amount = delta < .000001
+        ? '< 0.000001'
+        : guideNumber(double.parse(delta.toStringAsFixed(6)));
+    final mm = context.language == AppLanguage.pl
+        ? amount.replaceAll('.', ',')
+        : amount;
+    return mark.errorMm > 0
+        ? context.tr(pl: 'Dłużej o $mm mm', en: 'Longer by $mm mm')
+        : context.tr(pl: 'Krócej o $mm mm', en: 'Shorter by $mm mm');
+  }
+
+  String get _tapeLabel => context.tr(pl: 'Miarka calowa', en: 'Inch tape');
+
+  Widget _tape(double mm) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final mark = TapeMark.nearest(mm, _divisions);
+    return DecoratedBox(
+        key: const ValueKey('converter-tape'),
+        decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            color: scheme.primaryContainer),
+        child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(children: [
+                    Icon(Icons.straighten, color: scheme.onPrimaryContainer),
+                    const SizedBox(width: 8),
+                    Expanded(
+                        child: Text(_tapeLabel,
+                            style: theme.textTheme.titleMedium
+                                ?.copyWith(color: scheme.onPrimaryContainer))),
+                  ]),
+                  const SizedBox(height: 4),
+                  Wrap(spacing: 8, runSpacing: 2, children: [
+                    for (final div in [16, 32, 64])
+                      ChoiceChip(
+                        key: ValueKey('tape-$div'),
+                        label: Text('1/$div″'),
+                        selected: _divisions == div,
+                        selectedColor: scheme.primary,
+                        labelStyle: TextStyle(
+                            color: _divisions == div
+                                ? scheme.onPrimary
+                                : scheme.onSurface,
+                            fontWeight: _divisions == div
+                                ? FontWeight.w700
+                                : FontWeight.w500),
+                        showCheckmark: false,
+                        materialTapTargetSize: MaterialTapTargetSize.padded,
+                        onSelected: (_) => setState(() => _divisions = div),
+                      ),
+                  ]),
+                  if (mark == null)
+                    Text(
+                        context.tr(
+                            pl:
+                                'Wymiar mniejszy niż połowa działki. Użyj dokładniejszej miarki.',
+                            en:
+                                'Less than half a division. Use a finer scale.'),
+                        style: theme.textTheme.bodyMedium
+                            ?.copyWith(color: scheme.onPrimaryContainer))
+                  else ...[
+                    Text(_markText(mark),
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onPrimaryContainer)),
+                    Text(_deviation(mark),
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                            color: scheme.onPrimaryContainer,
+                            fontWeight: FontWeight.w600)),
+                  ],
+                ])));
+  }
+
+  Future<void> _copyAll(Map<String, double> results) async {
+    final mm = results['mm'];
+    final mark = mm == null ? null : TapeMark.nearest(mm, _divisions);
+    final original = _ctrl.text.trim();
+    final input = _inches && _parse(original) == null
+        ? '$original (in)'
+        : '$original $_src';
+    final lines = [
+      context.tr(pl: 'Wpisano: $input', en: 'Input: $input'),
+      for (final entry in results.entries)
+        '${entry.key} = ${_reading(entry.key, entry.value)}',
+      if (mark != null)
+        '$_tapeLabel 1/$_divisions″ · ${_markText(mark)} · ${_deviation(mark)}',
+    ];
+    await copyToClipboard(context, lines.join('\n'),
+        confirmationLabel: context.tr(
+            pl: 'Skopiowano wyniki z jednostkami',
+            en: 'Results copied with units'));
   }
 
   List<MeasureUnit> get _unitValues {
@@ -158,6 +296,7 @@ class _ConversionTabState extends State<_ConversionTab>
     Haptic.tap();
     setState(() {
       _ctrl.clear();
+      _divisions = 16;
       _src = _units.first;
     });
   }
@@ -186,6 +325,10 @@ class _ConversionTabState extends State<_ConversionTab>
   String? _error(double? value, ConversionIssue? issue) {
     if (_ctrl.text.trim().isEmpty) return null;
     if (value == null) {
+      if (widget.kind == _Kind.length && !_inches && _asInches != null) {
+        return context.tr(
+            pl: 'Czy to wymiar w calach?', en: 'Is this an inch measurement?');
+      }
       if (_inches) {
         return context.tr(
             pl: 'Wpisz cale, np. 2 3/8, lub stopy i cale, np. 4′ 2 1/2″.',
@@ -216,6 +359,7 @@ class _ConversionTabState extends State<_ConversionTab>
 
   @override
   void dispose() {
+    _scroll.dispose();
     _ctrl.dispose();
     super.dispose();
   }
@@ -229,9 +373,13 @@ class _ConversionTabState extends State<_ConversionTab>
     final valid = value != null && error == null;
     final results = valid ? _bySymbol(conversion!) : const <String, double>{};
     final inch = widget.kind == _Kind.length ? results['in'] : null;
-    final fraction = inch != null && inch > 0 && inch < 1e9 ? spoolInchFraction(inch) : null;
+    final fraction = inch != null &&
+            TapeMark.nearest(results['mm']!, _divisions)?.exact == true
+        ? spoolInchFraction(inch)
+        : null;
     final theme = Theme.of(context);
     return SingleChildScrollView(
+      controller: _scroll,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
       child: Center(
@@ -239,50 +387,91 @@ class _ConversionTabState extends State<_ConversionTab>
         constraints: const BoxConstraints(maxWidth: 640),
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text(
-              context.tr(
-                  pl: 'Wpisz wartość i wybierz jej jednostkę. Wyniki przeliczają się od razu.',
-                  en: 'Enter a value and select its unit. Results update immediately.'),
-              style: theme.textTheme.bodyMedium),
-          const SizedBox(height: 16),
           _input(error),
-          const SizedBox(height: 24),
+          if (widget.kind == _Kind.length &&
+              !_inches &&
+              value == null &&
+              _asInches != null)
+            TextButton.icon(
+                key: const ValueKey('as-inches'),
+                onPressed: () {
+                  FocusScope.of(context).unfocus();
+                  setState(() => _src = 'in');
+                },
+                icon: const Icon(Icons.straighten),
+                label: Text(context.tr(
+                    pl: 'Odczytaj jako cale', en: 'Read as inches'))),
+          const SizedBox(height: 12),
           if (valid) ...[
-            Text(context.tr(pl: 'Wyniki', en: 'Results'),
-                style: theme.textTheme.titleMedium),
-            const SizedBox(height: 8),
+            Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 4,
+                children: [
+                  Text(context.tr(pl: 'Wyniki', en: 'Results'),
+                      style: theme.textTheme.titleMedium),
+                  TextButton.icon(
+                    key: const ValueKey('converter-copy-all'),
+                    onPressed: () => _copyAll(results),
+                    icon: const Icon(Icons.copy_all_outlined),
+                    label: Text(context.tr(
+                        pl: 'Kopiuj z jednostkami', en: 'Copy with units')),
+                  ),
+                ]),
             Card.outlined(
-                margin: EdgeInsets.zero,
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(children: [
-                    for (final entry in results.entries)
-                      _ResultRow(
-                          unit: _label(entry.key),
-                          value: _fmt(entry.value),
-                          fraction: entry.key == 'in' && fraction != null && fraction.contains('/')
-                              ? '$fraction″'
-                              : null)
-                  ]),
-                )),
+              margin: EdgeInsets.zero,
+              clipBehavior: Clip.antiAlias,
+              child: Column(children: [
+                for (final entry in results.entries) ...[
+                  if (entry.key != results.keys.first) const Divider(height: 1),
+                  _ResultRow(
+                      unit: _label(entry.key),
+                      value: _reading(entry.key, entry.value),
+                      onUse: entry.key == _src
+                          ? null
+                          : () => _useResult(entry.key, entry.value),
+                      fraction: entry.key == 'in' &&
+                              fraction != null &&
+                              fraction.contains('/')
+                          ? '$fraction″'
+                          : null),
+                ],
+              ]),
+            ),
             const SizedBox(height: 8),
             Text(
                 context.tr(
-                    pl: 'Wyniki są zaokrąglone. Dotknij ikony kopiowania lub przytrzymaj liczbę.',
-                    en: 'Results are rounded. Tap the copy icon or hold a number.'),
+                    pl: 'Dotknij wyniku, aby użyć go jako wartości wejściowej. Ikona kopiuje wyświetloną liczbę po zaokrągleniu.',
+                    en: 'Tap a result to use it as input. The icon copies the rounded number shown.'),
                 style: theme.textTheme.bodySmall),
+            if (inch != null && inch > 0 && results['mm']! <= 1e9) ...[
+              const SizedBox(height: 12),
+              _tape(results['mm']!),
+            ],
           ] else if (error == null)
             Text(
                 context.tr(
-                    pl: 'Tutaj pojawią się przeliczone wartości.',
-                    en: 'Converted values will appear here.'),
+                    pl: _inches
+                        ? 'Wpisz ułamek lub stopy i cale, np. 4′ 2 1/2″.'
+                        : widget.kind == _Kind.length
+                            ? 'Wybierz „in”, aby wpisać stopy i cale.'
+                            : 'Wpisz wartość, aby ją przeliczyć.',
+                    en: _inches
+                        ? 'Enter a fraction or feet and inches, e.g. 4′ 2 1/2″.'
+                        : widget.kind == _Kind.length
+                            ? 'Choose in for fractions or feet and inches.'
+                            : 'Enter a value to convert.'),
                 style: theme.textTheme.bodyMedium),
           if (widget.kind == _Kind.flow) ...[
             const SizedBox(height: 16),
             Text(
                 context.tr(
-                    pl: 'Przeliczamy osobno l/min ↔ cfh i slpm ↔ scfh. Przejście między przepływem rzeczywistym i standardowym wymaga danych o gazie, ciśnieniu, temperaturze i warunkach odniesienia urządzenia.',
-                    en: 'l/min ↔ cfh and slpm ↔ scfh are converted separately. Converting actual to standard flow requires gas, pressure, temperature and instrument reference conditions.'),
+                    pl: _srcIsStandardFlow
+                        ? 'Przepływ standardowy. Dla slpm i scfh przyjmujemy te same warunki odniesienia.'
+                        : 'Przepływ rzeczywisty. Do przeliczenia na slpm lub scfh potrzebne są warunki pomiaru i odniesienia.',
+                    en: _srcIsStandardFlow
+                        ? 'Standard flow. Both slpm and scfh use the same reference conditions here.'
+                        : 'Actual flow. Conversion to slpm or scfh requires measurement and reference conditions.'),
                 style: theme.textTheme.bodyMedium),
           ],
           const SizedBox(height: 24),
@@ -298,17 +487,19 @@ class _ConversionTabState extends State<_ConversionTab>
       // Never filter a pasted '-10' into a different, valid number '10':
       // the minus key is only on the temperature keyboard, but every tab
       // ACCEPTS '-' so a pasted negative stays visible and gets its error.
-      // The shared formatter refuses (never trims) any other stray
-      // character, so '1e5' cannot turn into '15' either.
-      keyboardType: _inches ? TextInputType.text : numberKeyboard(signed: widget.kind == _Kind.temperature),
+      keyboardType: _inches
+          ? TextInputType.text
+          : numberKeyboard(signed: widget.kind == _Kind.temperature),
       autocorrect: false,
       enableSuggestions: false,
-      inputFormatters: _inches ? null : numberInputFormatters(signed: true),
+      inputFormatters: _inches ? null : [_converterInput],
       textInputAction: TextInputAction.done,
       onChanged: (_) => setState(() {}),
       decoration: InputDecoration(
           labelText: context.tr(pl: 'Wartość', en: 'Value'),
-          hintText: _inches ? context.tr(pl: 'np. 2 3/8', en: 'e.g. 2 3/8') : null,
+          suffixText: _src,
+          hintText:
+              _inches ? context.tr(pl: 'np. 2 3/8', en: 'e.g. 2 3/8') : null,
           errorText: error,
           errorMaxLines: 4,
           border: const OutlineInputBorder()),
@@ -359,6 +550,12 @@ class _ConversionTabState extends State<_ConversionTab>
     });
   }
 
+  // Suppress binary tails in worked examples without changing calculations.
+  String _step(double value) {
+    final compact = double.parse(value.toStringAsPrecision(15));
+    return guideNumber(compact.isFinite ? compact : value);
+  }
+
   Widget _guide(double? value, Map<String, double>? results) {
     final hasResult = value != null;
     final sample = value ??
@@ -369,20 +566,20 @@ class _ConversionTabState extends State<_ConversionTab>
           _Kind.flow => 10.0,
         };
     final converted = results ?? _bySymbol(_convert(sample));
-    final input = guideNumber(sample);
+    final input = _step(sample);
     late String inputs;
     late String caution;
     late List<String> steps;
     switch (widget.kind) {
       case _Kind.length:
         final factor = guideNumber(LengthUnit.fromSymbol(_src)!.toMm);
-        final mm = _fmt(converted['mm']!);
+        final mm = _reading('mm', converted['mm']!);
         inputs = context.tr(
             pl: 'Wybierz jednostkę odczytaną z rysunku. 1 cal (in) = 25,4 mm; 1 stopa (ft) = 304,8 mm.',
             en: 'Select the unit used on the drawing. 1 inch (in) = 25.4 mm; 1 foot (ft) = 304.8 mm.');
         steps = [
           '$input $_src × $factor mm/$_src = $mm mm',
-          '${guideNumber(converted['mm']!)} / 25.4 = ${_fmt(converted['in']!)} in'
+          '${_step(converted['mm']!)} / 25.4 = ${_reading('in', converted['in']!)} in'
         ];
         caution = context.tr(
             pl: 'DN jest oznaczeniem nominalnym, nie zmierzoną średnicą. Nie przeliczaj DN jak długości w mm.',
@@ -393,7 +590,7 @@ class _ConversionTabState extends State<_ConversionTab>
           '°F' => '($input + 459.67) / 1.8',
           _ => input
         };
-        final kelvin = _fmt(converted['K']!);
+        final kelvin = _step(converted['K']!);
         inputs = context.tr(
             pl: 'Wybierz skalę podaną w dokumentacji. Przeliczamy temperaturę, nie różnicę temperatur.',
             en: 'Select the scale used in the documentation. This converts a temperature, not a temperature difference.');
@@ -406,7 +603,7 @@ class _ConversionTabState extends State<_ConversionTab>
             en: 'Absolute zero is 0 K = −273.15 °C = −459.67 °F. The converter does not select a preheat temperature — check the WPS.');
       case _Kind.pressure:
         final factor = guideNumber(PressureUnit.fromSymbol(_src)!.toBar);
-        final bar = _fmt(converted['bar']!);
+        final bar = _step(converted['bar']!);
         inputs = context.tr(
             pl: 'Wybierz jednostkę odczytaną z dokumentacji lub manometru. 1 MPa = 10 bar; 1 bar = 100 kPa.',
             en: 'Select the unit from the documentation or pressure gauge. 1 MPa = 10 bar; 1 bar = 100 kPa.');
@@ -421,17 +618,17 @@ class _ConversionTabState extends State<_ConversionTab>
         final litreUnit = _srcIsStandardFlow ? 'slpm' : 'l/min';
         final feetUnit = _srcIsStandardFlow ? 'scfh' : 'cfh';
         final factor = guideNumber(FlowUnit.fromSymbol(_src)!.toLpm);
-        final lpm = _fmt(converted[litreUnit]!);
+        final lpm = _step(converted[litreUnit]!);
         inputs = context.tr(
             pl: 'Przepisz dokładną jednostkę z przepływomierza. Litera „s” oznacza przepływ sprowadzony do warunków standardowych urządzenia.',
             en: 'Use the exact unit on the flow meter. The letter “s” means flow referenced to the instrument’s standard conditions.');
         steps = [
           '$input $_src × $factor $litreUnit/$_src = $lpm $litreUnit',
-          '$lpm / 0.4719474 = ${_fmt(converted[feetUnit]!)} $feetUnit'
+          '$lpm / ${guideNumber(FlowUnit.cfh.toLpm)} = ${_fmt(converted[feetUnit]!)} $feetUnit'
         ];
         caution = context.tr(
-            pl: 'Przeliczenie slpm ↔ scfh zakłada te same warunki odniesienia. Sprawdź gaz i kalibrację urządzenia. Dobór przepływu osłonowego wynika z WPS, nie z konwertera.',
-            en: 'slpm ↔ scfh assumes identical reference conditions. Check the gas and instrument calibration. Shielding flow selection comes from the WPS, not this converter.');
+            pl: 'Przeliczenie między slpm i scfh zakłada te same warunki odniesienia. Sprawdź gaz i kalibrację urządzenia. Dobór przepływu osłonowego wynika z WPS, nie z konwertera.',
+            en: 'Conversion between slpm and scfh assumes identical reference conditions. Check the gas and instrument calibration. Shielding flow selection comes from the WPS, not this converter.');
     }
     return CalculationGuide(
         inputs: inputs, steps: steps, caution: caution, hasResult: hasResult);
@@ -439,42 +636,80 @@ class _ConversionTabState extends State<_ConversionTab>
 }
 
 class _ResultRow extends StatelessWidget {
-  const _ResultRow({required this.unit, required this.value, this.fraction});
+  const _ResultRow(
+      {required this.unit,
+      required this.value,
+      required this.onUse,
+      this.fraction});
   final String? fraction;
   final String unit;
   final String value;
+  final VoidCallback? onUse;
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(children: [
-          Expanded(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                Text(unit,
-                    style: theme.textTheme.labelLarge
-                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-                CopyOnLongPress(
-                    value: value,
-                    label: unit,
-                    child: Text(value,
-                        style: theme.textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            fontFeatures: const [
-                              FontFeature.tabularFigures()
-                            ]))),
-                if (fraction != null)
-                  Text(context.tr(pl: 'Na miarce: $fraction', en: 'On the tape: $fraction'),
-                      style: theme.textTheme.bodyMedium),
-              ])),
-          const SizedBox(width: 8),
-          IconButton(
-              tooltip: context.tr(pl: 'Kopiuj $unit', en: 'Copy $unit'),
-              icon: const Icon(Icons.content_copy_outlined),
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              onPressed: () => copyToClipboard(context, value, label: unit)),
-        ]));
+    final scheme = theme.colorScheme;
+    final selected = onUse == null;
+    final unitLabel = Text(unit,
+        style: theme.textTheme.titleSmall?.copyWith(
+            color: selected ? scheme.primary : scheme.onSurfaceVariant,
+            fontWeight: FontWeight.w700));
+    final number = Text(value,
+        style: theme.textTheme.titleMedium?.copyWith(
+            color: selected ? scheme.primary : scheme.onSurface,
+            fontWeight: FontWeight.w700,
+            fontFeatures: const [FontFeature.tabularFigures()]));
+    final colors = selected
+        ? scheme.primaryContainer.withValues(alpha: .45)
+        : Colors.transparent;
+    return ColoredBox(
+        color: colors,
+        child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+            child: Row(children: [
+              Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                    CopyOnLongPress(
+                        onTap: onUse,
+                        value: value,
+                        label: unit,
+                        child: LayoutBuilder(builder: (context, c) {
+                          final width = c.maxWidth *
+                              14 /
+                              MediaQuery.textScalerOf(context).scale(14);
+                          final compact =
+                              width < 195 || value.length * 10 + 86 > width;
+                          return compact
+                              ? SizedBox(
+                                  width: double.infinity,
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        unitLabel,
+                                        number,
+                                      ]))
+                              : Row(children: [
+                                  SizedBox(width: 76, child: unitLabel),
+                                  Expanded(child: number),
+                                ]);
+                        })),
+                    if (fraction != null)
+                      Text(
+                          context.tr(
+                              pl: 'Na miarce: $fraction',
+                              en: 'On the tape: $fraction'),
+                          style: theme.textTheme.bodyMedium),
+                  ])),
+              IconButton(
+                  tooltip: context.tr(pl: 'Kopiuj $unit', en: 'Copy $unit'),
+                  icon: const Icon(Icons.content_copy_outlined, size: 21),
+                  constraints:
+                      const BoxConstraints(minWidth: 48, minHeight: 48),
+                  onPressed: () =>
+                      copyToClipboard(context, value, label: unit)),
+            ])));
   }
 }
