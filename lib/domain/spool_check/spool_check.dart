@@ -106,6 +106,7 @@ enum SpoolGap {
   noPcd,
   noDiameter,
   noDn,
+  invalidItemDn,
   dnBeyondEs3,
   notInEs3,
   noTolerance,
@@ -188,6 +189,9 @@ class SpoolItem {
   /// DN tej pozycji, gdy inny niż spoola (tolerancja liniowa ES-3).
   final int? dn;
 
+  /// Invalid override must not silently use the spool's DN after reopening.
+  final String? invalidDn;
+
   /// Tolerancja ± wpisana przy pozycji, mm (W DÓŁ do siatki).
   final double? toleranceMm;
 
@@ -214,6 +218,7 @@ class SpoolItem {
     this.rotationByAngle = false,
     this.angleDeg,
     this.dn,
+    this.invalidDn,
     this.toleranceMm,
     this.tolPlusMm,
     this.tolMinusMm,
@@ -262,6 +267,7 @@ class SpoolItem {
       baseMm == null &&
       angleDeg == null &&
       dn == null &&
+      invalidDn == null &&
       toleranceMm == null &&
       tolPlusMm == null &&
       tolMinusMm == null &&
@@ -277,6 +283,7 @@ class SpoolItem {
     bool? rotationByAngle,
     Object? angleDeg = _keep,
     Object? dn = _keep,
+    String? invalidDn,
     Object? toleranceMm = _keep,
     Object? tolPlusMm = _keep,
     Object? tolMinusMm = _keep,
@@ -303,6 +310,7 @@ class SpoolItem {
       angleDeg:
           identical(angleDeg, _keep) ? this.angleDeg : _asDouble(angleDeg),
       dn: identical(dn, _keep) ? this.dn : dn as int?,
+      invalidDn: identical(dn, _keep) ? this.invalidDn : invalidDn,
       toleranceMm: newTolerance,
       tolPlusMm:
           identical(tolPlusMm, _keep) ? this.tolPlusMm : _asDouble(tolPlusMm),
@@ -326,6 +334,7 @@ class SpoolItem {
         'byAngle': rotationByAngle,
         'angleDeg': angleDeg,
         'dn': dn,
+        if (invalidDn != null) 'invalidDn': invalidDn,
         'tolMm': toleranceMm,
         'tolPlusMm': tolPlusMm,
         'tolMinusMm': tolMinusMm,
@@ -362,12 +371,19 @@ class SpoolItem {
     if (anyBad) damaged = true;
     final tolDamaged = anyBad || raw['tolDamaged'] == true;
     final rawDn = raw['dn'];
+    final draft = raw['invalidDn'];
+    String? invalidDn = draft == null
+        ? null
+        : draft is String && draft.isNotEmpty
+            ? draft
+            : '?';
     int? dn;
     if (rawDn != null) {
       if (rawDn is int && spoolDnValid(rawDn)) {
         dn = rawDn;
       } else {
         damaged = true;
+        invalidDn = '?';
       }
     }
     final id = raw['id'];
@@ -382,6 +398,7 @@ class SpoolItem {
         rotationByAngle: raw['byAngle'] == true,
         angleDeg: angle,
         dn: dn,
+        invalidDn: invalidDn,
         toleranceMm: tolDamaged ? null : tol,
         tolPlusMm: tolDamaged ? null : plus,
         tolMinusMm: tolDamaged ? null : minus,
@@ -619,6 +636,10 @@ class SpoolCheck {
       case SpoolItemKind.centerToFace:
       case SpoolItemKind.centerToCenter:
       case SpoolItemKind.branchPosition:
+        if (item.invalidDn != null ||
+            (item.dn != null && !spoolDnValid(item.dn!))) {
+          return const SpoolTolerance.missing(SpoolGap.invalidItemDn);
+        }
         final d = item.dn ?? dn;
         if (d == null) return const SpoolTolerance.missing(SpoolGap.noDn);
         final band = es3LinearBandFor(d);
@@ -705,6 +726,7 @@ class SpoolCheck {
               baseMm: it.baseMm,
               rotationByAngle: it.rotationByAngle,
               dn: it.dn,
+              invalidDn: it.invalidDn,
               toleranceMm: it.toleranceMm,
               tolPlusMm: it.tolPlusMm,
               tolMinusMm: it.tolMinusMm,

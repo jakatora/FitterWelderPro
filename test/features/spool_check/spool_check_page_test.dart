@@ -3,6 +3,7 @@
 // także po zamknięciu ekranu, usunięta pozycja przywrócona po zamknięciu
 // edycji, limit historii, uszkodzony zapis, wąski ekran.
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -42,6 +43,8 @@ Future<void> _pump(
   double textScale = 1.0,
   AppLanguage language = AppLanguage.pl,
   SpoolCheckStore store = const SpoolCheckStore(),
+  Future<void> Function(String, String)? share,
+  bool settle = true,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -51,7 +54,7 @@ Future<void> _pump(
     store: store,
     now: () => _now,
     newId: () => 'id-${++n}',
-    shareText: (_, __) async {},
+    shareText: share ?? (_, __) async {},
   );
   await tester.pumpWidget(AppLanguageScope(
     controller: AppLanguageController(language),
@@ -66,7 +69,12 @@ Future<void> _pump(
     ),
   ));
   await tester.tap(find.byKey(const ValueKey('open')));
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+  }
 }
 
 Finder _scrollable(String listKey) => find
@@ -183,6 +191,33 @@ class _FailingDeleteStore extends SpoolCheckStore {
   @override
   Future<void> delete(String id) async =>
       throw StateError('simulated delete failure');
+}
+
+class _ReadFailure extends SpoolCheckStore {
+  int attempts = 0;
+  @override
+  Future<SpoolCheckLoad> loadReport() async {
+    if (++attempts == 1) throw StateError('test');
+    return super.loadReport();
+  }
+}
+
+class _SlowStore extends SpoolCheckStore {
+  final reading = Completer<void>();
+  final saving = Completer<void>();
+  bool failSave = false;
+  @override
+  Future<SpoolCheckLoad> loadReport() async {
+    await reading.future;
+    return super.loadReport();
+  }
+
+  @override
+  Future<void> upsert(SpoolCheck check) async {
+    await saving.future;
+    if (failSave) throw StateError('test');
+    await super.upsert(check);
+  }
 }
 
 void main() {
@@ -465,5 +500,191 @@ void main() {
     expect(find.text('Protokół spoola'), findsNothing);
     expect(real.getString(SpoolCheckStore.key), raw);
     expect(real.getString(SpoolCheckStore.corruptBackupKey), isNull);
+  });
+
+  testWidgets(
+      'ponowny odczyt przywraca listę po awarii i dopiero wtedy pozwala dodać',
+      (tester) async {
+    _seed([_stored()]);
+    await _pump(tester, store: _ReadFailure());
+    expect(
+        tester
+            .widget<FilledButton>(find.byKey(const ValueKey('sc-new')))
+            .onPressed,
+        isNull);
+    await _tapKey(tester, 'sc-retry');
+    expect(find.text('100-P-1203-S02'), findsOneWidget);
+    await _tapKey(tester, 'sc-new');
+    expect(find.text('Protokół spoola'), findsOneWidget);
+  });
+
+  testWidgets('spóźniony odczyt i zapis nie pozwalają przedwcześnie wyjść',
+      (tester) async {
+    final store = _SlowStore();
+    await _pump(tester, store: store, settle: false);
+    expect(
+        tester
+            .widget<FilledButton>(find.byKey(const ValueKey('sc-new')))
+            .onPressed,
+        isNull);
+    store.reading.complete();
+    await tester.pumpAndSettle();
+    await _tapKey(tester, 'sc-new');
+    await _enter(tester, 'sc-f-spoolNo', 'S-99');
+    await tester.pageBack();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Protokół spoola'), findsOneWidget);
+    store.saving.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('HISTORIA (1)'), findsOneWidget);
+    expect((await store.load()).single.spoolNo, 'S-99');
+  });
+
+  testWidgets('po błędzie autozapisu można wrócić i zapisać ten sam pomiar',
+      (tester) async {
+    final store = _SlowStore()..failSave = true;
+    store.reading.complete();
+    store.saving.complete();
+    _seed([_stored()]);
+    await _pump(tester, store: store);
+    await _tapKey(tester, 'sc-open-0');
+    await _enter(tester, 'sc-i-0-measured', '1254,7');
+    await _back(tester);
+    expect(find.byKey(const ValueKey('sc-unsaved')), findsOneWidget);
+    expect((await store.load()).single.items.first.measuredMm, 1251);
+    store.failSave = false;
+    await tester.tap(find.byKey(const ValueKey('sc-retry-save')));
+    await tester.pumpAndSettle();
+    expect(find.text('HISTORIA (1)'), findsOneWidget);
+    expect((await store.load()).single.items.first.measuredMm, 1254.7);
+  });
+
+  testWidgets(
+      'filtrowanie po ISO, rysunku i DN wskazuje właściwy wzorzec z serii',
+      (tester) async {
+    _seed([
+      _stored(id: 'a', spoolNo: 'A-01').copyWith(updatedAt: 12),
+      _stored(id: 'b', spoolNo: 'B-09').copyWith(
+          drawingNo: 'ŁUK-48',
+          revision: 'R2',
+          dn: 80,
+          isoNo: 'Z-56',
+          items: [
+            const SpoolItem(
+                id: 'f',
+                kind: SpoolItemKind.faceToFace,
+                drawingMm: 800,
+                measuredMm: 805,
+                toleranceMm: 2)
+          ])
+    ]);
+    await _pump(tester);
+    expect(find.byKey(const ValueKey('sc-search')), findsOneWidget);
+    await _enter(tester, 'sc-search', 'luk 48 z-56 dn80');
+    expect(find.text('A-01'), findsNothing);
+    expect(find.text('B-09'), findsOneWidget);
+    expect(find.textContaining('ŁUK-48'), findsOneWidget);
+    await _tapKey(tester, 'sc-dup-last');
+    expect(find.text('B-10'), findsOneWidget);
+    await _back(tester);
+    final copy = (await const SpoolCheckStore().load())
+        .firstWhere((c) => c.spoolNo == 'B-10');
+    expect(copy.items.single.drawingMm, 800);
+    expect(copy.items.single.measuredMm, isNull);
+    expect(copy.revision, 'R2');
+    await _enter(tester, 'sc-search', 'BRAK');
+    expect(find.byKey(const ValueKey('sc-dup-last')), findsNothing);
+    await _tapKey(tester, 'sc-clear');
+    await _tapKey(tester, 'sc-review');
+    expect(find.text('A-01'), findsNothing);
+    expect(find.text('B-09'), findsOneWidget);
+    expect(find.text('B-10'), findsOneWidget);
+  });
+
+  testWidgets(
+      'błąd udostępniania nie zamyka protokołu, druga próba ma aktualny wynik',
+      (tester) async {
+    _seed([_stored()]);
+    var attempt = 0;
+    var output = '';
+    await _pump(tester, share: (body, subject) async {
+      if (++attempt == 1) throw StateError('test');
+      output = body;
+    });
+    await _tapKey(tester, 'sc-open-0');
+    await _tapKey(tester, 'sc-share-text');
+    expect(find.byKey(const ValueKey('sc-share-failed')), findsOneWidget);
+    await _enter(tester, 'sc-i-0-measured', '1254');
+    await _tapKey(tester, 'sc-share-text');
+    expect(output, contains('100-P-1203-S02'));
+    expect(output, contains('1254'));
+    expect(output.toLowerCase(), contains('poza tolerancją'));
+  });
+
+  testWidgets(
+      'błędne DN pozycji nie dziedziczy DN spoola, także po otwarciu i w raporcie',
+      (tester) async {
+    _seed([_stored()]);
+    String report = '';
+    await _pump(tester, share: (body, subject) async {
+      report = body;
+    });
+    await _tapKey(tester, 'sc-open-0');
+    await _enter(tester, 'sc-i-0-dn', '0');
+    expect(tester.widget<Text>(await _show(tester, 'sc-i-0-verdict')).data,
+        'brak werdyktu');
+    await _back(tester);
+    expect(_status(tester, 0), 'Niekompletny');
+    await _tapKey(tester, 'sc-open-0');
+    expect(
+        tester
+            .widget<TextField>(await _show(tester, 'sc-i-0-dn'))
+            .controller!
+            .text,
+        '0');
+    await _tapKey(tester, 'sc-share-text');
+    expect(report, contains('błędne DN pozycji'));
+    await _enter(tester, 'sc-i-0-dn', '400');
+    await _tapKey(tester, 'sc-share-text');
+    expect(report, contains('DN400'));
+    expect(report, isNot(contains('błędne DN pozycji')));
+    await _back(tester);
+    expect(_status(tester, 0), 'W tolerancji');
+  });
+
+  testWidgets(
+      'rezygnacja z wyjścia zachowuje formularz, porzucenie zostawia ostatni zapis',
+      (tester) async {
+    final store = _SlowStore()..failSave = true;
+    store.reading.complete();
+    store.saving.complete();
+    _seed([_stored()]);
+    await _pump(tester, store: store);
+    await _tapKey(tester, 'sc-open-0');
+    await _enter(tester, 'sc-f-spoolNo', 'NIEZAPISANY');
+    await _back(tester);
+    await tester.tap(find.byKey(const ValueKey('sc-stay')));
+    await tester.pumpAndSettle();
+    expect(find.text('NIEZAPISANY'), findsOneWidget);
+    await _back(tester);
+    await tester.tap(find.byKey(const ValueKey('sc-leave-unsaved')));
+    await tester.pumpAndSettle();
+    expect(find.text('HISTORIA (1)'), findsOneWidget);
+    expect((await store.load()).single.spoolNo, '100-P-1203-S02');
+  });
+
+  test('uszkodzone DN nie znika w kolejnej kopii protokołu', () {
+    final json = _stored().toJson();
+    ((json['items'] as List).first as Map)['dn'] = 'broken';
+    final parsed = SpoolCheck.fromJson(json)!;
+    expect(parsed.damagedOnLoad, greaterThan(0));
+    final copy =
+        parsed.duplicateFor(newId: 'copy', now: _now, itemId: (i) => 'id$i');
+    final item = SpoolCheck.fromJson(copy.toJson())!
+        .items
+        .first
+        .copyWith(measuredMm: 1251);
+    expect(copy.evaluateItem(item).gaps, contains(SpoolGap.invalidItemDn));
+    expect(copy.evaluateItem(item.copyWith(dn: null)).verdict, SpoolVerdict.ok);
   });
 }

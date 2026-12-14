@@ -13,6 +13,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import '../../widgets/workspace_body.dart';
+import '../../widgets/field_caption.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
@@ -23,6 +24,7 @@ import '../../i18n/app_language.dart';
 import '../../services/owned_prefs.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/local_record_scope.dart';
+import '../../widgets/account_session_popup.dart';
 import '../../widgets/number_field.dart';
 import '../quotes/quote_widgets.dart' show FieldPair, QuoteNotice, QuoteSection;
 import 'spool_check_store.dart';
@@ -104,7 +106,10 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
   late final _enGrade = TextEditingController(text: _p.enGrade);
   late final _notes = TextEditingController(text: _p.notes);
 
-  bool _saveFailureShown = false;
+  Future<void>? _pending;
+  Object? _saveError;
+  bool _leaving = false;
+  bool _sharing = false;
 
   /// Numery spooli innych protokołów z historii (do ostrzeżenia o
   /// duplikacie). `null` — jeszcze nie wczytano.
@@ -166,43 +171,98 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
     if (!mounted || !_session.isCurrent) return;
     setState(() => _p =
         change(_p).copyWith(updatedAt: widget.now().millisecondsSinceEpoch));
-    final snapshot = _p;
-    unawaited(_store.upsert(snapshot).catchError((Object e) {
-      debugPrint('[spool_check] save failed: $e');
-      _reportSaveFailure(
-          full: e is SpoolCheckStoreFull,
-          unavailable: e is SpoolCheckStoreUnavailable);
-    }));
+    _queueSave();
   }
 
-  /// Raz na ekran — protokół, który się nie zapisuje, nie może tego robić
-  /// po cichu.
-  void _reportSaveFailure({bool full = false, bool unavailable = false}) {
-    if (!mounted || !_session.isCurrent || _saveFailureShown) return;
-    _saveFailureShown = true;
-    if (unavailable) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        key: const ValueKey('sc-store-unavailable'),
-        content: Text(spoolStoreUnavailableText(context)),
-      ));
-      return;
+  // The store serializes writes. Only the newest snapshot can clear a failure.
+  void _queueSave() {
+    final snapshot = _p;
+    _pending = _save(snapshot);
+  }
+
+  Future<void> _save(SpoolCheck snapshot) async {
+    Object? error;
+    try {
+      await _store.upsert(snapshot);
+    } catch (e) {
+      error = e;
     }
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      key: ValueKey(full ? 'sc-store-full' : 'sc-save-failed'),
-      content: Text(full
-          ? context.tr(
-              pl: 'Historia pełna (${SpoolCheckStore.maxEntries} protokołów) '
-                  '— ten protokół NIE jest zapisany. Udostępnij go i usuń '
-                  'stare protokoły z historii.',
-              en: 'History full (${SpoolCheckStore.maxEntries} records) — '
-                  'this record is NOT saved. Share it and delete old records '
-                  'from the history.')
-          : context.tr(
-              pl: 'Nie udało się zapisać protokołu w telefonie — udostępnij '
-                  'go, żeby nie przepadł.',
-              en: 'Could not save the record on this phone — share it so it '
-                  'is not lost.')),
-    ));
+    if (!mounted || !_session.isCurrent || !identical(snapshot, _p)) return;
+    setState(() {
+      _pending = null;
+      _saveError = error;
+    });
+  }
+
+  Future<void> _leave() async {
+    if (_leaving || !_session.isCurrent) return;
+    _leaving = true;
+    try {
+      while (mounted && _session.isCurrent) {
+        final write = _pending;
+        if (write != null) {
+          await write;
+          continue;
+        }
+        final route = ModalRoute.of(context);
+        if (route?.isCurrent != true) return;
+        if (_saveError == null) {
+          Navigator.of(context).pop();
+          return;
+        }
+        final retry = await showOwnerBoundDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            key: const ValueKey('sc-unsaved'),
+            scrollable: true,
+            title:
+                Text(ctx.tr(pl: 'Niezapisane zmiany', en: 'Unsaved changes')),
+            content: Text(_saveError is SpoolCheckStoreUnavailable
+                ? spoolStoreUnavailableText(ctx)
+                : _saveError is SpoolCheckStoreFull
+                    ? ctx.tr(
+                        pl:
+                            'Historia jest pełna. Wróć i udostępnij protokół przed wyjściem.',
+                        en:
+                            'History is full. Go back and share the record before leaving.')
+                    : ctx.tr(
+                        pl: 'Nie udało się zapisać ostatnich zmian. Możesz ponowić zapis lub wrócić i udostępnić protokół.',
+                        en: 'The latest changes could not be saved. Retry or go back to share the record.')),
+            actions: [
+              TextButton(
+                key: const ValueKey('sc-leave-unsaved'),
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(
+                    ctx.tr(pl: 'Wyjdź bez zapisu', en: 'Leave without saving')),
+              ),
+              TextButton(
+                key: const ValueKey('sc-stay'),
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(ctx.tr(pl: 'Wróć', en: 'Go back')),
+              ),
+              FilledButton(
+                key: const ValueKey('sc-retry-save'),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(ctx.tr(pl: 'Ponów zapis', en: 'Retry save')),
+              ),
+            ],
+          ),
+        );
+        if (!mounted ||
+            !_session.isCurrent ||
+            retry == null ||
+            route?.isCurrent != true) {
+          return;
+        }
+        if (!retry) {
+          Navigator.of(context).pop();
+          return;
+        }
+        _queueSave();
+      }
+    } finally {
+      _leaving = false;
+    }
   }
 
   void _setItem(SpoolItem item) => _set((p) => p.withItem(item));
@@ -298,10 +358,25 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
   }
 
   Future<void> _shareText() async {
-    if (!_session.isCurrent) return;
+    if (!_session.isCurrent || _sharing) return;
+    _sharing = true;
     final en = context.language == AppLanguage.en;
-    await widget.shareText(
-        spoolCheckProtocolText(_p, en: en), spoolCheckSubject(en: en));
+    try {
+      await widget.shareText(
+          spoolCheckProtocolText(_p, en: en), spoolCheckSubject(en: en));
+    } catch (_) {
+      if (!mounted || !_session.isCurrent) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          key: const ValueKey('sc-share-failed'),
+          content: Text(context.tr(
+              pl: 'Nie udało się udostępnić protokołu. Spróbuj ponownie.',
+              en: 'Could not share the record. Try again.')),
+        ));
+    } finally {
+      _sharing = false;
+    }
   }
 
   // ── Ekran ──────────────────────────────────────────────────────────────
@@ -310,103 +385,131 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
     final result = _p.evaluate();
-    return Scaffold(
-      appBar: workshopAppBar(context,
-        title: Text(context.tr(pl: 'Protokół spoola', en: 'Spool record')),
-        actions: [
-          IconButton(
-            key: const ValueKey('sc-share-text'),
-            tooltip: context.tr(pl: 'Udostępnij tekst', en: 'Share as text'),
-            constraints: const BoxConstraints(
-                minWidth: kMinTapTarget, minHeight: kMinTapTarget),
-            onPressed: _shareText,
-            icon: const Icon(Icons.ios_share),
-          ),
-        ],
-      ),
-      body: WorkspaceBody(child: ListView(
-        key: const ValueKey('sc-edit-list'),
-        padding: EdgeInsets.fromLTRB(
-            12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
-        children: [
-          _StatusCard(check: _p, result: result, en: en),
-          const SizedBox(height: 12),
-          if (_p.damagedOnLoad > 0)
-            QuoteNotice(
-              key: const ValueKey('sc-damaged-notice'),
-              color: kFail,
-              icon: Icons.report_gmailerrorred_outlined,
-              text: context.tr(
-                pl: 'Zapis tego protokołu był częściowo nieczytelny '
-                    '(${_p.damagedOnLoad}) — pominięte pola są puste, kopia '
-                    'surowego zapisu została w telefonie. Sprawdź pozycje.',
-                en: 'Part of this record could not be read '
-                    '(${_p.damagedOnLoad}) — the skipped fields are empty, a '
-                    'raw copy is kept on the phone. Check the items.',
-              ),
-            ),
-          if (_p.spoolNo.trim().isEmpty && !_p.isBlank)
-            QuoteNotice(
-              key: const ValueKey('sc-spoolno-missing'),
-              icon: Icons.edit_note,
-              text: context.tr(
-                  pl: 'Uzupełnij numer spoola — bez niego protokołu nie da się '
-                      'przypisać do spoola na budowie.',
-                  en: 'Fill in the spool number — without it the record cannot '
-                      'be matched to the spool on site.'),
-            ),
-          if (_duplicateNo)
-            QuoteNotice(
-              key: const ValueKey('sc-spoolno-duplicate'),
-              icon: Icons.copy_outlined,
-              text: context.tr(
-                  pl: 'Spool „${_p.spoolNo.trim()}” jest już w historii — '
-                      'sprawdź numer (protokół zapisuje się mimo to).',
-                  en: 'Spool “${_p.spoolNo.trim()}” is already in the history '
-                      '— check the number (the record is saved anyway).'),
-            ),
-          _headerSection(en),
-          _toleranceSection(en),
-          _itemsSection(result, en),
-          _addSection(en),
-          QuoteSection(
-            title: context.tr(pl: 'Uwagi', en: 'Notes'),
-            children: [
-              TextField(
-                key: const ValueKey('sc-f-notes'),
-                controller: _notes,
-                minLines: 2,
-                maxLines: 6,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: InputDecoration(
-                  labelText: context.tr(
-                      pl: 'Ustalenia, decyzje, poprawki',
-                      en: 'Findings, decisions, corrections'),
+    return PopScope<void>(
+        canPop: _pending == null && _saveError == null,
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped) unawaited(_leave());
+        },
+        child: Scaffold(
+          bottomNavigationBar: _saveError == null
+              ? null
+              : SafeArea(
+                  top: false,
+                  child: Material(
+                    color: Theme.of(context).colorScheme.errorContainer,
+                    child: TextButton.icon(
+                      key: const ValueKey('sc-save-failed'),
+                      onPressed:
+                          _pending == null ? () => setState(_queueSave) : null,
+                      style: TextButton.styleFrom(
+                          foregroundColor:
+                              Theme.of(context).colorScheme.onErrorContainer),
+                      icon: const Icon(Icons.sync_problem),
+                      label: Text(context.tr(
+                          pl: 'Nie zapisano zmian. Ponów zapis',
+                          en: 'Changes not saved. Retry save')),
+                    ),
+                  ),
                 ),
-                onChanged: (t) => _set((p) => p.copyWith(notes: t)),
+          appBar: workshopAppBar(
+            context,
+            title: Text(context.tr(pl: 'Protokół spoola', en: 'Spool record')),
+            actions: [
+              IconButton(
+                key: const ValueKey('sc-share-text'),
+                tooltip:
+                    context.tr(pl: 'Udostępnij tekst', en: 'Share as text'),
+                constraints: const BoxConstraints(
+                    minWidth: kMinTapTarget, minHeight: kMinTapTarget),
+                onPressed: _shareText,
+                icon: const Icon(Icons.ios_share),
               ),
             ],
           ),
-          _howToSection(en),
-          _sourcesSection(en),
-          OutlinedButton.icon(
-            key: const ValueKey('sc-share-text-btn'),
-            style: OutlinedButton.styleFrom(
-                minimumSize: const Size(0, kMinTapTarget)),
-            onPressed: _shareText,
-            icon: const Icon(Icons.ios_share),
-            label: Text(context.tr(
-                pl: 'Udostępnij protokół (tekst)',
-                en: 'Share the record (text)')),
-          ),
-          const SizedBox(height: 12),
-          QuoteNotice(
-            icon: Icons.gavel_outlined,
-            text: spoolCheckDisclaimer(en: en),
-          ),
-        ],
-      )),
-    );
+          body: WorkspaceBody(
+              child: ListView(
+            key: const ValueKey('sc-edit-list'),
+            padding: EdgeInsets.fromLTRB(
+                12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
+            children: [
+              _StatusCard(check: _p, result: result, en: en),
+              const SizedBox(height: 12),
+              if (_p.damagedOnLoad > 0)
+                QuoteNotice(
+                  key: const ValueKey('sc-damaged-notice'),
+                  color: kFail,
+                  icon: Icons.report_gmailerrorred_outlined,
+                  text: context.tr(
+                    pl: 'Zapis tego protokołu był częściowo nieczytelny '
+                        '(${_p.damagedOnLoad}) — pominięte pola są puste, kopia '
+                        'surowego zapisu została w telefonie. Sprawdź pozycje.',
+                    en: 'Part of this record could not be read '
+                        '(${_p.damagedOnLoad}) — the skipped fields are empty, a '
+                        'raw copy is kept on the phone. Check the items.',
+                  ),
+                ),
+              if (_p.spoolNo.trim().isEmpty && !_p.isBlank)
+                QuoteNotice(
+                  key: const ValueKey('sc-spoolno-missing'),
+                  icon: Icons.edit_note,
+                  text: context.tr(
+                      pl: 'Uzupełnij numer spoola — bez niego protokołu nie da się '
+                          'przypisać do spoola na budowie.',
+                      en: 'Fill in the spool number — without it the record cannot '
+                          'be matched to the spool on site.'),
+                ),
+              if (_duplicateNo)
+                QuoteNotice(
+                  key: const ValueKey('sc-spoolno-duplicate'),
+                  icon: Icons.copy_outlined,
+                  text: context.tr(
+                      pl: 'Spool „${_p.spoolNo.trim()}” jest już w historii — '
+                          'sprawdź numer (protokół zapisuje się mimo to).',
+                      en: 'Spool “${_p.spoolNo.trim()}” is already in the history '
+                          '— check the number (the record is saved anyway).'),
+                ),
+              _headerSection(en),
+              _toleranceSection(en),
+              _itemsSection(result, en),
+              _addSection(en),
+              QuoteSection(
+                title: context.tr(pl: 'Uwagi', en: 'Notes'),
+                children: [
+                  TextField(
+                    key: const ValueKey('sc-f-notes'),
+                    controller: _notes,
+                    minLines: 2,
+                    maxLines: 6,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: InputDecoration(
+                      labelText: context.tr(
+                          pl: 'Ustalenia, decyzje, poprawki',
+                          en: 'Findings, decisions, corrections'),
+                    ),
+                    onChanged: (t) => _set((p) => p.copyWith(notes: t)),
+                  ),
+                ],
+              ),
+              _howToSection(en),
+              _sourcesSection(en),
+              OutlinedButton.icon(
+                key: const ValueKey('sc-share-text-btn'),
+                style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, kMinTapTarget)),
+                onPressed: _shareText,
+                icon: const Icon(Icons.ios_share),
+                label: Text(context.tr(
+                    pl: 'Udostępnij protokół (tekst)',
+                    en: 'Share the record (text)')),
+              ),
+              const SizedBox(height: 12),
+              QuoteNotice(
+                icon: Icons.gavel_outlined,
+                text: spoolCheckDisclaimer(en: en),
+              ),
+            ],
+          )),
+        ));
   }
 
   Widget _text(String key, TextEditingController c, String label,
@@ -875,7 +978,8 @@ class _ItemCardState extends State<_ItemCard> {
   late final _base = TextEditingController();
   late final _angle = TextEditingController(
       text: _it.angleDeg == null ? '' : spoolNum(_it.angleDeg!, en: _en));
-  late final _dn = TextEditingController(text: _it.dn?.toString() ?? '');
+  late final _dn =
+      TextEditingController(text: _it.invalidDn ?? _it.dn?.toString() ?? '');
   late final _tol = TextEditingController();
   late final _tolPlus = TextEditingController();
   late final _tolMinus = TextEditingController();
@@ -1029,55 +1133,57 @@ class _ItemCardState extends State<_ItemCard> {
         ? '0–${kSpoolMaxToleranceMm.round()} mm'
         : '0–${spoolNum(kSpoolMaxToleranceMm / kSpoolMmPerInch, en: _en, decimals: 2)}″';
     return _en
-        ? 'Enter a tolerance above $range. Still in force: $still.'
-        : 'Wpisz tolerancję w zakresie $range. Obowiązuje nadal: $still.';
+        ? 'Enter a positive tolerance ($range, excluding zero). Still in force: $still.'
+        : 'Podaj dodatnią tolerancję ($range, bez zera). Obowiązuje nadal: $still.';
   }
 
-  String _tolLabel() {
+  (String, String) _toleranceCaption() {
     final set = widget.check.toleranceSet;
-    final es3 = set == SpoolToleranceSet.pfiEs3;
-    final es3Has = es3 &&
-        _it.kind != SpoolItemKind.branchOffset &&
-        _it.kind != SpoolItemKind.straightness;
-    if (es3Has) {
+    final project = _en ? 'Design tolerance ±' : 'Tolerancja ± z projektu';
+    if (set == SpoolToleranceSet.pfiEs3) {
+      if (_it.kind == SpoolItemKind.branchOffset ||
+          _it.kind == SpoolItemKind.straightness) {
+        return (project, _en ? 'No default in ES-3.' : 'Brak wartości w ES-3.');
+      }
       return _en
-          ? 'Tolerance ± from the drawing (optional, overrides ES-3)'
-          : 'Tolerancja ± z rysunku (opcjonalnie, zastępuje ES-3)';
-    }
-    if (es3) {
-      return _en
-          ? 'Tolerance ± from the design (ES-3 gives none)'
-          : 'Tolerancja ± z projektu (ES-3 nie podaje)';
+          ? ('Drawing tolerance ±', 'Optional. Overrides ES-3.')
+          : ('Tolerancja ± z rysunku', 'Opcjonalna. Zastępuje ES-3.');
     }
     if (set == SpoolToleranceSet.en13480) {
       return _en
-          ? 'Tolerance ± per EN 13480-4 Annex B'
-          : 'Tolerancja ± wg EN 13480-4 zał. B';
+          ? ('Tolerance ±', 'EN 13480-4, Annex B')
+          : ('Tolerancja ±', 'EN 13480-4, zał. B');
     }
-    return _en
-        ? 'Tolerance ± from the design (empty = no verdict)'
-        : 'Tolerancja ± z projektu (puste = brak werdyktu)';
+    return (
+      project,
+      _en
+          ? 'No verdict without a tolerance.'
+          : 'Bez tolerancji nie ma werdyktu.'
+    );
   }
 
   Widget _lengthField(String key, TextEditingController c, String label,
       ValueChanged<String> onChanged,
       {String? error, String? helper}) {
     final mm = _unit == SpoolUnit.mm;
-    return TextField(
-      key: ValueKey('$_k-$key'),
-      controller: c,
-      keyboardType: mm ? numberKeyboard() : TextInputType.text,
-      inputFormatters: mm ? numberInputFormatters() : _inchFormatters,
-      decoration: InputDecoration(
-        labelText: label,
-        suffixText: spoolUnitSuffix(_unit),
-        errorText: error,
-        errorMaxLines: 3,
-        helperText: helper,
-        helperMaxLines: 3,
-      ),
-      onChanged: onChanged,
-    );
+    return FieldCaption(
+        label: label,
+        helper: helper,
+        builder: (caption, hint) => TextField(
+              key: ValueKey('$_k-$key'),
+              controller: c,
+              keyboardType: mm ? numberKeyboard() : TextInputType.text,
+              inputFormatters: mm ? numberInputFormatters() : _inchFormatters,
+              decoration: InputDecoration(
+                labelText: caption,
+                suffixText: spoolUnitSuffix(_unit),
+                errorText: error,
+                errorMaxLines: 8,
+                helperText: hint,
+                helperMaxLines: 4,
+              ),
+              onChanged: onChanged,
+            ));
   }
 
   @override
@@ -1094,9 +1200,7 @@ class _ItemCardState extends State<_ItemCard> {
       key: ValueKey('$_k-label'),
       controller: _label,
       decoration: InputDecoration(
-        labelText: en
-            ? 'Mark on the isometric (e.g. F1–F2)'
-            : 'Oznaczenie z izometrii (np. F1–F2)',
+        labelText: en ? 'Mark (e.g. F1–F2)' : 'Znak (np. F1–F2)',
       ),
       onChanged: (t) => _change((i) => i.copyWith(label: t)),
     ));
@@ -1129,14 +1233,24 @@ class _ItemCardState extends State<_ItemCard> {
           keyboardType: numberKeyboard(decimal: false),
           inputFormatters: numberInputFormatters(decimal: false),
           decoration: InputDecoration(
-            labelText: en
-                ? 'DN of this item (if not the spool DN)'
-                : 'DN tej pozycji (gdy inny niż spoola)',
+            labelText: en ? 'Item DN' : 'DN pozycji',
+            helperText: en
+                ? 'Leave blank to use the spool DN.'
+                : 'Puste pole przyjmuje DN spoola.',
+            helperMaxLines: 3,
+            errorText: it.invalidDn == null
+                ? null
+                : en
+                    ? 'Enter DN 1–$kSpoolMaxDn or clear the field.'
+                    : 'Podaj DN 1–$kSpoolMaxDn lub wyczyść pole.',
+            errorMaxLines: 4,
           ),
           onChanged: (t) {
             final v = int.tryParse(t.trim());
-            _change(
-                (i) => i.copyWith(dn: v != null && spoolDnValid(v) ? v : null));
+            final valid = v != null && spoolDnValid(v);
+            _change((i) => i.copyWith(
+                dn: valid ? v : null,
+                invalidDn: t.trim().isEmpty || valid ? null : t.trim()));
           },
         ));
         gap();
@@ -1252,11 +1366,13 @@ class _ItemCardState extends State<_ItemCard> {
       }
     }
 
+    final (label, help) = _toleranceCaption();
     children.add(_lengthField(
       'tol',
       _tol,
-      _tolLabel(),
+      label,
       _onTolerance,
+      helper: help,
       error: _tolError(),
     ));
     final sug = widget.suggestion;
@@ -1361,7 +1477,7 @@ class _ItemCardState extends State<_ItemCard> {
                 ],
               ),
               Padding(
-                padding: const EdgeInsets.only(right: 8),
+                padding: const EdgeInsets.only(right: 8, top: 8),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: children,

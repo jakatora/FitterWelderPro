@@ -14,6 +14,7 @@ import '../../domain/spool_check/spool_check.dart';
 import '../../domain/spool_check/spool_check_text.dart';
 import '../../i18n/app_language.dart';
 import '../../services/owned_prefs.dart';
+import '../../services/help_search.dart' show normalizeForSearch;
 import '../../theme/app_theme.dart';
 import '../quotes/quote_widgets.dart' show QuoteNotice, QuoteSection;
 import 'spool_check_edit_page.dart';
@@ -74,6 +75,37 @@ enum _ItemAction { duplicate, delete }
 class _SpoolCheckPageState extends State<_SpoolCheckBody> {
   List<SpoolCheck>? _items;
   bool _loadFailed = false;
+  final _search = TextEditingController();
+  bool _review = false;
+  bool _copying = false;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _clearFilters() {
+    _search.clear();
+    _review = false;
+  }
+
+  List<SpoolCheck> _filtered(List<SpoolCheck> items) {
+    final query = normalizeForSearch(_search.text)
+        .replaceAllMapped(RegExp(r'\bdn\s+(\d+)\b'), (m) => 'dn${m[1]}');
+    final words = query.split(' ').where((s) => s.isNotEmpty).toList();
+    if (words.isEmpty && !_review) return items;
+    return items.where((check) {
+      if (_review && check.evaluate().overall == SpoolOverall.ok) return false;
+      if (words.isEmpty) return true;
+      final data = normalizeForSearch(
+          '${check.spoolNo} ${check.isoNo} ${check.drawingNo} ${check.revision} '
+          '${check.date} ${check.dn ?? ''}');
+      return words.every((word) => RegExp(r'^dn\d+$').hasMatch(word)
+          ? word == 'dn${check.dn}'
+          : data.contains(word));
+    }).toList();
+  }
 
   /// Ostatni odczyt coś odrzucił (baner do końca wizyty na ekranie).
   SpoolCheckLoad? _damage;
@@ -90,6 +122,7 @@ class _SpoolCheckPageState extends State<_SpoolCheckBody> {
       if (!mounted || !widget.session.isCurrent) return;
       setState(() {
         _items = load.checks;
+        if (load.checks.isEmpty) _clearFilters();
         _loadFailed = false;
         if (load.damaged) _damage = load;
       });
@@ -148,7 +181,15 @@ class _SpoolCheckPageState extends State<_SpoolCheckBody> {
                 newId: widget.newId,
               )),
     ));
-    if (mounted && widget.session.isCurrent) await _reload();
+    if (!mounted || !widget.session.isCurrent) return;
+    await _reload();
+    if (!mounted || !widget.session.isCurrent) return;
+    // Keep an edited or newly copied record in view if its status or number changed.
+    final list = _items ?? const <SpoolCheck>[];
+    if (list.any((c) => c.id == check.id) &&
+        !_filtered(list).any((c) => c.id == check.id)) {
+      setState(_clearFilters);
+    }
   }
 
   Future<void> _new() async {
@@ -159,6 +200,7 @@ class _SpoolCheckPageState extends State<_SpoolCheckBody> {
       _showUnavailable();
       return;
     }
+    if (_items == null || _loadFailed || _copying) return;
     await _open(SpoolCheck.blank(id: _id(), now: widget.now()));
   }
 
@@ -167,6 +209,16 @@ class _SpoolCheckPageState extends State<_SpoolCheckBody> {
   Future<void> _duplicate(SpoolCheck source) async {
     if (!widget.session.isCurrent) return;
     if (_refuseWhenFull()) return;
+    if (_copying) return;
+    _copying = true;
+    try {
+      await _copyAndOpen(source);
+    } finally {
+      _copying = false;
+    }
+  }
+
+  Future<void> _copyAndOpen(SpoolCheck source) async {
     final copy = source.duplicateFor(
         newId: _id(), now: widget.now(), itemId: (_) => _id());
     try {
@@ -283,12 +335,19 @@ class _SpoolCheckPageState extends State<_SpoolCheckBody> {
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
     final items = _items;
+    final visible = _filtered(items ?? const []);
+    final filtered = _review || _search.text.trim().isNotEmpty;
+    final count = filtered && !_loadFailed
+        ? '${visible.length}/${items?.length ?? 0}'
+        : '${items?.length ?? 0}';
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title:
             Text(context.tr(pl: 'Tolerancje spoola', en: 'Spool tolerances')),
       ),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         key: const ValueKey('sc-list'),
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -337,39 +396,35 @@ class _SpoolCheckPageState extends State<_SpoolCheckBody> {
             ),
           QuoteSection(
             title: context.tr(pl: 'Nowy spool', en: 'New spool'),
-            subtitle: context.tr(
-              pl: 'Przed wysyłką na budowę: długości F–F / C–F / C–C, '
-                  'położenie odgałęzień i uchwytów, skręt otworów, '
-                  'nachylenie czoła kołnierza, prostoliniowość — z werdyktem '
-                  'wobec PFI ES-3, EN 13480-4 albo projektu.',
-              en: 'Before shipping to site: F–F / C–F / C–C lengths, branch '
-                  'and attachment locations, bolt-hole rotation, flange face '
-                  'tilt, straightness — with a verdict against PFI ES-3, '
-                  'EN 13480-4 or the design.',
-            ),
+            subtitle: items != null && items.isNotEmpty
+                ? null
+                : context.tr(
+                    pl: 'Porównaj pomiary z rysunkiem według PFI ES-3, EN 13480-4 lub tolerancji projektu.',
+                    en: 'Compare measurements with the drawing using PFI ES-3, EN 13480-4 or project tolerances.',
+                  ),
             children: [
               FilledButton.icon(
                 key: const ValueKey('sc-new'),
                 style: FilledButton.styleFrom(
                     minimumSize: const Size(0, kMinTapTarget)),
-                onPressed: _new,
+                onPressed: items == null || _loadFailed ? null : _new,
                 icon: const Icon(Icons.add),
                 label: Text(context.tr(pl: 'Nowy protokół', en: 'New record')),
               ),
-              if (items != null && items.isNotEmpty) ...[
+              if (visible.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 OutlinedButton.icon(
                   key: const ValueKey('sc-dup-last'),
                   style: OutlinedButton.styleFrom(
                       minimumSize: const Size(0, kMinTapTarget)),
-                  onPressed: () => _duplicate(items.first),
+                  onPressed: () => _duplicate(visible.first),
                   icon: const Icon(Icons.copy_all_outlined),
                   label: Text(
                     context.tr(
-                      pl: 'Następny spool z serii: '
-                          '${spoolCheckTitle(items.first, en: false)}',
-                      en: 'Next spool in the series: '
-                          '${spoolCheckTitle(items.first, en: true)}',
+                      pl: 'Kopiuj wymiary z '
+                          '${spoolCheckTitle(visible.first, en: false)}',
+                      en: 'Copy dimensions from '
+                          '${spoolCheckTitle(visible.first, en: true)}',
                     ),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
@@ -379,16 +434,14 @@ class _SpoolCheckPageState extends State<_SpoolCheckBody> {
             ],
           ),
           QuoteSection(
-            title: context.tr(
-                pl: 'Historia (${items?.length ?? 0})',
-                en: 'History (${items?.length ?? 0})'),
+            title: context.tr(pl: 'Historia ($count)', en: 'History ($count)'),
             children: [
               if (items == null)
                 const Padding(
                   padding: EdgeInsets.all(12),
                   child: Center(child: CircularProgressIndicator()),
                 )
-              else if (items.isEmpty)
+              else if (items.isEmpty) ...[
                 Text(
                   _loadFailed
                       ? context.tr(
@@ -399,22 +452,78 @@ class _SpoolCheckPageState extends State<_SpoolCheckBody> {
                           en: 'No saved records yet.'),
                   key: const ValueKey('sc-empty'),
                   style: const TextStyle(color: kTextSec, fontSize: 13.5),
-                )
-              else
-                for (final (i, c) in items.indexed)
-                  _HistoryTile(
-                    key: ValueKey('sc-hist-$i'),
-                    index: i,
-                    check: c,
-                    en: en,
-                    onOpen: () => _open(c),
-                    onAction: (a) => switch (a) {
-                      _ItemAction.duplicate => _duplicate(c),
-                      _ItemAction.delete => _delete(c),
+                ),
+                if (_loadFailed)
+                  TextButton.icon(
+                    key: const ValueKey('sc-retry'),
+                    onPressed: () {
+                      setState(() => _items = null);
+                      unawaited(_reload());
                     },
+                    icon: const Icon(Icons.refresh),
+                    label: Text(
+                        context.tr(pl: 'Spróbuj ponownie', en: 'Try again')),
                   ),
+              ] else ...[
+                TextField(
+                  key: const ValueKey('sc-search'),
+                  controller: _search,
+                  textInputAction: TextInputAction.search,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search),
+                    hintText: MediaQuery.textScalerOf(context).scale(14) > 17 &&
+                            MediaQuery.sizeOf(context).width < 400
+                        ? 'Spool, ISO, DN'
+                        : context.tr(
+                            pl: 'Spool, ISO, rysunek, DN',
+                            en: 'Spool, ISO, drawing, DN'),
+                    suffixIcon: _search.text.isEmpty
+                        ? null
+                        : IconButton(
+                            key: const ValueKey('sc-clear'),
+                            tooltip: context.tr(pl: 'Wyczyść', en: 'Clear'),
+                            onPressed: () => setState(_search.clear),
+                            icon: const Icon(Icons.close),
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: FilterChip(
+                    key: const ValueKey('sc-review'),
+                    label: Text(
+                        context.tr(pl: 'Do sprawdzenia', en: 'Needs review')),
+                    selected: _review,
+                    onSelected: (on) => setState(() => _review = on),
+                  ),
+                ),
+                if (visible.isEmpty) ...[
+                  Text(context.tr(
+                      pl: 'Brak pasujących protokołów.',
+                      en: 'No matching records.')),
+                  TextButton(
+                    onPressed: () => setState(_clearFilters),
+                    child:
+                        Text(context.tr(pl: 'Pokaż wszystkie', en: 'Show all')),
+                  ),
+                ],
+              ],
             ],
           ),
+          for (final (i, c) in visible.indexed)
+            _HistoryTile(
+              key: ValueKey('sc-hist-$i'),
+              index: i,
+              check: c,
+              en: en,
+              onOpen: () => _open(c),
+              onAction: (a) => switch (a) {
+                _ItemAction.duplicate => _duplicate(c),
+                _ItemAction.delete => _delete(c),
+              },
+            ),
           QuoteNotice(
             icon: Icons.gavel_outlined,
             text: spoolCheckDisclaimer(en: en),
@@ -450,14 +559,16 @@ class _HistoryTile extends StatelessWidget {
       check.date,
       if (check.isoNo.trim().isNotEmpty && check.spoolNo.trim().isNotEmpty)
         check.isoNo.trim(),
+      if (check.drawingNo.trim().isNotEmpty) check.drawingNo.trim(),
+      if (check.revision.trim().isNotEmpty) check.revision.trim(),
       if (check.dn != null) 'DN${check.dn}',
       check.toleranceSet?.label(en: en) ?? '—',
-      '${r.items.length} ${en ? 'item(s)' : 'poz.'}',
+      '${r.items.length}\u00a0${en ? r.items.length == 1 ? 'item' : 'items' : 'poz.'}',
     ].join(' · ');
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
-        color: kBg,
+        color: kCard,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
           side: const BorderSide(color: kBorder),

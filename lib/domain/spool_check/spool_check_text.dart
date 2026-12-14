@@ -138,6 +138,7 @@ String spoolGapText(SpoolGap g, {required bool en}) => switch (g) {
       SpoolGap.noDiameter => en
           ? 'no diameter measured across'
           : 'brak średnicy, na której zmierzono',
+      SpoolGap.invalidItemDn => en ? 'invalid item DN' : 'błędne DN pozycji',
       SpoolGap.noDn => en ? 'no DN (ES-3 band)' : 'brak DN (pasmo ES-3)',
       SpoolGap.dnBeyondEs3 => en
           ? 'above DN 900 ES-3 value not confirmed — enter the design '
@@ -240,6 +241,7 @@ String spoolItemLine(SpoolItemResult r, SpoolUnit u, {required bool en}) {
           ? '${spoolFormatSigned(dev, u, en: en)}'
               '${u == SpoolUnit.inch ? ' (${spoolFormatMm(dev.abs(), en: en)})' : ''}'
           : spoolFormatBoth(dev, u, en: en);
+  if (r.tolerance.dn != null && it.dn != null) parts.add('DN${it.dn}');
   final t = r.tolerance;
   final tolText = t.known
       ? '${spoolToleranceText(t, u, en: en)} — ${spoolBasisText(t, en: en)}'
