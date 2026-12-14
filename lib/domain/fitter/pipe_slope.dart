@@ -39,6 +39,16 @@ class PipeSlopeResult {
 
   /// Height difference per horizontal metre, mm/m.
   final double mmPerM;
+
+  /// Centreline distance between the two reference points, before allowances.
+  /// Scaling avoids squaring a very large or very small projection directly.
+  double? get inclinedLengthMm {
+    final longer = math.max(lengthMm, riseMm);
+    if (longer == 0) return 0;
+    final ratio = math.min(lengthMm, riseMm) / longer;
+    final distance = longer * math.sqrt(1 + ratio * ratio);
+    return distance.isFinite ? distance : null;
+  }
 }
 
 bool _positive(double v) => v.isFinite && v > 0;

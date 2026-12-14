@@ -87,6 +87,20 @@ const _grid = <double>[
 ];
 
 void main() {
+  test('inclined length is the same in all three modes', () {
+    final solutions = [
+      slopeRiseFromLength(lengthMm: 4000, slopePct: 75),
+      slopeLengthFromRise(riseMm: 3000, slopePct: 75),
+      slopeFromLengthAndRise(lengthMm: 4000, riseMm: 3000),
+    ];
+    for (final solution in solutions) {
+      expect(solution!.inclinedLengthMm, 5000);
+      expect(solution.lengthMm, 4000);
+    }
+    expect(slopeFromLengthAndRise(lengthMm: 3e180, riseMm: 4e180)!.inclinedLengthMm, closeTo(5e180, 1e166));
+    expect(slopeFromLengthAndRise(lengthMm: 1.4e308, riseMm: 1.4e308)!.inclinedLengthMm, isNull);
+  });
+
   test('reads drawing ratios and percentages with Polish or English decimals', () {
     expect(parsePipeSlopePercent('1 : 150'), closeTo(2 / 3, 1e-12));
     expect(parsePipeSlopePercent('2,5:100'), 2.5);

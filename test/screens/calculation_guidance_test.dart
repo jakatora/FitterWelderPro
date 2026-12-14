@@ -49,25 +49,25 @@ void main() {
   testWidgets('rise-to-length accepts rise and computes the horizontal length',
       (tester) async {
     await tester.pumpWidget(app(const PipeSlopeScreen()));
-    await tap(tester, find.text('Oblicz długość'));
-    await enter(tester, 'Wznios (Rise)', '100');
+    await tap(tester, find.text('Oblicz rzut poziomy'));
+    await enter(tester, 'Wznios', '100');
     await enter(tester, 'Nachylenie', '1');
     await tap(tester, find.text('OBLICZ'));
-    expect(result(tester, 'Długość rury'), '10000.0');
+    expect(result(tester, 'Rzut poziomy'), '10000,0');
   });
 
   testWidgets(
       'changing a slope input clears the old result and disables copying it',
       (tester) async {
     await tester.pumpWidget(app(const PipeSlopeScreen()));
-    await enter(tester, 'Długość rury', '10000');
+    await enter(tester, 'Rzut poziomy', '10000');
     await enter(tester, 'Nachylenie', '1');
     await tap(tester, find.text('OBLICZ'));
-    expect(result(tester, 'Wznios (Rise)'), '100.0');
+    expect(result(tester, 'Wznios'), '100,0');
     await enter(tester, 'Nachylenie', '2');
-    expect(result(tester, 'Wznios (Rise)'), isEmpty);
+    expect(result(tester, 'Wznios'), isEmpty);
     final copy = find.descendant(
-        of: field('Wznios (Rise)', readOnly: true),
+        of: field('Wznios', readOnly: true),
         matching: find.byType(IconButton));
     expect(tester.widget<IconButton>(copy).onPressed, isNull);
   });
@@ -76,10 +76,10 @@ void main() {
     testWidgets('slope rejects non-finite or non-positive length $bad',
         (tester) async {
       await tester.pumpWidget(app(const PipeSlopeScreen()));
-      await enter(tester, 'Długość rury', bad);
+      await enter(tester, 'Rzut poziomy', bad);
       await enter(tester, 'Nachylenie', '1');
       await tap(tester, find.text('OBLICZ'));
-      expect(result(tester, 'Wznios (Rise)'), isEmpty);
+      expect(result(tester, 'Wznios'), isEmpty);
       expect(find.byType(SnackBar), findsOneWidget);
     });
   }
@@ -88,13 +88,13 @@ void main() {
       'slope guide uses submitted values, then becomes an example after edits',
       (tester) async {
     await tester.pumpWidget(app(const PipeSlopeScreen()));
-    await enter(tester, 'Długość rury', '10000');
+    await enter(tester, 'Rzut poziomy', '10000');
     await enter(tester, 'Nachylenie', '1');
     await tap(tester, find.text('OBLICZ'));
     await tap(tester, find.text('Pokaż jak'));
-    expect(find.textContaining('10000 × 1 / 100 = 100.0 mm'), findsOneWidget);
+    expect(find.textContaining('10000 × 1 / 100 = 100,0 mm'), findsOneWidget);
     await enter(tester, 'Nachylenie', '2');
-    expect(find.textContaining('10000 × 1 / 100 = 100.0 mm'), findsNothing);
+    expect(find.textContaining('10000 × 1 / 100 = 100,0 mm'), findsNothing);
     expect(find.text('Przykład obliczenia'), findsOneWidget);
   });
 
@@ -103,12 +103,12 @@ void main() {
       (tester) async {
     await tester.pumpWidget(app(const PipeSlopeScreen()));
     await tap(tester, find.text('Wyznacz %'));
-    await enter(tester, 'Długość rury', '10000');
-    await enter(tester, 'Wznios (Rise)', '200');
+    await enter(tester, 'Rzut poziomy', '10000');
+    await enter(tester, 'Wznios', '200');
     await tap(tester, find.text('OBLICZ'));
-    expect(result(tester, 'Nachylenie'), '2.000');
+    expect(result(tester, 'Nachylenie'), '2,000');
     await tap(tester, find.text('Oblicz wznios'));
-    expect(result(tester, 'Wznios (Rise)'), isEmpty);
+    expect(result(tester, 'Wznios'), isEmpty);
     expect(result(tester, 'Kąt nachylenia'), isEmpty);
   });
 

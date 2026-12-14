@@ -32,7 +32,15 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
   final _mmPerMController = TextEditingController();
   final _elevationStart = TextEditingController();
   bool _downward = true;
-  (double, double, double)? _lastCalculation;
+  PipeSlopeResult? _lastCalculation;
+
+  String _measurement(double value, int decimals) {
+    final fixed = value.toStringAsFixed(decimals);
+    final display = value != 0 && double.tryParse(fixed) == 0
+        ? value.toStringAsPrecision(3)
+        : fixed;
+    return context.tr(pl: display.replaceAll('.', ','), en: display);
+  }
 
   double _parse(String v) => parseDecimal(v) ?? 0;
 
@@ -65,7 +73,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
       final slope = parsePipeSlopePercent(_slopeController.text) ?? 0;
       if (!length.isFinite || !slope.isFinite || length <= 0 || slope <= 0) {
         _showError(context.tr(
-            pl: 'Wpisz długość i nachylenie > 0',
+            pl: 'Wpisz dodatni rzut poziomy i nachylenie',
             en: 'Enter length and slope > 0'));
         return;
       }
@@ -75,7 +83,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
         return;
       }
 
-      _riseController.text = result.riseMm.toStringAsFixed(1);
+      _riseController.text = _measurement(result.riseMm, 1);
     } else if (_mode == 'rise_to_length') {
       final rise = _parse(_riseController.text);
       final slope = parsePipeSlopePercent(_slopeController.text) ?? 0;
@@ -91,14 +99,14 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
         return;
       }
 
-      _lengthController.text = result.lengthMm.toStringAsFixed(1);
+      _lengthController.text = _measurement(result.lengthMm, 1);
     } else {
       // slope from length + rise
       final length = _parse(_lengthController.text);
       final rise = _parse(_riseController.text);
       if (!length.isFinite || !rise.isFinite || length <= 0 || rise <= 0) {
         _showError(context.tr(
-            pl: 'Wpisz długość i wznios > 0', en: 'Enter length and rise > 0'));
+            pl: 'Wpisz dodatni rzut poziomy i wznios', en: 'Enter length and rise > 0'));
         return;
       }
       result = slopeFromLengthAndRise(lengthMm: length, riseMm: rise);
@@ -107,12 +115,13 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
         return;
       }
 
-      _slopeController.text = result.slopePct.toStringAsFixed(3);
+      _slopeController.text = _measurement(result.slopePct, 3);
     }
 
-    _angleController.text = result.angleDeg.toStringAsFixed(3);
-    _mmPerMController.text = result.mmPerM.toStringAsFixed(1);
-    _lastCalculation = (result.lengthMm, result.slopePct, result.riseMm);
+    _angleController.text = _measurement(result.angleDeg, 3);
+    _mmPerMController.text = _measurement(result.mmPerM, 1);
+    _lastCalculation = result;
+    FocusScope.of(context).unfocus();
 
     setState(() {});
   }
@@ -126,10 +135,16 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
       en: 'Result out of range. Check the values and units.'));
 
   Widget _guide() {
-    final (length, slope, rise) = _lastCalculation ?? (6000.0, 1.0, 60.0);
-    final l = guideNumber(length);
-    final s = guideNumber(slope);
-    final r = guideNumber(rise);
+    final length = _lastCalculation?.lengthMm ?? 6000.0;
+    final slope = _lastCalculation?.slopePct ?? 1.0;
+    final rise = _lastCalculation?.riseMm ?? 60.0;
+    String number(double value) {
+      final text = guideNumber(value);
+      return context.tr(pl: text.replaceAll('.', ','), en: text);
+    }
+    final l = number(length);
+    final s = number(slope);
+    final r = number(rise);
     return CalculationGuide(
       hasResult: _lastCalculation != null,
       inputs: context.tr(
@@ -138,19 +153,19 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
       steps: [
         if (_mode == 'length_to_rise')
           context.tr(
-              pl: 'Wznios = długość × nachylenie / 100\n$l × $s / 100 = ${rise.toStringAsFixed(1)} mm',
-              en: 'Rise = length × slope / 100\n$l × $s / 100 = ${rise.toStringAsFixed(1)} mm'),
+              pl: 'Wznios = długość × nachylenie / 100\n$l × $s / 100 = ${_measurement(rise, 1)} mm',
+              en: 'Rise = length × slope / 100\n$l × $s / 100 = ${_measurement(rise, 1)} mm'),
         if (_mode == 'rise_to_length')
           context.tr(
-              pl: 'Długość = wznios / (nachylenie / 100)\n$r / ($s / 100) = ${length.toStringAsFixed(1)} mm',
-              en: 'Length = rise / (slope / 100)\n$r / ($s / 100) = ${length.toStringAsFixed(1)} mm'),
+              pl: 'Długość = wznios / (nachylenie / 100)\n$r / ($s / 100) = ${_measurement(length, 1)} mm',
+              en: 'Length = rise / (slope / 100)\n$r / ($s / 100) = ${_measurement(length, 1)} mm'),
         if (_mode == 'slope_from_lr')
           context.tr(
-              pl: 'Nachylenie = wznios / długość × 100\n$r / $l × 100 = ${slope.toStringAsFixed(3)}%',
-              en: 'Slope = rise / length × 100\n$r / $l × 100 = ${slope.toStringAsFixed(3)}%'),
+              pl: 'Nachylenie = wznios / długość × 100\n$r / $l × 100 = ${_measurement(slope, 3)}%',
+              en: 'Slope = rise / length × 100\n$r / $l × 100 = ${_measurement(slope, 3)}%'),
         context.tr(
-            pl: 'Na każdy metr poziomy: $s × 10 = ${(slope * 10).toStringAsFixed(1)} mm różnicy wysokości.',
-            en: 'For each horizontal metre: $s × 10 = ${(slope * 10).toStringAsFixed(1)} mm height difference.'),
+            pl: 'Na każdy metr poziomy: $s × 10 = ${_measurement((slope * 10), 1)} mm różnicy wysokości.',
+            en: 'For each horizontal metre: $s × 10 = ${_measurement((slope * 10), 1)} mm height difference.'),
       ],
       caution: context.tr(
           pl: '1% nie oznacza 1°. Wymagany spadek i kierunek ustala dokumentacja projektu. Przyciski procentów to skróty wpisywania, nie zalecenia projektowe.',
@@ -236,11 +251,11 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
             if (_mode == 'length_to_rise' || _mode == 'slope_from_lr') ...[
               _field(
                 _lengthController,
-                label: context.tr(pl: 'Długość rury', en: 'Pipe length'),
+                label: context.tr(pl: 'Rzut poziomy', en: 'Horizontal run'),
                 suffix: 'mm',
                 helperText: context.tr(
-                    pl: 'Rzut poziomy; 1 m = 1000 mm',
-                    en: 'Horizontal projection; 1 m = 1000 mm'),
+                    pl: 'Odległość w poziomie. 1 m = 1000 mm',
+                    en: 'Horizontal distance. 1 m = 1000 mm'),
               ),
               const SizedBox(height: 12),
             ],
@@ -270,7 +285,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
             if (_mode != 'length_to_rise') ...[
               _field(
                 _riseController,
-                label: context.tr(pl: 'Wznios (Rise)', en: 'Rise'),
+                label: context.tr(pl: 'Wznios', en: 'Rise'),
                 suffix: 'mm',
               ),
               const SizedBox(height: 12),
@@ -294,12 +309,12 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
 
             if (_mode == 'length_to_rise')
               _result(_riseController,
-                  label: context.tr(pl: 'Wznios (Rise)', en: 'Rise'),
+                  label: context.tr(pl: 'Wznios', en: 'Rise'),
                   suffix: 'mm'),
 
             if (_mode == 'rise_to_length') ...[
               _result(_lengthController,
-                  label: context.tr(pl: 'Długość rury', en: 'Pipe length'),
+                  label: context.tr(pl: 'Rzut poziomy', en: 'Horizontal run'),
                   suffix: 'mm'),
             ],
 
@@ -309,6 +324,10 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
                   suffix: '%'),
 
             const SizedBox(height: 12),
+            if (_lastCalculation?.inclinedLengthMm case final distance?) ...[
+              _inclinedLength(distance),
+              const SizedBox(height: 12),
+            ],
             _result(_angleController,
                 label: context.tr(pl: 'Kąt nachylenia', en: 'Slope angle'),
                 suffix: '°'),
@@ -330,8 +349,8 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
                 Expanded(
                   child: Text(
                     context.tr(
-                      pl: 'Wzory: Rise = Długość × %/100  |  Kąt = atan(Rise/Długość)  |  mm/m = % × 10',
-                      en: 'Formulas: Rise = Length × %/100  |  Angle = atan(Rise/Length)  |  mm/m = % × 10',
+                      pl: 'Wznios = rzut poziomy × % / 100\nKąt = atan(wznios / rzut poziomy)\nmm/m = % × 10',
+                      en: 'Rise = horizontal run × % / 100\nAngle = atan(rise / horizontal run)\nmm/m = % × 10',
                     ),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
@@ -372,7 +391,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
       ),
       (
         'rise_to_length',
-        context.tr(pl: 'Oblicz długość', en: 'Calculate length')
+        context.tr(pl: 'Oblicz rzut poziomy', en: 'Calculate horizontal run')
       ),
       ('slope_from_lr', context.tr(pl: 'Wyznacz %', en: 'Find slope %')),
     ];
@@ -434,8 +453,12 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
   /// slope is a spec requirement — these are the values that actually appear
   /// on hygienic-piping drawings (1:100 is the common default).
   void _selectPreset(String value) {
-    setState(() => _slopeController.text = value);
-    _calculate();
+    setState(() {
+      _slopeController.text = value;
+      _clearComputed();
+    });
+    final source = _mode == 'length_to_rise' ? _lengthController : _riseController;
+    if (source.text.trim().isNotEmpty) _calculate();
   }
 
   Widget _slopePresets() {
@@ -479,8 +502,40 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
     );
   }
 
+  Widget _inclinedLength(double distance) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final label = context.tr(pl: 'Długość po skosie', en: 'Sloping length');
+    final value = _measurement(distance, 2);
+    return DecoratedBox(
+      key: const ValueKey('inclined-length'),
+      decoration: BoxDecoration(color: colors.primaryContainer, borderRadius: BorderRadius.circular(14)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 12, 14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(label, style: theme.textTheme.titleSmall?.copyWith(color: colors.onPrimaryContainer)),
+              Text('$value mm', style: theme.textTheme.headlineSmall?.copyWith(color: colors.onPrimaryContainer)),
+            ])),
+            IconButton(
+              tooltip: context.tr(pl: 'Kopiuj długość po skosie', en: 'Copy sloping length'),
+              icon: const Icon(Icons.content_copy, size: 20),
+              onPressed: () => copyToClipboard(context, '$value mm', label: label),
+            ),
+          ]),
+          const SizedBox(height: 6),
+          Text(context.tr(
+            pl: 'Po osi rury, przed odliczeniem kształtek i szczelin.',
+            en: 'Along the pipe centreline, before deducting fittings and gaps.'),
+            style: theme.textTheme.bodyMedium?.copyWith(color: colors.onPrimaryContainer)),
+        ]),
+      ),
+    );
+  }
+
   Widget _elevationPanel() {
-    final rise = _lastCalculation?.$3;
+    final rise = _lastCalculation?.riseMm;
     final start = parseDecimal(_elevationStart.text);
     final end = start == null || rise == null
         ? null
