@@ -144,6 +144,12 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
     setState(() => _filter = _filter.copyWith(query: ''));
   }
 
+  void _showAllWelds() {
+    FocusScope.of(context).unfocus();
+    _query.clear();
+    setState(() => _filter = const WeldJournalFilter());
+  }
+
   Future<void> _load() async {
     if (!mounted || !widget.session.isCurrent) return;
     final version = ++_loadVersion;
@@ -290,8 +296,11 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
       };
 
   WeldEntry? get _lastWeld {
+    // A project filter defines the job to continue. Don't offer a copy
+    // of a weld from the previous job, even when the new list is empty.
+    final project = WeldJournalFilter(project: _filter.project);
     for (final e in _entries) {
-      if (e.id == _lastWeldId && !e.isDeleted) return e;
+      if (e.id == _lastWeldId && project.matches(e)) return e;
     }
     return null;
   }
@@ -320,6 +329,11 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
         .copyWith(status: 'ALL')
         .describe(en: AppLanguageController.isEnglish);
     final last = _lastWeld;
+    final compact = MediaQuery.sizeOf(context).width <
+        345 * MediaQuery.textScalerOf(context).scale(14) / 14;
+    final actionLabel = last == null
+        ? _tr('Nowa spoina', 'New weld')
+        : '${_tr('Następna po', 'Next after')} ${last.weldNo}';
 
     return Scaffold(
       appBar: workshopAppBar(context,
@@ -352,6 +366,7 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
                       'Work progress (DI, welders, forecast)'))),
               PopupMenuItem(
                   value: 'new',
+                  enabled: !_loading && !_loadFailed,
                   child: Text(_tr('Nowa spoina (pusta)', 'New weld (blank)'))),
               PopupMenuItem(
                   value: 'settings',
@@ -410,12 +425,12 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
                                 const Icon(Icons.badge_outlined, color: kWarn),
                             title: Text(
                               _tr(
-                                'Ustaw stempel spawacza, aby śledzić ciągłość ASME i autora zmian.',
-                                'Set your welder stamp to track ASME continuity and who made changes.',
+                                'Ustaw stempel spawacza',
+                                'Set your welder stamp',
                               ),
                               style: const TextStyle(fontSize: 13),
                             ),
-                            subtitle: _likelyStamp.isEmpty
+                            subtitle: compact || _likelyStamp.isEmpty
                                 ? null
                                 : Text(_tr(
                                     'Najczęstszy w dzienniku: $_likelyStamp',
@@ -446,7 +461,7 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
                       ),
                     // Status chips + filters — every one ≥ 48 dp for gloves.
                     Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      padding: EdgeInsets.fromLTRB(14, searching ? 8 : 0, 14, 0),
                       child: Wrap(spacing: 8, runSpacing: 4, children: [
                         for (final (status, label, colour) in [
                           ('ALL', _tr('Wszystkie', 'All'), kArc),
@@ -526,7 +541,12 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
                         if (visible.isEmpty)
                           SliverFillRemaining(
                             hasScrollBody: false,
-                              child: EmptyState(
+                            child: EmptyState(
+                                onAction: _entries.isEmpty ? null : _showAllWelds,
+                                actionLabel: _entries.isEmpty
+                                    ? null
+                                    : _tr('Pokaż wszystkie spoiny', 'Show all welds'),
+                                actionIcon: Icons.filter_alt_off_outlined,
                                 icon: _entries.isEmpty
                                     ? Icons.assignment_outlined
                                     : Icons.search_off_outlined,
@@ -539,11 +559,11 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
                                         'Dodaj pierwszą spoinę przyciskiem „Nowa spoina”.',
                                         'Use New weld to record your first weld.')
                                     : null,
-                              ),
-                            )
+                            ),
+                          )
                           else
                             SliverPadding(
-                              padding: EdgeInsets.fromLTRB(14, 0, 14, 88 + MediaQuery.viewPaddingOf(context).bottom),
+                              padding: EdgeInsets.fromLTRB(14, 0, 14, 12 + MediaQuery.viewPaddingOf(context).bottom),
                               sliver: SliverList.separated(
                               itemCount: visible.length,
                               separatorBuilder: (_, __) =>
@@ -565,16 +585,38 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
                             ),
                       ],
                     )),
-      floatingActionButton: searching || _filter.deleted || _loading || _loadFailed
+      // Keep the action outside the scrollable list. A floating overlay
+      // used to cover the last row's menu and filters on short screens.
+      bottomNavigationBar: searching || _filter.deleted || _loading || _loadFailed
           ? null
-          : FloatingActionButton.extended(
-              onPressed: () => last == null ? _newWeld() : _nextAfter(last),
-              icon: Icon(last == null ? Icons.add : Icons.skip_next),
-              label: Text(last == null
-                  ? _tr('Nowa spoina', 'New weld')
-                  : '${_tr('Następna po', 'Next after')} ${last.weldNo}'),
-              backgroundColor: kArc,
-              foregroundColor: kOnArc,
+          : SafeArea(
+              top: false,
+              minimum: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Flexible(
+                  child: FloatingActionButton.extended(
+                    onPressed: () => last == null ? _newWeld() : _nextAfter(last),
+                    icon: Icon(last == null ? Icons.add : Icons.skip_next),
+                    tooltip: actionLabel,
+                    label: ConstrainedBox(
+                      constraints: BoxConstraints(
+                          maxWidth: (MediaQuery.sizeOf(context).width -
+                                  MediaQuery.paddingOf(context).horizontal - 120)
+                              .clamp(64.0, 480.0)),
+                      child: Text(
+                        compact && last != null
+                            ? _tr('Następna spoina', 'Next weld')
+                            : actionLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    backgroundColor: kArc,
+                    foregroundColor: kOnArc,
+                    elevation: 0,
+                  ),
+                ),
+              ]),
             ),
     );
   }
@@ -606,17 +648,16 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
     return null;
   }
 
-  /// A new weld pre-filled with the last used values (never an invented
-  /// material) and the next number of the last project.
+  /// A blank form keeps the job and numbering only. Copying process,
+  /// WPS or material is reserved for the explicit "Next after" action.
   Future<void> _newWeld() async {
     if (!widget.session.isCurrent) return;
-    final defaults = await loadWeldDefaults();
     final project = _filter.project.isNotEmpty
         ? _filter.project
         : await loadLastWeldProject();
     if ((!mounted || !widget.session.isCurrent)) return;
     final e = newWeldFromDefaults(
-      defaults,
+      const WeldEntryDefaults(),
       id: _uuid.v4(),
       weldNo: suggestNextWeldNo(_entries, projectName: project),
       date: isoDate(DateTime.now()),
@@ -865,8 +906,8 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
 
   // ── Export — exactly the visible set ───────────────────────────────────
 
-  bool _hasSomethingToExport() {
-    if (_visible.isNotEmpty) return true;
+  bool _hasSomethingToExport(List<WeldEntry> visible) {
+    if (visible.isNotEmpty) return true;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content:
           Text(_tr('Brak spoin do wyeksportowania.', 'No welds to export.')),
@@ -908,14 +949,11 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
 
   /// QC remarks and history lines of the exported welds (v25).
   Future<(Map<String, List<String>>, Map<String, List<String>>)>
-      _exportExtras() async {
-    final en = AppLanguageController.isEnglish;
-    final visible = _visible;
-    var history = const <String, List<WeldHistoryEntry>>{};
-    try {
-      history = await _dao.historyFor(visible.map((e) => e.id));
-    } catch (e) {
-      debugPrint('[weld_journal] history for export failed: $e');
+      _exportExtras(List<WeldEntry> visible, {required bool en}) async {
+    // Never silently omit the audit trail if SQLite is temporarily unavailable.
+    final history = await _dao.historyFor(visible.map((e) => e.id));
+    if (!mounted || !widget.session.isCurrent) {
+      throw StateError('Journal session closed during export');
     }
     final remarks = <String, List<String>>{};
     final lines = <String, List<String>>{};
@@ -933,34 +971,43 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
     return (remarks, lines);
   }
 
-  Future<void> _exportCsv() async {
-    if (!widget.session.isCurrent) return;
-    if (!_hasSomethingToExport()) return;
-    final (remarks, _) = await _exportExtras();
-    final records =
-        weldJournalExportRecords(_entries, _filter, qcRemarks: remarks);
-    await _runExport(() => WeldJournalExport.shareCsv(
-          records: records,
-          filterLabel: _filter.fileTag,
-          validateOwner: widget.session.requireCurrent,
-        ));
-  }
+  Future<void> _exportCsv() => _export(pdf: false);
+  Future<void> _exportPdf() => _export(pdf: true);
 
-  Future<void> _exportPdf() async {
-    if (!widget.session.isCurrent) return;
-    if (!_hasSomethingToExport()) return;
-    final (remarks, history) = await _exportExtras();
-    final records = weldJournalExportRecords(_entries, _filter,
-        qcRemarks: remarks, history: history);
-    final description = _filter.describe(en: AppLanguageController.isEnglish);
-    await _runExport(() => WeldJournalExport.sharePdf(
+  Future<void> _export({required bool pdf}) async {
+    if (!widget.session.isCurrent || _exporting || _loading || _loadFailed) return;
+    // Capture the selection before reading history. Typing in search while
+    // SQLite is busy must not change the report or mix two jobs.
+    final filter = _filter;
+    final visible = _visible;
+    if (!_hasSomethingToExport(visible)) return;
+    final en = AppLanguageController.isEnglish;
+    final version = _loadVersion;
+    await _runExport(() async {
+      final (remarks, history) = await _exportExtras(visible, en: en);
+      if (!mounted || !widget.session.isCurrent) return;
+      if (_loadVersion != version) {
+        throw StateError('Journal changed during export');
+      }
+      final records = weldJournalExportRecords(visible, filter,
+          qcRemarks: remarks, history: history);
+      if (pdf) {
+        await WeldJournalExport.sharePdf(
           records: records,
-          filterLabel: _filter.fileTag,
+          filterLabel: filter.fileTag,
           validateOwner: widget.session.requireCurrent,
-          filterDescription: description,
+          filterDescription: filter.describe(en: en),
           header: _pdfHeader(records),
           welderFallback: _stamp,
-        ));
+        );
+      } else {
+        await WeldJournalExport.shareCsv(
+          records: records,
+          filterLabel: filter.fileTag,
+          validateOwner: widget.session.requireCurrent,
+        );
+      }
+    });
   }
 }
 
@@ -1041,11 +1088,12 @@ class _WeldTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(children: [
-                    Flexible(
-                      child: Text(
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    children: [
+                      Text(
                         e.weldNo,
-                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w800,
@@ -1054,25 +1102,19 @@ class _WeldTile extends StatelessWidget {
                               e.isDeleted ? TextDecoration.lineThrough : null,
                         ),
                       ),
-                    ),
-                    if (e.repairs.isNotEmpty) ...[
-                      const SizedBox(width: 6),
-                      Text(e.repairs.last.label,
-                          style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              color: kWarn)),
-                    ],
-                    if (e.projectName.isNotEmpty) ...[
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(e.projectName,
+                      if (e.repairs.isNotEmpty)
+                        Text(e.repairs.last.label,
+                            style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: kWarn)),
+                      if (e.projectName.isNotEmpty)
+                        Text(e.projectName,
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style:
-                                const TextStyle(fontSize: 12, color: kTextSec)),
-                      ),
+                            style: const TextStyle(fontSize: 12, color: kTextSec)),
                     ],
-                  ]),
+                  ),
                   const SizedBox(height: 2),
                   Text(
                     [
@@ -1115,7 +1157,7 @@ class _WeldTile extends StatelessWidget {
                                 i.text(en: AppLanguageController.isEnglish))
                             .join('\n'),
                         child: Text(
-                          '⚠ ${issues.first.text(en: AppLanguageController.isEnglish)}'
+                          '${issues.first.text(en: AppLanguageController.isEnglish)}'
                           '${issues.length > 1 ? ' (+${issues.length - 1})' : ''}',
                           key: ValueKey('weld-issues-${e.id}'),
                           maxLines: 2,

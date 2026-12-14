@@ -77,7 +77,7 @@ class WeldHistoryList extends StatelessWidget {
     final label = weldFieldLabel(h.field, en: en);
     final from = weldFieldDisplayValue(h.field, h.oldValue, en: en);
     final to = weldFieldDisplayValue(h.field, h.newValue, en: en);
-    return '$label: $from → $to';
+    return en ? '$label · Was $from · Now $to' : '$label · Było $from · Jest $to';
   }
 }
 

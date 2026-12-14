@@ -1166,7 +1166,7 @@ class WeldJournalExport {
   static pw.Widget _historyTable(List<WeldJournalRecord> records) => _table(
         headers: const [
           'Nr / No.',
-          'Kiedy · kto · co · było → jest / When · who · what · was → is',
+          'Kiedy · kto · co · było / jest · When · who · what · before / after',
         ],
         widths: const {
           0: pw.FixedColumnWidth(46),
@@ -1174,7 +1174,9 @@ class WeldJournalExport {
         },
         rows: [
           for (final r in records)
-            for (final l in r.history) [_cell(r.weldNo, bold: true), _cell(l)],
+            for (final l in r.history)
+              // Bundled Roboto lacks the right arrow used by the audit log.
+              [_cell(r.weldNo, bold: true), _cell(l.replaceAll(' → ', ' -> '))],
         ],
       );
 

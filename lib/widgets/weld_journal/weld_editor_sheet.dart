@@ -919,6 +919,7 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
           Expanded(
             child: OutlinedButton(
               style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                   minimumSize: const Size.fromHeight(52)),
               onPressed: _saving ? null : () => _save(next: true),
               child: Text(
@@ -931,6 +932,7 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
           Expanded(
             child: FilledButton.icon(
               style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                 minimumSize: const Size.fromHeight(52),
                 backgroundColor: kArc,
                 foregroundColor: kOnArc,

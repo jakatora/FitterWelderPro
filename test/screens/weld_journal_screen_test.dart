@@ -7,13 +7,18 @@
 //  * nowy wpis nie dostaje „316L” z automatu;
 //  * lista w porządku naturalnym, ostrzeżenie o duplikacie numeru.
 
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:cut_list_app/database/coupon_dao.dart';
 import 'package:cut_list_app/database/db.dart';
 import 'package:cut_list_app/domain/weld_journal/coupon_entry.dart';
+import 'package:cut_list_app/domain/weld_journal/weld_defaults.dart'
+    show WeldEntryDefaults, saveWeldDefaults;
 import 'package:cut_list_app/domain/weld_journal/weld_history.dart';
 import 'package:cut_list_app/domain/weld_journal/weld_ndt.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
@@ -36,11 +41,12 @@ Future<void> _settle(WidgetTester tester, {int rounds = 6}) async {
   }
 }
 
-Future<void> _pumpScreen(WidgetTester tester) async {
+Future<void> _pumpScreen(WidgetTester tester,
+    {WeldJournalFilter filter = const WeldJournalFilter()}) async {
   tester.view.physicalSize = const Size(1080, 2340);
   tester.view.devicePixelRatio = 2.625;
   addTearDown(tester.view.reset);
-  await tester.pumpWidget(_app(const WeldJournalScreen()));
+  await tester.pumpWidget(_app(WeldJournalScreen(initialFilter: filter)));
   await _settle(tester);
   await tester.pumpAndSettle();
 }
@@ -75,6 +81,115 @@ void main() {
           await db.delete(t);
         }
       });
+
+  Future<void> lastWeldInA(WidgetTester tester) async {
+    await clear(tester);
+    final a = weld('a', weldNo: 'A-055', project: 'Blok A');
+    await _seed(tester, [a, weld('b', weldNo: 'B-009', project: 'Blok B')]);
+    await tester.runAsync(() async {
+      await saveLastWeldProject(a.projectName);
+      await saveWeldDefaults(WeldEntryDefaults.fromEntry(a));
+    });
+  }
+
+  String fieldValue(WidgetTester tester, String label) => tester
+      .widget<TextField>(find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.labelText == label))
+      .controller!
+      .text;
+
+  testWidgets('nowa spoina w innym projekcie nie dziedziczy poprzedniej linii',
+      (tester) async {
+    await lastWeldInA(tester);
+    await _pumpScreen(tester,
+        filter: const WeldJournalFilter(project: 'Blok B'));
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    expect(fieldValue(tester, 'Projekt'), 'Blok B');
+    expect(fieldValue(tester, 'Numer spoiny'), 'B-010');
+    expect(fieldValue(tester, 'Linia'), isEmpty);
+    expect(fieldValue(tester, 'Materiał'), isEmpty);
+  });
+
+  testWidgets('pusta karta i kopia poprzedniej spoiny mają różne dane',
+      (tester) async {
+    await lastWeldInA(tester);
+    await _pumpScreen(tester);
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    expect(fieldValue(tester, 'Numer spoiny'), 'A-056');
+    expect(fieldValue(tester, 'Materiał'), '316L');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Więcej'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Nowa spoina (pusta)'));
+    await tester.pumpAndSettle();
+    expect(fieldValue(tester, 'Projekt'), 'Blok A');
+    expect(fieldValue(tester, 'Numer spoiny'), 'A-056');
+    expect(fieldValue(tester, 'Linia'), isEmpty);
+    expect(fieldValue(tester, 'Materiał'), isEmpty);
+  });
+
+  testWidgets('pusty wynik pozwala jednym ruchem usunąć wyszukiwanie i filtry',
+      (tester) async {
+    await lastWeldInA(tester);
+    await _pumpScreen(tester,
+        filter: const WeldJournalFilter(
+            project: 'Blok B', status: 'NOK', query: 'A-055'));
+    expect(find.text('A-055').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Pokaż wszystkie spoiny'));
+    await tester.pumpAndSettle();
+    expect(fieldValue(tester, 'Szukaj spoiny'), isEmpty);
+    expect(find.text('A-055'), findsOneWidget);
+    expect(find.text('B-009'), findsOneWidget);
+  });
+
+  testWidgets('eksport trzyma zakres z chwili kliknięcia i blokuje drugą kopię',
+      (tester) async {
+    await lastWeldInA(tester);
+    await _pumpScreen(tester,
+        filter: const WeldJournalFilter(query: 'A055'));
+    final tmp = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('fwp_journal_scope_')))!;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const provider = MethodChannel('plugins.flutter.io/path_provider');
+    const share = MethodChannel('dev.fluttercommunity.plus/share');
+    final paths = <String>[];
+    messenger.setMockMethodCallHandler(provider, (call) async => tmp.path);
+    messenger.setMockMethodCallHandler(share, (call) async {
+      paths.add((call.arguments['paths'] as List).single as String);
+      return 'dev.fluttercommunity.plus/share/success';
+    });
+    addTearDown(() async {
+      messenger.setMockMethodCallHandler(provider, null);
+      messenger.setMockMethodCallHandler(share, null);
+      await tmp.delete(recursive: true);
+    });
+
+    // Two taps before the next frame and an immediate search change.
+    final export = tester
+        .widget<IconButton>(find.ancestor(
+            of: find.byIcon(Icons.table_view_outlined),
+            matching: find.byType(IconButton)))
+        .onPressed!;
+    export();
+    export();
+    await tester.enterText(
+        find.byKey(const ValueKey('weld-journal-search')), 'B009');
+    await _settle(tester);
+    for (var i = 0; i < 80 && paths.isEmpty; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('B-009'), findsOneWidget);
+    expect(paths, hasLength(1));
+    final csv = (await tester.runAsync(() => File(paths.single).readAsString()))!;
+    expect(csv, contains('A-055'));
+    expect(csv, isNot(contains('B-009')));
+  });
 
   testWidgets(
       'dotknięcie ikony statusu NIE zmienia statusu — dopiero wybór i '
