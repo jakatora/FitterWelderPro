@@ -9,6 +9,7 @@ import '../utils/clipboard_helper.dart';
 import '../widgets/calculation_guide.dart';
 import '../widgets/help_button.dart';
 import '../widgets/number_field.dart';
+import '../widgets/tool_registry.dart' show openTool, toolById;
 
 class SaddleCutScreen extends StatefulWidget {
   const SaddleCutScreen({super.key});
@@ -44,8 +45,7 @@ class _SaddleCutScreenState extends State<SaddleCutScreen> {
     setState(() => _result = null);
   }
 
-  double? _parse(String text) =>
-      parseDecimal(text);
+  double? _parse(String text) => parseDecimal(text);
 
   String? _odError(String text) {
     if (text.trim().isEmpty) {
@@ -144,6 +144,17 @@ class _SaddleCutScreenState extends State<SaddleCutScreen> {
             '90° and 270°: the longest pipe-end points — depth 0 mm.',
       );
 
+  void _openTemplate() {
+    final result = _result;
+    final tool = toolById('saddle_template');
+    if (result == null || tool == null) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    openTool(context, tool, fields: {
+      'header_od': _lastHeaderText,
+      'branch_od': _lastBranchText,
+    });
+  }
+
   Future<void> _copyProfile() async {
     final result = _result;
     if (result == null) return;
@@ -190,7 +201,8 @@ class _SaddleCutScreenState extends State<SaddleCutScreen> {
     final result = _result;
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(context.tr(pl: 'Wycięcie siodłowe', en: 'Saddle cut')),
         actions: [
           HelpButton(help: kHelpSaddleCut),
@@ -295,6 +307,18 @@ class _SaddleCutScreenState extends State<SaddleCutScreen> {
                                 en: 'At 0° and 180°')),
                           ]),
                     ),
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    key: const ValueKey('saddle-open-template'),
+                    style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(52)),
+                    icon: const Icon(Icons.print_outlined),
+                    onPressed: _openTemplate,
+                    label: Text(
+                        context.tr(
+                            pl: 'Otwórz szablon 1:1', en: 'Open 1:1 template'),
+                        textAlign: TextAlign.center),
                   ),
                   const SizedBox(height: 20),
                   Text(
@@ -460,7 +484,7 @@ class _SaddleCutScreenState extends State<SaddleCutScreen> {
     return TextField(
       controller: controller,
       keyboardType: numberKeyboard(),
-      inputFormatters: numberInputFormatters(),
+      inputFormatters: numberInputFormatters(signed: true),
       decoration: InputDecoration(
         labelText: label,
         suffixText: 'mm',

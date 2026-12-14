@@ -8,7 +8,7 @@ import '../widgets/workspace_body.dart';
 import '../i18n/app_language.dart';
 import '../services/saddle_template.dart';
 import '../services/saddle_print_layout.dart';
-import '../theme/app_theme.dart' show kTextMut;
+import '../theme/app_theme.dart' show kTextMut, kArc, kWorkshopFontFamily;
 import '../widgets/number_field.dart';
 
 // Saddle / coping template screen — inputs header + branch OD + angle,
@@ -21,7 +21,7 @@ import '../widgets/number_field.dart';
 const _kBg = Color(0xFFF6F9F7);
 const _kCard = Color(0xFFFFFFFF);
 const _kBorder = Color(0xFFD8E3DD);
-const _kAccent = Color(0xFF26A69A);
+const _kAccent = kArc;
 const _kTextSec = Color(0xFF41594F);
 const _kTextMut = kTextMut; // token motywu (kontrast ≥ 4,5:1)
 const _kAccentDim = Color(0x3326A69A);
@@ -73,8 +73,8 @@ extension SaddleTemplateExceptionMessage on SaddleTemplateException {
     switch (this) {
       case SaddleTemplateException.invalidGeometry:
         return isEn
-            ? 'Enter a finite pipe OD above 0 and up to 2000 mm'
-            : 'Wpisz skończone OD rury powyżej 0 do 2000 mm';
+            ? 'Enter an outside diameter above 0 and up to 2000 mm'
+            : 'Podaj średnicę zewnętrzną większą od zera, do 2000 mm.';
       case SaddleTemplateException.branchExceedsHeader:
         return isEn
             ? 'Branch OD (${branchInput ?? '?'}) must be ≤ header OD (${headerInput ?? '?'})'
@@ -111,18 +111,24 @@ SaddleTemplateException _classifySaddleError(Object e) {
 }
 
 class SaddleTemplateScreen extends StatefulWidget {
-  const SaddleTemplateScreen({super.key});
+  const SaddleTemplateScreen({super.key, this.initialDiameters});
+  final (String, String)? initialDiameters;
 
   @override
   State<SaddleTemplateScreen> createState() => _SaddleTemplateScreenState();
 }
 
 class _SaddleTemplateScreenState extends State<SaddleTemplateScreen> {
-
   final _headerCtrl = TextEditingController(text: '114.3');
   final _branchCtrl = TextEditingController(text: '60.3');
   final _projectCtrl = TextEditingController();
-  double _angleDeg = 90;
+  final _angleCtrl = TextEditingController(text: '90');
+  String _lastAngleText = '';
+  double get _angleDeg => _parse(_angleCtrl);
+  bool get _validAngle => _angleDeg >= 15 && _angleDeg <= 90;
+  void _setAngle(double degrees) {
+    _angleCtrl.text = degrees.round().toString();
+  }
 
   SaddleTemplate? _template;
   SaddlePrintLayout? _printLayout;
@@ -130,11 +136,6 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen> {
   String _lastHeaderText = '';
   String _lastBranchText = '';
   SaddleTemplateException? _errorKind;
-  // P1-20: cache the painter so CustomPaint receives the same instance across
-  // unrelated rebuilds. The painter is rebuilt only when `_template` changes
-  // (i.e. inside `_recompute`), which is exactly when shouldRepaint would have
-  // returned true anyway — but now we skip the painter-construction churn too.
-  _CutProfilePainter? _painter;
   bool _exporting = false;
   // P1-39: defer the initial `_recompute` from initState to
   // didChangeDependencies. AppLanguageController locale may not be resolved
@@ -146,6 +147,11 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialDiameters case (final header, final branch)) {
+      _headerCtrl.text = header;
+      _branchCtrl.text = branch;
+    }
+    _angleCtrl.addListener(_inputChanged);
     _headerCtrl.addListener(_inputChanged);
     _branchCtrl.addListener(_inputChanged);
   }
@@ -153,7 +159,8 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen> {
   void _inputChanged() {
     if (!_didInitialCompute ||
         (_lastHeaderText == _headerCtrl.text &&
-            _lastBranchText == _branchCtrl.text)) {
+            _lastBranchText == _branchCtrl.text &&
+            _lastAngleText == _angleCtrl.text)) {
       return;
     }
     _recompute();
@@ -172,14 +179,15 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen> {
   void dispose() {
     _headerCtrl.dispose();
     _branchCtrl.dispose();
+    _angleCtrl.dispose();
     _projectCtrl.dispose();
     super.dispose();
   }
 
-  double _parse(TextEditingController c) =>
-      parseDecimal(c.text) ?? 0;
+  double _parse(TextEditingController c) => parseDecimal(c.text) ?? 0;
 
   void _recompute() {
+    _lastAngleText = _angleCtrl.text;
     _lastHeaderText = _headerCtrl.text;
     _lastBranchText = _branchCtrl.text;
     final h = _parse(_headerCtrl);
@@ -188,7 +196,8 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen> {
     // stripLengthMm = 0, which divides into Infinity inside the painter
     // (sx = dw / 0) and renders the marker-step hint as "co 0.0 mm" —
     // confusing nonsense for a fitter wrapping the paper template.
-    if (h <= 0 ||
+    if (!_validAngle ||
+        h <= 0 ||
         b <= 0 ||
         h > 2000 ||
         b > 2000 ||
@@ -196,10 +205,11 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen> {
         !b.isFinite) {
       setState(() {
         _template = null;
-        _painter = null;
         _printLayout = null;
         _printError = null;
-        _errorKind = SaddleTemplateException.invalidGeometry;
+        _errorKind = _validAngle
+            ? SaddleTemplateException.invalidGeometry
+            : SaddleTemplateException.angleOutOfRange;
       });
       return;
     }
@@ -218,7 +228,6 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen> {
       }
       setState(() {
         _template = tpl;
-        _painter = _CutProfilePainter(tpl);
         _printLayout = printLayout;
         _printError = printError;
         _errorKind = null;
@@ -226,7 +235,6 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen> {
     } catch (e) {
       setState(() {
         _template = null;
-        _painter = null;
         _errorKind = _classifySaddleError(e);
         _printLayout = null;
         _printError = null;
@@ -244,7 +252,7 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen> {
       isEn: context.language == AppLanguage.en,
       headerInput: _headerCtrl.text.trim(),
       branchInput: _branchCtrl.text.trim(),
-      angleInput: _angleDeg.toStringAsFixed(0),
+      angleInput: _angleCtrl.text,
     );
   }
 
@@ -357,14 +365,14 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen> {
         pl: 'Dane zmieniły się podczas eksportu. Wygeneruj PDF ponownie.',
         en: 'Inputs changed during export. Generate the PDF again.',
       ))));
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             context.tr(
-              pl: 'Błąd eksportu PDF: $e',
-              en: 'PDF export error: $e',
+              pl: 'Nie udało się zapisać lub udostępnić PDF. Spróbuj ponownie.',
+              en: 'Could not save or share the PDF. Try again.',
             ),
           ),
         ),
@@ -378,10 +386,14 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: _kBg,
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         backgroundColor: _kCard,
-        title: Text(context.tr(pl: 'Szablon siodła do druku', en: 'Printable saddle template'),
-            maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(
+            context.tr(
+                pl: 'Szablon siodła do druku', en: 'Printable saddle template'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis),
         actions: [
           IconButton(
             tooltip: context.tr(
@@ -391,71 +403,69 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen> {
           ),
         ],
       ),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         padding: const EdgeInsets.all(12),
         children: [
           // First-time coaching: brand-new user sees default 114.3 / 60.3 / 90°
           // without context. Quick presets map to common shop scenarios so
           // the welder can poke the tool and learn what changes the profile.
-          _TrySomethingCallout(
-            onPick: (header, branch, angle) {
-              _headerCtrl.text = header.toStringAsFixed(1);
-              _branchCtrl.text = branch.toStringAsFixed(1);
-              setState(() => _angleDeg = angle);
-              _recompute();
-            },
-          ),
+          if (widget.initialDiameters == null)
+            _TrySomethingCallout(
+              onPick: (header, branch, angle) {
+                _headerCtrl.text = header.toStringAsFixed(1);
+                _branchCtrl.text = branch.toStringAsFixed(1);
+                _setAngle(angle);
+              },
+            ),
           const SizedBox(height: 10),
           _SectionCard(
             title: context.tr(pl: 'Wymiary rur', en: 'Pipe dimensions'),
             child: Column(
               children: [
-                FitterMeasurementDiagram(FitterMeasurement.saddle, branchAngle: _angleDeg),
+                if (_validAngle)
+                  FitterMeasurementDiagram(FitterMeasurement.saddle,
+                      branchAngle: _angleDeg),
                 _NumField(
-                  label: context.tr(
-                      pl: 'OD rury głównej', en: 'Header pipe OD'),
+                  label:
+                      context.tr(pl: 'OD rury głównej', en: 'Header pipe OD'),
                   ctrl: _headerCtrl,
                   suffix: 'mm',
                 ),
                 const SizedBox(height: 10),
                 _NumField(
-                  label: context.tr(
-                      pl: 'OD odgałęzienia', en: 'Branch pipe OD'),
+                  label:
+                      context.tr(pl: 'OD odgałęzienia', en: 'Branch pipe OD'),
                   ctrl: _branchCtrl,
                   suffix: 'mm',
                 ),
                 const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        context.tr(
-                            pl: 'Kąt przyłączenia', en: 'Connection angle'),
-                        style: const TextStyle(color: _kTextSec, fontSize: 13),
-                      ),
-                    ),
-                    Text(
-                      '${_angleDeg.toStringAsFixed(0)}°',
-                      style: const TextStyle(
-                        color: _kAccent,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 14,
-                      ),
-                    ),
-                  ],
+                TextField(
+                  key: const ValueKey('saddle-angle'),
+                  controller: _angleCtrl,
+                  keyboardType: numberKeyboard(),
+                  inputFormatters: numberInputFormatters(signed: true),
+                  decoration: InputDecoration(
+                    labelText: context.tr(
+                        pl: 'Kąt osi 15–90°', en: 'Axis angle 15–90°'),
+                    suffixText: '°',
+                    errorText: _validAngle
+                        ? null
+                        : context.tr(
+                            pl: 'Wpisz kąt od 15° do 90°.',
+                            en: 'Enter an angle from 15° to 90°.'),
+                    errorMaxLines: 3,
+                  ),
                 ),
                 Slider(
-                  value: _angleDeg,
+                  value: _angleDeg.clamp(15, 90).toDouble(),
                   min: 15,
                   max: 90,
-                  divisions: 15,
-                  semanticFormatterCallback: (v) => '${v.round()}°',
+                  divisions: 75,
+                  semanticFormatterCallback: (_) => '${_angleCtrl.text}°',
                   activeColor: _kAccent,
                   inactiveColor: _kBorder,
-                  onChanged: (v) {
-                    setState(() => _angleDeg = v);
-                    _recompute();
-                  },
+                  onChanged: _setAngle,
                 ),
                 Wrap(
                   spacing: 8,
@@ -464,11 +474,8 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen> {
                     for (final preset in [30.0, 45.0, 60.0, 75.0, 90.0])
                       _AngleChip(
                         label: '${preset.toStringAsFixed(0)}°',
-                        active: (_angleDeg - preset).abs() < 0.5,
-                        onTap: () {
-                          setState(() => _angleDeg = preset);
-                          _recompute();
-                        },
+                        active: _angleDeg == preset,
+                        onTap: () => _setAngle(preset),
                       ),
                   ],
                 ),
@@ -485,16 +492,16 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen> {
               style: const TextStyle(color: Color(0xFF203039)),
               decoration: InputDecoration(
                 hintText: context.tr(
-                  pl: 'np. "Linia 12-WP-3045  /  TIE-IN B"',
-                  en: 'e.g. "Line 12-WP-3045  /  TIE-IN B"',
+                  pl: 'np. WP-3045',
+                  en: 'e.g. WP-3045',
                 ),
                 hintStyle: const TextStyle(color: _kTextMut, fontSize: 13),
                 helperText: context.tr(
-                  pl: 'Pojawi się na pierwszej stronie PDF — pomocne przy archiwizacji szablonu na linii',
-                  en: 'Prints on PDF page 1 — handy when filing the template on the line',
+                  pl: 'Opis trafi do PDF.',
+                  en: 'Included in the PDF.',
                 ),
-                helperStyle: const TextStyle(color: _kTextMut, fontSize: 10),
-                helperMaxLines: 2,
+                helperStyle: const TextStyle(color: _kTextMut, fontSize: 12),
+                helperMaxLines: 5,
                 filled: true,
                 fillColor: _kBg,
                 border: OutlineInputBorder(
@@ -513,59 +520,14 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen> {
             ),
           ),
           const SizedBox(height: 14),
-          if (_errorKind != null)
-            _ErrorBox(message: _resolveErrorMessage())
-          else if (_template != null) ...[
-            // P1-20: isolate the heavy CustomPaint subtree and the metrics row
-            // from unrelated rebuilds (text-field onChanged → setState in the
-            // parent) so the rasterised layer can be reused across frames.
+          if (_errorKind != null) ...[
+            if (_validAngle) _ErrorBox(message: _resolveErrorMessage()),
+          ] else if (_template != null) ...[
             RepaintBoundary(
-              child: _PreviewCard(
-                template: _template!,
-                painter: _painter!,
-              ),
-            ),
+                child: _PreviewCard(
+                    key: ObjectKey(_template), template: _template!)),
             const SizedBox(height: 12),
-            RepaintBoundary(child: _MetricsRow(template: _template!)),
-            const SizedBox(height: 8),
-            // Marking step hint — arc spacing between adjacent offset rows
-            // (every 5° around the branch). Fitter wraps the paper strip and
-            // can verify mark positions with a tape: "co X mm = 1 offset".
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Builder(
-                builder: (ctx) {
-                  final tpl = _template!;
-                  final stepMm = tpl.points.length > 1
-                      ? tpl.stripLengthMm / (tpl.points.length - 1)
-                      : 0.0;
-                  final stepDeg = tpl.points.length > 1
-                      ? 360.0 / (tpl.points.length - 1)
-                      : 0.0;
-                  return Row(
-                    children: [
-                      const Icon(Icons.straighten, size: 13, color: _kTextMut),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          ctx.tr(
-                            pl: 'Znacznik co ${stepMm.toStringAsFixed(1)} mm '
-                                '(krok ${stepDeg.toStringAsFixed(0)}°) wokół rury bocznej',
-                            en: 'Mark every ${stepMm.toStringAsFixed(1)} mm '
-                                '(${stepDeg.toStringAsFixed(0)}° step) around branch',
-                          ),
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: _kTextSec,
-                            height: 1.4,
-                          ),
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
+            _MetricsRow(template: _template!),
             const SizedBox(height: 14),
             if (_printError != null) ...[
               _ErrorBox(
@@ -576,14 +538,15 @@ class _SaddleTemplateScreenState extends State<SaddleTemplateScreen> {
             ] else if (_printLayout != null) ...[
               Text(
                   context.tr(
-                      pl: 'Druk 1:1: ${_printLayout!.columns} kolumn × ${_printLayout!.rows} rzędów. Zakładka 5 mm; sprawdź obie podziałki 100 mm.',
-                      en: 'Actual-size print: ${_printLayout!.columns} columns × ${_printLayout!.rows} rows. 5 mm overlap; check both 100 mm bars.'),
+                      pl: 'Druk 1:1 od strony 3. Arkusze A4 w układzie ${_printLayout!.columns} × ${_printLayout!.rows}. Zakładka 5 mm. Sprawdź obie podziałki 100 mm.',
+                      en: 'Print at 100% from page 3. A4 grid ${_printLayout!.columns} × ${_printLayout!.rows}. Use a 5 mm overlap. Check both 100 mm bars.'),
                   style: const TextStyle(color: _kTextSec, fontSize: 12)),
               const SizedBox(height: 12),
             ],
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
+                key: const ValueKey('saddle-pdf'),
                 onPressed:
                     _exporting || _printLayout == null ? null : _exportPdf,
                 icon: _exporting
@@ -700,7 +663,7 @@ class _NumField extends StatelessWidget {
     return TextField(
       controller: ctrl,
       keyboardType: numberKeyboard(),
-      inputFormatters: numberInputFormatters(),
+      inputFormatters: numberInputFormatters(signed: true),
       style: const TextStyle(color: Color(0xFF203039)),
       decoration: InputDecoration(
         labelText: label,
@@ -806,32 +769,26 @@ class _MetricsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: _Metric(
-            label: context.tr(pl: 'Max głębokość', en: 'Max depth'),
-            value: '${template.maxDepthMm.toStringAsFixed(1)} mm',
-            altValue: _mmAsInches(template.maxDepthMm),
-          ),
-        ),
+    final depth = _Metric(
+        label: context.tr(pl: 'Maks. głębokość', en: 'Max depth'),
+        value: _mm(context, template.maxDepthMm, 2),
+        altValue: _mmAsInches(template.maxDepthMm));
+    final wrap = _Metric(
+        label: context.tr(pl: 'Obwód odgałęzienia', en: 'Branch circumference'),
+        value: _mm(context, template.stripLengthMm, 2),
+        altValue: _mmAsFeetInches(template.stripLengthMm));
+    return LayoutBuilder(builder: (context, c) {
+      if (c.maxWidth < MediaQuery.textScalerOf(context).scale(350)) {
+        return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [depth, const SizedBox(height: 8), wrap]);
+      }
+      return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(child: depth),
         const SizedBox(width: 8),
-        Expanded(
-          child: _Metric(
-            label: context.tr(pl: 'Owijka (obwód)', en: 'Wrap length'),
-            value: '${template.stripLengthMm.toStringAsFixed(1)} mm',
-            altValue: _mmAsFeetInches(template.stripLengthMm),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: _Metric(
-            label: context.tr(pl: 'Punktów', en: 'Points'),
-            value: '${template.points.length}',
-          ),
-        ),
-      ],
-    );
+        Expanded(child: wrap)
+      ]);
+    });
   }
 
   // Imperial hint for shops that still measure in inches. Welder sees
@@ -843,7 +800,7 @@ class _MetricsRow extends StatelessWidget {
   }
 
   static String _mmAsFeetInches(double mm) {
-    final totalInches = mm / 25.4;
+    final totalInches = (mm / 25.4 * 10).round() / 10;
     if (totalInches < 12) return '${totalInches.toStringAsFixed(1)}"';
     final feet = totalInches ~/ 12;
     final rem = totalInches - feet * 12;
@@ -869,7 +826,7 @@ class _Metric extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: const TextStyle(fontSize: 10, color: _kTextMut)),
+          Text(label, style: const TextStyle(fontSize: 12, color: _kTextMut)),
           const SizedBox(height: 4),
           Text(
             value,
@@ -893,15 +850,34 @@ class _Metric extends StatelessWidget {
 // ═══════════════════════════════════════════════════════════════════════════
 // Preview canvas — renders the cut profile using a CustomPainter.
 // ═══════════════════════════════════════════════════════════════════════════
-class _PreviewCard extends StatelessWidget {
+String _mm(BuildContext context, double value, int decimals) {
+  final text = value.toStringAsFixed(decimals);
+  return '${context.language == AppLanguage.en ? text : text.replaceAll('.', ',')} mm';
+}
+
+class _PreviewCard extends StatefulWidget {
   final SaddleTemplate template;
-  // P1-20: receive the painter from the parent so we reuse the cached
-  // instance instead of constructing a new _CutProfilePainter every build.
-  final _CutProfilePainter painter;
-  const _PreviewCard({required this.template, required this.painter});
+  const _PreviewCard({super.key, required this.template});
+  @override
+  State<_PreviewCard> createState() => _PreviewCardState();
+}
+
+class _PreviewCardState extends State<_PreviewCard> {
+  int _step = 0;
 
   @override
   Widget build(BuildContext context) {
+    final point = widget.template.pointAt(_step * 15.0);
+    Widget readout(String label, double mm) =>
+        Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(label, style: const TextStyle(color: _kTextSec, fontSize: 12)),
+          Text(_mm(context, mm, 2),
+              style: const TextStyle(
+                  fontSize: 16,
+                  color: _kAccent,
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: [FontFeature.tabularFigures()])),
+        ]);
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -922,24 +898,61 @@ class _PreviewCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 10),
-          AspectRatio(
-            aspectRatio: 2.5,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: CustomPaint(
-                painter: painter,
-                size: Size.infinite,
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
+          LayoutBuilder(
+              builder: (_, box) => SizedBox(
+                    height: (box.maxWidth / 2.5).clamp(128, 260).toDouble(),
+                    width: double.infinity,
+                    child: GestureDetector(
+                      key: const ValueKey('saddle-profile'),
+                      behavior: HitTestBehavior.opaque,
+                      onTapUp: (event) {
+                        const pad = _CutProfilePainter.pad;
+                        if (box.maxWidth <= 2 * pad) return;
+                        final position = (event.localPosition.dx - pad) /
+                            (box.maxWidth - 2 * pad);
+                        setState(
+                            () => _step = (position.clamp(0, 1) * 24).round());
+                      },
+                      child: CustomPaint(
+                          painter: _CutProfilePainter(widget.template, point)),
+                    ),
+                  )),
+          Row(children: [
+            IconButton(
+                key: const ValueKey('saddle-prev'),
+                tooltip: context.tr(pl: 'Cofnij o 15°', en: 'Back 15°'),
+                onPressed: _step == 0 ? null : () => setState(() => _step--),
+                icon: const Icon(Icons.chevron_left)),
+            Expanded(
+                child: Text('${_step * 15}°',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        color: _kAccent,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 18))),
+            IconButton(
+                key: const ValueKey('saddle-next'),
+                tooltip: context.tr(pl: 'Dalej o 15°', en: 'Forward 15°'),
+                onPressed: _step == 24 ? null : () => setState(() => _step++),
+                icon: const Icon(Icons.chevron_right)),
+          ]),
+          Center(
+              child: Wrap(
+                  alignment: WrapAlignment.center,
+                  runSpacing: 8,
+                  spacing: 22,
+                  children: [
+                readout(
+                    context.tr(pl: 'Łuk od 0°', en: 'Arc from 0°'), point.xMm),
+                readout(
+                    context.tr(pl: 'Głębokość', en: 'Cutback'), point.depthMm),
+              ])),
+          const SizedBox(height: 10),
           Text(
-            context.tr(
-              pl: 'Owijka od 0° do 360° wokół rury bocznej. Pionowo — głębokość cięcia.',
-              en: 'Wrap from 0° to 360° around branch pipe. Vertical = cut depth.',
-            ),
-            style: const TextStyle(fontSize: 10, color: _kTextMut),
-          ),
+              context.tr(
+                  pl: 'Dotknij wykresu lub wybierz punkt co 15°. Łuk mierz zawsze od 0°. Głębokość odmierz od najdłuższego końca w stronę korpusu.',
+                  en: 'Tap the graph or step by 15°. Measure the arc from 0° and the cutback from the longest tip towards the pipe body.'),
+              style: const TextStyle(fontSize: 12, color: _kTextSec)),
         ],
       ),
     );
@@ -948,7 +961,9 @@ class _PreviewCard extends StatelessWidget {
 
 class _CutProfilePainter extends CustomPainter {
   final SaddleTemplate template;
-  _CutProfilePainter(this.template);
+  final SaddleCutPoint selected;
+  static const pad = 20.0;
+  _CutProfilePainter(this.template, this.selected);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -959,21 +974,22 @@ class _CutProfilePainter extends CustomPainter {
     final gridPaint = Paint()
       ..color = _kGridLine
       ..strokeWidth = 0.5;
-    for (int i = 1; i < 10; i++) {
-      final x = size.width * i / 10;
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
+    for (int i = 1; i < 24; i++) {
+      if (i % 6 == 0) continue;
+      final x = pad + (size.width - 2 * pad) * i / 24;
+      canvas.drawLine(Offset(x, pad), Offset(x, size.height - pad), gridPaint);
     }
     for (int i = 1; i < 5; i++) {
-      final y = size.height * i / 5;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+      final y = pad + (size.height - 2 * pad) * i / 5;
+      canvas.drawLine(Offset(pad, y), Offset(size.width - pad, y), gridPaint);
     }
 
-    final pad = 14.0;
     final dw = size.width - pad * 2;
     final dh = size.height - pad * 2;
     if (dw <= 0 || dh <= 0 || template.points.isEmpty) return;
 
     final sx = dw / template.stripLengthMm;
+    if (!sx.isFinite) return;
     final maxD = math.max(template.maxDepthMm, 0.5);
     final sy = (dh * 0.85) / maxD;
 
@@ -1032,8 +1048,18 @@ class _CutProfilePainter extends CustomPainter {
           ..color = _kGuideLine
           ..strokeWidth = 0.5,
       );
-      _drawText(canvas, '$phi°', Offset(x - 8, pad - 2), 9, _kTextMut);
+      _drawText(canvas, '$phi°', Offset(x, 2), 11, _kTextSec);
     }
+    final pos =
+        Offset(pad + selected.xMm * sx, baselineY - selected.depthMm * sy);
+    canvas.drawLine(
+        Offset(pos.dx, pad),
+        Offset(pos.dx, baselineY),
+        Paint()
+          ..color = _kAccent
+          ..strokeWidth = 1.5);
+    canvas.drawCircle(pos, 7, Paint()..color = _kCard);
+    canvas.drawCircle(pos, 5, Paint()..color = _kAccent);
   }
 
   void _drawText(
@@ -1041,15 +1067,21 @@ class _CutProfilePainter extends CustomPainter {
     final tp = TextPainter(
       text: TextSpan(
         text: text,
-        style: TextStyle(color: color, fontSize: size),
+        style: TextStyle(
+            fontFamily: kWorkshopFontFamily,
+            color: color,
+            fontSize: size,
+            fontWeight: FontWeight.bold),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-    tp.paint(canvas, pos);
+    tp.paint(canvas, pos - Offset(tp.width / 2, 0));
+    tp.dispose();
   }
 
   @override
   bool shouldRepaint(_CutProfilePainter old) =>
+      old.selected.phiDeg != selected.phiDeg ||
       old.template.headerOdMm != template.headerOdMm ||
       old.template.branchOdMm != template.branchOdMm ||
       old.template.angleDeg != template.angleDeg;
@@ -1080,8 +1112,11 @@ class _TrySomethingCallout extends StatelessWidget {
             children: [
               const Icon(Icons.lightbulb_outline, size: 14, color: _kAccent),
               const SizedBox(width: 6),
-              Expanded(child: Text(
-                isEn ? 'Load example dimensions' : 'Wczytaj przykładowe wymiary',
+              Expanded(
+                  child: Text(
+                isEn
+                    ? 'Load example dimensions'
+                    : 'Wczytaj przykładowe wymiary',
                 style: const TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w800,

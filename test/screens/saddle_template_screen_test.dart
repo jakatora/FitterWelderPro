@@ -23,6 +23,57 @@ Future<void> showExport(WidgetTester tester) async {
 
 void main() {
   testWidgets(
+      'kąt wpisany z przecinkiem, zły kąt i powrót do wartości z suwaka',
+      (tester) async {
+    tester.view.physicalSize = const Size(760, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(app());
+    final angle = find.byKey(const ValueKey('saddle-angle'));
+    expect(angle, findsOneWidget);
+    await tester.enterText(angle, '37,5');
+    await tester.pumpAndSettle();
+    expect(tester.widget<Slider>(find.byType(Slider)).value, 37.5);
+    // At 0° the selected cutback must agree with the reported maximum.
+    expect(find.text('78,58 mm'), findsNWidgets(2));
+    for (final value in ['90,01', '14.999', '-60', '', '32..5']) {
+      await tester.enterText(angle, value);
+      await tester.pumpAndSettle();
+      expect(export, findsNothing);
+    }
+    tester.widget<Slider>(find.byType(Slider)).onChanged!(45);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(angle).controller!.text, '45');
+    expect(export, findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, '−114,3');
+    await tester.pumpAndSettle();
+    expect(export, findsNothing);
+  });
+  testWidgets(
+      'pomiar łuku od zera i głębokości co 15 stopni odpowiada tabeli PDF',
+      (tester) async {
+    tester.view.physicalSize = const Size(760, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(app());
+    final chart = find.byKey(const ValueKey('saddle-profile'));
+    expect(chart, findsOneWidget);
+    await tester.tap(chart);
+    await tester.pumpAndSettle();
+    expect(find.text('94,72 mm'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('saddle-next')));
+    await tester.pumpAndSettle();
+    expect(find.text('102,61 mm'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('saddle-prev')));
+    await tester.pumpAndSettle();
+    expect(find.text('94,72 mm'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).at(1), '60');
+    await tester.pumpAndSettle();
+    expect(find.text('94,72 mm'), findsNothing);
+    expect(find.text('0,00 mm'), findsOneWidget);
+  });
+
+  testWidgets(
       'programmatic invalid diameter cannot leave an exportable old template',
       (tester) async {
     await tester.pumpWidget(app());

@@ -4,6 +4,11 @@ import 'package:flutter/material.dart';
 import '../i18n/app_language.dart';
 import '../theme/app_theme.dart' show kCard, kBorder;
 
+String _branchDegrees(double angle, bool english) {
+  final label = angle.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+  return english ? label : label.replaceAll('.', ',');
+}
+
 enum FitterMeasurement {
   slope,
   elbowCut,
@@ -57,8 +62,8 @@ class FitterMeasurementDiagram extends StatelessWidget {
           pl: 'Przekrój złącza. t to grubość blachy, b to wysokość progu przy grani, g to odstęp między elementami.',
           en: 'Joint cross-section. t is the wall thickness, b the root face height, and g the gap between the pieces.'),
       FitterMeasurement.saddle => context.tr(
-          pl: 'Rura główna przebiega poziomo. Odgałęzienie dochodzi do niej pod kątem ${branchAngle.round()} stopni. D i d są średnicami zewnętrznymi rur.',
-          en: 'The header runs horizontally. The branch meets it at ${branchAngle.round()} degrees. D and d are the outside pipe diameters.'),
+          pl: 'Rura główna przebiega poziomo. Odgałęzienie dochodzi do niej pod kątem ${_branchDegrees(branchAngle, false)} stopni. D i d są średnicami zewnętrznymi rur.',
+          en: 'The header runs horizontally. The branch meets it at ${_branchDegrees(branchAngle, true)} degrees. D and d are the outside pipe diameters.'),
       FitterMeasurement.expansion => context.tr(
           pl: 'Ta sama rura w dwóch temperaturach. L to długość początkowa, ΔL to zmiana długości przy zmianie temperatury.',
           en: 'The same pipe at two temperatures. L is the initial length. ΔL is the length change due to temperature.'),
@@ -351,7 +356,7 @@ class _MeasurementPainter extends CustomPainter {
     _text(c, english ? 'header' : 'rura główna', const Offset(216, 82));
     c.drawArc(Rect.fromCircle(center: joint, radius: 27), -angle, angle, false,
         _line(dimension, 1.2));
-    _text(c, '${branchAngle.round()}°', joint + const Offset(48, -8));
+    _text(c, '${_branchDegrees(branchAngle, english)}°', joint + const Offset(86, -11));
   }
 
   void _part(Canvas c, List<Offset> vertices) {

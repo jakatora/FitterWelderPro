@@ -2813,7 +2813,13 @@ Future<void> openTool(BuildContext context, ToolSpec tool,
     // Dane narzędzi należą do konta: po zmianie konta ekran startuje od nowa
     // i czyta zapisy nowego właściciela (nie zapisze cudzego formularza).
     builder: (context) => LocalRecordScope(
+      restartOnAccountChange: tool.id != 'saddle_template' || fields.isEmpty,
       builder: (context, _) => switch (tool.id) {
+        'saddle_template' when fields['header_od'] is String &&
+            fields['branch_od'] is String =>
+          SaddleTemplateScreen(
+            initialDiameters: (fields['header_od'] as String,
+                fields['branch_od'] as String)),
         'bolt_torque' when fields['bolt_size'] is String =>
           BoltTorqueScreen(initialSize: fields['bolt_size'] as String),
         'pipe_slope' when fields['slope'] is String =>

@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:cut_list_app/services/tool_usage.dart';
+import 'package:cut_list_app/screens/saddle_template_screen.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
@@ -43,6 +46,30 @@ IconButton _copy(WidgetTester tester) => tester.widget<IconButton>(
     find.widgetWithIcon(IconButton, Icons.copy_all_outlined));
 
 void main() {
+  testWidgets(
+      'otwarcie szablonu 1:1 przenosi dokładne OD, powrót zachowuje profil',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(_app());
+    await _calculate(tester, '168,35', '88,95');
+    final open = find.byKey(const ValueKey('saddle-open-template'));
+    expect(open, findsOneWidget);
+    await _tap(tester, open);
+    expect(find.byType(SaddleTemplateScreen), findsOneWidget);
+    expect(ToolUsageStore.instance.recent.first, 'saddle_template');
+    expect(find.text('168,35'), findsOneWidget);
+    expect(find.text('88,95'), findsOneWidget);
+    expect(tester.widget<Slider>(find.byType(Slider)).value, 90);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(_result, findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, '-50');
+    await tester.pumpAndSettle();
+    expect(open, findsNothing);
+    expect(_result, findsNothing);
+    expect(_copy(tester).onPressed, isNull);
+  });
+
   testWidgets(
       '45 degree axial cutback meets the header surface, not its complement',
       (tester) async {

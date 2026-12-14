@@ -59,7 +59,7 @@ class SaddleTemplate extends SaddleGeometry {
         await buildPdf(projectName: projectName, isEnglish: isEnglish);
     if (canShare != null && !canShare()) throw const SaddleExportCancelled();
     final outcome = await saveOrSharePdf(bytes,
-      fileName: 'saddle_${branchOdMm.toStringAsFixed(1)}x${headerOdMm.toStringAsFixed(1)}_${angleDeg.toStringAsFixed(1)}deg.pdf',
+      fileName: 'saddle_${branchOdMm}x${headerOdMm}_${angleDeg}deg.pdf',
       subject: isEnglish ? 'Saddle template' : 'Szablon wycięcia siodłowego',
       english: isEnglish, canDeliver: canShare,
     );
