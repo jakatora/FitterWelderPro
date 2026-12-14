@@ -2,6 +2,8 @@
 // diakrytyków), po numerze ISO, filtr kategorii, język docelowy i ulubione
 // zapamiętane, kopiowanie, tryb „pokaż rozmówcy”, wersja EN, wąski ekran.
 
+import 'dart:async';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -74,6 +76,26 @@ String _targetText(WidgetTester tester, String id) =>
 
 bool _chipSelected(WidgetTester tester, String key) =>
     tester.widget<ChoiceChip>(_key(key)).selected;
+
+class _LocalPrefs extends InMemorySharedPreferencesStore {
+  _LocalPrefs() : super.empty();
+  bool fail = false;
+  Completer<void>? readBarrier;
+  Completer<void>? writeBarrier;
+
+  @override
+  Future<Map<String, Object>> getAll() async {
+    await readBarrier?.future;
+    return super.getAll();
+  }
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    await writeBarrier?.future;
+    if (fail) return false;
+    return super.setValue(valueType, key, value);
+  }
+}
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -239,8 +261,7 @@ void main() {
     expect(details, findsOneWidget);
     final t = _t('i5011');
     for (final lang in GlossaryLang.values) {
-      expect(
-          find.descendant(of: details, matching: find.text(t.text(lang))),
+      expect(find.descendant(of: details, matching: find.text(t.text(lang))),
           findsOneWidget,
           reason: lang.code);
     }
@@ -268,7 +289,8 @@ void main() {
     expect(big.data, _t(id).de);
     expect(big.style!.fontSize, greaterThanOrEqualTo(30));
 
-    RotatedBox box() => tester.widget<RotatedBox>(_key('glossary-show-rotation'));
+    RotatedBox box() =>
+        tester.widget<RotatedBox>(_key('glossary-show-rotation'));
     expect(box().quarterTurns, 0);
     await tester.tap(_key('glossary-show-rotate'));
     await tester.pump();
@@ -317,8 +339,7 @@ void main() {
 
   testWidgets('wąski ekran 320×640, tekst ×1,3 — bez wyjątków i przepełnień',
       (tester) async {
-    await _pump(tester,
-        size: const Size(960, 1920), dpr: 3, textScale: 1.3);
+    await _pump(tester, size: const Size(960, 1920), dpr: 3, textScale: 1.3);
     expect(tester.takeException(), isNull);
     await tester.drag(_key('glossary-list'), const Offset(0, -1500));
     await tester.pumpAndSettle();
@@ -379,8 +400,8 @@ void main() {
       'glossary-copy-i5011-no',
       'glossary-show-i5011',
     ]) {
-      expect(tester.getSize(_key(k)).height,
-          greaterThanOrEqualTo(kMinTapTarget),
+      expect(
+          tester.getSize(_key(k)).height, greaterThanOrEqualTo(kMinTapTarget),
           reason: k);
     }
     await tester.ensureVisible(_key('glossary-show-i5011'));
@@ -396,5 +417,102 @@ void main() {
       expect(size.height, greaterThanOrEqualTo(kMinTapTarget), reason: k);
       expect(size.width, greaterThanOrEqualTo(kMinTapTarget), reason: k);
     }
+  });
+  testWidgets('szukanie po obcym słowie pokazuje trafienie i skrót pokazu',
+      (tester) async {
+    await _pump(tester);
+    await _search(tester, 'buisleiding');
+    expect(find.text('NL · buisleiding'), findsOneWidget);
+    await _search(tester, 'roerledning');
+    expect(find.text('NO · Rørledning'), findsOneWidget);
+    await tester.tap(_key('glossary-target-pl'));
+    await tester.pumpAndSettle();
+    expect(_targetText(tester, 'r_pipeline'), 'Rurociąg');
+    expect(find.text('Pipeline'), findsOneWidget);
+    await tester.tap(_key('glossary-present-r_pipeline'));
+    await tester.pumpAndSettle();
+    expect(find.text('Rurociąg'), findsOneWidget);
+    expect(find.text('Pipeline'), findsOneWidget);
+    for (final lang in GlossaryLang.values) {
+      await tester.tap(_key('glossary-show-lang-${lang.name}'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(_key('glossary-show-text')).data,
+          _t('r_pipeline').text(lang));
+    }
+    await tester.fling(_key('glossary-show-text'), const Offset(0, 200), 1200);
+    await tester.pumpAndSettle();
+    expect(_card('r_pipeline'), findsOneWidget);
+    expect(_targetText(tester, 'r_pipeline'), 'Rurociąg');
+  });
+
+  testWidgets('wyłączenie filtrów zostawia całe zapytanie ISO', (tester) async {
+    await _pump(tester, lang: AppLanguage.en);
+    await tester.tap(_key('glossary-cat-process'));
+    await tester.tap(_key('glossary-fav-filter'));
+    await tester.pumpAndSettle();
+    await _search(tester, 'EN ISO 6520-1: 5011');
+    await tester.tap(_key('glossary-reset-filters'));
+    await tester.pumpAndSettle();
+    expect(_ids(tester), ['i5011']);
+    expect(find.text('EN ISO 6520-1: 5011'), findsOneWidget);
+    await tester.tap(_key('glossary-present-i5011'));
+    await tester.pumpAndSettle();
+    expect(find.text(_t('i5011').en), findsOneWidget);
+    await tester.tap(_key('glossary-show-text'));
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tap(_key('glossary-show-text'));
+    await tester.pumpAndSettle();
+    expect(
+        tester.widget<RotatedBox>(_key('glossary-show-rotation')).quarterTurns,
+        2);
+  });
+
+  testWidgets('odmowa zapisu i ponowienie języka i gwiazdek', (tester) async {
+    final disk = _LocalPrefs()..fail = true;
+    SharedPreferencesStorePlatform.instance = disk;
+    await _pump(tester);
+    await _search(tester, '5011');
+    await tester.tap(_key('glossary-fav-i5011'));
+    await tester.pumpAndSettle();
+    expect(_key('glossary-retry'), findsOneWidget);
+    await tester.tap(_key('glossary-target-nl'));
+    await tester.pumpAndSettle();
+    expect(await disk.getAll(), isEmpty);
+    expect(_targetText(tester, 'i5011'), _t('i5011').nl);
+    disk.fail = false;
+    await tester.tap(_key('glossary-retry'));
+    await tester.pumpAndSettle();
+    expect(_key('glossary-retry'), findsNothing);
+    final data = await disk.getAll();
+    expect(data['flutter.${GlossaryPage.favoritesPrefsKey}'], ['i5011']);
+    expect(data['flutter.${GlossaryPage.targetPrefsKey}'], 'nl');
+  });
+
+  testWidgets(
+      'późny odczyt zachowuje stare i nowe ulubione, ostatni język wygrywa',
+      (tester) async {
+    final disk = _LocalPrefs();
+    SharedPreferencesStorePlatform.instance = disk;
+    final target = 'flutter.${GlossaryPage.targetPrefsKey}';
+    final fav = 'flutter.${GlossaryPage.favoritesPrefsKey}';
+    await disk.setValue('String', target, 'en');
+    await disk.setValue('StringList', fav, ['p135']);
+    disk.readBarrier = Completer<void>();
+    disk.writeBarrier = Completer<void>();
+    await _pump(tester);
+    await _search(tester, '5011');
+    await tester.tap(_key('glossary-fav-i5011'));
+    await tester.tap(_key('glossary-target-no'));
+    await tester.pumpAndSettle();
+    disk.readBarrier!.complete();
+    await tester.pumpAndSettle();
+    expect(_targetText(tester, 'i5011'), _t('i5011').no);
+    await tester.tap(_key('glossary-target-nl'));
+    await tester.pumpAndSettle();
+    disk.writeBarrier!.complete();
+    await tester.pumpAndSettle();
+    final data = await disk.getAll();
+    expect(data[fav], ['i5011', 'p135']);
+    expect(data[target], 'nl');
   });
 }

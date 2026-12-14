@@ -3,7 +3,7 @@
 // Monter za granicą wpisuje słowo w dowolnym języku (bez polskich, niemieckich
 // i norweskich znaków), numer niezgodności ISO 6520-1 („5011”) albo procesu
 // ISO 4063 („135”) i od razu widzi polski termin oraz tłumaczenie na swój
-// „język docelowy” (DE/NL/NO/EN, zapamiętany). Rozwinięcie pokazuje wszystkie
+// „język docelowy” (DE/NL/NO/EN/PL, zapamiętany). Rozwinięcie pokazuje wszystkie
 // pięć języków, definicję i numer normy; każde tłumaczenie można skopiować.
 // „Pokaż rozmówcy” daje pełny ekran z ogromnym napisem — telefon podaje się
 // Niemcowi czy Norwegowi, a przycisk / dwuklik obraca napis o 180°.
@@ -39,7 +39,6 @@ class GlossaryPage extends StatefulWidget {
 }
 
 class _GlossaryPageState extends State<GlossaryPage> {
-
   final _search = TextEditingController();
   final _list = ScrollController();
   String _lastQuery = '';
@@ -47,14 +46,14 @@ class _GlossaryPageState extends State<GlossaryPage> {
   GlossaryLang _target = GlossaryLang.de;
   GlossaryCategory? _category;
   bool _onlyFavorites = false;
-  Set<String> _favorites = <String>{};
+  final Set<String> _favorites = <String>{};
   final Set<String> _expanded = <String>{};
 
   @override
   void initState() {
     super.initState();
     _search.addListener(_onQuery);
-    unawaited(_restore());
+    unawaited(_syncPreferences());
   }
 
   @override
@@ -77,49 +76,79 @@ class _GlossaryPageState extends State<GlossaryPage> {
     if (_list.hasClients) _list.jumpTo(0);
   }
 
-  Future<void> _restore() async {
+  // Na wolnym urządzeniu można wybrać język i gwiazdkę przed odczytem.
+  // Scalaj tylko dotknięte wpisy, żeby nie zgubić starszych ulubionych.
+  bool _loaded = false;
+  bool _busy = false;
+  bool _failed = false;
+  bool _targetChanged = false;
+  final _changedFavorites = <String>{};
+
+  Future<void> _syncPreferences() async {
+    if (_busy) return;
+    _busy = true;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final target =
-          GlossaryLang.parse(prefs.getString(GlossaryPage.targetPrefsKey));
-      final favs =
-          prefs.getStringList(GlossaryPage.favoritesPrefsKey) ?? const [];
-      if (!mounted) return;
-      setState(() {
-        if (target != null && GlossaryLang.targets.contains(target)) {
-          _target = target;
+      if (!_loaded) {
+        final saved =
+            GlossaryLang.parse(prefs.getString(GlossaryPage.targetPrefsKey));
+        final favorites =
+            prefs.getStringList(GlossaryPage.favoritesPrefsKey) ?? const [];
+        if (!_targetChanged &&
+            saved != null &&
+            GlossaryLang.targets.contains(saved)) {
+          _target = saved;
         }
-        _favorites = favs.toSet();
-      });
+        _favorites
+            .addAll(favorites.where((id) => !_changedFavorites.contains(id)));
+        _loaded = true;
+        if (mounted) setState(() {});
+      }
+      while (_targetChanged || _changedFavorites.isNotEmpty) {
+        if (_targetChanged) {
+          final target = _target;
+          if (!await prefs.setString(
+              GlossaryPage.targetPrefsKey, target.name)) {
+            throw StateError('target');
+          }
+          _targetChanged = _target != target;
+        }
+        if (_changedFavorites.isNotEmpty) {
+          final snapshot = _favorites.toList()..sort();
+          if (!await prefs.setStringList(
+              GlossaryPage.favoritesPrefsKey, snapshot)) {
+            throw StateError('favorites');
+          }
+          final savedIds = snapshot.toSet();
+          _changedFavorites.removeWhere(
+              (id) => savedIds.contains(id) == _favorites.contains(id));
+        }
+      }
+      if (mounted && _failed) setState(() => _failed = false);
     } catch (e) {
-      // Bez zapisu też działa — domyślnie DE, bez ulubionych.
-      debugPrint('glossary prefs restore failed: $e');
+      debugPrint('glossary preferences failed: $e');
+      if (mounted) setState(() => _failed = true);
+    } finally {
+      _busy = false;
     }
   }
 
-  Future<void> _setTarget(GlossaryLang lang) async {
+  void _setTarget(GlossaryLang lang) {
     unawaited(Haptic.tap());
-    setState(() => _target = lang);
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(GlossaryPage.targetPrefsKey, lang.name);
-    } catch (e) {
-      debugPrint('glossary target save failed: $e');
-    }
+    setState(() {
+      _target = lang;
+      _targetChanged = true;
+    });
+    unawaited(_syncPreferences());
   }
 
-  Future<void> _toggleFavorite(GlossaryTerm term) async {
+  void _toggleFavorite(GlossaryTerm term) {
     unawaited(Haptic.tap());
-    final next = {..._favorites};
-    if (!next.remove(term.id)) next.add(term.id);
-    setState(() => _favorites = next);
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList(
-          GlossaryPage.favoritesPrefsKey, next.toList()..sort());
-    } catch (e) {
-      debugPrint('glossary favorites save failed: $e');
-    }
+    setState(() {
+      if (!_favorites.remove(term.id)) _favorites.add(term.id);
+      _changedFavorites.add(term.id);
+    });
+    unawaited(_syncPreferences());
   }
 
   void _toggleExpanded(GlossaryTerm term) {
@@ -142,10 +171,10 @@ class _GlossaryPageState extends State<GlossaryPage> {
 
   /// Język wiersza „źródłowego”: polski, a w angielskim interfejsie
   /// angielski — chyba że angielski jest już językiem docelowym.
-  GlossaryLang _source(BuildContext context) =>
-      context.language == AppLanguage.en && _target != GlossaryLang.en
-          ? GlossaryLang.en
-          : GlossaryLang.pl;
+  GlossaryLang _source(BuildContext context) => _target == GlossaryLang.pl ||
+          (context.language == AppLanguage.en && _target != GlossaryLang.en)
+      ? GlossaryLang.en
+      : GlossaryLang.pl;
 
   @override
   Widget build(BuildContext context) {
@@ -153,14 +182,13 @@ class _GlossaryPageState extends State<GlossaryPage> {
     final results = weldingGlossaryIndex.search(
       _search.text,
       category: _category,
-      onlyIds: _onlyFavorites
-              ? _favorites
-              : null,
+      onlyIds: _onlyFavorites ? _favorites : null,
     );
     final source = _source(context);
 
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(
             context.tr(pl: 'Słownik spawalniczy', en: 'Welding dictionary')),
         actions: [
@@ -171,7 +199,8 @@ class _GlossaryPageState extends State<GlossaryPage> {
                 : context.tr(pl: 'Tylko ulubione', en: 'Favourites only'),
             isSelected: _onlyFavorites,
             icon: Icon(_onlyFavorites ? Icons.star : Icons.star_border,
-                color: _onlyFavorites ? kGold : scheme.onSurfaceVariant),
+                color:
+                    _onlyFavorites ? scheme.primary : scheme.onSurfaceVariant),
             onPressed: () {
               unawaited(Haptic.tap());
               _scrollToTop();
@@ -182,49 +211,53 @@ class _GlossaryPageState extends State<GlossaryPage> {
           ),
         ],
       ),
-      body: WorkspaceBody(maxWidth: 900, child: LayoutBuilder(
-        builder: (context, constraints) => Column(
-          children: [
-            ConstrainedBox(
-              // Na niskim ekranie (poziomo, klawiatura) nagłówek się przewija,
-              // zamiast wypychać listę poza ekran.
-              constraints:
-                  BoxConstraints(maxHeight: constraints.maxHeight * 0.6),
-              child: SingleChildScrollView(
-                child: _header(context, results.length),
-              ),
+      body: WorkspaceBody(
+          maxWidth: 900,
+          child: LayoutBuilder(
+            builder: (context, constraints) => Column(
+              children: [
+                ConstrainedBox(
+                  // Na niskim ekranie (poziomo, klawiatura) nagłówek się przewija,
+                  // zamiast wypychać listę poza ekran.
+                  constraints:
+                      BoxConstraints(maxHeight: constraints.maxHeight * 0.6),
+                  child: SingleChildScrollView(
+                    child: _header(context, results.length),
+                  ),
+                ),
+                Expanded(
+                  child: results.isEmpty
+                      ? _empty(context)
+                      : ListView.builder(
+                          key: const ValueKey('glossary-list'),
+                          controller: _list,
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
+                          padding: EdgeInsets.fromLTRB(12, 4, 12,
+                              24 + MediaQuery.viewPaddingOf(context).bottom),
+                          itemCount: results.length,
+                          itemBuilder: (context, i) {
+                            final term = results[i];
+                            return _TermCard(
+                              key: ValueKey('glossary-term-${term.id}'),
+                              term: term,
+                              match: term.hiddenMatch(
+                                  _search.text, source, _target),
+                              source: source,
+                              target: _target,
+                              expanded: _expanded.contains(term.id),
+                              favorite: _favorites.contains(term.id),
+                              onToggle: () => _toggleExpanded(term),
+                              onFavorite: () => _toggleFavorite(term),
+                              onCopy: _copy,
+                              onShow: () => _show(term),
+                            );
+                          },
+                        ),
+                ),
+              ],
             ),
-            Expanded(
-              child: results.isEmpty
-                  ? _empty(context)
-                  : ListView.builder(
-                      key: const ValueKey('glossary-list'),
-                      controller: _list,
-                      keyboardDismissBehavior:
-                          ScrollViewKeyboardDismissBehavior.onDrag,
-                      padding: EdgeInsets.fromLTRB(12, 4, 12,
-                          24 + MediaQuery.viewPaddingOf(context).bottom),
-                      itemCount: results.length,
-                      itemBuilder: (context, i) {
-                        final term = results[i];
-                        return _TermCard(
-                          key: ValueKey('glossary-term-${term.id}'),
-                          term: term,
-                          source: source,
-                          target: _target,
-                          expanded: _expanded.contains(term.id),
-                          favorite: _favorites.contains(term.id),
-                          onToggle: () => _toggleExpanded(term),
-                          onFavorite: () => _toggleFavorite(term),
-                          onCopy: _copy,
-                          onShow: () => _show(term),
-                        );
-                      },
-                    ),
-            ),
-          ],
-        ),
-      )),
+          )),
     );
   }
 
@@ -242,10 +275,9 @@ class _GlossaryPageState extends State<GlossaryPage> {
             textInputAction: TextInputAction.search,
             autocorrect: false,
             decoration: InputDecoration(
-              prefixIcon: const Icon(Icons.search, color: kTextSec),
-              hintText: context.tr(
-                  pl: 'Szukaj: PL, EN, DE, NL, NO lub nr ISO',
-                  en: 'Search: PL, EN, DE, NL, NO or ISO no.'),
+              prefixIcon: Icon(Icons.search, color: scheme.onSurfaceVariant),
+              hintText:
+                  context.tr(pl: 'Hasło lub kod ISO', en: 'Term or ISO code'),
               suffixIcon: _search.text.isEmpty
                   ? null
                   : IconButton(
@@ -256,15 +288,48 @@ class _GlossaryPageState extends State<GlossaryPage> {
                     ),
             ),
           ),
+          if (_failed)
+            Material(
+              color: scheme.errorContainer,
+              borderRadius: BorderRadius.circular(12),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: Column(
+                  children: [
+                    Text(
+                      _loaded
+                          ? context.tr(
+                              pl: 'Nie udało się zapisać ustawień słownika.',
+                              en: 'Could not save dictionary settings.')
+                          : context.tr(
+                              pl: 'Nie udało się odczytać ustawień słownika.',
+                              en: 'Could not load dictionary settings.'),
+                      style: TextStyle(color: scheme.onErrorContainer),
+                    ),
+                    TextButton(
+                      key: const ValueKey('glossary-retry'),
+                      onPressed: _syncPreferences,
+                      style: TextButton.styleFrom(
+                          foregroundColor: scheme.onErrorContainer),
+                      child: Text(
+                          context.tr(pl: 'Spróbuj ponownie', en: 'Try again')),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           const SizedBox(height: 8),
           Row(
             children: [
-              Tooltip(
-                message: context.tr(
-                    pl: 'Mój język docelowy', en: 'My target language'),
-                child: Icon(Icons.translate, size: 22, color: scheme.onSurfaceVariant),
-              ),
-              const SizedBox(width: 10),
+              if (MediaQuery.sizeOf(context).width >= 360) ...[
+                Tooltip(
+                  message: context.tr(
+                      pl: 'Mój język docelowy', en: 'My target language'),
+                  child: Icon(Icons.translate,
+                      size: 22, color: scheme.onSurfaceVariant),
+                ),
+                const SizedBox(width: 10),
+              ],
               Expanded(
                 child: Wrap(
                   spacing: 6,
@@ -272,8 +337,13 @@ class _GlossaryPageState extends State<GlossaryPage> {
                   children: [
                     for (final lang in GlossaryLang.targets)
                       ChoiceChip(
+                        labelPadding: EdgeInsets.zero,
+                        padding: const EdgeInsets.symmetric(horizontal: 2),
                         key: ValueKey('glossary-target-${lang.name}'),
-                        label: Text(lang.code),
+                        label: ConstrainedBox(
+                          constraints: const BoxConstraints(minWidth: 44),
+                          child: Text(lang.code, textAlign: TextAlign.center),
+                        ),
                         tooltip: en ? lang.nameEn : lang.namePl,
                         selected: _target == lang,
                         showCheckmark: false,
@@ -376,8 +446,22 @@ class _GlossaryPageState extends State<GlossaryPage> {
           text,
           key: const ValueKey('glossary-empty'),
           textAlign: TextAlign.center,
-          style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 14, height: 1.4),
+          style: TextStyle(
+              color: scheme.onSurfaceVariant, fontSize: 14, height: 1.4),
         ),
+        if (_onlyFavorites || _category != null)
+          TextButton.icon(
+            key: const ValueKey('glossary-reset-filters'),
+            icon: const Icon(Icons.filter_alt_off_outlined),
+            label: Text(context.tr(pl: 'Wyczyść filtry', en: 'Clear filters')),
+            onPressed: () {
+              FocusScope.of(context).unfocus();
+              setState(() {
+                _onlyFavorites = false;
+                _category = null;
+              });
+            },
+          ),
       ],
     );
   }
@@ -402,6 +486,7 @@ class _TermCard extends StatelessWidget {
     super.key,
     required this.term,
     required this.source,
+    required this.match,
     required this.target,
     required this.expanded,
     required this.favorite,
@@ -413,6 +498,7 @@ class _TermCard extends StatelessWidget {
 
   final GlossaryTerm term;
   final GlossaryLang source;
+  final String? match;
   final GlossaryLang target;
   final bool expanded;
   final bool favorite;
@@ -426,7 +512,7 @@ class _TermCard extends StatelessWidget {
     final en = context.language == AppLanguage.en;
     final tag = term.isoLabel ?? term.code;
     final scheme = Theme.of(context).colorScheme;
-    final accent = Theme.of(context).brightness == Brightness.dark ? kArc : scheme.primary;
+    final accent = scheme.primary;
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 4),
       clipBehavior: Clip.antiAlias,
@@ -437,42 +523,91 @@ class _TermCard extends StatelessWidget {
             key: ValueKey('glossary-toggle-${term.id}'),
             onTap: onToggle,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 4, 8, 12),
+              padding: const EdgeInsets.fromLTRB(14, 4, 8, 4),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(children: [
                     Expanded(
-                      child: Text(term.text(source), style: TextStyle(
-                        color: scheme.onSurface, fontSize: 15,
-                        fontWeight: FontWeight.w600, height: 1.25,
-                      )),
+                      child: Text(term.text(source),
+                          style: TextStyle(
+                            color: scheme.onSurface,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            height: 1.25,
+                          )),
                     ),
                     IconButton(
                       key: ValueKey('glossary-copy-${term.id}-target'),
-                      tooltip: en ? 'Copy (${target.code})' : 'Kopiuj (${target.code})',
-                      icon: Icon(Icons.copy_rounded, size: 20, color: scheme.onSurfaceVariant),
+                      tooltip: en
+                          ? 'Copy (${target.code})'
+                          : 'Kopiuj (${target.code})',
+                      icon: Icon(Icons.copy_rounded,
+                          size: 20, color: scheme.onSurfaceVariant),
                       onPressed: () => onCopy(term.text(target)),
                     ),
                     IconButton(
                       key: ValueKey('glossary-fav-${term.id}'),
                       tooltip: favorite
-                          ? context.tr(pl: 'Usuń z ulubionych', en: 'Remove from favourites')
-                          : context.tr(pl: 'Dodaj do ulubionych', en: 'Add to favourites'),
+                          ? context.tr(
+                              pl: 'Usuń z ulubionych',
+                              en: 'Remove from favourites')
+                          : context.tr(
+                              pl: 'Dodaj do ulubionych',
+                              en: 'Add to favourites'),
                       icon: Icon(favorite ? Icons.star : Icons.star_border,
-                          size: 22, color: favorite ? accent : scheme.onSurfaceVariant),
+                          size: 22,
+                          color: favorite ? accent : scheme.onSurfaceVariant),
                       onPressed: onFavorite,
                     ),
                   ]),
-                  Text(term.text(target),
+                  Text(
+                    term.text(target),
                     key: ValueKey('glossary-target-text-${term.id}'),
-                    style: TextStyle(color: accent, fontSize: 20,
-                      fontWeight: FontWeight.w700, height: 1.2),
+                    style: TextStyle(
+                        color: accent,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                        height: 1.2),
                   ),
-                  if (tag != null) ...[
-                    const SizedBox(height: 4),
-                    Text(tag, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12)),
-                  ],
+                  if (match != null && !expanded)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(match!,
+                          key: ValueKey('glossary-match-${term.id}'),
+                          style: TextStyle(
+                              color: scheme.onSurfaceVariant, fontSize: 14)),
+                    ),
+                  Row(children: [
+                    Icon(expanded ? Icons.expand_less : Icons.expand_more,
+                        color: scheme.onSurfaceVariant, size: 20),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                          tag ??
+                              context.tr(pl: 'Tłumaczenia', en: 'Translations'),
+                          style: TextStyle(
+                              color: scheme.onSurfaceVariant, fontSize: 12)),
+                    ),
+                    TextButton.icon(
+                      key: ValueKey('glossary-present-${term.id}'),
+                      onPressed: onShow,
+                      icon: const Icon(Icons.open_in_full, size: 18),
+                      label: Text(
+                          MediaQuery.sizeOf(context).width >= 375 &&
+                                  MediaQuery.textScalerOf(context).scale(14) <=
+                                      17
+                              ? context.tr(
+                                  pl: 'Pokaż ${target.code}',
+                                  en: 'Show ${target.code}')
+                              : target.code,
+                          semanticsLabel: context.tr(
+                              pl: 'Pokaż rozmówcy w języku ${target.code}',
+                              en: 'Show translation in ${target.code}')),
+                      style:
+                          TextButton.styleFrom(minimumSize: const Size(64, 48)),
+                    ),
+                  ]),
                 ],
               ),
             ),
@@ -501,8 +636,8 @@ class _TermCard extends StatelessWidget {
               padding: const EdgeInsets.only(right: 10),
               child: Text(
                 def,
-                style:
-                    TextStyle(color: scheme.onSurfaceVariant, fontSize: 13, height: 1.4),
+                style: TextStyle(
+                    color: scheme.onSurfaceVariant, fontSize: 13, height: 1.4),
               ),
             ),
           ],
@@ -529,7 +664,7 @@ class _TermCard extends StatelessWidget {
 
   Widget _langRow(BuildContext context, GlossaryLang lang, bool en) {
     final scheme = Theme.of(context).colorScheme;
-    final accent = Theme.of(context).brightness == Brightness.dark ? kArc : scheme.primary;
+    final accent = scheme.primary;
     final text = term.text(lang);
     final syn = term.synonymsFor(lang);
     final isTarget = lang == target;
@@ -564,7 +699,8 @@ class _TermCard extends StatelessWidget {
                 if (syn.isNotEmpty)
                   Text(
                     '${context.tr(pl: 'także', en: 'also')}: ${syn.join(', ')}',
-                    style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
+                    style:
+                        TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
                   ),
               ],
             ),
@@ -573,7 +709,8 @@ class _TermCard extends StatelessWidget {
         IconButton(
           key: ValueKey('glossary-copy-${term.id}-${lang.name}'),
           tooltip: en ? 'Copy (${lang.code})' : 'Kopiuj (${lang.code})',
-          icon: Icon(Icons.copy_rounded, size: 20, color: scheme.onSurfaceVariant),
+          icon: Icon(Icons.copy_rounded,
+              size: 20, color: scheme.onSurfaceVariant),
           onPressed: () => onCopy(text),
         ),
       ],
@@ -607,115 +744,162 @@ class _GlossaryShowViewState extends State<GlossaryShowView> {
     setState(() => _rotated = !_rotated);
   }
 
-  static double _fontSize(String text) {
-    final n = text.length;
-    if (n <= 14) return 60;
-    if (n <= 28) return 48;
-    if (n <= 60) return 38;
-    return 30;
+  // Największy czytelny napis, który mieści się w całości. O ile to
+  // możliwe zachowujemy całe słowa, także długie niemieckie złożenia.
+  Widget _translation(BuildContext context, BoxConstraints size) {
+    final text = widget.term.text(_lang);
+    final style = DefaultTextStyle.of(context).style.copyWith(
+          color: Colors.white,
+          fontWeight: FontWeight.w800,
+          height: 1.16,
+        );
+    final painter = TextPainter(
+        textDirection: Directionality.of(context), textAlign: TextAlign.center);
+    var low = 16, high = 88;
+    while (low < high) {
+      final mid = (low + high + 1) ~/ 2;
+      painter.text =
+          TextSpan(text: text, style: style.copyWith(fontSize: mid.toDouble()));
+      painter.layout(maxWidth: size.maxWidth);
+      if (painter.height <= size.maxHeight &&
+          painter.minIntrinsicWidth <= size.maxWidth) {
+        low = mid;
+      } else {
+        high = mid - 1;
+      }
+    }
+    painter.dispose();
+    return Center(
+      child: SingleChildScrollView(
+        child: Text(
+          text,
+          key: const ValueKey('glossary-show-text'),
+          textScaler: TextScaler.noScaling,
+          textAlign: TextAlign.center,
+          style: style.copyWith(fontSize: low.toDouble()),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final text = widget.term.text(_lang);
+    final en = context.language == AppLanguage.en;
+    final source = _lang == GlossaryLang.pl || (en && _lang != GlossaryLang.en)
+        ? GlossaryLang.en
+        : GlossaryLang.pl;
+    const secondary = Color(0xFFD4E5E8);
+    const selected = Color(0xFF89E6D3);
+    const background = Color(0xFF0D2029);
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: background,
       body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                IconButton(
-                  key: const ValueKey('glossary-show-close'),
-                  tooltip: context.tr(pl: 'Zamknij', en: 'Close'),
-                  icon: const Icon(Icons.close, color: kText),
-                  onPressed: () => Navigator.of(context).maybePop(),
-                ),
-                Expanded(
-                  child: Text(
-                    widget.term.text(GlossaryLang.pl),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: kTextSec, fontSize: 14),
-                  ),
-                ),
-                IconButton(
-                  key: const ValueKey('glossary-show-rotate'),
-                  tooltip: context.tr(pl: 'Obróć o 180°', en: 'Rotate 180°'),
-                  icon: const Icon(Icons.screen_rotation, color: kText),
-                  onPressed: _toggleRotation,
-                ),
-              ],
-            ),
-            Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onDoubleTap: _toggleRotation,
-                onVerticalDragEnd: (d) {
-                  if ((d.primaryVelocity ?? 0) > 600) {
-                    Navigator.of(context).maybePop();
-                  }
-                },
-                child: Center(
-                  child: RotatedBox(
-                    key: const ValueKey('glossary-show-rotation'),
-                    quarterTurns: _rotated ? 2 : 0,
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 20, vertical: 16),
-                      child: Text(
-                        text,
-                        key: const ValueKey('glossary-show-text'),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: _fontSize(text),
-                          fontWeight: FontWeight.w800,
-                          height: 1.15,
+        child: LayoutBuilder(
+            builder: (context, bounds) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        IconButton(
+                          key: const ValueKey('glossary-show-close'),
+                          tooltip: context.tr(pl: 'Zamknij', en: 'Close'),
+                          icon: const Icon(Icons.close, color: Colors.white),
+                          onPressed: () => Navigator.of(context).maybePop(),
+                        ),
+                        Expanded(
+                          child: Text(
+                            widget.term.text(source),
+                            key: const ValueKey('glossary-show-source'),
+                            maxLines: bounds.maxHeight < 360 ? 1 : 2,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style:
+                                const TextStyle(color: secondary, fontSize: 15),
+                          ),
+                        ),
+                        IconButton(
+                          key: const ValueKey('glossary-show-rotate'),
+                          tooltip:
+                              context.tr(pl: 'Obróć o 180°', en: 'Rotate 180°'),
+                          icon: const Icon(Icons.screen_rotation,
+                              color: selected),
+                          onPressed: _toggleRotation,
+                        ),
+                      ],
+                    ),
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onDoubleTap: _toggleRotation,
+                        onVerticalDragEnd: (d) {
+                          if ((d.primaryVelocity ?? 0) > 600) {
+                            Navigator.of(context).maybePop();
+                          }
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 8),
+                          child: RotatedBox(
+                            key: const ValueKey('glossary-show-rotation'),
+                            quarterTurns: _rotated ? 2 : 0,
+                            child: LayoutBuilder(builder: _translation),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-              child: Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 6,
-                children: [
-                  for (final lang in GlossaryLang.targets)
-                    ChoiceChip(
-                      key: ValueKey('glossary-show-lang-${lang.name}'),
-                      label: Text(lang.code),
-                      selected: _lang == lang,
-                      showCheckmark: false,
-                      selectedColor: kArc,
-                      labelStyle: TextStyle(
-                        color: _lang == lang ? kOnArc : kText,
-                        fontWeight: FontWeight.w700,
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+                      child: Center(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(children: [
+                            for (final lang in GlossaryLang.values)
+                              Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 2),
+                                child: TextButton(
+                                  key: ValueKey(
+                                      'glossary-show-lang-${lang.name}'),
+                                  style: TextButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 6),
+                                    minimumSize: const Size(52, 48),
+                                    backgroundColor: _lang == lang
+                                        ? selected
+                                        : const Color(0xFF243C46),
+                                    foregroundColor: _lang == lang
+                                        ? background
+                                        : Colors.white,
+                                  ),
+                                  onPressed: () => setState(() => _lang = lang),
+                                  child: Semantics(
+                                    selected: _lang == lang,
+                                    child: Text(lang.code,
+                                        semanticsLabel:
+                                            en ? lang.nameEn : lang.namePl,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w700)),
+                                  ),
+                                ),
+                              ),
+                          ]),
+                        ),
                       ),
-                      onSelected: (_) => setState(() => _lang = lang),
                     ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: Text(
-                context.tr(
-                    pl: 'Dwuklik lub ⟳ obraca napis dla osoby naprzeciwko. '
-                        'Przesuń w dół, aby zamknąć.',
-                    en: 'Double-tap or ⟳ flips the text for the person '
-                        'opposite. Swipe down to close.'),
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: kTextMut, fontSize: 12),
-              ),
-            ),
-          ],
-        ),
+                    if (bounds.maxHeight >= 430)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                        child: Text(
+                          context.tr(
+                              pl: 'Dotknij napisu dwa razy, aby go obrócić. Przesuń w dół, aby zamknąć.',
+                              en: 'Double-tap the text to flip it. Swipe down to close.'),
+                          textAlign: TextAlign.center,
+                          style:
+                              const TextStyle(color: secondary, fontSize: 13),
+                        ),
+                      ),
+                  ],
+                )),
       ),
     );
   }

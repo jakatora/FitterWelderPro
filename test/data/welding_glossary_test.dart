@@ -97,8 +97,7 @@ void main() {
     };
 
     test('ISO 6520 tylko przy niezgodnościach, 3–4 cyfry, zgodne z grupą', () {
-      final withIso =
-          kWeldingGlossary.where((t) => t.iso6520 != null).toList();
+      final withIso = kWeldingGlossary.where((t) => t.iso6520 != null).toList();
       expect(withIso.length, greaterThanOrEqualTo(15));
       for (final t in withIso) {
         final n = t.iso6520!;
@@ -206,7 +205,8 @@ void main() {
 
     test('norweskie ø, å, æ', () {
       expect(normalizeGlossary('Rørstøtte'), 'rorstotte');
-      expect(normalizeGlossary('Hørselvern på særlig'), 'horselvern pa saerlig');
+      expect(
+          normalizeGlossary('Hørselvern på særlig'), 'horselvern pa saerlig');
     });
 
     test('niderlandzkie diakrytyki i interpunkcja', () {
@@ -221,6 +221,33 @@ void main() {
   });
 
   group('wyszukiwarka (indeks)', () {
+    test('pełne etykiety ISO odsyłają do właściwej karty', () {
+      for (final t in kWeldingGlossary.where((t) => t.isoLabel != null)) {
+        for (final prefix in ['', 'PN-EN ', 'DIN EN ']) {
+          final q = '$prefix${t.isoLabel}';
+          expect(weldingGlossaryIndex.search(q).first.id, t.id, reason: q);
+        }
+      }
+      expect(weldingGlossaryIndex.search('iso4063 / 141').first.id, 'p141');
+      expect(weldingGlossaryIndex.search('6520–1 5011').first.id, 'i5011');
+      expect(weldingGlossaryIndex.search('ISO 4063: 5011'), isEmpty);
+      expect(weldingGlossaryIndex.search('ISO 6520-1: 141'), isEmpty);
+      expect(weldingGlossaryIndex.search('ISO 4063 141', onlyIds: {'i5011'}),
+          isEmpty);
+      expect(weldingGlossaryIndex.search('ISO 4063'),
+          kWeldingGlossary.where((t) => t.iso4063 != null));
+      expect(weldingGlossaryIndex.search('ISO 6520-1'),
+          kWeldingGlossary.where((t) => t.iso6520 != null));
+    });
+    test('wklejony tekst z akcentami i samymi znakami interpunkcyjnymi', () {
+      expect(normalizeGlossary('U\u0308berkopfposition'), 'uberkopfposition');
+      expect(weldingGlossaryIndex.search('podtopienie cia\u0328głe').first.id,
+          'i5011');
+      expect(weldingGlossaryIndex.search('???'), isEmpty);
+      expect(weldingGlossaryIndex.search('  '),
+          hasLength(kWeldingGlossary.length));
+    });
+
     test('po numerze ISO dokładne trafienie na górze', () {
       expect(weldingGlossaryIndex.search('5011').first.id, 'i5011');
       expect(weldingGlossaryIndex.search('135').first.id, 'p135');

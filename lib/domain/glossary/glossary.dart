@@ -31,6 +31,7 @@ enum GlossaryLang {
     GlossaryLang.nl,
     GlossaryLang.no,
     GlossaryLang.en,
+    GlossaryLang.pl,
   ];
 
   static GlossaryLang? parse(String? raw) {
@@ -116,6 +117,32 @@ class GlossaryTerm {
 
   List<String> synonymsFor(GlossaryLang lang) => synonyms[lang] ?? const [];
 
+  /// Gdy trafienie jest ukryte w innym języku lub synonimie, pokaż je
+  /// od razu. Np. dla „roerledning” obok PL i DE przyda się NO Rørledning.
+  String? hiddenMatch(String query, GlossaryLang source, GlossaryLang target) {
+    final q = normalizeGlossary(query);
+    if (q.isEmpty || !q.contains(RegExp('[a-z]'))) return null;
+    final tokens = q.split(' ');
+    bool matches(String raw, GlossaryLang lang) =>
+        tokens.every(normalizeGlossary(raw).contains) ||
+        tokens.every(normalizeGlossary(_transliterate(raw, lang)).contains);
+    if (matches(text(source), source) ||
+        matches(text(target), target) ||
+        tokens.every(
+            normalizeGlossary('${isoLabel ?? ''} ${code ?? ''}').contains)) {
+      return null;
+    }
+    for (final lang in GlossaryLang.values) {
+      if (matches(text(lang), lang)) return '${lang.code} · ${text(lang)}';
+    }
+    for (final lang in GlossaryLang.values) {
+      for (final synonym in synonymsFor(lang)) {
+        if (matches(synonym, lang)) return '${lang.code} · $synonym';
+      }
+    }
+    return null;
+  }
+
   /// Etykieta numeru normy do wyświetlenia, np. „ISO 6520-1: 5011”.
   String? get isoLabel {
     if (iso6520 != null) return 'ISO 6520-1: $iso6520';
@@ -151,6 +178,8 @@ String normalizeGlossary(String input) {
   final lower = input.toLowerCase();
   final buf = StringBuffer();
   for (final rune in lower.runes) {
+    // Klawiatury i wklejony tekst mogą kodować akcent osobno od litery.
+    if (rune >= 0x300 && rune <= 0x36f) continue;
     final ch = String.fromCharCode(rune);
     final folded = _fold[ch];
     if (folded != null) {
@@ -173,10 +202,8 @@ bool _isAlnum(int r) =>
 String _transliterate(String input, GlossaryLang lang) {
   final lower = input.toLowerCase();
   return switch (lang) {
-    GlossaryLang.de => lower
-        .replaceAll('ä', 'ae')
-        .replaceAll('ö', 'oe')
-        .replaceAll('ü', 'ue'),
+    GlossaryLang.de =>
+      lower.replaceAll('ä', 'ae').replaceAll('ö', 'oe').replaceAll('ü', 'ue'),
     GlossaryLang.no => lower.replaceAll('ø', 'oe').replaceAll('å', 'aa'),
     _ => lower,
   };
@@ -231,6 +258,12 @@ class GlossaryIndex {
     return out;
   }
 
+  // Prefiks z dokumentacji lub z etykiety karty. Numer normy nie jest
+  // numerem procesu ani niezgodności, dlatego filtrujemy go osobno.
+  static final _standard = RegExp(
+    r'^(?:(?:pn |din )?en )?(?:iso *)?(4063|6520(?: 1)?)(?: |$)',
+  );
+
   /// Wyniki dla [query] (puste zapytanie = wszystko w kolejności danych),
   /// zawężone do [category] i — jeśli podano — do identyfikatorów [onlyIds].
   List<GlossaryTerm> search(
@@ -238,13 +271,26 @@ class GlossaryIndex {
     GlossaryCategory? category,
     Set<String>? onlyIds,
   }) {
-    final q = normalizeGlossary(query);
+    final normalized = normalizeGlossary(query);
+    if (normalized.isEmpty && query.trim().isNotEmpty) return [];
+    final standard = _standard.firstMatch(normalized);
+    final family = standard?.group(1);
+    final q = normalized.substring(standard?.end ?? 0);
     final tokens =
         q.isEmpty ? const <String>[] : q.split(' ').toList(growable: false);
     final scored = <({_Entry e, int score})>[];
     for (final e in _entries) {
       if (category != null && e.term.category != category) continue;
       if (onlyIds != null && !onlyIds.contains(e.term.id)) continue;
+      if (family != null) {
+        final code = family == '4063' ? e.term.iso4063 : e.term.iso6520;
+        if (code == null) continue;
+        if (tokens.isNotEmpty &&
+            int.tryParse(tokens.first) != null &&
+            !code.startsWith(tokens.first)) {
+          continue;
+        }
+      }
       if (tokens.isEmpty) {
         scored.add((e: e, score: 0));
         continue;
