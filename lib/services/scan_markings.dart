@@ -1,4 +1,5 @@
 import '../domain/fitter/size_query.dart';
+import '../utils/decimal_parse.dart';
 
 /// Scanner text can contain IDs alongside size callouts. A bare number
 /// is left to the caller, which knows the drawing's size notation.
@@ -70,6 +71,6 @@ class ScanElbowMarking {
       r'|\b(?:elbow|kolano|kolanko|lr|sr)\s*(45|90)\b(?!\s*(?:mm\b|["″”]|[.,]\d))'
       r'|(?<![\w.,-])(45|90)\s*(?:lr|sr)\b',
     ).allMatches(_text))
-      double.parse((m[1] ?? m[2] ?? m[3]!).replaceAll(',', '.')),
+      if (parseDecimal(m[1] ?? m[2] ?? m[3]) case final angle?) angle,
   };
 }

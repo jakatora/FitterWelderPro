@@ -6,6 +6,8 @@
 // anything with an inch marker is compared to the NPS value exactly, so `2"`
 // finds NPS 2 only (not 1/2 or 1 1/2).
 
+import '../../utils/decimal_parse.dart';
+
 /// Inch markers: " '' ″ ” in inch inches cal cala cale cali.
 final RegExp _inchSuffix = RegExp(
   r'''^(.*?)\s*(?:"|''|″|”|in\.?|inch(?:es)?|cal[aei]?)$''',
@@ -106,7 +108,5 @@ bool sizeQueryMatches(String query,
     return '$dn'.contains(q) || nps.contains(q);
   }
   final od = _outsideDiameter.firstMatch(q);
-  return od != null &&
-      odMm != null &&
-      double.tryParse(od[1]!.replaceAll(',', '.')) == odMm;
+  return od != null && odMm != null && parseDecimal(od[1]) == odMm;
 }
