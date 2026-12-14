@@ -990,10 +990,9 @@ class IsoNotebookController extends ChangeNotifier {
     int? heading = start?.heading;
     // A non-weld component on the cursor blocks the automatic elbow there.
     var blocked = !relative && _blockingCompAt(s, start.point);
-    // An elbow already standing on the free end: `_maybeInsertElbows` would
-    // keep it (in its old orientation) and add nothing, so neither a pipe
-    // nor a fitting may start there.
-    final elbowHere = !relative && _elbowAt(s, start.point);
+    // A terminal elbow can only be continued through its open outlet.
+    var elbowHere = !relative && _elbowAt(s, start.point);
+    final outlet = elbowHere ? s._terminalOutlet(start.point) : null;
     int? runDn = branchTee?.dnOut ?? branchTee?.dn;
     IsoTurn? turn;
     var turnAt = -1;
@@ -1111,11 +1110,12 @@ class IsoNotebookController extends ChangeNotifier {
                     '(${_dirEn(dir)}).');
           }
           final g = _gridDirOf(dir, m);
-          if (elbowHere) {
+          if (elbowHere && (turn != null || g != outlet)) {
             return _VoicePlan.failed(
                 IsoDrawProblem.turnAtFitting, turn != null ? turnAt : i,
                 elbowAtCursor: true);
           }
+          elbowHere = false;
           if (heading != null) {
             final about = turn != null ? turnAt : i;
             final spatialAngle = isoSpatialGridTurnDegrees(heading, g);

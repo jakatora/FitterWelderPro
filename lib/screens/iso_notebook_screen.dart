@@ -2050,6 +2050,16 @@ class _IsoState extends State<_IsoNotebookContent> {
     });
     if ((b - a).distance <= _s * 0.25) return;
 
+    if (tool == _Tool.pipe) {
+      for (final end in [a, b]) {
+        final outlet = _terminalOutlet(end);
+        if (outlet != null && _closestIsoHeading((end == a ? b : a) - end) != outlet) {
+          _snack(_tr('Poprowadź rurę zgodnie z wylotem kolana.',
+              'Draw the pipe along the elbow outlet.'));
+          return;
+        }
+      }
+    }
     _push();
     final seg = _Seg(a, b, tool);
     _mutate(() => _items.add(seg));
@@ -2116,14 +2126,21 @@ class _IsoState extends State<_IsoNotebookContent> {
       // the user is upgrading a 2-way junction to a 3-way (drew a branch off
       // an existing corner). A manual component stays untouched.
       final existingIdx = _items.indexWhere((it) =>
-          it is _Comp && (it.pos - endpoint).distance < _s * 0.45);
+          it is _Comp && !it.t.isWeld && (it.pos - endpoint).distance < _s * 0.45);
       final existing =
           existingIdx >= 0 ? _items[existingIdx] as _Comp : null;
-      final hasExisting = existing != null && !existing.t.isWeld;
+      final hasExisting = existing != null;
       final canReplaceElbow = existing != null && existing.isElbow;
 
       if (count == 2) {
-        if (hasExisting) continue;
+        if (existing != null) {
+          // A previously open elbow now has a pipe on its outlet as well.
+          if (existing.t == _Tool.elbow90 &&
+              legs.contains(existing.dir) && legs.contains(existing.dir2)) {
+            _mutate(() => _addAutoWeldsAt(endpoint, legs));
+          }
+          continue;
+        }
         // Robust rule (2026-06-04): every iso-axis CHANGE at a 2-pipe
         // junction is a 90° elbow in the real world, no matter the on-paper
         // pixel angle. The legs are already snapped to one of the 6 hex iso
@@ -2430,73 +2447,195 @@ class _IsoState extends State<_IsoNotebookContent> {
     });
   }
 
-  Future<void> _addGuidedPipe() async {
+  // Only a single, axial pipe has an unambiguous inlet at this point.
+  _Seg? _endPipe(Offset point) {
+    final touching = _pipes.where(
+      (p) => (p.a - point).distance < _s * .25 || (p.b - point).distance < _s * .25,
+    );
+    final pipe = touching.singleOrNull;
+    if (pipe == null || pipe.spatialDirection != null) return null;
+    final leg = _outgoing(pipe, point);
+    if (leg.distance < .01 ||
+        (leg / leg.distance - _isoHeadings[_closestIsoHeading(leg)]).distance > 1e-6) {
+      return null;
+    }
+    return pipe;
+  }
+
+  _Comp? _endComponent(Offset point) =>
+      _comps.where((c) => !c.t.isWeld && (c.pos - point).distance < _s * .45).firstOrNull;
+
+  int? _terminalOutlet(Offset point) {
+    final elbow = _endComponent(point);
+    if (elbow == null ||
+        elbow.t != _Tool.elbow90 ||
+        elbow.dir2 == null ||
+        elbow.elbowSubtype == _ElbowSubtype.lr45 ||
+        elbow.elbowSubtype == _ElbowSubtype.sr45) {
+      return null;
+    }
+    final pipe = _endPipe(point);
+    if (pipe == null) return null;
+    final inlet = _closestIsoHeading(_outgoing(pipe, point));
+    final outlet = elbow.dir == inlet
+        ? elbow.dir2
+        : elbow.dir2 == inlet
+        ? elbow.dir
+        : null;
+    return outlet != null && outlet % 3 != inlet % 3 ? outlet : null;
+  }
+
+  void _placeEndElbow(_Seg pipe, Offset point, int outlet) {
+    final inlet = _closestIsoHeading(_outgoing(pipe, point));
+    if (inlet % 3 == outlet % 3 || _endComponent(point) != null) return;
+    final other = _endComponent((pipe.a - point).distance < _s * .25 ? pipe.b : pipe.a);
+    // Copy only the matching elbow on this pipe, never a remembered size
+    // from another line. An unknown size stays unconfirmed in CUT.
+    final source =
+        other?.t == _Tool.elbow90 &&
+            other?.elbowSubtype != _ElbowSubtype.lr45 &&
+            other?.elbowSubtype != _ElbowSubtype.sr45
+        ? other
+        : null;
+    final dn = _inferredDnFor(pipe);
+    final subtype = source?.elbowSubtype ?? _ElbowSubtype.lr90;
+    final cte = source?.cteMm ?? (dn == null ? null : _stdCte(dn, subtype));
+    _push();
+    _mutate(() {
+      _items.add(
+        _Comp(
+          point,
+          _Tool.elbow90,
+          dir: inlet,
+          dir2: outlet,
+          dn: dn,
+          elbowSubtype: subtype,
+          cteMm: cte != null && cte > 0 ? cte : null,
+        ),
+      );
+      _addAutoWeldsAt(point, [inlet]);
+    });
+  }
+
+  Future<void> _addGuidedPipe({Offset? elbowEnd}) async {
     await _sketchController.ready;
     if (!mounted || _sessionFrozen || ModalRoute.of(context)?.isCurrent != true) return;
     final owner = await _drawingOwner;
     if (!mounted || !owner.isCurrent || ModalRoute.of(context)?.isCurrent != true) return;
     final revision = _version;
-    final next = _pipes.length + 1;
+    final pipesBefore = _pipes;
+    final next = pipesBefore.length + 1;
+    final point = elbowEnd ?? IsoNotebookController._cursor(this)?.point;
+    final pipe = point == null ? null : _endPipe(point);
+    final canFinish = pipe != null && point != null && _endComponent(point) == null;
+    if (elbowEnd != null && !canFinish) return;
+    final inlet = canFinish ? _closestIsoHeading(_outgoing(pipe, point)) : null;
+    final outlet = point == null ? null : _terminalOutlet(point);
+    var finish = elbowEnd != null;
+    final number = pipe == null ? next - 1 : pipesBefore.indexOf(pipe) + 1;
+    bool enabled(IsoDir d) {
+      final heading = _gridDirOf(d, _currentMapping);
+      return finish ? heading % 3 != inlet! % 3 : outlet == null || heading == outlet;
+    }
+
     final dir = await showOwnerBoundBottomSheet<IsoDir>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(_tr('Kierunek rury R$next', 'Direction of pipe R$next'),
-                  style: Theme.of(ctx).textTheme.titleLarge),
-              const SizedBox(height: 4),
-              Text(next == 1
-                  ? _tr('Wybierz kierunek, potem podaj wymiar.',
-                      'Choose a direction, then enter the measurement.')
-                  : _tr('Od końca rury R${next - 1}.', 'From the end of pipe R${next - 1}.')),
-              const SizedBox(height: 12),
-              for (final pair in const [
-                [IsoDir.left, IsoDir.right],
-                [IsoDir.up, IsoDir.down],
-                [IsoDir.forward, IsoDir.back],
-              ])
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Row(children: [
-                    for (final direction in pair) ...[
-                      if (direction == pair.last) const SizedBox(width: 8),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          key: ValueKey('iso-direction-${direction.name}'),
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size(0, 48),
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                          ),
-                          icon: Transform.rotate(
-                            angle: -_gridDirOf(direction, _currentMapping) * math.pi / 3,
-                            child: const Icon(Icons.arrow_forward, size: 20),
-                          ),
-                          label: Text(_tr(_dirPl(direction), _dirEn(direction))),
-                          onPressed: () => Navigator.pop(ctx, direction),
-                        ),
-                      ),
-                    ],
-                  ]),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, refresh) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  finish
+                      ? _tr('Wylot kolana 90° · R$number', '90° elbow outlet · R$number')
+                      : _tr('Kierunek rury R$next', 'Direction of pipe R$next'),
+                  style: Theme.of(ctx).textTheme.titleLarge,
                 ),
-            ],
+                const SizedBox(height: 4),
+                Text(
+                  finish
+                      ? _tr(
+                          'Wybierz kierunek wylotu. Wymiar ISO pozostaje bez zmian.',
+                          'Choose the outlet direction. The pipe dimension stays the same.',
+                        )
+                      : outlet != null
+                      ? _tr('Dalej zgodnie z wylotem kolana.', 'Follow the elbow outlet.')
+                      : next == 1
+                      ? _tr(
+                          'Wybierz kierunek, potem podaj wymiar.',
+                          'Choose a direction, then enter the measurement.',
+                        )
+                      : _tr('Od końca rury R${next - 1}.', 'From the end of pipe R${next - 1}.'),
+                ),
+                const SizedBox(height: 12),
+                for (final pair in const [
+                  [IsoDir.left, IsoDir.right],
+                  [IsoDir.up, IsoDir.down],
+                  [IsoDir.forward, IsoDir.back],
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      children: [
+                        for (final direction in pair) ...[
+                          if (direction == pair.last) const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              key: ValueKey('iso-direction-${direction.name}'),
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(0, 48),
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                              ),
+                              icon: Transform.rotate(
+                                angle: -_gridDirOf(direction, _currentMapping) * math.pi / 3,
+                                child: const Icon(Icons.arrow_forward, size: 20),
+                              ),
+                              label: Text(_tr(_dirPl(direction), _dirEn(direction))),
+                              onPressed: enabled(direction) ? () => Navigator.pop(ctx, direction) : null,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                if (canFinish && elbowEnd == null)
+                  TextButton.icon(
+                    key: const ValueKey('iso-end-elbow'),
+                    icon: Icon(finish ? Icons.arrow_back : Icons.turn_right),
+                    label: Text(
+                      finish
+                          ? _tr('Wróć do dodawania rury', 'Back to adding a pipe')
+                          : _tr('Zakończ R$number kolanem 90°', 'End R$number with a 90° elbow'),
+                    ),
+                    onPressed: () => refresh(() => finish = !finish),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
     );
     if (dir == null || !mounted || !owner.isCurrent || revision != _version || _sessionFrozen) return;
+    if (finish && canFinish) {
+      _placeEndElbow(pipe, point, _gridDirOf(dir, _currentMapping));
+      return;
+    }
     final report = await _sketchController.draw([IsoPipe(dir: dir)], stepDelay: Duration.zero);
     if (!mounted || !owner.isCurrent) return;
     if (report.problem != null) {
       final (pl, en) = _problemText(report.problem!);
-      _snack(report.problem == IsoDrawProblem.reversal
-          ? _tr('Wybierz inny kierunek. Ten prowadzi z powrotem po ostatniej rurze.',
-              'Choose another direction. This one goes back along the last pipe.')
-          : _tr(report.problemPl ?? pl, report.problemEn ?? en));
+      _snack(
+        report.problem == IsoDrawProblem.reversal
+            ? _tr(
+                'Wybierz inny kierunek. Ten prowadzi z powrotem po ostatniej rurze.',
+                'Choose another direction. This one goes back along the last pipe.',
+              )
+            : _tr(report.problemPl ?? pl, report.problemEn ?? en),
+      );
       return;
     }
     final pipes = _pipes;
@@ -2566,6 +2705,11 @@ class _IsoState extends State<_IsoNotebookContent> {
       }
       _push();
       _mutate(() => _items[idx] = comp.rotate());
+      return;
+    }
+
+    if (_tool == _Tool.elbow90 && _endPipe(pt) != null) {
+      await _addGuidedPipe(elbowEnd: pt);
       return;
     }
 
@@ -3665,6 +3809,7 @@ class _IsoState extends State<_IsoNotebookContent> {
   /// DN or subtype changes, but stays user-editable for non-standard parts.
   Future<void> _editElbowSpec(int idx) async {
     final comp = _items[idx] as _Comp;
+    final outlet = _terminalOutlet(comp.pos);
     int dn = comp.dn ?? 50;
     _ElbowSubtype subtype = comp.elbowSubtype ??
         (comp.t == _Tool.elbow45 ? _ElbowSubtype.lr45 : _ElbowSubtype.lr90);
@@ -3696,8 +3841,8 @@ class _IsoState extends State<_IsoNotebookContent> {
             builder: (sheetCtx, setLocal) {
               final cs = Theme.of(sheetCtx).colorScheme;
               final row = closestByDn(dn);
-              return Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+              return SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -3734,10 +3879,10 @@ class _IsoState extends State<_IsoNotebookContent> {
                               DropdownButton<int>(
                                 isExpanded: true,
                                 value: dn,
-                                items: const [
+                                items: <int>{
                                   15, 20, 25, 32, 40, 50, 65, 80, 100,
-                                  125, 150, 200, 250, 300, 350, 400, 450, 500, 600,
-                                ]
+                                  125, 150, 200, 250, 300, 350, 400, 450, 500, 600, dn,
+                                }
                                     .map((d) => DropdownMenuItem(
                                           value: d,
                                           child: Text('DN$d  ·  ${closestByDn(d).nps}"'),
@@ -3767,6 +3912,8 @@ class _IsoState extends State<_IsoNotebookContent> {
                                 isExpanded: true,
                                 value: subtype,
                                 items: _ElbowSubtype.values
+                                    .where((s) => outlet == null ||
+                                        s == _ElbowSubtype.lr90 || s == _ElbowSubtype.sr90)
                                     .map((s) => DropdownMenuItem(
                                           value: s,
                                           child: Text(s.label),
@@ -3816,15 +3963,19 @@ class _IsoState extends State<_IsoNotebookContent> {
                       ),
                     ),
                     const SizedBox(height: 16),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         TextButton.icon(
                           onPressed: () => Navigator.pop(sheetCtx, false),
                           icon: const Icon(Icons.rotate_left),
-                          label: Text(_tr('Obróć (60°)', 'Rotate (60°)')),
+                          label: Text(outlet == null
+                              ? _tr('Obróć (60°)', 'Rotate (60°)')
+                              : _tr('Obróć wylot', 'Turn outlet')),
                         ),
                         Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
                             TextButton(
                               onPressed: () => Navigator.pop(sheetCtx, null),
@@ -3855,8 +4006,17 @@ class _IsoState extends State<_IsoNotebookContent> {
     }
     _push();
     if (saved == false) {
-      // "Rotate" branch — preserve spec, rotate orientation.
-      _mutate(() => _items[idx] = comp.rotate());
+      if (outlet == null) {
+        _mutate(() => _items[idx] = comp.rotate());
+      } else {
+        // Keep the connected leg fixed. Skip both directions along its axis.
+        final inlet = comp.dir == outlet ? comp.dir2! : comp.dir;
+        var next = (outlet + 1) % 6;
+        if (next % 3 == inlet % 3) next = (next + 1) % 6;
+        _mutate(() => _items[idx] = _Comp(comp.pos, comp.t,
+            dir: inlet, dir2: next, label: comp.label, dn: comp.dn,
+            elbowSubtype: comp.elbowSubtype, cteMm: comp.cteMm));
+      }
       cteCtrl.dispose();
       return;
     }
@@ -6817,6 +6977,7 @@ class _IsoState extends State<_IsoNotebookContent> {
                                   // axis-lock on. Other line tools fall back to free
                                   // grid snap, so the hint would be misleading.
                                   axisLock: _axisLock && _tool == _Tool.pipe,
+                                  showCompass: _showAxisCompass && locatedIndex < 0,
                                   showStatusBox: _showStatusBox && locatedIndex < 0,
                                   // P2-04: legend auto-hides above the threshold
                                   // (the user has plainly learned the colour key by
@@ -7301,7 +7462,11 @@ class _SummaryBar extends StatelessWidget {
       hint = context.tr(
           pl: 'Postaw na rurze, by podzielić rurociąg na spoole (SP-001…) wysyłane osobno do montażu',
           en: 'Place on a pipe to split the route into spools (SP-001…) shipped separately to the site');
-    } else if (tool == _Tool.elbow90 || tool == _Tool.elbow45) {
+    } else if (tool == _Tool.elbow90) {
+      hint = context.tr(
+          pl: 'Dotknij końca rury, wybierz wylot i dotknij kolana, by ustawić DN.',
+          en: 'Tap a pipe end, choose the outlet and tap the elbow to set DN.');
+    } else if (tool == _Tool.elbow45) {
       // Re-tapping a placed elbow opens its DN/type/CTE spec sheet
       // (needed for the CUT take-out), NOT the generic rotate-again
       // behaviour — without this hint the spec dialog feels hidden.
@@ -7402,6 +7567,8 @@ class _SummaryBar extends StatelessWidget {
                 child: Text(hint,
                   key: ValueKey<String>(hint),
                   style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                  maxLines: tool == _Tool.elbow90 ? 2 : 1,
+                  textAlign: TextAlign.center,
                   overflow: TextOverflow.ellipsis),
               ),
             ),
@@ -7492,6 +7659,7 @@ class _Painter extends CustomPainter {
   final bool axisLock;
   final bool showStatusBox;
   final bool showColorLegend;
+  final bool showCompass;
   final String slopeKeyLabel;
   final bool paperMode;
   final bool printMode;
@@ -7538,6 +7706,7 @@ class _Painter extends CustomPainter {
     this.axisLock = false,
     this.showStatusBox = true,
     this.showColorLegend = true,
+    this.showCompass = false,
     this.slopeKeyLabel = 'slope',
     this.paperMode = false,
     this.printMode = false,
@@ -7575,7 +7744,7 @@ class _Painter extends CustomPainter {
     canvas.translate(viewOffset.dx, viewOffset.dy);
     canvas.scale(viewScale);
     if (!printMode) _drawGrid(canvas, size);
-    _drawItems(canvas);
+    _drawItems(canvas, size);
     if (dragA != null && dragB != null) _drawPreview(canvas);
     canvas.restore();
     if (showStatusBox) _drawTitleBlock(canvas, size);
@@ -7871,7 +8040,24 @@ class _Painter extends CustomPainter {
     }
   }
 
-  void _drawItems(Canvas canvas) {
+  void _drawItems(Canvas canvas, Size size) {
+    final viewport = (-viewOffset / viewScale) & (size / viewScale);
+    final occupied = <Rect>[
+      if (showCompass)
+        Rect.fromLTWH(viewport.right - 185 / viewScale, viewport.top,
+            185 / viewScale, 182 / viewScale),
+      if (showStatusBox)
+        Rect.fromLTWH(viewport.left, viewport.bottom - 110 / viewScale,
+            184 / viewScale, 110 / viewScale),
+      if (showColorLegend)
+        Rect.fromLTWH(viewport.right - 80 / viewScale, viewport.bottom - 88 / viewScale,
+            80 / viewScale, 88 / viewScale),
+      for (final c in items.whereType<_Comp>())
+        if (c.t.isWeld)
+          Rect.fromCircle(center: c.pos + const Offset(5, -6), radius: 14)
+        else
+          Rect.fromCircle(center: c.pos, radius: 22),
+    ];
     for (final it in items) {
       if (it is _Seg) _drawSeg(canvas, it.a, it.b, it.t, alpha: 1.0);
     }
@@ -7892,11 +8078,11 @@ class _Painter extends CustomPainter {
     var pipeNumber = 0;
     for (final it in items) {
       if (it is _Seg && it.t == _Tool.pipe) {
-        _drawAxisTag(canvas, it, ++pipeNumber);
+        _drawAxisTag(canvas, it, ++pipeNumber, occupied);
       }
     }
     for (final it in items) {
-      if (it is _Seg && it.calc != null) _drawDim(canvas, it);
+      if (it is _Seg && it.calc != null) _drawDim(canvas, it, occupied);
     }
     for (final it in items) {
       if (it is _Seg && it.hasSlope) _drawSlope(canvas, it);
@@ -7905,8 +8091,10 @@ class _Painter extends CustomPainter {
       if (it is _Comp) {
         _drawComp(canvas, it);
         if (it.label.isNotEmpty) _drawCompLabel(canvas, it);
-        if (it.isElbow && it.dn != null) _drawElbowSpecLabel(canvas, it);
-        _drawMissingDataRing(canvas, it);
+        if (it.isElbow && it.dn != null) {
+          _drawElbowSpecLabel(canvas, it, viewport, occupied);
+        }
+        _drawMissingDataRing(canvas, it, viewport, occupied);
       }
     }
     _drawJointLabels(canvas);
@@ -7991,10 +8179,13 @@ class _Painter extends CustomPainter {
     for (int i = 0; i < tagged.length; i++) {
       final c = tagged[i];
       final letter = _alphaLabel(i);
-      // Sit on the lower-left of the symbol so it doesn't clash with the
-      // existing upper-right CTE / spec labels. Half-grid offset so it
-      // visibly belongs to this component without overlapping it.
-      final pos = c.pos + Offset(-s * 0.42, s * 0.4);
+      // Keep the letter off both legs, especially an open outlet pointing
+      // down-left. There is no pipe beyond that stub to reveal its direction.
+      final downLeft = c.isElbow && (c.dir == 4 || c.dir2 == 4);
+      final downRight = c.isElbow && (c.dir == 5 || c.dir2 == 5);
+      final pos = c.pos + (downLeft && downRight
+          ? Offset(0, -s * .5)
+          : Offset(s * (downLeft ? .42 : -.42), s * .4));
       const r = 7.5;
       canvas.drawCircle(pos, r, Paint()..color = cs.surface);
       canvas.drawCircle(
@@ -8100,7 +8291,7 @@ class _Painter extends CustomPainter {
   /// Tiny coloured chip with the axis Roman numeral ("I", "II", "III") so the
   /// monter sees at a glance which 3D direction this pipe runs in. Drawn on
   /// the opposite side from the dim chip to avoid overlap.
-  void _drawAxisTag(Canvas canvas, _Seg seg, int pipeNumber) {
+  void _drawAxisTag(Canvas canvas, _Seg seg, int pipeNumber, List<Rect> occupied) {
     final axis = _hasSpatialSlope(seg) ? _Axis.off : _classifyAxis(seg.a, seg.b);
     final mid = (seg.a + seg.b) / 2;
     final d = seg.b - seg.a;
@@ -8134,6 +8325,7 @@ class _Painter extends CustomPainter {
     )..layout();
     final rect = Rect.fromCenter(
         center: pos, width: tp.width + 8, height: tp.height + 3);
+    occupied.add(rect);
     final rr = RRect.fromRectAndRadius(rect, const Radius.circular(4));
     canvas.drawRRect(
       rr,
@@ -8254,7 +8446,7 @@ class _Painter extends CustomPainter {
   ///   3. 30° tick-marks at both ends (iso convention — not arrows),
   ///   4. the dimension value centred on the dim line with a small surface
   ///      backdrop so it stays legible over the grid.
-  void _drawDim(Canvas canvas, _Seg seg) {
+  void _drawDim(Canvas canvas, _Seg seg, List<Rect> occupied) {
     final c = seg.calc!;
     final d = seg.b - seg.a;
     final len = d.distance;
@@ -8364,6 +8556,7 @@ class _Painter extends CustomPainter {
       rect,
       Paint()..color = cs.surface.withValues(alpha: 0.95),
     );
+    occupied.add(rect);
     tp.paint(canvas, Offset(rect.left + 4, rect.top));
 
     // Second line shows the ISO the fitter typed whenever the headline number
@@ -8393,6 +8586,7 @@ class _Painter extends CustomPainter {
         subRect,
         Paint()..color = cs.surface.withValues(alpha: 0.95),
       );
+      occupied.add(subRect);
       sub.paint(canvas, Offset(subRect.left + 3, subRect.top));
     }
   }
@@ -9591,7 +9785,7 @@ class _Painter extends CustomPainter {
   /// Red dashed ring around any component whose cut-list spec is incomplete:
   /// an elbow without DN, or a physical fitting without a recorded length.
   /// Surfaces missing data visually so the fitter notices it before BOM export.
-  void _drawMissingDataRing(Canvas canvas, _Comp c) {
+  void _drawMissingDataRing(Canvas canvas, _Comp c, Rect viewport, List<Rect> occupied) {
     bool missing = false;
     if (c.isElbow && c.dn == null) missing = true;
     // Tee / olet: no take-out means it contributed 0 mm to every cut around
@@ -9642,11 +9836,14 @@ class _Painter extends CustomPainter {
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-    final chip = Rect.fromCenter(
-      center: c.pos + Offset(0, radius + tp.height * 0.65 + 1),
-      width: tp.width + 6,
-      height: tp.height + 2,
-    );
+    final chip = c.isElbow
+        ? _elbowLabelRect(c.pos, tp.width + 6, tp.height + 2, viewport, occupied)
+        : Rect.fromCenter(
+            center: c.pos + Offset(0, radius + tp.height * 0.65 + 1),
+            width: tp.width + 6,
+            height: tp.height + 2,
+          );
+    occupied.add(chip);
     canvas.drawRect(
       chip,
       Paint()..color = _bgColor.withValues(alpha: 0.92),
@@ -9654,11 +9851,49 @@ class _Painter extends CustomPainter {
     tp.paint(canvas, Offset(chip.left + 3, chip.top + 1));
   }
 
-  /// Two-line tag drawn on the upper-right of an elbow component:
+  // Choose a clear side of the bend. Work in drawing coordinates so the
+  // same labels also avoid welds, dimensions and other bends in the PDF.
+  Rect _elbowLabelRect(Offset point, double width, double height,
+      Rect viewport, List<Rect> occupied) {
+    final x = width / 2 + 26, y = height / 2 + 26;
+    final offsets = [
+      Offset(0, -y), Offset(0, y), Offset(x, 0), Offset(-x, 0),
+      Offset(x, -y), Offset(x, y), Offset(-x, -y), Offset(-x, y),
+    ];
+    Rect? best;
+    var lowest = double.infinity;
+    for (final offset in offsets) {
+      final rect = Rect.fromCenter(center: point + offset, width: width, height: height);
+      final padded = rect.inflate(2);
+      var cost = viewport.contains(padded.topLeft) && viewport.contains(padded.bottomRight)
+          ? 0.0 : 1000.0;
+      for (final box in occupied) {
+        if (padded.overlaps(box)) cost += 10;
+      }
+      for (final pipe in items.whereType<_Seg>()) {
+        final d = pipe.b - pipe.a;
+        if (!Rect.fromPoints(pipe.a, pipe.b).inflate(3).overlaps(padded)) continue;
+        // Project both the label and the pipe onto the pipe normal.
+        final delta = rect.center - pipe.a;
+        if ((delta.dx * d.dy - delta.dy * d.dx).abs() <=
+            d.dy.abs() * (width / 2 + 5) + d.dx.abs() * (height / 2 + 5)) {
+          cost += 100;
+        }
+      }
+      if (cost < lowest) {
+        best = rect;
+        lowest = cost;
+        if (cost == 0) break;
+      }
+    }
+    return best!;
+  }
+
+  /// Elbow identification and take-out:
   ///   line 1 — DN + NPS                    (e.g. "DN50  2"")
   ///   line 2 — subtype + CTE in mm         (e.g. "90° LR · 76 mm")
   /// CTE shown in accent so the fitter spots the deducted value at a glance.
-  void _drawElbowSpecLabel(Canvas canvas, _Comp c) {
+  void _drawElbowSpecLabel(Canvas canvas, _Comp c, Rect viewport, List<Rect> occupied) {
     final dn = c.dn;
     if (dn == null) return;
     final row = closestByDn(dn);
@@ -9718,8 +9953,11 @@ class _Painter extends CustomPainter {
       ..layout();
     final w = math.max(math.max(tp1.width, tp2.width), tp3.width) + 8;
     final h = tp1.height + tp2.height + tp3.height + 5;
-    final centre = c.pos + Offset(s * 0.55, -s * 0.65);
-    final rect = Rect.fromCenter(center: centre, width: w, height: h);
+    final rect = _elbowLabelRect(c.pos, w, h, viewport, occupied);
+    occupied.add(rect);
+    final delta = rect.center - c.pos;
+    canvas.drawLine(c.pos + delta * (9 / delta.distance), rect.center,
+        Paint()..color = cs.tertiary.withValues(alpha: .55)..strokeWidth = 1);
     canvas.drawRRect(
       RRect.fromRectAndRadius(rect, const Radius.circular(4)),
       Paint()..color = cs.surface.withValues(alpha: 0.95),
@@ -9824,32 +10062,17 @@ class _Painter extends CustomPainter {
   /// between the two stubs at a small radius; the centre dot marks the
   /// elbow's CTE (centre-to-end) reference for the take-out.
   void _symElbowIso(Canvas canvas, double r, int legA, int legB) {
-    final hA = _isoHeadings[legA];
-    final hB = _isoHeadings[legB];
-    final p = _pipePaint;
-    canvas.drawLine(Offset.zero, Offset(hA.dx * r, hA.dy * r), p);
-    canvas.drawLine(Offset.zero, Offset(hB.dx * r, hB.dy * r), p);
-
-    // Arc: short way between the two leg directions. Each leg vector points
-    // OUTWARD from the junction; the arc must run along the inner side, so
-    // we sweep from one leg's angle to the other and pick the smaller sweep.
-    final aStart = math.atan2(hA.dy, hA.dx);
-    final aEnd = math.atan2(hB.dy, hB.dx);
-    double sweep = aEnd - aStart;
-    if (sweep > math.pi) sweep -= 2 * math.pi;
-    if (sweep < -math.pi) sweep += 2 * math.pi;
-    final arcR = r * 0.42;
-    canvas.drawArc(
-      Rect.fromCircle(center: Offset.zero, radius: arcR),
-      aStart,
-      sweep,
-      false,
-      Paint()
-        ..color = cs.secondary
-        ..strokeWidth = 2.6
-        ..style = PaintingStyle.stroke,
-    );
-    canvas.drawCircle(Offset.zero, 4.5, Paint()..color = cs.secondary);
+    final a = _isoHeadings[legA] * r;
+    final b = _isoHeadings[legB] * r;
+    // The grid intersection is the dimension origin, not a sharp corner.
+    // Replace the short pipe stubs by a curve tangent to both legs.
+    canvas.drawCircle(Offset.zero, r * .8, Paint()..color = _bgColor);
+    final curve = Path()
+      ..moveTo(a.dx, a.dy)
+      ..lineTo(a.dx * .8, a.dy * .8)
+      ..quadraticBezierTo(0, 0, b.dx * .8, b.dy * .8)
+      ..lineTo(b.dx, b.dy);
+    canvas.drawPath(curve, _pipePaint..color = cs.secondary..strokeWidth = 6);
   }
 
   void _symSpatialElbow(Canvas canvas, double r, IsoSpatialElbow bend) {
@@ -10237,6 +10460,7 @@ class _Painter extends CustomPainter {
       axisLock != old.axisLock ||
       showStatusBox != old.showStatusBox ||
       showColorLegend != old.showColorLegend ||
+      showCompass != old.showCompass ||
       slopeKeyLabel != old.slopeKeyLabel ||
       paperMode != old.paperMode ||
       viewOffset != old.viewOffset ||

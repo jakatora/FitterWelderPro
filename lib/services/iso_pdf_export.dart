@@ -68,6 +68,10 @@ class IsoPdfExport {
       author: 'Fitter Welder Pro',
     );
     final picture = pw.MemoryImage(drawingPng);
+    // Reserve room for the reading order on short spools. Avoid sending
+    // just the final pipe and its elbow to a second sheet of paper.
+    final shortRoute = routeRuns.length == 1 && routeRuns.single.length <= 5;
+    final maxDrawingHeight = shortRoute ? 274.0 : 325.0;
     final date = generatedAt ?? DateTime.now();
     final stamp =
         date.toIso8601String().substring(0, 16).replaceFirst('T', ' ');
@@ -112,7 +116,7 @@ class IsoPdfExport {
           width: double.infinity,
           height:
               (picture.height! / picture.width! * (PdfPageFormat.a4.width - 64))
-                  .clamp(80.0, 325.0)
+                  .clamp(80.0, maxDrawingHeight)
                   .toDouble(),
           decoration:
               pw.BoxDecoration(border: pw.Border.all(color: rule, width: .5)),

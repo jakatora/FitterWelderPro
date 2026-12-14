@@ -638,6 +638,158 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  group('Kolano końcowe', () {
+    Future<void> tap(WidgetTester t, Finder target) async {
+      await t.ensureVisible(target);
+      await t.tap(target);
+      await t.pumpAndSettle();
+    }
+
+    Finder key(String name) => find.byKey(ValueKey(name));
+
+    testWidgets('drugie kolano zmienia CUT, zapisuje się i przyjmuje rurę tylko na wylocie', (t) async {
+      await _boot(t, size: const Size(360, 800));
+      var c = await _open(t);
+      final report = await c.draw(const [
+        IsoPipe(dir: IsoDir.right, lengthMm: 1500),
+        IsoTurn(dn: 100),
+        IsoPipe(dir: IsoDir.forward, lengthMm: 2000),
+      ], stepDelay: Duration.zero);
+      expect(report.elbows, 1);
+      await t.pumpAndSettle();
+      expect(find.text('Suma CUT: 3196.0 mm'), findsOneWidget);
+      await tap(t, find.text('Dodaj odcinek'));
+      await tap(t, key('iso-end-elbow'));
+      for (final name in ['forward', 'back']) {
+        expect(t.widget<OutlinedButton>(key('iso-direction-$name')).onPressed, isNull);
+      }
+      await tap(t, key('iso-direction-right'));
+      final saved = await _stored(t);
+      final pipes = _pipes(saved);
+      expect(pipes, hasLength(2));
+      final elbows = _comps(saved, 'elbow90');
+      expect(elbows, hasLength(2));
+      expect(_near(_pt(elbows.last['pos']), _b(pipes.last)), isTrue);
+      expect([elbows.last['dir'], elbows.last['dir2']], [2, 0]);
+      expect(elbows.last['dn'], 100);
+      expect(elbows.last['cteMm'], 152);
+      expect(_comps(saved, 'weld'), hasLength(3));
+      expect(find.text('Suma CUT: 3044.0 mm'), findsOneWidget);
+      await _leave(t);
+      c = await _open(t);
+      expect(find.text('Suma CUT: 3044.0 mm'), findsOneWidget);
+      await tap(t, find.text('Dodaj odcinek'));
+      expect(key('iso-end-elbow'), findsNothing);
+      await t.tapAt(const Offset(12, 12));
+      await t.pumpAndSettle();
+      final wrong = await c.draw(const [IsoPipe(dir: IsoDir.left)], stepDelay: Duration.zero);
+      expect(wrong.problem, IsoDrawProblem.turnAtFitting);
+      final continued = await c.draw(const [IsoPipe(dir: IsoDir.right)], stepDelay: Duration.zero);
+      expect(continued.problem, isNull);
+      expect(continued.elbows, 0);
+      final extended = await _stored(t);
+      expect(_comps(extended, 'elbow90'), hasLength(2));
+      expect(_pipes(extended), hasLength(3));
+      expect(_comps(extended, 'weld'), hasLength(4));
+      c.undo();
+      await t.pumpAndSettle();
+      expect(_items(await _stored(t)), _items(saved));
+      await _leave(t);
+    });
+
+    testWidgets('jedna rura i dwa wolne końce, obrót zachowuje wlot oraz spoinę', (t) async {
+      await _seed('two-ends', _onePipe());
+      await _boot(t);
+      final c = await _open(t);
+      final view = c.debugVisibleWorld!, rect = t.getRect(_canvas);
+      Offset end(double x) => Offset(
+        rect.left + (x - view.left) / view.width * rect.width,
+        rect.top + (4 * _dy - view.top) / view.height * rect.height,
+      );
+      await tap(t, find.text('Kolano 90°'));
+      await t.tapAt(end(64));
+      await t.pumpAndSettle();
+      await tap(t, key('iso-direction-up'));
+      await t.tapAt(end(64));
+      await t.pumpAndSettle();
+      await tap(t, find.text('OK'));
+      await t.tapAt(end(192));
+      await t.pumpAndSettle();
+      await tap(t, key('iso-direction-down'));
+      final saved = await _stored(t);
+      final pair = _comps(saved, 'elbow90');
+      expect(pair, hasLength(2));
+      expect(pair.map((e) => e['dir']), [0, 3]);
+      expect(pair.map((e) => e['dn']), [50, 50]);
+      expect(pair.map((e) => e['cteMm']), [76, 76]);
+      expect(_comps(saved, 'weld'), hasLength(2));
+      expect(_pipes(saved), hasLength(1));
+      await t.tapAt(end(192));
+      await t.pumpAndSettle();
+      await tap(t, find.text('Obróć wylot'));
+      final rotated = await _stored(t);
+      final right = _comps(rotated, 'elbow90').last;
+      expect(right['dir'], 3);
+      expect(right['dir2'], isNot(pair.last['dir2']));
+      expect(right['dir2'], isNot(anyOf(0, 3)));
+      expect(_comps(rotated, 'weld'), _comps(saved, 'weld'));
+      expect(right['cteMm'], 76);
+      await _leave(t);
+    });
+
+    testWidgets('rysowanie ręczne i wybór kolana na końcu, anulowanie oraz cofnięcie', (t) async {
+      await _boot(t);
+      final c = await _open(t);
+      final view = c.debugVisibleWorld!, rect = t.getRect(_canvas);
+      Offset screen(Offset point) => Offset(
+        rect.left + (point.dx - view.left) / view.width * rect.width,
+        rect.top + (point.dy - view.top) / view.height * rect.height,
+      );
+      final a = screen(Offset(96, 6 * _dy));
+      final b = screen(Offset(256, 6 * _dy));
+      final end = screen(Offset(320, 10 * _dy));
+      await t.dragFrom(a, b - a);
+      await t.pumpAndSettle();
+      await t.dragFrom(b, end - b);
+      await t.pumpAndSettle();
+      final original = await _stored(t);
+      expect(_comps(original, 'elbow90'), hasLength(1));
+      await tap(t, find.text('Kolano 90°'));
+      await t.tapAt(end);
+      await t.pumpAndSettle();
+      expect(find.text('Wylot kolana 90° · R2'), findsOneWidget);
+      await t.tapAt(const Offset(12, 12));
+      await t.pumpAndSettle();
+      expect(_items(await _stored(t)), _items(original));
+      await t.tapAt(end);
+      await t.pumpAndSettle();
+      await tap(t, key('iso-direction-left'));
+      final saved = await _stored(t);
+      expect(_comps(saved, 'elbow90'), hasLength(2));
+      expect(_comps(saved, 'elbow90').last['dir2'], 3);
+      expect(_comps(saved, 'elbow90').last['dn'], isNull);
+      expect(_comps(saved, 'weld'), hasLength(3));
+      expect(_pipes(saved), _pipes(original));
+      await tap(t, find.text('Rura'));
+      await t.dragFrom(end, const Offset(128, 0));
+      await t.pumpAndSettle();
+      expect(_items(await _stored(t)), _items(saved));
+      await t.dragFrom(end, const Offset(-128, 0));
+      await t.pumpAndSettle();
+      final extended = await _stored(t);
+      expect(_pipes(extended), hasLength(3));
+      expect(_comps(extended, 'elbow90'), hasLength(2));
+      expect(_comps(extended, 'weld'), hasLength(4));
+      c.undo();
+      await t.pumpAndSettle();
+      expect(_items(await _stored(t)), _items(saved));
+      c.undo();
+      await t.pumpAndSettle();
+      expect(_items(await _stored(t)), _items(original));
+      await _leave(t);
+    });
+  });
+
   group('rysowanie sekwencji', () {
     testWidgets(
         'rura, kolano, rura → 2 odcinki i 1 kolano, w prawo potem do przodu, '
