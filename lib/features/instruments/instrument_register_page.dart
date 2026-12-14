@@ -280,19 +280,29 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
           ),
         ],
       ),
-      floatingActionButton: MediaQuery.viewInsetsOf(context).bottom > 0 ? null : FloatingActionButton.extended(
-        key: const ValueKey('instrument-add'),
-        backgroundColor: kArc,
-        foregroundColor: kOnArc,
-        onPressed: _loading || _failed ? null : () => _edit(),
-        icon: const Icon(Icons.add),
-        label: Text(context.tr(pl: 'Dodaj przyrząd', en: 'Add instrument'),
-            style: const TextStyle(fontWeight: FontWeight.w800)),
-      ),
+      bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
+          ? null
+          : SafeArea(
+              top: false,
+              minimum: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                FloatingActionButton.extended(
+                  key: const ValueKey('instrument-add'),
+                  backgroundColor: kArc,
+                  foregroundColor: kOnArc,
+                  elevation: 0,
+                  onPressed: _loading || _failed ? null : () => _edit(),
+                  icon: const Icon(Icons.add),
+                  label: Text(context.tr(pl: 'Dodaj przyrząd', en: 'Add instrument'),
+                      style: const TextStyle(fontWeight: FontWeight.w800)),
+                ),
+              ]),
+            ),
       body: WorkspaceBody(child: _loading
           ? const Center(child: CircularProgressIndicator(color: kArc))
           : ListView(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               children: [
                 if (_failed)
                   EmptyState(

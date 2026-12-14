@@ -102,21 +102,35 @@ class CouponLogExport {
   const CouponLogExport._();
 
   static Future<void> shareCsv(List<CouponEntry> coupons,
-      {DateTime? generatedAt}) async {
+      {DateTime? generatedAt, required bool Function() mayShare}) async {
+    if (!mayShare()) return;
     final now = generatedAt ?? DateTime.now();
     final name = couponLogFileName(extension: 'csv', generatedAt: now);
-    final dir = await (await getTemporaryDirectory()).createTemp('fwp_csv_');
+    final cache = await getTemporaryDirectory();
+    if (!mayShare()) return;
+    final dir = await cache.createTemp('fwp_csv_');
     final file = File('${dir.path}/$name');
-    await file.writeAsBytes(utf8.encode(buildCouponLogCsv(coupons)),
-        flush: true);
+    try {
+      if (!mayShare()) return;
+      await file.writeAsBytes(utf8.encode(buildCouponLogCsv(coupons)),
+          flush: true);
+    } finally {
+      if (!mayShare()) {
+        if (await file.exists()) await file.delete();
+        await dir.delete();
+      }
+    }
+    if (!mayShare()) return;
     await shareWorkshopFile(
       XFile(file.path, mimeType: 'text/csv', name: name),
+      canDeliver: mayShare,
       subject: 'Log kuponów próbnych / Test coupon log',
     );
   }
 
   static Future<void> sharePdf(List<CouponEntry> coupons,
-      {DateTime? generatedAt}) async {
+      {DateTime? generatedAt, required bool Function() mayShare}) async {
+    if (!mayShare()) return;
     final now = generatedAt ?? DateTime.now();
     final doc = await buildPdfDocument(
       coupons: coupons,
@@ -126,11 +140,13 @@ class CouponLogExport {
           pw.Font.ttf(await rootBundle.load('assets/fonts/Roboto-Bold.ttf')),
       generatedAt: now,
     );
+    if (!mayShare()) return;
     final bytes = await doc.save();
     final name = couponLogFileName(extension: 'pdf', generatedAt: now);
     await sharePdfAttachment(
       bytes,
       fileName: name,
+      canDeliver: mayShare,
       subject: 'Log kuponów próbnych / Test coupon log',
     );
   }

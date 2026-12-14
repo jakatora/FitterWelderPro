@@ -13,8 +13,10 @@ import '../services/coupon_log_export.dart';
 import '../services/welder_identity.dart';
 import '../theme/app_theme.dart';
 import '../utils/haptic.dart';
+import '../utils/search_text.dart';
 import '../widgets/weld_journal/coupon_editor_sheet.dart';
 import '../widgets/local_record_scope.dart';
+import '../widgets/account_session_popup.dart';
 import '../widgets/workspace_body.dart';
 
 // The model and DAO moved to lib/domain/weld_journal/coupon_entry.dart and
@@ -39,11 +41,12 @@ class CouponLogScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) =>
-      LocalRecordScope(builder: (_, __) => const _CouponLog());
+      LocalRecordScope(builder: (_, session) => _CouponLog(session));
 }
 
 class _CouponLog extends StatefulWidget {
-  const _CouponLog();
+  final LocalRecordSession session;
+  const _CouponLog(this.session);
 
   @override
   State<_CouponLog> createState() => _CouponLogScreenState();
@@ -51,7 +54,53 @@ class _CouponLog extends StatefulWidget {
 
 class _CouponLogScreenState extends State<_CouponLog> {
   static const _uuid = Uuid();
-  final _dao = CouponDao();
+  late final _dao = CouponDao(captureOwner: widget.session.captureOwner);
+  bool _current() => mounted && widget.session.isCurrent;
+  final _query = TextEditingController();
+  String _result = '';
+  bool get _filtering => _result.isNotEmpty || _query.text.trim().isNotEmpty;
+
+  void _resetFilters() {
+    FocusScope.of(context).unfocus();
+    _query.clear();
+    setState(() => _result = '');
+  }
+
+  static final _separators = RegExp(r'[\s_./–—-]+');
+  static String _key(String s) {
+    final raw = s.toLowerCase().replaceAll(_separators, '');
+    // Preserve non-Latin identifiers while accepting Polish names without accents.
+    return RegExp(r'^[a-z0-9ąćęłńóśźż]+$').hasMatch(raw)
+        ? foldSearchText(raw)
+        : raw;
+  }
+
+  List<CouponEntry> get _visible {
+    if (!_filtering) return _items;
+    final terms = _query.text
+        .trim()
+        .split(RegExp(r'\s+'))
+        .map(_key)
+        .where((v) => v.isNotEmpty)
+        .toList();
+    return _items.where((c) {
+      if (_result.isNotEmpty && c.result != _result) return false;
+      if (terms.isEmpty) return _query.text.trim().isEmpty;
+      final fields = [
+        c.welder,
+        c.machine,
+        c.size,
+        c.date,
+        c.date.split('-').reversed.join(),
+        c.programNo,
+        if (c.programNo.isNotEmpty) 'P${c.programNo}',
+        c.acceptedBy,
+        c.notes,
+      ].map(_key).toList();
+      return terms.every((term) => fields.any((v) => v.contains(term)));
+    }).toList();
+  }
+
   List<CouponEntry> _items = [];
   int _loadVersion = 0;
   bool _loading = true;
@@ -73,17 +122,18 @@ class _CouponLogScreenState extends State<_CouponLog> {
   @override
   void dispose() {
     CouponDao.changes.removeListener(_load);
+    _query.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
-    if (!mounted) return;
+    if (!mounted || !widget.session.isCurrent) return;
     final version = ++_loadVersion;
     setState(() => _loading = true);
     try {
       await WelderIdentityService.instance.get();
       final all = await _dao.listAll(includeDeleted: _showDeleted);
-      if (!mounted || version != _loadVersion) return;
+      if (!_current() || version != _loadVersion) return;
       setState(() {
         _items = all;
         _loadFailed = false;
@@ -91,7 +141,7 @@ class _CouponLogScreenState extends State<_CouponLog> {
       });
     } catch (e) {
       debugPrint('CouponLog load error: $e');
-      if (!mounted || version != _loadVersion) return;
+      if (!_current() || version != _loadVersion) return;
       setState(() {
         _loadFailed = true;
         _loading = false;
@@ -101,7 +151,7 @@ class _CouponLogScreenState extends State<_CouponLog> {
 
   Future<void> _add() async {
     final identity = await WelderIdentityService.instance.get();
-    if (!mounted) return;
+    if (!mounted || !widget.session.isCurrent) return;
     final saved = await showCouponEditor(
       context,
       isNew: true,
@@ -117,16 +167,18 @@ class _CouponLogScreenState extends State<_CouponLog> {
         notes: '',
       ),
     );
-    if (saved != null) {
+    if (saved != null && _current()) {
+      if (_filtering) _resetFilters();
       await Haptic.saved();
       await _load();
     }
   }
 
   Future<void> _edit(CouponEntry e) async {
+    if (!_current() || e.isDeleted) return;
     final saved =
         await showCouponEditor(context, isNew: false, dao: _dao, initial: e);
-    if (saved != null) {
+    if (saved != null && _current()) {
       await Haptic.saved();
       await _load();
     }
@@ -139,10 +191,11 @@ class _CouponLogScreenState extends State<_CouponLog> {
     } catch (err) {
       debugPrint('CouponLog linked welds error: $err');
     }
-    if (!mounted) return;
-    final ok = await showDialog<bool>(
+    if (!mounted || !widget.session.isCurrent) return;
+    final ok = await showOwnerBoundDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text(ctx.tr(pl: 'Usunąć kupon?', en: 'Delete coupon?')),
         content: Text([
           ctx.tr(
@@ -173,12 +226,12 @@ class _CouponLogScreenState extends State<_CouponLog> {
         ],
       ),
     );
-    if (ok != true || !mounted) return;
+    if (ok != true || !_current()) return;
     try {
       await _dao.softDelete(e.id, by: _stamp);
     } catch (err) {
       debugPrint('CouponLog delete error: $err');
-      if (!mounted) return;
+      if (!mounted || !widget.session.isCurrent) return;
       // Fire-and-forget: awaiting the haptic opens an async gap and the
       // BuildContext below would no longer be provably mounted.
       Haptic.error();
@@ -188,10 +241,10 @@ class _CouponLogScreenState extends State<_CouponLog> {
       ));
       return;
     }
-    if (!mounted) return;
+    if (!mounted || !widget.session.isCurrent) return;
     await Haptic.saved();
     await _load();
-    if (!mounted) return;
+    if (!mounted || !widget.session.isCurrent) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(_tr('Usunięto kupon.', 'Coupon deleted.')),
       action: SnackBarAction(
@@ -202,13 +255,20 @@ class _CouponLogScreenState extends State<_CouponLog> {
   }
 
   Future<void> _restore(CouponEntry e, {bool quiet = false}) async {
+    if (!mounted || !widget.session.isCurrent) return;
     try {
       await _dao.restore(e.id, by: _stamp);
     } catch (err) {
       debugPrint('CouponLog restore error: $err');
+      if (!mounted || !widget.session.isCurrent) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(_tr('Nie udało się przywrócić kuponu.',
+            'Could not restore the coupon.')),
+      ));
+      return;
     }
-    if (mounted) await _load();
-    if (quiet || !mounted) return;
+    await _load();
+    if (quiet || !mounted || !widget.session.isCurrent) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(_tr('Przywrócono kupon.', 'Coupon restored.')),
     ));
@@ -220,9 +280,14 @@ class _CouponLogScreenState extends State<_CouponLog> {
       h = await _dao.history(e.id);
     } catch (err) {
       debugPrint('CouponLog history error: $err');
-      h = const [];
+      if (!mounted || !widget.session.isCurrent) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(_tr('Nie udało się odczytać historii kuponu.',
+            'Could not read the coupon history.')),
+      ));
+      return;
     }
-    if (!mounted) return;
+    if (!mounted || !widget.session.isCurrent) return;
     final en = AppLanguageController.isEnglish;
     String action(String a) => switch (a) {
           CouponHistoryAction.create => en ? 'Created' : 'Utworzono',
@@ -231,7 +296,7 @@ class _CouponLogScreenState extends State<_CouponLog> {
           CouponHistoryAction.restore => en ? 'Restored' : 'Przywrócono',
           _ => a,
         };
-    await showModalBottomSheet<void>(
+    await showOwnerBoundBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: kCard,
@@ -261,7 +326,7 @@ class _CouponLogScreenState extends State<_CouponLog> {
                           '${x.byStamp.isEmpty ? '' : ' · ${x.byStamp}'}',
                       if (x.field.isNotEmpty)
                         '${couponFieldLabel(x.field, en: en)}: '
-                            '${x.oldValue.isEmpty ? '—' : x.oldValue} → '
+                            '${x.oldValue.isEmpty ? '—' : x.oldValue} -> '
                             '${x.newValue.isEmpty ? '—' : x.newValue}'
                       else if ((x.newValue.isNotEmpty ? x.newValue : x.oldValue)
                           .isNotEmpty)
@@ -277,25 +342,27 @@ class _CouponLogScreenState extends State<_CouponLog> {
     );
   }
 
-  /// Eksport: tylko kupony nieusunięte (usunięte są w historii).
-  List<CouponEntry> get _exportable =>
-      _items.where((c) => !c.isDeleted).toList();
-
-  Future<void> _export(Future<void> Function() job) async {
-    if (_exportable.isEmpty) {
+  Future<void> _export({required bool pdf}) async {
+    if (!_current() || _exporting || _loadFailed || _loading) return;
+    // Keep the exact selection from the tap. Deleted rows are for history.
+    final selected = _visible.where((c) => !c.isDeleted).toList();
+    if (selected.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(_tr('Brak kuponów do wyeksportowania.',
-            'No coupons to export.')),
+        content: Text(
+            _tr('Brak kuponów do wyeksportowania.', 'No coupons to export.')),
       ));
       return;
     }
-    if (_exporting) return;
     setState(() => _exporting = true);
     try {
-      await job();
+      if (pdf) {
+        await CouponLogExport.sharePdf(selected, mayShare: _current);
+      } else {
+        await CouponLogExport.shareCsv(selected, mayShare: _current);
+      }
     } catch (e) {
       debugPrint('CouponLog export error: $e');
-      if (mounted) {
+      if (mounted && widget.session.isCurrent) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(_tr('Nie udało się wyeksportować logu.',
               'Failed to export the log.')),
@@ -308,8 +375,11 @@ class _CouponLogScreenState extends State<_CouponLog> {
 
   @override
   Widget build(BuildContext context) {
+    final visible = _visible;
+    final count = visible.where((c) => !c.isDeleted).length;
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(_tr('Log kuponów próbnych', 'Test coupon log')),
         actions: [
           IconButton(
@@ -317,14 +387,14 @@ class _CouponLogScreenState extends State<_CouponLog> {
             tooltip: _tr('Eksport CSV (Excel)', 'Export CSV (Excel)'),
             onPressed: _exporting || _loadFailed || _loading
                 ? null
-                : () => _export(() => CouponLogExport.shareCsv(_exportable)),
+                : () => _export(pdf: false),
           ),
           IconButton(
             icon: const Icon(Icons.picture_as_pdf_outlined),
             tooltip: _tr('Eksport PDF', 'Export PDF'),
             onPressed: _exporting || _loadFailed || _loading
                 ? null
-                : () => _export(() => CouponLogExport.sharePdf(_exportable)),
+                : () => _export(pdf: true),
           ),
           PopupMenuButton<String>(
             tooltip: _tr('Więcej', 'More'),
@@ -342,48 +412,152 @@ class _CouponLogScreenState extends State<_CouponLog> {
           ),
         ],
       ),
-      body: WorkspaceBody(child: _loading
-          ? const Center(child: CircularProgressIndicator(color: kArc))
-          : _loadFailed
-              ? Center(child: SingleChildScrollView(child: EmptyState(
-                    icon: Icons.storage_outlined,
-                    title: context.tr(pl: 'Nie udało się wczytać logu kuponów', en: 'Could not load the coupon log'),
-                    actionLabel: context.tr(pl: 'Ponów odczyt', en: 'Retry loading'),
-                    onAction: _load,
-                  )))
-              : _items.isEmpty
-              ? Center(
-                  child: SingleChildScrollView(
-                    child: EmptyState(
-                      icon: Icons.science_outlined,
-                      title: _tr('Brak kuponów', 'No test coupons yet'),
-                      subtitle: _tr(
-                        'Dodaj pierwszy kupon próbny przyciskiem „Kupon”.',
-                        'Use Coupon to record your first test coupon.',
-                      ),
+      body: WorkspaceBody(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator(color: kArc))
+              : _loadFailed
+                  ? Center(
+                      child: SingleChildScrollView(
+                          child: EmptyState(
+                      icon: Icons.storage_outlined,
+                      title: context.tr(
+                          pl: 'Nie udało się wczytać logu kuponów',
+                          en: 'Could not load the coupon log'),
+                      actionLabel:
+                          context.tr(pl: 'Ponów odczyt', en: 'Retry loading'),
+                      onAction: _load,
+                    )))
+                  : _items.isEmpty
+                      ? Center(
+                          child: SingleChildScrollView(
+                            child: EmptyState(
+                              icon: Icons.science_outlined,
+                              title: _tr('Brak kuponów', 'No test coupons yet'),
+                              subtitle: _tr(
+                                'Dodaj pierwszy kupon próbny przyciskiem „Kupon”.',
+                                'Use Coupon to record your first test coupon.',
+                              ),
+                            ),
+                          ),
+                        )
+                      : ListView.builder(
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
+                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
+                          itemCount: visible.isEmpty ? 2 : visible.length + 1,
+                          itemBuilder: (_, i) {
+                            if (i == 0) return _filters(count);
+                            if (visible.isEmpty) {
+                              return EmptyState(
+                                icon: Icons.search_off_outlined,
+                                title: _tr('Brak pasujących kuponów',
+                                    'No matching coupons'),
+                                actionLabel:
+                                    _tr('Wyczyść filtry', 'Clear filters'),
+                                actionIcon: Icons.filter_alt_off_outlined,
+                                onAction: _resetFilters,
+                              );
+                            }
+                            final entry = visible[i - 1];
+                            return _CouponTile(
+                              entry: entry,
+                              onTap: () => entry.isDeleted
+                                  ? _history(entry)
+                                  : _edit(entry),
+                              onAction: (a) => switch (a) {
+                                'history' => _history(entry),
+                                'restore' => _restore(entry),
+                                _ => _delete(entry),
+                              },
+                            );
+                          },
+                        )),
+      bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
+          ? null
+          : SafeArea(
+              top: false,
+              minimum: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+              child:
+                  Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                FloatingActionButton.extended(
+                  onPressed: _loading || _loadFailed ? null : _add,
+                  icon: const Icon(Icons.add),
+                  label: Text(_tr('Kupon', 'Coupon')),
+                  elevation: 0,
+                  backgroundColor: kArc,
+                  foregroundColor: kOnArc,
+                ),
+              ]),
+            ),
+    );
+  }
+
+  Widget _filters(int count) {
+    final labels = {
+      '': _tr('Wszystkie', 'All'),
+      CouponResult.pending: _tr('Do oceny', 'To assess'),
+      CouponResult.ok: 'OK',
+      CouponResult.nok: 'NOK',
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(
+              child: TextField(
+            key: const ValueKey('coupon-search'),
+            controller: _query,
+            textInputAction: TextInputAction.search,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: _tr('Szukaj kuponu', 'Find a coupon'),
+              hintText:
+                  _tr('Maszyna, stempel, program', 'Machine, stamp, program'),
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: _query.text.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.clear),
+                      tooltip: _tr('Wyczyść wyszukiwanie', 'Clear search'),
+                      onPressed: () => setState(_query.clear),
                     ),
-                  ),
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 96),
-                  itemCount: _items.length,
-                  itemBuilder: (_, i) => _CouponTile(
-                    entry: _items[i],
-                    onTap: () => _edit(_items[i]),
-                    onAction: (a) => switch (a) {
-                      'history' => _history(_items[i]),
-                      'restore' => _restore(_items[i]),
-                      _ => _delete(_items[i]),
-                    },
-                  ),
-                )),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _loading || _loadFailed ? null : _add,
-        icon: const Icon(Icons.add),
-        label: Text(_tr('Kupon', 'Coupon')),
-        backgroundColor: kArc,
-        foregroundColor: kOnArc,
-      ),
+            ),
+          )),
+          const SizedBox(width: 6),
+          PopupMenuButton<String>(
+            tooltip: _tr('Filtr wyniku', 'Filter by result'),
+            icon: Icon(_result.isEmpty ? Icons.filter_list : Icons.filter_alt,
+                color: kArc),
+            onSelected: (value) => setState(() => _result = value),
+            itemBuilder: (_) => [
+              for (final entry in labels.entries)
+                CheckedPopupMenuItem(
+                  value: entry.key,
+                  checked: _result == entry.key,
+                  child: Text(entry.value),
+                ),
+            ],
+          ),
+        ]),
+        if (_filtering || _showDeleted)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                children: [
+                  if (_result.isNotEmpty)
+                    InputChip(
+                      label: Text(labels[_result]!),
+                      onDeleted: () => setState(() => _result = ''),
+                      deleteButtonTooltipMessage:
+                          _tr('Usuń filtr wyniku', 'Clear result filter'),
+                    ),
+                  Text(_tr('Do eksportu: $count', 'For export: $count'),
+                      style: Theme.of(context).textTheme.labelLarge),
+                ]),
+          ),
+      ]),
     );
   }
 }
@@ -409,51 +583,92 @@ class _CouponTile extends StatelessWidget {
         : entry.result;
     final tint =
         kHeatTintLevels.where((l) => l.level == entry.heatTint).firstOrNull;
+    final oxygen = formatO2Ppm(entry.o2Ppm);
     final details = [
       if (entry.programNo.isNotEmpty) 'P${entry.programNo}',
-      if (entry.o2Ppm != null) 'O₂ ${formatO2Ppm(entry.o2Ppm)} ppm',
+      if (entry.o2Ppm != null)
+        context.tr(
+            pl: 'O2 ${oxygen.replaceAll('.', ',')} ppm', en: 'O2 $oxygen ppm'),
       if (tint != null)
-        '${context.tr(pl: 'przebarw.', en: 'tint')} ${tint.level}',
-    ].join('  ·  ');
+        '${context.tr(pl: 'Przebarwienie', en: 'Tint')} ${tint.level}',
+    ];
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(12),
         child: Container(
-          padding: const EdgeInsets.fromLTRB(12, 10, 0, 10),
+          padding: const EdgeInsets.fromLTRB(12, 2, 0, 12),
           decoration: BoxDecoration(
             color: kCard,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: kBorder),
           ),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                decoration: BoxDecoration(
-                  color: c.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: c.withValues(alpha: 0.4)),
+              Row(children: [
+                Expanded(
+                    child: Wrap(
+                  spacing: 10,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: c.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: c.withValues(alpha: 0.4)),
+                      ),
+                      child: Text(resultLabel,
+                          style: TextStyle(
+                              color: c,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800)),
+                    ),
+                    if (tint != null) ...[
+                      Container(
+                        width: 18,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          color: tint.swatch,
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(color: kBorder),
+                        ),
+                      ),
+                    ],
+                    if (entry.date.isNotEmpty)
+                      Text(entry.date,
+                          style:
+                              const TextStyle(color: kTextSec, fontSize: 12)),
+                  ],
+                )),
+                PopupMenuButton<String>(
+                  tooltip: context.tr(pl: 'Akcje kuponu', en: 'Coupon actions'),
+                  icon: const Icon(Icons.more_vert, color: kTextSec),
+                  onSelected: onAction,
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                        value: 'history',
+                        child: Text(context.tr(
+                            pl: 'Historia zmian', en: 'Change history'))),
+                    if (entry.isDeleted)
+                      PopupMenuItem(
+                          value: 'restore',
+                          child:
+                              Text(context.tr(pl: 'Przywróć', en: 'Restore')))
+                    else
+                      PopupMenuItem(
+                          value: 'delete',
+                          child: Text(context.tr(pl: 'Usuń…', en: 'Delete…'),
+                              style: const TextStyle(color: kFail))),
+                  ],
                 ),
-                child: Text(resultLabel,
-                    style: TextStyle(
-                        color: c, fontSize: 12, fontWeight: FontWeight.w800)),
-              ),
-              if (tint != null) ...[
-                const SizedBox(width: 8),
-                Container(
-                  width: 18,
-                  height: 18,
-                  decoration: BoxDecoration(
-                    color: tint.swatch,
-                    borderRadius: BorderRadius.circular(4),
-                    border: Border.all(color: kBorder),
-                  ),
-                ),
-              ],
-              const SizedBox(width: 12),
-              Expanded(
+              ]),
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -473,23 +688,20 @@ class _CouponTile extends StatelessWidget {
                     ),
                     if (entry.isDeleted)
                       Text(context.tr(pl: 'usunięty', en: 'deleted'),
-                          style:
-                              const TextStyle(color: kFail, fontSize: 12)),
+                          style: const TextStyle(color: kFail, fontSize: 12)),
                     if (entry.acceptedBy.isNotEmpty)
                       Text(
                           '${context.tr(pl: 'przyjął', en: 'accepted by')} '
                           '${entry.acceptedBy}'
                           '${entry.acceptedAt.isEmpty ? '' : ' · ${entry.acceptedAt}'}',
-                          style: const TextStyle(
-                              color: kTextSec, fontSize: 12)),
-                    if (entry.date.isNotEmpty)
-                      Text(entry.date,
-                          style:
-                              const TextStyle(color: kTextMut, fontSize: 12)),
-                    if (details.isNotEmpty)
-                      Text(details,
                           style:
                               const TextStyle(color: kTextSec, fontSize: 12)),
+                    if (details.isNotEmpty)
+                      Wrap(spacing: 12, children: [
+                        for (final detail in details)
+                          Text(detail,
+                              style: const TextStyle(color: kTextSec, fontSize: 12)),
+                      ]),
                     if (entry.notes.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.only(top: 3),
@@ -501,27 +713,6 @@ class _CouponTile extends StatelessWidget {
                       ),
                   ],
                 ),
-              ),
-              PopupMenuButton<String>(
-                tooltip: context.tr(pl: 'Akcje kuponu', en: 'Coupon actions'),
-                icon: const Icon(Icons.more_vert, color: kTextSec),
-                onSelected: onAction,
-                itemBuilder: (_) => [
-                  PopupMenuItem(
-                      value: 'history',
-                      child: Text(context.tr(
-                          pl: 'Historia zmian', en: 'Change history'))),
-                  if (entry.isDeleted)
-                    PopupMenuItem(
-                        value: 'restore',
-                        child:
-                            Text(context.tr(pl: 'Przywróć', en: 'Restore')))
-                  else
-                    PopupMenuItem(
-                        value: 'delete',
-                        child: Text(context.tr(pl: 'Usuń…', en: 'Delete…'),
-                            style: const TextStyle(color: kFail))),
-                ],
               ),
             ],
           ),

@@ -79,6 +79,10 @@ Future<PdfDelivery> sharePdfAttachment(
   File? file;
   if (!kIsWeb) {
     final dir = await createWorkshopShareDirectory('fwp_pdf_');
+    if (!current()) {
+      await dir.delete();
+      return cancelled;
+    }
     file = File(p.join(dir.path, name));
     try {
       await file.writeAsBytes(bytes, flush: true);
