@@ -4,6 +4,7 @@ import '../widgets/workspace_body.dart';
 import '../widgets/fitter_size_sheet.dart';
 
 import '../data/elbow_takeouts.dart';
+import '../data/nps_dn_od_r.dart';
 import '../domain/fitter/size_query.dart';
 import '../i18n/app_language.dart';
 import '../utils/clipboard_helper.dart';
@@ -16,6 +17,12 @@ const _kSec = Color(0xFF41594F);
 const _kMuted = kTextMut;
 const _kAccent = Color(0xFF316781);
 
+final _elbowOd = {
+  for (final r in kNpsTable)
+    if (r.series == OdSeries.asme || r.series == OdSeries.asmeAndEn1)
+      r.dn: r.odMm,
+};
+
 /// Quick reference: centre-to-face dimensions for butt-weld elbows.
 /// Long-press any number to copy it.
 class ElbowTakeoutScreen extends StatefulWidget {
@@ -26,7 +33,6 @@ class ElbowTakeoutScreen extends StatefulWidget {
 }
 
 class _ElbowTakeoutScreenState extends State<ElbowTakeoutScreen> {
-
   final _filter = TextEditingController();
   String _q = '';
   // Cache filtered rows so we don't walk the full list on every rebuild
@@ -44,9 +50,14 @@ class _ElbowTakeoutScreenState extends State<ElbowTakeoutScreen> {
     if (_cachedQ == _q) return _cachedRows;
     _cachedQ = _q;
     // `2"`, `2 cale`, `1 1/2"`, `DN 50` — lib/domain/fitter/size_query.dart.
-    _cachedRows = kElbowTakeouts
-        .where((e) => sizeQueryMatches(_q, dn: e.dn, nps: e.nps))
-        .toList();
+    final dn = markedDn(_q);
+    final exact = dn == null ? null : elbowTakeoutForDn(dn);
+    _cachedRows = exact == null
+        ? kElbowTakeouts
+            .where((e) => sizeQueryMatches(_q,
+                dn: e.dn, nps: e.nps, odMm: _elbowOd[e.dn]))
+            .toList()
+        : [exact];
     return _cachedRows;
   }
 
@@ -64,17 +75,17 @@ class _ElbowTakeoutScreenState extends State<ElbowTakeoutScreen> {
             final pinHeader = box.maxHeight >=
                 320 * MediaQuery.textScalerOf(context).scale(1);
             final reference = Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 2, 20, 2),
-                    child: Text(
-                      context.tr(
-                        pl: 'ASME B16.9-2018 · SR 90° dopiero od DN25 (NPS 1) · norma nie ma kolan SR 45°',
-                        en: 'ASME B16.9-2018 · SR 90° only from DN25 (NPS 1) · the standard has no SR 45° elbows',
-                      ),
-                      style: TextStyle(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                          fontSize: 11),
-                    ),
-                  );
+              padding: const EdgeInsets.fromLTRB(20, 2, 20, 2),
+              child: Text(
+                context.tr(
+                  pl: 'ASME B16.9-2018 · SR 90° dopiero od DN25 (NPS 1) · norma nie ma kolan SR 45°',
+                  en: 'ASME B16.9-2018 · SR 90° only from DN25 (NPS 1) · the standard has no SR 45° elbows',
+                ),
+                style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontSize: 11),
+              ),
+            );
             final header = ColoredBox(
                 color: Theme.of(context).scaffoldBackgroundColor,
                 child: Column(children: [
@@ -82,9 +93,7 @@ class _ElbowTakeoutScreenState extends State<ElbowTakeoutScreen> {
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                     child: TextField(
                       controller: _filter,
-                      // Longest sensible token is e.g. "DN1200" / "24" — 16 chars is
-                      // already 2x headroom. Caps pathological pastes silently.
-                      maxLength: 16,
+                      // Keep the full paste so an invalid suffix cannot turn into a valid size.
                       decoration: InputDecoration(
                         prefixIcon: const Icon(Icons.search, size: 20),
                         suffixIcon: _q.isEmpty
@@ -100,8 +109,7 @@ class _ElbowTakeoutScreenState extends State<ElbowTakeoutScreen> {
                                 }),
                               ),
                         hintText: context.tr(
-                            pl: 'Szukaj: DN50, 2", 100…',
-                            en: 'Search: DN50, 2", 100…'),
+                            pl: 'DN50, 2", Ø60,3', en: 'DN50, 2", Ø60.3'),
                         isDense: true,
                         counterText: '',
                       ),
@@ -116,7 +124,8 @@ class _ElbowTakeoutScreenState extends State<ElbowTakeoutScreen> {
                     ),
                   ),
                   if (pinHeader && _rows.isNotEmpty) const FitterTableHint(),
-                  if (_rows.isNotEmpty) const _LegendBar(),
+                  if (_rows.isNotEmpty && !_stacked(context))
+                    const _LegendBar(),
                   if (pinHeader && _rows.isNotEmpty) reference,
                 ]));
             return CustomScrollView(slivers: [
@@ -166,12 +175,17 @@ class _ElbowTakeoutScreenState extends State<ElbowTakeoutScreen> {
                       itemCount: _rows.length,
                       itemBuilder: (_, i) => _Row(e: _rows[i])),
                 ),
-              if (!pinHeader && _rows.isNotEmpty) SliverToBoxAdapter(child: reference),
+              if (!pinHeader && _rows.isNotEmpty)
+                SliverToBoxAdapter(child: reference),
             ]);
           })),
     );
   }
 }
+
+bool _stacked(BuildContext context) =>
+    MediaQuery.sizeOf(context).width <
+    56 + 4 * (MediaQuery.textScalerOf(context).scale(16) * 3.7);
 
 class _LegendBar extends StatelessWidget {
   const _LegendBar();
@@ -223,81 +237,99 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = fitterTableColors(context);
-    void openDetails() => showFitterSizeSheet(
-          context,
-          title: 'DN ${e.dn} · NPS ${e.nps}"',
-          subtitle: context.tr(
-              pl: 'Od osi do czoła kolana · ASME B16.9',
-              en: 'Elbow centre to face · ASME B16.9'),
-          readings: [
+    void openDetails() {
+      FocusScope.of(context).unfocus();
+      showFitterSizeSheet(
+        context,
+        title: 'DN ${e.dn} · NPS ${e.nps}"',
+        subtitle: context.tr(
+            pl: 'Od osi do czoła kolana · ASME B16.9',
+            en: 'Elbow centre to face · ASME B16.9'),
+        readings: [
+          if (_elbowOd[e.dn] case final od?)
             (
-              context.tr(pl: 'Długi promień · 90°', en: 'Long radius · 90°'),
-              '${e.lr90} mm'
+              context.tr(pl: 'Średnica zewnętrzna', en: 'Outside diameter'),
+              '${context.language == AppLanguage.pl ? od.toString().replaceAll(".", ",") : od} mm'
             ),
-            (
-              context.tr(pl: 'Krótki promień · 90°', en: 'Short radius · 90°'),
-              e.sr90 == null ? null : '${e.sr90} mm'
-            ),
-            (
-              context.tr(pl: 'Długi promień · 45°', en: 'Long radius · 45°'),
-              '${e.lr45} mm'
-            ),
-          ],
-        );
+          (
+            context.tr(pl: 'Długi promień · 90°', en: 'Long radius · 90°'),
+            '${e.lr90} mm'
+          ),
+          (
+            context.tr(pl: 'Krótki promień · 90°', en: 'Short radius · 90°'),
+            e.sr90 == null ? null : '${e.sr90} mm'
+          ),
+          (
+            context.tr(pl: 'Długi promień · 45°', en: 'Long radius · 45°'),
+            '${e.lr45} mm'
+          ),
+          ('3D · 90°', e.r3d90 == null ? null : '${e.r3d90} mm'),
+          ('3D · 45°', e.r3d45 == null ? null : '${e.r3d45} mm'),
+        ],
+      );
+    }
 
+    final values = <Widget>[
+      _Cell(
+          onTap: openDetails,
+          value: '${e.lr90}',
+          unit: 'mm',
+          color: colors.orange),
+      // B16.9 has no short radius elbow below NPS 1 (DN25) — show a dash,
+      // never a made-up number.
+      if (e.sr90 == null)
+        _Cell(
+          onTap: openDetails,
+          value: '—',
+          unit: context.tr(pl: 'brak', en: 'n/a'),
+          color: colors.muted,
+          copyable: false,
+        )
+      else
+        _Cell(
+            onTap: openDetails,
+            value: '${e.sr90}',
+            unit: 'mm',
+            color: colors.blue),
+      _Cell(
+          onTap: openDetails,
+          value: '${e.lr45}',
+          unit: 'mm',
+          color: colors.muted),
+    ];
+    final dn =
+        Text('DN${e.dn}', style: Theme.of(context).textTheme.titleMedium);
+    final nps = Text('NPS ${e.nps}"',
+        style: TextStyle(color: colors.muted, fontSize: 12));
     return FitterSizeRow(
-      semanticLabel: context.tr(pl: 'Wymiary kolana DN ${e.dn}', en: 'DN ${e.dn} elbow dimensions'),
+      semanticLabel: context.tr(
+          pl: 'Wymiary kolana DN ${e.dn}', en: 'DN ${e.dn} elbow dimensions'),
       margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       onTap: openDetails,
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // DN + actual elbow size (NPS) on one prominent line so the
-                // fitter sees the pipe size at a glance without scanning
-                // a second muted row.
-                Text(
-                  'DN${e.dn}',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                Text(
-                  'NPS ${e.nps}"',
-                  style: TextStyle(color: colors.muted, fontSize: 12),
-                ),
-              ],
-            ),
-          ),
-          _Cell(
-              onTap: openDetails,
-              value: '${e.lr90}',
-              unit: 'mm',
-              color: colors.orange),
-          // B16.9 has no short radius elbow below NPS 1 (DN25) — show a dash,
-          // never a made-up number.
-          if (e.sr90 == null)
-            _Cell(
-              onTap: openDetails,
-              value: '—',
-              unit: context.tr(pl: 'brak', en: 'n/a'),
-              color: colors.muted,
-              copyable: false,
-            )
-          else
-            _Cell(
-                onTap: openDetails,
-                value: '${e.sr90}',
-                unit: 'mm',
-                color: colors.blue),
-          _Cell(
-              onTap: openDetails,
-              value: '${e.lr45}',
-              unit: 'mm',
-              color: colors.muted),
-        ],
-      ),
+      child: _stacked(context)
+          ? Column(children: [
+              Row(children: [
+                dn,
+                const SizedBox(width: 10),
+                Expanded(child: nps),
+                Icon(Icons.chevron_right, color: colors.muted)
+              ]),
+              const Divider(height: 16),
+              Row(children: [
+                _LegendChip(label: 'LR 90°', color: colors.orange),
+                _LegendChip(label: 'SR 90°', color: colors.blue),
+                _LegendChip(label: 'LR 45°', color: colors.muted),
+              ]),
+              Row(children: values),
+            ])
+          : Row(children: [
+              Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [dn, nps])),
+              ...values,
+            ]),
     );
   }
 }
@@ -335,7 +367,10 @@ class _Cell extends StatelessWidget {
     return Expanded(
       child: copyable
           ? CopyOnLongPress(
-              onTap: onTap, value: value, label: 'centre–face', child: body)
+              onTap: onTap,
+              value: value,
+              label: context.tr(pl: 'Oś–czoło', en: 'Centre–face'),
+              child: body)
           : body,
     );
   }

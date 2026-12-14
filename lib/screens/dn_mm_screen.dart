@@ -9,9 +9,11 @@ import '../i18n/app_language.dart';
 
 import '../data/nps_dn_od_r.dart';
 import '../domain/fitter/size_query.dart';
+import '../domain/fitter/pipe_size_lookup.dart' show odSeriesForDn;
 import '../utils/clipboard_helper.dart';
 import '../widgets/help_button.dart';
 import '../widgets/number_field.dart';
+import '../widgets/field_caption.dart';
 
 /// Short label of the dimensional series of an OD row.
 String _seriesLabel(BuildContext context, OdSeries s) => switch (s) {
@@ -67,19 +69,30 @@ class _DnMmScreenState extends State<DnMmScreen> {
       return kNpsTable.where((r) => (r.odMm - od).abs() <= 0.25).toList()
         ..sort((a, b) => (a.odMm - od).abs().compareTo((b.odMm - od).abs()));
     }
-    final digits = q.replaceFirst(RegExp(r'^dn\s*'), '');
-    final dn = int.tryParse(digits);
+    final dn =
+        markedDn(q) ?? (RegExp(r'^\d+$').hasMatch(q) ? int.tryParse(q) : null);
+    List<NpsRow> bySeries(List<NpsRow> rows) {
+      if (rows.length < 2 || rows.any((r) => r.dn != rows.first.dn)) {
+        return rows;
+      }
+      final order = odSeriesForDn(rows.first.dn).map((v) => v.odMm).toList();
+      return rows
+        ..sort(
+            (a, b) => order.indexOf(a.odMm).compareTo(order.indexOf(b.odMm)));
+    }
+
     if (dn != null) {
       final exact = kNpsTable.where((r) => r.dn == dn).toList();
-      if (exact.isNotEmpty) return exact;
+      if (exact.isNotEmpty) return bySeries(exact);
     }
-    final decimal = q.replaceAll(',', '.');
-    return kNpsTable
-        .where((r) =>
-            sizeQueryMatches(q, dn: r.dn, nps: r.nps) ||
-            r.odMm.toString().contains(decimal) ||
-            r.rMm.toString().contains(decimal))
-        .toList();
+    final radius = RegExp(r'^r\s*(\d+(?:[.,]\d+)?)\s*(?:mm)?$').firstMatch(q);
+    if (radius != null) {
+      final value = parseDecimal(radius[1]);
+      return kNpsTable.where((r) => r.rMm == value).toList();
+    }
+    return bySeries(kNpsTable
+        .where((r) => sizeQueryMatches(q, dn: r.dn, nps: r.nps, odMm: r.odMm))
+        .toList());
   }
 
   void _clear() => setState(() {
@@ -134,17 +147,8 @@ class _DnMmScreenState extends State<DnMmScreen> {
                         onSelected: (_) => _select(mode)),
                 ]),
                 const SizedBox(height: 8),
-                TextField(
-                  controller: _query,
-                  keyboardType: _mode == _SizeSearch.marking
-                      ? TextInputType.text
-                      : numberKeyboard(),
-                  inputFormatters: _mode == _SizeSearch.marking
-                      ? null
-                      : numberInputFormatters(),
-                  textInputAction: TextInputAction.search,
-                  decoration: InputDecoration(
-                    labelText: switch (_mode) {
+                FieldCaption(
+                    label: switch (_mode) {
                       _SizeSearch.marking => context.tr(
                           pl: 'Oznaczenie lub wymiar', en: 'Marking or size'),
                       _SizeSearch.diameter => context.tr(
@@ -153,17 +157,31 @@ class _DnMmScreenState extends State<DnMmScreen> {
                           pl: 'Obwód zmierzony taśmą',
                           en: 'Measured circumference'),
                     },
-                    hintText: switch (_mode) {
-                      _SizeSearch.marking => 'DN50, 2", 60.3',
-                      _SizeSearch.diameter => '60.3',
-                      _SizeSearch.circumference => '189.4',
-                    },
-                    suffixText: _mode == _SizeSearch.marking ? null : 'mm',
-                    prefixIcon: const Icon(Icons.search),
-                  ),
-                  onChanged: (_) => setState(() => _highlightedDn = null),
-                  onSubmitted: (_) => FocusScope.of(context).unfocus(),
-                ),
+                    builder: (caption, _) => TextField(
+                          controller: _query,
+                          keyboardType: _mode == _SizeSearch.marking
+                              ? TextInputType.text
+                              : numberKeyboard(),
+                          inputFormatters: _mode == _SizeSearch.marking
+                              ? null
+                              : numberInputFormatters(),
+                          textInputAction: TextInputAction.search,
+                          decoration: InputDecoration(
+                            labelText: caption,
+                            hintText: switch (_mode) {
+                              _SizeSearch.marking => context.tr(
+                                  pl: 'DN50, 2", Ø60,3', en: 'DN50, 2", Ø60.3'),
+                              _SizeSearch.diameter => '60.3',
+                              _SizeSearch.circumference => '189.4',
+                            },
+                            suffixText:
+                                _mode == _SizeSearch.marking ? null : 'mm',
+                            prefixIcon: const Icon(Icons.search),
+                          ),
+                          onChanged: (_) =>
+                              setState(() => _highlightedDn = null),
+                          onSubmitted: (_) => FocusScope.of(context).unfocus(),
+                        )),
                 if (_mode == _SizeSearch.circumference)
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
@@ -172,8 +190,8 @@ class _DnMmScreenState extends State<DnMmScreen> {
                             pl: 'Zmierz obwód rury bez izolacji.',
                             en: 'Measure around the bare pipe.')
                         : context.tr(
-                            pl: 'Średnica z pomiaru ≈ ${_measuredOd!.toStringAsFixed(2).replaceAll(".", ",")} mm',
-                            en: 'Measured outside diameter ≈ ${_measuredOd!.toStringAsFixed(2)} mm')),
+                            pl: 'Średnica z pomiaru ≈ ${_measuredOd!.toStringAsFixed(2).replaceAll(".", ",")}\u00a0mm',
+                            en: 'Measured outside diameter ≈ ${_measuredOd!.toStringAsFixed(2)}\u00a0mm')),
                   ),
                 if (_mode != _SizeSearch.marking &&
                     _query.text.isNotEmpty &&
@@ -192,8 +210,8 @@ class _DnMmScreenState extends State<DnMmScreen> {
                       padding: const EdgeInsets.symmetric(vertical: 24),
                       child: Text(_mode == _SizeSearch.marking
                           ? context.tr(
-                              pl: 'Brak wyników dla tego oznaczenia.',
-                              en: 'No matching marking.')
+                              pl: 'Brak wyników. Spróbuj DN50, Ø60,3 lub R 76.',
+                              en: 'No match. Try DN50, Ø60.3 or R 76.')
                           : context.tr(
                               pl: 'Brak wymiaru w tabeli w zakresie ±0,25 mm średnicy OD.',
                               en: 'No listed size within ±0.25 mm of the measured OD.'))),
@@ -205,77 +223,136 @@ class _DnMmScreenState extends State<DnMmScreen> {
 
   Widget _table(BuildContext context, List<NpsRow> rows) {
     String fmt(double v) => v.toStringAsFixed(v % 1 == 0 ? 0 : 2);
+    void details(NpsRow r) {
+      FocusScope.of(context).unfocus();
+      showFitterSizeSheet(
+        context,
+        title: 'DN ${r.dn} · NPS ${r.nps}',
+        subtitle: _seriesLabel(context, r.series),
+        readings: [
+          (
+            context.tr(
+                pl: 'Średnica zewnętrzna (OD)', en: 'Outside diameter (OD)'),
+            '${fmt(r.odMm)} mm'
+          ),
+          (
+            context.tr(pl: 'Promień kolana LR (R)', en: 'LR elbow radius (R)'),
+            '${fmt(r.rMm)} mm'
+          ),
+        ],
+        note: switch (r.series) {
+          OdSeries.en2 || OdSeries.en3 || OdSeries.other => context.tr(
+              pl: 'Promień jest orientacyjny dla tej serii. Sprawdź kartę kolana.',
+              en: 'The radius is indicative for this series. Check the elbow datasheet.'),
+          _ => null,
+        },
+      );
+    }
+
+    void copy(NpsRow r) {
+      copyToClipboard(
+        context,
+        '${r.nps}  DN${r.dn}  OD ${fmt(r.odMm)} mm  R ${r.hasB169Elbows ? '' : '≈ '}${fmt(r.rMm)} mm · ${_seriesLabel(context, r.series)}',
+        label: 'DN/OD',
+      );
+    }
+
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final compact = MediaQuery.sizeOf(context).width < 560 * scale;
+    String odText(NpsRow r) {
+      final number = r.odMm.toString().replaceFirst(RegExp(r'\.0$'), '');
+      return context.language == AppLanguage.pl
+          ? number.replaceAll('.', ',')
+          : number;
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        LayoutBuilder(
-            builder: (context, constraints) => SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minWidth: constraints.maxWidth),
-                    child: DataTable(
-                      columnSpacing: 18,
-                      showCheckboxColumn: false,
-                      columns: [
-                        const DataColumn(label: Text('NPS')),
-                        const DataColumn(label: Text('DN')),
-                        const DataColumn(label: Text('OD [mm]')),
-                        DataColumn(
-                            label: Text(context.tr(pl: 'Seria', en: 'Series'))),
-                        const DataColumn(label: Text('R [mm]')),
+        if (compact)
+          for (final r in rows)
+            Card(
+              margin: const EdgeInsets.symmetric(vertical: 4),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                key: ValueKey('pipe-od-${r.odMm}'),
+                onTap: () => details(r),
+                onLongPress: () => copy(r),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  child: Row(children: [
+                    Expanded(
+                        child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('DN${r.dn} · NPS ${r.nps}',
+                            style: Theme.of(context).textTheme.titleMedium),
+                        const SizedBox(height: 3),
+                        Text('Ø${odText(r)} mm',
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleMedium
+                                ?.copyWith(
+                                    color:
+                                        Theme.of(context).colorScheme.primary,
+                                    fontWeight: FontWeight.w700)),
+                        if (_mode == _SizeSearch.marking &&
+                            _query.text
+                                .trimLeft()
+                                .toLowerCase()
+                                .startsWith('r'))
+                          Text(
+                              'R ${r.hasB169Elbows ? '' : '≈ '}${fmt(r.rMm)} mm'),
+                        Text(_seriesLabel(context, r.series),
+                            style: Theme.of(context).textTheme.bodyMedium),
                       ],
-                      rows: [
-                        for (final r in rows)
-                          DataRow(
-                            selected: _highlightedDn == r.dn,
-                            onSelectChanged: (_) => showFitterSizeSheet(
-                              context,
-                              title: 'DN ${r.dn} · NPS ${r.nps}',
-                              subtitle: _seriesLabel(context, r.series),
-                              readings: [
-                                (
-                                  context.tr(
-                                      pl: 'Średnica zewnętrzna (OD)',
-                                      en: 'Outside diameter (OD)'),
-                                  '${fmt(r.odMm)} mm'
-                                ),
-                                (
-                                  context.tr(
-                                      pl: 'Promień kolana LR (R)',
-                                      en: 'LR elbow radius (R)'),
-                                  '${fmt(r.rMm)} mm'
-                                ),
+                    )),
+                    const Icon(Icons.chevron_right),
+                  ]),
+                ),
+              ),
+            )
+        else
+          LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: ConstrainedBox(
+                      constraints:
+                          BoxConstraints(minWidth: constraints.maxWidth),
+                      child: DataTable(
+                        columnSpacing: 18,
+                        showCheckboxColumn: false,
+                        columns: [
+                          const DataColumn(label: Text('NPS')),
+                          const DataColumn(label: Text('DN')),
+                          const DataColumn(label: Text('OD [mm]')),
+                          DataColumn(
+                              label:
+                                  Text(context.tr(pl: 'Seria', en: 'Series'))),
+                          const DataColumn(label: Text('R [mm]')),
+                        ],
+                        rows: [
+                          for (final r in rows)
+                            DataRow(
+                              selected: _highlightedDn == r.dn,
+                              onSelectChanged: (_) => details(r),
+                              // Long-press a reference row to copy it as a
+                              // single line (e.g. into a chat/SMS to a foreman).
+                              // copyToClipboard already fires Haptic.copied().
+                              onLongPress: () => copy(r),
+                              cells: [
+                                DataCell(Text(r.nps)),
+                                DataCell(Text(r.dn.toString())),
+                                DataCell(Text(fmt(r.odMm))),
+                                DataCell(Text(_seriesLabel(context, r.series))),
+                                DataCell(Text(fmt(r.rMm))),
                               ],
-                              note: switch (r.series) {
-                                OdSeries.en2 ||
-                                OdSeries.en3 ||
-                                OdSeries.other =>
-                                  context.tr(
-                                      pl: 'Promień jest orientacyjny dla tej serii. Sprawdź kartę kolana.',
-                                      en: 'The radius is indicative for this series. Check the elbow datasheet.'),
-                                _ => null,
-                              },
                             ),
-                            // Long-press a reference row to copy it as a
-                            // single line (e.g. into a chat/SMS to a foreman).
-                            // copyToClipboard already fires Haptic.copied().
-                            onLongPress: () => copyToClipboard(
-                              context,
-                              '${r.nps}  DN${r.dn}  OD ${fmt(r.odMm)} mm  R ${fmt(r.rMm)} mm · ${_seriesLabel(context, r.series)}',
-                              label: 'DN/OD',
-                            ),
-                            cells: [
-                              DataCell(Text(r.nps)),
-                              DataCell(Text(r.dn.toString())),
-                              DataCell(Text(fmt(r.odMm))),
-                              DataCell(Text(_seriesLabel(context, r.series))),
-                              DataCell(Text(fmt(r.rMm))),
-                            ],
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                )),
+                  )),
         ExpansionTile(
           tilePadding: const EdgeInsets.symmetric(horizontal: 4),
           title: Text(context.tr(

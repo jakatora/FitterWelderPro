@@ -6,6 +6,8 @@
 //  • ID = OD − 2t: DN50 Sch 40 → 60,3 − 7,82 = 52,48.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:cut_list_app/screens/dn_mm_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -28,7 +30,9 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('Sch', () {
-    testWidgets('wiersz DN ma nazwę dla czytnika, miejsce na dotyk i otwiera szczegóły', (tester) async {
+    testWidgets(
+        'wiersz DN ma nazwę dla czytnika, miejsce na dotyk i otwiera szczegóły',
+        (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -102,7 +106,9 @@ void main() {
   });
 
   group('Wymiary kolan', () {
-    testWidgets('wyszukiwanie i odczyt na telefonie poziomo z otwartą klawiaturą', (tester) async {
+    testWidgets(
+        'wyszukiwanie i odczyt na telefonie poziomo z otwartą klawiaturą',
+        (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(780, 360);
       tester.view.viewInsets = const FakeViewPadding(bottom: 165);
@@ -147,5 +153,148 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('Brak wyników'), findsOneWidget);
     });
+  });
+
+  for (final screen in [
+    const ElbowTakeoutScreen(),
+    const PipeScheduleScreen()
+  ]) {
+    testWidgets(
+        'NPS, OD i dokładny DN bez pomylenia rzędów ${screen.runtimeType}',
+        (tester) async {
+      await _big(tester);
+      await tester.pumpWidget(_app(screen));
+      await tester.pumpAndSettle();
+      final input = find.byType(TextField);
+      for (final q in [
+        'DN50',
+        'NPS 2',
+        '60,30',
+        'OD 60.3 mm',
+        'Ø60,3',
+        '⌀ 60,3 mm'
+      ]) {
+        await tester.enterText(input, q);
+        await tester.pumpAndSettle();
+        expect(find.byWidgetPredicate((w) => w is Text && w.data == 'DN50'),
+            findsOneWidget,
+            reason: q);
+        expect(find.text('DN500'), findsNothing, reason: q);
+      }
+      await tester.enterText(input, '1/2');
+      await tester.pumpAndSettle();
+      expect(find.text('DN15'), findsOneWidget);
+      expect(find.text('DN40'), findsNothing);
+      await tester.enterText(input, 'Ø60,31');
+      await tester.pumpAndSettle();
+      expect(find.text('DN50'), findsNothing);
+      expect(find.textContaining('Brak wyników'), findsOneWidget);
+    });
+  }
+
+  testWidgets('kolano 2 cale ma w szczegółach wymiary 3D i kopię z jednostkami',
+      (tester) async {
+    await _big(tester);
+    String? copied;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = call.arguments['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.pumpWidget(_app(const ElbowTakeoutScreen()));
+    await tester.enterText(find.byType(TextField), '2"');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('DN50'));
+    await tester.pumpAndSettle();
+    expect(find.text('152 mm'), findsOneWidget);
+    expect(find.text('63 mm'), findsOneWidget);
+    await tester.tap(find.text('Kopiuj zestawienie'));
+    await tester.pumpAndSettle();
+    expect(copied, contains('DN 50'));
+    expect(copied, contains('3D · 90°: 152 mm'));
+    expect(copied, contains('3D · 45°: 63 mm'));
+  });
+
+  testWidgets('wąski ekran pokazuje serię i OD, a promień nie jest średnicą',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(_app(const DnMmScreen()));
+    final field = find.byType(TextField);
+    await tester.enterText(field, 'Ø114,3');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('114,3 mm'), findsOneWidget);
+    expect(find.textContaining('ASME / EN s.1'), findsOneWidget);
+    expect(find.textContaining('DN80'), findsNothing);
+    expect(find.textContaining('DN100'), findsOneWidget);
+    await tester.tap(find.textContaining('DN100'));
+    await tester.pumpAndSettle();
+    expect(find.text('114.30 mm'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+    await tester.enterText(field, '1/2');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('DN15'), findsOneWidget);
+    expect(find.textContaining('DN40'), findsNothing);
+  });
+
+  testWidgets('masa DN50 Sch 40 i 40S, odtworzenie wyboru, powrót do ID',
+      (tester) async {
+    await _big(tester);
+    await tester.pumpWidget(_app(const PipeScheduleScreen()));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'NPS 2');
+    await tester.tap(find.text('kg/m'));
+    await tester.pumpAndSettle();
+    expect(find.text('5.4'), findsNWidgets(2));
+    await tester.tap(find.text('SS — B36.19M'));
+    await tester.pumpAndSettle();
+    expect(find.text('5.5'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(_app(const PipeScheduleScreen(initialDn: 50)));
+    await tester.pumpAndSettle();
+    expect(find.text('5.5'), findsOneWidget);
+    expect(find.textContaining('316/316L'), findsOneWidget);
+    await tester.tap(find.text('ID mm'));
+    await tester.pumpAndSettle();
+    expect(find.text('52.48'), findsOneWidget);
+    expect(find.text('DN500'), findsNothing);
+  });
+
+  testWidgets(
+      'R nie jest OD i skopiowany promień serii dodatkowej pozostaje orientacyjny',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    String? copied;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = call.arguments['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.pumpWidget(_app(const DnMmScreen()));
+    final field = find.byType(TextField);
+    await tester.enterText(field, 'R 142,5');
+    await tester.pumpAndSettle();
+    final row = find.byKey(const ValueKey('pipe-od-108.0'));
+    expect(row, findsOneWidget);
+    expect(find.textContaining('R ≈ 142.50 mm'), findsOneWidget);
+    await tester.longPress(row);
+    await tester.pumpAndSettle();
+    expect(copied, contains('R ≈ 142.50 mm'));
+    expect(copied, contains('EN s.3'));
+    await tester.enterText(field, 'Ø142,5');
+    await tester.pumpAndSettle();
+    expect(row, findsNothing);
   });
 }

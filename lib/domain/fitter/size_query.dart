@@ -24,12 +24,15 @@ double? parseNpsInches(String text) {
   if (t.isEmpty) return null;
   t = t.replaceAll(',', '.');
   // "1-1/2" / "1 1/2"
-  final mixed = RegExp(r'^(\d+)[\s-]+(\d+)\s*/\s*(\d+)$').firstMatch(t);
+  final mixed =
+      RegExp(r'^(\d+)(?:\s*-\s*|\s+)(\d+)\s*/\s*(\d+)$').firstMatch(t);
   if (mixed != null) {
     final whole = int.tryParse(mixed.group(1)!);
     final numerator = int.tryParse(mixed.group(2)!);
     final den = int.tryParse(mixed.group(3)!);
-    if (whole == null || numerator == null || den == null || den == 0) return null;
+    if (whole == null || numerator == null || den == null || den == 0) {
+      return null;
+    }
     return whole + numerator / den;
   }
   final frac = RegExp(r'^(\d+)\s*/\s*(\d+)$').firstMatch(t);
@@ -46,34 +49,64 @@ double? parseNpsInches(String text) {
   return null;
 }
 
-/// True when [query] names the pipe size [dn] / [nps] (empty query = all).
-bool sizeQueryMatches(String query, {required int dn, required String nps}) {
+/// An OD with a unit, diameter symbol or decimal separator never means a
+/// partial DN or an elbow radius. Do not select a neighbouring OD.
+final _outsideDiameter = RegExp(
+  r'^(?:(?:od|[ø⌀])\s*)?(\d+(?:[.,]\d+)?)\s*(?:mm)?$',
+);
+
+/// A table can prefer a complete DN while still supporting type-ahead for
+/// a prefix that has no exact row.
+int? markedDn(String query) {
+  final m =
+      RegExp(r'^dn\s*(\d+)$', caseSensitive: false).firstMatch(query.trim());
+  return m == null ? null : int.tryParse(m[1]!);
+}
+
+String _normaliseFraction(String q) {
+  const values = {
+    '½': '1/2',
+    '¼': '1/4',
+    '¾': '3/4',
+    '⅛': '1/8',
+    '⅜': '3/8',
+    '⅝': '5/8',
+    '⅞': '7/8'
+  };
+  return q
+      .replaceAll(RegExp('[‑–‐]'), '-')
+      .replaceAll('⁄', '/')
+      .replaceAllMapped(RegExp('[½¼¾⅛⅜⅝⅞]'), (m) => ' ${values[m[0]]}')
+      .trim();
+}
+
+bool sizeQueryMatches(String query,
+    {required int dn, required String nps, double? odMm}) {
   if (query.length > 256) return false;
   final q = query.trim().toLowerCase();
   if (q.isEmpty) return true;
-
-  // Inch notation → exact NPS comparison.
-  final inch = _inchSuffix.firstMatch(q);
-  if (inch != null) {
-    final valueText = inch.group(1)!;
-    // The outer suffix has already consumed the one allowed inch marker.
-    if (RegExp(r'''["″”']''').hasMatch(valueText)) return false;
-    final want = parseNpsInches(valueText);
+  if (q.startsWith('dn')) {
+    if (q == 'dn') return true;
+    final digits = markedDn(q);
+    return digits != null && '$dn'.startsWith('$digits');
+  }
+  final explicitNps = q.startsWith('nps');
+  final number = _normaliseFraction(explicitNps ? q.substring(3).trim() : q);
+  final inch = _inchSuffix.firstMatch(number);
+  if (explicitNps || inch != null || number.contains('/')) {
+    final text = inch?.group(1) ?? number;
+    if (RegExp(r'''["″”']''').hasMatch(text) || text.contains('--')) {
+      return false;
+    }
+    final want = parseNpsInches(text);
     final have = parseNpsInches(nps);
-    if (want == null || have == null) return false;
-    return (want - have).abs() < 1e-6;
+    return want != null && have != null && want == have;
   }
-  if (RegExp(r'''["″”']''').hasMatch(q)) return false;
-
-  // "DN 50" / "dn50" → substring on DN (live typing: DN5 → DN50, DN500).
-  final compact = q.replaceAll(RegExp(r'\s+'), '');
-  if (compact.startsWith('dn')) {
-    final digits = compact.substring(2);
-    if (digits.isEmpty) return true;
-    return '$dn'.startsWith(digits);
+  if (RegExp(r'^\d+$').hasMatch(q)) {
+    return '$dn'.contains(q) || nps.contains(q);
   }
-
-  // Plain text: DN substring or NPS text ("1 1/2", "3/4").
-  final npsText = nps.toLowerCase().replaceAll('"', '');
-  return '$dn'.contains(q) || npsText.contains(q);
+  final od = _outsideDiameter.firstMatch(q);
+  return od != null &&
+      odMm != null &&
+      double.tryParse(od[1]!.replaceAll(',', '.')) == odMm;
 }

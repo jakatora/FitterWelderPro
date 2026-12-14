@@ -41,6 +41,7 @@ class _PipeScheduleScreenState extends State<PipeScheduleScreen> {
 
   ScheduleView _view = ScheduleView.wall;
   bool _stainless = false;
+  bool _userChoseView = false;
   final _filter = TextEditingController();
 
   // Autosave view mode so a fitter checking kg/m for SS pipe doesn't have to
@@ -61,14 +62,14 @@ class _PipeScheduleScreenState extends State<PipeScheduleScreen> {
       _initialSchedule = initial;
       _stainless = kSchedulesStainless.contains(initial);
     }
-    _loadPrefs().catchError( (Object e, StackTrace s) {
+    _loadPrefs().catchError((Object e, StackTrace s) {
       debugPrint('PipeSchedule preferences: ${e.runtimeType}');
     });
   }
 
   Future<void> _loadPrefs() async {
     final prefs = await SharedPreferences.getInstance();
-    if (!mounted) return;
+    if (!mounted || _userChoseView) return;
     final view = prefs.getString(_kPrefView);
     final showMass = prefs.getBool(_kPrefShowMass); // pre-ID versions
     final stainless = prefs.getBool(_kPrefStainless);
@@ -88,10 +89,26 @@ class _PipeScheduleScreenState extends State<PipeScheduleScreen> {
   }
 
   Future<void> _savePrefs() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kPrefView, _view.name);
-    await prefs.setBool(_kPrefShowMass, _view == ScheduleView.mass);
-    await prefs.setBool(_kPrefStainless, _stainless);
+    _userChoseView = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = await Future.wait([
+        prefs.setString(_kPrefView, _view.name),
+        prefs.setBool(_kPrefShowMass, _view == ScheduleView.mass),
+        prefs.setBool(_kPrefStainless, _stainless),
+      ]);
+      if (saved.every((ok) => ok)) return;
+    } catch (_) {
+      // The reference table still works if device preferences are unavailable.
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+          content: Text(context.tr(
+        pl: 'Nie udało się zapamiętać widoku. Tabela nadal działa.',
+        en: 'Could not save your view. You can still use the table.',
+      ))));
   }
 
   @override
@@ -100,9 +117,15 @@ class _PipeScheduleScreenState extends State<PipeScheduleScreen> {
     super.dispose();
   }
 
-  List<PipeRow> get _rows => kPipeWalls
-      .where((r) => sizeQueryMatches(_q, dn: r.dn, nps: r.nps))
-      .toList();
+  List<PipeRow> get _rows {
+    final dn = markedDn(_q);
+    if (dn != null && kPipeWalls.any((r) => r.dn == dn)) {
+      return kPipeWalls.where((r) => r.dn == dn).toList();
+    }
+    return kPipeWalls
+        .where((r) => sizeQueryMatches(_q, dn: r.dn, nps: r.nps, odMm: r.od))
+        .toList();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -118,7 +141,8 @@ class _PipeScheduleScreenState extends State<PipeScheduleScreen> {
     final width = MediaQuery.sizeOf(context).width;
     final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
     final compact = width - 48 <
-        (80 + kMinInteractiveDimension * schedules.length) * scale.clamp(1.0, double.infinity);
+        (80 + kMinInteractiveDimension * schedules.length) *
+            scale.clamp(1.0, double.infinity);
     return Scaffold(
       appBar: workshopAppBar(
         context,
@@ -152,8 +176,7 @@ class _PipeScheduleScreenState extends State<PipeScheduleScreen> {
                               icon: const Icon(Icons.clear),
                             ),
                       hintText: context.tr(
-                          pl: 'Szukaj: DN50, 2", 2 cale, 100…',
-                          en: 'Search: DN50, 2", 2 in, 100…'),
+                          pl: 'DN50, 2", Ø60,3', en: 'DN50, 2", Ø60.3'),
                       isDense: true,
                     ),
                     onChanged: (v) => setState(() => _q = v),
@@ -292,11 +315,17 @@ class _PipeScheduleScreenState extends State<PipeScheduleScreen> {
     return switch (_view) {
       ScheduleView.wall => norm,
       ScheduleView.inside => '$norm · ID = OD − 2t',
-      ScheduleView.mass => _stainless
-          ? '$norm · ρ 8,0 kg/dm³ (316/316L)'
-          : '$norm · ρ 7,85 kg/dm³',
+      ScheduleView.mass => '$norm · ${_density(context, _stainless)}',
     };
   }
+}
+
+String _density(BuildContext context, bool stainless) {
+  final density = stainless ? kDensityStainless : kDensityCarbon;
+  final text = context.language == AppLanguage.pl
+      ? density.toString().replaceAll('.', ',')
+      : density.toString();
+  return 'ρ $text kg/dm³${stainless ? ' (316/316L)' : ''}';
 }
 
 String? _cellText(PipeRow row, String s, ScheduleView view, bool stainless) {
@@ -387,100 +416,134 @@ class _Row extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = fitterTableColors(context);
     void openDetails() {
-        final unit = view == ScheduleView.mass ? 'kg/m' : 'mm';
-        final quantity = switch (view) {
-          ScheduleView.wall => context.tr(pl: 'Grubość ścianki', en: 'Wall thickness'),
-          ScheduleView.inside => context.tr(pl: 'Średnica wewnętrzna', en: 'Inside diameter'),
-          ScheduleView.mass => context.tr(pl: 'Masa rury', en: 'Pipe mass'),
-        };
-        showFitterSizeSheet(context, title: 'DN ${row.dn} · NPS ${row.nps}"',
-          subtitle: '${stainless ? 'ASME B36.19M' : 'ASME B36.10M'} · OD ${row.od.toStringAsFixed(1)} mm · $quantity',
-          readings: [for (final s in schedules) ('Sch $s', switch (_cellText(row, s, view, stainless)) {
-            final value? => '$value $unit',
-            null => null,
-          })],
-        );
+      FocusScope.of(context).unfocus();
+      final unit = view == ScheduleView.mass ? 'kg/m' : 'mm';
+      final quantity = switch (view) {
+        ScheduleView.wall =>
+          context.tr(pl: 'Grubość ścianki', en: 'Wall thickness'),
+        ScheduleView.inside =>
+          context.tr(pl: 'Średnica wewnętrzna', en: 'Inside diameter'),
+        ScheduleView.mass => context.tr(pl: 'Masa rury', en: 'Pipe mass'),
+      };
+      showFitterSizeSheet(
+        context,
+        title: 'DN ${row.dn} · NPS ${row.nps}"',
+        subtitle:
+            '${stainless ? 'ASME B36.19M' : 'ASME B36.10M'} · OD ${row.od.toStringAsFixed(1)} mm · $quantity',
+        note: view == ScheduleView.mass ? _density(context, stainless) : null,
+        readings: [
+          for (final s in schedules)
+            (
+              'Sch $s',
+              switch (_cellText(row, s, view, stainless)) {
+                final value? => '$value $unit',
+                null => null,
+              }
+            )
+        ],
+      );
     }
 
     return FitterSizeRow(
-      semanticLabel: context.tr(pl: 'Wymiary rury DN ${row.dn}', en: 'DN ${row.dn} pipe dimensions'),
+      semanticLabel: context.tr(
+          pl: 'Wymiary rury DN ${row.dn}', en: 'DN ${row.dn} pipe dimensions'),
       margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
       onTap: openDetails,
-      child: compact ? Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(children: [
-            Expanded(child: CopyOnLongPress(
-              value: _rowSummary(row, schedules: schedules, view: view, stainless: stainless),
-              label: 'DN${row.dn}', onTap: openDetails,
-              child: Text('DN${row.dn}', style: TextStyle(
-                color: colors.text, fontSize: 16, fontWeight: FontWeight.w800)),
-            )),
-            Icon(Icons.chevron_right, color: colors.muted),
-          ]),
-          Text('OD ${row.od.toStringAsFixed(1)} mm', style: TextStyle(color: colors.muted)),
-          const SizedBox(height: 6),
-          Wrap(spacing: 14, runSpacing: 6, children: [
-            for (final schedule in schedules)
-              if (_cellText(row, schedule, view, stainless) case final value?)
-                CopyOnLongPress(value: value, label: 'DN${row.dn} Sch $schedule', onTap: openDetails,
-                  child: Text('Sch $schedule · $value ${view == ScheduleView.mass ? 'kg/m' : 'mm'}',
-                    style: TextStyle(color: colors.blue, fontWeight: FontWeight.w600))),
-          ]),
-        ],
-      ) : Row(
-        children: [
-          SizedBox(
-            width: 70,
-            // Long-press the DN/OD cell to copy the whole row as one line.
-            child: CopyOnLongPress(
-              onTap: openDetails,
-              value: _rowSummary(row,
-                  schedules: schedules, view: view, stainless: stainless),
-              label: 'DN${row.dn}',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('DN${row.dn}',
-                      style: TextStyle(
-                          color: colors.text,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w800)),
-                  Text('Ø ${row.od.toStringAsFixed(1)}',
-                      style: TextStyle(color: colors.muted, fontSize: 10)),
-                ],
-              ),
-            ),
-          ),
-          ...schedules.map((s) {
-            final txt = _cellText(row, s, view, stainless);
-            if (txt == null) {
-              return Expanded(
-                child: Text('—',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: colors.muted, fontSize: 12)),
-              );
-            }
-            return Expanded(
-              child: CopyOnLongPress(
-                onTap: openDetails,
-                value: txt,
-                label: 'DN${row.dn} Sch $s',
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Text(txt,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          color: colors.blue,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700)),
+      child: compact
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Expanded(
+                      child: CopyOnLongPress(
+                    value: _rowSummary(row,
+                        schedules: schedules, view: view, stainless: stainless),
+                    label: 'DN${row.dn}',
+                    onTap: openDetails,
+                    child: Text('DN${row.dn}',
+                        style: TextStyle(
+                            color: colors.text,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800)),
+                  )),
+                  Icon(Icons.chevron_right, color: colors.muted),
+                ]),
+                Text('NPS ${row.nps}" · OD ${row.od.toStringAsFixed(1)} mm',
+                    style: TextStyle(color: colors.muted)),
+                if (view == ScheduleView.mass)
+                  Text(_density(context, stainless),
+                      style: TextStyle(color: colors.muted)),
+                const SizedBox(height: 6),
+                Wrap(spacing: 14, runSpacing: 6, children: [
+                  for (final schedule in schedules)
+                    if (_cellText(row, schedule, view, stainless)
+                        case final value?)
+                      CopyOnLongPress(
+                          value: value,
+                          label: 'DN${row.dn} Sch $schedule',
+                          onTap: openDetails,
+                          child: Text(
+                              'Sch $schedule · $value ${view == ScheduleView.mass ? 'kg/m' : 'mm'}',
+                              style: TextStyle(
+                                  color: colors.blue,
+                                  fontWeight: FontWeight.w600))),
+                ]),
+              ],
+            )
+          : Row(
+              children: [
+                SizedBox(
+                  width: 70,
+                  // Long-press the DN/OD cell to copy the whole row as one line.
+                  child: CopyOnLongPress(
+                    onTap: openDetails,
+                    value: _rowSummary(row,
+                        schedules: schedules, view: view, stainless: stainless),
+                    label: 'DN${row.dn}',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('DN${row.dn}',
+                            style: TextStyle(
+                                color: colors.text,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800)),
+                        Text('Ø ${row.od.toStringAsFixed(1)}',
+                            style:
+                                TextStyle(color: colors.muted, fontSize: 10)),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
-            );
-          }),
-        ],
-      ),
+                ...schedules.map((s) {
+                  final txt = _cellText(row, s, view, stainless);
+                  if (txt == null) {
+                    return Expanded(
+                      child: Text('—',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: colors.muted, fontSize: 12)),
+                    );
+                  }
+                  return Expanded(
+                    child: CopyOnLongPress(
+                      onTap: openDetails,
+                      value: txt,
+                      label: 'DN${row.dn} Sch $s',
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Text(txt,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                color: colors.blue,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+                  );
+                }),
+              ],
+            ),
     );
   }
 }

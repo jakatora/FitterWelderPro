@@ -25,16 +25,33 @@ void main() {
   });
   test('oversized and non-finite inch inputs are safely rejected', () {
     final digits = '9' * 400;
-    for (final q in ['$digits/2', '1/$digits', '$digits 1/2', digits,
-      '99999999999999999999/2', '1/99999999999999999999', '1/0']) {
+    for (final q in [
+      '$digits/2',
+      '1/$digits',
+      '$digits 1/2',
+      digits,
+      '99999999999999999999/2',
+      '1/99999999999999999999',
+      '1/0'
+    ]) {
       expect(parseNpsInches(q), isNull, reason: q);
       expect(sizeQueryMatches('$q"', dn: 50, nps: '2"'), isFalse, reason: q);
     }
     expect(parseNpsInches('1 1/2'), 1.5);
   });
-  test('embedded or repeated inch marks cannot turn a typo into another size', () {
-    for (final q in ['1"2"', '1″2"', '1”2"', '1" 1/2"', '2""',
-      '1"2', '1″2', '1”2', '"2']) {
+  test('embedded or repeated inch marks cannot turn a typo into another size',
+      () {
+    for (final q in [
+      '1"2"',
+      '1″2"',
+      '1”2"',
+      '1" 1/2"',
+      '2""',
+      '1"2',
+      '1″2',
+      '1”2',
+      '"2'
+    ]) {
       expect(_hits(q), isEmpty, reason: q);
       expect(parseNpsInches(q), isNull, reason: q);
     }
@@ -43,8 +60,20 @@ void main() {
   });
 
   test('2" / 2 cale / 2 cali / 2 in → tylko NPS 2 (DN50)', () {
-    for (final q in ['2"', '2 "', '2 cale', '2 cali', '2 cala', '2cal', '2 in',
-        '2in', '2 inch', "2''", '2″', '2”']) {
+    for (final q in [
+      '2"',
+      '2 "',
+      '2 cale',
+      '2 cali',
+      '2 cala',
+      '2cal',
+      '2 in',
+      '2in',
+      '2 inch',
+      "2''",
+      '2″',
+      '2”'
+    ]) {
       expect(_hits(q), [50], reason: q);
     }
   });
@@ -73,5 +102,39 @@ void main() {
   test('NPS zapisany ze znakiem cala w danych też pasuje', () {
     expect(sizeQueryMatches('2"', dn: 50, nps: '2"'), isTrue);
     expect(sizeQueryMatches('3"', dn: 50, nps: '2"'), isFalse);
+  });
+
+  test('ułamek i jawny NPS wybierają jeden rozmiar', () {
+    for (final q in ['1/2', '1 / 2', '½', 'NPS ½', 'NPS 1/2"']) {
+      expect(_hits(q), [15], reason: q);
+    }
+    for (final q in [
+      '1-1/2',
+      '1 1/2',
+      '1½',
+      '1 ½"',
+      'NPS 1,5',
+      'NPS1-1/2',
+      '1‑1/2″'
+    ]) {
+      expect(_hits(q), [40], reason: q);
+    }
+    expect(_hits('NPS 2'), [50]);
+    expect(_hits('NPS 3½'), [90]);
+    expect(_hits('NPS 1¼'), [32]);
+    expect(_hits('¾'), [20]);
+    for (final q in [
+      'NPS 2""',
+      'NPS 1/0',
+      'NPS 1--1/2',
+      '1--1/2"',
+      '1/2/3',
+      'NPS -2',
+      '1"/2',
+      '1"2',
+      'DN 1 5'
+    ]) {
+      expect(_hits(q), isEmpty, reason: q);
+    }
   });
 }
