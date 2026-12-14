@@ -21,6 +21,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:cut_list_app/i18n/app_language.dart';
@@ -31,8 +32,7 @@ Widget _app(Widget child) => AppLanguageScope(
       child: MaterialApp(home: child),
     );
 
-Finder _field(String label, {required bool readOnly}) =>
-    find.byWidgetPredicate(
+Finder _field(String label, {required bool readOnly}) => find.byWidgetPredicate(
       (w) =>
           w is TextField &&
           w.decoration?.labelText == label &&
@@ -68,7 +68,11 @@ const _cut = 'Rura do cięcia';
 
 Future<void> _pickDn(WidgetTester tester, String item) async {
   await _tap(tester, find.byType(DropdownButtonFormField<int>));
-  // The open menu is a scrollable list of all 20 DNs — bring the item in.
+  // The menu builds off-screen DNs lazily.
+  if (find.text(item).evaluate().isEmpty) {
+    await tester.scrollUntilVisible(find.text(item), 150,
+        scrollable: find.byType(Scrollable).last);
+  }
   await tester.ensureVisible(find.text(item).last);
   await tester.pumpAndSettle();
   await tester.tap(find.text(item).last);
@@ -76,6 +80,122 @@ Future<void> _pickDn(WidgetTester tester, String item) async {
 }
 
 void main() {
+  testWidgets('powrót z pomiaru wymaga decyzji i zachowuje T1 po anulowaniu',
+      (tester) async {
+    await tester.pumpWidget(_app(Builder(
+        builder: (context) => Scaffold(
+            body: TextButton(
+                onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                        builder: (_) => const RollingOffsetScreen())),
+                child: const Text('Otwórz'))))));
+    await _tap(tester, find.text('Otwórz'));
+    await _pickDn(tester, 'Własne T1 i T2');
+    await _enter(tester, 'Zabudowa T1', '63,25');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('Wróć do edycji'));
+    expect(find.text('63,25'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('Porzuć'));
+    expect(find.text('Otwórz'), findsOneWidget);
+    expect(find.byType(RollingOffsetScreen), findsNothing);
+  });
+
+  testWidgets('błędna szczelina nie pozostawia częściowo poprawnego wyniku',
+      (tester) async {
+    await tester.pumpWidget(_app(const RollingOffsetScreen()));
+    await _enter(tester, _rise, '300');
+    await _enter(tester, _spread, '400');
+    await _pickDn(tester, 'DN100 (4")');
+    await _enter(tester, 'Szczelina spoiny (mm)', '3');
+    await _tap(tester, find.text('OBLICZ'));
+    expect(_result(tester, _cut), '573.1');
+    for (final value in ['−2', '2,,5', '9' * 308]) {
+      await _enter(tester, 'Szczelina spoiny (mm)', value);
+      await _tap(tester, find.text('OBLICZ'));
+      expect(_result(tester, _travel), isEmpty);
+      expect(find.byKey(const ValueKey('rolling-copy')), findsNothing);
+    }
+  });
+
+  testWidgets('mierzone zabudowy, dwie szczeliny, kopia i zmiana wymiaru',
+      (tester) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    String? copied;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = call.arguments['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.pumpWidget(_app(const RollingOffsetScreen()));
+    await _enter(tester, _rise, '300');
+    await _enter(tester, _spread, '400');
+    await _pickDn(tester, 'Własne T1 i T2');
+    await _enter(tester, 'Zabudowa T1', '63,25');
+    await _tap(tester, find.text('OBLICZ'));
+    expect(_result(tester, _travel), isEmpty);
+    await _enter(tester, 'Zabudowa T2', '65,75');
+    await _enter(tester, 'Szczelina spoiny (mm)', '2,5');
+    await _tap(tester, find.text('OBLICZ'));
+    expect(_result(tester, _cut), '573.1');
+    await _tap(tester, find.byKey(const ValueKey('rolling-copy')));
+    expect(copied, contains('T1 63,25 mm'));
+    expect(copied, contains('T2 65,75 mm'));
+    expect(copied, contains('2 × 2,5 mm'));
+    expect(copied, contains('573,1 mm'));
+    expect(copied, isNot(contains('DN')));
+    tester.widget<TextField>(_field(_rise, readOnly: false)).controller!.text =
+        '620';
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('rolling-copy')), findsNothing);
+    expect(_result(tester, _travel), isEmpty);
+  });
+
+  testWidgets('kąt 37,5° używa połowy 18,75° i zmiana na ujemny czyści wynik',
+      (tester) async {
+    await tester.pumpWidget(_app(const RollingOffsetScreen()));
+    await _tap(tester, find.text('Inny'));
+    await _enter(tester, 'Kąt kolana (°)', '37,5');
+    await _enter(tester, _rise, '0');
+    await _enter(tester, _spread, '700');
+    await _pickDn(tester, 'DN100 (4")');
+    await _tap(tester, find.text('OBLICZ'));
+    expect(find.textContaining('tan(18,75°)'), findsOneWidget);
+    expect(_result(tester, _cut), '1046.7');
+    await _enter(tester, 'Kąt kolana (°)', '-30');
+    expect(_result(tester, _travel), isEmpty);
+    await _tap(tester, find.text('OBLICZ'));
+    expect(_result(tester, _travel), isEmpty);
+  });
+
+  testWidgets(
+      'przy zbyt krótkim odcinku pokazuje niedobór i blokuje kopiowanie cięcia',
+      (tester) async {
+    await tester.pumpWidget(_app(const RollingOffsetScreen()));
+    await _tap(tester, find.text('Inny'));
+    await _enter(tester, 'Kąt kolana (°)', '90');
+    await _enter(tester, _rise, '0');
+    await _enter(tester, _spread, '300');
+    await _pickDn(tester, 'DN100 (4")');
+    await _enter(tester, 'Szczelina spoiny (mm)', '3');
+    await _tap(tester, find.text('OBLICZ'));
+    expect(find.textContaining('Brakuje 10 mm'), findsOneWidget);
+    for (final value in ['300', '310', '310,04']) {
+      await _enter(tester, _spread, value);
+      await _tap(tester, find.text('OBLICZ'));
+      expect(_result(tester, _cut), isEmpty);
+      expect(find.byKey(const ValueKey('rolling-copy')), findsNothing);
+    }
+    await _tap(tester, find.byIcon(Icons.refresh));
+    expect(find.text('DN100 (4")'), findsNothing);
+    expect(_field('Szczelina spoiny (mm)', readOnly: false), findsNothing);
+  });
+
   group('czyste funkcje', () {
     test('obrót od pionu atan(Spread/Rise): 250/600 → 67,38°', () {
       expect(rollFromVerticalDeg(250, 600),
@@ -85,8 +205,7 @@ void main() {
     });
 
     test('długość cięcia = travel − 2T − 2·szczelina', () {
-      expect(
-          rollingCutLengthMm(travelMm: 707.107, takeoutMm: 64, gapMm: 3),
+      expect(rollingCutLengthMm(travelMm: 707.107, takeoutMm: 64, gapMm: 3),
           closeTo(573.107, 1e-9));
     });
   });
@@ -107,8 +226,8 @@ void main() {
   testWidgets('250/600/30° → Travel 1300.0, obrót 22.6° od poziomu',
       (tester) async {
     await tester.pumpWidget(_app(const RollingOffsetScreen()));
-    await _tap(tester, find.ancestor(
-        of: find.text('30°'), matching: find.byType(InkWell)));
+    await _tap(tester,
+        find.ancestor(of: find.text('30°'), matching: find.byType(InkWell)));
     await _enter(tester, _rise, '250');
     await _enter(tester, _spread, '600');
     await _tap(tester, find.text('OBLICZ'));
@@ -117,7 +236,8 @@ void main() {
     expect(_result(tester, _rollH), '22.6');
   });
 
-  testWidgets('jedna płaszczyzna: jawne 0 działa, brak pomiaru wymaga wpisu', (tester) async {
+  testWidgets('jedna płaszczyzna: jawne 0 działa, brak pomiaru wymaga wpisu',
+      (tester) async {
     await tester.pumpWidget(_app(const RollingOffsetScreen()));
     await _enter(tester, _rise, '0');
     await _enter(tester, _spread, '400');
@@ -146,7 +266,8 @@ void main() {
     expect(find.textContaining('tab. 6.1-1'), findsOneWidget);
   });
 
-  testWidgets('zbyt mała odsadzka nie podaje ujemnej rury do skopiowania', (tester) async {
+  testWidgets('zbyt mała odsadzka nie podaje ujemnej rury do skopiowania',
+      (tester) async {
     await tester.pumpWidget(_app(const RollingOffsetScreen()));
     await _enter(tester, _rise, '30');
     await _enter(tester, _spread, '40');
@@ -155,15 +276,16 @@ void main() {
     expect(_result(tester, _travel), '70.7');
     expect(_result(tester, _cut), isEmpty);
     expect(find.textContaining('Kolana nachodzą'), findsOneWidget);
-    final copy = find.descendant(of: _field(_cut, readOnly: true), matching: find.byType(IconButton));
+    final copy = find.descendant(
+        of: _field(_cut, readOnly: true), matching: find.byType(IconButton));
     expect(tester.widget<IconButton>(copy).onPressed, isNull);
   });
 
   testWidgets('DN100, 30° → T = 152·tan15° = 40.7, cięcie 1218.5',
       (tester) async {
     await tester.pumpWidget(_app(const RollingOffsetScreen()));
-    await _tap(tester, find.ancestor(
-        of: find.text('30°'), matching: find.byType(InkWell)));
+    await _tap(tester,
+        find.ancestor(of: find.text('30°'), matching: find.byType(InkWell)));
     await _enter(tester, _rise, '250');
     await _enter(tester, _spread, '600');
     await _pickDn(tester, 'DN100 (4")');

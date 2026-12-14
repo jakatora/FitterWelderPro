@@ -94,6 +94,19 @@ const _angles = <double>[
 ];
 
 void main() {
+  test('zmierzone kształtki + dwie szczeliny, przepełnienie nie daje wyniku',
+      () {
+    expect(
+        rollingCutLengthMm(
+            travelMm: 700,
+            takeoutMm: 63.25,
+            secondTakeoutMm: 65.75,
+            gapMm: 2.5),
+        566);
+    expect(rollingOffsetCut(travelMm: 700, angleDeg: 45, dn: 100, gapMm: 1e308),
+        isNull);
+  });
+
   group('wartości referencyjne', () {
     test('rise 300 / spread 400 / 45° (przykład ekranu)', () {
       final r = rollingOffset(riseMm: 300, spreadMm: 400, angleDeg: 45)!;
@@ -227,11 +240,14 @@ void main() {
     });
   });
 
-  test('zgodność z dawnym ekranem poza nowymi przypadkami jednej płaszczyzny', () {
+  test('zgodność z dawnym ekranem poza nowymi przypadkami jednej płaszczyzny',
+      () {
     for (final rise in _sizes) {
       for (final spread in _sizes) {
         if ((rise == 0 && spread.isFinite && spread > 0) ||
-            (spread == 0 && rise.isFinite && rise > 0)) continue;
+            (spread == 0 && rise.isFinite && rise > 0)) {
+          continue;
+        }
         for (final angle in _angles) {
           expect(
               _tuple(rollingOffset(

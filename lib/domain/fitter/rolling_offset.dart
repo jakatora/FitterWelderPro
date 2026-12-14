@@ -27,13 +27,14 @@ double rollFromVerticalDeg(double rise, double spread) =>
     math.atan2(spread, rise) * 180.0 / math.pi;
 
 /// Pipe to cut between the two offset elbows:
-/// Travel − 2 × take-out − 2 × weld gap.
+/// Travel − T1 − T2 − two root gaps. If T2 is omitted both take-outs are equal.
 double rollingCutLengthMm({
   required double travelMm,
   required double takeoutMm,
+  double? secondTakeoutMm,
   double gapMm = 0,
 }) =>
-    travelMm - 2.0 * takeoutMm - 2.0 * gapMm;
+    travelMm - (takeoutMm + (secondTakeoutMm ?? takeoutMm)) - 2.0 * gapMm;
 
 /// Above this multiplier (a very shallow elbow: tiny sin θ) the screen warns
 /// the fitter to re-check the angle — Travel grows huge.
@@ -95,7 +96,11 @@ RollingOffsetResult? rollingOffset({
   required double spreadMm,
   required double angleDeg,
 }) {
-  if (!riseMm.isFinite || !spreadMm.isFinite || riseMm < 0 || spreadMm < 0 || (riseMm == 0 && spreadMm == 0)) {
+  if (!riseMm.isFinite ||
+      !spreadMm.isFinite ||
+      riseMm < 0 ||
+      spreadMm < 0 ||
+      (riseMm == 0 && spreadMm == 0)) {
     return null;
   }
   if (!rollingOffsetAngleValid(angleDeg)) return null;
@@ -159,12 +164,10 @@ RollingOffsetCut? rollingOffsetCut({
   final t = b169ElbowTakeout(
       dn: dn, type: ElbowRadiusType.long15D, angleDeg: angleDeg);
   if (t == null) return null;
-  return RollingOffsetCut(
-    takeout: t,
-    gapMm: gapMm,
-    cutMm:
-        rollingCutLengthMm(travelMm: travelMm, takeoutMm: t.mm, gapMm: gapMm),
-  );
+  final length =
+      rollingCutLengthMm(travelMm: travelMm, takeoutMm: t.mm, gapMm: gapMm);
+  if (!length.isFinite) return null;
+  return RollingOffsetCut(takeout: t, gapMm: gapMm, cutMm: length);
 }
 
 /// Complete assistant/native input, validated before any controller changes.

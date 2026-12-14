@@ -28,7 +28,6 @@ class RollingOffsetScreen extends StatefulWidget {
 }
 
 class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
-
   final _riseController = TextEditingController();
   final _spreadController = TextEditingController();
 
@@ -40,12 +39,44 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
   final _rollHController = TextEditingController();
 
   // Optional cut length: B16.9 LR elbow size + weld gap.
+  // Null = geometry only. Catalogue diameters are strictly positive.
+  static const _measured = 0;
   int? _dn;
+  final _first = TextEditingController();
+  final _second = TextEditingController();
+  final _resultsKey = GlobalKey();
+  ({
+    double first,
+    double second,
+    double gap,
+    double length,
+    ElbowTakeoutResult? source
+  })? _cut;
+  bool get _hasCut => _cutController.text.isNotEmpty;
+
+  @override
+  void initState() {
+    super.initState();
+    for (final input in [
+      _first,
+      _second,
+      _gapController,
+      _riseController,
+      _spreadController,
+      _customAngleController
+    ]) {
+      var last = input.text;
+      input.addListener(() {
+        if (input.text == last) return;
+        last = input.text;
+        setState(_clearComputed);
+      });
+    }
+  }
+
   final _gapController = TextEditingController();
   final _takeoutController = TextEditingController();
   final _cutController = TextEditingController();
-  String? _takeoutSource;
-  bool _cutNegative = false;
 
   String _selectedAngle = '45';
   final _customAngleController = TextEditingController();
@@ -64,8 +95,7 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
     _rollHController.clear();
     _takeoutController.clear();
     _cutController.clear();
-    _takeoutSource = null;
-    _cutNegative = false;
+    _cut = null;
     _showMultiplierWarning = false;
     _lastCalculation = null;
   }
@@ -87,10 +117,18 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
         context.tr(
             pl: 'Odległość między punktami przecięcia osi kolan:\n$offset / sin(${guideNumber(angle)}°) = $travel mm',
             en: 'Distance between the elbow centreline intersection points:\n$offset / sin(${guideNumber(angle)}°) = $travel mm'),
+        if (_cut case final cut?) ...[
+          context.tr(
+              pl: 'Od rozstawu osi odejmij zabudowy obu kolan i dwie szczeliny.',
+              en: 'Deduct both elbow take-outs and both weld gaps from Travel.'),
+          'Travel − T1 − T2 − 2 × g\n'
+              '${_local(travel)} − ${_local(cut.first.toStringAsFixed(2))} − ${_local(cut.second.toStringAsFixed(2))} − 2 × ${_num(cut.gap)} '
+              '${_hasCut ? '≈ ${_local(_cutController.text)} mm' : context.tr(pl: '(brak wstawki)', en: '(no insert)')}',
+        ],
       ],
       caution: context.tr(
-          pl: 'Travel nie jest długością cięcia ani długością kolana. Przed cięciem uwzględnij zabudowy obu kształtek, sposób wymiarowania i szczeliny z dokumentacji projektu. Obliczenia używają pełnej precyzji; prezentowane liczby są zaokrąglone.',
-          en: 'Travel is not a cut length or an elbow length. Before cutting, account for both fitting take-outs, dimension references and gaps from the project documentation. Calculations use full precision; displayed numbers are rounded.'),
+          pl: 'Travel nie jest długością cięcia ani długością kolana. Przed cięciem uwzględnij zabudowy obu kształtek, sposób wymiarowania i szczeliny z dokumentacji projektu. Obliczenia używają pełnej precyzji. Widoczne liczby są zaokrąglone.',
+          en: 'Travel is not a cut length or an elbow length. Before cutting, account for both fitting take-outs, dimension references and gaps from the project documentation. Calculations use full precision. Displayed numbers are rounded.'),
     );
   }
 
@@ -106,6 +144,8 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
       _customAngleController.clear();
       _clearComputed();
       _gapController.clear();
+      _first.clear();
+      _second.clear();
       _dn = null;
       _selectedAngle = '45';
     });
@@ -123,16 +163,9 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
   //   Travel      = 500 × 1.4142 = 707.1mm
   //   Run         = 500/tan(45°) = 500mm
   void _calculate() {
-    // Wipe stale result fields BEFORE the validation early-returns. Without
-    // this, a fitter who computed pipe A, then mistypes Rise on pipe B and
-    // hits CALCULATE still sees the stale 707.1 in the Travel field — copies
-    // it to the saw, cuts pipe to the wrong length.
-    //
-    // P0r-05: the clears alone are silently invisible on the validation
-    // early-return paths because no setState fires — the copy IconButton
-    // stays "enabled" against now-empty controllers. setState here rebuilds
-    // the enable-state and also exposes the cleared form factor when the
-    // user fixes the validation error.
+    // Invalidate all outputs together, including on early validation returns.
+    FocusScope.of(context).unfocus();
+    ScaffoldMessenger.of(context).clearSnackBars();
     setState(_clearComputed);
 
     final rise = _parse(_riseController.text);
@@ -141,7 +174,11 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
         ? _parse(_customAngleController.text)
         : _parse(_selectedAngle);
 
-    if (!rise.isFinite || !spread.isFinite || rise < 0 || spread < 0 || (rise == 0 && spread == 0)) {
+    if (!rise.isFinite ||
+        !spread.isFinite ||
+        rise < 0 ||
+        spread < 0 ||
+        (rise == 0 && spread == 0)) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Row(
           children: [
@@ -190,6 +227,55 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
       return;
     }
 
+    // Validate the full job before any value can be copied.
+    final dn = _dn;
+    if (dn != null) {
+      final gap = _gapController.text.trim().isEmpty
+          ? 0.0
+          : _parse(_gapController.text);
+      if (!gap.isFinite || gap < 0 || !(2 * gap).isFinite) {
+        _warn(context.tr(
+            pl: 'Podaj poprawną szczelinę spoiny od 0 mm.',
+            en: 'Enter a valid root gap of at least 0 mm.'));
+        return;
+      }
+      final catalog = dn == _measured
+          ? null
+          : rollingOffsetCut(
+              travelMm: result.travelMm,
+              angleDeg: angleDeg,
+              dn: dn,
+              gapMm: gap);
+      if (dn != _measured && catalog == null) {
+        _warn(context.tr(
+            pl: 'Brak zabudowy dla tego DN i kąta.',
+            en: 'No take-out available for this DN and angle.'));
+        return;
+      }
+      final first = catalog?.takeout.mm ?? _parse(_first.text);
+      final second = catalog?.takeout.mm ?? _parse(_second.text);
+      final length = catalog?.cutMm ??
+          rollingCutLengthMm(
+              travelMm: result.travelMm,
+              takeoutMm: first,
+              secondTakeoutMm: second,
+              gapMm: gap);
+      if (first <= 0 || second <= 0 || !length.isFinite) {
+        _warn(context.tr(
+            pl: 'Podaj dodatnie zabudowy obu kolan w mm.',
+            en: 'Enter positive take-outs for both elbows in mm.'));
+        return;
+      }
+      _cut = (
+        first: first,
+        second: second,
+        gap: gap,
+        length: length,
+        source: catalog?.takeout
+      );
+      if (catalog != null) _takeoutController.text = first.toStringAsFixed(1);
+      if (length >= 0.05) _cutController.text = length.toStringAsFixed(1);
+    }
     _trueOffsetController.text = result.trueOffsetMm.toStringAsFixed(1);
     _multiplierController.text = result.multiplier.toStringAsFixed(4);
     _travelController.text = result.travelMm.toStringAsFixed(1);
@@ -197,53 +283,86 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
     _rollVController.text = result.rollFromVerticalDeg.toStringAsFixed(1);
     _rollHController.text = result.rollFromHorizontalDeg.toStringAsFixed(1);
 
-    // Optional: cut length from the ASME B16.9 LR elbow take-out.
-    final dn = _dn;
-    if (dn != null) {
-      final gap = _gapController.text.trim().isEmpty
-          ? 0.0
-          : parseDecimal(_gapController.text);
-      if (gap == null || gap < 0) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(context.tr(
-                pl: 'Podaj szczelinę spoiny co najmniej 0 mm.',
-                en: 'Enter a weld root gap of at least 0 mm.'))));
-        return;
-      }
-      final cut = rollingOffsetCut(
-          travelMm: result.travelMm, angleDeg: angleDeg, dn: dn, gapMm: gap);
-      if (cut != null) {
-        final t = cut.takeout;
-        _takeoutController.text = t.mm.toStringAsFixed(1);
-        _cutController.text = cut.elbowsOverlap ? '' : cut.cutMm.toStringAsFixed(1);
-        _cutNegative = cut.elbowsOverlap;
-        final half = (angleDeg / 2).toStringAsFixed(angleDeg % 2 == 0 ? 0 : 1);
-        _takeoutSource = switch (t.basis) {
-          TakeoutBasis.tableA90 => context.tr(
-              pl: 'ASME B16.9 tab. 6.1-1: kolano 90° LR DN$dn — A = ${t.a90Mm} mm',
-              en: 'ASME B16.9 Table 6.1-1: 90° LR elbow DN$dn — A = ${t.a90Mm} mm'),
-          TakeoutBasis.tableB45 => context.tr(
-              pl: 'ASME B16.9 tab. 6.1-1: kolano 45° LR DN$dn — B = ${t.mm.toStringAsFixed(0)} mm',
-              en: 'ASME B16.9 Table 6.1-1: 45° LR elbow DN$dn — B = ${t.mm.toStringAsFixed(0)} mm'),
-          TakeoutBasis.segment => context.tr(
-              pl: 'ASME B16.9 §6.2.4 (segment kolana 90° LR DN$dn): A × tan(θ/2) = ${t.a90Mm} × tan($half°)',
-              en: 'ASME B16.9 §6.2.4 (segment of a 90° LR elbow DN$dn): A × tan(θ/2) = ${t.a90Mm} × tan($half°)'),
-        };
-      }
-    }
-
     setState(() {
       _showMultiplierWarning = result.multiplierWarning;
       _lastCalculation = (rise, spread, angleDeg);
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _resultsKey.currentContext;
+      if (target != null && _lastCalculation != null) {
+        Scrollable.ensureVisible(target,
+            alignment: 0,
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOut);
+      }
+    });
   }
 
-  // Dirty when fitter has typed Rise/Spread/custom-angle but not yet copied results.
+  void _warn(String text) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+  String _local(String text) =>
+      context.language == AppLanguage.pl ? text.replaceAll('.', ',') : text;
+  String _num(double v) => _local(guideNumber(v));
+
+  String _source(ElbowTakeoutResult t) {
+    final dn = t.row.dn;
+    final half = _num(_lastCalculation!.$3 / 2);
+    return switch (t.basis) {
+      TakeoutBasis.tableA90 => context.tr(
+          pl: 'ASME B16.9 tab. 6.1-1 · 90° LR DN$dn · A = ${t.a90Mm} mm',
+          en: 'ASME B16.9 Table 6.1-1 · 90° LR DN$dn · A = ${t.a90Mm} mm'),
+      TakeoutBasis.tableB45 => context.tr(
+          pl: 'ASME B16.9 tab. 6.1-1 · 45° LR DN$dn · B = ${_num(t.mm)} mm',
+          en: 'ASME B16.9 Table 6.1-1 · 45° LR DN$dn · B = ${_num(t.mm)} mm'),
+      TakeoutBasis.segment => context.tr(
+          pl: 'ASME B16.9 §6.2.4 · segment 90° LR DN$dn · ${t.a90Mm} × tan($half°)',
+          en: 'ASME B16.9 §6.2.4 · segment of 90° LR DN$dn · ${t.a90Mm} × tan($half°)'),
+    };
+  }
+
+  String get _deductions {
+    final cut = _cut!;
+    final ends = cut.source == null
+        ? 'T1 ${_num(cut.first)} mm\nT2 ${_num(cut.second)} mm'
+        : '${context.tr(pl: 'Kolana', en: 'Elbows')} 2 × ${_local(_takeoutController.text)} mm';
+    return '$ends\n${context.tr(pl: 'Szczeliny', en: 'Gaps')} 2 × ${_num(cut.gap)} mm';
+  }
+
+  void _copyJob() {
+    final job = _lastCalculation;
+    if (job == null || (_cut != null && !_hasCut)) return;
+    final text = [
+      context.tr(pl: 'Odsadzka przestrzenna', en: 'Rolling offset'),
+      'Rise ${_num(job.$1)} mm · Spread ${_num(job.$2)} mm',
+      '${context.tr(pl: 'Kąt kolan', en: 'Elbow angle')} ${_num(job.$3)}°',
+      'Travel ${_local(_travelController.text)} mm · Run ${_local(_runController.text)} mm',
+      'True Offset ${_local(_trueOffsetController.text)} mm',
+      '${context.tr(pl: 'Obrót od pionu', en: 'Roll from vertical')} ${_local(_rollVController.text)}°',
+      '${context.tr(pl: 'Obrót od poziomu', en: 'Roll from horizontal')} ${_local(_rollHController.text)}°',
+      if (_cut != null) ...[
+        if (_cut!.source case final source?) _source(source),
+        _deductions,
+        '${context.tr(pl: 'Rura do cięcia', en: 'Pipe cut length')} ${_local(_cutController.text)} mm',
+      ] else
+        context.tr(
+            pl: 'Tylko wymiary osiowe. Bez długości cięcia.',
+            en: 'Centreline dimensions only. No pipe cut length.'),
+      context.tr(
+          pl: 'Wymiary zaokrąglone. Sprawdź z dokumentacją projektu.',
+          en: 'Rounded dimensions. Check against the project drawings.'),
+    ].join('\n');
+    copyToClipboard(context, text,
+        confirmationLabel:
+            context.tr(pl: 'Skopiowano obliczenia', en: 'Calculations copied'));
+  }
+
   // Accidental swipe-back in gloves would silently wipe the input.
   bool get _isDirty =>
       _riseController.text.trim().isNotEmpty ||
       _spreadController.text.trim().isNotEmpty ||
-      _customAngleController.text.trim().isNotEmpty;
+      _customAngleController.text.trim().isNotEmpty ||
+      _dn != null;
 
   Future<bool> _confirmDiscard() async {
     final ok = await showDialog<bool>(
@@ -251,8 +370,8 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
       builder: (ctx) => AlertDialog(
         title: Text(context.tr(pl: 'Porzucić dane?', en: 'Discard inputs?')),
         content: Text(context.tr(
-          pl: 'Wpisane Rise, Spread i kąt zostaną utracone.',
-          en: 'Entered Rise, Spread and angle will be lost.',
+          pl: 'Wpisane wymiary i ustawienia zostaną utracone.',
+          en: 'The entered dimensions and settings will be lost.',
         )),
         actions: [
           TextButton(
@@ -281,6 +400,8 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
       _multiplierController,
       _rollVController,
       _rollHController,
+      _first,
+      _second,
       _gapController,
       _takeoutController,
       _cutController,
@@ -302,8 +423,10 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
         if (discard && mounted) nav.pop();
       },
       child: Scaffold(
-        appBar: workshopAppBar(context,
-          title: Text(context.tr(pl: 'Odsadzka przestrzenna', en: 'Rolling offset')),
+        appBar: workshopAppBar(
+          context,
+          title: Text(
+              context.tr(pl: 'Odsadzka przestrzenna', en: 'Rolling offset')),
           actions: [
             // P1-04: explicit reset of every controller + chip state. 48 dp
             // tap target via default IconButton constraints.
@@ -315,227 +438,374 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
             HelpButton(help: kHelpRollingOffset),
           ],
         ),
-        body: WorkspaceBody(maxWidth: 760, child: SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(context.tr(pl: 'Dwie równoległe rury, dwa jednakowe kolana.',
-                  en: 'Two parallel pipes joined by two equal elbows.')),
-              const SizedBox(height: 12),
-              const FitterMeasurementDiagram(FitterMeasurement.rollingOffset),
-              _sectionLabel(context.tr(pl: 'KĄT KOLAN', en: 'ELBOW ANGLE')),
-              const SizedBox(height: 8),
-              Row(children: [
-                _angleBtn(cs, '45', '45°'),
-                const SizedBox(width: 8),
-                _angleBtn(cs, '60', '60°'),
-                const SizedBox(width: 8),
-                _angleBtn(cs, '30', '30°'),
-                const SizedBox(width: 8),
-                _angleBtn(cs, 'custom', context.tr(pl: 'Inny', en: 'Custom')),
-              ]),
-              if (_selectedAngle == 'custom') ...[
-                const SizedBox(height: 12),
-                _field(_customAngleController,
-                    label:
-                        context.tr(pl: 'Kąt kolana (°)', en: 'Elbow angle (°)'),
-                    suffix: '°'),
-              ],
-              const SizedBox(height: 20),
+        body: WorkspaceBody(
+            maxWidth: 760,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(context.tr(
+                      pl: 'Dwie równoległe rury i dwa kolana o tym samym kącie.',
+                      en: 'Two parallel pipes joined by elbows of the same angle.')),
+                  const SizedBox(height: 12),
+                  const FitterMeasurementDiagram(
+                      FitterMeasurement.rollingOffset),
+                  _sectionLabel(context.tr(pl: 'KĄT KOLAN', en: 'ELBOW ANGLE')),
+                  const SizedBox(height: 8),
+                  LayoutBuilder(builder: (context, box) {
+                    final buttons = [
+                      _angleBtn(cs, '45', '45°'),
+                      const SizedBox(width: 8),
+                      _angleBtn(cs, '60', '60°'),
+                      const SizedBox(width: 8),
+                      _angleBtn(cs, '30', '30°'),
+                      const SizedBox(width: 8),
+                      _angleBtn(
+                          cs, 'custom', context.tr(pl: 'Inny', en: 'Custom')),
+                    ];
+                    if (box.maxWidth <
+                        MediaQuery.textScalerOf(context).scale(248)) {
+                      return Column(children: [
+                        Row(children: buttons.take(3).toList()),
+                        const SizedBox(height: 8),
+                        Row(children: buttons.skip(4).toList())
+                      ]);
+                    }
+                    return Row(children: buttons);
+                  }),
+                  if (_selectedAngle == 'custom') ...[
+                    const SizedBox(height: 12),
+                    _field(_customAngleController,
+                        label: context.tr(
+                            pl: 'Kąt kolana (°)', en: 'Elbow angle (°)'),
+                        suffix: '°'),
+                  ],
+                  const SizedBox(height: 20),
 
-              _sectionLabel(context.tr(pl: 'DANE WEJŚCIOWE', en: 'INPUT DATA')),
-              const SizedBox(height: 12),
-              LayoutBuilder(builder: (context, constraints) {
-                final rise = _field(_riseController,
-                    label: context.tr(pl: 'Rise (odchylenie pionowe)', en: 'Rise (vertical offset)'),
-                    suffix: 'mm');
-                final spread = _field(_spreadController,
-                    label: context.tr(pl: 'Spread (odchylenie boczne)', en: 'Spread (lateral offset)'),
-                    suffix: 'mm', textInputAction: TextInputAction.done,
-                    onSubmitted: (_) => _calculate());
-                if (constraints.maxWidth < 500 * MediaQuery.textScalerOf(context).scale(1)) {
-                  return Column(children: [rise, const SizedBox(height: 10), spread]);
-                }
-                return Row(children: [
-                  Expanded(child: rise), const SizedBox(width: 12), Expanded(child: spread),
-                ]);
-              }),
-              const SizedBox(height: 16),
+                  _sectionLabel(
+                      context.tr(pl: 'DANE WEJŚCIOWE', en: 'INPUT DATA')),
+                  const SizedBox(height: 12),
+                  LayoutBuilder(builder: (context, constraints) {
+                    final rise = _field(_riseController,
+                        label: context.tr(
+                            pl: 'Rise (odchylenie pionowe)',
+                            en: 'Rise (vertical offset)'),
+                        suffix: 'mm');
+                    final spread = _field(_spreadController,
+                        label: context.tr(
+                            pl: 'Spread (odchylenie boczne)',
+                            en: 'Spread (lateral offset)'),
+                        suffix: 'mm',
+                        textInputAction: TextInputAction.done,
+                        onSubmitted: (_) => _calculate());
+                    if (constraints.maxWidth <
+                        500 * MediaQuery.textScalerOf(context).scale(1)) {
+                      return Column(
+                          children: [rise, const SizedBox(height: 10), spread]);
+                    }
+                    return Row(children: [
+                      Expanded(child: rise),
+                      const SizedBox(width: 12),
+                      Expanded(child: spread),
+                    ]);
+                  }),
+                  const SizedBox(height: 16),
 
-              _sectionLabel(context.tr(
-                  pl: 'DŁUGOŚĆ CIĘCIA (OPCJONALNIE)',
-                  en: 'CUT LENGTH (OPTIONAL)')),
-              const SizedBox(height: 8),
-              DropdownButtonFormField<int>(
-                initialValue: _dn,
-                isExpanded: true,
-                decoration: InputDecoration(
-                  labelText: context.tr(
-                      pl: 'Kolana ASME B16.9 LR — DN',
-                      en: 'ASME B16.9 LR elbows — DN'),
-                  border: const OutlineInputBorder(),
-                ),
-                items: [
-                  DropdownMenuItem<int>(
-                    value: null,
-                    child: Text(
-                      context.tr(
-                          pl: 'Bez podania DN',
-                          en: 'No DN selected'),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  for (final e in kElbowTakeouts)
-                    DropdownMenuItem<int>(
-                      value: e.dn,
-                      child: Text('DN${e.dn} (${e.nps}")',
-                          overflow: TextOverflow.ellipsis),
-                    ),
-                ],
-                onChanged: (v) => setState(() {
-                  _clearComputed();
-                  _dn = v;
-                }),
-              ),
-              const SizedBox(height: 12),
-              _field(_gapController,
-                  label: context.tr(
-                      pl: 'Szczelina spoiny (mm)', en: 'Weld root gap (mm)'),
-                  suffix: 'mm',
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) => _calculate()),
-              const SizedBox(height: 24),
-
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: _calculate,
-                  icon: const Icon(Icons.calculate),
-                  label: Text(context.tr(pl: 'OBLICZ', en: 'CALCULATE')),
-                  style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 16)),
-                ),
-              ),
-              const SizedBox(height: 24),
-
-              _sectionLabel(context.tr(pl: 'WYNIKI', en: 'RESULTS')),
-              const SizedBox(height: 12),
-              // P1-12: yellow banner when multiplier > 10 → very shallow kąt,
-              // tiny sin(θ) blows Travel up; fitter should re-check angle.
-              if (_showMultiplierWarning) ...[
-                Container(
-                  width: double.infinity,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: Colors.amber.withValues(alpha: 0.15),
-                    border: Border.all(color: Colors.amber),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.warning_amber_rounded,
-                          color: Colors.amber, size: 20),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          context.tr(
-                            pl: 'Multiplier > 10 — sprawdź kąt; bardzo płaskie kolano daje ogromny Travel.',
-                            en: 'Multiplier > 10 — check angle; a very shallow elbow yields a huge Travel.',
-                          ),
-                          style: const TextStyle(fontSize: 13),
+                  _sectionLabel(context.tr(
+                      pl: 'DŁUGOŚĆ CIĘCIA (OPCJONALNIE)',
+                      en: 'CUT LENGTH (OPTIONAL)')),
+                  const SizedBox(height: 8),
+                  FieldCaption(
+                    label: context.tr(
+                        pl: 'Kolana ASME B16.9 LR lub pomiar',
+                        en: 'ASME B16.9 LR elbows or measured'),
+                    builder: (caption, _) => DropdownButtonFormField<int>(
+                      initialValue: _dn,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                          labelText: caption,
+                          border: const OutlineInputBorder()),
+                      items: [
+                        DropdownMenuItem<int>(
+                          value: null,
+                          child: Text(context.tr(
+                              pl: 'Tylko osie', en: 'Centrelines only')),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
-              _result(_travelController,
-                  label: context.tr(
-                    pl: 'Między osiami kolan (Travel)',
-                    en: 'Elbow centre to centre (Travel)',
-                  )),
-              const SizedBox(height: 12),
-              if (_dn != null) ...[
-                _result(_cutController,
-                    label: context.tr(
-                      pl: 'Rura do cięcia',
-                      en: 'Pipe cut length',
-                    )),
-                const SizedBox(height: 12),
-                if (_cutNegative)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text(
-                      context.tr(
-                        pl: 'Kolana nachodzą na siebie — odsadzka za mała dla tego DN i kąta.',
-                        en: 'The elbows overlap — the offset is too small for this DN and angle.',
-                      ),
-                      style:
-                          Theme.of(context).textTheme.bodyMedium?.copyWith(color: cs.error),
+                        DropdownMenuItem<int>(
+                          value: _measured,
+                          child: Text(context.tr(
+                              pl: 'Własne T1 i T2', en: 'Measured T1 and T2')),
+                        ),
+                        for (final e in kElbowTakeouts)
+                          DropdownMenuItem<int>(
+                              value: e.dn,
+                              child: Text('DN${e.dn} (${e.nps}")')),
+                      ],
+                      onChanged: (v) => setState(() {
+                        if (v == _dn) return;
+                        _clearComputed();
+                        _first.clear();
+                        _second.clear();
+                        if (v == null) _gapController.clear();
+                        _dn = v;
+                      }),
                     ),
                   ),
-                if (_cutNegative) const SizedBox(height: 12),
-                _result(_takeoutController,
-                    label: context.tr(
-                        pl: 'Take-out kolana T', en: 'Elbow take-out T')),
-                if (_takeoutSource != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4, left: 4),
-                    child: Text(
-                      _takeoutSource!,
+                  if (_dn == _measured) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                        context.tr(
+                            pl: 'Dla każdego kolana zmierz odległość od przecięcia osi do czoła od strony wstawki.',
+                            en: 'For each elbow, measure from the centreline intersection to the end facing the insert.'),
+                        style: Theme.of(context).textTheme.bodySmall),
+                    const SizedBox(height: 12),
+                    _field(_first,
+                        label: context.tr(pl: 'Zabudowa T1', en: 'Take-out T1'),
+                        suffix: 'mm'),
+                    const SizedBox(height: 12),
+                    _field(_second,
+                        label: context.tr(pl: 'Zabudowa T2', en: 'Take-out T2'),
+                        suffix: 'mm'),
+                  ],
+                  if (_dn != null) ...[
+                    const SizedBox(height: 12),
+                    _field(_gapController,
+                        label: context.tr(
+                            pl: 'Szczelina spoiny (mm)',
+                            en: 'Weld root gap (mm)'),
+                        suffix: 'mm',
+                        textInputAction: TextInputAction.done,
+                        onSubmitted: (_) => _calculate()),
+                    const SizedBox(height: 6),
+                    Text(
+                        context.tr(
+                            pl: 'Na jedną spoinę. Odejmujemy dwie szczeliny. Puste pole oznacza 0 mm.',
+                            en: 'Per weld. Two gaps are deducted. Blank means 0 mm.'),
+                        style: Theme.of(context).textTheme.bodySmall),
+                  ],
+                  const SizedBox(height: 24),
+
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: _calculate,
+                      icon: const Icon(Icons.calculate),
+                      label: Text(context.tr(pl: 'OBLICZ', en: 'CALCULATE')),
+                      style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 16)),
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+
+                  SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                          key: _resultsKey,
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            _sectionLabel(
+                                context.tr(pl: 'WYNIKI', en: 'RESULTS')),
+                            if (_lastCalculation != null &&
+                                (_cut == null || _hasCut))
+                              TextButton.icon(
+                                key: const ValueKey('rolling-copy'),
+                                onPressed: _copyJob,
+                                icon: const Icon(Icons.copy_all_outlined),
+                                label: Text(context.tr(
+                                    pl: 'Kopiuj całość', en: 'Copy all')),
+                              ),
+                          ])),
+                  const SizedBox(height: 12),
+                  // P1-12: yellow banner when multiplier > 10 → very shallow kąt,
+                  // tiny sin(θ) blows Travel up; fitter should re-check angle.
+                  if (_showMultiplierWarning) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.withValues(alpha: 0.15),
+                        border: Border.all(color: Colors.amber),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.warning_amber_rounded,
+                              color: Colors.amber, size: 20),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              context.tr(
+                                pl: 'Mnożnik ponad 10. Sprawdź kąt kolan i rozstaw osi.',
+                                en: 'Multiplier above 10. Check the elbow angle and centre distance.',
+                              ),
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (_cut case final cut?) ...[
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(14),
+                        color:
+                            _hasCut ? cs.primaryContainer : cs.errorContainer,
+                      ),
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _result(_cutController,
+                                label: context.tr(
+                                    pl: 'Rura do cięcia',
+                                    en: 'Pipe cut length')),
+                            const SizedBox(height: 10),
+                            if (_hasCut) ...[
+                              _cutBar(
+                                  cut.first, cut.second, cut.gap, cut.length),
+                              const SizedBox(height: 8),
+                            ] else ...[
+                              Text(_cutProblem(cut.length, cut.gap),
+                                  style: TextStyle(
+                                      color: cs.onErrorContainer,
+                                      fontWeight: FontWeight.bold)),
+                              const SizedBox(height: 8),
+                            ],
+                            Text(_deductions,
+                                style: TextStyle(
+                                    color: _hasCut
+                                        ? cs.onPrimaryContainer
+                                        : cs.onErrorContainer,
+                                    fontWeight: FontWeight.w600)),
+                          ]),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+                  _result(_travelController,
+                      label: context.tr(
+                          pl: 'Między osiami kolan (Travel)',
+                          en: 'Elbow centre to centre (Travel)')),
+                  const SizedBox(height: 12),
+                  if (_lastCalculation != null) ...[
+                    if (_cut?.source case final source?) ...[
+                      _result(_takeoutController,
+                          label: context.tr(
+                              pl: 'Take-out kolana T', en: 'Elbow take-out T')),
+                      Padding(
+                          padding: const EdgeInsets.only(top: 4, left: 4),
+                          child: Text(_source(source),
+                              style: Theme.of(context).textTheme.bodySmall)),
+                      const SizedBox(height: 12),
+                    ],
+                    _result(_trueOffsetController,
+                        label: context.tr(
+                            pl: 'True Offset = √(Rise²+Spread²)',
+                            en: 'True Offset = √(Rise²+Spread²)')),
+                    const SizedBox(height: 12),
+                    _result(_multiplierController,
+                        label: context.tr(
+                            pl: 'Multiplier = 1/sin(θ)',
+                            en: 'Multiplier = 1/sin(θ)'),
+                        suffix: '×'),
+                    const SizedBox(height: 12),
+                    _result(_runController,
+                        label: context.tr(
+                          pl: 'Run = True Offset / tan(θ)',
+                          en: 'Run = True Offset / tan(θ)',
+                        )),
+                    const SizedBox(height: 12),
+                    _result(_rollVController,
+                        label: context.tr(
+                          pl: 'Obrót kolana od pionu = atan(Spread / Rise)',
+                          en: 'Elbow roll from vertical = atan(Spread / Rise)',
+                        ),
+                        suffix: '°'),
+                    const SizedBox(height: 12),
+                    _result(_rollHController,
+                        label: context.tr(
+                          pl: 'Obrót od poziomu = atan(Rise / Spread)',
+                          en: 'Roll from horizontal = atan(Rise / Spread)',
+                        ),
+                        suffix: '°'),
+                    Text(
+                      context.tr(
+                        pl: 'Travel to wymiar osiowy między kolanami, nie długość cięcia. Run to rzut wzdłuż kierunku początkowej rury.',
+                        en: 'Travel is the centreline dimension between elbows, not a cut length. Run is the projection along the original pipe direction.',
+                      ),
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
-                  ),
-                const SizedBox(height: 12),
-              ],
-              const SizedBox(height: 16),
-
-              _result(_trueOffsetController,
-                  label: context.tr(
-                      pl: 'True Offset = √(Rise²+Spread²)',
-                      en: 'True Offset = √(Rise²+Spread²)')),
-              const SizedBox(height: 12),
-              _result(_multiplierController,
-                  label: context.tr(
-                      pl: 'Multiplier = 1/sin(θ)', en: 'Multiplier = 1/sin(θ)'),
-                  suffix: '×'),
-              const SizedBox(height: 12),
-              _result(_runController,
-                  label: context.tr(
-                    pl: 'Run = True Offset / tan(θ)',
-                    en: 'Run = True Offset / tan(θ)',
-                  )),
-              const SizedBox(height: 12),
-              _result(_rollVController,
-                  label: context.tr(
-                    pl: 'Obrót kolana od pionu = atan(Spread / Rise)',
-                    en: 'Elbow roll from vertical = atan(Spread / Rise)',
-                  ),
-                  suffix: '°'),
-              const SizedBox(height: 12),
-              _result(_rollHController,
-                  label: context.tr(
-                    pl: 'Obrót od poziomu = atan(Rise / Spread)',
-                    en: 'Roll from horizontal = atan(Rise / Spread)',
-                  ),
-                  suffix: '°'),
-              Text(
-                context.tr(
-                  pl: 'Travel to wymiar osiowy między kolanami, nie długość cięcia. Run to rzut wzdłuż kierunku początkowej rury.',
-                  en: 'Travel is the centreline dimension between elbows, not a cut length. Run is the projection along the original pipe direction.',
-                ),
-                style: Theme.of(context).textTheme.bodySmall,
+                  ],
+                  const SizedBox(height: 16),
+                  _guide(),
+                ],
               ),
-              const SizedBox(height: 16),
-              _guide(),
-            ],
-          ),
-        )),
+            )),
       ),
     );
+  }
+
+  String _cutProblem(double length, double gap) {
+    if (length > 0) {
+      return context.tr(
+          pl: 'Wstawka krótsza niż 0,05 mm. Sprawdź wymiary.',
+          en: 'Insert shorter than 0.05 mm. Check dimensions.');
+    }
+    if (length == 0) {
+      return context.tr(
+          pl: 'Po odliczeniu zabudów i szczelin nie ma miejsca na wstawkę.',
+          en: 'No room for an insert after take-outs and gaps.');
+    }
+    final shortfall = -length;
+    final delta = shortfall < 0.01
+        ? '< 0.01'
+        : shortfall.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+    final prefix = shortfall > 2 * gap
+        ? context.tr(
+            pl: 'Kolana nachodzą na siebie.', en: 'The elbows overlap.')
+        : context.tr(
+            pl: 'Za mało miejsca na szczeliny.',
+            en: 'Not enough space for the gaps.');
+    return context.tr(
+        pl: '$prefix Brakuje ${_local(delta)} mm na obie zabudowy i szczeliny.',
+        en: '$prefix Short by ${_local(delta)} mm before allowing for any pipe.');
+  }
+
+  Widget _cutBar(double first, double second, double gap, double length) {
+    final cs = Theme.of(context).colorScheme;
+    final total = first + second + 2 * gap + length;
+    Widget band(double width, Color color) => Expanded(
+        flex: (width / total * 10000).round().clamp(1, 10000),
+        child: ColoredBox(color: color));
+    return Column(children: [
+      Row(children: [
+        Text('T1', style: TextStyle(color: cs.onPrimaryContainer)),
+        Expanded(
+            child: Text(context.tr(pl: 'Wstawka', en: 'Insert'),
+                textAlign: TextAlign.center,
+                style:
+                    TextStyle(color: cs.primary, fontWeight: FontWeight.bold))),
+        Text('T2', style: TextStyle(color: cs.onPrimaryContainer)),
+      ]),
+      const SizedBox(height: 4),
+      ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: SizedBox(
+              height: 12,
+              child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    band(first, cs.outline),
+                    if (gap > 0) band(gap, cs.surface),
+                    band(length, cs.primary),
+                    if (gap > 0) band(gap, cs.surface),
+                    band(second, cs.outline)
+                  ]))),
+    ]);
   }
 
   Widget _sectionLabel(String text) => Text(
@@ -587,48 +857,50 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
       String? suffix,
       TextInputAction textInputAction = TextInputAction.next,
       ValueChanged<String>? onSubmitted}) {
-    return FieldCaption(label: label, builder: (caption, _) => TextField(
-      controller: ctrl,
-      onChanged: (_) => setState(_clearComputed),
-      // Positive decimal only: digits and '.' / ','. The shared formatter
-      // refuses '-', 'e' and letters outright (the old prefix filter cut a
-      // paste like "1e5" down to "1" without a word).
-      keyboardType: numberKeyboard(),
-      inputFormatters: numberInputFormatters(),
-      textInputAction: textInputAction,
-      onSubmitted: onSubmitted ?? (_) => FocusScope.of(context).nextFocus(),
-      decoration: InputDecoration(
-        labelText: caption,
-        suffixText: suffix,
-        border: const OutlineInputBorder(),
-      ),
-    ));
+    return FieldCaption(
+        label: label,
+        builder: (caption, _) => TextField(
+              controller: ctrl,
+              // Preserve the minus sign on paste so a negative value invalidates the job.
+              keyboardType: numberKeyboard(),
+              inputFormatters: numberInputFormatters(signed: true),
+              textInputAction: textInputAction,
+              onSubmitted:
+                  onSubmitted ?? (_) => FocusScope.of(context).nextFocus(),
+              decoration: InputDecoration(
+                labelText: caption,
+                suffixText: suffix,
+                border: const OutlineInputBorder(),
+              ),
+            ));
   }
 
   Widget _result(TextEditingController ctrl,
       {required String label, String suffix = 'mm'}) {
-    return FieldCaption(label: label, builder: (caption, _) => TextField(
-      controller: ctrl,
-      readOnly: true,
-      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-        color: Theme.of(context).colorScheme.primary,
-        fontFeatures: const [FontFeature.tabularFigures()],
-      ),
-      decoration: InputDecoration(
-        hintText: '—',
-        floatingLabelBehavior: FloatingLabelBehavior.always,
-        labelText: caption,
-        suffixText: suffix,
-        border: const OutlineInputBorder(),
-        filled: true,
-        suffixIcon: IconButton(
-          icon: const Icon(Icons.content_copy, size: 18),
-          tooltip: context.tr(pl: 'Kopiuj', en: 'Copy'),
-          onPressed: ctrl.text.trim().isEmpty
-              ? null
-              : () => copyToClipboard(context, ctrl.text, label: label),
-        ),
-      ),
-    ));
+    return FieldCaption(
+        label: label,
+        builder: (caption, _) => TextField(
+              controller: ctrl,
+              readOnly: true,
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                color: Theme.of(context).colorScheme.primary,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+              decoration: InputDecoration(
+                hintText: '—',
+                floatingLabelBehavior: FloatingLabelBehavior.always,
+                labelText: caption,
+                suffixText: suffix,
+                border: const OutlineInputBorder(),
+                filled: true,
+                suffixIcon: IconButton(
+                  icon: const Icon(Icons.content_copy, size: 18),
+                  tooltip: context.tr(pl: 'Kopiuj', en: 'Copy'),
+                  onPressed: ctrl.text.trim().isEmpty
+                      ? null
+                      : () => copyToClipboard(context, ctrl.text, label: label),
+                ),
+              ),
+            ));
   }
 }
