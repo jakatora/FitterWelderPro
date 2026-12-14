@@ -25,6 +25,7 @@ import '../../utils/clipboard_helper.dart';
 import '../../utils/haptic.dart';
 import '../../widgets/local_record_scope.dart';
 import '../../widgets/number_field.dart';
+import '../../widgets/field_caption.dart';
 import '../../widgets/readout.dart';
 import '../quotes/quote_widgets.dart';
 import 'tube_bending_store.dart';
@@ -89,7 +90,6 @@ class _Outcome {
 }
 
 class _TubeBendingPageState extends State<_TubeBendingBody> {
-
   TubeBendingMode _mode = TubeBendingMode.multi;
   bool _inch = false;
 
@@ -131,6 +131,9 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
   bool _readFailed = false;
   bool _damagedNotice = false;
   bool _saveFailed = false;
+  bool _sharing = false;
+  int _revision = 0;
+  bool _shareFailed = false;
   Future<void> _saveChain = Future<void>.value();
 
   List<_LenField> get _lengthFields => [
@@ -202,7 +205,7 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
   /// go wpisano — monter ma go poprawić, nie zgubić.
   void _show(_LenField f) {
     final v = f.mm;
-    if (v != null && v.isNaN) return;
+    if (v != null && !v.isFinite) return;
     f.controller.text =
         v == null ? '' : numText(v / _scale, decimals: _inch ? 4 : 3);
   }
@@ -280,9 +283,36 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
         rotationsDeg: [for (final c in _rots) _raw(c)],
       );
 
+  // A malformed number must not become null in JSON. Reopening an optional
+  // field as empty would silently substitute zero for the previous value.
+  bool _invalidNumber(TextEditingController c) =>
+      c.text.trim().isNotEmpty && _raw(c) == null;
+
+  String? get _unsavedSection {
+    bool invalidLength(_LenField f) => f.mm?.isFinite == false;
+    if ([_clr, _markerOffset, _minStraight].any(invalidLength) ||
+        _invalidNumber(_springback)) {
+      return context.tr(pl: 'Giętarka', en: 'Bender');
+    }
+    if ([_sA, _sB].any(invalidLength) || _invalidNumber(_sAngle)) {
+      return context.tr(pl: 'Jedno gięcie', en: 'Single bend');
+    }
+    if ([_oA, _oB, _oH, _oSpread].any(invalidLength) ||
+        _invalidNumber(_oAngle)) {
+      return context.tr(pl: 'Odsadzka', en: 'Offset');
+    }
+    if (_angles.any(_invalidNumber) ||
+        _rots.skip(1).any(_invalidNumber) ||
+        _segs.any(invalidLength)) {
+      return context.tr(pl: 'Wiele gięć', en: 'Several bends');
+    }
+    return null;
+  }
+
   Future<void> _save() {
     // Przed odczytem nie zapisujemy — nadpisalibyśmy zapis domyślnymi.
     if (!_loaded || !widget.session.isCurrent) return Future<void>.value();
+    if (_unsavedSection != null) return Future<void>.value();
     final snapshot = _snapshot();
     _saveChain = _saveChain.then((_) async {
       if (!widget.session.isCurrent) return;
@@ -306,7 +336,9 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
   /// zapisz rurkę.
   void _changed([VoidCallback? f]) {
     if (!mounted || !widget.session.isCurrent) return;
+    _shareFailed = false;
     setState(() {
+      _revision++;
       f?.call();
       _touched = true;
       _damagedNotice = false;
@@ -530,13 +562,16 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
     };
   }
 
-  String _rotationText(double r) {
+  String _rotationText(double entered) {
+    // Preserve the operator's direction. Normalising −45° to +315° is
+    // equivalent for the geometry, but misleading on the work order.
+    final r = entered.remainder(360);
     if (r.abs() < 1e-9) {
       return context.tr(
           pl: 'bez obrotu (ta sama płaszczyzna i strona)',
           en: 'no rotation (same plane and side)');
     }
-    if ((r - 180).abs() < 1e-9) {
+    if ((r.abs() - 180).abs() < 1e-9) {
       return context.tr(
           pl: 'obróć rurkę o 180° (gięcie w przeciwną stronę)',
           en: 'turn the tube 180° (bend the other way)');
@@ -546,6 +581,15 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
   }
 
   // ── Udostępnianie ────────────────────────────────────────────────────────
+
+  String _offsetPlane(TubeOffsetResult o) {
+    final h = _lenU(o.input.heightMm);
+    final s = _lenU(o.input.spreadMm);
+    final roll = _deg(o.rollFromVerticalDeg);
+    return context.tr(
+        pl: 'Pion H = $h · bok S = $s · płaszczyzna odsadzki $roll od pionu',
+        en: 'Rise H = $h · side S = $s · offset plane $roll from vertical');
+  }
 
   String _shareTextOf(TubeRunResult r, TubeOffsetResult? o) {
     final b = StringBuffer();
@@ -559,10 +603,16 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
         '${context.tr(pl: 'Odcinki do przecięcia osi', en: 'Lengths to centreline intersections')}: '
         '${i.segmentsMm.map(_len).join(' · ')} $_u');
     if (o != null) {
+      if (o.input.spreadMm > 0) {
+        b.writeln(_offsetPlane(o));
+      }
       b.writeln('${context.tr(pl: 'Odsadzka', en: 'Offset')} '
           '${_lenU(o.trueOffsetMm)} · ${_deg(o.input.angleDeg)} · '
           '${context.tr(pl: 'między gięciami', en: 'between bends')} '
           '${_lenU(o.travelMm)}');
+      b.writeln(context.tr(
+          pl: 'Postęp ${_lenU(o.advanceMm)} · skrócenie ${_lenU(o.shrinkMm)}',
+          en: 'Advance ${_lenU(o.advanceMm)} · shrink ${_lenU(o.shrinkMm)}'));
     }
     b.writeln('${context.tr(pl: 'Długość cięcia', en: 'Cut length')}: '
         '${_cut(r)} (${context.tr(pl: 'dokładnie', en: 'exact')} '
@@ -574,7 +624,9 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
         en: 'Marks from the tube start (end A), '
             '${i.markerOffsetMm == 0 ? 'mark = start of arc' : 'mark = start of arc ${_signed(i.markerOffsetMm)}'}:'));
     for (final m in r.bends) {
-      final rot = m.number > 1 ? ', ${_rotationText(m.rotationDeg)}' : '';
+      final rot = m.number > 1
+          ? ', ${_rotationText(r.input.rotationAt(m.number - 1))}'
+          : '';
       b.writeln('${m.number}. ${_deg(m.angleDeg)}$rot — '
           '${context.tr(pl: 'znacznik', en: 'mark')} ${_mark(m.markMm)} · '
           '${context.tr(pl: 'wierzchołek', en: 'vertex')} ${_mark(m.vertexMm)} · '
@@ -594,7 +646,10 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
   String _signed(double mm) => mm >= 0 ? '+ ${_lenU(mm)}' : '− ${_lenU(-mm)}';
 
   Future<void> _share(String text) async {
-    if (!widget.session.isCurrent) return;
+    if (_sharing || !widget.session.isCurrent) return;
+    final revision = _revision;
+    _shareFailed = false;
+    setState(() => _sharing = true);
     unawaited(Haptic.tap());
     try {
       await widget.shareText(
@@ -603,6 +658,11 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
               pl: 'Gięcie rurki — znaczniki', en: 'Tube bending — marks'));
     } catch (e) {
       debugPrint('[tube_bending] share failed: $e');
+      if (mounted && widget.session.isCurrent && revision == _revision) {
+        _shareFailed = true;
+      }
+    } finally {
+      if (mounted) setState(() => _sharing = false);
     }
   }
 
@@ -612,10 +672,40 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
   Widget build(BuildContext context) {
     final out = _compute();
     final r = out.run;
-    final shareable = out.problems.isEmpty && r != null && r.feasible;
+    final shareable =
+        _loaded && !_sharing && out.problems.isEmpty && r != null && r.feasible;
     final share = shareable ? _shareTextOf(r, out.offset) : null;
     return Scaffold(
-      appBar: workshopAppBar(context,
+      bottomNavigationBar: _shareFailed && share != null
+          ? SafeArea(
+              top: false,
+              child: Material(
+                color: kCard,
+                shape: const Border(top: BorderSide(color: kBorder)),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+                  child: Row(children: [
+                    Expanded(
+                        child: Text(context.tr(
+                            pl: 'Nie udało się udostępnić znaczników.',
+                            en: 'Could not share the marks.'))),
+                    const SizedBox(width: 8),
+                    TextButton.icon(
+                      onPressed: () {
+                        if (!widget.session.isCurrent || !_shareFailed) return;
+                        setState(() => _shareFailed = false);
+                        unawaited(copyToClipboard(context, share));
+                      },
+                      icon: const Icon(Icons.copy_outlined),
+                      label: Text(context.tr(pl: 'Kopiuj', en: 'Copy')),
+                    ),
+                  ]),
+                ),
+              ),
+            )
+          : null,
+      appBar: workshopAppBar(
+        context,
         title: Text(context.tr(pl: 'Gięcie rurek', en: 'Tube bending')),
         actions: [
           IconButton(
@@ -628,82 +718,103 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
           ),
         ],
       ),
-      body: WorkspaceBody(maxWidth: 880, child: ListView(
-        key: const ValueKey('tb-list'),
-        padding: EdgeInsets.fromLTRB(
-            16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
-        children: [
-          if (_saveFailed)
-            KeyedSubtree(
-              key: const ValueKey('tb-save-failed'),
-              child: QuoteNotice(
-                color: kWarn,
-                icon: Icons.save_outlined,
-                text: context.tr(
-                    pl: 'Nie udało się zapisać rurki. Poprzedni zapis '
-                        'pozostaje bez zmian; sprawdź dane i spróbuj ponownie.',
-                    en: 'The tube could not be saved. The previous record '
-                        'is unchanged; check the data and try again.'),
-              ),
-            ),
-          if (_damagedNotice)
-            QuoteNotice(
-              key: const ValueKey('tb-damaged'),
-              text: context.tr(
-                  pl: 'Zapis ostatniej rurki był uszkodzony — zaczynam od '
-                      'wartości domyślnych. Kopia zapisu zostaje w pamięci '
-                      'telefonu.',
-                  en: 'The saved tube was damaged — starting from the '
-                      'defaults. A copy of the save stays on the phone.'),
-            ),
-          _modeSection(),
-          _benderSection(),
-          ...switch (_mode) {
-            TubeBendingMode.single => [_singleSection()],
-            TubeBendingMode.offset => [_offsetSection()],
-            TubeBendingMode.multi => [_multiSection()],
-          },
-          if (out.problems.isNotEmpty)
-            QuoteNotice(
-              key: const ValueKey('tb-problem'),
-              color: kFail,
-              icon: Icons.error_outline,
-              text: out.problems.join('\n'),
-            )
-          else if (r != null) ...[
-            if (r.warnings.isNotEmpty)
-              QuoteNotice(
-                key: const ValueKey('tb-warning'),
-                color: r.feasible ? kWarn : kFail,
-                icon: r.feasible
-                    ? Icons.warning_amber_rounded
-                    : Icons.error_outline,
-                text: r.warnings.map((w) => _warning(r, w)).join('\n'),
-              ),
-            if (r.feasible) ...[
-              _resultSection(r, out.offset),
-              _marksSection(r),
-              _orderSection(r),
-              _referenceNotice(),
-              FilledButton.icon(
-                key: const ValueKey('tb-share'),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(52),
-                  backgroundColor: kArc,
-                  foregroundColor: kOnArc,
+      body: WorkspaceBody(
+          maxWidth: 880,
+          child: ListView(
+            key: const ValueKey('tb-list'),
+            padding: EdgeInsets.fromLTRB(
+                16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
+            children: [
+              if (!_loaded)
+                Text(context.tr(
+                    pl: 'Wczytuję ostatnią rurkę…',
+                    en: 'Loading the last tube…')),
+              if (_saveFailed) ...[
+                QuoteNotice(
+                  key: const ValueKey('tb-save-failed'),
+                  color: kWarn,
+                  icon: Icons.save_outlined,
+                  text: context.tr(
+                      pl: 'Nie udało się potwierdzić zapisu rurki.',
+                      en: 'Could not confirm the tube was saved.'),
                 ),
-                onPressed: share == null ? null : () => _share(share),
-                icon: const Icon(Icons.share_outlined),
-                label: Text(
-                    context.tr(
-                        pl: 'Udostępnij tabelę znaczników',
-                        en: 'Share the marks table'),
-                    style: const TextStyle(fontWeight: FontWeight.w800)),
-              ),
+                OutlinedButton.icon(
+                  key: const ValueKey('tb-retry'),
+                  onPressed:
+                      _unsavedSection == null ? () => unawaited(_save()) : null,
+                  icon: const Icon(Icons.refresh),
+                  label: Text(context.tr(pl: 'Ponów zapis', en: 'Retry save')),
+                ),
+                const SizedBox(height: 8),
+              ],
+              if (_damagedNotice)
+                QuoteNotice(
+                  key: const ValueKey('tb-damaged'),
+                  text: context.tr(
+                      pl: 'Zapis ostatniej rurki był uszkodzony — zaczynam od '
+                          'wartości domyślnych. Kopia zapisu zostaje w pamięci '
+                          'telefonu.',
+                      en: 'The saved tube was damaged — starting from the '
+                          'defaults. A copy of the save stays on the phone.'),
+                ),
+              _modeSection(),
+              _benderSection(),
+              ...switch (_mode) {
+                TubeBendingMode.single => [_singleSection()],
+                TubeBendingMode.offset => [_offsetSection()],
+                TubeBendingMode.multi => [_multiSection()],
+              },
+              if (_unsavedSection case final section?)
+                QuoteNotice(
+                  key: const ValueKey('tb-unsaved'),
+                  color: kWarn,
+                  icon: Icons.edit_outlined,
+                  text: context.tr(
+                    pl: 'Zapis wstrzymany. Popraw liczbę w sekcji „$section”.',
+                    en: 'Save paused. Correct the number in “$section”.',
+                  ),
+                ),
+              if (out.problems.isNotEmpty)
+                QuoteNotice(
+                  key: const ValueKey('tb-problem'),
+                  color: kFail,
+                  icon: Icons.error_outline,
+                  text: out.problems.join('\n'),
+                )
+              else if (_loaded && r != null) ...[
+                if (r.warnings.isNotEmpty)
+                  QuoteNotice(
+                    key: const ValueKey('tb-warning'),
+                    color: r.feasible ? kWarn : kFail,
+                    icon: r.feasible
+                        ? Icons.warning_amber_rounded
+                        : Icons.error_outline,
+                    text: r.warnings.map((w) => _warning(r, w)).join('\n'),
+                  ),
+                if (r.feasible) ...[
+                  _resultSection(r, out.offset),
+                  _marksSection(r),
+                  _orderSection(r, out.offset),
+                  _referenceNotice(),
+                  FilledButton.icon(
+                    key: const ValueKey('tb-share'),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(52),
+                      backgroundColor: kArc,
+                      foregroundColor: kOnArc,
+                    ),
+                    onPressed: share == null ? null : () => _share(share),
+                    icon: const Icon(Icons.share_outlined),
+                    label: Text(
+                        context.tr(
+                            pl: 'Udostępnij tabelę znaczników',
+                            en: 'Share the marks table'),
+                        style: const TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                ],
+              ],
             ],
-          ],
-        ],
-      )),
+          )),
     );
   }
 
@@ -725,19 +836,29 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
           String? helper,
           bool signed = false,
           ValueChanged<String>? onChanged}) =>
-      TextField(
-        key: ValueKey(key),
-        controller: c,
-        keyboardType: numberKeyboard(signed: signed),
-        inputFormatters: numberInputFormatters(signed: signed),
-        onChanged: onChanged ?? (_) => _changed(),
-        decoration: InputDecoration(
-          labelText: label,
-          suffixText: unit ?? _u,
-          helperText: helper,
-          helperMaxLines: 4,
-          isDense: true,
-          border: const OutlineInputBorder(),
+      FieldCaption(
+        label: label,
+        helper: helper,
+        builder: (caption, hint) => TextField(
+          key: ValueKey(key),
+          controller: c,
+          keyboardType: numberKeyboard(signed: signed),
+          // Validate negative pastes rather than leaving a stale result.
+          inputFormatters: numberInputFormatters(signed: true),
+          onChanged: onChanged ?? (_) => _changed(),
+          decoration: InputDecoration(
+            labelText: caption,
+            floatingLabelBehavior: FloatingLabelBehavior.always,
+            suffixText: unit ?? _u,
+            helperText: hint,
+            helperMaxLines: 5,
+            errorText: _invalidNumber(c)
+                ? context.tr(pl: 'Popraw liczbę', en: 'Check number')
+                : null,
+            errorMaxLines: 3,
+            isDense: true,
+            border: const OutlineInputBorder(),
+          ),
         ),
       );
 
@@ -826,8 +947,7 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
           _lenField(
             _minStraight,
             context.tr(
-                pl: 'Minimalna prosta (uchwyt giętarki)',
-                en: 'Minimum straight (bender grip)'),
+                pl: 'Minimalna prosta', en: 'Minimum straight (bender grip)'),
             key: 'tb-min-straight',
             helper: context.tr(
                 pl: 'Między gięciami i na końcach. Puste = bez sprawdzania.',
@@ -837,8 +957,7 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
           _lenField(
             _markerOffset,
             context.tr(
-                pl: 'Przesunięcie znacznika giętarki',
-                en: 'Bender marker offset'),
+                pl: 'Przesunięcie znacznika', en: 'Bender marker offset'),
             key: 'tb-marker-offset',
             signed: true,
             helper: context.tr(
@@ -904,9 +1023,7 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
           const SizedBox(height: 12),
           _lenField(
             _oSpread,
-            context.tr(
-                pl: 'Przesunięcie boczne (opcjonalnie)',
-                en: 'Side offset (optional)'),
+            context.tr(pl: 'Przesunięcie boczne S', en: 'Side offset S'),
             key: 'tb-o-spread',
             helper: context.tr(
                 pl: 'Prostopadle do H. Puste = odsadzka płaska.',
@@ -973,8 +1090,8 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
         _lenField(
             _segs[0],
             context.tr(
-                pl: 'Odcinek 1: początek rurki → gięcie 1',
-                en: 'Length 1: tube start → bend 1'),
+                pl: 'Odcinek 1: od początku do gięcia 1',
+                en: 'Length 1: start to bend 1'),
             key: 'tb-seg-1'),
         for (var k = 0; k < n; k++) ...[
           const SizedBox(height: 10),
@@ -1023,11 +1140,11 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
               _segs[k + 1],
               k == n - 1
                   ? context.tr(
-                      pl: 'Odcinek ${k + 2}: gięcie ${k + 1} → koniec rurki',
-                      en: 'Length ${k + 2}: bend ${k + 1} → tube end')
+                      pl: 'Odcinek ${k + 2}: od gięcia ${k + 1} do końca',
+                      en: 'Length ${k + 2}: bend ${k + 1} to end')
                   : context.tr(
-                      pl: 'Odcinek ${k + 2}: gięcie ${k + 1} → gięcie ${k + 2}',
-                      en: 'Length ${k + 2}: bend ${k + 1} → bend ${k + 2}'),
+                      pl: 'Odcinek ${k + 2}: od gięcia ${k + 1} do ${k + 2}',
+                      en: 'Length ${k + 2}: bend ${k + 1} to ${k + 2}'),
               key: 'tb-seg-${k + 2}'),
         ],
         const SizedBox(height: 12),
@@ -1063,32 +1180,81 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
         label: k,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
-          // Wartość też się zawija — długie listy (proste po gięciu) na
-          // wąskim ekranie z dużą czcionką nie mogą wypchnąć wiersza.
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                  flex: 3,
-                  child: Text(k,
-                      style: const TextStyle(fontSize: 13.5, color: kTextSec))),
-              const SizedBox(width: 8),
-              Flexible(
-                flex: 2,
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: Text(v,
-                      textAlign: TextAlign.right,
-                      style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          fontFeatures: [FontFeature.tabularFigures()])),
-                ),
-              ),
-            ],
+          child: SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 10,
+              runSpacing: 2,
+              children: [
+                Text(k,
+                    style: const TextStyle(fontSize: 13.5, color: kTextSec)),
+                Text(v,
+                    style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: [FontFeature.tabularFigures()])),
+              ],
+            ),
           ),
         ),
       );
+
+  Widget _rollingOffset(TubeOffsetResult o) {
+    final h = o.input.heightMm;
+    final side = o.input.spreadMm;
+    final legend =
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text(context.tr(pl: 'Pion H = ${_lenU(h)}', en: 'Rise H = ${_lenU(h)}')),
+      Text(context.tr(
+          pl: 'Bok S = ${_lenU(side)}', en: 'Side S = ${_lenU(side)}')),
+      const SizedBox(height: 6),
+      _kv(context.tr(pl: 'Odsadzka rzeczywista', en: 'True offset'),
+          _lenU(o.trueOffsetMm),
+          key: 'tb-o-true'),
+      _kv(context.tr(pl: 'Obrót od pionu', en: 'Roll from vertical'),
+          _deg(o.rollFromVerticalDeg),
+          key: 'tb-o-roll'),
+    ]);
+    final drawing = Semantics(
+      image: true,
+      label: _offsetPlane(o),
+      child: SizedBox(
+          height: 136,
+          width: 192,
+          child: CustomPaint(painter: _OffsetPlanePainter(h, side))),
+    );
+    return Container(
+      key: const ValueKey('tb-plane'),
+      padding: const EdgeInsets.all(12),
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      decoration: BoxDecoration(
+          color: kBg,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: kBorder)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(context.tr(pl: 'Płaszczyzna odsadzki', en: 'Offset plane'),
+            style:
+                Theme.of(context).textTheme.titleMedium?.copyWith(color: kArc)),
+        LayoutBuilder(
+            builder: (context, box) =>
+                box.maxWidth >= 460 * MediaQuery.textScalerOf(context).scale(1)
+                    ? Row(children: [
+                        drawing,
+                        const SizedBox(width: 18),
+                        Expanded(child: legend)
+                      ])
+                    : Column(children: [drawing, legend])),
+        const Divider(),
+        Text(
+            context.tr(
+                pl: 'Szkic pokazuje proporcje. Stronę odsadzki sprawdź na rysunku.',
+                en: 'The sketch shows proportions. Check the offset direction on the drawing.'),
+            style: Theme.of(context).textTheme.bodySmall),
+      ]),
+    );
+  }
 
   Widget _resultSection(TubeRunResult r, TubeOffsetResult? o) {
     final single = _mode == TubeBendingMode.single;
@@ -1125,23 +1291,12 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
         ],
         if (o != null) ...[
           if (o.input.spreadMm > 0) ...[
-            _kv(
-                context.tr(
-                    pl: 'Przesunięcie rzeczywiste √(H² + boczne²)',
-                    en: 'True offset √(H² + side²)'),
-                _lenU(o.trueOffsetMm),
-                key: 'tb-o-true'),
-            _kv(
-                context.tr(
-                    pl: 'Obrót płaszczyzny odsadzki od pionu',
-                    en: 'Offset plane roll from vertical'),
-                _deg(o.rollFromVerticalDeg),
-                key: 'tb-o-roll'),
+            _rollingOffset(o),
           ],
           _kv(
               context.tr(
-                  pl: 'Między gięciami (po osi) = H / sin θ',
-                  en: 'Between bends (centreline) = H / sin θ'),
+                  pl: 'Między gięciami po osi',
+                  en: 'Between bends along centreline'),
               _lenU(o.travelMm),
               key: 'tb-o-travel'),
           _kv(
@@ -1149,10 +1304,7 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
                   pl: 'Postęp wzdłuż trasy', en: 'Advance along the run'),
               _lenU(o.advanceMm),
               key: 'tb-o-advance'),
-          _kv(
-              context.tr(
-                  pl: 'Skrócenie trasy = H·tg(θ/2)',
-                  en: 'Run shortening = H·tan(θ/2)'),
+          _kv(context.tr(pl: 'Skrócenie trasy', en: 'Run shortening'),
               _lenU(o.shrinkMm),
               key: 'tb-o-shrink'),
         ],
@@ -1228,7 +1380,7 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
               if (m.number > 1)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
-                  child: Text(_rotationText(m.rotationDeg),
+                  child: Text(_rotationText(r.input.rotationAt(m.number - 1)),
                       style: const TextStyle(fontSize: 12, color: kTextMut)),
                 ),
               const SizedBox(height: 6),
@@ -1240,24 +1392,29 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
                     en: 'Mark of bend ${m.number}'),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(context.tr(pl: 'Znacznik', en: 'Mark'),
-                            style: const TextStyle(
-                                fontSize: 13.5,
-                                color: kText,
-                                fontWeight: FontWeight.w700)),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(_mark(m.markMm),
-                          style: const TextStyle(
-                              fontSize: 18,
-                              color: kArc,
-                              fontWeight: FontWeight.w800,
-                              fontFeatures: [FontFeature.tabularFigures()])),
-                    ],
-                  ),
+                  child: SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          Text(context.tr(pl: 'Znacznik', en: 'Mark'),
+                              style: const TextStyle(
+                                  fontSize: 13.5,
+                                  color: kText,
+                                  fontWeight: FontWeight.w700)),
+                          Text(_mark(m.markMm),
+                              style: const TextStyle(
+                                  fontSize: 18,
+                                  color: kArc,
+                                  fontWeight: FontWeight.w800,
+                                  fontFeatures: [
+                                    FontFeature.tabularFigures()
+                                  ])),
+                        ],
+                      )),
                 ),
               ),
               _kv(
@@ -1278,7 +1435,7 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
                   context.tr(
                       pl: 'Łuk / odsunięcie / zysk',
                       en: 'Arc / setback / gain'),
-                  '${_len(g.arcMm)} / ${_len(g.setbackMm)} / ${_len(g.gainMm)}'),
+                  '${_len(g.arcMm)} / ${_len(g.setbackMm)} / ${_len(g.gainMm)} $_u'),
             ],
           ),
         ),
@@ -1286,20 +1443,21 @@ class _TubeBendingPageState extends State<_TubeBendingBody> {
     );
   }
 
-  Widget _orderSection(TubeRunResult r) {
+  Widget _orderSection(TubeRunResult r, TubeOffsetResult? o) {
     final steps = <String>[
       context.tr(
           pl: 'Utnij rurkę na ${_cut(r)} i oznacz koniec A — od niego mierzysz '
               'wszystkie znaczniki (zaznaczaj dookoła rurki).',
           en: 'Cut the tube to ${_cut(r)} and label end A — measure every mark '
               'from it (mark all round the tube).'),
+      if (o != null && o.input.spreadMm > 0) _offsetPlane(o),
       for (final m in r.bends)
         context.tr(
             pl: 'Gięcie ${m.number}: znacznik ${_mark(m.markMm)}'
-                '${m.number > 1 ? ', ${_rotationText(m.rotationDeg)}' : ''}, '
+                '${m.number > 1 ? ', ${_rotationText(r.input.rotationAt(m.number - 1))}' : ''}, '
                 'gnij do ${_deg(m.bendToDeg)}.',
             en: 'Bend ${m.number}: mark ${_mark(m.markMm)}'
-                '${m.number > 1 ? ', ${_rotationText(m.rotationDeg)}' : ''}, '
+                '${m.number > 1 ? ', ${_rotationText(r.input.rotationAt(m.number - 1))}' : ''}, '
                 'bend to ${_deg(m.bendToDeg)}.'),
       context.tr(
           pl: 'Gnij po kolei od końca A. Po każdym gięciu sprawdź taśmą wymiar '
@@ -1404,7 +1562,7 @@ class _TubePainter extends CustomPainter {
 
     for (final (k, b) in r.bends.indexed) {
       straight(r.straightsMm[k]);
-      if (k > 0 && (b.rotationDeg - 180).abs() < 90) side = -side;
+      if (k > 0 && (b.rotationDeg - 180).abs() < 1e-9) side = -side;
       final theta = b.angleDeg * math.pi / 180 * side;
       final normal = Offset(-math.sin(heading), math.cos(heading)) * side;
       final centre = p + normal * rad;
@@ -1476,13 +1634,17 @@ class _TubePainter extends CustomPainter {
         text: TextSpan(
             text: t,
             style: TextStyle(
-                color: color, fontSize: 12, fontWeight: FontWeight.w800)),
+                fontFamily: kWorkshopFontFamily,
+                color: color,
+                fontSize: 12,
+                fontWeight: FontWeight.w800)),
         textDirection: TextDirection.ltr,
       )..layout();
       if (bg != null) {
         canvas.drawCircle(at, 10, Paint()..color = bg);
       }
       tp.paint(canvas, at - Offset(tp.width / 2, tp.height / 2));
+      tp.dispose();
     }
 
     for (final (k, (mid, out)) in labels.indexed) {
@@ -1498,4 +1660,65 @@ class _TubePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_TubePainter old) => old.r != r;
+}
+
+/// End view in the plane perpendicular to the run. The two leg lengths
+/// share one scale. The project determines which side the tube goes to.
+class _OffsetPlanePainter extends CustomPainter {
+  const _OffsetPlanePainter(this.h, this.side);
+  final double h, side;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final scale = math.min((size.width - 52) / side, (size.height - 46) / h);
+    final dx = side * scale, dy = h * scale;
+    final corner =
+        Offset((size.width - dx) / 2 + 5, (size.height - dy) / 2 + 7);
+    final start = corner + Offset(0, dy);
+    final end = corner + Offset(dx, 0);
+    final legs = Paint()
+      ..color = kTextSec
+      ..strokeWidth = 1.6;
+    canvas.drawLine(start, corner, legs);
+    canvas.drawLine(corner, end, legs);
+    final diagonal = Paint()
+      ..color = kArc
+      ..strokeWidth = 3.5
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(start, end, diagonal);
+    for (final point in [start, end]) {
+      canvas.drawCircle(point, 4.5, diagonal);
+    }
+    final r = math.min(25.0, dy * 0.52);
+    if (r > 7 && dx > 15) {
+      canvas.drawArc(
+          Rect.fromCircle(center: start, radius: r),
+          -math.pi / 2,
+          math.atan2(side, h),
+          false,
+          Paint()
+            ..color = kArc
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2);
+    }
+    void label(String text, Offset at) {
+      final painter = TextPainter(
+          text: TextSpan(
+              text: text,
+              style: const TextStyle(
+                  fontFamily: kWorkshopFontFamily,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: kText)),
+          textDirection: TextDirection.ltr)
+        ..layout();
+      painter.paint(canvas, at - Offset(painter.width / 2, painter.height / 2));
+      painter.dispose();
+    }
+
+    label('H', corner + Offset(-16, dy / 2));
+    label('S', corner + Offset(dx / 2, -15));
+  }
+
+  @override
+  bool shouldRepaint(_OffsetPlanePainter old) => h != old.h || side != old.side;
 }

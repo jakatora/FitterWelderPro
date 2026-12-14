@@ -6,6 +6,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -75,6 +76,7 @@ Future<_Spy> _pump(
   double textScale = 1.0,
   Map<String, Object>? prefs,
   TubeBendingStore store = const TubeBendingStore(),
+  TubeShareText? share,
 }) async {
   SharedPreferences.setMockInitialValues(prefs ?? {});
   tester.view.physicalSize = size;
@@ -90,7 +92,7 @@ Future<_Spy> _pump(
             .copyWith(textScaler: TextScaler.linear(textScale)),
         child: child!,
       ),
-      home: TubeBendingPage(shareText: spy.text, store: store),
+      home: TubeBendingPage(shareText: share ?? spy.text, store: store),
     ),
   ));
   await tester.pumpAndSettle();
@@ -142,6 +144,110 @@ String _field(WidgetTester tester, String key) =>
     tester.widget<TextField>(find.byKey(ValueKey(key))).controller!.text;
 
 void main() {
+  testWidgets(
+      'odsadzka przestrzenna ma pełne wymiary, obrót i właściwy wzór w eksporcie',
+      (tester) async {
+    final spy = await _pump(tester);
+    await _tap(tester, 'tb-mode-offset');
+    await _enter(tester, 'tb-o-h', '300');
+    await _enter(tester, 'tb-o-spread', '400');
+    expect(find.textContaining('H / sin'), findsNothing);
+    expect(find.textContaining('H·tg'), findsNothing);
+    expect(_in('tb-o-shrink', '207,11 mm'), findsOneWidget);
+    expect(_in('tb-o-advance', '500 mm'), findsOneWidget);
+    await _tap(tester, 'tb-appbar-share');
+    final text = spy.texts.single.$1;
+    for (final value in [
+      'H = 300 mm',
+      'S = 400 mm',
+      '500 mm',
+      '53,1°',
+      '707,11 mm',
+      '207,11 mm',
+      '180°'
+    ]) {
+      expect(text, contains(value));
+    }
+    await _tap(tester, 'tb-unit-in');
+    await _tap(tester, 'tb-share');
+    expect(spy.texts.last.$1, contains('H = 11,811 in'));
+    expect(spy.texts.last.$1, contains('53,1°'));
+    final saved = (await SharedPreferences.getInstance())
+        .getString(TubeBendingStore.key)!;
+    await tester.pumpWidget(const SizedBox());
+    await _pump(tester, prefs: {TubeBendingStore.key: saved});
+    await _tap(tester, 'tb-unit-mm');
+    expect(_field(tester, 'tb-o-spread'), '400');
+    expect(_in('tb-o-true', '500 mm'), findsOneWidget);
+    await _enter(tester, 'tb-o-spread', '');
+    expect(find.byKey(const ValueKey('tb-o-true')), findsNothing);
+    expect(_in('tb-o-travel', '424,26 mm'), findsOneWidget);
+  });
+
+  testWidgets('nieczytelny obrót nie zamienia się w zero w zapisanej rurce',
+      (tester) async {
+    await _pump(tester);
+    await _enter(tester, 'tb-rot-2', '-45');
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString(TubeBendingStore.key);
+    await _enter(tester, 'tb-rot-2', '-');
+    await _tap(tester, 'tb-unit-in');
+    expect(find.byKey(const ValueKey('tb-cut')), findsNothing);
+    expect(prefs.getString(TubeBendingStore.key), saved);
+    expect(find.byKey(const ValueKey('tb-unsaved')), findsOneWidget);
+    await _enter(tester, 'tb-rot-2', '-60');
+    expect(find.byKey(const ValueKey('tb-unsaved')), findsNothing);
+    final state =
+        decodeTubeBending(prefs.getString(TubeBendingStore.key)).state!;
+    expect(state.rotationsDeg[1], -60);
+    expect(state.unit, TubeUnit.inch);
+    await _enter(tester, 'tb-marker-offset', '1,,2');
+    await _tap(tester, 'tb-unit-mm');
+    expect(find.byKey(const ValueKey('tb-cut')), findsNothing);
+    expect(_field(tester, 'tb-marker-offset'), '1,,2');
+    expect(decodeTubeBending(prefs.getString(TubeBendingStore.key)).state!.unit,
+        TubeUnit.inch);
+  });
+
+  testWidgets(
+      'brak udostępniania daje kopię bieżących znaczników i blokuje wielokrotne otwarcie',
+      (tester) async {
+    String? copied;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = call.arguments['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    final gate = Completer<void>();
+    var calls = 0;
+    await _pump(tester, share: (t, s) async {
+      calls++;
+      await gate.future;
+      throw StateError('unavailable');
+    });
+    await _tap(tester, 'tb-appbar-share');
+    expect(
+        tester
+            .widget<IconButton>(find.byKey(const ValueKey('tb-appbar-share')))
+            .onPressed,
+        isNull);
+    await _tap(tester, 'tb-share');
+    expect(calls, 1);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Kopiuj'), findsOneWidget);
+    await tester.tap(find.text('Kopiuj'));
+    await tester.pumpAndSettle();
+    expect(copied, contains('Długość cięcia: 686 mm'));
+    await _tap(tester, 'tb-appbar-share');
+    await _enter(tester, 'tb-clr', '40');
+    expect(find.text('Kopiuj'), findsNothing);
+  });
+
   testWidgets('domyślnie 3 gięcia: cięcie 686 mm, znaczniki 112 / 318 / 544',
       (tester) async {
     await _pump(tester);
@@ -357,6 +463,12 @@ void main() {
     ));
     final store = _SlowStore();
     await _pump(tester, prefs: {TubeBendingStore.key: older}, store: store);
+    expect(find.byKey(const ValueKey('tb-cut')), findsNothing);
+    expect(
+        tester
+            .widget<IconButton>(find.byKey(const ValueKey('tb-appbar-share')))
+            .onPressed,
+        isNull);
     // Odczyt jeszcze trwa — monter już wpisuje.
     await tester.enterText(find.byKey(const ValueKey('tb-seg-1')), '160');
     await tester.pump();
@@ -397,6 +509,44 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString(TubeBendingStore.corruptKey), original);
     expect(find.byKey(const ValueKey('tb-save-failed')), findsNothing);
+  });
+
+  testWidgets('ujemny obrót zachowuje kierunek na karcie, liście i w eksporcie',
+      (tester) async {
+    final spy = await _pump(tester);
+    await _enter(tester, 'tb-rot-2', '-45');
+    await _tap(tester, 'tb-appbar-share');
+    expect(find.textContaining('obróć rurkę o -45°'), findsNWidgets(2));
+    expect(spy.texts.single.$1, contains('obróć rurkę o -45°'));
+    expect(spy.texts.single.$1, isNot(contains('315°')));
+  });
+
+  testWidgets('ponowny zapis bez zmiany danych po chwilowym błędzie',
+      (tester) async {
+    final store = _FlakyReadWriteStore();
+    await _pump(tester, store: store);
+    await _enter(tester, 'tb-clr', '49');
+    expect(find.byKey(const ValueKey('tb-save-failed')), findsOneWidget);
+    await _tap(tester, 'tb-retry');
+    expect(find.byKey(const ValueKey('tb-save-failed')), findsNothing);
+    expect((await store.load()).state!.clrMm, 49);
+  });
+
+  testWidgets('zmiana wymiaru podczas udostępniania odrzuca spóźniony błąd',
+      (tester) async {
+    final gate = Completer<void>();
+    await _pump(tester, share: (t, s) async {
+      await gate.future;
+      throw StateError('unavailable');
+    });
+    await _tap(tester, 'tb-share');
+    await _enter(tester, 'tb-seg-1', '-120');
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Kopiuj'), findsNothing);
+    expect(find.byKey(const ValueKey('tb-cut')), findsNothing);
+    await _enter(tester, 'tb-seg-1', '150');
+    expect(_cut('686'), findsOneWidget);
   });
 
   testWidgets('zajęta kopia: zapis wstrzymany z komunikatem', (tester) async {
