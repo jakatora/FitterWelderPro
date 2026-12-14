@@ -111,6 +111,12 @@ class QuoteNumberField extends StatefulWidget {
   /// Puste pole jest dozwolone (np. opcjonalna stawka rynkowa).
   final bool allowEmpty;
 
+  /// Keep exact input for orders where rounded dimensions change the item.
+  final bool preservePrecision;
+
+  /// Distinguish invalid pasted or partial text from an empty optional field.
+  final VoidCallback? onInvalidInput;
+
   const QuoteNumberField({
     super.key,
     required this.label,
@@ -122,6 +128,8 @@ class QuoteNumberField extends StatefulWidget {
     this.decimals = 2,
     this.validate,
     this.allowEmpty = false,
+    this.preservePrecision = false,
+    this.onInvalidInput,
   });
 
   @override
@@ -129,8 +137,12 @@ class QuoteNumberField extends StatefulWidget {
 }
 
 class _QuoteNumberFieldState extends State<QuoteNumberField> {
-  late final TextEditingController _c = TextEditingController(
-      text: numText(widget.value, decimals: widget.decimals));
+  String _formatted(double? value) => widget.preservePrecision && value != null
+      ? formatQuoteInput(value, en: AppLanguageController.isEnglish)
+      : numText(value, decimals: widget.decimals);
+
+  late final TextEditingController _c =
+      TextEditingController(text: _formatted(widget.value));
   final FocusNode _focus = FocusNode();
 
   @override
@@ -138,9 +150,11 @@ class _QuoteNumberFieldState extends State<QuoteNumberField> {
     super.initState();
     // Po zejściu z pustego pola wraca liczba, z której naprawdę liczymy.
     _focus.addListener(() {
-      if (!_focus.hasFocus && !widget.allowEmpty && _c.text.trim().isEmpty) {
-        setState(
-            () => _c.text = numText(widget.value, decimals: widget.decimals));
+      if (!_focus.hasFocus &&
+          !widget.allowEmpty &&
+          widget.onInvalidInput == null &&
+          _c.text.trim().isEmpty) {
+        setState(() => _c.text = _formatted(widget.value));
       }
     });
   }
@@ -152,7 +166,7 @@ class _QuoteNumberFieldState extends State<QuoteNumberField> {
       final shown = parseDecimal(_c.text);
       final v = widget.value;
       if (shown == null || v == null || (shown - v).abs() > 1e-9) {
-        _c.text = numText(v, decimals: widget.decimals);
+        _c.text = _formatted(v);
       }
     }
   }
@@ -185,7 +199,15 @@ class _QuoteNumberFieldState extends State<QuoteNumberField> {
         inputFormatters: numberInputFormatters(decimal: widget.decimal),
         onChanged: (t) {
           setState(() {});
-          widget.onChanged(parseDecimal(t));
+          final value = parseDecimal(t);
+          if (widget.onInvalidInput != null &&
+              (value == null
+                  ? (!widget.allowEmpty || t.trim().isNotEmpty)
+                  : widget.validate?.call(value) != null)) {
+            widget.onInvalidInput!();
+          } else {
+            widget.onChanged(value);
+          }
         },
         decoration: InputDecoration(
           labelText: fieldLabel,
@@ -208,6 +230,8 @@ class MoneyRow extends StatelessWidget {
   final int grosze;
   final bool strong;
   final bool hot;
+  final bool english;
+  final bool alignAmountEnd;
   final String? hint;
 
   const MoneyRow({
@@ -216,12 +240,14 @@ class MoneyRow extends StatelessWidget {
     required this.grosze,
     this.strong = false,
     this.hot = false,
+    this.english = false,
+    this.alignAmountEnd = false,
     this.hint,
   });
 
   @override
   Widget build(BuildContext context) {
-    final value = formatPln(grosze);
+    final value = formatPln(grosze, english: english);
     return CopyOnLongPress(
       value: value,
       label: label,
@@ -252,6 +278,7 @@ class MoneyRow extends StatelessWidget {
             // wyjść poza wiersz: do połowy szerokości, w razie potrzeby
             // pomniejszona (kwoty nie łamiemy w środku liczby).
             Flexible(
+              fit: alignAmountEnd ? FlexFit.tight : FlexFit.loose,
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerRight,

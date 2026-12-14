@@ -288,6 +288,26 @@ void main() {
     expect(find.text('Lista (1)'), findsOneWidget);
     expect((await const SteelOrderStore().load()).pricePerKg, 4.5);
   });
+  testWidgets('undo is cleared on account change and cannot import a removed row',
+      (t) async {
+    await finish(t, login('A'));
+    await const SteelOrderStore().save(original);
+    await mount(t);
+    await tap(t, 'sw-tab-list');
+    await tap(t, 'sw-del-0');
+    expect(find.byKey(const ValueKey('sw-undo')), findsOneWidget);
+    await finish(t, login('B'));
+    await settle(t);
+    await tap(t, 'sw-tab-list');
+    expect(find.byKey(const ValueKey('sw-undo')), findsNothing);
+    expect((await const SteelOrderStore().load()).items, isEmpty);
+    await finish(t, login('A'));
+    await settle(t);
+    await tap(t, 'sw-tab-list');
+    expect(find.byKey(const ValueKey('sw-undo')), findsNothing);
+    expect((await const SteelOrderStore().load()).items, isEmpty);
+  });
+
   testWidgets('pending autosave finishes for A before explicit B activation',
       (t) async {
     await finish(t, login('A'));

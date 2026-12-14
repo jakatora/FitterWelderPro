@@ -11,10 +11,10 @@ String steelOrderText(SteelOrder order,
   String tr(String pl, String en) => english ? en : pl;
   String kg(double v) => fmtKg(v, english: english);
   String num(double v, int d) => fmtNum(v, decimals: d, english: english);
-  String len(double m) => '${num(m, m == m.roundToDouble() ? 0 : 2)} m';
-  String pcs(int n) => '$n ${tr('szt.', 'pcs')}';
-  final pct = num(
-      order.wastePct, order.wastePct == order.wastePct.roundToDouble() ? 0 : 1);
+  String len(double m) =>
+      '${fmtSteelLength(m, english: english, minimum: 0)} m';
+  String pcs(int n) => '$n ${tr('szt.', n == 1 ? 'pc' : 'pcs')}';
+  final pct = fmtSteelRate(order.wastePct, english: english, minimum: 0);
 
   final s = summarizeOrder(order, english: english);
   final b = StringBuffer()
@@ -34,13 +34,19 @@ String steelOrderText(SteelOrder order,
           '${num(item.kgPerM2, 1)} kg/m² · ${kg(item.totalKg)} kg');
     } else {
       b.writeln('${n + 1}. $name — ${item.count} × '
-          '${fmtDim(item.lengthMm)} mm = ${len(item.totalLengthM)} · '
+          '${fmtDim(item.lengthMm, english: english)} mm = ${len(item.totalLengthM)} · '
           '${num(item.kgPerM, 2)} kg/m · ${kg(item.totalKg)} kg');
     }
-    final own = item.unitPrice;
-    if (own != null) {
-      final unit = item.priceUnit == PriceUnit.perM ? 'zł/m' : 'zł/kg';
-      b.writeln('   ${tr('cena', 'price')}: ${num(own, 2)} $unit');
+    final rate = item.unitPrice ?? order.pricePerKg;
+    final cost = itemCostGrosze(item, order.pricePerKg);
+    if (rate != null && cost != null) {
+      final unit = item.unitPrice != null && item.priceUnit == PriceUnit.perM
+          ? 'zł/m'
+          : 'zł/kg';
+      b.writeln(
+          '   ${tr('cena', 'price')}: ${fmtSteelRate(rate, english: english)} $unit · ${tr('koszt', 'cost')}: ${formatPln(cost, english: english)}');
+    } else if (s.netGrosze != null) {
+      b.writeln(tr('   Brak ceny', '   Unpriced'));
     }
   }
   if (items.isEmpty) b.writeln(tr('(lista pusta)', '(empty list)'));
@@ -60,6 +66,10 @@ String steelOrderText(SteelOrder order,
   b
     ..writeln()
     ..writeln('${tr('Masa netto', 'Net mass')}: ${kg(s.netKg)} kg');
+  if (s.totalLengthM > 0) {
+    b.writeln(
+        '${tr('Długość łączna bez blach', 'Length excluding plates')}: ${len(s.totalLengthM)}');
+  }
   if (s.wasteKg > 0) {
     b
       ..writeln('${tr('Zapas', 'Allowance')} $pct %: '
@@ -71,12 +81,14 @@ String steelOrderText(SteelOrder order,
   }
   if (s.netGrosze != null) {
     final price = order.pricePerKg;
-    final at = price == null ? '' : ' (${num(price, 2)} zł/kg)';
+    final at = price == null || items.any((i) => i.unitPrice != null)
+        ? ''
+        : ' (${fmtSteelRate(price, english: english)} zł/kg)';
     b.writeln(
-        '${tr('Koszt netto', 'Net cost')}$at: ${formatPln(s.netGrosze!)}');
+        '${tr('Koszt netto', 'Net cost')}$at: ${formatPln(s.netGrosze!, english: english)}');
     if (s.wasteKg > 0) {
       b.writeln('${tr('Z zapasem', 'With allowance')} $pct %: '
-          '${formatPln(s.orderGrosze!)}');
+          '${formatPln(s.orderGrosze!, english: english)}');
     }
     if (s.unpricedItems > 0) {
       b.writeln(tr('(pozycje bez ceny: ${s.unpricedItems} — poza kosztem)',
@@ -88,12 +100,10 @@ String steelOrderText(SteelOrder order,
     ..write(tr(
         'Masy nominalne: kształtowniki z tablic EN 10365 / EN 10056-1, '
             'profile zamknięte wzorem EN 10219-2, reszta z wymiarów '
-            '(stal 7850 kg/m³). Rzeczywista masa mieści się w tolerancji '
-            'normy wyrobu.',
+            'i gęstości wybranego materiału. Sprawdź tolerancje wyrobu.',
         'Nominal masses: sections from EN 10365 / EN 10056-1 tables, '
             'hollow sections by the EN 10219-2 formula, the rest from '
-            'dimensions (steel 7850 kg/m³). Actual mass lies within the '
-            'product standard tolerance.'));
+            'dimensions and selected material density. Check product tolerances.'));
   return b.toString();
 }
 
@@ -112,7 +122,7 @@ String steelOrderSummaryText(SteelOrder order, {bool english = false}) {
     ..write(
         '${tr('Masa netto', 'Net mass')}: ${fmtKg(s.netKg, english: english)} kg. ')
     ..write(
-        '${tr('Zapas', 'Allowance')}: ${fmtNum(order.wastePct, decimals: 2, english: english)} %. ')
+        '${tr('Zapas', 'Allowance')}: ${fmtSteelRate(order.wastePct, english: english)} %. ')
     ..write(
         '${tr('Do zamówienia', 'To order')}: ${fmtKg(s.orderKg, english: english)} kg.');
   if (s.netGrosze == null) {
@@ -120,9 +130,9 @@ String steelOrderSummaryText(SteelOrder order, {bool english = false}) {
         ' No prices — cost is unspecified.'));
   } else {
     b.write(
-        ' ${tr('Koszt netto wycenionych pozycji', 'Net cost of priced items')}: ${formatPln(s.netGrosze!)}. ');
+        ' ${tr('Koszt netto wycenionych pozycji', 'Net cost of priced items')}: ${formatPln(s.netGrosze!, english: english)}. ');
     b.write(
-        '${tr('Koszt z zapasem', 'Cost with allowance')}: ${formatPln(s.orderGrosze!)}.');
+        '${tr('Koszt z zapasem', 'Cost with allowance')}: ${formatPln(s.orderGrosze!, english: english)}.');
   }
   if (s.unpricedItems > 0) {
     b.write(

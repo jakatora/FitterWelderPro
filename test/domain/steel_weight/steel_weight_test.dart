@@ -32,9 +32,10 @@ double _angleArea(SteelSection s) =>
     (1 - math.pi / 4) * (s.r1 * s.r1 - 2 * s.r2! * s.r2!);
 
 void main() {
-  test('dwa arkusze 6,25 × 1000 × 2000 mm: 196,25 kg na granicy zaokrąglenia', () {
-    const sheets = SteelItem(shape: SteelShape.plate, a: 1000, t: 6.25,
-        lengthMm: 2000, count: 2);
+  test('dwa arkusze 6,25 × 1000 × 2000 mm: 196,25 kg na granicy zaokrąglenia',
+      () {
+    const sheets = SteelItem(
+        shape: SteelShape.plate, a: 1000, t: 6.25, lengthMm: 2000, count: 2);
     expect(sheets.kgPerM2, 49.0625);
     expect(sheets.pieceKg, 98.125);
     expect(sheets.totalKg, 196.25);
@@ -440,6 +441,85 @@ void main() {
     });
   });
 
+  group('zamówienie bez utraty precyzji', () {
+    const order = SteelOrder(items: [
+      SteelItem(
+          shape: SteelShape.roundBar,
+          a: 20.5,
+          lengthMm: 1234.56,
+          count: 3,
+          unitPrice: 13.125,
+          priceUnit: PriceUnit.perM),
+      SteelItem(shape: SteelShape.flat, a: 40.5, t: 3.5, lengthMm: 4),
+      SteelItem(
+          shape: SteelShape.plate,
+          a: 1250.5,
+          t: 2.5,
+          lengthMm: 2500.5,
+          count: 2),
+    ], wastePct: 5.25, pricePerKg: 5.375);
+    test('dokładna długość, masa i koszt pozycji z ceną mieszaną', () {
+      final s = summarizeOrder(order);
+      expect(s.totalLengthM, closeTo(3.70768, 1e-10));
+      expect(s.netKg, closeTo(132.330536017, 1e-8));
+      expect(s.orderKg, closeTo(139.277889158, 1e-8));
+      expect(s.netGrosze, 70830);
+      expect(s.orderGrosze, 74549);
+      final out = steelOrderText(order).replaceAll('\u00a0', ' ');
+      for (final part in [
+        '3,70368 m',
+        '0,004 m',
+        '0,0045 kg',
+        '3,70768 m',
+        '13,125 zł/m',
+        '5,375 zł/kg',
+        '48,61 zł',
+        '0,02 zł',
+        '659,67 zł',
+        '5,25 %',
+        '745,49 zł'
+      ]) {
+        expect(out, contains(part));
+      }
+      expect(out, isNot(contains('Koszt netto (5,375 zł/kg)')));
+    });
+    test('raport EN używa kropki w wymiarach, cenach i sumach', () {
+      final out =
+          steelOrderText(order, english: true).replaceAll('\u00a0', ' ');
+      for (final part in [
+        'Round bar Ø20.5',
+        '3 × 1234.56 mm = 3.70368 m',
+        '0.004 m (1 pc)',
+        'Plate 2.5×1250.5×2500.5',
+        '13.125 zł/m',
+        '5.375 zł/kg',
+        '5.25 %',
+        '745.49 zł'
+      ]) {
+        expect(out, contains(part));
+      }
+    });
+    test('profil i format widoczny nie zlewają różnych średnic ani blach', () {
+      const items = [
+        SteelItem(shape: SteelShape.roundBar, a: 20.004, lengthMm: 1000),
+        SteelItem(shape: SteelShape.roundBar, a: 20.001, lengthMm: 2000),
+        SteelItem(shape: SteelShape.roundBar, a: 20.001, lengthMm: 3000),
+        SteelItem(shape: SteelShape.plate, t: 3, a: 1000, lengthMm: 1200.001),
+        SteelItem(shape: SteelShape.plate, t: 3, a: 1000, lengthMm: 1200.002),
+      ];
+      final s = summarizeOrder(const SteelOrder(items: items));
+      expect(s.groups, hasLength(4));
+      expect(s.groups[1].pieces, 2);
+      expect(s.groups[1].lengthM, 5);
+      expect(s.groups.map((g) => g.label),
+          containsAll(['Pręt Ø20,004', 'Pręt Ø20,001']));
+    });
+    test('suma w metrach nie ujawnia błędów binarnych', () {
+      expect(fmtSteelLength(.1 + .2), '0,30');
+      expect(fmtSteelLength(1.2345 * 3), '3,7035');
+      expect(fmtSteelLength(.0000001), '0,0000001');
+    });
+  });
   group('formatowanie', () {
     test('fmtKg: dokładność rośnie dla małych mas, spacja co 3 cyfry', () {
       expect(fmtKg(0.88), '0,88');

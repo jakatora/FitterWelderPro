@@ -56,19 +56,30 @@ class SteelWeightPage extends StatefulWidget {
 
 class _SteelWeightPageState extends State<SteelWeightPage>
     with SingleTickerProviderStateMixin {
-
   int _formRevision = 0;
 
   late final TabController _tabs = TabController(length: 2, vsync: this);
 
   // ── Lista (zapisywana) ──────────────────────────────────────────────────
   SteelOrder _order = const SteelOrder();
+  // One local undo, never carried across reloads or owner changes.
+  List<SteelItem>? _beforeRemoval;
+  final _listScroll = ScrollController(keepScrollOffset: false);
   bool _loading = true;
   Timer? _save;
 
   /// Zmiana klucza pól ceny / zapasu — wymusza odświeżenie po wczytaniu
   /// albo po kliknięciu gotowej wartości.
   int _listGen = 0;
+  bool _priceInvalid = false, _wasteInvalid = false;
+  bool get _invalidOrderInput => _priceInvalid || _wasteInvalid;
+
+  void _restoreInputs() {
+    setState(() {
+      _priceInvalid = _wasteInvalid = false;
+      _listGen++;
+    });
+  }
 
   // ── Pozycja w budowie (zakładka Profil) ─────────────────────────────────
   SteelShape _shape = SteelShape.heb;
@@ -109,7 +120,11 @@ class _SteelWeightPageState extends State<SteelWeightPage>
   LocalRecordOwner? _owner;
   SteelOrderStore? _store;
   int _loadGeneration = 0, _editRevision = 0, _freezeDepth = 0;
-  bool _dirty = false, _saveError = false, _saveConflict = false, _loadError = false, _popPending = false;
+  bool _dirty = false,
+      _saveError = false,
+      _saveConflict = false,
+      _loadError = false,
+      _popPending = false;
   Future<void>? _recordTask;
   Future<void>? _saveTail;
   Route<dynamic>? _orderDialogRoute;
@@ -165,13 +180,16 @@ class _SteelWeightPageState extends State<SteelWeightPage>
     }
     _sessionRevision = _sessionAccount.sessionRevision;
     final dialog = _orderDialogRoute;
-    if (dialog != null && dialog.isActive) dialog.navigator?.removeRoute(dialog);
+    if (dialog != null && dialog.isActive) {
+      dialog.navigator?.removeRoute(dialog);
+    }
     _save?.cancel();
     setState(() {
       _loadGeneration++;
       _owner = null;
       _store = null;
       _order = const SteelOrder();
+      _beforeRemoval = null;
       _dirty = false;
       _saveError = false;
       _loadError = false;
@@ -224,6 +242,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
     _sessionAccount.removeSessionPreparer(_sessionPreparer);
     _save?.cancel();
     if (_dirty) unawaited(_flushOrder().catchError((Object _) {}));
+    _listScroll.dispose();
     _tabs.dispose();
     super.dispose();
   }
@@ -241,8 +260,10 @@ class _SteelWeightPageState extends State<SteelWeightPage>
         _owner = owner;
         _store = store;
         _order = order;
+        _beforeRemoval = null;
         _loading = false;
         _loadError = false;
+        _priceInvalid = _wasteInvalid = false;
         _listGen++;
       });
     } catch (_) {
@@ -312,13 +333,21 @@ class _SteelWeightPageState extends State<SteelWeightPage>
     }
   }
 
-  void _setOrder(SteelOrder order) {
+  void _setOrder(SteelOrder order, {bool removal = false}) {
     if (_loading || _loadError || _sessionFrozen || !_hasCurrentOwner) return;
     setState(() {
+      if (removal) {
+        _beforeRemoval = _order.items;
+      } else if (!identical(order.items, _order.items)) {
+        _beforeRemoval = null;
+      }
       _order = order;
       _dirty = true;
       _editRevision++;
     });
+    if (removal && order.items.isEmpty && _listScroll.hasClients) {
+      _listScroll.jumpTo(0);
+    }
     _save?.cancel();
     _save = Timer(const Duration(milliseconds: 400),
         () => unawaited(_flushOrder().catchError((Object _) {})));
@@ -467,7 +496,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
     final what = item.shape == SteelShape.plate
         ? '${item.label(english: en)} × ${item.count}'
         : '${item.label(english: en)} · ${item.count} × '
-            '${fmtDim(item.lengthMm)} mm';
+            '${fmtDim(item.lengthMm, english: _en)} mm';
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
@@ -488,6 +517,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
             'Nie można teraz udostępnić listy. Otwórz Ciężar stali i sprawdź zapis listy.',
             'The list cannot be shared now. Open Steel weight and check the saved list.'));
     if (!mounted ||
+        _invalidOrderInput ||
         _loading ||
         _loadError ||
         _saveError ||
@@ -581,7 +611,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
       ),
     );
     if (ok == true && mounted && generation == _loadGeneration) {
-      _setOrder(_order.copyWith(items: const []));
+      _setOrder(_order.copyWith(items: const []), removal: true);
     }
   }
 
@@ -592,30 +622,33 @@ class _SteelWeightPageState extends State<SteelWeightPage>
     final title = context.tr(pl: 'Ciężar stali', en: 'Steel weight');
     if (_loading || _loadError || _sessionFrozen) {
       return _protectBack(Scaffold(
-        appBar: workshopAppBar(context,title: Text(title)),
-        body: WorkspaceBody(maxWidth: 860, child: Center(
-            child: _loadError
-                ? Column(mainAxisSize: MainAxisSize.min, children: [
-                    Text(context.tr(
-                        pl: 'Nie udało się wczytać listy dla bieżącego konta.',
-                        en: 'Could not load the list for the current account.')),
-                    TextButton(
-                        onPressed: () {
-                          setState(() {
-                            _loadError = false;
-                            _loading = true;
-                          });
-                          unawaited(_load());
-                        },
-                        child: Text(
-                            context.tr(pl: 'Spróbuj ponownie', en: 'Retry'))),
-                  ])
-                : const CircularProgressIndicator(color: kArc))),
+        appBar: workshopAppBar(context, title: Text(title)),
+        body: WorkspaceBody(
+            maxWidth: 860,
+            child: Center(
+                child: _loadError
+                    ? Column(mainAxisSize: MainAxisSize.min, children: [
+                        Text(context.tr(
+                            pl: 'Nie udało się wczytać listy dla bieżącego konta.',
+                            en: 'Could not load the list for the current account.')),
+                        TextButton(
+                            onPressed: () {
+                              setState(() {
+                                _loadError = false;
+                                _loading = true;
+                              });
+                              unawaited(_load());
+                            },
+                            child: Text(context.tr(
+                                pl: 'Spróbuj ponownie', en: 'Retry'))),
+                      ])
+                    : const CircularProgressIndicator(color: kArc))),
       ));
     }
     final n = _order.items.length;
     return _protectBack(Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(title),
         actions: [
           IconButton(
@@ -623,7 +656,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
             tooltip: context.tr(pl: 'Udostępnij listę', en: 'Share list'),
             constraints: const BoxConstraints(
                 minWidth: kMinTapTarget, minHeight: kMinTapTarget),
-            onPressed: n == 0 ? null : _share,
+            onPressed: n == 0 || _invalidOrderInput ? null : _share,
             icon: const Icon(Icons.ios_share),
           ),
         ],
@@ -642,37 +675,40 @@ class _SteelWeightPageState extends State<SteelWeightPage>
           ],
         ),
       ),
-      body: WorkspaceBody(maxWidth: 860, child: Column(children: [
-        if (_saveError)
-          MaterialBanner(
-              content: Text(context.tr(
-                  pl: _saveConflict
-                      ? 'Nie udało się potwierdzić aktualnej listy. Wczytaj zapisaną wersję.'
-                      : 'Lista nie została zapisana. Ponów zapis przed zmianą konta.',
-                  en: _saveConflict
-                      ? 'The current list could not be confirmed. Reload the saved version.'
-                      : 'The list was not saved. Retry before switching accounts.')),
-              actions: [
-                TextButton(
-                    key: const ValueKey('sw-retry-save'),
-                    onPressed: () => _saveConflict
-                        ? unawaited(_reloadConflictingList())
-                        : unawaited(_flushOrder().catchError((Object _) {})),
-                    child: Text(context.tr(
-                        pl: _saveConflict ? 'Wczytaj listę' : 'Ponów zapis',
-                        en: _saveConflict ? 'Reload list' : 'Retry save')))
-              ]),
-        Expanded(
-            child: TabBarView(
-          controller: _tabs,
-          children: [
-            KeyedSubtree(
-                key: ValueKey('sw-form-$_formRevision'),
-                child: _profileTab()),
-            _listTab()
-          ],
-        )),
-      ])),
+      body: WorkspaceBody(
+          maxWidth: 860,
+          child: Column(children: [
+            if (_saveError)
+              MaterialBanner(
+                  content: Text(context.tr(
+                      pl: _saveConflict
+                          ? 'Nie udało się potwierdzić aktualnej listy. Wczytaj zapisaną wersję.'
+                          : 'Lista nie została zapisana. Ponów zapis przed zmianą konta.',
+                      en: _saveConflict
+                          ? 'The current list could not be confirmed. Reload the saved version.'
+                          : 'The list was not saved. Retry before switching accounts.')),
+                  actions: [
+                    TextButton(
+                        key: const ValueKey('sw-retry-save'),
+                        onPressed: () => _saveConflict
+                            ? unawaited(_reloadConflictingList())
+                            : unawaited(
+                                _flushOrder().catchError((Object _) {})),
+                        child: Text(context.tr(
+                            pl: _saveConflict ? 'Wczytaj listę' : 'Ponów zapis',
+                            en: _saveConflict ? 'Reload list' : 'Retry save')))
+                  ]),
+            Expanded(
+                child: TabBarView(
+              controller: _tabs,
+              children: [
+                KeyedSubtree(
+                    key: ValueKey('sw-form-$_formRevision'),
+                    child: _profileTab()),
+                _listTab()
+              ],
+            )),
+          ])),
     ));
   }
 
@@ -756,6 +792,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
       bool decimal = true,
       int decimals = 2}) {
     return QuoteNumberField(
+      preservePrecision: true,
       key: ValueKey('sw-$id'),
       label: label,
       value: value,
@@ -834,7 +871,8 @@ class _SteelWeightPageState extends State<SteelWeightPage>
   Widget _anglePicker() {
     final list = sectionsOf(_shape);
     final current = sectionByName(_shape, _picked[_shape]) ?? list.first;
-    String sizeOf(SteelSection s) => '${fmtDim(s.h)}×${fmtDim(s.b)}';
+    String sizeOf(SteelSection s) =>
+        '${fmtDim(s.h, english: _en)}×${fmtDim(s.b, english: _en)}';
     final sizes = <String>[];
     for (final s in list) {
       if (!sizes.contains(sizeOf(s))) sizes.add(sizeOf(s));
@@ -886,7 +924,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
             for (final s in thicknesses)
               ChoiceChip(
                 key: ValueKey('sw-angle-t-${fmtDim(s.t)}'),
-                label: Text('${fmtDim(s.t)} mm'),
+                label: Text('${fmtDim(s.t, english: _en)} mm'),
                 selected: s.name == current.name,
                 materialTapTargetSize: MaterialTapTargetSize.padded,
                 onSelected: (_) {
@@ -902,7 +940,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
 
   Widget _hollowPicker() {
     String sizeOf((double, double, double) s) =>
-        '${s.$1 == s.$2 ? 'SHS' : 'RHS'} ${fmtDim(s.$1)}×${fmtDim(s.$2)}';
+        '${s.$1 == s.$2 ? 'SHS' : 'RHS'} ${fmtDim(s.$1, english: _en)}×${fmtDim(s.$2, english: _en)}';
     final sizes = <String>[];
     for (final s in kHollowSizes) {
       if (!sizes.contains(sizeOf(s))) sizes.add(sizeOf(s));
@@ -979,7 +1017,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
               for (final s in thicknesses)
                 ChoiceChip(
                   key: ValueKey('sw-hollow-t-${fmtDim(s.$3)}'),
-                  label: Text('${fmtDim(s.$3)} mm'),
+                  label: Text('${fmtDim(s.$3, english: _en)} mm'),
                   selected: s == _hollowStd,
                   materialTapTargetSize: MaterialTapTargetSize.padded,
                   onSelected: (_) {
@@ -1030,7 +1068,8 @@ class _SteelWeightPageState extends State<SteelWeightPage>
               ])
                 ActionChip(
                   key: ValueKey('sw-sheet-${w.round()}x${l.round()}'),
-                  label: Text('${fmtDim(w)}×${fmtDim(l)}'),
+                  label: Text(
+                      '${fmtDim(w, english: _en)}×${fmtDim(l, english: _en)}'),
                   materialTapTargetSize: MaterialTapTargetSize.padded,
                   onPressed: () => setState(() {
                     _plateW = w;
@@ -1055,7 +1094,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
               (v) => _lengthMm = v,
               decimals: 1,
               helper: len != null && len > 0
-                  ? '= ${fmtNum(len / 1000, decimals: 3, english: _en)} m'
+                  ? '= ${fmtSteelLength(len / 1000, minimum: 3, english: _en)} m'
                   : null),
           right: countField,
         ),
@@ -1067,7 +1106,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
             for (final m in const [1.0, 3.0, 6.0, 12.0])
               ActionChip(
                 key: ValueKey('sw-len-${(m * 1000).round()}'),
-                label: Text('${fmtDim(m)} m'),
+                label: Text('${fmtDim(m, english: _en)} m'),
                 materialTapTargetSize: MaterialTapTargetSize.padded,
                 onPressed: () => setState(() {
                   _lengthMm = m * 1000;
@@ -1162,10 +1201,10 @@ class _SteelWeightPageState extends State<SteelWeightPage>
           value: kg(item.totalKg),
           unit: plate
               ? context.tr(
-                  pl: 'kg · ${item.count} ark. ${fmtDim(item.t)}×${fmtDim(item.a)}×${fmtDim(item.lengthMm)} mm',
-                  en: 'kg · ${item.count} sheets ${fmtDim(item.t)}×${fmtDim(item.a)}×${fmtDim(item.lengthMm)} mm')
+                  pl: 'kg · ${item.count} ark. ${fmtDim(item.t, english: _en)}×${fmtDim(item.a, english: _en)}×${fmtDim(item.lengthMm, english: _en)} mm',
+                  en: 'kg · ${item.count} ${item.count == 1 ? 'sheet' : 'sheets'} ${fmtDim(item.t, english: _en)}×${fmtDim(item.a, english: _en)}×${fmtDim(item.lengthMm, english: _en)} mm')
               : 'kg · ${item.label(english: en)} · '
-                  '${item.count} × ${fmtDim(item.lengthMm)} mm',
+                  '${item.count} × ${fmtDim(item.lengthMm, english: _en)} mm',
           hot: true,
         ),
         const SizedBox(height: 12),
@@ -1195,7 +1234,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
                 : context.tr(pl: 'Długość łączna', en: 'Total length'),
             value: plate
                 ? '${fmtNum(item.plateAreaM2, decimals: 2, english: en)} m²'
-                : '${fmtNum(item.totalLengthM, decimals: 2, english: en)} m',
+                : '${fmtSteelLength(item.totalLengthM, english: en)} m',
           ),
           FactTile(
             key: const ValueKey('sw-fact-paint'),
@@ -1266,15 +1305,15 @@ class _SteelWeightPageState extends State<SteelWeightPage>
     final lines = <Widget>[];
     if (s != null) {
       final dims = s.family == SectionFamily.angle
-          ? 'a ${fmtDim(s.h)} · b ${fmtDim(s.b)} · t ${fmtDim(s.t)} · '
-              'r1 ${fmtDim(s.r1)} · r2 ${fmtDim(s.r2!)} mm'
-          : 'h ${fmtDim(s.h)} · b ${fmtDim(s.b)} · tw ${fmtDim(s.tw)} · '
-              'tf ${fmtDim(s.tf)} · r ${fmtDim(s.r1)} mm';
+          ? 'a ${fmtDim(s.h, english: _en)} · b ${fmtDim(s.b, english: _en)} · t ${fmtDim(s.t, english: _en)} · '
+              'r1 ${fmtDim(s.r1, english: _en)} · r2 ${fmtDim(s.r2!, english: _en)} mm'
+          : 'h ${fmtDim(s.h, english: _en)} · b ${fmtDim(s.b, english: _en)} · tw ${fmtDim(s.tw, english: _en)} · '
+              'tf ${fmtDim(s.tf, english: _en)} · r ${fmtDim(s.r1, english: _en)} mm';
       lines.add(Text(dims, key: const ValueKey('sw-dims'), style: style));
     } else if (item.shape == SteelShape.hollow) {
       final r = en10219Radii(item.t);
       lines.add(Text(
-          '${item.label(english: en)} · ro ${fmtDim(r.ro)} · ri ${fmtDim(r.ri)} mm',
+          '${item.label(english: en)} · ro ${fmtDim(r.ro, english: _en)} · ri ${fmtDim(r.ri, english: _en)} mm',
           key: const ValueKey('sw-dims'),
           style: style));
     }
@@ -1320,97 +1359,133 @@ class _SteelWeightPageState extends State<SteelWeightPage>
 
   // ═══ Zakładka: Lista ════════════════════════════════════════════════════
 
+  Widget _undoRemoval() => TextButton.icon(
+        key: const ValueKey('sw-undo'),
+        icon: const Icon(Icons.undo),
+        onPressed: () {
+          final previous = _beforeRemoval;
+          if (previous != null) {
+            _setOrder(_order.copyWith(items: previous));
+          }
+        },
+        label: Text(context.tr(pl: 'Cofnij usunięcie', en: 'Undo removal')),
+      );
+
   Widget _listTab() {
     final en = _en;
     final s = summarizeOrder(_order, english: en);
     final items = _order.items;
     String kg(double v) => fmtKg(v, english: en);
-    final waste = fmtNum(_order.wastePct, decimals: 1, english: en)
-        .replaceFirst(RegExp(r'[,.]0$'), '');
+    final waste = fmtSteelRate(_order.wastePct, english: en, minimum: 0);
+    final pieces = items.fold<int>(0, (sum, item) => sum + item.count);
     return ListView(
       key: const ValueKey('sw-list-list'),
+      controller: _listScroll,
       padding: _pagePadding,
       children: [
-        if (items.isEmpty)
-          QuoteNotice(
-            key: const ValueKey('sw-empty'),
-            icon: Icons.playlist_add,
-            color: kTextSec,
-            text: context.tr(
-                pl: 'Lista jest pusta. Wybierz profil w zakładce „Profil" i stuknij „Dodaj do listy".',
-                en: 'The list is empty. Pick a section on the “Section” tab and tap “Add to list”.'),
-          )
-        else ...[
+        if (items.isEmpty) ...[
           QuoteSection(
-            title: context.tr(pl: 'Zamówienie', en: 'Order'),
+            key: const ValueKey('sw-empty'),
+            title: context.tr(pl: 'Lista jest pusta', en: 'The list is empty'),
             children: [
-              Readout(
-                key: const ValueKey('sw-order-mass'),
-                label: context.tr(pl: 'Do zamówienia', en: 'To order'),
-                value: kg(s.orderKg),
-                unit: context.tr(
-                    pl: 'kg · netto ${kg(s.netKg)} kg + zapas $waste %',
-                    en: 'kg · net ${kg(s.netKg)} kg + $waste % allowance'),
-                hot: true,
+              FilledButton.tonalIcon(
+                key: const ValueKey('sw-choose'),
+                onPressed: () => _tabs.animateTo(0),
+                icon: const Icon(Icons.add),
+                label: Text(
+                    context.tr(pl: 'Wybierz profil', en: 'Select a section')),
               ),
-              const SizedBox(height: 12),
-              _kv(context.tr(pl: 'Masa netto', en: 'Net mass'),
-                  '${kg(s.netKg)} kg'),
-              _kv(context.tr(pl: 'Zapas $waste %', en: 'Allowance $waste %'),
-                  '+${kg(s.wasteKg)} kg'),
-              if (s.totalLengthM > 0)
-                _kv(
-                    context.tr(
-                        pl: 'Długość łączna (bez blach)',
-                        en: 'Total length (without plates)'),
-                    '${fmtNum(s.totalLengthM, decimals: 2, english: en)} m'),
-              if (s.paintM2 > 0)
-                _kv(
-                    context.tr(pl: 'Malowanie', en: 'Painting area'),
-                    '${fmtNum(s.paintM2, decimals: 1, english: en)} m²'
-                    '${s.unpaintedItems > 0 ? ' *' : ''}'),
-              if (s.unpaintedItems > 0 && s.paintM2 > 0)
-                Text(
-                  context.tr(
-                      pl: '* bez ${s.unpaintedItems} poz. — źródło nie podaje powierzchni',
-                      en: '* excluding ${s.unpaintedItems} item(s) — no area in the source'),
-                  style: const TextStyle(fontSize: 11.5, color: kTextMut),
+              if (_beforeRemoval != null) _undoRemoval(),
+            ],
+          )
+        ] else ...[
+          if (_invalidOrderInput)
+            QuoteNotice(
+              key: const ValueKey('sw-invalid'),
+              icon: Icons.edit_outlined,
+              text: context.tr(
+                  pl: 'Popraw cenę lub zapas, aby zobaczyć podsumowanie i udostępnić listę.',
+                  en: 'Correct the price or allowance to see totals and share this list.'),
+            )
+          else
+            QuoteSection(
+              title: context.tr(pl: 'Zamówienie', en: 'Order'),
+              children: [
+                Readout(
+                  key: const ValueKey('sw-order-mass'),
+                  label: context.tr(pl: 'Do zamówienia', en: 'To order'),
+                  value: kg(s.orderKg),
+                  unit: context.tr(
+                      pl: 'kg · netto ${kg(s.netKg)} kg + zapas $waste %',
+                      en: 'kg · net ${kg(s.netKg)} kg + $waste % allowance'),
+                  hot: true,
                 ),
-              const Divider(height: 20),
-              if (s.netGrosze == null)
-                Text(
-                  context.tr(
-                      pl: 'Wpisz cenę za kg niżej, żeby policzyć koszt.',
-                      en: 'Enter the price per kg below to get the cost.'),
-                  style: const TextStyle(fontSize: 12.5, color: kTextSec),
-                )
-              else ...[
-                MoneyRow(
-                  label: context.tr(pl: 'Koszt netto', en: 'Net cost'),
-                  grosze: s.netGrosze!,
-                ),
-                MoneyRow(
-                  label: context.tr(
-                      pl: 'Zapas $waste %', en: 'Allowance $waste %'),
-                  grosze: s.wasteGrosze!,
-                ),
-                MoneyRow(
-                  key: const ValueKey('sw-order-cost'),
-                  label: context.tr(
-                      pl: 'Razem z zapasem', en: 'Total with allowance'),
-                  grosze: s.orderGrosze!,
-                  strong: true,
-                ),
-                if (s.unpricedItems > 0)
+                const SizedBox(height: 12),
+                _kv(context.tr(pl: 'Liczba sztuk', en: 'Piece count'),
+                    '$pieces'),
+                _kv(context.tr(pl: 'Masa netto', en: 'Net mass'),
+                    '${kg(s.netKg)} kg'),
+                _kv(context.tr(pl: 'Zapas $waste %', en: 'Allowance $waste %'),
+                    '+${kg(s.wasteKg)} kg'),
+                if (s.totalLengthM > 0)
+                  _kv(
+                      context.tr(
+                          pl: 'Długość łączna (bez blach)',
+                          en: 'Total length (without plates)'),
+                      '${fmtSteelLength(s.totalLengthM, english: en)} m'),
+                if (s.paintM2 > 0)
+                  _kv(
+                      context.tr(pl: 'Malowanie', en: 'Painting area'),
+                      '${fmtNum(s.paintM2, decimals: 1, english: en)} m²'
+                      '${s.unpaintedItems > 0 ? ' *' : ''}'),
+                if (s.unpaintedItems > 0 && s.paintM2 > 0)
                   Text(
                     context.tr(
-                        pl: 'Pozycje bez ceny: ${s.unpricedItems} — nie wchodzą do kosztu.',
-                        en: 'Items without a price: ${s.unpricedItems} — not in the cost.'),
-                    style: const TextStyle(fontSize: 11.5, color: kWarn),
+                        pl: '* bez ${s.unpaintedItems} poz. — źródło nie podaje powierzchni',
+                        en: '* excluding ${s.unpaintedItems} item(s) — no area in the source'),
+                    style: const TextStyle(fontSize: 11.5, color: kTextMut),
                   ),
+                const Divider(height: 20),
+                if (s.netGrosze == null)
+                  Text(
+                    context.tr(
+                        pl: 'Wpisz cenę za kg niżej, żeby policzyć koszt.',
+                        en: 'Enter the price per kg below to get the cost.'),
+                    style: const TextStyle(fontSize: 12.5, color: kTextSec),
+                  )
+                else ...[
+                  MoneyRow(
+                    alignAmountEnd: true,
+                    english: en,
+                    label: context.tr(pl: 'Koszt netto', en: 'Net cost'),
+                    grosze: s.netGrosze!,
+                  ),
+                  MoneyRow(
+                    alignAmountEnd: true,
+                    english: en,
+                    label: context.tr(
+                        pl: 'Zapas $waste %', en: 'Allowance $waste %'),
+                    grosze: s.wasteGrosze!,
+                  ),
+                  MoneyRow(
+                    alignAmountEnd: true,
+                    english: en,
+                    key: const ValueKey('sw-order-cost'),
+                    label: context.tr(
+                        pl: 'Razem z zapasem', en: 'Total with allowance'),
+                    grosze: s.orderGrosze!,
+                    strong: true,
+                  ),
+                  if (s.unpricedItems > 0)
+                    Text(
+                      context.tr(
+                          pl: 'Pozycje bez ceny: ${s.unpricedItems} — nie wchodzą do kosztu.',
+                          en: 'Items without a price: ${s.unpricedItems} — not in the cost.'),
+                      style: const TextStyle(fontSize: 11.5, color: kWarn),
+                    ),
+                ],
               ],
-            ],
-          ),
+            ),
           QuoteSection(
             title: context.tr(
                 pl: 'Pozycje (${items.length})', en: 'Items (${items.length})'),
@@ -1419,6 +1494,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
                 en: 'Tap an item to change its length, pieces or price.'),
             padding: const EdgeInsets.fromLTRB(14, 12, 6, 6),
             children: [
+              if (_beforeRemoval != null) _undoRemoval(),
               for (final (i, item) in items.indexed) _itemTile(i, item),
             ],
           ),
@@ -1427,42 +1503,27 @@ class _SteelWeightPageState extends State<SteelWeightPage>
             children: [
               for (final g in s.groups)
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(g.label,
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      spacing: 10,
+                      runSpacing: 4,
+                      children: [
+                        Text(g.label.replaceAll('×', ' × '),
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700, color: kText)),
+                        Text('${kg(g.kg)} kg',
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700, color: kArc)),
+                        SizedBox(
+                            width: double.infinity,
+                            child: Text(
+                                g.shape == SteelShape.plate
+                                    ? '${g.pieces} ${context.tr(pl: 'ark.', en: g.pieces == 1 ? 'sheet' : 'sheets')} · ${fmtNum(g.areaM2, decimals: 2, english: en)} m²'
+                                    : '${fmtSteelLength(g.lengthM, english: en)} m · ${g.pieces} ${context.tr(pl: 'szt.', en: g.pieces == 1 ? 'pc' : 'pcs')}',
                                 style: const TextStyle(
-                                    fontWeight: FontWeight.w700, color: kText)),
-                            Text(
-                              g.shape == SteelShape.plate
-                                  ? context.tr(
-                                      pl:
-                                          '${g.pieces} ark. · ${fmtNum(g.areaM2, decimals: 2)} m²',
-                                      en:
-                                          '${g.pieces} sheets · ${fmtNum(g.areaM2, decimals: 2, english: true)} m²')
-                                  : context.tr(
-                                      pl: '${fmtNum(g.lengthM, decimals: 2)} m · ${g.pieces} szt.',
-                                      en: '${fmtNum(g.lengthM, decimals: 2, english: true)} m · ${g.pieces} pcs'),
-                              style: const TextStyle(
-                                  fontSize: 12.5, color: kTextSec),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text('${kg(g.kg)} kg',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: kText,
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          )),
-                    ],
-                  ),
+                                    fontSize: 13, color: kTextSec))),
+                      ]),
                 ),
             ],
           ),
@@ -1472,6 +1533,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
           children: [
             FieldPair(
               left: QuoteNumberField(
+                preservePrecision: true,
                 key: ValueKey('sw-price-$_listGen'),
                 allowEmpty: true,
                 label: context.tr(pl: 'Cena stali', en: 'Steel price'),
@@ -1483,7 +1545,9 @@ class _SteelWeightPageState extends State<SteelWeightPage>
                 validate: (v) => v != null && v < 0
                     ? context.tr(pl: 'Poza zakresem', en: 'Out of range')
                     : null,
+                onInvalidInput: () => setState(() => _priceInvalid = true),
                 onChanged: (v) {
+                  _priceInvalid = false;
                   if (v == null) {
                     _setOrder(_order.copyWith(clearPrice: true));
                   } else if (v >= 0) {
@@ -1492,21 +1556,33 @@ class _SteelWeightPageState extends State<SteelWeightPage>
                 },
               ),
               right: QuoteNumberField(
+                preservePrecision: true,
                 key: ValueKey('sw-waste-$_listGen'),
                 label: context.tr(pl: 'Zapas na odpady', en: 'Waste allowance'),
                 value: _order.wastePct,
                 unit: '%',
                 decimals: 1,
                 validate: (v) => v != null && (v < 0 || v > 100)
-                    ? context.tr(pl: 'Poza zakresem', en: 'Out of range')
+                    ? context.tr(
+                        pl: 'Podaj od 0 do 100%', en: 'Enter 0 to 100%')
                     : null,
+                onInvalidInput: () => setState(() => _wasteInvalid = true),
                 onChanged: (v) {
                   if (v != null && v >= 0 && v <= 100) {
+                    _wasteInvalid = false;
                     _setOrder(_order.copyWith(wastePct: v));
                   }
                 },
               ),
             ),
+            if (_invalidOrderInput)
+              TextButton.icon(
+                  key: const ValueKey('sw-restore'),
+                  onPressed: _restoreInputs,
+                  icon: const Icon(Icons.restore),
+                  label: Text(context.tr(
+                      pl: 'Przywróć poprawne wartości',
+                      en: 'Restore valid values'))),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
@@ -1517,10 +1593,13 @@ class _SteelWeightPageState extends State<SteelWeightPage>
                     key: ValueKey('sw-waste-preset-${p.round()}'),
                     label: Text('+${p.round()} %'),
                     materialTapTargetSize: MaterialTapTargetSize.padded,
-                    onPressed: () {
-                      _listGen++;
-                      _setOrder(_order.copyWith(wastePct: p));
-                    },
+                    onPressed: _priceInvalid
+                        ? null
+                        : () {
+                            _wasteInvalid = false;
+                            _listGen++;
+                            _setOrder(_order.copyWith(wastePct: p));
+                          },
                   ),
               ],
             ),
@@ -1531,7 +1610,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
             key: const ValueKey('sw-share'),
             style:
                 FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-            onPressed: _share,
+            onPressed: _invalidOrderInput ? null : _share,
             icon: const Icon(Icons.ios_share),
             label: Text(
               context.tr(pl: 'Udostępnij listę', en: 'Share the list'),
@@ -1551,8 +1630,8 @@ class _SteelWeightPageState extends State<SteelWeightPage>
         const SizedBox(height: 12),
         Text(
           context.tr(
-              pl: 'Masy nominalne. Rzeczywista masa wyrobu mieści się w tolerancji jego normy — do dźwigu i transportu licz z zapasem.',
-              en: 'Nominal masses. The actual mass lies within the product standard tolerance — allow a margin for lifting and transport.'),
+              pl: 'Masy są orientacyjne. Przed transportem lub podnoszeniem sprawdź rzeczywistą masę ładunku.',
+              en: 'Masses are estimates. Check the actual load mass before transport or lifting.'),
           style: const TextStyle(fontSize: 11.5, color: kTextMut, height: 1.4),
         ),
       ],
@@ -1562,21 +1641,15 @@ class _SteelWeightPageState extends State<SteelWeightPage>
   Widget _kv(String label, String value) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
-        children: [
-          Expanded(
-              child: Text(label,
-                  style: const TextStyle(fontSize: 13.5, color: kTextSec))),
-          const SizedBox(width: 8),
-          Text(value,
-              style: const TextStyle(
+      child: Wrap(alignment: WrapAlignment.spaceBetween, spacing: 8, children: [
+        Text(label, style: const TextStyle(fontSize: 13.5, color: kTextSec)),
+        Text(value,
+            style: const TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w600,
                 color: kText,
-                fontFeatures: [FontFeature.tabularFigures()],
-              )),
-        ],
-      ),
+                fontFeatures: [FontFeature.tabularFigures()])),
+      ]),
     );
   }
 
@@ -1584,46 +1657,68 @@ class _SteelWeightPageState extends State<SteelWeightPage>
     final en = _en;
     final plate = item.shape == SteelShape.plate;
     final own = item.unitPrice;
+    final cost =
+        _invalidOrderInput ? null : itemCostGrosze(item, _order.pricePerKg);
     final price = own == null
         ? ''
-        : ' · ${fmtNum(own, decimals: 2, english: en)} '
+        : ' · ${fmtSteelRate(own, english: en)} '
             '${item.priceUnit == PriceUnit.perM ? 'zł/m' : 'zł/kg'}';
     final sub = plate
         ? context.tr(
             pl: '${item.count} ark. · ${fmtNum(item.kgPerM2, decimals: 1)} kg/m²$price',
-            en: '${item.count} sheets · ${fmtNum(item.kgPerM2, decimals: 1, english: true)} kg/m²$price')
-        : '${item.count} × ${fmtDim(item.lengthMm)} mm · '
+            en: '${item.count} ${item.count == 1 ? 'sheet' : 'sheets'} · ${fmtNum(item.kgPerM2, decimals: 1, english: true)} kg/m²$price')
+        : '${item.count} × ${fmtDim(item.lengthMm, english: _en)} mm · '
             '${fmtNum(item.kgPerM, decimals: 2, english: en)} kg/m$price';
-    return ListTile(
+    return InkWell(
       key: ValueKey('sw-item-$i'),
-      contentPadding: EdgeInsets.zero,
-      minVerticalPadding: 6,
-      title: Text(item.label(english: en),
-          style: const TextStyle(fontWeight: FontWeight.w700)),
-      subtitle: Text(sub, style: const TextStyle(fontSize: 12.5)),
       onTap: () => _editItem(i),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text('${fmtKg(item.totalKg, english: en)} kg',
-              style: const TextStyle(
-                fontWeight: FontWeight.w700,
-                color: kText,
-                fontFeatures: [FontFeature.tabularFigures()],
-              )),
-          IconButton(
-            key: ValueKey('sw-del-$i'),
-            tooltip: context.tr(pl: 'Usuń pozycję', en: 'Remove item'),
-            constraints: const BoxConstraints(
-                minWidth: kMinTapTarget, minHeight: kMinTapTarget),
-            icon: const Icon(Icons.delete_outline, color: kTextSec),
-            onPressed: () {
-              unawaited(Haptic.tap());
-              final list = [..._order.items]..removeAt(i);
-              _setOrder(_order.copyWith(items: list));
-            },
-          ),
-        ],
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+            border: i == 0
+                ? null
+                : Border(
+                    top: BorderSide(
+                        color: Theme.of(context)
+                            .dividerColor
+                            .withValues(alpha: .25)))),
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(item.label(english: en).replaceAll('×', ' × '),
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+          Text(sub, style: const TextStyle(fontSize: 13, color: kTextSec)),
+          Row(children: [
+            Expanded(
+                child: Wrap(spacing: 12, children: [
+              Text('${fmtKg(item.totalKg, english: en)} kg',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: kArc,
+                      fontFeatures: [FontFeature.tabularFigures()])),
+              if (cost != null)
+                Text(formatPln(cost, english: en),
+                    key: ValueKey('sw-cost-$i'),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, color: kText))
+            ])),
+            IconButton(
+                key: ValueKey('sw-edit-$i'),
+                tooltip: context.tr(pl: 'Edytuj pozycję', en: 'Edit item'),
+                onPressed: () => _editItem(i),
+                icon: const Icon(Icons.edit_outlined, color: kTextSec)),
+            IconButton(
+                key: ValueKey('sw-del-$i'),
+                tooltip: context.tr(pl: 'Usuń pozycję', en: 'Remove item'),
+                constraints: const BoxConstraints(
+                    minWidth: kMinTapTarget, minHeight: kMinTapTarget),
+                icon: const Icon(Icons.delete_outline, color: kTextSec),
+                onPressed: () {
+                  unawaited(Haptic.tap());
+                  final list = [..._order.items]..removeAt(i);
+                  _setOrder(_order.copyWith(items: list), removal: true);
+                }),
+          ]),
+        ]),
       ),
     );
   }
@@ -1635,8 +1730,10 @@ class _SteelWeightPageState extends State<SteelWeightPage>
     double? len = item.lengthMm;
     double? n = item.count.toDouble();
     double? price = item.unitPrice;
+    var priceInvalid = false;
     var unit = item.priceUnit;
-    final result = await _showOrderDialog<SteelItem>( (ctx) => StatefulBuilder(builder: (ctx, setD) {
+    final result = await _showOrderDialog<SteelItem>(
+      (ctx) => StatefulBuilder(builder: (ctx, setD) {
         final draft = item.copyWith(
           lengthMm: len ?? 0,
           count: (n ?? 0).round(),
@@ -1652,6 +1749,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 QuoteNumberField(
+                  preservePrecision: true,
                   key: const ValueKey('sw-edit-len'),
                   label: plate
                       ? context.tr(pl: 'Długość arkusza', en: 'Sheet length')
@@ -1663,6 +1761,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
                 ),
                 const SizedBox(height: 10),
                 QuoteNumberField(
+                  preservePrecision: true,
                   key: const ValueKey('sw-edit-count'),
                   label: context.tr(pl: 'Sztuk', en: 'Pieces'),
                   value: n,
@@ -1673,6 +1772,7 @@ class _SteelWeightPageState extends State<SteelWeightPage>
                 ),
                 const SizedBox(height: 10),
                 QuoteNumberField(
+                  preservePrecision: true,
                   key: const ValueKey('sw-edit-price'),
                   allowEmpty: true,
                   label: context.tr(
@@ -1682,7 +1782,11 @@ class _SteelWeightPageState extends State<SteelWeightPage>
                   helper: context.tr(
                       pl: 'Puste = cena za kg z listy',
                       en: 'Empty = list price per kg'),
-                  onChanged: (v) => setD(() => price = v),
+                  onInvalidInput: () => setD(() => priceInvalid = true),
+                  onChanged: (v) => setD(() {
+                    price = v;
+                    priceInvalid = false;
+                  }),
                 ),
                 if (!plate) ...[
                   const SizedBox(height: 8),
@@ -1702,16 +1806,20 @@ class _SteelWeightPageState extends State<SteelWeightPage>
                 ],
                 const SizedBox(height: 10),
                 Text(
-                  draft.isValid
+                  priceInvalid
                       ? context.tr(
-                          pl: 'Masa: ${fmtKg(draft.totalKg)} kg'
-                              '${itemCostGrosze(draft, _order.pricePerKg) == null ? '' : ' · ${formatPln(itemCostGrosze(draft, _order.pricePerKg)!)}'}',
-                          en: 'Mass: ${fmtKg(draft.totalKg, english: true)} kg'
-                              '${itemCostGrosze(draft, _order.pricePerKg) == null ? '' : ' · ${formatPln(itemCostGrosze(draft, _order.pricePerKg)!)}'}')
-                      : _problemText(draft.problem!),
+                          pl: 'Popraw cenę lub pozostaw puste pole',
+                          en: 'Correct the price or leave it blank')
+                      : draft.isValid
+                          ? context.tr(
+                              pl: 'Masa: ${fmtKg(draft.totalKg)} kg'
+                                  '${itemCostGrosze(draft, _order.pricePerKg) == null ? '' : ' · ${formatPln(itemCostGrosze(draft, _order.pricePerKg)!, english: _en)}'}',
+                              en: 'Mass: ${fmtKg(draft.totalKg, english: true)} kg'
+                                  '${itemCostGrosze(draft, _order.pricePerKg) == null ? '' : ' · ${formatPln(itemCostGrosze(draft, _order.pricePerKg)!, english: _en)}'}')
+                          : _problemText(draft.problem!),
                   style: TextStyle(
                       fontSize: 13,
-                      color: draft.isValid ? kText : kWarn,
+                      color: draft.isValid && !priceInvalid ? kText : kWarn,
                       fontWeight: FontWeight.w600),
                 ),
               ],
@@ -1724,8 +1832,9 @@ class _SteelWeightPageState extends State<SteelWeightPage>
             ),
             FilledButton(
               key: const ValueKey('sw-edit-save'),
-              onPressed:
-                  draft.isValid ? () => Navigator.of(ctx).pop(draft) : null,
+              onPressed: draft.isValid && !priceInvalid
+                  ? () => Navigator.of(ctx).pop(draft)
+                  : null,
               child: Text(context.tr(pl: 'Zapisz', en: 'Save')),
             ),
           ],

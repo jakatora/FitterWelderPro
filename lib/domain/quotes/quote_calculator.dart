@@ -585,7 +585,7 @@ QuoteResult computeQuote(WeldQuote quote) {
 
 /// Kwota w groszach jako „12 345,67 zł" (spacja nierozdzielająca między
 /// tysiącami, przecinek dziesiętny — zapis polski).
-String formatPln(int grosze, {bool withUnit = true}) {
+String formatPln(int grosze, {bool withUnit = true, bool english = false}) {
   final neg = grosze < 0;
   final abs = grosze.abs();
   final zl = abs ~/ 100;
@@ -596,7 +596,7 @@ String formatPln(int grosze, {bool withUnit = true}) {
     if (i > 0 && (digits.length - i) % 3 == 0) buf.write(' ');
     buf.write(digits[i]);
   }
-  final s = '${neg ? '−' : ''}$buf,${gr.toString().padLeft(2, '0')}';
+  final s = '${neg ? '−' : ''}$buf${english ? '.' : ','}${gr.toString().padLeft(2, '0')}';
   return withUnit ? '$s zł' : s;
 }
 

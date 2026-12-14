@@ -231,6 +231,129 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
+  testWidgets('odtworzenie i edycja pozostawiają dokładne wartości kosztorysu',
+      (tester) async {
+    const order = SteelOrder(items: [
+      SteelItem(
+          shape: SteelShape.roundBar,
+          a: 20.5,
+          lengthMm: 1234.56,
+          count: 3,
+          unitPrice: 13.125,
+          priceUnit: PriceUnit.perM),
+    ], pricePerKg: 5.375, wastePct: 5.25);
+    SharedPreferences.setMockInitialValues(
+        {SteelOrderStore.key: jsonEncode(order.toJson())});
+    final spy = _ShareSpy();
+    await _pump(tester, spy: spy);
+    await _tapKey(tester, 'sw-tab-list');
+    Finder key(String k) => find.byKey(ValueKey('sw-$k'));
+    String shown(String k) => tester
+        .widget<TextField>(
+            find.descendant(of: key(k), matching: find.byType(TextField)))
+        .controller!
+        .text
+        .replaceAll('.', ',');
+    expect(shown('price-1'), '5,375');
+    expect(shown('waste-1'), '5,25');
+    expect(tester.widget<Text>(key('cost-0')).data, formatPln(4861));
+    await _tapKey(tester, 'sw-edit-0');
+    expect(shown('edit-len'), '1234,56');
+    expect(shown('edit-price'), '13,125');
+    await tester.enterText(key('edit-price'), '5,3,7');
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(key('edit-save')).onPressed, isNull);
+    await tester.enterText(key('edit-price'), '13,125');
+    await tester.enterText(key('edit-count'), '4');
+    await tester.pumpAndSettle();
+    await _tapKey(tester, 'sw-edit-save');
+    await _tapKey(tester, 'sw-appbar-share');
+    expect(spy.texts.single.$1, contains('4 × 1234,56 mm = 4,93824 m'));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _pump(tester);
+    await _tapKey(tester, 'sw-tab-list');
+    expect(find.text('4,93824 m · 4 szt.'), findsOneWidget);
+    final persisted = await const SteelOrderStore().load();
+    expect(persisted.items.single.lengthMm, 1234.56);
+    expect(persisted.items.single.unitPrice, 13.125);
+    expect(persisted.items.single.count, 4);
+    await _tapKey(tester, 'sw-del-0');
+    await tester.pump(const Duration(seconds: 1));
+    expect((await const SteelOrderStore().load()).items, isEmpty);
+  });
+  testWidgets(
+      'błędna cena lub zapas blokują udostępnianie i pozwalają przywrócić dane',
+      (tester) async {
+    await _pump(tester);
+    await _tapKey(tester, 'sw-add');
+    await _tapKey(tester, 'sw-tab-list');
+    Finder key(String k) => find.byKey(ValueKey('sw-$k'));
+    await tester.enterText(key('price-1'), '5,25');
+    await tester.pumpAndSettle();
+    await tester.enterText(key('price-1'), '5,2,5');
+    await tester.pumpAndSettle();
+    expect(key('invalid'), findsOneWidget);
+    expect(key('order-cost'), findsNothing);
+    expect(tester.widget<IconButton>(key('appbar-share')).onPressed, isNull);
+    await _tapKey(tester, 'sw-restore');
+    expect(key('order-cost'), findsOneWidget);
+    await tester.enterText(key('waste-2'), '105');
+    await tester.pumpAndSettle();
+    expect(key('order-mass'), findsNothing);
+    await _tapKey(tester, 'sw-waste-preset-10');
+    expect(key('order-mass'), findsOneWidget);
+    expect(tester.widget<IconButton>(key('appbar-share')).onPressed, isNotNull);
+    await tester.pump(const Duration(seconds: 1));
+    final saved = await const SteelOrderStore().load();
+    expect(saved.pricePerKg, 5.25);
+    expect(saved.wastePct, 10);
+  });
+  testWidgets(
+      'cofnięcie przywraca usuniętą pozycję i całą listę wraz z identyfikatorami',
+      (tester) async {
+    const before = SteelOrder(items: [
+      SteelItem(
+          recordId: 'round-a',
+          shape: SteelShape.roundBar,
+          a: 20,
+          lengthMm: 1300,
+          count: 2),
+      SteelItem(
+          recordId: 'round-b',
+          shape: SteelShape.roundBar,
+          a: 30,
+          lengthMm: 1900,
+          count: 3),
+    ], wastePct: 7.25);
+    SharedPreferences.setMockInitialValues(
+        {SteelOrderStore.key: jsonEncode(before.toJson())});
+    await _pump(tester);
+    await _tapKey(tester, 'sw-tab-list');
+    Future<SteelOrder> afterSave() async {
+      await tester.pump(const Duration(seconds: 1));
+      return const SteelOrderStore().load();
+    }
+
+    await _tapKey(tester, 'sw-del-0');
+    expect((await afterSave()).items.single.recordId, 'round-b');
+    await _tapKey(tester, 'sw-undo');
+    expect((await afterSave()).toJson(), before.toJson());
+    expect(find.byKey(const ValueKey('sw-undo')), findsNothing);
+    await _tapKey(tester, 'sw-clear');
+    await _tapKey(tester, 'sw-clear-confirm');
+    expect((await afterSave()).items, isEmpty);
+    await _tapKey(tester, 'sw-undo');
+    expect((await afterSave()).toJson(), before.toJson());
+    await _tapKey(tester, 'sw-clear');
+    await _tapKey(tester, 'sw-clear-confirm');
+    await _tapKey(tester, 'sw-choose');
+    expect(find.byKey(const ValueKey('sw-add')), findsOneWidget);
+    await _tapKey(tester, 'sw-add');
+    await _tapKey(tester, 'sw-tab-list');
+    expect(find.byKey(const ValueKey('sw-undo')), findsNothing);
+    expect((await afterSave()).items.single.label(), 'HEB 200');
+  });
+
   testWidgets('po angielsku', (tester) async {
     await _pump(tester, language: AppLanguage.en);
     expect(find.text('Steel weight'), findsOneWidget);

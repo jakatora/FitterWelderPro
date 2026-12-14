@@ -16,7 +16,8 @@ library;
 
 import 'dart:math' as math;
 
-import '../quotes/quote_calculator.dart' show costGrosze, percentOf;
+import '../quotes/quote_calculator.dart'
+    show costGrosze, percentOf, formatQuoteInput;
 import 'steel_sections.dart';
 
 /// Gęstość, dla której liczone są tabele kształtowników (EN 10365,
@@ -227,17 +228,18 @@ class SteelItem {
   /// Nazwa wyrobu bez długości: „HEB 200", „SHS 100×100×4",
   /// „Płaskownik 80×10 · 1.4301".
   String label({bool english = false}) {
+    String dim(double value) => fmtDim(value, english: english);
     final base = switch (shape) {
       _ when shape.tabulated => section ?? '?',
       SteelShape.hollow =>
-        '${a == b ? 'SHS' : 'RHS'} ${fmtDim(a)}×${fmtDim(b)}×${fmtDim(t)}',
+        '${a == b ? 'SHS' : 'RHS'} ${dim(a)}×${dim(b)}×${dim(t)}',
       SteelShape.flat =>
-        '${english ? 'Flat bar' : 'Płaskownik'} ${fmtDim(a)}×${fmtDim(t)}',
-      SteelShape.roundBar => '${english ? 'Round bar' : 'Pręt'} Ø${fmtDim(a)}',
+        '${english ? 'Flat bar' : 'Płaskownik'} ${dim(a)}×${dim(t)}',
+      SteelShape.roundBar => '${english ? 'Round bar' : 'Pręt'} Ø${dim(a)}',
       SteelShape.squareBar =>
-        '${english ? 'Square bar' : 'Pręt kw.'} ${fmtDim(a)}',
+        '${english ? 'Square bar' : 'Pręt kw.'} ${dim(a)}',
       SteelShape.plate => '${english ? 'Plate' : 'Blacha'} '
-          '${fmtDim(t)}×${fmtDim(a)}×${fmtDim(lengthMm)}',
+          '${dim(t)}×${dim(a)}×${dim(lengthMm)}',
       _ => '?',
     };
     return material.tag.isEmpty ? base : '$base · ${material.tag}';
@@ -478,12 +480,28 @@ SteelOrderSummary summarizeOrder(SteelOrder order, {bool english = false}) {
 // ─── Formatowanie ───────────────────────────────────────────────────────────
 
 /// Wymiar w mm bez zbędnych zer, przecinek dziesiętny: 6.3 → „6,3", 100 → „100".
-String fmtDim(double v) {
-  if (!v.isFinite) return '—';
-  var s = v.toStringAsFixed(2);
-  s = s.replaceFirst(RegExp(r'\.?0+$'), '');
-  return s.replaceAll('.', ',');
+// Keep the full input also in profile identity (groupKey) and shares.
+String fmtDim(double v, {bool english = false}) =>
+    v.isFinite ? formatQuoteInput(v, en: english) : '—';
+
+/// Metres from millimetres. Keep sub-millimetre cuts but suppress binary
+/// tails from summing many lengths. The UI keeps its usual two decimals.
+String fmtSteelLength(double metres, {bool english = false, int minimum = 2}) {
+  if (!metres.isFinite) return '—';
+  if (metres > 0 && metres < 0.000000001) {
+    return english ? '< 0.000000001' : '< 0,000000001';
+  }
+  final rounded = metres.toStringAsFixed(9);
+  final decimals = rounded.contains('.')
+      ? rounded.split('.').last.replaceFirst(RegExp(r'0+$'), '').length
+      : 0;
+  return fmtNum(metres,
+      decimals: math.max(minimum, decimals), english: english);
 }
+
+/// Prices and allowance are inputs, not totals rounded to grosze.
+String fmtSteelRate(double value, {bool english = false, int minimum = 2}) =>
+    formatQuoteInput(value, en: english, minDecimals: minimum);
 
 /// Liczba z [decimals] miejscami, spacją (twardą) co trzy cyfry i
 /// przecinkiem (PL) albo kropką (EN): 1234.5 → „1 234,5".
@@ -505,6 +523,11 @@ String fmtNum(double v, {int decimals = 1, bool english = false}) {
 /// Masa w kg z dokładnością dopasowaną do wielkości: 0,88 / 22,4 / 1 234.
 String fmtKg(double kg, {bool english = false}) {
   final a = kg.abs();
-  final decimals = a < 10 ? 2 : (a < 1000 ? 1 : 0);
+  if (a > 0 && a < 0.000001) return english ? '< 0.000001' : '< 0,000001';
+  final decimals = a > 0 && a < .1
+      ? (a < .001 ? 6 : 4)
+      : a < 10
+          ? 2
+          : (a < 1000 ? 1 : 0);
   return fmtNum(kg, decimals: decimals, english: english);
 }
