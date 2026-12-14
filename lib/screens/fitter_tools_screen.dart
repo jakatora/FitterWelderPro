@@ -18,15 +18,16 @@ import '../widgets/help_button.dart';
 import '../widgets/fitter_measurement_diagram.dart';
 import '../widgets/number_field.dart';
 import '../widgets/field_pair.dart';
+import '../theme/app_theme.dart' show kArc, kTextSec, kFail, kCard, kBorder;
 
 export '../domain/fitter/fitter_calcs.dart'
     show slopeCutDeltaMm, InsertCalc, insertBetweenElbows;
 
-const _kAccent = Color(0xFF1A8A9B);
-const _kAccentWarm = Color(0xFF09695E); // wyróżnienia wynikowe
-const _kResultBg = Color(0xFF152530);
-const _kResultBorder = Color(0xFF3B5361);
-const _kSubtle = Color(0xFFAEBBCA); // tekst pomocniczy
+const _kAccent = kArc;
+const _kAccentWarm = kArc; // wyróżnienia wynikowe
+const _kResultBg = kCard;
+const _kResultBorder = kBorder;
+const _kSubtle = kTextSec; // tekst pomocniczy
 
 class FitterToolsScreen extends StatefulWidget {
   final int initialTab;
@@ -322,18 +323,18 @@ class _ErrorText extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
-          color: Colors.red.withValues(alpha: 0.1),
+          color: kFail.withValues(alpha: 0.05),
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: Colors.red.withValues(alpha: 0.2)),
+          border: Border.all(color: kFail.withValues(alpha: 0.25)),
         ),
         child: Row(
           children: [
-            Icon(Icons.info_outline, size: 16, color: Colors.red.shade300),
+            Icon(Icons.info_outline, size: 16, color: kFail),
             const SizedBox(width: 8),
             Expanded(
                 child: Text(text,
                     style:
-                        TextStyle(color: Colors.red.shade300, fontSize: 13))),
+                        TextStyle(color: kFail, fontSize: 13))),
           ],
         ),
       ),
@@ -506,7 +507,7 @@ class _SlopeTabState extends State<_SlopeTab>
                     'On a scale where 90° = square cut: ${_sawAngleDeg!.toStringAsFixed(3)}° (90° − α)'),
                 style: const TextStyle(fontSize: 12, color: _kSubtle),
               ),
-              const Divider(height: 24, color: Color(0xFF1A3A4A)),
+              const Divider(height: 24, color: kBorder),
               _ResultLabel(_tr('Różnica góra–dół na przekroju Δh = D × tan α',
                   'Top–bottom height diff. across pipe Δh = D × tan α')),
               _ResultValue('${_deltaH!.toStringAsFixed(2)} mm',
@@ -689,7 +690,7 @@ class _ElbowTabState extends State<_ElbowTab>
               Row(
                 children: [
                   Icon(Icons.straighten,
-                      size: 16, color: _kAccent.withValues(alpha: 0.8)),
+                      size: 16, color: _kAccent),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -795,7 +796,7 @@ class _ElbowTabState extends State<_ElbowTab>
                         ),
                         style: TextStyle(
                             fontSize: 12,
-                            color: _kAccent.withValues(alpha: 0.8)),
+                            color: _kAccent),
                       ),
                     ),
                   ],
@@ -838,7 +839,7 @@ class _ElbowTabState extends State<_ElbowTab>
                 style: const TextStyle(fontSize: 12, color: _kSubtle),
               ),
 
-              const Divider(height: 28, color: Color(0xFF1A3A4A)),
+              const Divider(height: 28, color: kBorder),
 
               // Pozostałość
               Text(
@@ -1115,7 +1116,7 @@ class _InsertTabState extends State<_InsertTab>
   @override
   String get actionTitle => _tr('Wstawka (offset)', 'Insert (offset)');
   @override
-  bool get actionHasError => _error != null;
+  bool get actionHasError => _error != null || _cut == null || _cut! <= 0;
   @override
   void recalculateAction() => _calc();
   @override
@@ -1131,7 +1132,7 @@ class _InsertTabState extends State<_InsertTab>
               _insert,
               'mm',
               1),
-        _CopyResult(_tr('Wstawka do cięcia', 'Insert to cut'), _cut, 'mm', 1),
+        _CopyResult(_tr('Wstawka do cięcia', 'Insert to cut'), _cut, 'mm', 1, preserveSmall: true),
       ];
 
   final _od = TextEditingController();
@@ -1309,7 +1310,7 @@ class _InsertTabState extends State<_InsertTab>
 
       final calc = insertBetweenElbows(
           offsetMm: off, angleDeg: ang, takeoutMm: takeoff, weldGapMm: gap);
-      if (!calc.insertMm.isFinite || !calc.travelMm.isFinite) {
+      if (![calc.insertMm, calc.travelMm, calc.cutMm, calc.runMm].every((v) => v.isFinite)) {
         _error = _tr('Nieprawidłowe dane wejściowe', 'Invalid input data');
         return;
       }
@@ -1405,7 +1406,7 @@ class _InsertTabState extends State<_InsertTab>
                       '${_tr('R = A kolana 90°', 'R = A of the 90° elbow')} = ${_f(_rComputed!)} mm',
                       style: TextStyle(
                           fontSize: 12,
-                          color: _kAccent.withValues(alpha: 0.85)),
+                          color: _kAccent),
                     ),
                   ),
                 ],
@@ -1448,6 +1449,7 @@ class _InsertTabState extends State<_InsertTab>
           decoration: InputDecoration(
             labelText: _tr('Odejście — offset (mm)', 'Offset (mm)'),
             hintText: _tr('np. 200', 'e.g. 200'),
+            helperMaxLines: 4,
             helperText: _tr(
                 'Prostopadła odległość między osiami dwóch równoległych rur',
                 'Perpendicular distance between two parallel pipe centrelines'),
@@ -1465,6 +1467,7 @@ class _InsertTabState extends State<_InsertTab>
             labelText: _tr('Szczelina spoiny g (mm)', 'Weld gap g (mm)'),
             hintText: '0',
             suffixText: 'mm',
+            helperMaxLines: 4,
             helperText: _tr(
                 'Wstawka ma 2 spoiny doczołowe — odejmuję 2 × g. Puste = 0.',
                 'The insert has 2 butt welds — 2 × g is deducted. Empty = 0.'),
@@ -1507,32 +1510,31 @@ class _InsertTabState extends State<_InsertTab>
                 _ResultValue('${_insert!.toStringAsFixed(1)} mm'),
               ],
               const SizedBox(height: 12),
-              _ResultLabel(_tr('Wstawka do cięcia = travel − 2×T − 2×g',
-                  'Insert to cut = travel − 2×T − 2×g')),
-              _ResultValue(
-                '${_cut!.toStringAsFixed(1)} mm',
-                isPrimary: _cut! > 0,
-              ),
-              if (_cut! < 0) ...[
-                const SizedBox(height: 10),
+              if (_cut! > 0) ...[
+                _ResultLabel(_tr('Wstawka do cięcia = travel − 2×T − 2×g',
+                    'Insert to cut = travel − 2×T − 2×g')),
+                _ResultValue(
+                  '${_smallValueText(_cut!, 1)} mm',
+                  isPrimary: true,
+                ),
+              ],
+              if (_cut! <= 0) ...[
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  key: const ValueKey('insert-no-cut'),
+                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: Colors.orange.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(8),
-                    border:
-                        Border.all(color: Colors.orange.withValues(alpha: 0.3)),
+                    color: Theme.of(context).colorScheme.errorContainer,
+                    borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text(
-                    _tr(
-                      'Wstawka ujemna — kolanka nachodzą na siebie. '
-                          'Zwiększ odejście (offset) lub zmniejsz kąt/promień.',
-                      'Negative insert — elbows overlap. '
-                          'Increase the offset or reduce the angle/radius.',
-                    ),
-                    style:
-                        TextStyle(color: Colors.orange.shade300, fontSize: 13),
+                    _cut == 0
+                        ? _tr('Po odjęciu szczelin nie ma miejsca na wstawkę. Sprawdź wymiary.',
+                            'No space remains for an insert after deducting the gaps. Check the dimensions.')
+                        : _tr('Brakuje ${_smallValueText(-_cut!, 2).replaceAll(".", ",")} mm na kolana i obie szczeliny. Sprawdź odejście, kąt i wymiary kolan.',
+                            'The elbows and both gaps need ${_smallValueText(-_cut!, 2)} mm more space. Check the offset, angle and elbow dimensions.'),
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onErrorContainer,
+                      fontWeight: FontWeight.w600),
                   ),
                 ),
               ] else if (_cut! < 50) ...[
@@ -1543,7 +1545,7 @@ class _InsertTabState extends State<_InsertTab>
                     'Insert is very short — verify dimensions and assembly clearance.',
                   ),
                   style:
-                      const TextStyle(color: Color(0xFF78909C), fontSize: 12),
+                      Theme.of(context).textTheme.bodyMedium,
                 ),
               ],
             ],
@@ -1586,7 +1588,7 @@ class _InsertTabState extends State<_InsertTab>
                       child: Text(
                         'OD ${row.odMm.toStringAsFixed(1)} mm  →  R = ${row.rMm.toStringAsFixed(1)} mm  (DN${row.dn})',
                         style: const TextStyle(
-                            fontSize: 12, color: Color(0xFFB0BEC5)),
+                            fontSize: 12, color: kTextSec),
                       ),
                     ),
                 ],
@@ -2453,11 +2455,11 @@ class _ThermalExpansionTabState extends State<_ThermalExpansionTab>
               Text(
                 _dLmm! > 30
                     ? _tr(
-                        '⚠ Dylatacja > 30 mm — sprawdź z projektem / stress engineerem, czy trasa ma kompensację (lira, ramię L/Z, kompensator). Próg 30 mm to reguła praktyczna, nie norma.',
-                        '⚠ Expansion > 30 mm — check with the design / stress engineer that the route is compensated (loop, L/Z leg, bellows). The 30 mm threshold is a rule of thumb, not a code value.')
+                        'Zmiana długości przekracza 30 mm. Sprawdź z projektantem, jak przewidziano kompensację. Próg 30 mm jest orientacyjny.',
+                        'The length change exceeds 30 mm. Check the compensation design with the engineer. The 30 mm threshold is a guide only.')
                     : _tr(
-                        '✓ Dylatacja mała — sprawdź czy trasa ma wystarczający odcinek elastyczny.',
-                        '✓ Small expansion — verify the route has sufficient flexible section.'),
+                        'Sprawdź, czy trasa ma wystarczająco długi odcinek elastyczny.',
+                        'Check whether the flexible section is long enough.'),
                 style: TextStyle(
                     fontSize: 12,
                     color: _dLmm! > 30 ? _kAccentWarm : _kSubtle,

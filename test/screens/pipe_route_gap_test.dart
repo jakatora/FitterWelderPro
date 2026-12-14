@@ -50,6 +50,40 @@ const _rLabel = 'R – takeout kolanka 90° (C-F)';
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  testWidgets('a changed dimension, gap or weld count invalidates the entire cut list', (tester) async {
+    await _big(tester);
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+    await _fill(tester);
+    await tester.enterText(_field(_rLabel), '152');
+    await tester.enterText(_field('Szczelina spoiny g'), '3');
+    Future<void> calculate() async {
+      await tester.tap(find.text('OBLICZ'));
+      await tester.pumpAndSettle();
+    }
+    await calculate();
+    expect(find.text('2680,0 mm'), findsOneWidget);
+    await tester.tap(find.text('Spoiny także na obu końcach trasy'));
+    await tester.pumpAndSettle();
+    expect(find.text('2680,0 mm'), findsNothing);
+    expect(find.byTooltip('Kopiuj'), findsNothing);
+    await calculate();
+    expect(find.text('2674,0 mm'), findsOneWidget);
+    expect(_text(tester,'Odcinek 1 (poziomy, X−R−2g)'), '842,0');
+    expect(_text(tester,'Odcinek 3 (poziomy, Y−R−2g)'), '642,0');
+    await tester.enterText(_field('Szczelina spoiny g'), '4');
+    await tester.pumpAndSettle();
+    expect(find.text('2674,0 mm'), findsNothing);
+    await calculate();
+    expect(find.text('2668,0 mm'), findsOneWidget);
+    await tester.enterText(_field('X – bieg poziomy 1'), '1');
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Kopiuj'), findsNothing);
+    await calculate();
+    expect(find.textContaining('odcinek wyszedłby'), findsOneWidget);
+    expect(find.text('2668,0 mm'), findsNothing);
+  });
+
   group('computePipeRoute ze szczeliną', () {
     test('g 3 mm przy 4 spoinach kolan: 845 / 1190 / 645', () {
       final r = computePipeRoute(

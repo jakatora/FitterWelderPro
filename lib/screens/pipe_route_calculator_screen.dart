@@ -12,6 +12,7 @@ import '../services/takeout_catalog.dart';
 import '../utils/clipboard_helper.dart';
 import '../widgets/help_button.dart';
 import '../widgets/number_field.dart';
+import '../widgets/field_caption.dart';
 
 // Compatibility exports: existing callers use this screen's pure calculator.
 export '../domain/fitter/pipe_route.dart' show PipeRouteResult, computePipeRoute;
@@ -98,9 +99,20 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
     ));
   }
 
+  // A cut list is valid only for the inputs and weld layout that produced it.
+  void _invalidateResults() {
+    _seg1Controller.clear();
+    _seg2Controller.clear();
+    _seg3Controller.clear();
+    _totalController.clear();
+    _last = null;
+    _lastR = null;
+  }
+
   void _pickDn(int? dn) {
     setState(() {
       _touched=true;_rZeroExplicit=false;
+      _invalidateResults();
       _dn = dn;
       if (dn != null) {
         final t = b169ElbowTakeout(
@@ -178,6 +190,7 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
     final seg3  = res.seg3;
     final total = res.total;
     _last = res;
+    FocusScope.of(context).unfocus();
 
     // P1-22: decimal separator follows the user's `prefs_decimal_separator`
     // pref. 'auto' falls back to PL/EN locale; explicit 'dot'/'comma' overrides
@@ -232,12 +245,7 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
     _gapController.clear();
     _dn = null;
     _endWelds = false;
-    _seg1Controller.clear();
-    _seg2Controller.clear();
-    _seg3Controller.clear();
-    _totalController.clear();
-    _last = null;
-    _lastR = null;
+    _invalidateResults();
     setState(() {});
     // P1-22: also wipe persisted inputs so a fresh launch starts clean.
     if(save) _saveSettings();
@@ -420,7 +428,7 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
         child: LayoutBuilder(builder: (_, constraints) {
           // P1-33: narrow phones (< 380 dp) get a single-column stack so the
           // 168-dp labelText "X – bieg poziomy 1" doesn't ellipsize mid-edit.
-          final bool narrow = constraints.maxWidth < 380;
+          final bool narrow = constraints.maxWidth < 380 || constraints.maxWidth < MediaQuery.textScalerOf(context).scale(390);
           final h1Field = _field(_h1Controller,
               focusNode: _h1Focus, signed:true,
               label: context.tr(pl: 'H1 – wys. startu', en: 'H1 – start height'), suffix: 'mm');
@@ -527,7 +535,11 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
                 value: _endWelds,
-                onChanged: (v) => setState(() { _touched=true;_endWelds = v; }),
+                onChanged: (v) => setState(() {
+                  _touched = true;
+                  _endWelds = v;
+                  _invalidateResults();
+                }),
                 title: Text(context.tr(
                     pl: 'Spoiny także na obu końcach trasy',
                     en: 'Welds at both route ends too')),
@@ -566,7 +578,7 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
                     child: Column(
                       children: [
                         Icon(Icons.straighten,
-                          size: 48, color: theme.colorScheme.outline),
+                          size: 48, color: theme.colorScheme.onSurfaceVariant),
                         const SizedBox(height: 12),
                         Text(
                           context.tr(
@@ -575,7 +587,7 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
                           ),
                           textAlign: TextAlign.center,
                           style: theme.textTheme.bodyMedium?.copyWith(
-                            color: theme.colorScheme.outline,
+                            color: theme.colorScheme.onSurfaceVariant,
                           ),
                         ),
                       ],
@@ -588,26 +600,30 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
                     margin: const EdgeInsets.only(bottom: 12),
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: Colors.orange.withValues(alpha: 0.12),
+                      color: theme.colorScheme.errorContainer,
                       borderRadius: BorderRadius.circular(8),
                       border: Border.all(color: Colors.orange.withValues(alpha: 0.5)),
                     ),
                     child: Text(
                       context.tr(
-                        pl: 'R = 0 → wymiary osiowe (C-C), NIE długości cięcia. Każda rura wyjdzie za długa o take-out kolana.',
-                        en: 'R = 0 → centreline (C-C) dimensions, NOT cut lengths. Every pipe comes out too long by the elbow take-out.',
+                        pl: 'R = 0. To wymiary osiowe (C-C), NIE długości cięcia. Wybierz DN lub wpisz wymiar kolana.',
+                        en: 'R = 0. Centreline (C-C) dimensions, NOT cut lengths. Select DN or enter the elbow take-out.',
                       ),
-                      style: TextStyle(color: Colors.orange.shade300, fontWeight: FontWeight.w600),
+                      style: TextStyle(color: theme.colorScheme.onErrorContainer, fontWeight: FontWeight.w600),
                     ),
                   ),
                 _result(_seg1Controller,
-                  label: context.tr(pl: 'Odcinek 1 (poziomy, X−R−g)', en: 'Segment 1 (horizontal, X−R−g)')),
+                  label: _endWelds
+                      ? context.tr(pl: 'Odcinek 1 (poziomy, X−R−2g)', en: 'Segment 1 (horizontal, X−R−2g)')
+                      : context.tr(pl: 'Odcinek 1 (poziomy, X−R−g)', en: 'Segment 1 (horizontal, X−R−g)')),
                 const SizedBox(height: 12),
                 _result(_seg2Controller,
                   label: context.tr(pl: 'Odcinek 2 (pionowy, |H1−H2|−2R−2g)', en: 'Segment 2 (vertical, |H1−H2|−2R−2g)')),
                 const SizedBox(height: 12),
                 _result(_seg3Controller,
-                  label: context.tr(pl: 'Odcinek 3 (poziomy, Y−R−g)', en: 'Segment 3 (horizontal, Y−R−g)')),
+                  label: _endWelds
+                      ? context.tr(pl: 'Odcinek 3 (poziomy, Y−R−2g)', en: 'Segment 3 (horizontal, Y−R−2g)')
+                      : context.tr(pl: 'Odcinek 3 (poziomy, Y−R−g)', en: 'Segment 3 (horizontal, Y−R−g)')),
                 const SizedBox(height: 16),
 
                 Container(
@@ -648,8 +664,8 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
               const SizedBox(height: 16),
               Text(
                 context.tr(
-                  pl: 'Wzór: Odcinek = wymiar C-C − takeout. Takeout kolana LR 90° = promień CLR = wymiar A wg ASME B16.9 (np. DN100 → 152 mm).',
-                  en: 'Formula: Segment = C-C dimension − takeout. LR 90° elbow takeout = CLR radius = dimension A per ASME B16.9 (e.g. DN100 → 152 mm).',
+                  pl: 'Wzór: Odcinek = wymiar C-C − takeout. Takeout kolana LR 90° = promień CLR = wymiar A wg ASME B16.9 (np. DN100 = 152 mm).',
+                  en: 'Formula: Segment = C-C dimension − takeout. LR 90° elbow takeout = CLR radius = dimension A per ASME B16.9 (e.g. DN100 = 152 mm).',
                 ),
                 style: theme.textTheme.bodySmall,
               ),
@@ -760,6 +776,7 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
     final gapsEn = gapsMm > 1e-9
         ? ' + gaps ${last!.weldCount} × g (${_fmt(gapsMm)})'
         : '';
+    final outerGap = _endWelds ? '2·g' : 'g';
     final currentPl = last == null
         ? ''
         : '\n\nDla bieżących danych: ${_fmt(last.total)} + π·R (${_fmt(last.arcsMm)})$gapsPl '
@@ -776,25 +793,25 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
           child: Text(
             ctx.tr(
               pl: 'Suma = Odc.1 + Odc.2 + Odc.3 [mm]\n\n'
-                  'Odc.1 = X − R − g\n'
+                  'Odc.1 = X − R − $outerGap\n'
                   'Odc.2 = |H1 − H2| − 2·R − 2·g\n'
-                  'Odc.3 = Y − R − g\n'
-                  '(g = szczelina spoiny; ze spoinami na końcach trasy odc. 1 i 3 dodatkowo − g)\n\n'
+                  'Odc.3 = Y − R − $outerGap\n'
+                  '(g = szczelina spoiny; liczba szczelin uwzględnia wybrany układ spoin)\n\n'
                   'R = takeout kolanka 90° (centre-to-face). Dla LR 90°: R = CLR = wymiar A wg ASME B16.9 '
-                  '(≈ 1,5 × NPS × 25,4; DN100 → 152 mm).\n\n'
+                  '(≈ 1,5 × NPS × 25,4; DN100 = 152 mm).\n\n'
                   'UWAGA: suma to długość prostych odcinków rury (bez łuków kolanek). '
-                  'Trasa ma 2 kolana 90°, więc długość rozwinięta osi z łukami = suma + 2 × (π·R/2) = suma + π·R.'
+                  'Trasa ma 2 kolana 90°, więc długość rozwinięta osi z łukami = suma + 2 × (π·R/2) + suma szczelin.'
                   '$currentPl\n\n'
                   'Jednostki: wszystkie wymiary i wynik w mm.',
               en: 'Total = Seg.1 + Seg.2 + Seg.3 [mm]\n\n'
-                  'Seg.1 = X − R − g\n'
+                  'Seg.1 = X − R − $outerGap\n'
                   'Seg.2 = |H1 − H2| − 2·R − 2·g\n'
-                  'Seg.3 = Y − R − g\n'
-                  '(g = weld gap; with welds at the route ends seg. 1 and 3 get another − g)\n\n'
+                  'Seg.3 = Y − R − $outerGap\n'
+                  '(g = weld gap; deductions include the selected end welds)\n\n'
                   'R = 90° elbow takeout (centre-to-face). For LR 90°: R = CLR = dimension A per ASME B16.9 '
-                  '(≈ 1.5 × NPS × 25.4; DN100 → 152 mm).\n\n'
+                  '(≈ 1.5 × NPS × 25.4; DN100 = 152 mm).\n\n'
                   'NOTE: total is straight pipe length only (excludes elbow arcs). '
-                  'The route has 2 × 90° elbows, so the developed centreline length including arcs = total + 2 × (π·R/2) = total + π·R.'
+                  'The route has 2 × 90° elbows, so the developed centreline length including arcs = total + 2 × (π·R/2) + total gaps.'
                   '$currentEn\n\n'
                   'Units: all inputs and result in mm.',
             ),
@@ -830,6 +847,7 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
       focusNode: focusNode,
       onChanged: (value) {
         _touched = true;
+        if (_last != null) setState(_invalidateResults);
         onChanged?.call(value);
       },
       keyboardType: numberKeyboard(signed: signed),
@@ -838,18 +856,21 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
         labelText: label,
         suffixText: suffix,
         helperText: helper,
-        helperMaxLines: 2,
+        helperMaxLines: 5,
         border: const OutlineInputBorder(),
       ),
     );
   }
 
   Widget _result(TextEditingController ctrl, {required String label}) {
-    return TextField(
+    return FieldCaption(
+      label: label,
+      builder: (caption, _) => TextField(
       controller: ctrl,
       readOnly: true,
       decoration: InputDecoration(
-        labelText: label,
+        floatingLabelBehavior: FloatingLabelBehavior.always,
+        labelText: caption,
         suffixText: 'mm',
         border: const OutlineInputBorder(),
         filled: true,
@@ -871,6 +892,7 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
                   ),
         ),
       ),
+    ),
     );
   }
 }

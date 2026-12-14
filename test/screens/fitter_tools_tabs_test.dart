@@ -124,6 +124,24 @@ void main() {
     expect(find.textContaining('więcej niż pełny obrót'), findsOneWidget);
   });
 
+  testWidgets('an impossible insert is not presented or copied as a cut length', (tester) async {
+    await _big(tester);
+    await tester.pumpWidget(_app(3));
+    await tester.pumpAndSettle();
+    await _enter(tester, 'Średnica zewnętrzna rury OD (mm)', '60,3');
+    await _enter(tester, 'Kąt kolanka θ (°)', '45');
+    await _enter(tester, 'Odejście — offset (mm)', '50');
+    await _enter(tester, 'Szczelina spoiny g (mm)', '3');
+    expect(find.textContaining('Wstawka do cięcia ='), findsNothing);
+    expect(find.textContaining('Brakuje'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('fitter-copy-results')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Uzupełnij poprawne dane'), findsOneWidget);
+    await _enter(tester, 'Odejście — offset (mm)', '300');
+    expect(find.text('348.3 mm'), findsOneWidget);
+    expect(find.textContaining('Brakuje'), findsNothing);
+  });
+
   testWidgets('Wstawka: szczelina 3 mm odjęta 2× → 348,3; run 300,0',
       (tester) async {
     await _big(tester);
@@ -134,6 +152,19 @@ void main() {
     await _enter(tester, 'Odejście — offset (mm)', '300');
     await _enter(tester, 'Szczelina spoiny g (mm)', '3');
     expect(find.text('348.3 mm'), findsOneWidget); // do cięcia
+    // Check both the primary result and secondary measurements against the
+    // rendered card. A light-theme text colour on a legacy dark card hid both.
+    for (final value in ['348.3 mm', '354.3 mm', '300.0 mm']) {
+      final result = find.text(value);
+      final foreground = tester.widget<Text>(result).style!.color!;
+      final card = tester.widgetList<Container>(find.ancestor(
+        of: result, matching: find.byType(Container),
+      )).firstWhere((w) => w.decoration is BoxDecoration &&
+          (w.decoration! as BoxDecoration).color != null);
+      final background = (card.decoration! as BoxDecoration).color!;
+      final levels = [foreground.computeLuminance(), background.computeLuminance()]..sort();
+      expect((levels.last + 0.05) / (levels.first + 0.05), greaterThanOrEqualTo(4.5), reason: value);
+    }
     expect(find.text('354.3 mm'), findsOneWidget); // między końcami kolan
     expect(find.text('300.0 mm'), findsOneWidget); // run
     expect(find.textContaining('− 2×g'), findsWidgets);
