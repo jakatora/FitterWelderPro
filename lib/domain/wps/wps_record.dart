@@ -537,6 +537,38 @@ WpsRecord decodeWpsJson(String text) {
     'created_at': 0,
     'updated_at': 0,
   };
+  // The database reader tolerates legacy values. An exchange file must
+  // never turn a malformed restriction into a blank field or a default.
+  Never invalid(String key) => throw WpsFormatException(
+        'Nieprawidłowa wartość pola „$key”. Sprawdź plik WPS.',
+        'Invalid value in field "$key". Check the WPS file.',
+      );
+  for (final key in const [
+    'wps_no', 'revision', 'standard', 'pqr_ref', 'processes',
+    'material_group', 'positions', 'joint_kinds', 'filler', 'shielding_gas',
+    'backing_gas', 'heat_input_method', 'pwht', 'notes', 'doc_status',
+  ]) {
+    final value = row[key];
+    if (value != null && value is! String) invalid(key);
+  }
+  for (final key in const ['standard', 'doc_status', 'heat_input_method']) {
+    final code = _text(row[key]).trim().toUpperCase();
+    if (code.isEmpty) continue;
+    final valid = switch (key) {
+      'standard' => WpsStandard.values.any((s) => s.code == code),
+      'doc_status' => WpsDocStatus.values.any((s) => s.code == code),
+      _ => heatInputMethodFromCode(code) != null,
+    };
+    if (!valid) invalid(key);
+    row[key] = code;
+  }
+  final kinds = _text(row['joint_kinds']).trim();
+  if (kinds.isNotEmpty) {
+    final parts = kinds.split(RegExp(r'[+,;/\s]+')).where((s) => s.isNotEmpty);
+    if (parts.isEmpty || parts.any((s) => WeldJointKind.fromCode(s) == null)) {
+      invalid('joint_kinds');
+    }
+  }
   // Liczby zapisane jako tekst („1,2") przyjmujemy; wszystko inne co nie jest
   // liczbą odrzucamy jawnie, zamiast po cichu zgubić granicę zakresu.
   for (final key in const [

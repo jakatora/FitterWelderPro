@@ -31,6 +31,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/help_button.dart';
 import '../qualification/form_bits.dart';
 import 'wps_edit_page.dart';
+import 'wps_revision_dialog.dart';
 import '../../widgets/local_record_scope.dart';
 import '../../widgets/account_session_popup.dart';
 import '../../widgets/workspace_body.dart';
@@ -58,6 +59,7 @@ class _WpsLibraryPageState extends State<_WpsLibrary> {
   List<WpsRecord> _all = const [];
   bool _loading = true;
   bool _failed = false;
+  bool _importing = false;
 
   @override
   void initState() {
@@ -105,6 +107,23 @@ class _WpsLibraryPageState extends State<_WpsLibrary> {
 
   // ─── Import ───────────────────────────────────────────────────────────────
 
+  Future<void> _startImport(String source) async {
+    if (_importing || !mounted || !widget.session.isCurrent) return;
+    setState(() => _importing = true);
+    try {
+      if (source == 'file') {
+        await _importFromFile();
+      } else {
+        await _importFromClipboard();
+      }
+    } catch (_) {
+      _snack('Nie udało się wczytać WPS. Sprawdź dostęp do pliku lub schowka.',
+          'Could not import the WPS. Check file or clipboard access.');
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
   Future<void> _importFromFile() async {
     final picked = await FilePicker.platform.pickFiles(
       type: FileType.custom,
@@ -117,10 +136,11 @@ class _WpsLibraryPageState extends State<_WpsLibrary> {
     try {
       if (file.bytes != null) {
         // Bajty z pickera to UTF-8 — dekodujemy porządnie (polskie znaki).
-        text = utf8.decode(file.bytes!, allowMalformed: true);
+        text = utf8.decode(file.bytes!);
       } else if (file.path != null) {
         text = await File(file.path!).readAsString();
       } else {
+        _snack('Nie udało się odczytać pliku.', 'Could not read the file.');
         return;
       }
     } catch (_) {
@@ -158,55 +178,65 @@ class _WpsLibraryPageState extends State<_WpsLibrary> {
       return;
     }
     if (!mounted || !widget.session.isCurrent) return;
-    matches.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    final existing = matches.firstOrNull;
-    final now = DateTime.now().millisecondsSinceEpoch;
-    var record = incoming.withIdentity(id: const Uuid().v4(), now: now);
-    if (existing != null) {
-      if (!mounted || !widget.session.isCurrent) return;
+    if (matches.any((w) => w.sameContentAs(incoming))) {
+      _search.text = incoming.wpsNo.trim();
+      _snack('${incoming.displayName} jest już zapisana bez zmian.',
+          '${incoming.displayName} is already up to date.');
+      await _load();
+      return;
+    }
+    var record = incoming.withIdentity(
+        id: const Uuid().v4(), now: DateTime.now().millisecondsSinceEpoch);
+    if (matches.isNotEmpty) {
+      final existing = matches.length == 1 ? matches.single : null;
       final choice = await showOwnerBoundDialog<String>(
         context: context,
-        builder: (dctx) => AlertDialog(
+        builder: (ctx) => AlertDialog(
           scrollable: true,
-          title: Text(context.tr(
-              pl: 'Ta WPS już jest w bibliotece',
-              en: 'This WPS is already in the library')),
-          content: Text(context.tr(
-            pl: '${existing.displayName} — zastąpić zapisaną wersję '
-                'zaimportowaną, czy dodać jako kopię? Przy zastąpieniu '
-                'dotychczasowa treść zostaje w historii wersji, a spoiny '
-                'sprzed importu są oceniane wg niej.',
-            en: '${existing.displayName} — replace the saved one with the '
-                'imported one, or add it as a copy? On replace the previous '
-                'content stays in the version history and welds made before '
-                'the import are judged against it.',
-          )),
+          insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+          title: Text(incoming.displayName,
+              style: Theme.of(ctx).textTheme.titleLarge),
+          content: SizedBox(
+            width: 440,
+            child: existing == null
+                ? Text(ctx.tr(
+                    pl: 'Kilka dokumentów ma ten numer i rewizję. Aby nie zastąpić niewłaściwego wpisu, sprawdź oznaczenie w dokumentacji.',
+                    en: 'Several documents have this number and revision. Check the revision before saving a separate entry.'))
+                : _WpsChanges(saved: existing, incoming: incoming),
+          ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(dctx),
-              child: Text(context.tr(pl: 'Anuluj', en: 'Cancel')),
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(ctx.tr(pl: 'Anuluj', en: 'Cancel')),
             ),
             TextButton(
-              onPressed: () => Navigator.pop(dctx, 'copy'),
-              child: Text(context.tr(pl: 'Dodaj kopię', en: 'Add a copy')),
+              onPressed: () => Navigator.pop(ctx, 'revision'),
+              child: Text(ctx.tr(pl: 'Nowa rewizja', en: 'New revision')),
             ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dctx, 'replace'),
-              child: Text(context.tr(pl: 'Zastąp', en: 'Replace')),
-            ),
+            if (existing != null)
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, 'replace'),
+                child: Text(ctx.tr(pl: 'Zastąp', en: 'Replace')),
+              ),
           ],
         ),
       );
-      if (choice == null) return;
-      if (choice == 'replace') {
-        // Ten sam wiersz: identyfikator, data dodania i załącznik zostają.
+      if (choice == null || !mounted || !widget.session.isCurrent) return;
+      if (choice == 'replace' && existing != null) {
         record = WpsRecord.fromRow({
           ...incoming.toRow(),
           'id': existing.id,
           'attachment_path': existing.attachmentPath,
           'created_at': existing.createdAt,
-          'updated_at': now,
+          'updated_at': DateTime.now().millisecondsSinceEpoch,
         });
+      } else {
+        final all = await _dao.listAll();
+        if (!mounted || !widget.session.isCurrent) return;
+        final revision = await askWpsRevision(context, incoming.revision,
+            used: all, number: incoming.wpsNo, suggest: false);
+        if (revision == null || !mounted || !widget.session.isCurrent) return;
+        record = WpsRecord.fromRow({...record.toRow(), 'revision': revision});
       }
     }
     try {
@@ -216,6 +246,8 @@ class _WpsLibraryPageState extends State<_WpsLibrary> {
       _snack('Nie udało się zapisać WPS.', 'Could not save the WPS.');
       return;
     }
+    if (!mounted || !widget.session.isCurrent) return;
+    _search.text = record.wpsNo.trim();
     _snack('Zaimportowano ${record.displayName}.',
         'Imported ${record.displayName}.');
     await _load();
@@ -224,13 +256,9 @@ class _WpsLibraryPageState extends State<_WpsLibrary> {
   // ─── Eksport ──────────────────────────────────────────────────────────────
 
   Future<void> _share(WpsRecord wps) async {
-    final json = encodeWpsJson(wps, exportedAt: DateTime.now());
-    if (kIsWeb) {
-      await Clipboard.setData(ClipboardData(text: json));
-      _snack('JSON WPS skopiowany do schowka.', 'WPS JSON copied.');
-      return;
-    }
+    if (kIsWeb) return _copyJson(wps);
     try {
+      final json = encodeWpsJson(wps, exportedAt: DateTime.now());
       final dir = await createWorkshopShareDirectory('wps_');
       if (!mounted || !widget.session.isCurrent) return;
       final file = File(p.join(dir.path, wpsExportFileName(wps)));
@@ -246,10 +274,14 @@ class _WpsLibraryPageState extends State<_WpsLibrary> {
   }
 
   Future<void> _copyJson(WpsRecord wps) async {
-    await Clipboard.setData(
-        ClipboardData(text: encodeWpsJson(wps, exportedAt: DateTime.now())));
-    _snack('JSON WPS skopiowany — wklej go koledze w komunikatorze.',
-        'WPS JSON copied — paste it to a colleague in a messenger.');
+    if (!mounted || !widget.session.isCurrent) return;
+    try {
+      await Clipboard.setData(
+          ClipboardData(text: encodeWpsJson(wps, exportedAt: DateTime.now())));
+      _snack('Skopiowano JSON WPS.', 'WPS JSON copied.');
+    } catch (_) {
+      _snack('Nie udało się skopiować WPS.', 'Could not copy the WPS.');
+    }
   }
 
   Future<void> _openAttachment(WpsRecord wps) async {
@@ -292,8 +324,13 @@ class _WpsLibraryPageState extends State<_WpsLibrary> {
         ],
       ),
     );
-    if (ok != true) return;
-    await _dao.delete(wps.id);
+    if (ok != true || !mounted || !widget.session.isCurrent) return;
+    try {
+      await _dao.delete(wps.id);
+    } catch (_) {
+      _snack('Nie udało się usunąć WPS.', 'Could not delete the WPS.');
+      return;
+    }
     // Nowa rewizja może dzielić plik ze starą — nie kasujemy cudzego.
     final shared = _all.any(
         (w) => w.id != wps.id && w.attachmentPath == wps.attachmentPath);
@@ -315,8 +352,8 @@ class _WpsLibraryPageState extends State<_WpsLibrary> {
           PopupMenuButton<String>(
             tooltip: context.tr(pl: 'Import', en: 'Import'),
             icon: const Icon(Icons.download_outlined),
-            onSelected: (v) =>
-                v == 'file' ? _importFromFile() : _importFromClipboard(),
+            enabled: !_importing && !_loading,
+            onSelected: _startImport,
             itemBuilder: (_) => [
               PopupMenuItem(
                 value: 'file',
@@ -358,6 +395,11 @@ class _WpsLibraryPageState extends State<_WpsLibrary> {
                             textInputAction: TextInputAction.search,
                             decoration: InputDecoration(
                               prefixIcon: const Icon(Icons.search),
+                              suffixIcon: _search.text.isEmpty ? null : IconButton(
+                                tooltip: context.tr(pl: 'Wyczyść wyszukiwanie', en: 'Clear search'),
+                                icon: const Icon(Icons.close),
+                                onPressed: _search.clear,
+                              ),
                               hintText: context.tr(
                                   pl: 'Szukaj WPS', en: 'Search WPSs'),
                               border: const OutlineInputBorder(),
@@ -407,6 +449,97 @@ class _WpsLibraryPageState extends State<_WpsLibrary> {
               ],
             )),
     );
+  }
+}
+
+class _WpsChanges extends StatelessWidget {
+  final WpsRecord saved;
+  final WpsRecord incoming;
+  const _WpsChanges({required this.saved, required this.incoming});
+
+  static const _fields = {
+    'wps_no': ('Numer WPS', 'WPS number'),
+    'revision': ('Rewizja', 'Revision'),
+    'doc_status': ('Status', 'Status'),
+    'standard': ('Norma', 'Standard'),
+    'pqr_ref': ('WPQR/PQR', 'WPQR/PQR'),
+    'processes': ('Procesy', 'Processes'),
+    'material_group': ('Grupa materiałowa', 'Material group'),
+    'thickness_min_mm': ('Grubość min. (mm)', 'Min. thickness (mm)'),
+    'thickness_max_mm': ('Grubość maks. (mm)', 'Max. thickness (mm)'),
+    'diameter_min_mm': ('Średnica min. (mm)', 'Min. diameter (mm)'),
+    'diameter_max_mm': ('Średnica maks. (mm)', 'Max. diameter (mm)'),
+    'positions': ('Pozycje', 'Positions'),
+    'joint_kinds': ('Rodzaje spoin', 'Joint types'),
+    'filler': ('Spoiwo', 'Filler'),
+    'shielding_gas': ('Gaz osłonowy', 'Shielding gas'),
+    'backing_gas': ('Gaz formujący', 'Backing gas'),
+    'preheat_min_c': ('Podgrzewanie min. (°C)', 'Min. preheat (°C)'),
+    'interpass_max_c': ('Międzyściegowa maks. (°C)', 'Max. interpass (°C)'),
+    'heat_input_min_kj_mm': ('Energia min. (kJ/mm)', 'Min. energy (kJ/mm)'),
+    'heat_input_max_kj_mm': ('Energia maks. (kJ/mm)', 'Max. energy (kJ/mm)'),
+    'heat_input_method': ('Metoda obliczeń', 'Calculation method'),
+    'pwht': ('PWHT', 'PWHT'),
+    'notes': ('Uwagi', 'Notes'),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final en = context.language == AppLanguage.en;
+    final old = saved.contentRow();
+    final next = incoming.contentRow();
+    final changed = next.keys.where((key) => old[key] != next[key]);
+    String show(String key, Object? value) {
+      if (value == null || value == '') return '—';
+      if (key == 'doc_status') {
+        final status = WpsDocStatus.fromCode(value.toString());
+        return en ? status.labelEn : status.labelPl;
+      }
+      if (key == 'standard') {
+        final standard = WpsStandard.fromCode(value.toString());
+        return en ? standard.labelEn : standard.labelPl;
+      }
+      if (value is num && !en) return value.toString().replaceAll('.', ',');
+      return value.toString();
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text(context.tr(pl: 'Zmiany w dokumencie', en: 'Document changes'),
+          style: Theme.of(context).textTheme.titleSmall),
+      for (final key in changed)
+        Container(
+          margin: const EdgeInsets.only(top: 10),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: kArc.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text((en ? _fields[key]?.$2 : _fields[key]?.$1) ?? key,
+                style: const TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 6),
+            Wrap(spacing: 20, runSpacing: 8, children: [
+              for (final (label, row) in [
+                (en ? 'Saved' : 'Zapisano', old),
+                (en ? 'Incoming' : 'Import', next),
+              ])
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 80),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(label, style: const TextStyle(fontSize: 12, color: kTextSec)),
+                    Text(show(key, row[key]), style: TextStyle(
+                        color: row == next ? kArc : kText,
+                        fontWeight: row == next ? FontWeight.w700 : FontWeight.w400)),
+                  ]),
+                ),
+            ]),
+          ]),
+        ),
+      const SizedBox(height: 12),
+      Text(context.tr(
+          pl: 'Po zastąpieniu poprzednia treść pozostanie w historii wersji.',
+          en: 'Replacing keeps the previous content in version history.')),
+    ]);
   }
 }
 

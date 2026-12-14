@@ -310,6 +310,123 @@ void main() {
           'QA-WPS-73');
     });
 
+    const original = WpsRecord(
+      id: 'active', wpsNo: 'QA-12', revision: 'A', processes: '141',
+      attachmentPath: 'local.pdf', createdAt: 1, updatedAt: 1,
+    );
+    const edited = WpsRecord(
+      id: 'incoming', wpsNo: 'QA-12', revision: 'A', processes: '135',
+      createdAt: 2, updatedAt: 2,
+    );
+
+    Future<void> startImport(WidgetTester tester, WpsRecord incoming,
+        {bool ambiguous = false}) async {
+      await clearTables(tester);
+      await tester.runAsync(() async {
+        await WpsDao().upsert(original);
+        if (ambiguous) {
+          await WpsDao().upsert(original.withIdentity(id: 'copy', now: 3));
+        }
+      });
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform,
+          (call) async => call.method == 'Clipboard.getData'
+              ? {'text': encodeWpsJson(incoming)}
+              : null);
+      addTearDown(() => messenger.setMockMethodCallHandler(
+          SystemChannels.platform, null));
+      await _pump(tester, const WpsLibraryPage());
+      await tester.enterText(find.byType(TextField), 'niepasujące');
+      await tester.tap(find.byTooltip('Import'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Wklej JSON ze schowka'));
+      await _settle(tester);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('ponowny import identycznej WPS tylko pokazuje istniejący wpis',
+        (tester) async {
+      await startImport(tester, original);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('QA-12 rev. A'), findsOneWidget);
+      expect(await tester.runAsync(() => WpsDao().listAll()), hasLength(1));
+      expect(await tester.runAsync(() => WpsDao().versionsOf('active')),
+          hasLength(1));
+    });
+
+    testWidgets('import porównuje procesy, zachowuje załącznik i historię',
+        (tester) async {
+      await startImport(tester, edited);
+      expect(find.text('141'), findsOneWidget);
+      expect(find.text('135'), findsOneWidget);
+      await tester.tap(find.text('Zastąp'));
+      await _settle(tester);
+      await _settle(tester);
+      await tester.pumpAndSettle();
+      final rows = (await tester.runAsync(() => WpsDao().listAll()))!;
+      expect(rows.single.attachmentPath, 'local.pdf');
+      expect(rows.single.processes, '135');
+      expect(find.text('QA-12 rev. A'), findsOneWidget);
+      final history =
+          (await tester.runAsync(() => WpsDao().versionsOf('active')))!;
+      expect(history.map((v) => v.snapshot.processes), ['141', '135']);
+    });
+
+    testWidgets('wiele kopii nie pozwala zastąpić przypadkowego dokumentu',
+        (tester) async {
+      await startImport(tester, edited, ambiguous: true);
+      expect(find.text('Zastąp'), findsNothing);
+      await tester.tap(find.text('Nowa rewizja'));
+      await _settle(tester);
+      await tester.pumpAndSettle();
+      final revision = find.byKey(const ValueKey('wps-new-revision'));
+      await tester.enterText(revision, ' a ');
+      await tester.tap(find.text('Zapisz'));
+      await tester.pumpAndSettle();
+      expect(revision, findsOneWidget);
+      await tester.enterText(revision, 'B');
+      await tester.tap(find.text('Zapisz'));
+      await _settle(tester);
+      await _settle(tester);
+      await tester.pumpAndSettle();
+      final rows = (await tester.runAsync(() => WpsDao().listAll()))!;
+      expect(rows.where((r) => r.revision == 'A'), hasLength(2));
+      expect(rows.singleWhere((r) => r.revision == 'B').processes, '135');
+      expect(find.text('QA-12 rev. B'), findsOneWidget);
+    });
+
+    testWidgets('odmowa dostępu do schowka nie blokuje następnego importu',
+        (tester) async {
+      await clearTables(tester);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var attempts = 0;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method != 'Clipboard.getData') return null;
+        if (++attempts == 1) throw PlatformException(code: 'denied');
+        return {'text': encodeWpsJson(original)};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(
+          SystemChannels.platform, null));
+      await _pump(tester, const WpsLibraryPage());
+      for (var i = 0; i < 2; i++) {
+        await tester.tap(find.byTooltip('Import'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Wklej JSON ze schowka'));
+        await _settle(tester);
+        await _settle(tester);
+        await tester.pumpAndSettle();
+        if (i == 0) {
+          expect(find.textContaining('Sprawdź dostęp'), findsOneWidget);
+          expect(await tester.runAsync(() => WpsDao().listAll()), isEmpty);
+        }
+      }
+      expect(find.text('QA-12 rev. A'), findsOneWidget);
+      await tester.tap(find.byTooltip('Wyczyść wyszukiwanie'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          isEmpty);
+    });
+
     testWidgets('import JSON ze schowka dodaje WPS do listy', (tester) async {
       await clearTables(tester);
       final json = encodeWpsJson(const WpsRecord(

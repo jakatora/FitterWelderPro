@@ -9,7 +9,7 @@
 //  • strażnik „Porzucić zmiany?” przy wyjściu.
 
 import '../../widgets/workshop_app_bar.dart';
-import '../../widgets/workshop_form_dialog.dart';
+import 'wps_revision_dialog.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -182,49 +182,6 @@ class _WpsEditPageState extends State<_WpsEditForm> {
     if (discard == true && mounted) nav.pop();
   }
 
-  /// Nowa rewizja: pyta o oznaczenie; `null` = anulowano.
-  Future<String?> _askRevision(String current) async {
-    var revision = _nextRevision(current);
-    final rev = await showOwnerBoundDialog<String>(
-      context: context,
-      builder: (ctx) => WorkshopFormDialog(
-        key: const ValueKey('wps-revision-dialog'),
-        title: ctx.tr(pl: 'Nowa rewizja WPS', en: 'New WPS revision'),
-        cancelLabel: ctx.tr(pl: 'Anuluj', en: 'Cancel'),
-        submitLabel: ctx.tr(pl: 'Zapisz', en: 'Save'),
-        onClose: () => Navigator.pop(ctx),
-        onSubmit: () => Navigator.pop(ctx, revision.trim()),
-        maxWidth: 480,
-        child: SingleChildScrollView(
-          child: FieldCaption(
-            label: ctx.tr(pl: 'Rewizja', en: 'Revision'),
-            builder: (fieldLabel, _) => TextFormField(
-              key: const ValueKey('wps-new-revision'),
-              initialValue: revision,
-              autofocus: true,
-              onChanged: (value) => revision = value,
-              onFieldSubmitted: (value) => Navigator.pop(ctx, value.trim()),
-              decoration: InputDecoration(labelText: fieldLabel),
-            ),
-          ),
-        ),
-      ),
-    );
-    return rev;
-  }
-
-  /// „B” → „C”, „2” → „3”, pusta → „A”; inaczej bez zmian.
-  static String _nextRevision(String rev) {
-    final r = rev.trim();
-    if (r.isEmpty) return 'A';
-    final n = int.tryParse(r);
-    if (n != null) return '${n + 1}';
-    if (r.length == 1 && RegExp(r'[A-Ya-y]').hasMatch(r)) {
-      return String.fromCharCode(r.codeUnitAt(0) + 1).toUpperCase();
-    }
-    return r;
-  }
-
   @override
   void dispose() {
     for (final c in [
@@ -369,7 +326,10 @@ class _WpsEditPageState extends State<_WpsEditForm> {
       );
       if (choice == null || !mounted || !widget.session.isCurrent) return;
       if (choice == 'rev') {
-        final rev = await _askRevision(wps.revision);
+        final all = await dao.listAll();
+        if (!mounted || !widget.session.isCurrent) return;
+        final rev = await askWpsRevision(context, old.revision,
+            used: all, number: wps.wpsNo, typed: wps.revision);
         if (rev == null || !mounted || !widget.session.isCurrent) return;
         wps = WpsRecord.fromRow({
           ...wps.toRow(),
@@ -393,7 +353,11 @@ class _WpsEditPageState extends State<_WpsEditForm> {
           title: Text(ctx.tr(
               pl: 'Taka WPS już jest w bibliotece',
               en: 'This WPS is already in the library')),
-          content: Text(ctx.tr(
+          content: Text(dups.length > 1 || old != null
+              ? ctx.tr(
+                  pl: 'Numer i rewizja są już zajęte. Podaj inną rewizję zgodną z dokumentacją.',
+                  en: 'This number and revision are in use. Enter a different revision from the documentation.')
+              : ctx.tr(
               pl: '${wps.displayName} jest już zapisana. Zastąpić istniejącą '
                   '(jej poprzednia treść zostanie w historii wersji) czy '
                   'zapisać jako nową rewizję?',
@@ -404,7 +368,7 @@ class _WpsEditPageState extends State<_WpsEditForm> {
             TextButton(
                 onPressed: () => Navigator.pop(ctx),
                 child: Text(ctx.tr(pl: 'Anuluj', en: 'Cancel'))),
-            if (old == null)
+            if (old == null && dups.length == 1)
               TextButton(
                   onPressed: () => Navigator.pop(ctx, 'replace'),
                   child: Text(
@@ -426,7 +390,10 @@ class _WpsEditPageState extends State<_WpsEditForm> {
         });
         break;
       } else {
-        final rev = await _askRevision(wps.revision);
+        final all = await dao.listAll();
+        if (!mounted || !widget.session.isCurrent) return;
+        final rev = await askWpsRevision(context, wps.revision,
+            used: all, number: wps.wpsNo);
         if (rev == null || !mounted || !widget.session.isCurrent) return;
         wps = WpsRecord.fromRow({...wps.toRow(), 'revision': rev});
       }

@@ -120,6 +120,25 @@ void main() {
       });
     }
 
+    for (final (key, value) in <(String, Object)>[
+      ('doc_status', 'WITHDRAW'),
+      ('standard', 14),
+      ('heat_input_method', 'nieznana'),
+      ('joint_kinds', 'BW+XYZ'),
+      ('revision', 3),
+      ('processes', [141]),
+      ('positions', {'first': 'PA'}),
+    ]) {
+      test('błędne pole $key nie może zniknąć przy imporcie', () {
+        final raw = jsonEncode({
+          'format': kWpsJsonFormat,
+          'version': 1,
+          'wps': {'wps_no': 'W-1', key: value},
+        });
+        expect(() => decodeWpsJson(raw), throwsA(isA<WpsFormatException>()));
+      });
+    }
+
     test('komunikat błędu jest w obu językach', () {
       try {
         decodeWpsJson('{');
