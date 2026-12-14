@@ -110,3 +110,38 @@ bool sizeQueryMatches(String query,
   final od = _outsideDiameter.firstMatch(q);
   return od != null && odMm != null && parseDecimal(od[1]) == odMm;
 }
+
+final _tubeDimensions = RegExp(
+  r'^(?:(?:od|[ø⌀])\s*)?(\d+(?:[.,]\d+)?)\s*(?:mm)?\s*[x×*]\s*(\d+(?:[.,]\d+)?)\s*(?:mm)?$',
+);
+
+/// Hygienic tube is sized by actual OD (BPE) or a DIN label. Do not equate
+/// nominal pipe size with tube OD, or round an OD to a different size.
+bool sanitarySizeMatches(String query,
+    {required String size, required double odMm, required double wallMm}) {
+  if (query.length > 128) return false;
+  final q = query.trim().toLowerCase();
+  if (q.isEmpty) return true;
+  final dn = markedDn(size);
+  if (q.startsWith('dn')) {
+    return dn != null && (q == 'dn' || markedDn(q) == dn);
+  }
+  final pair = _tubeDimensions.firstMatch(q);
+  if (pair != null) {
+    return parseDecimal(pair[1]) == odMm && parseDecimal(pair[2]) == wallMm;
+  }
+  final od = _outsideDiameter.firstMatch(q);
+  if (od != null) {
+    if (parseDecimal(od[1]) == odMm) return true;
+    if (!RegExp(r'^\d+$').hasMatch(q)) return false;
+    return dn != null ? '$dn' == q : parseNpsInches(size) == parseDecimal(q);
+  }
+  if (dn != null || q.startsWith('nps')) return false;
+  final number = _normaliseFraction(q);
+  final inch = _inchSuffix.firstMatch(number);
+  if (inch == null && !number.contains('/')) return false;
+  final text = inch?.group(1) ?? number;
+  if (RegExp(r'''["″”']''').hasMatch(text)) return false;
+  final want = parseNpsInches(text);
+  return want != null && want == parseNpsInches(size);
+}

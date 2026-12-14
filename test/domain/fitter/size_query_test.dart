@@ -5,6 +5,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:cut_list_app/data/elbow_takeouts.dart';
+import 'package:cut_list_app/data/sanitary_tube.dart';
 import 'package:cut_list_app/domain/fitter/size_query.dart';
 
 List<int> _hits(String q) => kElbowTakeouts
@@ -13,6 +14,55 @@ List<int> _hits(String q) => kElbowTakeouts
     .toList();
 
 void main() {
+  test('rozmiary sanitarne — oznaczenie, OD oraz OD × ścianka dla obu serii',
+      () {
+    for (final series in [kBpeTube, kDin11850Tube]) {
+      for (final t in series) {
+        for (final query in [
+          t.size,
+          'Ø ${t.od} mm',
+          'OD ${t.od} × ${t.wall} mm',
+          '${t.od}x${t.wall}'.replaceAll('.', ',')
+        ]) {
+          expect(
+              series.where((r) => sanitarySizeMatches(query,
+                  size: r.size, odMm: r.od, wallMm: r.wall)),
+              [t],
+              reason: query);
+        }
+      }
+    }
+  });
+  test('zapis projektowy, rozmiary ułamkowe i błędne zapytania', () {
+    bool hit(String q) =>
+        sanitarySizeMatches(q, size: '1 1/2"', odMm: 38.1, wallMm: 1.65);
+    for (final query in [
+      '1½″',
+      '1-1/2 in',
+      '1,5 cala',
+      '1 1/2',
+      '38,10',
+      '⌀38.1 mm * 1.65mm'
+    ]) {
+      expect(hit(query), isTrue, reason: query);
+    }
+    for (final query in [
+      '38',
+      '38.11',
+      '1/2"',
+      '1/0',
+      'NPS 1½',
+      'DN 40',
+      '1,5',
+      '1.5""',
+      '-38.1',
+      '38,1×0',
+      '1' * 1000
+    ]) {
+      expect(hit(query), isFalse, reason: query);
+    }
+  });
+
   test('parseNpsInches', () {
     expect(parseNpsInches('2'), 2);
     expect(parseNpsInches('1 1/2'), 1.5);

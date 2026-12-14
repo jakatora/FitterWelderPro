@@ -11,6 +11,7 @@ Future<bool> copyToClipboard(
   String value, {
   String? label,
   String? confirmationLabel,
+  bool showFeedback = true,
 }) async {
   final language = context
           .getInheritedWidgetOfExactType<AppLanguageScope>()
@@ -28,7 +29,8 @@ Future<bool> copyToClipboard(
     // The current platform does not expose a clipboard implementation.
   }
   if (written) await Haptic.copied();
-  if (!context.mounted) return written;
+  // A modal can show the status next to its copy button, above the barrier.
+  if (!showFeedback || !context.mounted) return written;
 
   final compact = !value.contains('\n') && value.length <= 72;
   final success = confirmationLabel ??
