@@ -3,7 +3,12 @@
 // ekran z dużą czcionką, cele dotyku ≥ 48 dp, PDF i tekst przez wstrzyknięte
 // funkcje (bez platformy) — i prawdziwy PDF zbudowany ze specyfikacji ekranu.
 
+import 'dart:async';
 import 'dart:io';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
+import 'package:flutter/services.dart' show SystemChannels;
+import 'package:file_picker/file_picker.dart';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -29,6 +34,8 @@ Future<_Spy> _pump(
   AppLanguage language = AppLanguage.pl,
   Size size = const Size(1080, 8000),
   double textScale = 1.0,
+  ConeShareText? share,
+  bool nativePdf = false,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -43,7 +50,8 @@ Future<_Spy> _pump(
             .copyWith(textScaler: TextScaler.linear(textScale)),
         child: child!,
       ),
-      home: ConeLayoutPage(shareText: spy.text, sharePdf: spy.pdf),
+      home: ConeLayoutPage(
+          shareText: share ?? spy.text, sharePdf: nativePdf ? null : spy.pdf),
     ),
   ));
   await tester.pumpAndSettle();
@@ -72,6 +80,121 @@ Future<void> _enter(WidgetTester tester, String key, String text) async {
 }
 
 void main() {
+  testWidgets(
+      'punkt ze szkicu zgadza się z tabelą, część ma własne współrzędne',
+      (tester) async {
+    await _pump(tester);
+    await _tap(tester, 'cone-shape-eccentric');
+    await _tap(tester, 'cone-tparts-2');
+    await _tap(tester, 'cone-next');
+    expect(find.text('Punkt 1'), findsOneWidget);
+    expect(_in('cone-point-xy', 'X 0 mm'), findsOneWidget);
+    expect(_in('cone-point-xy', 'Y 151,9 mm'), findsOneWidget);
+    await _tap(tester, 'cone-next');
+    expect(find.text("Punkt 1'"), findsOneWidget);
+    expect(_in('cone-point-xy', 'X 153,4 mm'), findsOneWidget);
+    expect(_in('cone-point-xy', 'Y 521,3 mm'), findsOneWidget);
+    final area = tester.getRect(find.byKey(const ValueKey('cone-preview')));
+    await tester.tapAt(area.topLeft +
+        Offset(17, area.height - 17 - 151.9 * (area.height - 34) / 521.3));
+    await tester.pumpAndSettle();
+    expect(find.text('Punkt 1'), findsOneWidget);
+    await _tap(tester, 'cone-view-part-2');
+    expect(find.byKey(const ValueKey('cone-point-xy')), findsNothing);
+    await _tap(tester, 'cone-next');
+    expect(find.text('Punkt 9'), findsOneWidget);
+  });
+  testWidgets('dopasowanie części do arkusza od razu aktualizuje szablon',
+      (tester) async {
+    final spy = await _pump(tester);
+    await _enter(tester, 'cone-sheet-w', '320');
+    await _enter(tester, 'cone-sheet-l', '460');
+    await _tap(tester, 'cone-apply-split');
+    expect(_in('cone-part-angle', '26,83°'), findsOneWidget);
+    expect(find.byKey(const ValueKey('cone-apply-split')), findsNothing);
+    await _tap(tester, 'cone-pdf');
+    expect(spy.pdfs.single.$1.shapes.single.widthMm, lessThan(320));
+    expect(spy.pdfs.single.$1.shapes.single.name, contains('× 6'));
+    await _enter(tester, 'cone-sheet-l', '-460');
+    expect(find.byKey(const ValueKey('cone-fit')), findsNothing);
+    expect(find.byKey(const ValueKey('cone-sheet-error')), findsOneWidget);
+    await _enter(tester, 'cone-H', '-400');
+    expect(find.byKey(const ValueKey('cone-pdf')), findsNothing);
+  });
+  testWidgets(
+      'przełączanie jednostek zachowuje geometrię PDF i dokładność źródła',
+      (tester) async {
+    final spy = await _pump(tester);
+    await _enter(tester, 'cone-D', '600,042');
+    await _tap(tester, 'cone-pdf');
+    await _tap(tester, 'cone-unit-in');
+    await _tap(tester, 'cone-pdf');
+    expect(spy.pdfs.last.$1.shapes.single.widthMm,
+        spy.pdfs.first.$1.shapes.single.widthMm);
+    await _enter(tester, 'cone-H', '10,125');
+    await _tap(tester, 'cone-unit-mm');
+    expect(find.text('600,042'), findsOneWidget);
+    expect(find.text('257,175'), findsOneWidget);
+  });
+
+  testWidgets('błąd udostępniania daje kopię bieżących wymiarów',
+      (tester) async {
+    String? copied;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = call.arguments['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await _pump(tester,
+        share: (text, subject) async => throw StateError('offline'));
+    await _tap(tester, 'cone-appbar-share');
+    await _enter(tester, 'cone-H', '300');
+    expect(find.byKey(const ValueKey('cone-copy')), findsNothing);
+    await _tap(tester, 'cone-share-text');
+    await _tap(tester, 'cone-copy');
+    expect(copied, contains('R 536,5 mm'));
+    expect(find.byKey(const ValueKey('cone-copy')), findsNothing);
+  });
+  testWidgets('zmiana papieru przy otwartym zapisie PDF chroni poprzedni plik',
+      (tester) async {
+    // Use the real generator and delivery service, substituting only the native dialog.
+    final picker = _WaitingPicker();
+    final dir = Directory.systemTemp.createTempSync('cone-save-');
+    final existing = File('${dir.path}/old.pdf')..writeAsStringSync('previous');
+    FilePicker.platform = picker;
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      await _pump(tester, nativePdf: true);
+
+      await tester.pumpAndSettle();
+      final button = find.byKey(const ValueKey('cone-pdf'));
+      await tester.tap(button);
+      for (var n = 0; n < 150 && !picker.opened; n++) {
+        await tester.pump(const Duration(milliseconds: 25));
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)));
+      }
+      expect(picker.opened, isTrue);
+      expect(tester.widget<FilledButton>(button).onPressed, isNull);
+      await tester.tap(find.byKey(const ValueKey('cone-paper-a3')));
+      await tester.pump();
+      picker.reply.complete(existing.path);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Wygeneruj PDF ponownie'), findsOneWidget);
+      expect(existing.readAsStringSync(), 'previous');
+      expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+      if (!picker.reply.isCompleted) picker.reply.complete(null);
+      if (existing.existsSync()) existing.deleteSync();
+      dir.deleteSync();
+    }
+  });
+
   testWidgets('lej D 600 / d 200 zewn., t 4, H 400 → R 665,8; H 300 → 536,5',
       (tester) async {
     await _pump(tester);
@@ -199,7 +322,7 @@ void main() {
             .widget<TextField>(find.byKey(const ValueKey('cone-D')))
             .controller!
             .text,
-        '23,622');
+        '23,622047');
     // 665,83 mm = 26,21 in.
     expect(_readout('cone-R', '26,21'), findsOneWidget);
     await _tap(tester, 'cone-unit-mm');
@@ -425,4 +548,22 @@ void main() {
     expect(strip.columns, 8);
     expect(strip.rows, 2);
   });
+}
+
+class _WaitingPicker extends FilePicker {
+  final reply = Completer<String?>();
+  bool opened = false;
+
+  @override
+  Future<String?> saveFile(
+      {String? dialogTitle,
+      String? fileName,
+      String? initialDirectory,
+      FileType type = FileType.any,
+      List<String>? allowedExtensions,
+      Uint8List? bytes,
+      bool lockParentWindow = false}) {
+    opened = true;
+    return reply.future;
+  }
 }

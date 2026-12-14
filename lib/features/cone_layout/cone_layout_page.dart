@@ -42,8 +42,8 @@ Future<void> _defaultShareText(String text, String subject) async {
   await Share.share(text, subject: subject);
 }
 
-Future<bool> _defaultSharePdf(
-    FlatTemplateSpec spec, String fileName, bool english, bool Function() canDeliver) async {
+Future<bool> _defaultSharePdf(FlatTemplateSpec spec, String fileName,
+    bool english, bool Function() canDeliver) async {
   final bytes = await buildFlatTemplatePdf(
     spec,
     font: pw.Font.ttf(await rootBundle.load('assets/fonts/Roboto-Regular.ttf')),
@@ -51,8 +51,11 @@ Future<bool> _defaultSharePdf(
     en: english,
     generatedAt: DateTime.now(),
   );
-  final outcome = await saveOrSharePdf(bytes,
-    fileName: fileName, english: english, canDeliver: canDeliver,
+  final outcome = await saveOrSharePdf(
+    bytes,
+    fileName: fileName,
+    english: english,
+    canDeliver: canDeliver,
     subject: english ? 'Flat pattern template' : 'Szablon rozwinięcia',
   );
   return outcome.completed;
@@ -78,7 +81,6 @@ class ConeLayoutPage extends StatefulWidget {
 }
 
 class _ConeLayoutPageState extends State<ConeLayoutPage> {
-
   bool _printTooBig(_Outcome out) {
     final maxDim = out.partSizes
         .fold<double>(0, (m, size) => math.max(m, math.max(size.$1, size.$2)));
@@ -128,6 +130,20 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
   double _step = 100;
   bool _showOrdinates = false;
   bool _exporting = false;
+  bool _sharing = false;
+  bool _offerCopy = false;
+  int _revision = 0;
+
+  // Keep the original value while the other unit is only a rounded display.
+  final _exactMm = <TextEditingController, double>{};
+
+  void _edit(VoidCallback update) {
+    setState(() {
+      ++_revision;
+      _offerCopy = false;
+      update();
+    });
+  }
 
   List<TextEditingController> get _lengthFields => [
         _dL,
@@ -163,7 +179,7 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
 
   /// Wartość pola w mm (NaN, gdy puste / błędne).
   double _mmOf(TextEditingController c) =>
-      (parseDecimal(c.text) ?? double.nan) * _scale;
+      _exactMm[c] ?? (parseDecimal(c.text) ?? double.nan) * _scale;
 
   String _num(double v, int d) {
     final s = formatQty(v, decimals: d);
@@ -179,14 +195,15 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
 
   void _setUnit(bool inch) {
     if (inch == _inch) return;
-    final from = _scale;
+
     final to = inch ? 25.4 : 1.0;
     for (final c in _lengthFields) {
-      final v = parseDecimal(c.text);
-      if (v == null) continue;
-      c.text = numText(v * from / to, decimals: inch ? 3 : 1);
+      final mm = _mmOf(c);
+      if (!mm.isFinite) continue;
+      _exactMm[c] = mm;
+      c.text = _num(mm / to, 6);
     }
-    setState(() {
+    _edit(() {
       _inch = inch;
       _step = inch ? 4 * 25.4 : 100;
     });
@@ -236,7 +253,7 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
 
   (double, double)? get _sheet {
     final w = _mmOf(_sheetW), l = _mmOf(_sheetL);
-    if (!(w > 0) || !(l > 0)) return null;
+    if (!w.isFinite || !l.isFinite || !(w > 0) || !(l > 0)) return null;
     return (w, l);
   }
 
@@ -315,38 +332,101 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
   // ── Udostępnianie ────────────────────────────────────────────────────────
 
   Future<void> _shareText(String text) async {
+    if (_sharing || _exporting) return;
+    final revision = _revision;
+    final english = _en;
+    setState(() {
+      _sharing = true;
+      _offerCopy = false;
+    });
     unawaited(Haptic.tap());
-    await widget.shareText(
-        text,
-        context.tr(
-            pl: 'Rozwinięcie blachy — wymiary',
-            en: 'Flat pattern — dimensions'));
+    try {
+      await widget.shareText(
+          text,
+          context.tr(
+              pl: 'Rozwinięcie blachy — wymiary',
+              en: 'Flat pattern — dimensions'));
+    } catch (_) {
+      if (mounted && revision == _revision && english == _en) {
+        setState(() => _offerCopy = true);
+      }
+    } finally {
+      if (mounted) setState(() => _sharing = false);
+    }
   }
 
-  Future<bool> _sharePdf(FlatTemplateSpec spec, String fileName) async {
-    if (_exporting) return false;
+  Widget _copyBar(String text) => Material(
+        color: kCard,
+        elevation: 4,
+        child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+              child: Row(children: [
+                Expanded(
+                    child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                      Text(
+                          context.tr(
+                              pl: 'Udostępnianie niedostępne',
+                              en: 'Sharing unavailable'),
+                          style: const TextStyle(
+                              color: kTextSec, fontWeight: FontWeight.w600)),
+                      TextButton.icon(
+                          key: const ValueKey('cone-copy'),
+                          icon: const Icon(Icons.copy_outlined),
+                          label: Text(context.tr(
+                              pl: 'Kopiuj wymiary', en: 'Copy dimensions')),
+                          onPressed: () async {
+                            final revision = _revision;
+                            if (await copyToClipboard(context, text) &&
+                                mounted &&
+                                revision == _revision) {
+                              setState(() => _offerCopy = false);
+                            }
+                          }),
+                    ])),
+                IconButton(
+                    onPressed: () => setState(() => _offerCopy = false),
+                    tooltip: context.tr(pl: 'Zamknij', en: 'Close'),
+                    icon: const Icon(Icons.close))
+              ]),
+            )),
+      );
+
+  Future<void> _sharePdf(FlatTemplateSpec spec, String fileName) async {
+    if (_exporting || _sharing) return;
     final en = _en;
+    final revision = _revision;
+    bool current() => mounted && revision == _revision && _en == en;
     setState(() => _exporting = true);
     try {
       final export = widget.sharePdf;
       if (export == null) {
-        if (!await _defaultSharePdf(spec, fileName, en, () => mounted)) return false;
+        if (!await _defaultSharePdf(spec, fileName, en, current)) return;
       } else {
         await export(spec, fileName, en);
       }
-      unawaited(Haptic.saved());
-      return true;
-    } catch (e) {
-      debugPrint('[cone_layout] pdf failed: $e');
-      if (mounted) {
+      if (current()) unawaited(Haptic.saved());
+    } catch (_) {
+      if (mounted && current()) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(context.tr(
                 pl: 'Nie udało się przygotować szablonu.',
                 en: 'Could not prepare the template.'))));
       }
-      return false;
     } finally {
-      if (mounted) setState(() => _exporting = false);
+      if (mounted) {
+        setState(() => _exporting = false);
+        if (!current()) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(context.tr(
+                  pl: 'Zmieniono ustawienia. Wygeneruj PDF ponownie.',
+                  en: 'Settings changed. Generate the PDF again.'))));
+        }
+      }
     }
   }
 
@@ -360,7 +440,8 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
       ConeShape.transition => _transition(),
     };
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(context.tr(
             pl: 'Rozwinięcie stożka i przejść',
             en: 'Cone & transition layout')),
@@ -371,32 +452,37 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
                 context.tr(pl: 'Udostępnij wymiary', en: 'Share dimensions'),
             constraints: const BoxConstraints(
                 minWidth: kMinTapTarget, minHeight: kMinTapTarget),
-            onPressed:
-                out.shareText == null ? null : () => _shareText(out.shareText!),
+            onPressed: _exporting || _sharing || out.shareText == null
+                ? null
+                : () => _shareText(out.shareText!),
             icon: const Icon(Icons.share_outlined),
           ),
         ],
       ),
-      body: WorkspaceBody(maxWidth: 880, child: ListView(
-        key: const ValueKey('cone-list'),
-        padding: EdgeInsets.fromLTRB(
-            16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
-        children: [
-          _shapeSection(),
-          ...out.inputs,
-          if (out.problems.isNotEmpty)
-            QuoteNotice(
-              key: const ValueKey('cone-problem'),
-              color: kFail,
-              icon: Icons.error_outline,
-              text: out.problems.join('\n'),
-            )
-          else ...[
-            ...out.results,
-            _printSection(out),
-          ],
-        ],
-      )),
+      bottomNavigationBar:
+          _offerCopy && out.shareText != null ? _copyBar(out.shareText!) : null,
+      body: WorkspaceBody(
+          maxWidth: 880,
+          child: ListView(
+            key: const ValueKey('cone-list'),
+            padding: EdgeInsets.fromLTRB(
+                16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
+            children: [
+              _shapeSection(),
+              ...out.inputs,
+              if (out.problems.isNotEmpty)
+                QuoteNotice(
+                  key: const ValueKey('cone-problem'),
+                  color: kFail,
+                  icon: Icons.error_outline,
+                  text: out.problems.join('\n'),
+                )
+              else ...[
+                ...out.results,
+                _printSection(out),
+              ],
+            ],
+          )),
     );
   }
 
@@ -405,7 +491,7 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
           key: ValueKey('cone-shape-${s.name}'),
           label: Text(context.tr(pl: pl, en: en)),
           selected: _shape == s,
-          onSelected: (_) => setState(() {
+          onSelected: (_) => _edit(() {
             _shape = s;
             _viewPart = 0;
           }),
@@ -419,7 +505,7 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
           children: [
             chip(ConeShape.concentric, 'Stożek współosiowy', 'Concentric cone'),
             chip(ConeShape.eccentric, 'Stożek mimośrodowy', 'Eccentric cone'),
-            chip(ConeShape.transition, 'Kwadrat → koło', 'Square to round'),
+            chip(ConeShape.transition, 'Prostokąt – koło', 'Square to round'),
           ],
         ),
         const SizedBox(height: 8),
@@ -459,8 +545,8 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
         key: ValueKey(key),
         controller: c,
         keyboardType: numberKeyboard(signed: signed),
-        inputFormatters: numberInputFormatters(signed: signed),
-        onChanged: (_) => setState(() {}),
+        inputFormatters: numberInputFormatters(signed: true),
+        onChanged: (_) => _edit(() => _exactMm.remove(c)),
         decoration: InputDecoration(
           labelText: label,
           suffixText: unit ?? _u,
@@ -488,7 +574,7 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
               key: ValueKey(key),
               label: Text(label),
               selected: value == selected,
-              onSelected: (_) => setState(() => onPick(value)),
+              onSelected: (_) => _edit(() => onPick(value)),
             ),
         ],
       );
@@ -528,10 +614,10 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
                     en: 'Developed on the neutral axis: outside − t/cos α, inside + t/cos α '
                         '(t square to the wall, α — wall slope from vertical).'),
                 ConeShape.eccentric => context.tr(
-                    pl: 'Rozwinięcie po osi obojętnej: zewn. − t·⟨1/cos β⟩, wewn. + t·⟨1/cos β⟩ '
-                        '(β — pochylenie ścianki, uśrednione po obwodzie).',
-                    en: 'Developed on the neutral axis: outside − t·⟨1/cos β⟩, inside + t·⟨1/cos β⟩ '
-                        '(β — wall slope, averaged round the circumference).'),
+                    pl: 'Rozwinięcie po osi obojętnej: zewn. − t·K, wewn. + t·K, K = średnia z 1/cos β '
+                        '(β — pochylenie ścianki).',
+                    en: 'Developed on the neutral axis: outside − t·K, inside + t·K, K = mean of 1/cos β '
+                        '(β — wall slope).'),
                 ConeShape.transition => context.tr(
                     pl: 'Rozwinięcie po osi obojętnej: zewn. − t, wewn. + t.',
                     en: 'Developed on the neutral axis: outside − t, inside + t.'),
@@ -773,8 +859,8 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
               '${_len(whole.outerSagittaMm)} / ${_len(whole.innerSagittaMm)} $_u'),
           _kv(
               context.tr(
-                  pl: 'Przekątna kontrolna (róg zewn. → przeciwny róg wewn.)',
-                  en: 'Check diagonal (outer corner → opposite inner corner)'),
+                  pl: 'Przekątna kontrolna (róg zewn. – przeciwny róg wewn.)',
+                  en: 'Check diagonal (outer corner – opposite inner corner)'),
               _lenU(whole.diagonalMm)),
           _kv(
               context.tr(
@@ -803,7 +889,7 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
             pl: 'Linie przerywane — tworzące (prowadź wzdłuż walców przy zwijaniu).',
             en: 'Dashed lines — generators (keep them along the rolls).'),
         children: [
-          _PatternView(part: pattern),
+          _PatternView(key: ValueKey(_revision), part: pattern, format: _lenU),
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(
@@ -887,7 +973,7 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
                 key: const ValueKey('cone-show-ordinates'),
                 style: TextButton.styleFrom(
                     minimumSize: const Size(kMinTapTarget, kMinTapTarget)),
-                onPressed: () => setState(() => _showOrdinates = true),
+                onPressed: () => _edit(() => _showOrdinates = true),
                 icon: const Icon(Icons.table_rows_outlined),
                 label: Text(context.tr(
                     pl: 'Pokaż tabelę rzędnych', en: 'Show offset table')),
@@ -920,6 +1006,7 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
       results: results,
       shareText: _coneText(r, showOrd),
       shapes: shapes,
+      recommendedSplit: rec,
       partSizes: [(part.widthMm, part.heightMm)],
       fileName:
           'stozek_${_num(r.meanLargeMm, 0)}_${_num(r.meanSmallMm, 0)}.pdf',
@@ -1055,8 +1142,8 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
           pl: 'zewn. − t/cos α, wewn. + t/cos α',
           en: 'outside − t/cos α, inside + t/cos α'),
       ConeShape.eccentric => context.tr(
-          pl: 'zewn. − t·⟨1/cos β⟩, wewn. + t·⟨1/cos β⟩, β uśrednione po obwodzie',
-          en: 'outside − t·⟨1/cos β⟩, inside + t·⟨1/cos β⟩, β averaged round the circumference'),
+          pl: 'zewn. − t·K, wewn. + t·K, K = średnia z 1/cos β, po obwodzie',
+          en: 'outside − t·K, inside + t·K, K = mean of 1/cos β, around the circumference'),
       ConeShape.transition =>
         context.tr(pl: 'zewn. − t, wewn. + t', en: 'outside − t, inside + t'),
     };
@@ -1223,9 +1310,9 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
       '#',
       'φ',
       context.tr(pl: "j–j' (tworząca)", en: "j–j' (generator)"),
-      'j→j+1',
-      "j'→(j+1)'",
-      "j'→j+1",
+      'j–(j+1)',
+      "j'–(j+1)'",
+      "j'–(j+1)",
     ];
     final coordRows = _coordRowsEcc(part, r.isFull);
     final coordHeaders = [
@@ -1286,7 +1373,7 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
             en: 'Solid lines — generators, thin — triangulation diagonals. Numbers from the seam.'),
         children: [
           _partPicker(r.parts.length, _partName),
-          _PatternView(part: part),
+          _PatternView(key: ValueKey(_revision), part: part, format: _lenU),
         ],
       ),
       QuoteSection(
@@ -1338,8 +1425,8 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
     final tables = [
       FlatTemplateTable(
           context.tr(
-              pl: 'Linie prawdziwe i długości na blasze',
-              en: 'True lengths and plate lengths'),
+              pl: 'Linie prawdziwe i długości na blasze ($_u)',
+              en: 'True lengths and plate lengths ($_u)'),
           headers,
           rowsTable),
       for (final (p, pt) in r.parts.indexed)
@@ -1538,11 +1625,11 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
         QuoteNotice(
           key: const ValueKey('tr-slope-note'),
           text: context.tr(
-              pl: 'Ścianki pochylone do ${_deg(r.maxWallSlopeDeg, d: 1)} od pionu. Program liczy wymiar ∓ t, '
+              pl: 'Ścianki pochylone do ${_deg(r.maxWallSlopeDeg, d: 1)} od pionu. Program liczy wymiar (−t / +t), '
                   'a przy pochylonej ściance oś obojętna w płaszczyźnie podstawy leży o t/(2·cos β) od powierzchni — '
                   'różnica do ${_lenU(r.neutralShiftErrorMm, d: _inch ? 3 : 2)} na stronę. Przy grubej blasze '
                   'uwzględnij to przy trasowaniu (albo podaj wymiary średnie).',
-              en: 'Walls slope up to ${_deg(r.maxWallSlopeDeg, d: 1)} from vertical. The tool uses size ∓ t, '
+              en: 'Walls slope up to ${_deg(r.maxWallSlopeDeg, d: 1)} from vertical. The tool uses size (−t / +t), '
                   'but on a sloping wall the neutral axis in the base plane lies t/(2·cos β) from the surface — '
                   'up to ${_lenU(r.neutralShiftErrorMm, d: _inch ? 3 : 2)} per side. With thick plate allow '
                   'for it when marking (or enter mean sizes).'),
@@ -1568,7 +1655,7 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
                   key: const ValueKey('tr-same'),
                   style: const TextStyle(color: kTextSec, fontSize: 12.5)),
             ),
-          _PatternView(part: part),
+          _PatternView(key: ValueKey(_revision), part: part, format: _lenU),
         ],
       ),
       QuoteSection(
@@ -1627,9 +1714,9 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
       if (r.steepWalls)
         context.tr(
             pl: 'Uwaga: ścianki pochylone do ${_deg(r.maxWallSlopeDeg, d: 1)} — oś obojętna w podstawie '
-                'przesunięta o t/(2·cos β), różnica do ${_lenU(r.neutralShiftErrorMm, d: _inch ? 3 : 2)} na stronę względem ∓ t.',
+                'przesunięta o t/(2·cos β), różnica do ${_lenU(r.neutralShiftErrorMm, d: _inch ? 3 : 2)} na stronę względem (−t / +t).',
             en: 'Note: walls slope up to ${_deg(r.maxWallSlopeDeg, d: 1)} — the neutral axis in the base '
-                'shifts by t/(2·cos β), up to ${_lenU(r.neutralShiftErrorMm, d: _inch ? 3 : 2)} per side more than ∓ t.'),
+                'shifts by t/(2·cos β), up to ${_lenU(r.neutralShiftErrorMm, d: _inch ? 3 : 2)} per side more than (−t / +t).'),
     ];
     final tables = [
       for (final (p, x) in r.parts.indexed)
@@ -1759,6 +1846,33 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
               ],
             ),
           ),
+        if (sheet == null)
+          Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                  context.tr(
+                      pl: 'Aby sprawdzić dopasowanie, podaj oba wymiary arkusza większe od zera.',
+                      en: 'Enter two positive sheet dimensions to check the fit.'),
+                  key: const ValueKey('cone-sheet-error'),
+                  style: const TextStyle(color: kWarn))),
+        if (fits == false && out.recommendedSplit != null)
+          FilledButton.tonalIcon(
+            key: const ValueKey('cone-apply-split'),
+            style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(kMinTapTarget)),
+            onPressed: () {
+              FocusManager.instance.primaryFocus?.unfocus();
+              _edit(() => _coneParts = out.recommendedSplit!);
+            },
+            icon: const Icon(Icons.content_cut),
+            label: Text(context.tr(
+                pl: 'Zastosuj podział × ${out.recommendedSplit}',
+                en: 'Split into ${out.recommendedSplit} parts')),
+          ),
+        if (fits == true && _shape == ConeShape.concentric && _coneParts > 1)
+          Text(
+              '${context.tr(pl: 'Liczba części: $_coneParts', en: 'Parts: $_coneParts')} · ${_len(sizes.single.$1)} × ${_len(sizes.single.$2)} $_u',
+              style: const TextStyle(fontWeight: FontWeight.bold, color: kArc)),
         _caption(context.tr(pl: 'Kartki do druku', en: 'Print sheets')),
         _chips<TemplatePaper>([
           (TemplatePaper.a4, 'cone-paper-a4', 'A4'),
@@ -1780,14 +1894,22 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
               backgroundColor: kArc,
               foregroundColor: kOnArc,
             ),
-            onPressed: _exporting || out.spec == null
+            onPressed: _sharing || _exporting || out.spec == null
                 ? null
                 : () => unawaited(_sharePdf(out.spec!(_paper), out.fileName)),
-            icon: const Icon(Icons.print_outlined),
+            icon: _exporting
+                ? const SizedBox.square(
+                    dimension: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.print_outlined),
             label: Text(
                 context.tr(
-                    pl: 'Szablon 1:1 do druku (PDF, $sheets ark. ${_paper.label})',
-                    en: '1:1 printable template (PDF, $sheets ${_paper.label} sheets)'),
+                    pl: _exporting
+                        ? 'Przygotowuję PDF…'
+                        : 'Szablon 1:1 (PDF) · $sheets × ${_paper.label}',
+                    en: _exporting
+                        ? 'Preparing PDF…'
+                        : '1:1 template (PDF) · $sheets × ${_paper.label}'),
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontWeight: FontWeight.w800)),
           ),
@@ -1796,8 +1918,9 @@ class _ConeLayoutPageState extends State<ConeLayoutPage> {
           key: const ValueKey('cone-share-text'),
           style: OutlinedButton.styleFrom(
               minimumSize: const Size.fromHeight(kMinTapTarget)),
-          onPressed:
-              out.shareText == null ? null : () => _shareText(out.shareText!),
+          onPressed: _exporting || _sharing || out.shareText == null
+              ? null
+              : () => _shareText(out.shareText!),
           icon: const Icon(Icons.share_outlined),
           label: Text(context.tr(
               pl: 'Udostępnij wymiary (tekst)', en: 'Share dimensions (text)')),
@@ -1815,6 +1938,7 @@ class _Outcome {
   final String? shareText;
   final List<FlatTemplateShape> shapes;
   final List<(double, double)> partSizes;
+  final int? recommendedSplit;
   final String fileName;
   final FlatTemplateSpec Function(TemplatePaper paper)? spec;
 
@@ -1825,40 +1949,159 @@ class _Outcome {
     this.shareText,
     this.shapes = const [],
     this.partSizes = const [],
+    this.recommendedSplit,
     this.fileName = 'rozwiniecie.pdf',
     this.spec,
   });
 }
 
 /// Podgląd rozwinięcia: obrys, linie gięcia, przekątne, naddatek, punkty.
-class _PatternView extends StatelessWidget {
+class _PatternView extends StatefulWidget {
   final FlatPatternPart part;
-  const _PatternView({required this.part});
+  final String Function(double) format;
+  const _PatternView({super.key, required this.part, required this.format});
+
+  @override
+  State<_PatternView> createState() => _PatternViewState();
+}
+
+class _PatternViewState extends State<_PatternView> {
+  int? _index;
+
+  void _selectNearest(Offset tap, Size size) {
+    final painter = _PatternPainter(widget.part, _index);
+    final rect = painter.bounds(size);
+    var best = 24.0;
+    int? nearest;
+    for (final (i, mark) in widget.part.marks.indexed) {
+      final distance = (painter.project(mark.at, rect) - tap).distance;
+      if (distance < best) {
+        best = distance;
+        nearest = i;
+      }
+    }
+    setState(() => _index = nearest);
+  }
 
   @override
   Widget build(BuildContext context) {
+    final part = widget.part;
     final ratio = part.heightMm > 0
         ? (part.widthMm / part.heightMm).clamp(0.8, 2.2)
         : 1.4;
-    return AspectRatio(
+    final marks = part.marks;
+    final drawing = AspectRatio(
       key: const ValueKey('cone-preview'),
       aspectRatio: ratio,
-      child: CustomPaint(painter: _PatternPainter(part)),
+      child: LayoutBuilder(
+          builder: (_, constraints) => GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapUp: marks.isEmpty
+                    ? null
+                    : (event) => _selectNearest(
+                        event.localPosition, constraints.biggest),
+                child: CustomPaint(painter: _PatternPainter(part, _index)),
+              )),
     );
+    if (marks.isEmpty) return drawing;
+    final selected = _index == null ? null : marks[_index!];
+    final label = selected == null
+        ? ''
+        : context.tr(
+            pl: 'Punkt ${selected.label}', en: 'Point ${selected.label}');
+    final xy = selected == null
+        ? ''
+        : 'X ${widget.format(selected.at.x)} · Y ${widget.format(selected.at.y)}';
+    return Column(children: [
+      drawing,
+      Material(
+          color: kBg,
+          borderRadius: BorderRadius.circular(12),
+          child: Row(children: [
+            IconButton(
+                key: const ValueKey('cone-prev'),
+                tooltip:
+                    context.tr(pl: 'Poprzedni punkt', en: 'Previous point'),
+                onPressed: () =>
+                    setState(() => _index = ((_index ?? 0) - 1) % marks.length),
+                icon: const Icon(Icons.chevron_left)),
+            Expanded(
+                child: selected == null
+                    ? Text(
+                        context.tr(
+                            pl: 'Dotknij punktu lub użyj strzałek',
+                            en: 'Tap a point or use the arrows'),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: kTextSec, fontSize: 13))
+                    : CopyOnLongPress(
+                        value: '$label · $xy',
+                        child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Column(children: [
+                              Text(label,
+                                  style: const TextStyle(
+                                      color: kArc,
+                                      fontWeight: FontWeight.w700)),
+                              DefaultTextStyle.merge(
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures()
+                                    ]),
+                                child: Wrap(
+                                  key: const ValueKey('cone-point-xy'),
+                                  spacing: 16,
+                                  alignment: WrapAlignment.center,
+                                  children: [
+                                    Text('X ${widget.format(selected.at.x)}',
+                                        textAlign: TextAlign.center),
+                                    Text('Y ${widget.format(selected.at.y)}',
+                                        textAlign: TextAlign.center),
+                                  ],
+                                ),
+                              ),
+                            ])))),
+            IconButton(
+                key: const ValueKey('cone-next'),
+                tooltip: context.tr(pl: 'Następny punkt', en: 'Next point'),
+                onPressed: () => setState(
+                    () => _index = ((_index ?? -1) + 1) % marks.length),
+                icon: const Icon(Icons.chevron_right))
+          ])),
+      if (selected != null)
+        Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+                context.tr(
+                    pl: 'X od lewej, Y od dołu prostokąta blachy.',
+                    en: 'X from the left, Y from the bottom of the sheet rectangle.'),
+                style: const TextStyle(fontSize: 12, color: kTextSec))),
+    ]);
   }
 }
 
 class _PatternPainter extends CustomPainter {
   final FlatPatternPart p;
-  _PatternPainter(this.p);
+  final int? selected;
+  _PatternPainter(this.p, this.selected);
+
+  Rect bounds(Size size) {
+    const pad = 17.0;
+    final w = math.max(p.widthMm, 1e-6), h = math.max(p.heightMm, 1e-6);
+    final s = math.min((size.width - 2 * pad) / w, (size.height - 2 * pad) / h);
+    return Rect.fromCenter(
+        center: size.center(Offset.zero), width: w * s, height: h * s);
+  }
+
+  Offset project(Pt q, Rect rect) => Offset(
+        rect.left + q.x * rect.width / math.max(p.widthMm, 1e-6),
+        rect.bottom - q.y * rect.height / math.max(p.heightMm, 1e-6),
+      );
 
   @override
   void paint(Canvas canvas, Size size) {
-    const pad = 14.0;
-    final w = math.max(p.widthMm, 1e-6), h = math.max(p.heightMm, 1e-6);
-    final s = math.min((size.width - 2 * pad) / w, (size.height - 2 * pad) / h);
-    final ox = (size.width - w * s) / 2, oy = (size.height - h * s) / 2;
-    Offset map(Pt q) => Offset(ox + q.x * s, size.height - oy - q.y * s);
+    final rect = bounds(size);
+    Offset map(Pt q) => project(q, rect);
     Path path(List<Pt> pts, {bool close = false}) {
       final path = Path();
       if (pts.isEmpty) return path;
@@ -1871,7 +2114,7 @@ class _PatternPainter extends CustomPainter {
     }
 
     // Prostokąt blachy.
-    final rect = Rect.fromLTWH(ox, oy, w * s, h * s);
+
     canvas.drawRect(
         rect,
         Paint()
@@ -1915,18 +2158,60 @@ class _PatternPainter extends CustomPainter {
           ..color = kArc);
     // Punkty.
     final dot = Paint()..color = kText;
-    final every = p.marks.length <= 50 ? 1 : (p.marks.length / 40).ceil();
-    for (final (i, m) in p.marks.indexed) {
-      final o = map(m.at);
-      canvas.drawCircle(o, 2.2, dot);
-      if (i % every != 0) continue;
+    final points = [for (final m in p.marks) map(m.at)];
+    final occupied = <Rect>[];
+    for (final point in points) {
+      canvas.drawCircle(point, 2.2, dot);
+      occupied.add(Rect.fromCircle(center: point, radius: 2.5));
+    }
+    if (selected case final i?) {
+      final point = points[i];
+      final guide = Paint()
+        ..color = kWarn
+        ..strokeWidth = 1.5;
+      _dashed(canvas, Offset(rect.left, point.dy), point, guide);
+      _dashed(canvas, Offset(point.dx, rect.bottom), point, guide);
+      canvas.drawCircle(point, 7, Paint()..color = kCard);
+      canvas.drawCircle(point, 5, guide);
+      occupied.add(Rect.fromCircle(center: point, radius: 7));
+    }
+    // Reserve room for the active label before placing its neighbours.
+    for (final i in [
+      if (selected != null) selected!,
+      for (var j = 0; j < points.length; j++)
+        if (j != selected) j
+    ]) {
+      final o = points[i];
       final tp = TextPainter(
-        text: TextSpan(
-            text: m.label,
-            style: const TextStyle(color: kTextSec, fontSize: 9.5)),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, o + const Offset(3, -12));
+          text: TextSpan(
+              text: p.marks[i].label,
+              style: TextStyle(
+                  color: i == selected ? kWarn : kText,
+                  fontWeight: FontWeight.bold,
+                  fontFamily: kWorkshopFontFamily,
+                  fontSize: i == selected ? 14 : 11)),
+          textDirection: TextDirection.ltr)
+        ..layout();
+      final gap = i == selected ? 9.0 : 4.0;
+      for (final offset in [
+        Offset(-tp.width / 2, -tp.height - gap),
+        Offset(-tp.width / 2, gap),
+        Offset(gap, -tp.height / 2),
+        Offset(-tp.width - gap, -tp.height / 2)
+      ]) {
+        final box = ((o + offset) & tp.size).inflate(1);
+        if (!(Offset.zero & size).contains(box.topLeft) ||
+            !(Offset.zero & size).contains(box.bottomRight) ||
+            occupied.any(box.overlaps)) {
+          continue;
+        }
+        canvas.drawRRect(RRect.fromRectAndRadius(box, const Radius.circular(2)),
+            Paint()..color = kCard);
+        tp.paint(canvas, o + offset);
+        occupied.add(box);
+        break;
+      }
+      tp.dispose();
     }
   }
 
@@ -1941,5 +2226,6 @@ class _PatternPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_PatternPainter old) => old.p != p;
+  bool shouldRepaint(_PatternPainter old) =>
+      old.p != p || old.selected != selected;
 }
