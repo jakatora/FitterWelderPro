@@ -13,14 +13,13 @@ import '../domain/bolting/bolt_torque.dart';
 import '../i18n/app_language.dart';
 import '../services/flange_catalog.dart';
 import '../utils/clipboard_helper.dart';
-import '../theme/app_theme.dart' show kTextMut;
 
 // Bolt torque calculator for flanged joints — ASME PCC-1 approach.
 //
 // Formula used: T = K × F × d
 //   T = torque [N·m]
 //   K = nut factor (lube-dependent: ~0.20 dry, ~0.16 Cu anti-seize, ~0.13 Ni)
-//   F = bolt preload [N]  (we target 50-75% of bolt SMYS for ASME PCC-1)
+//   F = bolt preload [N]
 //   d = nominal bolt diameter [m]
 //
 // Bolt preload F = σ_target × A_s
@@ -30,27 +29,6 @@ import '../theme/app_theme.dart' show kTextMut;
 //   Thread series per ASME B16.5 stud bolts: UNC up to 1", 8UN above 1".
 //   Arithmetic lives in lib/domain/bolting/bolt_torque.dart (tested there).
 //
-// Bolt grades supported (ASME A193):
-//   B7   — standard CS for most service, SMYS depends on diameter
-//   B7M  — modified B7, lower hardness for NACE / sour service
-//   B16  — Cr-Mo for high T (≤540°C steam)
-//   B8M  — SS 316, lower strength but corrosion-resistant
-//
-// Limits and disclaimers per ASME PCC-1:
-//   - This is an approximation. Real assemblies should use manufacturer-
-//     specific torque charts when available, especially for non-standard
-//     gaskets (spiral-wound w/ inner ring, RTJ, lined flanges).
-//   - Lined-flange rechecks follow the specific manufacturer’s procedure.
-//   - Assembly pass ranges are defined by pcc1LegacyRounds.
-
-const _kBg = Color(0xFFF6F9F7);
-const _kCard = Color(0xFFFFFFFF);
-const _kBorder = Color(0xFFD8E3DD);
-const _kAccent = Color(0xFF09695E);
-const _kTextSec = Color(0xFF41594F);
-const _kTextMut = kTextMut;
-const _kGold = Color(0xFF75561A);
-
 class BoltTorqueScreen extends StatefulWidget {
   const BoltTorqueScreen({super.key, this.initialSize});
   final String? initialSize;
@@ -60,7 +38,6 @@ class BoltTorqueScreen extends StatefulWidget {
 }
 
 class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
-
   // ─── Input state ────────────────────────────────────────────────────────
   String _boltSize = 'M16';
   String _grade = '8.8';
@@ -76,7 +53,8 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
   }
 
   String _lube = 'cu_anti_seize';
-  double _preloadFraction = 0.50; // 50% of SMYS — ASME PCC-1 default
+  double _preloadFraction =
+      0.50; // Initial example only. Target stress depends on the joint.
 
   /// Flange-driven preset. When set, the bolt size dropdown is filled from
   /// the catalog and the bolt count surfaces on the result card. Null = manual
@@ -87,7 +65,7 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
 
   void _applyFlangePreset(int dn, int cls, {bool persist = true}) {
     final b = FlangeCatalog.lookup(dn, cls);
-    if (b == null) {
+    if (b == null || flangeBoltSize(b.boltSize) == null) {
       // DN/Class combo missing from the APP's catalogue (the catalogue covers
       // the full picker grid; this is a guard, not a claim about B16.5).
       // Drop the stale preset chip so the user isn't left thinking the old
@@ -102,13 +80,11 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
       messenger?.showSnackBar(
         SnackBar(
           duration: const Duration(seconds: 3),
-          backgroundColor: _kCard,
           content: Text(
             context.tr(
               pl: 'Brak DN$dn × Class $cls w katalogu aplikacji — wybierz śrubę ręcznie wg ASME B16.5.',
               en: 'DN$dn × Class $cls is not in the app catalogue — pick the bolt manually per ASME B16.5.',
             ),
-            style: const TextStyle(color: _kTextSec, fontSize: 12),
           ),
         ),
       );
@@ -121,15 +97,6 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
       _selectSize(b.boltSize);
     });
     _recalculate(persist: persist);
-  }
-
-  void _clearFlangePreset() {
-    setState(() {
-      _flangeDn = null;
-      _flangeClass = null;
-      _flangeBoltCount = null;
-    });
-    _savePrefs();
   }
 
   // Results
@@ -188,7 +155,6 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
 
   static const _setupKey = 'bolt_torque.setup_v2';
   static Future<void>? _pendingSave;
-  bool _edited = false;
 
   Map<String, Object?> get _setupSnapshot => Map.unmodifiable({
         'bolt_size': _boltSize,
@@ -208,7 +174,7 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
         'flange_class'
       };
 
-  Future<Set<String>> _restoreSetup(Map<String, Object?> fields) async {
+  Set<String> _restoreSetup(Map<String, Object?> fields) {
     final rejected = fields.keys.toSet().difference(_setupFields);
     final size = fields['bolt_size'] is String
         ? torqueBoltSize(fields['bolt_size'] as String)
@@ -220,7 +186,7 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
     final grades = size is MetricTorqueBolt ? size.grades : kBoltGradeSmysMpa;
     if (!grades.containsKey(grade)) rejected.add('grade');
     if (!kBoltNutFactors.containsKey(lube)) rejected.add('lube');
-    if (frac is! num || !frac.isFinite || frac < .30 || frac > .75) {
+    if (frac is! num || !_validPreload(frac)) {
       rejected.add('preload_fraction');
     }
     final dn = fields['flange_dn'], cls = fields['flange_class'];
@@ -237,7 +203,7 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
       _boltSize = size!.label;
       _grade = grade as String;
       _lube = lube as String;
-      _preloadFraction = (frac as num).toDouble();
+      _preloadFraction = ((frac as num) * 100).round() / 100;
       _flangeDn = preset == null ? null : dn as int;
       _flangeClass = preset == null ? null : cls as int;
       _flangeBoltCount = preset?.boltCount;
@@ -246,62 +212,121 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
     return {};
   }
 
+  bool _saveFailed = false;
+  bool _loadFailed = false;
+  bool _sharing = false;
+  bool _hasEdited = false;
+  bool _reading = false;
+
   Future<void> _loadPrefs() async {
-    final pending = _pendingSave;
-    if (pending != null) await pending;
-    final prefs = await SharedPreferences.getInstance();
-    if (!mounted || _edited) return;
-    final stored = prefs.get(_setupKey);
-    if (stored is String) {
-      try {
-        final data = jsonDecode(stored);
-        if (data is Map<String, dynamic> && (await _restoreSetup(data)).isEmpty) return;
-      } on FormatException {
-        // Earlier versions stored each field separately.
+    bool invalid = false;
+    try {
+      final pending = _pendingSave;
+      if (pending != null) await pending;
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted || _hasEdited) return;
+      final stored = prefs.get(_setupKey);
+      if (stored != null) {
+        invalid = true;
+        if (stored is String) {
+          try {
+            final data = jsonDecode(stored);
+            if (data is Map<String, dynamic> && _restoreSetup(data).isEmpty) {
+              invalid = false;
+              return;
+            }
+          } on FormatException {
+            // The older per-field preferences may still contain a usable size.
+          }
+        }
       }
-    }
-    if (!mounted || _edited) return;
-    final boltSize = prefs.getString(_kPrefBoltSize);
-    final grade = prefs.getString(_kPrefGrade);
-    final lube = prefs.getString(_kPrefLube);
-    final preload = prefs.getDouble(_kPrefPreload);
-    final dn = prefs.getInt(_kPrefFlangeDn);
-    final cls = prefs.getInt(_kPrefFlangeClass);
-    setState(() {
-      if (boltSize != null && torqueBoltSize(boltSize) != null) {
-        _selectSize(boltSize);
+      final bolt = prefs.get(_kPrefBoltSize);
+      final grade = prefs.get(_kPrefGrade);
+      final lube = prefs.get(_kPrefLube);
+      final frac = prefs.get(_kPrefPreload);
+      final dn = prefs.get(_kPrefFlangeDn);
+      final cls = prefs.get(_kPrefFlangeClass);
+      final preset =
+          dn is int && cls is int ? FlangeCatalog.lookup(dn, cls) : null;
+      if ((dn != null || cls != null) && preset == null) invalid = true;
+      if (preset != null && bolt != null && bolt != preset.boltSize) {
+        invalid = true;
       }
-      if (boltSize == null &&
-          (kBoltGradeSmysMpa.containsKey(grade) ||
-              lube != null ||
-              preload != null ||
-              dn != null)) {
-        _selectSize('5/8');
+      final legacyInch =
+          kBoltGradeSmysMpa.containsKey(grade) || lube != null || frac != null;
+      final size = preset?.boltSize ?? bolt ?? (legacyInch ? '5/8' : 'M16');
+      if (size is! String || torqueBoltSize(size) == null) {
+        invalid = true;
+        return;
       }
-      if (grade != null && _grades.containsKey(grade)) _grade = grade;
-      if (lube != null && kBoltNutFactors.containsKey(lube)) _lube = lube;
-      if (preload != null && preload >= 0.30 && preload <= 0.75) {
-        _preloadFraction = preload;
+      _selectSize(size);
+      if (grade is String && _grades.containsKey(grade)) {
+        _grade = grade;
+      } else if (grade != null) {
+        invalid = true;
       }
-    });
-    if (dn != null && cls != null) {
-      _applyFlangePreset(dn, cls, persist: false);
-    } else {
+      if (lube is String && kBoltNutFactors.containsKey(lube)) {
+        _lube = lube;
+      } else if (lube != null) {
+        invalid = true;
+      }
+      if (frac is num && _validPreload(frac)) {
+        _preloadFraction = (frac * 100).round() / 100;
+      } else if (frac != null) {
+        invalid = true;
+      }
+      if (preset != null) {
+        _flangeDn = dn as int;
+        _flangeClass = cls as int;
+        _flangeBoltCount = preset.boltCount;
+      }
       _recalculate(persist: false);
+    } catch (e) {
+      invalid = true;
+      debugPrint('bolt torque read: $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _reading = false;
+          _loadFailed = invalid && !_hasEdited;
+        });
+      }
     }
   }
 
+  // A restored value must be one of the ten selectable slider steps.
+  bool _validPreload(num v) =>
+      v.isFinite &&
+      v >= 0.30 &&
+      v <= 0.75 &&
+      (v * 20 - (v * 20).round()).abs() < 1e-8;
+
   void _savePrefs() {
-    _edited = true;
+    _hasEdited = true;
     final snapshot = jsonEncode(_setupSnapshot);
     Future<void> write() async {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_setupKey, snapshot);
+      if (!await prefs.setString(_setupKey, snapshot)) {
+        throw StateError('setup write rejected');
+      }
     }
+
     final previous = _pendingSave;
-    final next = (previous == null ? write() : previous.then((_) => write()))
-        .catchError((Object error) {
-      debugPrint('bolt torque preferences: $error');
+    final next =
+        (previous == null ? write() : previous.then((_) => write())).then((_) {
+      if (mounted &&
+          snapshot == jsonEncode(_setupSnapshot) &&
+          (_saveFailed || _loadFailed)) {
+        setState(() {
+          _saveFailed = false;
+          _loadFailed = false;
+        });
+      }
+    }).catchError((Object error) {
+      if (mounted && snapshot == jsonEncode(_setupSnapshot)) {
+        setState(() => _saveFailed = true);
+      }
+      debugPrint('bolt torque write: $error');
     });
     _pendingSave = next;
     next.whenComplete(() {
@@ -320,545 +345,448 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
       return;
     }
     _recalculate(persist: false);
-    _loadPrefs().catchError((Object error) {
-      debugPrint('bolt torque preferences: $error');
-    });
+    _reading = true;
+    _loadPrefs();
   }
 
-  // ─── UI ─────────────────────────────────────────────────────────────────
+  String _tr(String pl, String en) => context.tr(pl: pl, en: en);
+
+  String _number(num value, int digits) {
+    final raw = value.toStringAsFixed(digits);
+    return _tr(raw.replaceAll('.', ','), raw);
+  }
+
+  String get _gradeLabel =>
+      _grade == 'B8M' ? _tr('B8M kl. 1', 'B8M Class 1') : _grade;
+  int get _percent => (_preloadFraction * 100).round();
+  String get _factor => _number(kBoltNutFactors[_lube]!, 2);
+  String get _stress => _number(_grades[_grade]! * _preloadFraction, 1);
+  String get _torque =>
+      '${_torqueNm!.toStringAsFixed(0)} N·m (${_torqueFtLb!.toStringAsFixed(0)} ft·lb)';
+  String get _caution => _tr(
+      'Wynik orientacyjny dla jednej śruby. Potwierdź moment, smar i kolejność w procedurze złącza.',
+      'Estimate per bolt. Confirm torque, lubrication and sequence in the joint procedure.');
+  String get _description => _tr('Śruba $_threadDesignation · $_gradeLabel',
+      'Bolt $_threadDesignation · $_gradeLabel');
+
+  String _report() => [
+        if (_flangeDn != null)
+          'ASME B16.5 · DN$_flangeDn · Class $_flangeClass · $_flangeBoltCount ${_tr('śrub', 'bolts')}',
+        _description,
+        '${_lubeName(_lube, context)} · K=$_factor',
+        '$_percent% SMYS (${_grades[_grade]} MPa) · $_stress MPa',
+        '${_tr("Pole przekroju", "Stress area")} ${_number(_stressAreaMm2!, 2)} mm² · ${_number(_preloadKN!, 1)} kN',
+        _tr('Moment obliczeniowy $_torque', 'Calculated torque $_torque'),
+        _caution,
+        _tr('Przykład dla kołnierza wg ASME PCC-1 (2019), tab. 1',
+            'Flange example per ASME PCC-1 (2019), Table 1'),
+        pcc1ShareLines(_torqueNm!, english: context.language == AppLanguage.en),
+      ].join('\n');
+
+  Future<void> _share(BuildContext button) async {
+    if (_sharing) return;
+    final box = button.findRenderObject() as RenderBox?;
+    final report = _report();
+    setState(() => _sharing = true);
+    try {
+      await Share.share(report,
+          subject: _tr('Moment dokręcania', 'Bolt torque'),
+          sharePositionOrigin: box != null && box.hasSize
+              ? box.localToGlobal(Offset.zero) & box.size
+              : null);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(_tr('Nie udało się udostępnić zestawienia.',
+            'Could not share summary.')),
+        action: SnackBarAction(
+            label: _tr('Kopiuj', 'Copy'),
+            onPressed: () => copyToClipboard(context, report)),
+      ));
+    } finally {
+      if (mounted) setState(() => _sharing = false);
+    }
+  }
+
+  Widget _mode(String id, String label, bool selected, VoidCallback press) {
+    final colors = Theme.of(context).colorScheme;
+    return ChoiceChip(
+      key: ValueKey('torque-mode-$id'),
+      label: Text(label),
+      selected: selected,
+      showCheckmark: false,
+      selectedColor: colors.primary,
+      labelStyle: TextStyle(
+          color: selected ? colors.onPrimary : colors.onSurface,
+          fontWeight: FontWeight.w700),
+      onSelected: (_) {
+        if (!selected) press();
+      },
+    );
+  }
+
+  void _manual(bool metric) {
+    if (metric != _metric) _selectSize(metric ? 'M16' : '5/8');
+    _flangeDn = _flangeClass = _flangeBoltCount = null;
+    _recalculate();
+  }
+
+  Widget _section(String label, List<Widget> children) {
+    return Card(
+        margin: const EdgeInsets.only(bottom: 12),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(label,
+                style: TextStyle(
+                    color: Theme.of(context).colorScheme.primary,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15)),
+            const SizedBox(height: 10),
+            ...children,
+          ]),
+        ));
+  }
+
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final flange = _flangeDn != null;
     return Scaffold(
-      backgroundColor: _kBg,
       appBar: workshopAppBar(context,
-        backgroundColor: _kCard,
-        title: Text(context.tr(pl: 'Moment dokręcania', en: 'Bolt torque'),
-            maxLines: 1, overflow: TextOverflow.ellipsis),
-      ),
-      body: WorkspaceBody(maxWidth: 800, child: ListView(
-        padding: const EdgeInsets.all(12),
-        children: [
-          _SectionCard(
-            title: context.tr(pl: 'Śruba', en: 'Bolt'),
+          title: Text(_tr('Moment dokręcania', 'Bolt torque'))),
+      body: WorkspaceBody(
+          maxWidth: 800,
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+                12, 10, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
             child: Column(
-              children: [
-                _DropdownRow(
-                  label: context.tr(pl: 'Rodzaj gwintu', en: 'Thread system'),
-                  value: _metric,
-                  items: const [true, false],
-                  labelOf: (metric) => metric
-                      ? context.tr(pl: 'Metryczny (M)', en: 'Metric (M)')
-                      : context.tr(
-                          pl: 'Calowy (UNC / 8UN)', en: 'Inch (UNC / 8UN)'),
-                  onChanged: (metric) {
-                    if (metric == _metric) return;
-                    setState(() {
-                      _selectSize(metric ? 'M16' : '5/8');
-                      _flangeDn = _flangeClass = _flangeBoltCount = null;
-                    });
-                    _recalculate();
-                  },
-                ),
-                const SizedBox(height: 10),
-                _DropdownRow<String>(
-                  label: context.tr(pl: 'Rozmiar śruby', en: 'Bolt size'),
-                  value: _boltSize,
-                  items: [
-                    for (final s
-                        in (_metric ? kMetricTorqueBolts : kFlangeBoltSizes))
-                      s.label
-                  ],
-                  labelOf: (v) => torqueBoltSize(v)!.threadDesignation,
-                  onChanged: (v) {
-                    setState(() {
-                      _selectSize(v);
-                      _flangeDn = _flangeClass = _flangeBoltCount = null;
-                    });
-                    _recalculate();
-                  },
-                ),
-                const SizedBox(height: 10),
-                _DropdownRow(
-                  label: _metric
-                      ? context.tr(
-                          pl: 'Klasa wytrzymałości (ISO 898-1)',
-                          en: 'Property class (ISO 898-1)')
-                      : context.tr(pl: 'Klasa (A193)', en: 'Grade (A193)'),
-                  value: _grade,
-                  items: _grades.keys.toList(),
-                  subtitles: {
-                    'B7': context.tr(
-                        pl: 'Stal węglowa — zastosowania ogólne',
-                        en: 'Standard CS — general purpose'),
-                    'B7M': context.tr(
-                        pl: 'Środowisko z H₂S / NACE (≤22 HRC)',
-                        en: 'Sour service / NACE (≤22 HRC)'),
-                    'B16': context.tr(
-                        pl: 'Cr-Mo — wysoka temperatura (para ≤540°C)',
-                        en: 'Cr-Mo — high T (steam ≤540°C)'),
-                    'B8M': context.tr(
-                        pl: 'Stal nierdzewna 316 — niższa wytrzymałość',
-                        en: 'SS 316 — corrosion, lower strength'),
-                  },
-                  onChanged: (v) {
-                    setState(() => _grade = v);
-                    _recalculate();
-                  },
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-
-          if (!_metric) ...[
-            _SectionCard(
-              title: context.tr(
-                  pl: 'Dobór według kołnierza (B16.5)', en: 'Flange preset (B16.5)'),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    context.tr(
-                      pl: 'Wybierz DN i klasę kołnierza, aby dobrać rozmiar i liczbę śrub.',
-                      en: 'Pick DN & class — bolt size and count fill in automatically.',
+                  if (_loadFailed || _saveFailed)
+                    Material(
+                      color: colors.errorContainer,
+                      borderRadius: BorderRadius.circular(12),
+                      child: Padding(
+                          padding: const EdgeInsets.all(10),
+                          child: Column(children: [
+                            Text(
+                                _saveFailed
+                                    ? _tr(
+                                        'Nie zapisano ustawień. Wynik dotyczy bieżącego wyboru.',
+                                        'Settings were not saved. Result reflects the current selection.')
+                                    : _tr(
+                                        'Nie odtworzono wszystkich ustawień. Sprawdź śrubę i warunki.',
+                                        'Not all settings were restored. Check the bolt and assembly conditions.'),
+                                style:
+                                    TextStyle(color: colors.onErrorContainer)),
+                            TextButton(
+                                key: const ValueKey('torque-retry'),
+                                onPressed: _savePrefs,
+                                style: TextButton.styleFrom(
+                                    foregroundColor: colors.onErrorContainer),
+                                child: Text(_saveFailed
+                                    ? _tr('Spróbuj ponownie', 'Retry')
+                                    : _tr('Zapisz obecny wybór',
+                                        'Save current setup'))),
+                          ])),
                     ),
-                    style: const TextStyle(
-                        fontSize: 11, color: _kTextMut, height: 1.4),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _DropdownRow(
-                          label: context.tr(pl: 'DN', en: 'DN'),
-                          value: _flangeDn ?? 50,
-                          items: FlangeCatalog.dns,
-                          labelOf: FlangeCatalog.dnLabel,
-                          onChanged: (v) =>
-                              _applyFlangePreset(v, _flangeClass ?? 150),
-                        ),
+                  _section(_tr('Dobór śruby', 'Bolt selection'), [
+                    Wrap(spacing: 6, children: [
+                      _mode('metric', _tr('Metryczna', 'Metric'), _metric,
+                          () => _manual(true)),
+                      _mode('inch', _tr('Calowa', 'Inch'), !_metric && !flange,
+                          () => _manual(false)),
+                      _mode('flange', _tr('Kołnierz', 'Flange'), flange,
+                          () => _applyFlangePreset(50, 150)),
+                    ]),
+                    const SizedBox(height: 10),
+                    if (flange) ...[
+                      Text(_tr('Kołnierz ASME B16.5', 'ASME B16.5 flange'),
+                          style: TextStyle(color: colors.onSurfaceVariant)),
+                      const SizedBox(height: 8),
+                      _pair(
+                        _DropdownRow<int>(
+                            id: 'dn',
+                            label: 'DN',
+                            value: _flangeDn!,
+                            items: FlangeCatalog.dns,
+                            labelOf: FlangeCatalog.dnLabel,
+                            onChanged: (v) =>
+                                _applyFlangePreset(v, _flangeClass!)),
+                        _DropdownRow<int>(
+                            id: 'class',
+                            label: _tr('Klasa', 'Class'),
+                            value: _flangeClass!,
+                            items: FlangeCatalog.classes,
+                            labelOf: (c) => '#$c',
+                            onChanged: (v) =>
+                                _applyFlangePreset(_flangeDn!, v)),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _DropdownRow(
-                          label: context.tr(pl: 'Klasa', en: 'Class'),
-                          value: _flangeClass ?? 150,
-                          items: FlangeCatalog.classes,
-                          labelOf: (c) => '#$c',
-                          onChanged: (v) =>
-                              _applyFlangePreset(_flangeDn ?? 50, v),
-                        ),
+                      const SizedBox(height: 10),
+                      Container(
+                          decoration: BoxDecoration(
+                              color: colors.primaryContainer,
+                              borderRadius: BorderRadius.circular(10)),
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                    _tr('$_flangeBoltCount × $_boltSize" śrub',
+                                        '$_flangeBoltCount × $_boltSize" bolts'),
+                                    style: TextStyle(
+                                        color: colors.onPrimaryContainer,
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 16)),
+                                Text(_threadDesignation ?? '',
+                                    style: TextStyle(
+                                        color: colors.onPrimaryContainer)),
+                              ])),
+                      const SizedBox(height: 12),
+                      _gradePicker(),
+                    ] else
+                      _pair(
+                        _DropdownRow<String>(
+                            id: 'size',
+                            label: _tr('Rozmiar śruby', 'Bolt size'),
+                            value: _boltSize,
+                            items: [
+                              for (final s in (_metric
+                                  ? kMetricTorqueBolts
+                                  : kFlangeBoltSizes))
+                                s.label
+                            ],
+                            labelOf: (v) =>
+                                torqueBoltSize(v)!.threadDesignation,
+                            onChanged: (v) {
+                              _selectSize(v);
+                              _recalculate();
+                            }),
+                        _gradePicker(),
                       ),
-                    ],
-                  ),
-                  if (_flangeBoltCount != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                        "${_tr('Min. granica plastyczności', 'Min. yield strength')}  ·  ${_grades[_grade]} MPa",
+                        style: TextStyle(
+                            color: colors.onSurfaceVariant, fontSize: 13)),
+                  ]),
+                  _section(_tr('Warunki montażu', 'Assembly conditions'), [
+                    _DropdownRow<String>(
+                        id: 'lube',
+                        label:
+                            _tr('Smar · K=$_factor', 'Lubricant · K=$_factor'),
+                        compactLabel: (v) => _lubeName(v, context),
+                        value: _lube,
+                        items: kBoltNutFactors.keys.toList(),
+                        labelOf: (v) =>
+                            '${_lubeName(v, context)}  •  K=${_number(kBoltNutFactors[v]!, 2)}',
+                        onChanged: (v) {
+                          _lube = v;
+                          _recalculate();
+                        }),
                     const SizedBox(height: 12),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: _kGold.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(8),
-                        border:
-                            Border.all(color: _kGold.withValues(alpha: 0.3)),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(Icons.bolt_outlined, color: _kGold, size: 18),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              context.tr(
-                                pl: '$_flangeBoltCount × $_boltSize" śrub',
-                                en: '$_flangeBoltCount × $_boltSize" bolts',
-                              ),
+                    Row(children: [
+                      Expanded(
+                          child: Text(_tr('Naprężenie śruby', 'Bolt stress'),
                               style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                                color: _kGold,
-                              ),
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: _clearFlangePreset,
-                            child:
-                                Text(context.tr(pl: 'Ręcznie', en: 'Manual')),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-          ],
-          _SectionCard(
-            title: context.tr(
-                pl: 'Smarowanie i napięcie wstępne', en: 'Lubrication & preload'),
-            child: Column(
-              children: [
-                _DropdownRow(
-                  label:
-                      context.tr(pl: 'Smar (współczynnik K)', en: 'Lube (K-factor)'),
-                  value: _lube,
-                  items: const [
-                    'dry',
-                    'oil',
-                    'cu_anti_seize',
-                    'ni_anti_seize',
-                    'moly_paste'
-                  ],
-                  labelOf: (v) {
-                    final k = kBoltNutFactors[v]!;
-                    return '${_lubeName(v, context)}  •  K=${k.toStringAsFixed(2)}';
-                  },
-                  onChanged: (v) {
-                    setState(() => _lube = v);
-                    _recalculate();
-                  },
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        context.tr(
-                          pl: 'Naprężenie (% SMYS)',
-                          en: 'Preload (% SMYS)',
-                        ),
-                        style: const TextStyle(color: _kTextSec, fontSize: 13),
-                      ),
+                                  color: colors.onSurfaceVariant,
+                                  fontSize: 14))),
+                      Text('$_percent %',
+                          style: TextStyle(
+                              color: colors.primary,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800)),
+                    ]),
+                    Slider(
+                      value: _preloadFraction,
+                      min: 0.30,
+                      max: 0.75,
+                      divisions: 9,
+                      semanticFormatterCallback: (v) =>
+                          '${(v * 100).round()} % SMYS',
+                      onChanged: (v) {
+                        _preloadFraction = (v * 100).round() / 100;
+                        _recalculate();
+                      },
                     ),
                     Text(
-                      '${(_preloadFraction * 100).toStringAsFixed(0)} %',
-                      style: const TextStyle(
-                        color: _kAccent,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 14,
-                      ),
-                    ),
-                  ],
-                ),
-                Slider(
-                  value: _preloadFraction,
-                  min: 0.30,
-                  max: 0.75,
-                  divisions: 9,
-                  semanticFormatterCallback: (v) => '${(v * 100).round()} % SMYS',
-                  activeColor: _kAccent,
-                  inactiveColor: _kBorder,
-                  onChanged: (v) {
-                    setState(() => _preloadFraction = v);
-                    _recalculate();
-                  },
-                ),
-                Text(
-                  context.tr(
-                    pl: 'Docelowe naprężenie w śrubie dobiera się z ograniczeń kołnierza, uszczelki i śrub '
-                        '(ASME PCC-1, zał. O) albo z procedury złącza — suwak to tylko założenie do obliczeń.',
-                    en: 'The target bolt stress is chosen from the flange, gasket and bolt limits '
-                        '(ASME PCC-1, Appendix O) or the joint procedure — the slider is only a calculation input.',
-                  ),
-                  style: const TextStyle(
-                      color: _kTextMut, fontSize: 11, height: 1.4),
-                ),
-              ],
-            ),
-          ),
+                        _tr('$_stress MPa. Udział granicy plastyczności i K są założeniami. Sprawdź ograniczenia uszczelki, kołnierza i śrub.',
+                            '$_stress MPa. Yield fraction and K are assumptions. Check the gasket, flange and bolt limits.'),
+                        style: TextStyle(
+                            color: colors.onSurfaceVariant,
+                            fontSize: 13,
+                            height: 1.35)),
+                  ]),
+                  if (_reading && !_hasEdited)
+                    Text(_tr('Odczyt ustawień…', 'Loading settings…'))
+                  else if (_torqueNm != null)
+                    _result()
+                  else
+                    Text(_tr('Sprawdź rozmiar i klasę śruby.',
+                        'Check bolt size and grade.')),
+                ]),
+          )),
+    );
+  }
 
-          const SizedBox(height: 12),
+  Widget _pair(Widget a, Widget b) => LayoutBuilder(builder: (context, size) {
+        if (size.maxWidth < MediaQuery.textScalerOf(context).scale(334)) {
+          return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [a, const SizedBox(height: 10), b]);
+        }
+        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: a),
+          const SizedBox(width: 10),
+          Expanded(child: b),
+        ]);
+      });
 
-          // ─── Result card ────────────────────────────────────────────────
-          if (_torqueNm != null)
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    _kAccent.withValues(alpha: 0.20),
-                    _kAccent.withValues(alpha: 0.05)
-                  ],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                    color: _kAccent.withValues(alpha: 0.4), width: 1.5),
-              ),
+  Widget _gradePicker() => _DropdownRow<String>(
+        id: 'grade',
+        label: _metric
+            ? _tr('Klasa ISO 898-1', 'Class ISO 898-1')
+            : _tr('Gatunek A193', 'Grade A193'),
+        value: _grade,
+        items: _grades.keys.toList(),
+        labelOf: (v) => v == 'B8M' ? _tr('B8M kl. 1', 'B8M Class 1') : v,
+        onChanged: (v) {
+          _grade = v;
+          _recalculate();
+        },
+      );
+  Widget _result() {
+    final colors = Theme.of(context).colorScheme;
+    final muted =
+        TextStyle(color: colors.onSurfaceVariant, fontSize: 13, height: 1.35);
+    final rounds = pcc1LegacyRounds(_torqueNm!);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Card(
+          key: const ValueKey('torque-result'),
+          margin: const EdgeInsets.only(bottom: 12),
+          child: Padding(
+              padding: const EdgeInsets.all(14),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    children: [
-                      Icon(Icons.bolt_outlined, color: _kAccent, size: 22),
-                      const SizedBox(width: 8),
-                      Expanded(child: Text(
-                        context.tr(
-                            pl: 'Śruba $_threadDesignation · $_grade',
-                            en: 'Bolt $_threadDesignation · $_grade'),
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFF203039),
-                        ),
-                      )),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
+                  Text(_description,
+                      style: TextStyle(
+                          color: colors.onSurface,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 16)),
+                  const SizedBox(height: 8),
                   Wrap(
-                    spacing: 14,
-                    runSpacing: 2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Wrap(
-                        spacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.end,
-                        children: [
-                          Text(_torqueNm!.toStringAsFixed(0), style: TextStyle(
-                              fontSize: 42, fontWeight: FontWeight.w900,
-                              color: _kAccent, height: 1)),
-                          const Text('N·m', style: TextStyle(
-                              fontSize: 18, fontWeight: FontWeight.w600, color: _kTextSec)),
-                        ],
-                      ),
-                      Text(
-                        '${_torqueFtLb!.toStringAsFixed(0)} ft·lb',
-                        style: const TextStyle(fontSize: 14, color: _kTextMut,
-                            fontWeight: FontWeight.w600),
-                      ),
-                    ],
-                  ),
+                      spacing: 10,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(_torqueNm!.toStringAsFixed(0),
+                            style: TextStyle(
+                                fontSize: 36,
+                                fontWeight: FontWeight.w900,
+                                color: colors.primary,
+                                height: 1.15)),
+                        Text('N·m',
+                            style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                                color: colors.primary)),
+                        Text('${_torqueFtLb!.toStringAsFixed(0)} ft·lb',
+                            style: muted),
+                      ]),
                   const SizedBox(height: 8),
                   Text(
-                    context.tr(
-                      pl: 'Siła napięcia wstępnego: ${_preloadKN!.toStringAsFixed(1)} kN',
-                      en: 'Preload: ${_preloadKN!.toStringAsFixed(1)} kN',
-                    ),
-                    style: const TextStyle(color: _kTextMut, fontSize: 12),
-                  ),
-                  if (_stressAreaMm2 != null && _threadDesignation != null) ...[
-                    const SizedBox(height: 2),
+                      '${_lubeName(_lube, context)} · K=$_factor · $_percent% SMYS',
+                      style: muted),
+                  Text(
+                      _tr('Siła napięcia wstępnego: ${_number(_preloadKN!, 1)} kN',
+                          'Preload: ${_number(_preloadKN!, 1)} kN'),
+                      style: muted),
+                  Text(
+                      '${_tr("Pole przekroju", "Stress area")} ${_number(_stressAreaMm2!, 2)} mm² · ${_metric ? "ISO 898-1" : "ASME B1.1"}',
+                      style: muted),
+                  if (_flangeBoltCount != null)
                     Text(
-                      context.tr(
-                        pl: 'Gwint $_threadDesignation · A_s = '
-                            '${_stressAreaMm2!.toStringAsFixed(0)} mm² (${_metric ? 'ISO 898-1' : 'ASME B1.1'})',
-                        en: 'Thread $_threadDesignation · A_s = '
-                            '${_stressAreaMm2!.toStringAsFixed(0)} mm² (${_metric ? 'ISO 898-1' : 'ASME B1.1'})',
-                      ),
-                      style: const TextStyle(color: _kTextMut, fontSize: 11),
-                    ),
-                  ],
-                  if (_flangeBoltCount != null) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      context.tr(
-                        pl: '$_flangeBoltCount śrub × ${_torqueNm!.toStringAsFixed(0)} N·m, rundy wg ASME PCC-1',
-                        en: '$_flangeBoltCount bolts × ${_torqueNm!.toStringAsFixed(0)} N·m, rounds per ASME PCC-1',
-                      ),
-                      style: const TextStyle(
-                          color: _kTextMut,
-                          fontSize: 11,
-                          fontStyle: FontStyle.italic),
-                    ),
-                  ],
+                        _tr('$_flangeBoltCount śrub × ${_torqueNm!.toStringAsFixed(0)} N·m, rundy wg ASME PCC-1',
+                            '$_flangeBoltCount bolts × ${_torqueNm!.toStringAsFixed(0)} N·m, rounds per ASME PCC-1'),
+                        style: muted),
+                  const SizedBox(height: 12),
+                  DecoratedBox(
+                      decoration: BoxDecoration(
+                          color: colors.primaryContainer,
+                          borderRadius: BorderRadius.circular(10)),
+                      child: Padding(
+                          padding: const EdgeInsets.all(10),
+                          child: Text(_caution,
+                              style: TextStyle(
+                                  color: colors.onPrimaryContainer,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 13,
+                                  height: 1.35)))),
                   const SizedBox(height: 10),
-                  // PCC-1-2019 Table 1 (legacy): round moments in N·m and ft·lb,
-                  // so the monter does not do the percentages in his head.
-                  for (final r in pcc1LegacyRounds(_torqueNm!))
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 2),
-                      child: Text(
-                        '${context.tr(pl: 'Runda', en: 'Round')} ${r.round}: '
-                        '${r.label} → ${r.formatNm()} N·m (${r.formatFtLb()} ft·lb)',
-                        style: const TextStyle(color: _kTextSec, fontSize: 12),
-                      ),
-                    ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () {
-                            final s =
-                                '${_torqueNm!.toStringAsFixed(0)} N·m (${_torqueFtLb!.toStringAsFixed(0)} ft·lb)';
-                            copyToClipboard(context, s, label: context.tr(pl: 'Moment', en: 'Torque'));
-                          },
-                          icon: const Icon(Icons.copy, size: 16),
-                          label: Text(context.tr(pl: 'Kopiuj', en: 'Copy')),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: _kAccent,
-                            side: BorderSide(
-                                color: _kAccent.withValues(alpha: 0.5)),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      // Full handover note for WhatsApp/SMS to foreman: torque
-                      // alone isn't enough — they need bolt size, grade, lube
-                      // and the star-pattern reminder to repeat the job.
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () {
-                            final flangeLine = (_flangeDn != null &&
-                                    _flangeClass != null)
-                                ? 'DN$_flangeDn #$_flangeClass'
-                                    '${_flangeBoltCount != null ? ' (${_flangeBoltCount}x)' : ''}\n'
-                                : '';
-                            final lubeLine = _lubeName(_lube, context);
-                            final factor = kBoltNutFactors[_lube]!.toStringAsFixed(2);
-                            final msg = context.tr(
-                              pl: '$flangeLine' 'Śruba: $_threadDesignation $_grade\n'
-                                  'Smar: $lubeLine · K=${factor.replaceAll('.', ',')}\n'
-                                  'Naprężenie: ${(_preloadFraction * 100).toStringAsFixed(0)}% SMYS\n'
-                                  'Moment obliczeniowy: ${_torqueNm!.toStringAsFixed(0)} N·m '
-                                  '(${_torqueFtLb!.toStringAsFixed(0)} ft·lb)\n'
-                                  '${pcc1ShareLines(_torqueNm!, english: false)}',
-                              en: '${flangeLine}Bolt: $_threadDesignation $_grade\n'
-                                  'Lube: $lubeLine · K=$factor\n'
-                                  'Preload: ${(_preloadFraction * 100).toStringAsFixed(0)}% SMYS\n'
-                                  'Calculated torque: ${_torqueNm!.toStringAsFixed(0)} N·m '
-                                  '(${_torqueFtLb!.toStringAsFixed(0)} ft·lb)\n'
-                                  '${pcc1ShareLines(_torqueNm!, english: true)}',
-                            );
-                            Share.share(msg,
-                                subject: context.tr(
-                                    pl: 'Moment dokręcania',
-                                    en: 'Bolt torque'));
-                          },
-                          icon: const Icon(Icons.ios_share, size: 16),
-                          label:
-                              Text(context.tr(pl: 'Udostępnij', en: 'Share')),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: _kAccent,
-                            side: BorderSide(
-                                color: _kAccent.withValues(alpha: 0.5)),
-                          ),
-                        ),
-                      ),
-                    ],
+                  _pair(
+                    FilledButton.icon(
+                        key: const ValueKey('torque-copy'),
+                        onPressed: () => copyToClipboard(context, _report()),
+                        icon: const Icon(Icons.copy_rounded, size: 18),
+                        label: Text(_tr('Kopiuj raport', 'Copy report'))),
+                    Builder(
+                        builder: (button) => OutlinedButton.icon(
+                            key: const ValueKey('torque-share'),
+                            onPressed: _sharing ? null : () => _share(button),
+                            icon: const Icon(Icons.ios_share, size: 18),
+                            label: Text(_tr('Udostępnij', 'Share')))),
                   ),
+                  TextButton(
+                      key: const ValueKey('torque-value'),
+                      onPressed: () => copyToClipboard(context, _torque,
+                          label: _tr('Moment', 'Torque')),
+                      child:
+                          Text(_tr('Kopiuj sam moment', 'Copy torque only'))),
                 ],
-              ),
-            ),
-
-          if (_torqueNm == null)
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: _kCard,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: _kBorder),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.help_outline, color: _kTextMut, size: 22),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      context.tr(
-                        pl: 'Brak wyniku — sprawdź, czy wybrany rozmiar śruby '
-                            'i klasa są obsługiwane (B7 / B7M / B16 / B8M).',
-                        en: 'No result — make sure the selected bolt size and '
-                            'grade are supported (B7 / B7M / B16 / B8M).',
-                      ),
-                      style: const TextStyle(
-                          color: _kTextSec, fontSize: 12, height: 1.4),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-          const SizedBox(height: 14),
-
-          // ─── Star pattern reference ─────────────────────────────────────
-          _SectionCard(
-            title: context.tr(
-                pl: 'Procedura skręcania (ASME PCC-1)',
-                en: 'Tightening procedure (ASME PCC-1)'),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _StepLine(
-                    num: '1',
-                    text: context.tr(
-                        pl: 'Sprawdź w procedurze złącza stan gwintów i powierzchni oporowej. W obliczeniu przyjęto: ${_lubeName(_lube, context)}.',
-                        en: 'Check the joint procedure for the thread and bearing surface condition. This calculation uses: ${_lubeName(_lube, context)}.')),
-                _StepLine(
-                    num: '2',
-                    text: context.tr(
-                        pl: 'Ręcznie dokręć wszystkie śruby',
-                        en: 'Hand-tighten all bolts')),
-                _StepLine(
-                    num: '3',
-                    text: context.tr(
-                        pl: 'Runda 1: 20–30 % momentu — na krzyż (sprawdzaj równoległość szczeliny)',
-                        en: 'Round 1: 20–30 % of target — cross pattern (check the flange gap)')),
-                _StepLine(
-                    num: '4',
-                    text: context.tr(
-                        pl: 'Runda 2: 50–70 % momentu — na krzyż',
-                        en: 'Round 2: 50–70 % of target — cross pattern')),
-                _StepLine(
-                    num: '5',
-                    text: context.tr(
-                        pl: 'Runda 3: 100 % momentu — na krzyż',
-                        en: 'Round 3: 100 % of target — cross pattern')),
-                _StepLine(
-                    num: '6',
-                    text: context.tr(
-                        pl: 'Runda 4: 100 % — okrężnie, aż nakrętki przestaną się obracać',
-                        en: 'Round 4: 100 % — circular, until no further nut rotation')),
-                _StepLine(
-                    num: '7',
-                    text: context.tr(
-                        pl: 'Runda 5: jeśli czas pozwala — po min. 4 h powtórz rundę 4 (ASME PCC-1, tab. 1)',
-                        en: 'Round 5: time permitting — after a minimum of 4 h repeat Round 4 (ASME PCC-1, Table 1)')),
-                const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: _kAccent.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: _kAccent.withValues(alpha: 0.2)),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.info_outline, color: _kAccent, size: 16),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          context.tr(
-                            pl: 'Dla kołnierzy z wykładziną PTFE sprawdź w instrukcji producenta moment, termin i warunki ponownego dokręcania.',
-                            en: 'For PTFE-lined flanges, check the manufacturer’s specified torque, retightening interval and assembly conditions.',
-                          ),
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: _kTextSec,
-                            height: 1.4,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 14),
+              ))),
+      _section(_tr('Przykład dla kołnierza', 'Flange example'), [
+        Text(
+            _tr('ASME PCC-1 (2019), tab. 1 · schemat klasyczny',
+                'ASME PCC-1 (2019), Table 1 · legacy pattern'),
+            style: muted),
+        const SizedBox(height: 8),
+        Text(
+            _tr('Sprawdź stan gwintów i powierzchni oporowych. W obliczeniu przyjęto: ${_lubeName(_lube, context)}.',
+                'Check threads and bearing surfaces. This calculation uses: ${_lubeName(_lube, context)}.'),
+            style: muted),
+        const SizedBox(height: 8),
+        Text(
+            _tr('Po wstępnym dokręceniu ręcznym sprawdzaj szczelinę. Rundy 1–3 na krzyż.',
+                'After hand tightening, check the gap. Use the cross pattern for rounds 1–3.'),
+            style: muted),
+        for (final r in rounds) ...[
+          const Divider(height: 18),
           Text(
-            context.tr(
-              pl: 'Wynik jest orientacyjny. Moment dla danego złącza sprawdź w dokumentacji montażowej.',
-              en: 'This is an estimate. Check the specified torque for the joint in its assembly documentation.',
-            ),
-            style: const TextStyle(fontSize: 11, color: _kTextMut),
-            textAlign: TextAlign.center,
-          ),
+              '${_tr("Runda", "Round")} ${r.round}: ${r.label} · ${r.formatNm()} N·m (${r.formatFtLb()} ft·lb)',
+              style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: colors.onSurface,
+                  fontSize: 14)),
         ],
-      )),
-    );
+        const Divider(height: 18),
+        Text(
+            _tr('Runda 4 · 100% okrężnie, aż nakrętki przestaną się obracać.',
+                'Round 4 · 100% in a circle until there is no further nut rotation.'),
+            style: muted),
+        const SizedBox(height: 8),
+        Text(
+            _tr('Runda 5 · jeśli czas pozwala, po min. 4 h powtórz rundę 4.',
+                'Round 5 · time permitting, after a minimum of 4 h repeat round 4.'),
+            style: muted),
+        const SizedBox(height: 8),
+        Text(
+            _tr('Dla wykładziny PTFE sprawdź moment i warunki ponownego dokręcania u producenta.',
+                'For PTFE-lined flanges check the torque and retightening conditions with the manufacturer.'),
+            style: muted),
+      ]),
+    ]);
   }
 
   String _lubeName(String key, BuildContext context) {
@@ -872,151 +800,53 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
       case 'ni_anti_seize':
         return context.tr(pl: 'Pasta niklowa', en: 'Ni anti-seize');
       case 'moly_paste':
-        return context.tr(pl: 'Pasta MoS₂', en: 'MoS₂ paste');
+        return context.tr(pl: 'Pasta MoS2', en: 'MoS2 paste');
     }
     return key;
   }
 }
 
-// ════════════════════════════════════════════════════════════════════════════
-// Sub-widgets
-// ════════════════════════════════════════════════════════════════════════════
-class _SectionCard extends StatelessWidget {
-  final String title;
-  final Widget child;
-  const _SectionCard({required this.title, required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: _kCard,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _kBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title.toUpperCase(),
-            style: const TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w800,
-              color: _kTextMut,
-              letterSpacing: 1.2,
-            ),
-          ),
-          const SizedBox(height: 12),
-          child,
-        ],
-      ),
-    );
-  }
-}
-
 class _DropdownRow<T> extends StatelessWidget {
+  const _DropdownRow(
+      {required this.id,
+      required this.label,
+      required this.value,
+      required this.items,
+      required this.labelOf,
+      this.compactLabel,
+      required this.onChanged});
+  final String id;
   final String label;
   final T value;
   final List<T> items;
   final ValueChanged<T> onChanged;
-  final String Function(T)? labelOf;
-  final Map<T, String>? subtitles;
-
-  const _DropdownRow({
-    required this.label,
-    required this.value,
-    required this.items,
-    required this.onChanged,
-    this.labelOf,
-    this.subtitles,
-  });
-
+  final String Function(T) labelOf;
+  final String Function(T)? compactLabel;
   @override
-  Widget build(BuildContext context) {
-    final subtitle = subtitles?[value];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: const TextStyle(color: _kTextSec, fontSize: 13)),
-        const SizedBox(height: 6),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            color: _kBg,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: _kBorder),
-          ),
-          child: DropdownButtonHideUnderline(
-            child: DropdownButton<T>(
-              value: value,
-              isExpanded: true,
-              dropdownColor: _kCard,
-              icon: const Icon(Icons.keyboard_arrow_down, color: _kTextMut),
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: const Color(0xFF203039), fontSize: 14),
-              items: items
-                  .map((e) => DropdownMenuItem<T>(
-                        value: e,
-                        child: Text(labelOf?.call(e) ?? e.toString()),
-                      ))
-                  .toList(),
-              onChanged: (v) {
-                if (v != null) onChanged(v);
-              },
-            ),
-          ),
-        ),
-        if (subtitle != null) ...[
-          const SizedBox(height: 4),
-          Text(
-            subtitle,
-            style: const TextStyle(fontSize: 11, color: _kTextMut, height: 1.4),
-          ),
+  Widget build(BuildContext context) => DropdownButtonFormField<T>(
+        key: ValueKey('torque-$id-$value'),
+        initialValue: value,
+        isExpanded: true,
+        itemHeight: null,
+        selectedItemBuilder: compactLabel != null &&
+                MediaQuery.sizeOf(context).width <
+                    MediaQuery.textScalerOf(context).scale(325)
+            ? (_) => [
+                  for (final v in items)
+                    Align(
+                        alignment: Alignment.centerLeft,
+                        child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(compactLabel!(v))))
+                ]
+            : null,
+        decoration: InputDecoration(labelText: label),
+        items: [
+          for (final e in items)
+            DropdownMenuItem<T>(value: e, child: Text(labelOf(e)))
         ],
-      ],
-    );
-  }
-}
-
-class _StepLine extends StatelessWidget {
-  final String num;
-  final String text;
-  const _StepLine({required this.num, required this.text});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 22,
-            height: 22,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: _kAccent.withValues(alpha: 0.15),
-              shape: BoxShape.circle,
-            ),
-            child: Text(
-              num,
-              style: TextStyle(
-                fontSize: 11,
-                color: _kAccent,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              text,
-              style:
-                  const TextStyle(fontSize: 13, color: _kTextSec, height: 1.4),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+        onChanged: (v) {
+          if (v != null) onChanged(v);
+        },
+      );
 }

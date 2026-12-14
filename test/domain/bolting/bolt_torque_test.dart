@@ -40,6 +40,33 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:cut_list_app/domain/bolting/bolt_torque.dart';
 
 void main() {
+  test('ISO 898-1 rozdziela 8.8 przy M16 i M18, 10.9 pozostaje stałe', () {
+    expect(kMetricTorqueBolts.map((b) => b.stressAreaMm2),
+        [36.6, 58, 84.3, 115, 157, 192, 245, 303, 353, 459, 561, 817]);
+    for (final b in kMetricTorqueBolts) {
+      expect(b.grades['8.8'], b.diameter <= 16 ? 640 : 660);
+      expect(b.grades['10.9'], 940);
+    }
+  });
+  test('dokładny przelicznik ft·lbf zachowuje zgodność dla dużego momentu', () {
+    expect(kNmPerFtLb, closeTo(1.3558179483314004, 1e-14));
+    const r = BoltTorqueResult(
+        stressAreaMm2: 1, preloadN: 1, torqueNm: 1355.8179483314004);
+    expect(r.torqueFtLb, closeTo(1000, 1e-9));
+  });
+  test('nieskończone wyniki i niepoprawne geometrie są odrzucane', () {
+    for (final b in [
+      const MetricTorqueBolt(-4, 1, 1),
+      const MetricTorqueBolt(16, 2, double.nan),
+      const MetricTorqueBolt(16, 2, 0),
+      const MetricTorqueBolt(16, 2, double.maxFinite)
+    ]) {
+      expect(
+          () => boltTorque(
+              size: b, smysMpa: 640, nutFactor: 0.16, preloadFraction: 0.5),
+          throwsArgumentError);
+    }
+  });
   group('szereg gwintu wg ASME B16.5', () {
     test('≤ 1" to UNC, > 1" to 8UN (8 zw./cal)', () {
       const expected = {
@@ -139,8 +166,8 @@ void main() {
         expect(r.preloadN / 1000, closeTo(fKn, 0.01));
         expect(r.torqueNm, closeTo(tNm, 0.01));
         expect(r.torqueNm, isNot(closeTo(oldTNm, 1.0)));
-        // 1 ft·lbf = 1,3558 N·m — ten sam przelicznik co na ekranie.
-        expect(r.torqueFtLb, closeTo(tNm / 1.3558, 0.01));
+        // 1 ft·lbf ≈ 1,355818 N·m — ten sam przelicznik co na ekranie.
+        expect(r.torqueFtLb, closeTo(tNm / 1.3558179483314004, 0.01));
       });
     }
 

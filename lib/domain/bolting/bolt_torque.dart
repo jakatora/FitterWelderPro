@@ -24,10 +24,8 @@ library;
 /// 1 in = 25,4 mm (definicja), więc 1 in² = 645,16 mm².
 const double kMmPerInch = 25.4;
 
-/// N·m na 1 ft·lbf. 1 ft·lbf = 1,3558179 N·m; ekran od zawsze dzielił przez
-/// 1,3558 i tak zostaje, żeby ft·lb na karcie i w udostępnionej notatce były
-/// liczone jednym przelicznikiem.
-const double kNmPerFtLb = 1.3558;
+/// 1 ft·lbf in N·m from the international foot, pound and standard gravity.
+const double kNmPerFtLb = 0.3048 * 0.45359237 * 9.80665;
 
 /// Existing screen SMYS presets [MPa], ASTM A193/A193M Table 2, for the
 /// supported flange-bolt range up to 2 in. B8M uses the 207 MPa Class 1 model.
@@ -214,8 +212,13 @@ BoltTorqueResult boltTorque({
         preloadFraction, 'preloadFraction', 'oczekiwane 0 < frac ≤ 1');
   }
   final asMm2 = size.stressAreaMm2;
+  final diameter = size.diameterMm;
+  if (!asMm2.isFinite || asMm2 <= 0 || !diameter.isFinite || diameter <= 0) {
+    throw ArgumentError.value(size.label, 'size', 'invalid geometry');
+  }
   final fN = smysMpa * preloadFraction * asMm2;
-  final tNm = nutFactor * fN * (size.diameterMm / 1000.0);
+  final tNm = nutFactor * fN * (diameter / 1000.0);
+  if (!tNm.isFinite || tNm <= 0) throw ArgumentError('invalid torque');
   return BoltTorqueResult(stressAreaMm2: asMm2, preloadN: fN, torqueNm: tNm);
 }
 
@@ -269,7 +272,7 @@ String pcc1ShareLines(double targetNm, {required bool english}) {
       .join('\n');
   return english
       ? '$rounds\nRound 4: 100 % circular until no nut rotation.\n'
-          'Round 5: after min. 4 h repeat Round 4 (ASME PCC-1).'
+          'Round 5: if time permits, after min. 4 h repeat Round 4 (ASME PCC-1, 2019).'
       : '$rounds\nRunda 4: 100 % okrężnie, aż nakrętki staną.\n'
-          'Runda 5: po min. 4 h powtórz rundę 4 (ASME PCC-1).';
+          'Runda 5: jeśli czas pozwala, po min. 4 h powtórz rundę 4 (ASME PCC-1, 2019).';
 }

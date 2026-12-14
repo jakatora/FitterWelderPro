@@ -20,7 +20,11 @@
 //   1-1/2": A_s = 1,49183 in² = 962,48 mm² → T = 2123,95 N·m (było 2019 przy 6 zw./cal)
 //   2":     A_s = 2,77064 in² = 1787,51 mm² → T = 5259,45 N·m (było 4647 przy 4 zw./cal)
 
+import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -47,8 +51,174 @@ Future<void> _pumpScreen(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+class _Store extends InMemorySharedPreferencesStore {
+  _Store() : super.empty();
+  bool fail = false;
+  Completer<void>? readBarrier;
+  Completer<void>? writeBarrier;
+  @override
+  Future<Map<String, Object>> getAll() async {
+    await readBarrier?.future;
+    return super.getAll();
+  }
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    await writeBarrier?.future;
+    if (fail) return false;
+    return super.setValue(valueType, key, value);
+  }
+}
+
 void main() {
-  testWidgets('nowa instalacja zaczyna od śruby metrycznej M16', (tester) async {
+  Finder key(String id) => find.byKey(ValueKey('torque-$id'));
+  Future<void> tap(WidgetTester t, Finder f) async {
+    await t.ensureVisible(f);
+    await t.pumpAndSettle();
+    await t.tap(f);
+    await t.pumpAndSettle();
+  }
+
+  testWidgets(
+      'manualny gwint calowy nie udaje kołnierza, zmiana rozmiaru usuwa przypisanie',
+      (t) async {
+    SharedPreferences.setMockInitialValues({});
+    await _pumpScreen(t);
+    await tap(t, key('mode-inch'));
+    expect(find.text('134'), findsOneWidget);
+    expect(key('dn-50'), findsNothing);
+    await tap(t, key('mode-flange'));
+    expect(find.text('4 × 5/8" bolts'), findsOneWidget);
+    await tap(t, key('dn-50'));
+    await tap(t, find.text(FlangeCatalog.dnLabel(300)).last);
+    await tap(t, key('class-150'));
+    await tap(t, find.text('#300').last);
+    expect(find.text('16 × 1-1/8" bolts'), findsOneWidget);
+    expect(find.text('844'), findsOneWidget);
+    await tap(t, key('mode-inch'));
+    expect(find.text('844'), findsOneWidget);
+    expect(find.textContaining('16 ×'), findsNothing);
+    await tap(t, key('mode-metric'));
+    expect(key('size-M16'), findsOneWidget);
+    expect(key('grade-8.8'), findsOneWidget);
+    expect(find.text('129'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+    await _pumpScreen(t);
+    expect(key('size-M16'), findsOneWidget);
+    expect(key('class-300'), findsNothing);
+  });
+  testWidgets(
+      'opóźniony odczyt nie zmienia wyboru, po odmowie zapisu można ponowić',
+      (t) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = _Store();
+    SharedPreferencesStorePlatform.instance = store;
+    await store.setValue('String', 'flutter.bolt_torque.bolt_size', 'M20');
+    store.readBarrier = Completer<void>();
+    store.fail = true;
+    await _pumpScreen(t);
+    expect(key('result'), findsNothing);
+    await tap(t, key('mode-inch'));
+    store.readBarrier!.complete();
+    await t.pumpAndSettle();
+    expect(key('retry'), findsOneWidget);
+    expect(find.text('134'), findsOneWidget);
+    store.fail = false;
+    await tap(t, key('retry'));
+    expect(key('retry'), findsNothing);
+    final raw =
+        (await store.getAll())['flutter.bolt_torque.setup_v2'] as String;
+    expect(jsonDecode(raw)['bolt_size'], '5/8');
+  });
+  testWidgets(
+      'serializacja zapisu i odtworzenie suwaka oraz klasy przy ponownym wejściu',
+      (t) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = _Store()..writeBarrier = Completer<void>();
+    SharedPreferencesStorePlatform.instance = store;
+    await _pumpScreen(t);
+    await tap(t, key('grade-8.8'));
+    await tap(t, find.text('10.9').last);
+    final slider = find.byType(Slider);
+    await t.drag(slider, const Offset(800, 0));
+    await t.pumpAndSettle();
+    expect(find.text('75 %'), findsOneWidget);
+    store.writeBarrier!.complete();
+    await t.pumpAndSettle();
+    await t.pumpWidget(const SizedBox());
+    await _pumpScreen(t);
+    expect(key('grade-10.9'), findsOneWidget);
+    expect(find.text('75 %'), findsOneWidget);
+    expect(find.text('283'), findsOneWidget);
+  });
+  testWidgets(
+      'błędna klasa, niepełny zapis i ułamek między krokami nie tworzą zestawu',
+      (t) async {
+    for (final fraction in [0.51, 0.7501, -0.5]) {
+      SharedPreferences.setMockInitialValues({
+        'bolt_torque.setup_v2': jsonEncode({
+          'bolt_size': 'M20',
+          'grade': '10.9',
+          'lube': 'dry',
+          'preload_fraction': fraction,
+        }),
+      });
+      await _pumpScreen(t);
+      expect(key('retry'), findsOneWidget);
+      expect(find.text('129'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    }
+    SharedPreferences.setMockInitialValues(
+        {'bolt_torque.grade': 42, 'bolt_torque.flange_class': 150});
+    await _pumpScreen(t);
+    expect(key('retry'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+  testWidgets(
+      'raport w schowku i arkuszu udostępniania, błąd platformy i kopia samego momentu',
+      (t) async {
+    SharedPreferences.setMockInitialValues({'bolt_torque.grade': 'B8M'});
+    final messenger = t.binding.defaultBinaryMessenger;
+    const channel = MethodChannel('dev.fluttercommunity.plus/share');
+    final copied = <String>[];
+    final shared = <String>[];
+    bool fail = false;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add(call.arguments['text'] as String);
+      }
+      return null;
+    });
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (fail) throw PlatformException(code: 'unavailable');
+      shared.add(call.arguments['text'] as String);
+      return 'dev.fluttercommunity.plus/share/success';
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+    await _pumpScreen(t);
+    await tap(t, key('copy'));
+    expect(copied.single, contains('B8M Class 1'));
+    expect(copied.single, contains('207 MPa'));
+    expect(copied.single, contains('38 N·m'));
+    expect(copied.single, contains('if time permits'));
+    expect(copied.single, contains('Estimate per bolt'));
+    await tap(t, key('share'));
+    expect(shared.single, copied.single);
+    await tap(t, key('value'));
+    expect(copied.last, '38 N·m (28 ft·lb)');
+    await t.pumpAndSettle(const Duration(seconds: 3));
+    fail = true;
+    await tap(t, key('share'));
+    expect(find.text('Could not share summary.'), findsOneWidget);
+    await tap(t, find.text('Copy'));
+    expect(copied.last, shared.single);
+  });
+
+  testWidgets('nowa instalacja zaczyna od śruby metrycznej M16',
+      (tester) async {
     SharedPreferences.setMockInitialValues({});
     await _pumpScreen(tester);
     expect(find.textContaining('M16'), findsWidgets);
@@ -136,12 +306,12 @@ void main() {
     );
     // PCC-1-2019 tab. 1: 20–30 % / 50–70 % / 100 % z 134,07 N·m:
     //  26,8–40,2 → „27–40” N·m (19,8–29,7 → „20–30” ft·lb);
-    //  67,0–93,8 → „67–94” N·m (49,4–69,2 → „49–69” ft·lb); 100 % → 134 (99).
-    expect(find.text('Round 1: 20–30 % → 27–40 N·m (20–30 ft·lb)'),
+    //  67,0–93,8 → „67–94” N·m (49,4–69,2 → „49–69” ft·lb); 100 % · 134 (99).
+    expect(find.text('Round 1: 20–30 % · 27–40 N·m (20–30 ft·lb)'),
         findsOneWidget);
-    expect(find.text('Round 2: 50–70 % → 67–94 N·m (49–69 ft·lb)'),
+    expect(find.text('Round 2: 50–70 % · 67–94 N·m (49–69 ft·lb)'),
         findsOneWidget);
-    expect(find.text('Round 3: 100 % → 134 N·m (99 ft·lb)'), findsOneWidget);
+    expect(find.text('Round 3: 100 % · 134 N·m (99 ft·lb)'), findsOneWidget);
     // Runda 5 po min. 4 h (PCC-1), nie „20 min – 4 h”.
     expect(find.textContaining('minimum of 4 h'), findsOneWidget);
     expect(find.textContaining('20 min'), findsNothing);
@@ -153,7 +323,8 @@ void main() {
     ('1-1/2', '2124', '2019'),
     ('2', '5259', '4647'),
   ]) {
-    testWidgets('$size" B7 50% SMYS pasta Cu daje $torque N·m (było $oldTorque)',
+    testWidgets(
+        '$size" B7 50% SMYS pasta Cu daje $torque N·m (było $oldTorque)',
         (tester) async {
       SharedPreferences.setMockInitialValues({'bolt_torque.bolt_size': size});
       await _pumpScreen(tester);
@@ -213,7 +384,8 @@ void main() {
     // Pełna siatka DN × klasa z listy wyboru — żadnej dziury.
     for (final dn in FlangeCatalog.dns) {
       for (final cls in FlangeCatalog.classes) {
-        expect(FlangeCatalog.lookup(dn, cls), isNotNull, reason: 'DN$dn × #$cls');
+        expect(FlangeCatalog.lookup(dn, cls), isNotNull,
+            reason: 'DN$dn × #$cls');
       }
     }
     final dn100 = FlangeCatalog.lookup(100, 150);
