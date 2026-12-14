@@ -7,6 +7,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:cut_list_app/domain/fitter/mitre_bend.dart';
 
 void main() {
+  test('jedno cięcie wymaga dodatniej długości gardła, bez duplikatów błędów',
+      () {
+    MitreBendInput sharp(double a, double t) => MitreBendInput(
+        odMm: 100, bendAngleDeg: a, welds: 1, radiusMm: 0, tangentMm: t);
+    expect(sharp(90, 50).problems, [MitreProblem.tangentTooShort]);
+    expect(computeMitreBend(sharp(90, 50)), isNull);
+    final r = computeMitreBend(sharp(90, 51))!;
+    expect(r.endPiece.throatMm, closeTo(1, 1e-8));
+    expect(r.endPiece.heelMm, closeTo(101, 1e-8));
+    expect(r.pipeNeededMm, 102);
+    expect(sharp(181, 250).problems, [MitreProblem.angle]);
+  });
+
   const od = 168.3;
 
   MitreBendResult calc(

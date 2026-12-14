@@ -70,6 +70,20 @@ class MitreBendInput {
     this.tangentMm = 0,
   });
 
+  /// At this length the throat collapses to zero. A valid end must be longer.
+  double? get sharpSlantMm {
+    if (welds != 1 ||
+        !odMm.isFinite ||
+        odMm <= 0 ||
+        odMm > 3000 ||
+        !bendAngleDeg.isFinite ||
+        bendAngleDeg <= 0 ||
+        bendAngleDeg >= 180) {
+      return null;
+    }
+    return odMm / 2 * math.tan(bendAngleDeg / 2 * math.pi / 180);
+  }
+
   List<MitreProblem> get problems {
     final out = <MitreProblem>[];
     if (!odMm.isFinite || !(odMm > 0) || odMm > 3000) out.add(MitreProblem.od);
@@ -86,17 +100,14 @@ class MitreBendInput {
     }
     if (tangentMm < 0 || !tangentMm.isFinite) out.add(MitreProblem.tangent);
     // Cięcie pod kątem ≥ 90° (β ≥ 90°) nie istnieje.
-    if (welds >= 1 && bendAngleDeg / welds >= 180) {
+    if (welds == 1 && bendAngleDeg == 180) {
       out.add(MitreProblem.angle);
     }
     // Jedno cięcie: odcinek prosty musi pomieścić skos od strony gardła,
     // inaczej linia cięcia „wychodzi” poza koniec rury.
-    if (welds == 1 &&
-        odMm > 0 &&
-        bendAngleDeg > 0 &&
-        bendAngleDeg < 180 &&
-        tangentMm >= 0 &&
-        tangentMm < odMm / 2 * math.tan(bendAngleDeg / 2 * math.pi / 180)) {
+    final slant = sharpSlantMm;
+    // tan(45°) can round just below 1. Do not accept zero throat length.
+    if (slant != null && tangentMm >= 0 && tangentMm <= slant * (1 + 1e-12)) {
       out.add(MitreProblem.tangentTooShort);
     }
     return out;

@@ -87,6 +87,12 @@ class WrapTileLayout {
   static const headroomMm = 10.0;
   static const maxTiles = 100;
 
+  static double _wrapHeight(double depth) => math.max(1.0, depth) + headroomMm;
+
+  /// Same grid as the printable strip, also available before enforcing the limit.
+  static ({int columns, int rows}) wrapGrid(double stripLengthMm, double depthMm) =>
+      (columns: _count(stripLengthMm, widthMm), rows: _count(_wrapHeight(depthMm), heightMm));
+
   final double stripLengthMm;
   final double heightNeededMm;
 
@@ -99,7 +105,7 @@ class WrapTileLayout {
 
   /// Pasek szablonu owijanego: długość × (głębokość + zapas), kafle A4.
   WrapTileLayout(double stripLengthMm, double maxDepthMm)
-      : this._(stripLengthMm, math.max(1.0, maxDepthMm) + headroomMm, widthMm,
+      : this._(stripLengthMm, _wrapHeight(maxDepthMm), widthMm,
             heightMm);
 
   /// Dowolny prostokąt [areaWidthMm] × [areaHeightMm] (np. rozwinięcie
@@ -426,8 +432,11 @@ void _drawTile(PdfGraphics canvas, WrapTemplateSpec spec, WrapTileLayout layout,
   canvas.setColor(_accent);
   canvas.setLineWidth(.8);
   var first = true;
-  for (var x = t.startX; x <= t.endX + 1e-9; x += .5) {
-    final xx = math.min(x, t.endX);
+  // Include the exact end of a non-integral circumference. Otherwise the
+  // final short strip can lose the last fraction of a millimetre of curve.
+  final steps = ((t.endX - t.startX) * 2).ceil();
+  for (var step = 0; step <= steps; step++) {
+    final xx = step == steps ? t.endX : t.startX + step * .5;
     final y = spec.depthAt(xx);
     final px = (xx - t.startX) * _mm, py = (y - t.startY) * _mm;
     if (first) {
