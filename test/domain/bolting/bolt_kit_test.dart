@@ -28,6 +28,20 @@ BoltKitJoint _j(
 
 void main() {
   group('komplet', () {
+    test('Zapas kompletuje nakrętki dla każdej długości i gatunku', () {
+      final o = buildBoltKitOrder([
+        _j('1', 50, 150),
+        _j('2', 50, 150, facing: FlangeFacing.rtj),
+        _j('3', 50, 150, material: BoltMaterial.b7m),
+      ], sparePercent: 10);
+      expect(o.orderedStudCount, 15);
+      expect(o.orderedNutCount, 30);
+      expect(o.orderedGasketCount, 5);
+      expect(o.orderedNuts(o.nuts.first), 20);
+      expect(o.orderedNuts(o.nuts.last), 10);
+      expect(o.totalNuts, 24);
+    });
+
     test(
         '4 × DN150 Class 300 RF B7: 48 szpilek 3/4" × 4-3/4", 96 nakrętek, '
         '4 uszczelki', () {

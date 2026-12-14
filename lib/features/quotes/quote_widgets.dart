@@ -373,18 +373,24 @@ class FactTile extends StatelessWidget {
 /// użytkownikiem na inne ekrany).
 class QuoteNotice extends StatelessWidget {
   final String text;
+  final bool adaptToDark;
   final Color color;
   final IconData icon;
 
   const QuoteNotice({
     super.key,
     required this.text,
+    this.adaptToDark = false,
     this.color = kWarn,
     this.icon = Icons.info_outline,
   });
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final dark = adaptToDark && colors.brightness == Brightness.dark;
+    final color =
+        dark && this.color == kWarn ? const Color(0xffffd18b) : this.color;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(12),
@@ -400,8 +406,10 @@ class QuoteNotice extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(text,
-                style:
-                    const TextStyle(fontSize: 13.5, color: kText, height: 1.4)),
+                style: TextStyle(
+                    fontSize: 13.5,
+                    color: dark ? colors.onSurface : kText,
+                    height: 1.4)),
           ),
         ],
       ),

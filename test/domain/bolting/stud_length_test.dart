@@ -154,14 +154,17 @@ void main() {
       }
     });
 
-    test('rozbieżne źródła → dłuższa wartość i notatka', () {
+    test('rozbieżne źródła → długość z tabeli i notatka', () {
       expect(_stud(200, 600, FlangeFacing.rtj).lengthQuarterIn, 31); // 7-3/4"
       expect(_stud(200, 900, FlangeFacing.rf).lengthQuarterIn, 35); // 8-3/4"
-      expect(_stud(200, 1500, FlangeFacing.rtj).lengthQuarterIn, 51); // 12-3/4"
+      expect(_stud(200, 1500, FlangeFacing.rtj).lengthQuarterIn, 47);
+      expect(
+          _stud(200, 1500, FlangeFacing.rtj).lengthMm, closeTo(298.45, 1e-8));
+      expect(_stud(200, 1500, FlangeFacing.rf).lengthQuarterIn, 46);
       expect(studLengthSourceNote(200, 600, FlangeFacing.rtj, en: false),
           contains('Przyjęto dłuższą'));
       expect(studLengthSourceNote(200, 1500, FlangeFacing.rtj, en: true),
-          contains('The longer one is used'));
+          contains('19C lists 11-3/4"'));
       expect(
           studLengthSourceNote(200, 600, FlangeFacing.rf, en: false), isNull);
       expect(
@@ -302,6 +305,10 @@ void main() {
       expect(stepsUp(0.1 + 0.2, 0.3), 1);
       expect(stepsUp(95.25, kMmPerQuarterInch), 15);
       expect(stepsUp(95.26, kMmPerQuarterInch), 16);
+      expect(stepsUp(100.000000001, 10), 11);
+      expect(stepsUp(0.000000000001, 10), 1);
+      expect(() => stepsUp(1, double.infinity), throwsArgumentError);
+      expect(() => stepsUp(-1, 5), throwsArgumentError);
     });
 
     test('zaokrąglenie zawsze w górę: siatka wartości, każdy typoszereg', () {

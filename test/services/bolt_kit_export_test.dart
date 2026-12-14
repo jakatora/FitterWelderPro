@@ -33,6 +33,23 @@ ByteData _font(String f) =>
     ByteData.sublistView(File('assets/fonts/$f').readAsBytesSync());
 
 void main() {
+  test('Zamówienie zachowuje ostrzeżenie o źródłach i pełne pary nakrętek', () {
+    final o = buildBoltKitOrder([
+      const BoltKitJoint(
+          id: '8',
+          dn: 200,
+          cls: 1500,
+          facing: FlangeFacing.rtj,
+          material: BoltMaterial.b7,
+          count: 1)
+    ], sparePercent: 10);
+    final text = buildBoltKitText(o, en: false);
+    expect(text, contains('11-3/4" (298,45 mm)'));
+    expect(text, contains('tabela 19C'));
+    expect(text, contains('24 szt. + zapas do pary = 28 szt.'));
+    expect(text, contains('Szpilki 14 · Nakrętki 28 · Uszczelki 2'));
+  });
+
   test('tekst PL: połączenia, szpilki, nakrętki, uszczelki z zapasem', () {
     final t = buildBoltKitText(_order(), en: false);
     expect(t, contains('ZAMÓWIENIE ŚRUB DO KOŁNIERZY'));

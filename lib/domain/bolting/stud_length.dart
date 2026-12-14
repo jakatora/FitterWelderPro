@@ -44,15 +44,15 @@
 /// DŁUGOŚĆ MIERZONA bez ścięć (końcówek) — od pierwszego do ostatniego
 /// pełnego zwoju ([B] uwaga pod tabelą, [C]).
 ///
-/// ROZBIEŻNOŚCI ŹRÓDEŁ — przyjęto wartość DŁUŻSZĄ (pełny gwint w nakrętce,
-/// PCC-1), opis w [studLengthSourceNote]:
+/// ROZBIEŻNOŚCI ŹRÓDEŁ — opis w [studLengthSourceNote]:
 ///   * Class 600 DN200 RTJ: [A] 7-3/4", [B] 7-1/2"; [C] 195 mm (> RF 190 mm)
 ///     potwierdza, że RTJ jest dłuższe od RF → 7-3/4".
 ///   * Class 900 DN200 RF: [A] 8-3/4", [B] 8-3/8" (poza krokiem 1/4" —
 ///     najpewniej literówka); [C] 220 mm ≈ 8,66" → 8-3/4".
-///   * Class 1500 DN200 RTJ: [A] i [B] 12-3/4", ale [C] 300 mm ≈ 11,8"
-///     (różnica ~1"). Przyjęto 12-3/4" — NIEPEWNE, do sprawdzenia
-///     z egzemplarzem normy / specyfikacją.
+///   * Class 1500 DN200 RTJ: ASME B16.5-2020, Table 19C, NPS 8,
+///     column 9 gives 11.75 in, also confirmed in Wermac's inch table.
+///     [A] and [B] differ by one inch. Checked 2026-12-15.
+///     https://semetalgroup.com/wp-content/uploads/ASME-B16.5-2020-CL1500-Flange-Dimension.pdf#page=2
 ///
 /// METODA B16.5 (Nonmandatory Appendix C „Method for Calculating Bolt
 /// Lengths”, wyd. 2020; spis treści normy: asme.org): długość z grubości
@@ -147,7 +147,7 @@ const Map<String, (int, int?)> _kStudLengthQ = {
   '80_1500': (28, 28), // 7"
   '100_1500': (31, 31), // 7-3/4"
   '150_1500': (41, 42), // 10-1/4" / 10-1/2"
-  '200_1500': (46, 51), // 11-1/2" / 12-3/4" (RTJ: niepewne, patrz opis)
+  '200_1500': (46, 47), // 11-1/2" / 11-3/4" (ASME B16.5-2020, 19C)
   '250_1500': (53, 54), // 13-1/4" / 13-1/2"
   '300_1500': (59, 61), // 14-3/4" / 15-1/4"
 };
@@ -260,12 +260,8 @@ String? studLengthSourceNote(int dn, int cls, FlangeFacing facing,
         'Sources differ: 8-3/8" (USA Fastener, off the 1/4" step) and 8-3/4" '
             '(DNOW; B16.5 metric table: 220 mm). The longer one is used.'),
     (200, 1500, FlangeFacing.rtj) => t(
-        'Źródła się różnią: 12-3/4" (DNOW, USA Fastener), a tabela metryczna '
-            'B16.5 (wermac.org) podaje 300 mm ≈ 11,8". Przyjęto dłuższą — '
-            'sprawdź ze specyfikacją.',
-        'Sources differ: 12-3/4" (DNOW, USA Fastener), while the B16.5 metric '
-            'table (wermac.org) gives 300 mm ≈ 11.8". The longer one is used — '
-            'check against the specification.'),
+        'ASME B16.5-2020, tabela 19C podaje 11-3/4". DNOW i USA Fastener podają 12-3/4". Sprawdź specyfikację przed zamówieniem.',
+        'ASME B16.5-2020 Table 19C lists 11-3/4". DNOW and USA Fastener list 12-3/4". Check the specification before ordering.'),
     _ => null,
   };
 }
@@ -299,13 +295,18 @@ double seriesStepMm(LengthSeries s) => switch (s) {
 ///
 /// Wartość „na” kroku (np. 115 mm przy kroku 5) zostaje — błąd zaokrągleń
 /// liczb zmiennoprzecinkowych (114,99999999999999 albo 115,00000000000001)
-/// nie przeskakuje o cały krok. Margines względny 1e-9 (5 nm przy kroku
-/// 5 mm) — mniej niż jakikolwiek wpisany wymiar.
+/// nie przeskakuje o cały krok. Margines 1e-12 kroku pochłania szum
+/// binarny bez pomijania niewielkich nadwyżek podawanych w mm.
 int stepsUp(double valueMm, double stepMm) {
-  if (!valueMm.isFinite || !(stepMm > 0)) {
+  if (!valueMm.isFinite ||
+      valueMm < 0 ||
+      !stepMm.isFinite ||
+      !(stepMm > 0) ||
+      !(valueMm / stepMm).isFinite) {
     throw ArgumentError('valueMm=$valueMm, stepMm=$stepMm');
   }
-  return (valueMm / stepMm - 1e-9).ceil();
+  final steps = (valueMm / stepMm - 1e-12).ceil();
+  return valueMm > 0 && steps == 0 ? 1 : steps;
 }
 
 /// Pole formularza trybu z wymiarów, które blokuje wynik.

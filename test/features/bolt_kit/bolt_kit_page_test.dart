@@ -17,6 +17,15 @@ import 'package:cut_list_app/theme/app_theme.dart';
 
 Future<void> _noShare(BoltKitOrder o, BoltKitShareFormat f, bool en) async {}
 
+class _FirstSaveFails extends BoltKitStore {
+  int writes = 0;
+  @override
+  Future<void> save(BoltKitState state, {bool afterFailedRead = false}) async {
+    if (++writes == 1) throw StateError('disk');
+    await super.save(state, afterFailedRead: afterFailedRead);
+  }
+}
+
 /// Magazyn, którego pierwszy odczyt rzuca (chwilowy błąd platformy).
 class _FlakyStore extends BoltKitStore {
   _FlakyStore();
@@ -137,6 +146,102 @@ const _c = BoltKitJoint(
 );
 
 void main() {
+  testWidgets('Błąd zapisu zostawia listę i daje możliwość ponowienia',
+      (t) async {
+    final store = _FirstSaveFails();
+    await _pump(t, store: store);
+    await _tap(t, 'bk-add');
+    await _drainSnackBars(t);
+    expect(_key('bk-retry'), findsOneWidget);
+    expect((await store.load()).state.joints, isEmpty);
+    await _tap(t, 'bk-retry');
+    expect(_key('bk-retry'), findsNothing);
+    expect((await store.load()).state.joints.single.dn, 100);
+  });
+  testWidgets(
+      'Edycja liczby połączeń z klawiatury od 1 do 999 i aktualizacja sum',
+      (t) async {
+    await _pump(t, prefs: {
+      BoltKitStore.key: _saved([_a], spare: 5)
+    });
+    await _tap(t, 'bk-tab-kit');
+    await _tap(t, 'bk-j-edit-a');
+    for (final value in ['', '0', '1000']) {
+      await _enter(t, 'bk-edit-count', value);
+      expect(_enabled(t, 'bk-apply-count'), isFalse);
+    }
+    await _enter(t, 'bk-edit-count', '999');
+    await _tap(t, 'bk-apply-count');
+    expect(_text(t, 'bk-j-count-a'), '999 ×');
+    expect(_in('bk-totals', '12588'), findsOneWidget);
+    expect(_in('bk-totals', '25176'), findsOneWidget);
+    expect(_in('bk-totals', '1049'), findsOneWidget);
+    expect((await const BoltKitStore().load()).state.joints.single.count, 999);
+    await _tap(t, 'bk-j-edit-a');
+    await _enter(t, 'bk-edit-count', '200');
+    await t.tap(find.text('Anuluj'));
+    await t.pumpAndSettle();
+    expect(_text(t, 'bk-j-count-a'), '999 ×');
+  });
+  testWidgets('Przenosi konkretną pozycję z listy, nie podstawia B7 za L7',
+      (t) async {
+    await _pump(t, prefs: {
+      BoltKitStore.key: _saved([_a, _b, _c]),
+      'bolt_torque.bolt_size': 'M16'
+    });
+    await _tap(t, 'bk-tab-kit');
+    await _tap(t, 'bk-j-torque-c');
+    expect(find.byType(BoltTorqueScreen), findsNothing);
+    expect(find.textContaining('nie obsługuje A320 L7'), findsOneWidget);
+    await _drainSnackBars(t);
+    await _tap(t, 'bk-j-torque-b');
+    expect(_key('torque-grade-B7M'), findsOneWidget);
+    expect(find.text('8 × 3/4" śrub'), findsOneWidget);
+    expect(_key('torque-result'), findsNothing);
+    await _tap(t, 'torque-confirm-joint');
+    expect(_key('torque-result'), findsOneWidget);
+  });
+  testWidgets('B8M wymaga potwierdzenia klasy 1', (t) async {
+    await _pump(t);
+    await _pick(t, 'bk-material', 'A193 B8M / A194 8M');
+    await _tap(t, 'bk-torque');
+    expect(find.byType(BoltTorqueScreen), findsNothing);
+    await t.tap(find.text('Wróć'));
+    await t.pumpAndSettle();
+    expect(find.byType(BoltTorqueScreen), findsNothing);
+    await _tap(t, 'bk-torque');
+    await _tap(t, 'bk-confirm-b8m');
+    expect(_key('torque-grade-B8M'), findsOneWidget);
+  });
+  testWidgets('Nieistniejące RTJ nie pozwala obliczyć momentu', (t) async {
+    await _pump(t);
+    await _pick(t, 'bk-dn', 'DN15 (1/2")');
+    await _tap(t, 'bk-facing-rtj');
+    expect(_enabled(t, 'bk-torque'), isFalse);
+  });
+  testWidgets(
+      'Różnica tysięcznej mm wyjaśnia kolejny rozmiar i znika po błędzie',
+      (t) async {
+    await _pump(t);
+    await _tap(t, 'bk-mode-dims');
+    for (final (k, v) in [
+      ('f1', '24,001'),
+      ('f2', '24'),
+      ('gasket-t', '4'),
+      ('nut', '18'),
+      ('protrusion', '3,5')
+    ]) {
+      await _enter(t, 'bk-$k', v);
+    }
+    expect(_text(t, 'bk-dims-required'), contains('95,001 mm'));
+    expect(_text(t, 'bk-extra'), contains('4,999 mm'));
+    expect(_text(t, 'bk-dims-order'), '100 mm');
+    await _enter(t, 'bk-f1', '24');
+    expect(_text(t, 'bk-dims-order'), '95 mm');
+    await _enter(t, 'bk-f1', '');
+    expect(_key('bk-copy-dims'), findsNothing);
+  });
+
   testWidgets('wybór DN × Class → długość szpilki z tabeli B16.5',
       (tester) async {
     await _pump(tester);
@@ -199,7 +304,7 @@ void main() {
     await _enter(tester, 'bk-protrusion', '2,5');
     expect(_text(tester, 'bk-dims-order'), '95 mm');
     expect(_text(tester, 'bk-dims-required'),
-        'Obliczona: 93,5 mm → w górę co 5 mm');
+        'Obliczona: 93,5 mm · w górę co 5 mm');
     expect(
         _text(tester, 'bk-dims-breakdown'), '24 + 24 + 4,5 + 2 × 18 + 2 × 2,5');
 
@@ -214,7 +319,7 @@ void main() {
     expect(find.textContaining('grubość podkładki'), findsOneWidget);
     await _enter(tester, 'bk-washer-t', '3');
     expect(_text(tester, 'bk-dims-required'),
-        'Obliczona: 99,5 mm → w górę co 10 mm');
+        'Obliczona: 99,5 mm · w górę co 10 mm');
     expect(_text(tester, 'bk-dims-order'), '100 mm');
 
     // Wyczyszczone albo nieczytelne pole — znowu brak wyniku.
@@ -406,13 +511,16 @@ void main() {
     await _drainSnackBars(tester);
   });
 
-  testWidgets('„Moment śrub” otwiera istniejący kalkulator z podpowiedzią',
+  testWidgets('„Moment śrub” wskazuje właściwy kołnierz i wymaga potwierdzenia',
       (tester) async {
     await _pump(tester);
     await _tap(tester, 'bk-torque');
     expect(find.byType(BoltTorqueScreen), findsOneWidget);
-    expect(find.text('W „Moment śrub” ustaw: DN100 (4") · Class 150 · B7.'),
-        findsOneWidget);
+    expect(find.text('8 × 5/8" śrub'), findsOneWidget);
+    expect(_key('torque-grade-B7'), findsOneWidget);
+    expect(_key('torque-result'), findsNothing);
+    await _tap(tester, 'torque-confirm-joint');
+    expect(_key('torque-result'), findsOneWidget);
     await _drainSnackBars(tester);
   });
 
@@ -442,8 +550,8 @@ void main() {
     await _enter(tester, 'bk-gasket-t', '4.5');
     await _enter(tester, 'bk-nut', '18');
     await _enter(tester, 'bk-protrusion', '2.5');
-    expect(_text(tester, 'bk-dims-required'),
-        'Calculated: 93.5 mm → up to every 5 mm');
+    expect(
+        _text(tester, 'bk-dims-required'), 'Calculated: 93.5 mm · every 5 mm');
   });
 
   for (final lang in AppLanguage.values) {

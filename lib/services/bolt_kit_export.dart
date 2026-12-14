@@ -10,7 +10,6 @@
 ///   * PLATFORM — [shareBoltKit]: zapis i arkusz udostępniania.
 library;
 
-
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -80,7 +79,7 @@ String buildBoltKitText(BoltKitOrder o, {required bool en}) {
     ..writeln(_t(en, 'Nakrętki (2 na szpilkę):', 'Nuts (2 per stud):'));
   for (final l in o.nuts) {
     buf.writeln('• ${nutLineLabel(l, en: en)} — '
-        '${qtyLabel(l.qty, o.sparePercent, en: en)}');
+        '${o.nutQuantity(l, en: en)}');
   }
   buf
     ..writeln()
@@ -93,6 +92,10 @@ String buildBoltKitText(BoltKitOrder o, {required bool en}) {
   if (o.sparePercent > 0) {
     buf.writeln(_t(en, 'Zapas: ${o.sparePercent} % (zaokrąglony w górę).',
         'Spare: ${o.sparePercent} % (rounded up).'));
+  }
+  buf.writeln(o.summary(en: en));
+  for (final note in o.warnings(en: en)) {
+    buf.writeln(note);
   }
   buf
     ..writeln(boltKitAssumptionsNote(en: en))
@@ -155,7 +158,7 @@ pw.Document buildBoltKitPdf(
                 letterSpacing: 0.8)),
       );
 
-  pw.Widget qtyTable(String what, List<(String, int)> rows) => pw.Table(
+  pw.Widget qtyTable(String what, List<(String, int, int)> rows) => pw.Table(
         border: pw.TableBorder.all(color: _kRule, width: 0.5),
         columnWidths: {
           0: const pw.FlexColumnWidth(),
@@ -169,19 +172,15 @@ pw.Document buildBoltKitPdf(
               cell(what, style: head),
               cell(_t(en, 'Ilość', 'Qty'), style: head, right: true),
               if (spare)
-                cell(
-                    _t(en, 'Z zapasem ${o.sparePercent} %',
-                        'With ${o.sparePercent} % spare'),
-                    style: head,
-                    right: true),
+                cell(_t(en, 'Do zakupu', 'To order'), style: head, right: true),
             ],
           ),
-          for (final (label, qty) in rows)
+          for (final (label, qty, ordered) in rows)
             pw.TableRow(children: [
               cell(label),
               cell('$qty', right: true),
               if (spare)
-                cell('${o.spare(qty)}',
+                cell('$ordered',
                     style: pw.TextStyle(
                         fontSize: 9.5,
                         fontWeight: pw.FontWeight.bold,
@@ -227,6 +226,11 @@ pw.Document buildBoltKitPdf(
       ),
     ),
     build: (_) => [
+      pw.Text(o.summary(en: en), style: head),
+      for (final note in o.warnings(en: en))
+        pw.Padding(
+            padding: const pw.EdgeInsets.only(top: 5),
+            child: pw.Text(note, style: small)),
       section(
           _t(en, 'Połączenia (${o.totalJoints})', 'Joints (${o.totalJoints})')),
       pw.Table(
@@ -245,20 +249,28 @@ pw.Document buildBoltKitPdf(
       ),
       section(_t(en, 'Szpilki (stud bolts)', 'Stud bolts')),
       qtyTable(
-          _t(en, 'Średnica × długość, gatunek', 'Diameter × length, grade'),
-          [for (final l in o.studs) (studLineLabel(l, en: en), l.qty)]),
+          _t(en, 'Średnica × długość, gatunek', 'Diameter × length, grade'), [
+        for (final l in o.studs)
+          (studLineLabel(l, en: en), l.qty, o.spare(l.qty))
+      ]),
       section(_t(en, 'Nakrętki (2 na szpilkę)', 'Nuts (2 per stud)')),
-      qtyTable(_t(en, 'Średnica, typ, gatunek', 'Diameter, type, grade'),
-          [for (final l in o.nuts) (nutLineLabel(l, en: en), l.qty)]),
+      qtyTable(_t(en, 'Średnica, typ, gatunek', 'Diameter, type, grade'), [
+        for (final l in o.nuts)
+          (nutLineLabel(l, en: en), l.qty, o.orderedNuts(l))
+      ]),
       section(_t(en, 'Uszczelki', 'Gaskets')),
-      qtyTable(_t(en, 'Typ, rozmiar', 'Type, size'),
-          [for (final l in o.gaskets) (gasketLineLabel(l, en: en), l.qty)]),
+      qtyTable(_t(en, 'Typ, rozmiar', 'Type, size'), [
+        for (final l in o.gaskets)
+          (gasketLineLabel(l, en: en), l.qty, o.spare(l.qty))
+      ]),
       if (spare)
         pw.Padding(
           padding: const pw.EdgeInsets.only(top: 6),
           child: pw.Text(
-              _t(en, 'Zapas ${o.sparePercent} % zaokrąglony w górę.',
-                  '${o.sparePercent} % spare rounded up.'),
+              _t(
+                  en,
+                  'Zapas ${o.sparePercent} % w górę. Dwie nakrętki na każdą szpilkę, w tym zapasową.',
+                  '${o.sparePercent} % spare rounded up. Two nuts per stud, including spares.'),
               style: small),
         ),
     ],

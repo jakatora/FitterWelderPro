@@ -344,6 +344,39 @@ class BoltKitOrder {
   int get totalStuds => studs.fold(0, (s, l) => s + l.qty);
   int get totalNuts => nuts.fold(0, (s, l) => s + l.qty);
   int get totalGaskets => gaskets.fold(0, (s, l) => s + l.qty);
+
+  // Round each distinct stud length before pairing nuts. Rounding just the
+  // combined nut quantity leaves a spare stud without a matching pair.
+  int orderedNuts(NutOrderLine line) {
+    final paired = studs
+        .where((s) =>
+            s.material == line.material && s.size.label == line.size.label)
+        .fold<int>(0, (sum, s) => sum + 2 * spare(s.qty));
+    return paired > spare(line.qty) ? paired : spare(line.qty);
+  }
+
+  int get orderedStudCount => studs.fold(0, (sum, l) => sum + spare(l.qty));
+  int get orderedNutCount => nuts.fold(0, (sum, l) => sum + orderedNuts(l));
+  int get orderedGasketCount => gaskets.fold(0, (sum, l) => sum + spare(l.qty));
+
+  String nutQuantity(NutOrderLine line, {required bool en}) {
+    final n = orderedNuts(line);
+    if (n == spare(line.qty)) return qtyLabel(line.qty, sparePercent, en: en);
+    return _t(en, '${line.qty} szt. + zapas do pary = $n szt.',
+        '${line.qty} pcs + paired spares = $n pcs');
+  }
+
+  String summary({required bool en}) => _t(
+      en,
+      'Do zamówienia · Szpilki $orderedStudCount · Nakrętki $orderedNutCount · Uszczelki $orderedGasketCount',
+      'To order · Studs $orderedStudCount · Nuts $orderedNutCount · Gaskets $orderedGasketCount');
+
+  List<String> warnings({required bool en}) => {
+        for (final j in joints)
+          if (studLengthSourceNote(j.dn, j.cls, j.facing, en: en)
+              case final note?)
+            '${jointTitle(j)} · $note',
+      }.toList();
 }
 
 /// Zestawienie: te same szpilki (materiał × średnica × długość), nakrętki
