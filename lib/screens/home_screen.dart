@@ -679,6 +679,21 @@ class _NoResults extends StatelessWidget {
                   context.tr(pl: 'Szukaj w pomocy', en: 'Search the help')),
             ),
           ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: () {
+                final label = context.tr(pl: 'Wyszukiwarka narzędzi', en: 'Tool search');
+                Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => ProductFeedbackScreen(
+                    module: (id: 'tool_search', name: label),
+                  ),
+                ));
+              },
+              icon: const Icon(Icons.lightbulb_outline, size: 18),
+              label: Text(context.tr(pl: 'Zaproponuj narzędzie', en: 'Suggest a tool')),
+            ),
+          ),
         ],
       ),
     );

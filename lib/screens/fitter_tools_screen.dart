@@ -162,6 +162,7 @@ class _FitterToolsScreenState extends State<FitterToolsScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: workshopAppBar(context,
+        activeTool: () => _fitterTabIds[_tabs.index],
         title: Text(MediaQuery.sizeOf(context).width < 480
             ? context.tr(pl: 'Kalkulatory', en: 'Calculators')
             : context.tr(pl: 'Kalkulatory montera', en: 'Fitter calculators')),
@@ -1383,8 +1384,9 @@ class _InsertTabState extends State<_InsertTab>
             keyboardType: numberKeyboard(),
             inputFormatters: numberInputFormatters(),
             decoration: InputDecoration(
-              labelText: _tr('Średnica zewnętrzna rury OD (mm)',
-                  'Pipe outside diameter OD (mm)'),
+              labelText: MediaQuery.textScalerOf(context).scale(16) > 18 || MediaQuery.sizeOf(context).width < 380
+                  ? _tr('Ø zewn. OD (mm)', 'Pipe OD (mm)')
+                  : _tr('Średnica zewnętrzna rury OD (mm)', 'Pipe outside diameter OD (mm)'),
               hintText: _tr('np. 60.3', 'e.g. 60.3'),
             ),
             onChanged: (_) => _calc(),
@@ -1869,15 +1871,21 @@ class _PipeWeightTabState extends State<_PipeWeightTab>
             initialValue: _mat,
             isExpanded: true,
             decoration: InputDecoration(labelText: _tr('Materiał', 'Material')),
+            selectedItemBuilder: (_) => [
+              const Text('SS 316/316L'),
+              const Text('SS 304/304L'),
+              Text(_tr('CS (węglowa)', 'CS (carbon)')),
+              const Text('Al (aluminium)'),
+            ],
             items: [
               DropdownMenuItem(
                   value: PipeMaterial.ss316,
-                  child: Text(_tr('SS 316/316L (nierdzewna) 8 000 kg/m³',
-                      'SS 316/316L (stainless) 8,000 kg/m³'))),
+                  child: Text(_tr('SS 316/316L · 8 000 kg/m³',
+                      'SS 316/316L · 8,000 kg/m³'))),
               DropdownMenuItem(
                   value: PipeMaterial.ss304,
-                  child: Text(_tr('SS 304/304L (nierdzewna) 7 900 kg/m³',
-                      'SS 304/304L (stainless) 7,900 kg/m³'))),
+                  child: Text(_tr('SS 304/304L · 7 900 kg/m³',
+                      'SS 304/304L · 7,900 kg/m³'))),
               DropdownMenuItem(
                   value: PipeMaterial.cs,
                   child: Text(_tr(
@@ -2352,9 +2360,9 @@ class _ThermalExpansionTabState extends State<_ThermalExpansionTab>
           _SectionTitle(_tr('Dylatacja cieplna', 'Thermal expansion')),
           _SectionDesc(_tr(
             'ΔL = α × L × ΔT  (L w METRACH)\n'
-                'α średnie 20–100 °C; przy wyższej temperaturze pracy α rośnie (np. stal węglowa ok. 13 ×10⁻⁶ przy 300 °C) — wynik jest wtedy zaniżony.',
+                'α średnie 20–100 °C; przy wyższej temperaturze pracy α rośnie (np. stal węglowa ok. 13 ×10^(-6) przy 300 °C) — wynik jest wtedy zaniżony.',
             'ΔL = α × L × ΔT  (L in METRES)\n'
-                'Mean α 20–100 °C; at higher operating temperatures α grows (e.g. carbon steel ≈ 13 ×10⁻⁶ at 300 °C) — the result is then low.',
+                'Mean α 20–100 °C; at higher operating temperatures α grows (e.g. carbon steel ≈ 13 ×10^(-6) at 300 °C) — the result is then low.',
           )),
           const FitterMeasurementDiagram(FitterMeasurement.expansion),
           DropdownButtonFormField<ExpansionMaterial>(
@@ -2362,23 +2370,30 @@ class _ThermalExpansionTabState extends State<_ThermalExpansionTab>
             initialValue: _mat,
             isExpanded: true,
             decoration: InputDecoration(labelText: _tr('Materiał', 'Material')),
+            selectedItemBuilder: (_) => [
+              const Text('SS 316L'),
+              const Text('SS 304L'),
+              Text(_tr('CS (węglowa)', 'CS (carbon)')),
+              const Text('CuNi 90/10'),
+              const Text('Aluminium'),
+            ],
             items: [
               DropdownMenuItem(
                   value: ExpansionMaterial.ss316L,
-                  child: Text('SS 316L   α = 16.0 ×10⁻⁶ /°C')),
+                  child: Text('SS 316L   α = 16.0 ×10^(-6) /°C')),
               DropdownMenuItem(
                   value: ExpansionMaterial.ss304L,
-                  child: Text('SS 304L   α = 16.0 ×10⁻⁶ /°C')),
+                  child: Text('SS 304L   α = 16.0 ×10^(-6) /°C')),
               DropdownMenuItem(
                   value: ExpansionMaterial.cs,
-                  child: Text(_tr('CS (węglowa) α = 12.0 ×10⁻⁶ /°C',
-                      'CS (carbon) α = 12.0 ×10⁻⁶ /°C'))),
+                  child: Text(_tr('CS (węglowa) α = 12.0 ×10^(-6) /°C',
+                      'CS (carbon) α = 12.0 ×10^(-6) /°C'))),
               DropdownMenuItem(
                   value: ExpansionMaterial.cuNi,
-                  child: Text('CuNi 90/10 α = 17.0 ×10⁻⁶ /°C')),
+                  child: Text('CuNi 90/10 α = 17.0 ×10^(-6) /°C')),
               DropdownMenuItem(
                   value: ExpansionMaterial.al,
-                  child: Text('Aluminium  α = 23.6 ×10⁻⁶ /°C')),
+                  child: Text('Aluminium  α = 23.6 ×10^(-6) /°C')),
             ],
             onChanged: (v) {
               setState(() => _mat = v ?? ExpansionMaterial.ss316L);

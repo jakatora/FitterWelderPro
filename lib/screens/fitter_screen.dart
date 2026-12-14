@@ -449,7 +449,7 @@ class _FitterScreenState extends State<_FitterBody> {
     ];
 
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(context, feedbackId: 'cut_list',
         actions: [
           if (p != null) ...[
             HelpButton(help: kHelpFitter),

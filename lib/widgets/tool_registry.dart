@@ -48,6 +48,10 @@ import '../i18n/app_language.dart';
 import '../legal/legal_texts.dart';
 import '../screens/bolt_torque_screen.dart';
 import '../screens/chat_screen.dart';
+import '../domain/bolting/bolt_torque.dart' show kMetricTorqueBolts;
+import '../domain/fitter/pipe_slope.dart' show parsePipeSlopePercent;
+import '../screens/community_activity_screen.dart';
+import '../services/account_service.dart';
 import '../screens/product_feedback_screen.dart';
 import '../screens/component_library_screen.dart';
 import '../screens/coupon_log_screen.dart';
@@ -238,8 +242,10 @@ final List<ToolSpec> kToolRegistry = [
     icon: Icons.view_in_ar_outlined,
     color: const Color(0xFF268477),
     builder: (_) => const PidModelPage(),
-    keywordsPl: const ['pid', 'p&id', 'schemat', 'model 3d', 'zdjęcie', 'rysunek'],
-    keywordsEn: const ['pid', 'p&id', 'schematic', 'model', 'drawing'],
+    keywordsPl: const [
+      'jak odczytac pid', 'jak czytac schemat', 'pid', 'p&id', 'schemat', 'oznaczenia', 'zdjęcie', 'rysunek'],
+    keywordsEn: const [
+      'how to read pid', 'pid', 'p&id', 'schematic', 'model', 'drawing'],
   ),
   ToolSpec(
     id: 'iso_notebook',
@@ -455,6 +461,7 @@ final List<ToolSpec> kToolRegistry = [
     color: const Color(0xFF26A69A),
     builder: (_) => const FitterToolsScreen(initialTab: 1),
     keywordsPl: const [
+      'ile uciac z kolana',
       'kolano',
       'kolanko',
       'ciecie',
@@ -488,6 +495,7 @@ final List<ToolSpec> kToolRegistry = [
     color: const Color(0xFF715078),
     builder: (_) => const FitterToolsScreen(initialTab: 3),
     keywordsPl: const [
+      'jak obliczyc wstawke',
       'wstawka',
       'odcinek',
       'kolano',
@@ -674,6 +682,7 @@ final List<ToolSpec> kToolRegistry = [
     color: const Color(0xFF26A69A),
     builder: (_) => const SaddleTemplateScreen(),
     keywordsPl: const [
+      'jak wyciac siodlo',
       'szablon',
       'siodlo',
       'druk',
@@ -707,6 +716,7 @@ final List<ToolSpec> kToolRegistry = [
     color: const Color(0xFF00897B),
     builder: (_) => const PipeRouteCalculatorScreen(),
     keywordsPl: const [
+      'dwa kolana', 'rura z dwoma kolanami',
       'trasa',
       'odcinek',
       'odcinki',
@@ -715,7 +725,8 @@ final List<ToolSpec> kToolRegistry = [
       'uklad',
       'dlugosc'
     ],
-    keywordsEn: const ['route', 'run', 'segment', 'elbow', 'layout', 'length'],
+    keywordsEn: const [
+      'two elbows','route', 'run', 'segment', 'elbow', 'layout', 'length'],
   ),
   ToolSpec(
     id: 'rolling_offset',
@@ -876,6 +887,7 @@ final List<ToolSpec> kToolRegistry = [
     color: const Color(0xFFA1887F),
     builder: (_) => const FitterToolsScreen(initialTab: 5),
     keywordsPl: const [
+      'ile wazy rura',
       'ciezar',
       'waga',
       'masa',
@@ -885,7 +897,8 @@ final List<ToolSpec> kToolRegistry = [
       'dzwig',
       'transport'
     ],
-    keywordsEn: const ['weight', 'mass', 'kg', 'pipe', 'lift'],
+    keywordsEn: const [
+      'how much does a pipe weigh','weight', 'mass', 'kg', 'pipe', 'lift'],
   ),
   // Po „Ciężar rury”: przy remisie w wyszukiwarce („ciężar”, „weight”)
   // pierwsza ma zostać rura.
@@ -1149,6 +1162,7 @@ final List<ToolSpec> kToolRegistry = [
     color: const Color(0xFFB0BEC5),
     builder: (_) => const BoltKitPage(),
     keywordsPl: const [
+      'ile srub do kolnierza',
       'szpilka',
       'szpilki',
       'sruby do kolnierzy',
@@ -1190,6 +1204,7 @@ final List<ToolSpec> kToolRegistry = [
     color: const Color(0xFFE67E22),
     builder: (_) => const WelderPipesScreen(),
     keywordsPl: const [
+      'ile amperow tig',
       'parametry',
       'rury',
       'prad',
@@ -1290,6 +1305,7 @@ final List<ToolSpec> kToolRegistry = [
     color: const Color(0xFF5C6BC0),
     builder: (_) => const TungstenScreen(),
     keywordsPl: const [
+      'jaki wolfram',
       'wolfram',
       'elektroda',
       'tig',
@@ -1394,6 +1410,7 @@ final List<ToolSpec> kToolRegistry = [
     builder: (_) =>
         const WelderToolsScreen(initialTab: WelderToolsScreen.tabGas),
     keywordsPl: const [
+      'gaz do formowania', 'ile gazu', 'gazu',
       'gaz',
       'formowanie',
       'formierka',
@@ -1768,6 +1785,8 @@ final List<ToolSpec> kToolRegistry = [
     builder: (_) => const WeldDefectsPage(),
     keywordsPl: const [
       'wady',
+      'wady spoin',
+      'pekniecia',
       'wada',
       'niezgodnosci',
       'porowatosc',
@@ -2622,6 +2641,7 @@ final List<ToolSpec> kToolRegistry = [
     color: const Color(0xFF256949),
     builder: (_) => const QuoteListPage(),
     keywordsPl: const [
+      'cena spawania',
       'wycena',
       'wyceny',
       'oferta',
@@ -2794,6 +2814,10 @@ Future<void> openTool(BuildContext context, ToolSpec tool,
     // i czyta zapisy nowego właściciela (nie zapisze cudzego formularza).
     builder: (context) => LocalRecordScope(
       builder: (context, _) => switch (tool.id) {
+        'bolt_torque' when fields['bolt_size'] is String =>
+          BoltTorqueScreen(initialSize: fields['bolt_size'] as String),
+        'pipe_slope' when fields['slope'] is String =>
+          PipeSlopeScreen(initialSlope: fields['slope'] as String),
         'dn_mm' when fields['dn'] is int =>
           DnMmScreen(initialDn: fields['dn'] as int),
         'wall_thickness' when fields['dn'] is int => PipeScheduleScreen(
@@ -2834,7 +2858,9 @@ final _atomicToolTerms = {
     term: RegExp('(?:^| )$term(?:[0-9][a-z0-9]*)?(?= |\$)'),
 };
 
-final _sizedDnQuery = RegExp(r'^dn\s*([0-9]{1,4})$', caseSensitive: false);
+final _boltQuery = RegExp(r'^(?:(?:moment|torque|sruba|bolt) )?m ?([0-9]{1,2})$');
+final _ratioQuery = RegExp(r'^(?:spadek(?: rury)?|(?:pipe )?slope)\s+([0-9]{1,4})\s*:\s*([0-9]{1,6})$', caseSensitive: false);
+final _sizedDnQuery = RegExp(r'^(?:(?:średnica|srednica|diameter)\s+)?dn\s*([0-9]{1,4})$', caseSensitive: false);
 
 /// Szuka narzędzi po tytule, słowach kluczowych i podtytule — w obu językach
 /// naraz, bo monter w polskiej wersji też wpisuje „takeout" czy „rolling".
@@ -2856,6 +2882,25 @@ List<ToolSearchHit> searchTools(String rawQuery, AppLanguage lang) {
   if (query.isEmpty) return const [];
   final terms = query.split(' ').where((t) => t.isNotEmpty).toList();
   if (terms.isEmpty) return const [];
+
+  // Check raw input before punctuation folding so M-16 or 1:15.0 cannot
+  // silently become a different measurement.
+  final bolt = _boltQuery.firstMatch(rawQuery.trim().toLowerCase().replaceAll('ś', 's'));
+  if (bolt != null) {
+    final label = 'M${bolt.group(1)}';
+    final tool = toolById('bolt_torque');
+    if (tool != null && kMetricTorqueBolts.any((b) => b.label == label)) {
+      return [ToolSearchHit(tool, 100, fields: Map.unmodifiable({'bolt_size': label}))];
+    }
+  }
+  final ratio = _ratioQuery.firstMatch(rawQuery.trim());
+  if (ratio != null) {
+    final value = '${ratio.group(1)}:${ratio.group(2)}';
+    final tool = toolById('pipe_slope');
+    if (tool != null && (parsePipeSlopePercent(value) ?? 0) > 0) {
+      return [ToolSearchHit(tool, 100, fields: Map.unmodifiable({'slope': value}))];
+    }
+  }
 
   final hits = <ToolSearchHit>[];
   for (final tool in availableTools) {
@@ -2894,6 +2939,11 @@ int? _score({
   final other = normalizeForSearch(titleOther);
   final keys = keywords.map(normalizeForSearch).toList();
   final subs = normalizeForSearch(subtitles);
+  // A complete phrase is valid even when it contains a short preposition
+  // like "z" or "do" that cannot match a keyword on its own.
+  if (terms.length > 1 && keys.contains(query) && query != main) {
+    return 12 * terms.length + 9;
+  }
   final titleWords = main.split(' ');
 
   var score = 0;
@@ -2992,8 +3042,30 @@ Future<void> _pushScreen(BuildContext context, Widget screen) =>
 final List<NavEntry> kNavEntries = [
   NavEntry(id:'product_feedback',titlePl:'Pomysł lub problem',titleEn:'Ideas and issues',
     subtitlePl:'Prywatne zgłoszenie do twórcy',subtitleEn:'Private feedback to the owner',
-    icon:Icons.lightbulb_outline,color:const Color(0xFFCE93D8),keywordsPl:const ['blad','brakuje','opinia','sugestia','ulepszenie'],keywordsEn:const ['feedback','bug','suggestion'],
+    icon:Icons.lightbulb_outline,color:const Color(0xFFCE93D8),keywordsPl:const ['blad','zglos blad','jak zglosic blad','zglos problem','brakuje','opinia','sugestia','ulepszenie','zaproponuj narzedzie'],keywordsEn:const ['feedback','bug','report a bug','report an issue','suggestion','suggest a tool'],
     open:(context)=>_pushScreen(context,const ProductFeedbackScreen())),
+  NavEntry(
+    id: 'activity',
+    titlePl: 'Powiadomienia',
+    titleEn: 'Notifications',
+    subtitlePl: 'Aktywność społeczności i ustawienia powiadomień',
+    subtitleEn: 'Community activity and notification settings',
+    icon: Icons.notifications_outlined,
+    color: const Color(0xFF09695E),
+    available: kCommunityEnabled,
+    keywordsPl: const ['powiadomienia', 'aktywnosc'],
+    keywordsEn: const ['activity', 'alerts'],
+    open: (context) async {
+      if (!await ensureCommunityAccess(context) || !context.mounted) return;
+      if (AccountService.instance.account == null) {
+        await _pushScreen(context, const AccountScreen());
+        if (!context.mounted || AccountService.instance.account == null) return;
+      }
+      await Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (c) => CommunityActivityScreen(openPost: (id) => openActivityPost(c, id)),
+      ));
+    },
+  ),
   NavEntry(id:'community_board',titlePl:'Tablica społeczności',titleEn:'Community board',
     subtitlePl:'Wpisy i komentarze fachowców',subtitleEn:'Trade posts and comments',
     icon:Icons.forum_outlined,color:const Color(0xFFCE93D8),available:kCommunityEnabled,keywordsPl:const ['tablica','wpis','komentarz'],keywordsEn:const ['feed','post','comment'],

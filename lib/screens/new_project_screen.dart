@@ -245,7 +245,7 @@ class _NewProjectScreenState extends State<NewProjectScreen> {
     return PopScope(
       canPop: !_saving,
       child: Scaffold(
-      appBar: workshopAppBar(context,title: Text(context.tr(pl: 'Nowy projekt', en: 'New project'))),
+      appBar: workshopAppBar(context, feedbackId: 'cut_list',title: Text(context.tr(pl: 'Nowy projekt', en: 'New project'))),
       body: WorkspaceBody(maxWidth: 740, child: SafeArea(
         child: SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(12, 12, 12, 12 + MediaQuery.viewPaddingOf(context).bottom),

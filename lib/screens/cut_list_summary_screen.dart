@@ -349,7 +349,7 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
     // the share menu can't slip through while PDF is writing.
     final exportsEnabled = !_exporting && hasPlan && _segments.isNotEmpty;
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(context, feedbackId: 'cut_list',
         title: Text(context.tr(pl: 'Lista cięć', en: 'Cut list')),
         actions: [
           HelpButton(help: kHelpCutListSummary),

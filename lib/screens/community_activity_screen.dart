@@ -215,7 +215,7 @@ class _ActivityState extends State<CommunityActivityScreen> {
         BlockedUsers.instance.count == 0;
     final unreadLabel = tr(pl: 'Nieprzeczytane', en: 'Unread');
     return Scaffold(
-        appBar: workshopAppBar(context,
+        appBar: workshopAppBar(context, feedbackId: 'activity',
             title: Text(tr(pl: 'Powiadomienia', en: 'Notifications')),
             actions: [
               IconButton(
@@ -422,7 +422,7 @@ class _SettingsState extends State<CommunityNotificationSettings> {
   Widget build(BuildContext context) {
     final tr = context.tr;
     return Scaffold(
-        appBar: workshopAppBar(context,
+        appBar: workshopAppBar(context, feedbackId: 'activity',
             title: Text(
                 tr(pl: 'Ustawienia powiadomień', en: 'Notification settings'))),
         body: WorkspaceBody(

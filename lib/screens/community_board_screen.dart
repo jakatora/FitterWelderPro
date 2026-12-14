@@ -234,7 +234,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
         MaterialPageRoute(builder: (c) {
       final theme = Theme.of(c);
       return Scaffold(
-        appBar: workshopAppBar(c,
+        appBar: workshopAppBar(c, feedbackId: 'community_board',
             title: Text(tr(pl: 'Profil fachowca', en: 'Trade profile'))),
         body: WorkspaceBody(
             maxWidth: 720,
@@ -474,6 +474,8 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
     }
     return Scaffold(
         appBar: workshopAppBar(context,
+            // The main feed already has a full-size private feedback tile.
+            feedbackId: feed ? null : 'community_board',
             title: const Text('Fitter Welder Pro'),
             actions: [
               IconButton(
@@ -1112,6 +1114,7 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
       child: Scaffold(
         appBar: workshopAppBar(
           context,
+          feedbackId: 'community_board',
           actions: _saved == null
               ? null
               : [

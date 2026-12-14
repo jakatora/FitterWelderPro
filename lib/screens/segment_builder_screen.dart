@@ -963,7 +963,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
         if (discard && mounted) nav.pop();
       },
       child: Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(context, feedbackId: 'cut_list',
         // In edit mode name the segment being corrected: the fitter arrives
         // here from a list of numbered segments and must be able to see he
         // opened the right one before he changes a dimension.

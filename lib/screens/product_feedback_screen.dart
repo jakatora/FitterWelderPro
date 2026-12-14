@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../config/app_version.dart';
 import '../feedback/feedback_signal.dart';
 import '../feedback/feedback_store.dart';
 import '../feedback/feedback_uploader.dart';
@@ -13,7 +14,8 @@ class ProductFeedbackTile extends StatelessWidget {
   Widget build(BuildContext context) => Card(
         child: ListTile(
           leading: const Icon(Icons.lightbulb_outline),
-          title: Text(context.tr(pl: 'Pomysł lub problem', en: 'Ideas and issues')),
+          title: Text(
+              context.tr(pl: 'Pomysł lub problem', en: 'Ideas and issues')),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => Navigator.push(context,
               MaterialPageRoute(builder: (_) => const ProductFeedbackScreen())),
@@ -22,7 +24,11 @@ class ProductFeedbackTile extends StatelessWidget {
 }
 
 class ProductFeedbackScreen extends StatefulWidget {
-  const ProductFeedbackScreen({super.key, this.sendReport});
+  const ProductFeedbackScreen(
+      {super.key, this.sendReport, this.module, this.initialProblem = false});
+
+  final ({String id, String name})? module;
+  final bool initialProblem;
 
   final Future<UploadOutcome> Function(String id)? sendReport;
 
@@ -32,8 +38,13 @@ class ProductFeedbackScreen extends StatefulWidget {
 
 class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
   final _text = TextEditingController();
-  final _form = GlobalKey<FormState>();
-  bool _problem = false;
+  final _field = GlobalKey<FormFieldState<String>>();
+  late bool _problem = widget.initialProblem;
+  // Mail delivery depends on home.idea / home.problem. The owner sees the
+  // report text, so include the public catalog name in the message itself.
+  String get _prefix =>
+      widget.module == null ? '' : '[${widget.module!.name}]\n';
+  int get _limit => kFeedbackTextMax - _prefix.length;
   bool _busy = false;
   String? _notice;
   String? _receipt;
@@ -51,6 +62,7 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
       setState(() => _pending = items
           .where((s) =>
               s.isExplicit &&
+              (widget.module == null || widget.module!.id == s.skill) &&
               (s.tool == 'home.idea' || s.tool == 'home.problem'))
           .toList());
     }
@@ -63,11 +75,12 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
   }
 
   Future<void> _send([FeedbackSignal? pending]) async {
-    if (_busy || (pending == null && !_form.currentState!.validate())) return;
+    if (_busy || (pending == null && !_field.currentState!.validate())) return;
     final signal = pending ??
         FeedbackSignal.create(
             kind: FeedbackKind.explicit,
-            text: _text.text.trim(),
+            text: '$_prefix${_text.text.trim()}',
+            skill: widget.module?.id,
             tool: _problem ? 'home.problem' : 'home.idea',
             lang: context.language);
     setState(() {
@@ -113,7 +126,8 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
         context: context,
         builder: (dialog) => AlertDialog(
               scrollable: true,
-              title: Text(dialog.tr(pl: 'Oczekujące zgłoszenie', en: 'Pending report')),
+              title: Text(
+                  dialog.tr(pl: 'Oczekujące zgłoszenie', en: 'Pending report')),
               content: SelectableText(item.text),
               actions: [
                 TextButton(
@@ -121,7 +135,8 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
                     child: Text(dialog.tr(pl: 'Zamknij', en: 'Close'))),
                 TextButton(
                     onPressed: () => Navigator.pop(dialog, true),
-                    child: Text(dialog.tr(pl: 'Usuń z kolejki', en: 'Remove from queue'))),
+                    child: Text(dialog.tr(
+                        pl: 'Usuń z kolejki', en: 'Remove from queue'))),
               ],
             ));
     if (remove != true || !mounted || _busy) return;
@@ -131,9 +146,11 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
       if (!mounted) return;
       setState(() {
         _receipt = null;
-        _notice = removed ? null : context.tr(
-            pl: 'Nie udało się usunąć zgłoszenia. Sprawdź listę i spróbuj ponownie.',
-            en: 'Could not remove the report. Check the list and try again.');
+        _notice = removed
+            ? null
+            : context.tr(
+                pl: 'Nie udało się usunąć zgłoszenia. Sprawdź listę i spróbuj ponownie.',
+                en: 'Could not remove the report. Check the list and try again.');
       });
       await _reload();
     } finally {
@@ -153,17 +170,53 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
               child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 620),
                   child: ListView(padding: const EdgeInsets.all(20), children: [
-                    Text(
-                        tr(
-                            pl: 'Co możemy poprawić?',
-                            en: 'What could work better?'),
-                        style: Theme.of(context).textTheme.headlineSmall),
-                    const SizedBox(height: 8),
-                    Text(tr(
-                        pl: 'Treść trafi prywatnie do właściciela aplikacji, również e-mailem. Możesz wysłać zgłoszenie bez konta.',
-                        en: 'Your feedback goes privately to the app owner, including by email. You can send it without an account.')),
-                    const SizedBox(height: 20),
+                    if (widget.module case final module?) ...[
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: colors.primaryContainer,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Row(children: [
+                            Icon(Icons.build_circle_outlined,
+                                color: colors.onPrimaryContainer),
+                            const SizedBox(width: 12),
+                            Expanded(
+                                child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                    tr(
+                                        pl: 'Moduł • v$kAppVersion',
+                                        en: 'Module • v$kAppVersion'),
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall
+                                        ?.copyWith(
+                                            color: colors.onPrimaryContainer)),
+                                Text(module.name,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleMedium
+                                        ?.copyWith(
+                                            color: colors.onPrimaryContainer)),
+                              ],
+                            )),
+                          ]),
+                        ),
+                      ),
+                    ] else
+                      Text(
+                          tr(
+                              pl: 'Co możemy poprawić?',
+                              en: 'What could work better?'),
+                          style: Theme.of(context).textTheme.headlineSmall),
+                    const SizedBox(height: 16),
                     SegmentedButton<bool>(
+                        style: const ButtonStyle(
+                            minimumSize: WidgetStatePropertyAll(Size(0, 48))),
+                        showSelectedIcon: false,
                         segments: [
                           ButtonSegment(
                               value: false,
@@ -174,9 +227,7 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
                               icon: const Icon(Icons.build_outlined),
                               label: Text(tr(pl: 'Problem', en: 'Issue'))),
                         ],
-                        selected: {
-                          _problem
-                        },
+                        selected: {_problem},
                         onSelectionChanged: _busy
                             ? null
                             : (v) => setState(() {
@@ -185,39 +236,71 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
                                   _receipt = null;
                                 })),
                     const SizedBox(height: 20),
-                    Form(
-                        key: _form,
-                        child: TextFormField(
-                            controller: _text,
-                            enabled: !_busy,
-                            minLines: 4,
-                            maxLines: 8,
-                            maxLength: kFeedbackTextMax,
-                            decoration: InputDecoration(
-                                alignLabelWithHint: true,
-                                labelText: _problem
-                                    ? tr(
-                                        pl: 'Co działa źle?',
-                                        en: 'What went wrong?')
-                                    : tr(
-                                        pl: 'Czego Ci brakuje?',
-                                        en: 'What would help you?'),
-                                hintText: _problem
-                                    ? tr(
-                                        pl:
-                                            'Opisz, co zrobiłeś i co zobaczyłeś.',
-                                        en:
-                                            'Describe what you did and what happened.')
-                                    : tr(
-                                        pl:
-                                            'Opisz sytuację z pracy, w której przydałaby się ta funkcja.',
-                                        en:
-                                            'Describe a job where this feature would help.')),
-                            validator: (v) => (v ?? '').trim().isEmpty
+                    TextFormField(
+                        key: _field,
+                        onChanged: (_) {
+                          if (_field.currentState?.hasError == true) {
+                            _field.currentState!.validate();
+                          }
+                          if (_receipt != null) setState(() => _receipt = null);
+                        },
+                        controller: _text,
+                        enabled: !_busy,
+                        minLines: 3,
+                        maxLines: 8,
+                        maxLength: _limit,
+                        decoration: InputDecoration(
+                            alignLabelWithHint: true,
+                            floatingLabelBehavior: FloatingLabelBehavior.always,
+                            hintMaxLines: 4,
+                            labelText: _problem
                                 ? tr(
-                                    pl: 'Wpisz treść zgłoszenia.',
-                                    en: 'Enter your feedback.')
-                                : null)),
+                                    pl: 'Co działa źle?',
+                                    en: 'What went wrong?')
+                                : tr(
+                                    pl: 'Czego Ci brakuje?',
+                                    en: 'What would help you?'),
+                            hintText: _problem
+                                ? tr(
+                                    pl:
+                                        'Co się stało? Jakiego wyniku oczekujesz?',
+                                    en:
+                                        'Describe what you did and what happened.')
+                                : tr(
+                                    pl: 'Co ułatwiłoby Ci pracę?',
+                                    en: 'Describe a job where this feature would help.')),
+                        validator: (v) {
+                          final value = (v ?? '').trim();
+                          if (value.isEmpty) {
+                            return tr(
+                                pl: 'Wpisz treść zgłoszenia.',
+                                en: 'Enter your feedback.');
+                          }
+                          if (value.length > _limit) {
+                            return tr(
+                                pl: 'Skróć tekst. Niektóre znaki zajmują więcej miejsca.',
+                                en: 'Shorten the message. Some characters take more space.');
+                          }
+                          return null;
+                        }),
+                    const SizedBox(height: 8),
+                    Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(Icons.lock_outline,
+                              color: colors.onSurfaceVariant, size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                              child: Text(
+                                  tr(
+                                      pl:
+                                          'Tylko do właściciela aplikacji, również e-mailem. Konto nie jest wymagane.',
+                                      en:
+                                          'Only the app owner receives this, including by email. No account needed.'),
+                                  style:
+                                      Theme.of(context).textTheme.bodyMedium)),
+                        ]),
+                    const SizedBox(height: 16),
                     if (_notice != null)
                       Semantics(
                           liveRegion: true,
@@ -236,6 +319,8 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
                                   pl: 'Numer zgłoszenia: $_receipt',
                                   en: 'Reference: $_receipt')))),
                     FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, 48)),
                         onPressed: _busy ? null : () => _send(),
                         icon: const Icon(Icons.send_outlined),
                         label: Text(_busy

@@ -10,6 +10,7 @@ import '../theme/app_theme.dart' show kWorkshopFontFamily, kGold;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import '../widgets/workshop_app_bar.dart';
 import '../widgets/account_session_popup.dart';
 
 import 'package:flutter/rendering.dart';
@@ -6632,6 +6633,7 @@ class _IsoState extends State<_IsoNotebookContent> {
 
     // Bar order as it always was; `rank` only decides what stays on a
     // narrow bar (lower = stays longer).
+    final feedback = toolFeedbackButton(context, feedbackId: 'iso_notebook');
     final all = <_BarAction>[
       // The sketch saves itself; this menu starts another one or goes
       // back to an earlier one.
@@ -6740,6 +6742,13 @@ class _IsoState extends State<_IsoNotebookContent> {
         tooltip: _tr('Wyczyść', 'Clear all'),
         onPressed: _items.isEmpty ? null : _clear,
       ),
+      if (feedback != null)
+        plain(
+          rank: 12,
+          icon: Icons.feedback_outlined,
+          tooltip: feedback.tooltip!,
+          onPressed: feedback.onPressed,
+        ),
       // Overlay + appearance toggles. Single popup keeps app bar from
       // crowding past the safe-area on small phones. State changes are
       // persisted so the fitter's preferred view sticks across sessions.
@@ -7452,12 +7461,12 @@ class _SummaryBar extends StatelessWidget {
     final String hint;
     if (tool.isLine) {
       hint = context.tr(
-          pl: 'Przeciągnij rurę → wpisz ISO. Dotknij → edytuj • przytrzymaj → usuń',
-          en: 'Drag a pipe → enter ISO. Tap → edit • long-press → remove');
+          pl: 'Przeciągnij i wpisz ISO. Dotknij, by edytować. Przytrzymaj, by usunąć.',
+          en: 'Drag and enter ISO. Tap to edit. Hold to remove.');
     } else if (tool.isText) {
       hint = context.tr(
-          pl: 'Dotknij → dodaj/edytuj tekst (nr linii, rzędna) • przytrzymaj → usuń',
-          en: 'Tap → add/edit text (line no., elevation) • long-press → remove');
+          pl: 'Dotknij, by dodać lub edytować tekst. Przytrzymaj, by usunąć.',
+          en: 'Tap to add or edit text. Hold to remove.');
     } else if (tool == _Tool.spoolBreak) {
       hint = context.tr(
           pl: 'Postaw na rurze, by podzielić rurociąg na spoole (SP-001…) wysyłane osobno do montażu',
@@ -7471,16 +7480,16 @@ class _SummaryBar extends StatelessWidget {
       // (needed for the CUT take-out), NOT the generic rotate-again
       // behaviour — without this hint the spec dialog feels hidden.
       hint = context.tr(
-          pl: 'Dotknij → umieść • ponownie → wpisz DN/typ (CTE) • przytrzymaj → usuń',
-          en: 'Tap → place • again → enter DN/type (CTE) • long-press → remove');
+          pl: 'Dotknij, by dodać. Dotknij ponownie, by ustawić DN i typ (CTE). Przytrzymaj, by usunąć.',
+          en: 'Tap to place. Tap again to set DN and type (CTE). Hold to remove.');
     } else if (tool == _Tool.tee) {
       hint = context.tr(
-          pl: 'Dotknij → umieść • ponownie → DN przelotu i odgałęzienia (C/M), obrót • przytrzymaj → usuń',
-          en: 'Tap → place • again → run and branch DN (C/M), rotate • long-press → remove');
+          pl: 'Dotknij, by dodać. Dotknij ponownie, by ustawić DN przelotu i odgałęzienia (C/M) lub obrót. Przytrzymaj, by usunąć.',
+          en: 'Tap to place. Tap again to set run and branch DN (C/M) or rotate. Hold to remove.');
     } else {
       hint = context.tr(
-          pl: 'Dotknij → umieść • ponownie → obróć • przytrzymaj → usuń',
-          en: 'Tap → place • again → rotate • long-press → remove');
+          pl: 'Dotknij, by dodać. Dotknij ponownie, by obrócić. Przytrzymaj, by usunąć.',
+          en: 'Tap to place. Tap again to rotate. Hold to remove.');
     }
 
     return Container(
@@ -7567,7 +7576,7 @@ class _SummaryBar extends StatelessWidget {
                 child: Text(hint,
                   key: ValueKey<String>(hint),
                   style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
-                  maxLines: tool == _Tool.elbow90 ? 2 : 1,
+                  maxLines: MediaQuery.sizeOf(context).height > 500 ? 3 : 2,
                   textAlign: TextAlign.center,
                   overflow: TextOverflow.ellipsis),
               ),
@@ -10857,8 +10866,8 @@ class _AxisCompass extends StatelessWidget {
               padding: const EdgeInsets.only(top: 4),
               child: Text(
                 context.tr(
-                  pl: 'Postaw strzałkę N — osie dostaną N/E/↑',
-                  en: 'Place N arrow — axes get N/E/↑',
+                  pl: 'Dodaj strzałkę N, by opisać osie.',
+                  en: 'Add a north arrow to label the axes.',
                 ),
                 style: TextStyle(
                   fontSize: 8,

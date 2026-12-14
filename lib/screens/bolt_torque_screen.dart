@@ -52,7 +52,8 @@ const _kTextMut = kTextMut;
 const _kGold = Color(0xFF75561A);
 
 class BoltTorqueScreen extends StatefulWidget {
-  const BoltTorqueScreen({super.key});
+  const BoltTorqueScreen({super.key, this.initialSize});
+  final String? initialSize;
 
   @override
   State<BoltTorqueScreen> createState() => _BoltTorqueScreenState();
@@ -311,6 +312,13 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
   @override
   void initState() {
     super.initState();
+    final requested = widget.initialSize;
+    if (requested != null && torqueBoltSize(requested) is MetricTorqueBolt) {
+      // A lookup is temporary. Do not overwrite or mix in an old flange preset.
+      _selectSize(requested);
+      _recalculate(persist: false);
+      return;
+    }
     _recalculate(persist: false);
     _loadPrefs().catchError((Object error) {
       debugPrint('bolt torque preferences: $error');

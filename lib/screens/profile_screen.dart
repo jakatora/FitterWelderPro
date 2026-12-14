@@ -984,7 +984,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         '${_firstCtrl.text.trim()} ${_lastCtrl.text.trim()}'.trim();
 
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(context, feedbackId: 'profile',
           title: Text(context.tr(pl: 'Twój profil', en: 'Your profile')),
           actions: const [AppLanguageButton(key: ValueKey('profile-language'))]),
       body: WorkspaceBody(maxWidth: 744, child: _loading

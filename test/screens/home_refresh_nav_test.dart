@@ -1,4 +1,6 @@
 import 'package:cut_list_app/screens/account_screen.dart';
+import 'package:cut_list_app/screens/product_feedback_screen.dart';
+import 'package:cut_list_app/screens/fitter_tools_screen.dart';
 // Ekran główny i pomoc (przegląd G6):
 //   • po powrocie z menu (albo z narzędzia) lista „Ostatnie projekty" i
 //     liczniki są świeże — wcześniej projekt założony przez Monter → Lista
@@ -60,6 +62,62 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
   }
 
+  testWidgets(
+      'brak wyników pozwala zaproponować narzędzie bez kopiowania zapytania',
+      (tester) async {
+    seedFreshInstall();
+    await boot(tester);
+    await search(tester, 'xyzsecret999');
+    await tester.tap(find.text('Zaproponuj narzędzie'));
+    await settle(tester);
+    final form = tester
+        .widget<ProductFeedbackScreen>(find.byType(ProductFeedbackScreen));
+    expect(form.module?.id, 'tool_search');
+    expect(form.initialProblem, isFalse);
+    expect(
+        tester
+            .widget<TextFormField>(find.byType(TextFormField))
+            .controller!
+            .text,
+        isEmpty);
+    await back(tester);
+    expect(find.text('Zaproponuj narzędzie'), findsOneWidget);
+  });
+
+  testWidgets(
+      'zgłoszenie dotyczy aktywnej zakładki, a po powrocie zostają dane',
+      (tester) async {
+    seedFreshInstall();
+    await boot(tester);
+    await search(tester, 'ile waży rura');
+    await tester.tap(find.byKey(const ValueKey('tool-row-pipe_weight')));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(Tab, 'Wstawka'));
+    await settle(tester);
+    final field = find
+        .descendant(
+            of: find.byType(FitterToolsScreen),
+            matching: find.byType(TextField))
+        .hitTestable()
+        .first;
+    await tester.enterText(field, '60,3');
+    await tester.tap(find.byTooltip('Zgłoś błąd lub pomysł'));
+    await settle(tester);
+    final form = tester
+        .widget<ProductFeedbackScreen>(find.byType(ProductFeedbackScreen));
+    expect(form.module?.id, 'insert');
+    expect(form.initialProblem, isTrue);
+    expect(find.byTooltip('Zgłoś błąd lub pomysł'), findsNothing);
+    expect(
+        tester
+            .widget<TextFormField>(find.byType(TextFormField))
+            .controller!
+            .text,
+        isEmpty);
+    await back(tester);
+    expect(tester.widget<TextField>(field).controller!.text, '60,3');
+  });
+
   group('odświeżenie po powrocie', () {
     testWidgets('projekt założony „w menu" widać po powrocie na ekran główny',
         (tester) async {
@@ -96,8 +154,7 @@ void main() {
   });
 
   group('wyszukiwarka: ekrany konta i pomocy', () {
-    testWidgets('„czat" → Czat (przez bramkę imienia i zasad)',
-        (tester) async {
+    testWidgets('„czat" → Czat (przez bramkę imienia i zasad)', (tester) async {
       seedFreshInstall();
       await boot(tester);
       await search(tester, 'czat');
@@ -203,9 +260,9 @@ void main() {
       expect(tester.getSemantics(all),
           isSemantics(isButton: true, isSelected: true));
 
-      final first = find.byKey(ValueKey('help-filter-${kHelpCategories.first.id}'));
-      expect(tester.getSize(first).height,
-          greaterThanOrEqualTo(kMinTapTarget));
+      final first =
+          find.byKey(ValueKey('help-filter-${kHelpCategories.first.id}'));
+      expect(tester.getSize(first).height, greaterThanOrEqualTo(kMinTapTarget));
       expect(tester.getSemantics(first),
           isSemantics(isButton: true, isSelected: false));
       await tester.tap(first);
@@ -221,14 +278,22 @@ void main() {
       expect(find.byTooltip('Wyczyść'), findsOneWidget);
     });
 
-    test('kategoria „Aplikacja i konto": czat, dane, skaner, asystent, '
+    test(
+        'kategoria „Aplikacja i konto": czat, dane, skaner, asystent, '
         'kopia, kontakt', () {
       final app = kHelpCategories.firstWhere((c) => c.id == 'app-account');
       expect(app.title(AppLanguage.pl), 'Aplikacja i konto');
       final tags = app.entries.expand((e) => e.tags).toSet();
-      expect(tags, containsAll(
-          ['czat', 'zgloszenie', 'usun-dane', 'skaner', 'kopia',
-           'kontakt']));
+      expect(
+          tags,
+          containsAll([
+            'czat',
+            'zgloszenie',
+            'usun-dane',
+            'skaner',
+            'kopia',
+            'kontakt'
+          ]));
       for (final e in app.entries) {
         expect(e.question(AppLanguage.pl), isNotEmpty);
         expect(e.answer(AppLanguage.en), isNotEmpty);

@@ -999,7 +999,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
     return DefaultTabController(
       length: 4,
       child: Scaffold(
-        appBar: workshopAppBar(context,
+        appBar: workshopAppBar(context, feedbackId: 'iso_scanner',
           title: Text(_tr('Sprawdź skan', 'Review scan')),
           bottom: TabBar(
             isScrollable: true,

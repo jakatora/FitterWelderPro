@@ -1,17 +1,60 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
+import '../i18n/app_language.dart';
+
+/// Resolve names from the public tool catalog, never from a project title.
+class ToolFeedbackScope extends InheritedWidget {
+  const ToolFeedbackScope(
+      {super.key,
+      required this.label,
+      required this.open,
+      required super.child});
+  final String? Function(BuildContext, String) label;
+  final void Function(BuildContext, String, String) open;
+  @override
+  bool updateShouldNotify(ToolFeedbackScope oldWidget) =>
+      label != oldWidget.label || open != oldWidget.open;
+}
+
+IconButton? toolFeedbackButton(BuildContext context,
+    {String? feedbackId, String Function()? activeTool}) {
+  final scope = context.dependOnInheritedWidgetOfExactType<ToolFeedbackScope>();
+  if (scope == null) return null;
+  final route = ModalRoute.settingsOf(context)?.name;
+  final id = feedbackId ??
+      (route != null && route.startsWith('tool:') ? route.substring(5) : null);
+  if (id == null || scope.label(context, id) == null) return null;
+  return IconButton(
+    key: const ValueKey('tool-feedback'),
+    tooltip: context.tr(
+        pl: 'Zgłoś błąd lub pomysł', en: 'Report an issue or suggest an idea'),
+    icon: const Icon(Icons.feedback_outlined),
+    onPressed: () {
+      // Read the tab at tap time. Swiping tabs need not rebuild the toolbar.
+      final current = activeTool?.call() ?? id;
+      final name = scope.label(context, current);
+      if (name != null) scope.open(context, current, name);
+    },
+  );
+}
+
 /// Keeps a module's name readable when text and toolbar actions compete
 /// for horizontal space. Tabs stay below the title, and every action keeps its
 /// original hit target, tooltip and shortcut.
 AppBar workshopAppBar(
   BuildContext context, {
+  String? feedbackId,
+  String Function()? activeTool,
   Widget? title,
   Widget? leading,
   List<Widget>? actions,
   PreferredSizeWidget? bottom,
   Color? backgroundColor,
 }) {
+  final feedback = toolFeedbackButton(context,
+      feedbackId: feedbackId, activeTool: activeTool);
+  if (feedback != null) actions = [...?actions, feedback];
   final media = MediaQuery.of(context);
   final width = media.size.width - media.padding.horizontal;
   final scale = media.textScaler;

@@ -300,7 +300,7 @@ class _AccountScreenState extends State<AccountScreen> {
   Widget build(BuildContext _) {
     final a = service.account;
     return Scaffold(
-        appBar: workshopAppBar(context,
+        appBar: workshopAppBar(context, feedbackId: 'account',
             title: Text(context.tr(
                 pl: widget.professionalOnly
                     ? 'Profil zawodowy'
@@ -732,7 +732,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
   Widget build(BuildContext context) {
     final title = context.tr(pl: 'Raporty administratora', en: 'Administrator reports');
     return Scaffold(
-      appBar: workshopAppBar(context,title: Text(title), actions: [
+      appBar: workshopAppBar(context, feedbackId: 'account',title: Text(title), actions: [
         if (service.isAdmin)
           IconButton(
             tooltip: context.tr(pl: 'Odśwież raporty', en: 'Refresh reports'),

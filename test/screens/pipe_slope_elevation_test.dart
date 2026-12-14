@@ -34,7 +34,7 @@ void main() {
     await tester.enterText(field('Nachylenie'), '1:150');
     await calculate();
     expect(tester.widget<TextField>(field('Wznios (Rise)', output: true)).controller!.text, '40.0');
-    await tester.tap(find.text('Wznios → Długość'));
+    await tester.tap(find.text('Oblicz długość'));
     await tester.pumpAndSettle();
     await tester.enterText(field('Wznios (Rise)'), '40');
     await calculate();

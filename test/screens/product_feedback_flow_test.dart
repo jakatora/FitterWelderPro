@@ -11,7 +11,58 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('a private report survives failed delivery and reopening; retry uses the same ID', (tester) async {
+  testWidgets(
+      'module feedback includes its name once and keeps the mail category on retry',
+      (tester) async {
+    FeedbackStore.instance.resetForTest();
+    FeedbackConsent.instance.resetForTest();
+    FeedbackUploader.instance.resetForTest();
+    SharedPreferences.setMockInitialValues({});
+    final items = <Map<String, dynamic>>[];
+    final client = MockClient((req) async {
+      items.add((jsonDecode(req.body)['items'] as List).single
+          as Map<String, dynamic>);
+      return items.length == 1
+          ? http.Response('{}', 503)
+          : http.Response('{"accepted":1,"duplicates":0}', 200);
+    });
+    final lang = AppLanguageController(AppLanguage.pl);
+    await tester.pumpWidget(AppLanguageScope(
+        controller: lang,
+        child: MaterialApp(
+            home: ProductFeedbackScreen(
+                module: (id: 'iso_notebook', name: 'Zeszyt ISO'),
+                initialProblem: true,
+                sendReport: (id) => FeedbackUploader.instance
+                    .sendExplicit(id, client: client)))));
+    await tester.pumpAndSettle();
+    expect(find.text('Zeszyt ISO'), findsOneWidget);
+    expect(find.text('Co działa źle?'), findsOneWidget);
+    Future<void> tap(Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.enterText(
+        find.byType(TextFormField), 'Brak kolana. test@example.org');
+    await tap(find.text('Wyślij prywatnie'));
+    expect(items.single['text'], '[Zeszyt ISO]\nBrak kolana. ***');
+    expect(items.single['skill'], 'iso_notebook');
+    expect(items.single['tool'], 'home.problem');
+    await tap(find.text('Pomysł'));
+    await tap(find.byTooltip('Ponów wysyłkę'));
+    expect(items.last, items.first);
+    await tester.enterText(find.byType(TextFormField), 'Dodaj obrót.');
+    await tap(find.text('Wyślij prywatnie'));
+    expect(items.last['text'], '[Zeszyt ISO]\nDodaj obrót.');
+    expect(items.last['tool'], 'home.idea');
+    expect(items.length, 3);
+  });
+
+  testWidgets(
+      'a private report survives failed delivery and reopening; retry uses the same ID',
+      (tester) async {
     FeedbackStore.instance.resetForTest();
     FeedbackConsent.instance.resetForTest();
     FeedbackUploader.instance.resetForTest();
@@ -23,34 +74,46 @@ void main() {
       expect(item['tool'], 'home.problem');
       expect(item['text'], 'Zapis projektu nie działa.');
       ids.add(item['id'] as String);
-      return ids.length == 1 ? http.Response('{}',503) : http.Response('{"accepted":1,"duplicates":0}',200);
+      return ids.length == 1
+          ? http.Response('{}', 503)
+          : http.Response('{"accepted":1,"duplicates":0}', 200);
     });
     final lang = AppLanguageController(AppLanguage.pl);
     Future<void> open() async {
-      await tester.pumpWidget(AppLanguageScope(controller:lang,child:MaterialApp(
-        home:ProductFeedbackScreen(sendReport:(id)=>FeedbackUploader.instance.sendExplicit(id,client:client)))));
+      await tester.pumpWidget(AppLanguageScope(
+          controller: lang,
+          child: MaterialApp(
+              home: ProductFeedbackScreen(
+                  sendReport: (id) => FeedbackUploader.instance
+                      .sendExplicit(id, client: client)))));
       await tester.pumpAndSettle();
     }
+
     await open();
     await tester.tap(find.text('Wyślij prywatnie'));
     await tester.pumpAndSettle();
-    expect(find.text('Wpisz treść zgłoszenia.'),findsOneWidget);
+    expect(find.text('Wpisz treść zgłoszenia.'), findsOneWidget);
     await tester.tap(find.text('Problem'));
-    await tester.enterText(find.byType(TextFormField),'Zapis projektu nie działa.');
+    await tester.enterText(
+        find.byType(TextFormField), 'Zapis projektu nie działa.');
+    await tester.pumpAndSettle();
+    expect(find.text('Wpisz treść zgłoszenia.'), findsNothing);
     await tester.tap(find.text('Wyślij prywatnie'));
     await tester.pumpAndSettle();
-    expect(find.text('Oczekujące na wysłanie'),findsOneWidget);
-    expect(find.text('Zgłoszenie przyjęte'),findsNothing);
+    expect(find.text('Oczekujące na wysłanie'), findsOneWidget);
+    expect(find.text('Zgłoszenie przyjęte'), findsNothing);
     await tester.pumpWidget(const SizedBox());
     await open();
     await tester.tap(find.byTooltip('Ponów wysyłkę'));
     await tester.pumpAndSettle();
-    expect(find.text('Zgłoszenie przyjęte'),findsOneWidget);
-    expect(find.text('Oczekujące na wysłanie'),findsNothing);
-    expect(ids.length,2);
-    expect(ids[1],ids[0]);
+    expect(find.text('Zgłoszenie przyjęte'), findsOneWidget);
+    expect(find.text('Oczekujące na wysłanie'), findsNothing);
+    expect(ids.length, 2);
+    expect(ids[1], ids[0]);
   });
-  testWidgets('reviewing and removing one pending report makes no network request', (tester) async {
+  testWidgets(
+      'reviewing and removing one pending report makes no network request',
+      (tester) async {
     FeedbackStore.instance.resetForTest();
     FeedbackConsent.instance.resetForTest();
     FeedbackUploader.instance.resetForTest();
@@ -62,10 +125,15 @@ void main() {
     });
     final lang = AppLanguageController(AppLanguage.pl);
     Future<void> open() async {
-      await tester.pumpWidget(AppLanguageScope(controller: lang, child: MaterialApp(
-        home: ProductFeedbackScreen(sendReport: (id) => FeedbackUploader.instance.sendExplicit(id, client: client)))));
+      await tester.pumpWidget(AppLanguageScope(
+          controller: lang,
+          child: MaterialApp(
+              home: ProductFeedbackScreen(
+                  sendReport: (id) => FeedbackUploader.instance
+                      .sendExplicit(id, client: client)))));
       await tester.pumpAndSettle();
     }
+
     await open();
     const first = 'Opisy rur na małym ekranie';
     const second = 'Eksport listy projektu';
@@ -81,12 +149,18 @@ void main() {
     await open();
     Future<void> details() async {
       final item = find.text(first);
-      await tester.scrollUntilVisible(item, 180, scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first);
+      await tester.scrollUntilVisible(item, 180,
+          scrollable: find
+              .descendant(
+                  of: find.byType(ListView), matching: find.byType(Scrollable))
+              .first);
       await tester.tap(item);
       await tester.pumpAndSettle();
       expect(find.byType(SelectableText), findsOneWidget);
-      expect(tester.widget<SelectableText>(find.byType(SelectableText)).data, first);
+      expect(tester.widget<SelectableText>(find.byType(SelectableText)).data,
+          first);
     }
+
     await details();
     await tester.tap(find.text('Zamknij'));
     await tester.pumpAndSettle();
@@ -94,8 +168,8 @@ void main() {
     await details();
     await tester.tap(find.text('Usuń z kolejki'));
     await tester.pumpAndSettle();
-    expect((await FeedbackStore.instance.list()).map((item) => item.text), [second]);
+    expect((await FeedbackStore.instance.list()).map((item) => item.text),
+        [second]);
     expect(requests, 2);
   });
-
 }

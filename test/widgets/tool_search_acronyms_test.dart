@@ -3,6 +3,49 @@ import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/widgets/tool_registry.dart';
 
 void main() {
+  test('workshop questions point to their tools and private feedback', () {
+    for (final item in {
+      'ile waży rura': 'pipe_weight',
+      'dwa kolana': 'pipe_route',
+      'rura z dwoma kolanami': 'pipe_route',
+      'ile uciąć z kolana': 'elbow_cut',
+      'gaz do formowania': 'welder_calculators',
+      'jak odczytać PID': 'pid_model',
+      'jaki wolfram': 'tungsten',
+    }.entries) {
+      expect(searchTools(item.key, AppLanguage.pl).first.tool.id, item.value,
+          reason: item.key);
+    }
+    for (final query in ['jak zgłosić błąd', 'zgłoś problem', 'report a bug']) {
+      expect(
+          searchNavEntries(query, AppLanguage.pl).first.id, 'product_feedback');
+    }
+    expect(
+        searchNavEntries('powiadomienia', AppLanguage.pl).first.id, 'activity');
+  });
+  test('size and slope search only carries complete supported input', () {
+    expect(searchTools('moment M20', AppLanguage.pl).single.fields,
+        {'bolt_size': 'M20'});
+    expect(
+        searchTools('M16', AppLanguage.en).single.fields, {'bolt_size': 'M16'});
+    expect(
+        searchTools('średnica DN50', AppLanguage.pl).single.fields, {'dn': 50});
+    expect(searchTools('spadek 1:150', AppLanguage.pl).single.fields,
+        {'slope': '1:150'});
+    for (final q in [
+      'M19',
+      'M-16',
+      'M16.5',
+      'M16 extra',
+      'spadek 1:0',
+      'spadek 1:150.2'
+    ]) {
+      expect(
+          searchTools(q, AppLanguage.pl).every((h) => h.fields.isEmpty), isTrue,
+          reason: q);
+    }
+  });
+
   for (final language in AppLanguage.values) {
     for (final query in ['DN50', 'dn 50', ' DN 50 ', 'Dn100']) {
       test('catalogued size $query reaches its exact row: $language', () {
@@ -34,7 +77,9 @@ void main() {
       expect(ids, contains('dn_mm'));
       expect(ids, isNot(contains('pipe_supports')));
     });
-    test('AI finds the available AI tools without matching stainless: $language', () {
+    test(
+        'AI finds the available AI tools without matching stainless: $language',
+        () {
       final ids = searchTools('AI', language).map((h) => h.tool.id).toList();
       expect(ids, containsAll(['iso_scanner', 'weld_defects']));
       expect(ids, isNot(contains('assistant')));

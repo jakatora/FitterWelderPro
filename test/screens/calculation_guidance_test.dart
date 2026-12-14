@@ -49,7 +49,7 @@ void main() {
   testWidgets('rise-to-length accepts rise and computes the horizontal length',
       (tester) async {
     await tester.pumpWidget(app(const PipeSlopeScreen()));
-    await tap(tester, find.text('Wznios → Długość'));
+    await tap(tester, find.text('Oblicz długość'));
     await enter(tester, 'Wznios (Rise)', '100');
     await enter(tester, 'Nachylenie', '1');
     await tap(tester, find.text('OBLICZ'));
@@ -107,7 +107,7 @@ void main() {
     await enter(tester, 'Wznios (Rise)', '200');
     await tap(tester, find.text('OBLICZ'));
     expect(result(tester, 'Nachylenie'), '2.000');
-    await tap(tester, find.text('Długość → Wznios'));
+    await tap(tester, find.text('Oblicz wznios'));
     expect(result(tester, 'Wznios (Rise)'), isEmpty);
     expect(result(tester, 'Kąt nachylenia'), isEmpty);
   });

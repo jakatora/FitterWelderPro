@@ -248,7 +248,7 @@ void main() {
     await _big(tester);
     await tester.pumpWidget(_app(7));
     await tester.pumpAndSettle();
-    await _pick(tester, 0, 'SS 304L   α = 16.0 ×10⁻⁶ /°C');
+    await _pick(tester, 0, 'SS 304L   α = 16.0 ×10^(-6) /°C');
     await _enter(tester, 'Długość rurociągu L (m)', '50');
     await _enter(tester, 'ΔT (°C)', '100');
     expect(find.text('80.0 mm'), findsOneWidget);

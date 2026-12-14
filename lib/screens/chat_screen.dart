@@ -158,7 +158,7 @@ class _ChatScreenState extends State<ChatScreen> {
     );
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(context, feedbackId: 'chat',
         backgroundColor: colors.surface,
         title: Text(context.tr(pl: 'Czat', en: 'Chat')),
         actions: [
@@ -267,7 +267,7 @@ class _ChatComingSoon extends StatelessWidget {
     final actionColor = colors.brightness == Brightness.dark ? _kAccent : colors.primary;
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(context, feedbackId: 'chat',
         backgroundColor: colors.surface,
         title: ListenableBuilder(
             listenable: AccountService.instance,
@@ -1258,7 +1258,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
     ];
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(context, feedbackId: 'chat',
         backgroundColor: colors.surface,
         title: Row(
           children: [

@@ -12,7 +12,8 @@ import '../widgets/number_field.dart';
 import '../widgets/field_caption.dart';
 
 class PipeSlopeScreen extends StatefulWidget {
-  const PipeSlopeScreen({super.key});
+  const PipeSlopeScreen({super.key, this.initialSlope});
+  final String? initialSlope;
 
   @override
   State<PipeSlopeScreen> createState() => _PipeSlopeScreenState();
@@ -24,7 +25,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
   String _mode = 'length_to_rise';
 
   final _lengthController = TextEditingController();
-  final _slopeController = TextEditingController();
+  late final _slopeController = TextEditingController(text: widget.initialSlope);
   final _riseController = TextEditingController();
 
   final _angleController = TextEditingController();
@@ -367,11 +368,11 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
     final modes = [
       (
         'length_to_rise',
-        context.tr(pl: 'Długość → Wznios', en: 'Length → Rise')
+        context.tr(pl: 'Oblicz wznios', en: 'Calculate rise')
       ),
       (
         'rise_to_length',
-        context.tr(pl: 'Wznios → Długość', en: 'Rise → Length')
+        context.tr(pl: 'Oblicz długość', en: 'Calculate length')
       ),
       ('slope_from_lr', context.tr(pl: 'Wyznacz %', en: 'Find slope %')),
     ];
