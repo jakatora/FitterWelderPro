@@ -1351,6 +1351,10 @@ class _PressureConverterTabState extends State<_PressureConverterTab>
   bool get wantKeepAlive => true;
   final _valCtrl = TextEditingController();
   String _fromUnit = 'bar';
+  String? get _targetUnit {
+    final target = widget.history?['to'];
+    return target == _fromUnit ? null : target;
+  }
 
   // mbar i słupy wody — tak podaje się ciśnienie formowania i korków purge.
   // Wartości umowne: 1 mmH₂O = 9,80665 Pa; 1 inH₂O = 25,4 mmH₂O = 249,08891 Pa
@@ -1368,7 +1372,10 @@ class _PressureConverterTabState extends State<_PressureConverterTab>
     _fromUnit = widget.history?['from'] ?? _fromUnit;
     _startHistory('pressure', {
       'value': _valCtrl,
-    }, widget.history, _calc, extra: () => {'from': _fromUnit});
+    }, widget.history, _calc, extra: () => {
+      'from': _fromUnit,
+      if (_targetUnit case final target?) 'to': target,
+    });
   }
 
   @override
@@ -1387,11 +1394,9 @@ class _PressureConverterTabState extends State<_PressureConverterTab>
       if (values == null) return;
       _results = {};
       for (final e in values.entries) {
-        final rounded = e.value.toStringAsFixed(e.key == 'Pa' ? 0 : 4);
-        final relativeError = e.value == 0 ? 0 : (double.parse(rounded) / e.value - 1).abs();
-        _results![e.key] = relativeError > 0.0001 || (e.key == _fromUnit && double.parse(rounded) != v)
-            ? _precise(e.key == _fromUnit ? v : e.value, places: 10)
-            : rounded;
+        final source = e.key == _fromUnit;
+        _results![e.key] = formatWelderPressure(source ? v : e.value, e.key,
+            source: source);
       }
     });
   }
@@ -1446,7 +1451,12 @@ class _PressureConverterTabState extends State<_PressureConverterTab>
       if (_valCtrl.text.isNotEmpty && _results == null)
         _ErrBox(_tr('Sprawdź wartość ciśnienia.', 'Check the pressure value.')),
       if (_results != null) _ResultCard(rows: [
-        for (final e in _results!.entries) _RRow(e.key, e.value, primary: e.key == _fromUnit),
+        if (_targetUnit case final unit?)
+          _RRow(unit, _results![unit]!, primary: true),
+        for (final e in _results!.entries)
+          if (e.key != _targetUnit)
+            _RRow(e.key, e.value,
+                primary: _targetUnit == null && e.key == _fromUnit),
       ]),
       const _Disclaimer(),
     ],

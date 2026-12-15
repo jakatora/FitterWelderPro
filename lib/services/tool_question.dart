@@ -1,3 +1,5 @@
+import 'workshop_search.dart';
+
 // Local shortcuts for common questions. Only a clear target (not a stock
 // angle, diameter or range) may be transferred into a calculator.
 typedef ToolQuestion = ({String id, Map<String, Object?> fields});
@@ -30,6 +32,8 @@ final _questions = <String, RegExp>{
 };
 
 ToolQuestion? matchToolQuestion(String raw, String normalized) {
+  final calculation = parseWorkshopInput(raw);
+  if (calculation != null) return calculation;
   if (const {
     'co oznacza p',
     'co znaczy p',

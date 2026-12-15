@@ -1785,7 +1785,7 @@ class _PipeWeightTabState extends State<_PipeWeightTab>
   final _t = TextEditingController();
   final _l = TextEditingController(text: '1000');
   final _qty = TextEditingController(text: '1');
-  PipeMaterial _mat = PipeMaterial.ss316;
+  PipeMaterial? _mat = PipeMaterial.ss316;
 
   double? _kgm;
   double? _lengthMm;
@@ -1807,7 +1807,7 @@ class _PipeWeightTabState extends State<_PipeWeightTab>
             'wall': _t.text,
             'length': _l.text,
             'qty': _qty.text,
-            'material': _mat.name,
+            'material': _mat!.name,
           }));
     final f = widget.history;
     if (f == null) return;
@@ -1815,7 +1815,7 @@ class _PipeWeightTabState extends State<_PipeWeightTab>
     _t.text = f['wall']!;
     _l.text = f['length']!;
     _qty.text = f['qty']!;
-    _mat = PipeMaterial.values.byName(f['material']!);
+    _mat = PipeMaterial.values.asNameMap()[f['material']];
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _calc();
     });
@@ -1871,7 +1871,9 @@ class _PipeWeightTabState extends State<_PipeWeightTab>
             'Enter the length of one piece or clear the piece count.');
         return;
       }
-      final result = pipeWeight(odMm: od, wallMm: t, material: _mat,
+      final material = _mat;
+      if (material == null) return;
+      final result = pipeWeight(odMm: od, wallMm: t, material: material,
           lengthMm: length, quantity: quantity);
       if (result == null) {
         _error = _tr('Wynik poza zakresem. Sprawdź wymiary, długość i ilość.',
@@ -1886,6 +1888,30 @@ class _PipeWeightTabState extends State<_PipeWeightTab>
     });
   }
 
+  Widget _pipeSection() {
+    final od = parseDecimal(_od.text);
+    final wall = parseDecimal(_t.text);
+    if (od == null || wall == null || wall <= 0 || od <= 2 * wall) {
+      return const FitterMeasurementDiagram(FitterMeasurement.pipeMass);
+    }
+    final inside = od - 2 * wall;
+    final value = inside < 0.000001 || inside >= 1e12
+        ? inside.toStringAsPrecision(6)
+        : inside.toStringAsFixed(6).replaceFirst(RegExp(r'\.?0+$'), '');
+    return Column(children: [
+      FitterMeasurementDiagram(FitterMeasurement.pipeMass,
+          pipeWallRatio: wall / od),
+      Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Text(_tr(
+          "Średnica wewnętrzna ≈ ${value.replaceAll('.', ',')} mm",
+          'Inside diameter ≈ $value mm',
+        ), key: const ValueKey('pipe-inside-diameter'),
+            style: Theme.of(context).textTheme.titleSmall),
+      ),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) => ListView(
         padding: EdgeInsets.fromLTRB(
@@ -1893,16 +1919,22 @@ class _PipeWeightTabState extends State<_PipeWeightTab>
         children: [
           _SectionTitle(_tr('Ciężar rury', 'Pipe weight')),
           _SectionDesc(_tr(
-            'm = ρ × π × (OD − t) × t   [kg/m]\n'
-                'ρ: SS 316/316L 8 000 · SS 304/304L 7 900 kg/m³ (EN 10088-1) · CS 7 850 · Al 2 700',
-            'm = ρ × π × (OD − t) × t   [kg/m]\n'
-                'ρ: SS 316/316L 8,000 · SS 304/304L 7,900 kg/m³ (EN 10088-1) · CS 7,850 · Al 2,700',
+            'OD to średnica zewnętrzna rury. Jeśli znasz DN, odczytaj OD z tabeli DN/OD.',
+            'OD is the outside diameter. For nominal sizes use the DN/OD table.',
           )),
-          const FitterMeasurementDiagram(FitterMeasurement.pipeMass),
+          _pipeSection(),
+          if (_mat == null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Text(_tr('Wybierz materiał, aby obliczyć masę.',
+                  'Select a material to calculate the weight.'),
+                  style: Theme.of(context).textTheme.titleSmall),
+            ),
           DropdownButtonFormField<PipeMaterial>(
             key: ValueKey(_mat),
             initialValue: _mat,
             isExpanded: true,
+            hint: Text(_tr('Wybierz', 'Select')),
             decoration: InputDecoration(labelText: _tr('Materiał', 'Material')),
             selectedItemBuilder: (_) => [
               const Text('SS 316/316L'),
@@ -1929,7 +1961,7 @@ class _PipeWeightTabState extends State<_PipeWeightTab>
                       'Al (aluminium) 2,700 kg/m³'))),
             ],
             onChanged: (v) {
-              setState(() => _mat = v ?? PipeMaterial.ss316);
+              setState(() => _mat = v);
               _calc();
             },
           ),
@@ -1992,6 +2024,24 @@ class _PipeWeightTabState extends State<_PipeWeightTab>
               ],
             ]),
           if (_error != null) _ErrorText(_error!),
+          const SizedBox(height: 8),
+          ExpansionTile(
+            key: const ValueKey('weight-formula'),
+            tilePadding: EdgeInsets.zero,
+            title: Text(_tr('Wzór i gęstości', 'Formula and densities')),
+            children: [
+              _SectionDesc(_tr(
+                'Masa 1 m = ρ × π × (OD − t) × t / 1 000 000\n'
+                'OD i t w mm.\nGęstość ρ w kg/m³.\n'
+                'SS 316/316L · 8 000\nSS 304/304L · 7 900\n'
+                'CS · 7 850\nAl · 2 700',
+                'Mass of 1 m = ρ × π × (OD − t) × t / 1 000 000\n'
+                'OD and t in mm.\nDensity ρ in kg/m³.\n'
+                'SS 316/316L · 8,000\nSS 304/304L · 7,900\n'
+                'CS · 7,850\nAl · 2,700',
+              )),
+            ],
+          ),
         ],
       );
 }

@@ -21,6 +21,19 @@ Map<String, double>? convertWelderPressure(double value, String from) {
       : null;
 }
 
+/// Same rounding on the search card, in history and in the converter.
+/// Keep added precision when the normal display would materially change a value.
+String formatWelderPressure(double value, String unit, {bool source = false}) {
+  final rounded = value.toStringAsFixed(unit == 'Pa' ? 0 : 4);
+  final displayed = double.parse(rounded);
+  final error = value == 0 ? 0 : (displayed / value - 1).abs();
+  if (error <= 0.0001 && (!source || displayed == value)) return rounded;
+  if (value.abs() >= 1e12 || value.abs() < 0.000001) {
+    return value.toStringAsExponential(6);
+  }
+  return value.toStringAsFixed(10).replaceFirst(RegExp(r'\.?0+$'), '');
+}
+
 class PressureCalculatorInput {
   static const keys = {'value', 'from'};
   PressureCalculatorInput._(this.value, this.from, this.results);

@@ -82,7 +82,33 @@ class ToolRow extends StatelessWidget {
       this.showSection = false,
       this.fields = const {}});
 
+  String? _preview(BuildContext context) {
+    final calculation = searchCalculation(tool, fields);
+    if (calculation != null) {
+      return context.tr(pl: calculation.pl, en: calculation.en);
+    }
+    if (needsPipeMaterial(tool, fields)) {
+      final count = fields['qty'] == '' ? '' : "${fields['qty']} × ";
+      final length = fields['length'] == '' ? '' : " · $count${fields['length']} mm";
+      final size = "${fields['od']} × ${fields['wall']} mm$length";
+      return context.tr(
+        pl: "${size.replaceAll('.', ',')} · Wybierz materiał",
+        en: '$size · Choose material',
+      );
+    }
+    return null;
+  }
+
   String _description(BuildContext context) {
+    if (tool.id == 'pipe_weight' && showSection) {
+      return context.tr(
+        pl: 'Podaj OD × ściankę, np. 60,3 × 2 mm',
+        en: 'Enter OD × wall, e.g. 60.3 × 2 mm',
+      );
+    }
+    if (tool.id == 'welder_calculators' && fields['tab'] == 'pressure') {
+      return context.tr(pl: 'Przelicz ciśnienie', en: 'Convert pressure');
+    }
     final tag = fields['guide'];
     final angle = fields['angle'];
     if (tool.id == 'pid_model' && tag is String) {
@@ -99,6 +125,7 @@ class ToolRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final preview = _preview(context);
     return ListenableBuilder(
       listenable: ToolUsageStore.instance,
       builder: (context, _) {
@@ -126,60 +153,81 @@ class ToolRow extends StatelessWidget {
                       const BoxConstraints(minHeight: kToolRowMinHeight),
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
-                    child: Row(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        _IconBox(icon: tool.icon, color: tool.color, size: 38),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              if (showSection)
-                                Text(
-                                  tool.section.label(context).toUpperCase(),
-                                  style: const TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 1.1,
-                                    color: kTextMut,
+                        Row(
+                          children: [
+                            _IconBox(icon: tool.icon, color: tool.color, size: 38),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  if (showSection)
+                                    Text(
+                                      tool.section.label(context).toUpperCase(),
+                                      style: const TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 1.1,
+                                        color: kTextMut,
+                                      ),
+                                    ),
+                                  Text(
+                                    fields['tab'] == 'pressure'
+                                        ? _description(context)
+                                        : tool.title(context),
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w600,
+                                      color: kText,
+                                    ),
                                   ),
-                                ),
-                              Text(
-                                tool.title(context),
-                                style: const TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w600,
-                                  color: kText,
-                                ),
+                                  if (preview == null) ...[
+                                  const SizedBox(height: 2),
+                                  // Jedna linia: menu ma być zwarte, a tytuł
+                                  // sam mówi, co to za narzędzie.
+                                  Text(
+                                    _description(context),
+                                    maxLines: MediaQuery.sizeOf(context).width < 400
+                                        ? 2
+                                        : 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      color: kTextSec,
+                                      height: 1.3,
+                                    ),
+                                  ),
+                                  ],
+                                ],
                               ),
-                              const SizedBox(height: 2),
-                              // Jedna linia: menu ma być zwarte, a tytuł
-                              // sam mówi, co to za narzędzie.
-                              Text(
-                                _description(context),
-                                maxLines: MediaQuery.sizeOf(context).width < 400
-                                    ? 2
-                                    : 1,
-                                overflow: TextOverflow.ellipsis,
+                            ),
+                            IconButton(
+                              key: ValueKey('pin-${tool.id}'),
+                              tooltip: _pinHint(context, pinned),
+                              onPressed: () => toggleToolPin(context, tool),
+                              isSelected: pinned,
+                              icon: const Icon(Icons.push_pin_outlined, size: 19, color: kTextSec),
+                              selectedIcon: const Icon(Icons.push_pin,
+                                  size: 19, color: kGold),
+                            ),
+                          ],
+                        ),
+                        if (preview != null)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(2, 6, 8, 4),
+                            child: Text(preview.replaceAllMapped(
+                                RegExp(r'(\d) (kg|mm|MPa|kPa|Pa|psi|bar|mbar|atm)\b'),
+                                (m) => '${m[1]}\u00a0${m[2]}'),
+                                key: const ValueKey('tool-query-preview'),
                                 style: const TextStyle(
-                                  fontSize: 12.5,
-                                  color: kTextSec,
-                                  height: 1.3,
-                                ),
-                              ),
-                            ],
+                                    color: kArc, fontSize: 15,
+                                    height: 1.4, fontWeight: FontWeight.w600)),
                           ),
-                        ),
-                        IconButton(
-                          key: ValueKey('pin-${tool.id}'),
-                          tooltip: _pinHint(context, pinned),
-                          onPressed: () => toggleToolPin(context, tool),
-                          isSelected: pinned,
-                          icon: const Icon(Icons.push_pin_outlined, size: 19, color: kTextSec),
-                          selectedIcon: const Icon(Icons.push_pin,
-                              size: 19, color: kGold),
-                        ),
                       ],
                     ),
                   ),

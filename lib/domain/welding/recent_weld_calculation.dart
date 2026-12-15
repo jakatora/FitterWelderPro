@@ -59,12 +59,21 @@ WeldPreview? welderPreview(Map<String, String> f) {
   try {
     switch (f['tab']) {
       case 'pressure':
-        if (f.keys.join(' ') != 'from tab value') return null;
-        final pressure = PressureCalculatorInput.fromFields(
-            {...f, 'value': parseDecimal(f['value'])});
-        final target = f['from'] == 'bar' ? 'psi' : 'bar';
-        final text =
-            "${f['value']} ${f['from']} ≈ ${_display(pressure.results[target]!, 6)} $target";
+        if (!{'from tab value', 'from tab to value'}.contains(f.keys.join(' '))) {
+          return null;
+        }
+        final pressure = PressureCalculatorInput.fromFields({
+          'tab': 'pressure', 'from': f['from'], 'value': parseDecimal(f['value'])
+        });
+        final target = f['to'] ?? (f['from'] == 'bar' ? 'psi' : 'bar');
+        if (target == f['from'] || !pressure.results.containsKey(target)) {
+          return null;
+        }
+        final display = formatWelderPressure(pressure.results[target]!, target);
+        final compact = display.contains('.') && !display.contains('e')
+            ? display.replaceFirst(RegExp(r'\.?0+$'), '')
+            : display;
+        final text = "${f['value']} ${f['from']} ≈ $compact $target";
         return (en: text, pl: text);
       case 'purge':
         if (f.length != PurgeCalculatorInput.keys.length + 1 ||

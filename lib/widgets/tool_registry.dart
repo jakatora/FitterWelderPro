@@ -2802,6 +2802,21 @@ List<ToolSpec> resolveTools(Iterable<String> ids, {int? limit}) {
 
 // ─── Otwieranie ─────────────────────────────────────────────────────────────
 
+/// Use the same input validation and recalculation for typed questions and
+/// saved calculations. A pipe with no material is a form, never a result.
+CalculationRecord? searchCalculation(ToolSpec tool, Map<String, Object?> fields) {
+  if (fields.isEmpty || !{'pipe_slope','pipe_weight','welder_calculators'}.contains(tool.id) ||
+      fields.values.any((v) => v is! String)) {
+    return null;
+  }
+  return CalculationRecord.create(tool.id, Map<String, String>.from(fields));
+}
+
+bool needsPipeMaterial(ToolSpec tool, Map<String, Object?> fields) =>
+    tool.id == 'pipe_weight' && fields['material'] == '' &&
+    fields.values.every((v) => v is String) &&
+    ['od','wall','length','qty'].every(fields.containsKey);
+
 /// Otwiera narzędzie: zapisuje je w „ostatnio używanych", a jeśli narzędzie
 /// wysyła dane na serwer — najpierw przepuszcza przez bramkę imienia i zasad.
 Future<void> openTool(BuildContext context, ToolSpec tool,
@@ -2809,7 +2824,9 @@ Future<void> openTool(BuildContext context, ToolSpec tool,
     CalculationRecord? calculation,
     bool replace = false}) async {
   if (calculation != null && tool.id != calculation.tool) return;
-  final origin = calculation == null ? null : LocalRecordSession.capture();
+  final input = calculation ?? searchCalculation(tool, fields);
+  final partialWeight = needsPipeMaterial(tool, fields);
+  final origin = input == null && !partialWeight ? null : LocalRecordSession.capture();
   if (tool.needsAccount) {
     final ok = await ensureCommunityAccess(context);
     if (!ok || !context.mounted) return;
@@ -2826,24 +2843,26 @@ Future<void> openTool(BuildContext context, ToolSpec tool,
       restartOnAccountChange:
           origin == null && (tool.id != 'saddle_template' || fields.isEmpty),
       builder: (context, _) => switch (tool.id) {
-        'heat_input' when calculation != null =>
-          HeatInputScreen(history: calculation.fields),
-        'welder_calculators' when calculation != null =>
+        'heat_input' when input != null =>
+          HeatInputScreen(history: input.fields),
+        'welder_calculators' when input != null =>
           WelderToolsScreen(
-            initialTab: switch (calculation.fields['tab']) {
+            initialTab: switch (input.fields['tab']) {
               'purge' => WelderToolsScreen.tabPurge,
               'pressure' => WelderToolsScreen.tabPressure,
               _ => WelderToolsScreen.tabGas,
             },
-            history: calculation.fields,
+            history: input.fields,
           ),
-        'pipe_slope' when calculation != null =>
-          PipeSlopeScreen(history: calculation.fields),
-        'pipe_weight' || 'elbow_cut' when calculation != null =>
+        'pipe_slope' when input != null =>
+          PipeSlopeScreen(history: input.fields),
+        'pipe_weight' || 'elbow_cut' when input != null =>
           FitterToolsScreen(
             initialTab: tool.id == 'pipe_weight' ? 5 : 1,
-            history: calculation.fields,
+            history: input.fields,
           ),
+        'pipe_weight' when partialWeight =>
+          FitterToolsScreen(initialTab: 5, history: Map<String, String>.from(fields)),
         'saddle_template' when fields['header_od'] is String &&
             fields['branch_od'] is String =>
           SaddleTemplateScreen(

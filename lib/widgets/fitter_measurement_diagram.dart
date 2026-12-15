@@ -26,9 +26,10 @@ enum FitterMeasurement {
 class FitterMeasurementDiagram extends StatelessWidget {
   const FitterMeasurementDiagram(this.measurement,
       {super.key, this.doubleBevel = false, this.branchAngle = 90,
-      this.elbowBase = 90, this.elbowTarget});
+      this.elbowBase = 90, this.elbowTarget, this.pipeWallRatio});
   final double elbowBase;
   final double? elbowTarget;
+  final double? pipeWallRatio;
   final FitterMeasurement measurement;
   final bool doubleBevel;
   final double branchAngle;
@@ -88,6 +89,7 @@ class FitterMeasurementDiagram extends StatelessWidget {
           branchAngle: branchAngle,
           elbowBase: elbowBase,
           elbowTarget: elbowTarget,
+          pipeWallRatio: pipeWallRatio,
           english: context.language == AppLanguage.en,
           outline: colors.onSurfaceVariant,
           wall: colors.surfaceContainerHighest,
@@ -110,6 +112,7 @@ class _MeasurementPainter extends CustomPainter {
     required this.branchAngle,
     required this.elbowBase,
     required this.elbowTarget,
+    required this.pipeWallRatio,
     required this.english,
     required this.outline,
     required this.wall,
@@ -121,6 +124,7 @@ class _MeasurementPainter extends CustomPainter {
   final bool doubleBevel, english;
   final double elbowBase;
   final double? elbowTarget;
+  final double? pipeWallRatio;
   final double branchAngle;
   final Color outline, wall, dimension, background;
   final TextStyle textStyle;
@@ -270,15 +274,16 @@ class _MeasurementPainter extends CustomPainter {
         const c = Offset(145, 50);
         canvas.drawCircle(c, 34, _solid(wall));
         canvas.drawCircle(c, 34, _line(outline));
-        canvas.drawCircle(c, 23, _solid(background));
-        canvas.drawCircle(c, 23, _line(outline));
+        final inner = pipeWallRatio == null ? 23.0 : 34.0 - 68 * pipeWallRatio!;
+        canvas.drawCircle(c, inner, _solid(background));
+        canvas.drawCircle(c, inner, _line(outline));
         _extension(canvas, const Offset(111, 50), const Offset(111, 95));
         _extension(canvas, const Offset(179, 50), const Offset(179, 95));
         _measure(canvas, const Offset(111, 92), const Offset(179, 92), 'OD',
             Offset.zero);
         _lineBetween(
-            canvas, const Offset(168, 50), const Offset(179, 50), dimension, 3);
-        _leader(canvas, const Offset(174, 49), const Offset(207, 30), 't');
+            canvas, Offset(145 + inner, 50), const Offset(179, 50), dimension, 3);
+        _leader(canvas, Offset(145 + (inner + 34) / 2, 49), const Offset(207, 30), 't');
       case FitterMeasurement.bevel:
         const left = Offset(148, 0), right = Offset(170, 0);
         final upperLand = doubleBevel ? 46.0 : 63.0,
@@ -436,6 +441,7 @@ class _MeasurementPainter extends CustomPainter {
       branchAngle != old.branchAngle ||
       elbowBase != old.elbowBase ||
       elbowTarget != old.elbowTarget ||
+      pipeWallRatio != old.pipeWallRatio ||
       english != old.english ||
       outline != old.outline ||
       wall != old.wall ||
