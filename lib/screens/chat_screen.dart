@@ -481,6 +481,28 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
   int _messageRequestSequence = 0;
   int _lastAppliedMessageRequest = 0;
   bool _pollFailed = false;
+  final _postGone = ValueNotifier(false);
+
+  bool _retireThread(Object error) {
+    if (widget.post == null || error is! ApiException || error.statusCode != 404) {
+      return false;
+    }
+    _postGone.value = true;
+    setState(() {
+      _lastAppliedMessageRequest = ++_messageRequestSequence;
+      _messages.clear();
+      _seenKeys.clear();
+      _updateQuestion(null);
+      _retrySend = null;
+      _pendingText = null;
+      _pendingKey = null;
+      _pendingAccount = null;
+      _pendingRevision = null;
+      _polling = _sending = _loading = false;
+    });
+    return true;
+  }
+
   bool _retentionConfirmed = false;
   BoardQuestion? _question;
   bool _choosingAnswer = false;
@@ -566,6 +588,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
       _ctrl.clear();
     }
     if (revision == _observedAccountRevision) return;
+    if (_postGone.value) _ctrl.clear();
     _observedAccountRevision = revision;
     _copyFeedback?.cancel();
     _copyFeedback = null;
@@ -676,6 +699,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _copyFeedback?.cancel();
+    _postGone.dispose();
     _observedAccount.removeListener(_onAccountChanged);
     _poller?.cancel();
     _scroll.removeListener(_onScroll);
@@ -696,6 +720,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
   }
 
   Future<void> _refresh({bool initial = false}) async {
+    if (_postGone.value) return;
     final request = ++_messageRequestSequence;
     final before = _messages.map(_keyOf).toSet();
     if (mounted) setState(() => _polling = true);
@@ -744,12 +769,8 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
       }
     } catch (e) {
       if (!mounted || request < _lastAppliedMessageRequest) return;
+      if (_retireThread(e)) return;
       setState(() {
-        if (widget.post != null && e is ApiException && e.statusCode == 404) {
-          _messages.clear();
-          _seenKeys.clear();
-          _updateQuestion(null);
-        }
         _error = e.toString();
         _loading = false;
         _polling = false;
@@ -773,7 +794,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
   }
 
   Future<void> _pollDelta() async {
-    if (!mounted) return;
+    if (!mounted || _postGone.value) return;
     // P1-42 — empty-room first-message: if we have no messages yet, do a
     // full refresh instead of bailing. Otherwise the first post ever made
     // to a brand-new room is invisible until the user pulls-to-refresh.
@@ -854,13 +875,8 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
       }
      } catch (error) {
       if (mounted && request >= _lastAppliedMessageRequest) {
+        if (_retireThread(error)) return;
         setState(() {
-          if (widget.post != null && error is ApiException && error.statusCode == 404) {
-            _messages.clear();
-            _seenKeys.clear();
-            _updateQuestion(null);
-            _error = context.tr(pl:'Wpis jest już niedostępny.',en:'This post is no longer available.');
-          }
           _polling = false;
           _pollFailed = true;
         });
@@ -974,7 +990,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
       ))));
       return;
     }
-    if (_sending) return;
+    if (_sending || _postGone.value) return;
     setState(() {
       _sending = true;
       _retrySend = null;
@@ -997,7 +1013,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
     try {
       final msg = await ChatService.instance
           .postMessage(room: widget.room.id, text: text, idempotencyKey: key);
-      if (!mounted) return;
+      if (!mounted || _postGone.value) return;
       if (!identical(AccountService.instance, account) ||
           account.sessionRevision != accountRevision) {
         throw StateError('Account changed while sending');
@@ -1056,6 +1072,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
         ))));
         return;
       }
+      if (_postGone.value || _retireThread(e)) return;
       // Map the most common reasons (rate limit, banned text, rejected
       // install secret) to actionable messages; everything else falls
       // through to a generic retry hint.
@@ -1181,10 +1198,10 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
       ),
     );
 
-    if (!mounted || action == null || revision != _observedAccountRevision) return;
+    if (!mounted || _postGone.value || action == null || revision != _observedAccountRevision) return;
     if (action == 'translate') {
       if (_visibleMessages.contains(m) || identical(m, _pickedReply)) {
-        await showMessageGlossary(context, m);
+        await showMessageGlossary(context, m, unavailable: _postGone);
       }
       return;
     }
@@ -1348,6 +1365,30 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
     final name = context.language == AppLanguage.pl
         ? widget.room.namePl
         : widget.room.nameEn;
+    if (_postGone.value) {
+      return Scaffold(
+        appBar: workshopAppBar(context, title: Text(name)),
+        body: SafeArea(child: WorkspaceBody(maxWidth: 560, child: ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            Text(context.tr(pl: 'Wpis jest już niedostępny.',en: 'This post is no longer available.'),
+              style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 12),
+            Text(context.tr(pl: 'Nie można dodać komentarza.',en: 'Comments are closed.')),
+            if (_ctrl.text.trim().isNotEmpty) ...[
+              const SizedBox(height: 20),
+              Text(context.tr(pl: 'Możesz skopiować swój tekst przed wyjściem.',
+                  en: 'You can copy your text before leaving.')),
+              const SizedBox(height: 8),
+              SelectableText(_ctrl.text, style: Theme.of(context).textTheme.bodyLarge),
+            ],
+            const SizedBox(height: 24),
+            FilledButton(onPressed: () => Navigator.pop(context),
+              child: Text(context.tr(pl: 'Wróć',en: 'Go back'))),
+          ],
+        ))),
+      );
+    }
     final picked = _pickedReply;
     final selectedOnly = _answerOnly && picked != null;
     final visibleMessages = selectedOnly ? [picked] : _visibleMessages;
@@ -1364,7 +1405,30 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
           if (widget.post case final post? when !_pollFailed)
             ListTile(dense:true, title:Text(post.nickname,maxLines:1,overflow:TextOverflow.ellipsis),
               subtitle:Text(post.text.isEmpty && post.hasPhoto ? context.tr(pl: 'Zdjęcie', en: 'Photo') : post.text,maxLines:1,overflow:TextOverflow.ellipsis),
-              onTap:()=>showDialog<void>(context:context,builder:(c)=>AlertDialog(title:Text(post.nickname),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[if(post.hasPhoto) _BoardPhoto(post.id),if(post.text.isNotEmpty) SelectableText(post.text)])),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:Text(MaterialLocalizations.of(c).closeButtonLabel))]))),
+              onTap: () => showDialog<void>(
+                context: context,
+                useRootNavigator: false,
+                builder: (dialog) => ValueListenableBuilder<bool>(
+                  valueListenable: _postGone,
+                  builder: (context, gone, _) => AlertDialog(
+                    title: gone ? null : Text(post.nickname),
+                    content: SingleChildScrollView(
+                      child: gone
+                          ? Text(context.tr(pl: 'Wpis jest już niedostępny.', en: 'This post is no longer available.'))
+                          : Column(mainAxisSize: MainAxisSize.min, children: [
+                              if (post.hasPhoto) _BoardPhoto(post.id),
+                              if (post.text.isNotEmpty) SelectableText(post.text),
+                            ]),
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(dialog),
+                        child: Text(context.tr(pl: 'Zamknij', en: 'Close')),
+                      ),
+                    ],
+                  ),
+                ),
+              )),
           if (_pollFailed && _messages.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),

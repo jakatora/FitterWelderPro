@@ -11,8 +11,8 @@ import '../widgets/workshop_app_bar.dart';
 import '../widgets/workspace_body.dart';
 
 /// The source is never used as a search history entry, route name or network payload.
-Future<void> showMessageGlossary(
-    BuildContext context, ChatMessage message) async {
+Future<void> showMessageGlossary(BuildContext context, ChatMessage message,
+    {ValueNotifier<bool>? unavailable}) async {
   final account = AccountService.instance;
   final revision = account.sessionRevision;
   if (message.text.trim().isEmpty || _hidden(message)) return;
@@ -20,7 +20,10 @@ Future<void> showMessageGlossary(
       context,
       MaterialPageRoute(
           builder: (_) => _MessageGlossary(
-              message: message, account: account, revision: revision)));
+              message: message,
+              account: account,
+              revision: revision,
+              unavailable: unavailable)));
 }
 
 bool _hidden(ChatMessage message) =>
@@ -29,7 +32,11 @@ bool _hidden(ChatMessage message) =>
 
 class _MessageGlossary extends StatefulWidget {
   const _MessageGlossary(
-      {required this.message, required this.account, required this.revision});
+      {required this.message,
+      required this.account,
+      required this.revision,
+      this.unavailable});
+  final ValueNotifier<bool>? unavailable;
   final ChatMessage message;
   final AccountService account;
   final int revision;
@@ -46,6 +53,7 @@ class _MessageGlossaryState extends State<_MessageGlossary> {
 
   bool get hidden =>
       unavailable ||
+      widget.unavailable?.value == true ||
       widget.revision != widget.account.sessionRevision ||
       !identical(widget.account, AccountService.instance) ||
       _hidden(widget.message);
@@ -54,6 +62,7 @@ class _MessageGlossaryState extends State<_MessageGlossary> {
   void initState() {
     super.initState();
     widget.account.addListener(check);
+    widget.unavailable?.addListener(check);
     blocks = BlockedUsers.instance.changes.listen((_) => check());
     reports = ReportedMessages.instance.reports.listen((_) => check());
   }
@@ -65,6 +74,7 @@ class _MessageGlossaryState extends State<_MessageGlossary> {
   @override
   void dispose() {
     widget.account.removeListener(check);
+    widget.unavailable?.removeListener(check);
     blocks.cancel();
     reports.cancel();
     super.dispose();

@@ -20,6 +20,7 @@ void main() {
       'Kugelhahn DN50, Rohrbogen, Flansch. Die Naht ist bereit zur Abnahme.';
   final calls = <http.Request>[];
   String body = post;
+  bool gone = false;
   Map<String, dynamic> message(String room) => {
         'room': room,
         'id': room == 'board' ? 17 : 18,
@@ -41,9 +42,15 @@ void main() {
     await LegalConsent.instance.accept();
     calls.clear();
     body = post;
+    gone = false;
     ApiClient.instance.debugSetClient(MockClient((r) async {
       calls.add(r);
       final room = r.url.queryParameters['room'] ?? 'board';
+      if (gone &&
+          (room == 'thread-17' ||
+              r.method == 'POST' && r.url.path.endsWith('/chat/messages'))) {
+        return http.Response('{}', 404);
+      }
       return http.Response.bytes(
           utf8.encode(jsonEncode(r.url.path.endsWith('/chat/messages')
               ? {
@@ -148,6 +155,81 @@ void main() {
     expect(find.textContaining('Brak dokładnego dopasowania'), findsOneWidget);
     await press(t, find.text('Otwórz pełny słownik'));
     expect(find.byType(TextField), findsWidgets);
+    await close(t);
+  });
+
+  testWidgets('a removed post cannot accept new comments or keep polling',
+      (t) async {
+    await board(t);
+    gone = true;
+    await press(t, find.text('Komentarze · 1'));
+    expect(find.text('Wpis jest już niedostępny.'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    calls.clear();
+    await t.pump(const Duration(seconds: 18));
+    await t.pumpAndSettle();
+    expect(calls.where((r) => r.url.queryParameters['room'] == 'thread-17'),
+        isEmpty);
+    await press(t, find.text('Wróć'));
+    await close(t);
+  });
+  testWidgets('moderation leaves a draft to copy until the account changes',
+      (t) async {
+    await board(t);
+    await press(t, find.text('Komentarze · 1'));
+    await t.enterText(find.byType(TextField), 'Mój komentarz');
+    gone = true;
+    await t.pump(const Duration(seconds: 9));
+    await t.pumpAndSettle();
+    expect(find.text('Wpis jest już niedostępny.'), findsOneWidget);
+    expect(find.text('Mój komentarz'), findsOneWidget);
+    expect(find.text('De las is klaar voor inspectie.'), findsNothing);
+    await AccountService.instance.forgetSession();
+    await t.pumpAndSettle();
+    expect(find.text('Mój komentarz'), findsNothing);
+    await close(t);
+  });
+  testWidgets('a removed thread also invalidates the open dictionary',
+      (t) async {
+    await board(t);
+    await press(t, find.text('Komentarze · 1'));
+    await press(t, find.byKey(const ValueKey('chat-actions-18')));
+    await press(t, find.text('Przetłumacz terminy'));
+    gone = true;
+    await t.pump(const Duration(seconds: 9));
+    await t.pumpAndSettle();
+    expect(find.text('Wiadomość jest niedostępna.'), findsOneWidget);
+    expect(find.text('Spoina gotowa do odbioru.'), findsNothing);
+    await close(t);
+  });
+
+  testWidgets('a removed post also disappears from the expanded preview',
+      (t) async {
+    await board(t);
+    await press(t, find.text('Komentarze · 1'));
+    await press(t, find.text(post));
+    expect(find.byType(AlertDialog), findsOneWidget);
+    gone = true;
+    await t.pump(const Duration(seconds: 9));
+    await t.pumpAndSettle();
+    expect(find.text(post), findsNothing);
+    expect(
+        find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.text('Wpis jest już niedostępny.')),
+        findsOneWidget);
+    await close(t);
+  });
+  testWidgets('a post removed while submitting does not offer a blind retry',
+      (t) async {
+    await board(t);
+    await press(t, find.text('Komentarze · 1'));
+    await t.enterText(find.byType(TextField), 'Moja odpowiedź');
+    gone = true;
+    await press(t, find.byIcon(Icons.send_rounded));
+    expect(find.text('Wpis jest już niedostępny.'), findsOneWidget);
+    expect(find.text('Moja odpowiedź'), findsOneWidget);
+    expect(find.text('Ponów'), findsNothing);
     await close(t);
   });
 }
