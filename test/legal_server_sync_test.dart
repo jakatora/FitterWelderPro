@@ -33,7 +33,7 @@ String _all(LegalDocument d) =>
 void main() {
   test('wersja i data zasad przekazywanych przy rejestracji', () {
     expect(kLegalVersion, 7);
-    expect(kLegalUpdated, '2026-12-04');
+    expect(kLegalUpdated, '2026-12-15');
   });
 
   testWidgets('polityka PL: skaner rysunków — serwer, Anthropic, bez zapisu',
@@ -54,6 +54,8 @@ void main() {
     expect(text, contains('Jeśli włączysz powiadomienia telefonu, serwer zapisze token urządzenia'));
     expect(text, contains('wyłączenie powiadomień'));
     expect(text, contains('prywatnie właścicielowi'));
+    expect(text, contains('starsze niż miesiąc kalendarzowy'));
+    expect(text, contains('nie obejmuje wpisów na tablicy ani komentarzy'));
   });
 
   testWidgets('polityka EN opisuje skaner, widoczność zdjęć i dobrowolny push', (tester) async {
@@ -65,6 +67,8 @@ void main() {
     expect(text, contains('If you enable phone notifications, the server stores a device token'));
     expect(text, contains('turn off phone notifications'));
     expect(text, contains('privately to the owner'));
+    expect(text, contains('older than one calendar month'));
+    expect(text, contains('does not apply to board posts or comments'));
   });
 
   testWidgets('regulamin: wyniki skanera i asystenta trzeba sprawdzić',

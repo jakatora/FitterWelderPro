@@ -138,6 +138,57 @@ void main() {
     await pumpFor(tester, 2);
   }
 
+  testWidgets('granica miesiąca działa również przy pustej aktualizacji czatu',
+      (tester) async {
+    var reads = 0;
+    ApiClient.instance.debugSetClient(MockClient((request) async {
+      if (request.url.path == '/api/fitter/device/register') {
+        return _json(201, {'registered': true, 'author_id': 'a_me'});
+      }
+      requests.add(request);
+      final initial = reads++ == 0;
+      return _json(200, {
+        'cursor_version': 1,
+        'retained_since': initial
+            ? '2026-09-24T10:02:00.000Z'
+            : '2026-09-24T10:02:00.001Z',
+        'messages': [
+          if (initial) ...[
+            _msg(1, _otherAuthor, _otherAuthor, 'Test', 'Old', false),
+            _msg(2, _otherAuthor, _otherAuthor, 'Test', 'At cutoff', false),
+            _msg(3, _otherAuthor, _otherAuthor, 'Test', 'Newer', false),
+          ],
+        ],
+      });
+    }));
+    await openRoom(tester);
+    expect(find.text('Old'), findsNothing);
+    expect(find.text('At cutoff'), findsOneWidget);
+    expect(find.textContaining('deleted after one month'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 9));
+    await pumpFor(tester, 4);
+    expect(requests.last.url.queryParameters['after_id'], '3');
+    expect(find.text('At cutoff'), findsNothing);
+    expect(find.text('Newer'), findsOneWidget);
+    await close(tester);
+  });
+
+  test('tablica i komentarze ignorują przypadkowy znacznik czatu', () async {
+    ApiClient.instance.debugSetClient(MockClient((r) async {
+      if (r.url.path == '/api/fitter/device/register') {
+        return _json(201, {'registered': true, 'author_id': 'a_me'});
+      }
+      return _json(200, {
+        'retained_since': '2026-09-24T10:02:00.001Z',
+        'messages': [],
+      });
+    }));
+    for (final room in ['board', 'thread-42', 'refrigeration']) {
+      final result = await ChatService.instance.listMessageBatch(room);
+      expect(result.retainedSince, room == 'refrigeration' ? isNotNull : isNull);
+    }
+  });
+
   testWidgets('widoczny przycisk ⋮ przy cudzej wiadomości, ≥ 48 dp',
       (tester) async {
     await openRoom(tester);

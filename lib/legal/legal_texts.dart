@@ -246,12 +246,22 @@ LegalDocument privacyPolicy(BuildContext c) => LegalDocument(
               pl: 'Jak długo przechowujemy wiadomości',
               en: 'How long we keep messages'),
           c.tr(
-            pl: 'Wiadomości czatu przechowujemy tak długo, jak istnieje pokój, '
-                'w którym je napisano, chyba że wcześniej usunie je moderacja '
-                'albo Ty je usuniesz (niżej).',
-            en: 'Chat messages are kept as long as the room in which they were '
-                'posted exists, unless removed earlier by moderation or by '
-                'you (below).',
+            pl: 'Gdy w pokoju pojawia się informacja o usuwaniu po miesiącu, '
+                'serwer ukrywa wiadomości starsze niż miesiąc kalendarzowy '
+                'i okresowo usuwa je razem ze zgłoszeniami. W pozostałych '
+                'pokojach wiadomości pozostają do czasu zamknięcia pokoju. '
+                'Możesz je usunąć wcześniej. Może to też zrobić moderacja.\n\n'
+                'Zasada miesiąca nie obejmuje wpisów na tablicy ani komentarzy. '
+                'Serwer przechowuje kopię odpowiedzi na wysyłkę przez dobę, '
+                'żeby ponowienie nie tworzyło duplikatów.',
+            en: 'When a room shows a monthly deletion notice, the server hides '
+                'messages older than one calendar month and periodically deletes '
+                'them together with related reports. In other rooms, messages '
+                'remain until the room closes. You or a moderator can delete '
+                'them earlier.\n\n'
+                'The monthly rule does not apply to board posts or comments. '
+                'The server keeps a copy of the response to a send request for '
+                'one day to prevent duplicates on retry.',
           ),
         ),
         LegalSection(

@@ -327,7 +327,11 @@ class ChatService {
     final messages = raw
         .map((j) => ChatMessage.fromJson(j as Map<String, dynamic>))
         .toList();
-    final cutoff = body['retained_since'];
+    // Comments share the chat transport. A chat retention marker must
+    // never remove a board post or its replies from an open screen.
+    final cutoff = room == 'board' || room.startsWith('thread-')
+        ? null
+        : body['retained_since'];
     return ChatMessageBatch(messages,
         retainedSince: cutoff is String ? DateTime.tryParse(cutoff)?.toUtc() : null,
         supportsIdCursor: body['cursor_version'] == 1);
