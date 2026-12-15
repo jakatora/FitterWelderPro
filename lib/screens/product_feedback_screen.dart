@@ -25,7 +25,17 @@ class ProductFeedbackTile extends StatelessWidget {
 
 class ProductFeedbackScreen extends StatefulWidget {
   const ProductFeedbackScreen(
-      {super.key, this.sendReport, this.module, this.initialProblem = false});
+      {super.key, this.sendReport, this.module, this.initialProblem = false})
+      : _copyText = null;
+
+  const ProductFeedbackScreen._copy({
+    required this.sendReport,
+    required this.module,
+    required this.initialProblem,
+    required String text,
+  }) : _copyText = text;
+
+  final String? _copyText;
 
   final ({String id, String name})? module;
   final bool initialProblem;
@@ -49,9 +59,10 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
         context: context,
         builder: (dialog) => AlertDialog(
           scrollable: true,
-          insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-          title: Text(dialog.tr(
-              pl: 'Porzucić zgłoszenie?', en: 'Discard feedback?')),
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+          title: Text(
+              dialog.tr(pl: 'Porzucić zgłoszenie?', en: 'Discard feedback?')),
           content: Text(dialog.tr(
               pl: 'Po wyjściu stracisz niewysłaną treść.',
               en: 'Leaving will erase your unsent text.')),
@@ -79,6 +90,7 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
       _confirmingExit = false;
     }
   }
+
   final _focus = FocusNode();
   final _statusAnchor = GlobalKey();
   final _scroll = ScrollController();
@@ -100,6 +112,12 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget._copyText case final String text) {
+      _text.text = text;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focus.requestFocus();
+      });
+    }
     _reload();
   }
 
@@ -219,8 +237,25 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
     }
   }
 
+  // A module report always starts with its public catalog label. The saved
+  // language can differ from the current one. Keep any tags in the body.
+  String _copyBody(FeedbackSignal item) {
+    if (item.skill == null) return item.text;
+    return item.text.replaceFirst(RegExp(r'^\[[^\r\n]+\]\r?\n'), '');
+  }
+
   Future<void> _reviewPending(FeedbackSignal item) async {
     if (_busy) return;
+    final id = item.skill;
+    final sameForm = widget.module?.id == id;
+    final catalog = context.getInheritedWidgetOfExactType<ToolFeedbackScope>();
+    final moduleLabel = !sameForm && widget.module == null && id != null
+        ? id == 'tool_search'
+            ? context.tr(pl: 'Wyszukiwarka narzędzi', en: 'Tool search')
+            : catalog?.label(context, id)
+        : null;
+    final canCopy = _blocked.contains(item.id) &&
+        (moduleLabel != null || (sameForm && _text.text.trim().isEmpty));
     final action = await showDialog<String>(
         context: context,
         builder: (dialog) => AlertDialog(
@@ -234,9 +269,7 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
                 TextButton(
                     onPressed: () => Navigator.pop(dialog),
                     child: Text(dialog.tr(pl: 'Zamknij', en: 'Close'))),
-                if (_blocked.contains(item.id) &&
-                    _text.text.trim().isEmpty &&
-                    widget.module?.id == item.skill)
+                if (canCopy)
                   FilledButton(
                     onPressed: () => Navigator.pop(dialog, 'copy'),
                     child:
@@ -252,15 +285,27 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
     if (action == 'copy') {
       // Preserve the original and its reference. Only an explicit submission
       // of the corrected copy can create a new report.
-      if (_text.text.trim().isNotEmpty) return;
-      final body = item.text;
+      if (!canCopy) return;
+      if (id != null && moduleLabel != null) {
+        // Leave the home draft and its category untouched underneath.
+        await Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => ProductFeedbackScreen._copy(
+            module: (id: id, name: moduleLabel),
+            initialProblem: item.tool == 'home.problem',
+            sendReport: widget.sendReport,
+            text: _copyBody(item),
+          ),
+        ));
+        if (mounted) await _reload();
+        return;
+      }
+      if (!sameForm || _text.text.trim().isNotEmpty) return;
       setState(() {
         _problem = item.tool == 'home.problem';
         _receipt = null;
         _retryId = null;
         _notice = null;
-        _text.text =
-            body.startsWith(_prefix) ? body.substring(_prefix.length) : body;
+        _text.text = _copyBody(item);
       });
       _scroll.jumpTo(0);
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -285,6 +330,38 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
       await _reload();
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Iterable<Widget> _queueSection({required bool rejected}) sync* {
+    final items =
+        _pending.where((item) => _blocked.contains(item.id) == rejected);
+    if (items.isEmpty) return;
+    final tr = context.tr;
+    yield const SizedBox(height: 24);
+    yield Text(
+      rejected
+          ? tr(pl: 'Do poprawy', en: 'Needs revision')
+          : tr(pl: 'Oczekujące na wysłanie', en: 'Pending feedback'),
+      style: Theme.of(context).textTheme.titleMedium,
+    );
+    for (final item in items) {
+      yield ListTile(
+          contentPadding: EdgeInsets.zero,
+          onTap: _busy ? null : () => _reviewPending(item),
+          title: Text(item.text, maxLines: 3, overflow: TextOverflow.ellipsis),
+          subtitle: Text(rejected
+              ? tr(pl: 'Treść odrzucona', en: 'Content rejected')
+              : item.tool == 'home.idea'
+                  ? tr(pl: 'Rodzaj • pomysł', en: 'Pending idea')
+                  : tr(pl: 'Rodzaj • problem', en: 'Pending issue')),
+          trailing: rejected
+              ? Icon(Icons.error_outline,
+                  color: Theme.of(context).colorScheme.error)
+              : IconButton(
+                  tooltip: tr(pl: 'Ponów wysyłkę', en: 'Retry'),
+                  icon: const Icon(Icons.refresh),
+                  onPressed: _busy ? null : () => _send(item)));
     }
   }
 
@@ -503,41 +580,8 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
                                   : tr(
                                       pl: 'Wyślij prywatnie',
                                       en: 'Send privately'))),
-                        if (_pending.isNotEmpty) ...[
-                          const SizedBox(height: 24),
-                          Text(
-                              tr(
-                                  pl: 'Oczekujące na wysłanie',
-                                  en: 'Pending feedback'),
-                              style: Theme.of(context).textTheme.titleMedium),
-                          for (final item in _pending)
-                            ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                onTap:
-                                    _busy ? null : () => _reviewPending(item),
-                                title: Text(item.text,
-                                    maxLines: 3,
-                                    overflow: TextOverflow.ellipsis),
-                                subtitle: Text(_blocked.contains(item.id)
-                                    ? tr(
-                                        pl: 'Treść odrzucona',
-                                        en: 'Content rejected')
-                                    : item.tool == 'home.idea'
-                                        ? tr(
-                                            pl: 'Rodzaj • pomysł',
-                                            en: 'Pending idea')
-                                        : tr(
-                                            pl: 'Rodzaj • problem',
-                                            en: 'Pending issue')),
-                                trailing: _blocked.contains(item.id)
-                                    ? const Icon(Icons.info_outline)
-                                    : IconButton(
-                                        tooltip: tr(
-                                            pl: 'Ponów wysyłkę', en: 'Retry'),
-                                        icon: const Icon(Icons.refresh),
-                                        onPressed:
-                                            _busy ? null : () => _send(item))),
-                        ]
+                        ..._queueSection(rejected: false),
+                        ..._queueSection(rejected: true),
                       ])))),
     );
     // Protect only unsaved input. Queued reports are already on the device.

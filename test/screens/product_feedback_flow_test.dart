@@ -10,7 +10,81 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:cut_list_app/feedback/feedback_signal.dart';
+import 'package:cut_list_app/widgets/workshop_app_bar.dart';
+
 void main() {
+  for (final home in [true, false]) {
+    testWidgets('Rejected module after language switch, home=$home', (t) async {
+      FeedbackStore.instance.resetForTest();
+      SharedPreferences.setMockInitialValues({});
+      final store = FeedbackStore.instance;
+      final report = FeedbackSignal.create(
+          kind: FeedbackKind.explicit,
+          text: '[Zeszyt ISO]\n[DN 50]\nBrak kolana.',
+          skill: 'iso_notebook',
+          tool: 'home.problem',
+          lang: AppLanguage.pl);
+      await store.add(report);
+      await store.markBlocked([report.id]);
+      final sent = <String>[];
+      await t.pumpWidget(AppLanguageScope(
+          controller: AppLanguageController(AppLanguage.en),
+          child: ToolFeedbackScope(
+            label: (_, id) => id == 'iso_notebook' ? 'ISO notebook' : null,
+            open: (_, __, ___) => fail('Should open an editable copy directly'),
+            child: MaterialApp(
+              home: ProductFeedbackScreen(
+                module:
+                    home ? null : (id: 'iso_notebook', name: 'ISO notebook'),
+                sendReport: (id) async {
+                  sent.add(id);
+                  return const UploadOutcome(status: UploadStatus.serverError);
+                },
+              ),
+            ),
+          )));
+      await t.pumpAndSettle();
+      Future<void> tap(Finder f) async {
+        await Scrollable.ensureVisible(t.element(f), alignment: .5);
+        await t.pumpAndSettle();
+        await t.tap(f);
+        await t.pumpAndSettle();
+      }
+
+      String body() =>
+          t.widget<TextField>(find.byType(TextField)).controller!.text;
+      expect(find.text('Needs revision'), findsOneWidget);
+      expect(find.text('Pending feedback'), findsNothing);
+      if (home) {
+        await t.enterText(find.byType(TextFormField), 'Keep this draft');
+      }
+      await tap(find.text('Content rejected'));
+      await tap(find.text('Edit a copy'));
+      expect(body(), '[DN 50]\nBrak kolana.');
+      expect(find.text('What went wrong?'), findsOneWidget);
+      expect(find.text('ISO notebook'), findsOneWidget);
+      expect(sent, isEmpty);
+      await t.enterText(
+          find.byType(TextFormField), '[DN 50]\nBrak drugiego kolana.');
+      await tap(find.text('Send privately'));
+      final rows = await store.list();
+      expect(rows.first.text, report.text);
+      expect(rows.last.text, '[ISO notebook]\n[DN 50]\nBrak drugiego kolana.');
+      expect(rows.last.tool, 'home.problem');
+      expect(rows.last.skill, report.skill);
+      expect(rows.last.id, isNot(report.id));
+      expect(sent, [rows.last.id]);
+      expect(await store.blockedIds(), {report.id});
+      if (home) {
+        await t.binding.handlePopRoute();
+        await t.pumpAndSettle();
+        expect(body(), 'Keep this draft');
+        expect(find.byTooltip('Retry'), findsOneWidget);
+      }
+    });
+  }
+
   for (final lang in AppLanguage.values) {
     testWidgets('Unsent feedback survives Back until discarded ($lang)',
         (tester) async {
@@ -19,7 +93,8 @@ void main() {
       final pl = lang == AppLanguage.pl;
       await tester.pumpWidget(AppLanguageScope(
           controller: AppLanguageController(lang),
-          child: const MaterialApp(home: Scaffold(body: ProductFeedbackTile()))));
+          child:
+              const MaterialApp(home: Scaffold(body: ProductFeedbackTile()))));
       Future<void> tap(Finder target) async {
         await tester.tap(target);
         await tester.pumpAndSettle();
