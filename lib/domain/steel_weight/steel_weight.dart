@@ -9,15 +9,15 @@
 ///
 /// Pieniądze w GROSZACH (int), jak w wycenach: koszt każdej pozycji
 /// zaokrąglony do grosza w chwili powstania, suma na groszach, zapas %
-/// doliczany do sumy ([percentOf]).
+/// doliczany do sumy w groszach.
 ///
 /// Czysty Dart.
 library;
 
 import 'dart:math' as math;
 
-import '../quotes/quote_calculator.dart'
-    show costGrosze, percentOf, formatQuoteInput;
+import '../../utils/decimal_math.dart' show decimalComponents;
+import '../quotes/quote_calculator.dart' show formatQuoteInput;
 import 'steel_sections.dart';
 
 /// Gęstość, dla której liczone są tabele kształtowników (EN 10365,
@@ -71,6 +71,7 @@ enum SteelItemProblem {
 
   /// Liczba sztuk < 1.
   noCount,
+  outOfRange,
 }
 
 /// Jedna pozycja listy materiałowej.
@@ -165,6 +166,13 @@ class SteelItem {
     }
     if (!(lengthMm.isFinite && lengthMm > 0)) return SteelItemProblem.noLength;
     if (count < 1) return SteelItemProblem.noCount;
+    final kg = kgPerM * lengthMm / 1000 * count;
+    if (count > _maxSteelInteger ||
+        !kg.isFinite ||
+        kg <= 0 ||
+        !(lengthMm / 1000 * count).isFinite) {
+      return SteelItemProblem.outOfRange;
+    }
     return null;
   }
 
@@ -295,21 +303,60 @@ class SteelItem {
   }
 }
 
+/// Same exact integer range as the saved steel list on every platform.
+const _maxSteelInteger = 9007199254740991;
+
+/// Multiply all decimal factors before rounding once. For example, 3 ×
+/// 1005 mm is exactly 3.015 m, not 3.0149999999999997 m. The denominator
+/// includes the unit conversions and any table density correction.
+int _roundedCost(Iterable<num> factors, int denominator) {
+  var product = BigInt.one;
+  var scale = 0;
+  for (final factor in factors) {
+    if (!factor.isFinite || factor < 0) {
+      throw const FormatException('Invalid steel cost input');
+    }
+    final (coefficient, places) = decimalComponents(factor);
+    product *= coefficient;
+    scale += places;
+  }
+  var divisor = BigInt.from(denominator);
+  final ten = BigInt.from(10);
+  if (scale > 0) {
+    divisor *= ten.pow(scale);
+  } else if (scale < 0) {
+    product *= ten.pow(-scale);
+  }
+  final result = (product + divisor ~/ BigInt.two) ~/ divisor;
+  if (result > BigInt.from(_maxSteelInteger)) {
+    throw const FormatException('Steel cost out of range');
+  }
+  return result.toInt();
+}
+
 /// Koszt pozycji w groszach albo null (brak ceny).
 int? itemCostGrosze(SteelItem item, double? listPricePerKg) {
   if (!item.isValid) return null;
-  final own = item.unitPrice;
-  if (own != null && own.isFinite && own >= 0) {
-    return item.priceUnit == PriceUnit.perM
-        ? costGrosze(item.totalLengthM, own)
-        : costGrosze(item.totalKg, own);
+  final price = item.unitPrice ?? listPricePerKg;
+  if (price == null) return null;
+  final factors = <num>[price, item.lengthMm, item.count];
+  // mm → m and zł → gr together give a divisor of 10.
+  if (item.unitPrice != null && item.priceUnit == PriceUnit.perM) {
+    return _roundedCost(factors, 10);
   }
-  if (listPricePerKg != null &&
-      listPricePerKg.isFinite &&
-      listPricePerKg >= 0) {
-    return costGrosze(item.totalKg, listPricePerKg);
+  final section = item.tableSection;
+  if (section != null) {
+    return _roundedCost([...factors, section.kgPerM, item.material.density],
+        10 * kTableDensity.toInt());
   }
-  return null;
+  // Area in mm² × density / 10⁶ gives kg/m. Keep the two rectangular
+  // dimensions separate until the final rounding step.
+  final area = switch (item.shape) {
+    SteelShape.flat || SteelShape.plate => [item.a, item.t],
+    SteelShape.squareBar => [item.a, item.a],
+    _ => [item._geometricAreaMm2!],
+  };
+  return _roundedCost([...factors, ...area, item.material.density], 10000000);
 }
 
 /// Lista materiałowa z ceną i zapasem.
@@ -424,8 +471,25 @@ class SteelOrderSummary {
   });
 }
 
+/// The editor checks the same limits as persistence and export.
+bool steelOrderFits(SteelOrder order) {
+  try {
+    summarizeOrder(order);
+    return true;
+  } on FormatException {
+    return false;
+  }
+}
+
 SteelOrderSummary summarizeOrder(SteelOrder order, {bool english = false}) {
   final groups = <String, SteelOrderGroup>{};
+  var pieces = 0;
+  if (!order.wastePct.isFinite ||
+      order.wastePct < 0 ||
+      (order.pricePerKg != null &&
+          (!order.pricePerKg!.isFinite || order.pricePerKg! < 0))) {
+    throw const FormatException('Invalid price or allowance');
+  }
   var netKg = 0.0;
   var lengthM = 0.0;
   var paint = 0.0;
@@ -433,7 +497,12 @@ SteelOrderSummary summarizeOrder(SteelOrder order, {bool english = false}) {
   var unpriced = 0;
   int? net;
   for (final item in order.items) {
+    if (item.problem == SteelItemProblem.outOfRange ||
+        item.count > _maxSteelInteger - pieces) {
+      throw const FormatException('Steel quantity out of range');
+    }
     if (!item.isValid) continue;
+    pieces += item.count;
     netKg += item.totalKg;
     if (item.shape.hasLength) lengthM += item.totalLengthM;
     final p = item.totalPaintM2;
@@ -446,6 +515,9 @@ SteelOrderSummary summarizeOrder(SteelOrder order, {bool english = false}) {
     if (cost == null) {
       unpriced++;
     } else {
+      if (cost > _maxSteelInteger - (net ?? 0)) {
+        throw const FormatException('Steel order cost out of range');
+      }
       net = (net ?? 0) + cost;
     }
     final prev = groups[item.groupKey];
@@ -458,10 +530,15 @@ SteelOrderSummary summarizeOrder(SteelOrder order, {bool english = false}) {
       areaM2: (prev?.areaM2 ?? 0) + item.plateAreaM2,
     );
   }
-  final pct =
-      order.wastePct.isFinite && order.wastePct > 0 ? order.wastePct : 0.0;
+  final pct = order.wastePct;
   final wasteKg = netKg * pct / 100;
-  final wasteGr = net == null ? null : percentOf(net, pct);
+  if (!(netKg + wasteKg).isFinite || !lengthM.isFinite || !paint.isFinite) {
+    throw const FormatException('Steel order geometry out of range');
+  }
+  final wasteGr = net == null ? null : _roundedCost([net, pct], 100);
+  if (net != null && wasteGr! > _maxSteelInteger - net) {
+    throw const FormatException('Steel allowance out of range');
+  }
   return SteelOrderSummary(
     groups: groups.values.toList(growable: false),
     netKg: netKg,

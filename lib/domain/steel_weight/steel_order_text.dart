@@ -84,10 +84,16 @@ String steelOrderText(SteelOrder order,
     final at = price == null || items.any((i) => i.unitPrice != null)
         ? ''
         : ' (${fmtSteelRate(price, english: english)} zł/kg)';
-    b.writeln(
-        '${tr('Koszt netto', 'Net cost')}$at: ${formatPln(s.netGrosze!, english: english)}');
+    final partial = s.unpricedItems > 0;
+    final label = partial
+        ? tr('Koszt częściowy', 'Partial cost')
+        : tr('Koszt netto', 'Net cost');
+    b.writeln('$label$at: ${formatPln(s.netGrosze!, english: english)}');
     if (s.wasteKg > 0) {
-      b.writeln('${tr('Z zapasem', 'With allowance')} $pct %: '
+      final withWaste = partial
+          ? tr('Wycenione pozycje z zapasem', 'Priced items with allowance')
+          : tr('Z zapasem', 'With allowance');
+      b.writeln('$withWaste $pct %: '
           '${formatPln(s.orderGrosze!, english: english)}');
     }
     if (s.unpricedItems > 0) {

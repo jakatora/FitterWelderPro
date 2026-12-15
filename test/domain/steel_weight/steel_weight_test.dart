@@ -351,6 +351,47 @@ void main() {
       expect(s.orderGrosze, 396000);
     });
 
+    test('połówki grosza po obliczeniu metrów i kilogramów bez błędu double',
+        () {
+      final beam = heb3.copyWith(lengthMm: 1000, count: 3);
+      // 183.9 kg × 3.25 = 597.675
+      expect(itemCostGrosze(beam, 3.25), 59768);
+      final strip = flat.copyWith(lengthMm: 1250, count: 3);
+      expect(itemCostGrosze(strip, 6.30), 14837);
+      final byLength = beam.copyWith(
+          lengthMm: 1005, priceUnit: PriceUnit.perM, unitPrice: 5);
+      expect(itemCostGrosze(byLength, 3.25), 1508);
+      expect(
+          itemCostGrosze(byLength.copyWith(unitPrice: 4.999999), 3.25), 1507);
+      final order =
+          SteelOrder(items: [beam, byLength], pricePerKg: 3.25, wastePct: 5);
+      expect(summarizeOrder(order).orderGrosze, 64340);
+      expect(steelOrderText(order, english: true), contains('643.40'));
+    });
+
+    test('cena metra nie może dać ujemnej kwoty ani trafić do eksportu', () {
+      final bad = heb3.copyWith(unitPrice: 1e19, priceUnit: PriceUnit.perM);
+      expect(() => itemCostGrosze(bad, null), throwsFormatException);
+      expect(() => steelOrderText(SteelOrder(items: [bad])),
+          throwsFormatException);
+    });
+
+    test('kwota poza zakresem dopiero po sumowaniu albo doliczeniu zapasu', () {
+      final item = heb3.copyWith(unitPrice: 2e13, priceUnit: PriceUnit.perM);
+      expect(itemCostGrosze(item, null), 6000000000000000);
+      expect(() => summarizeOrder(SteelOrder(items: [item, item])),
+          throwsFormatException);
+      expect(() => summarizeOrder(SteelOrder(items: [item], wastePct: 60)),
+          throwsFormatException);
+    });
+
+    test('częściowa wycena nie podszywa się pod pełną sumę', () {
+      final order = SteelOrder(items: [heb3, flat.copyWith(unitPrice: 1)]);
+      expect(steelOrderText(order), contains('Koszt częściowy'));
+      expect(steelOrderText(order, english: true), contains('Partial cost'));
+      expect(steelOrderText(order.copyWith(pricePerKg: 0)),
+          isNot(contains('Koszt częściowy')));
+    });
     test('bez żadnej ceny — koszt null, masa liczona', () {
       final s = summarizeOrder(const SteelOrder(items: [heb6]));
       expect(s.netGrosze, isNull);

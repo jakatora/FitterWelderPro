@@ -129,6 +129,9 @@ class QuoteNumberField extends StatefulWidget {
   /// Keep exact input for orders where rounded dimensions change the item.
   final bool preservePrecision;
 
+  /// Allow long numeric input to wrap on compact displays.
+  final int maxLines;
+
   /// Distinguish invalid pasted or partial text from an empty optional field.
   final VoidCallback? onInvalidInput;
 
@@ -148,6 +151,7 @@ class QuoteNumberField extends StatefulWidget {
     this.validate,
     this.allowEmpty = false,
     this.preservePrecision = false,
+    this.maxLines = 1,
     this.onInvalidInput,
     this.invalidDraft,
     this.onInvalidDraft,
@@ -217,6 +221,9 @@ class _QuoteNumberFieldState extends State<QuoteNumberField> {
       builder: (fieldLabel, fieldHelper) => TextField(
         controller: _c,
         focusNode: _focus,
+        minLines: 1,
+        maxLines: widget.maxLines,
+        textInputAction: widget.maxLines > 1 ? TextInputAction.done : null,
         keyboardType: numberKeyboard(decimal: widget.decimal),
         inputFormatters: numberInputFormatters(decimal: widget.decimal),
         onChanged: (t) {

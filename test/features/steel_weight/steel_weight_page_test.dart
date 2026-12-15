@@ -150,7 +150,9 @@ void main() {
     expect(_readout('sw-mass', '735,6'), findsOneWidget);
     await _tapKey(tester, 'sw-add');
     expect(find.text('Lista (1)'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
 
     final saved = await const SteelOrderStore().load();
     expect(saved.items.length, 1);
@@ -354,6 +356,52 @@ void main() {
     expect((await afterSave()).items.single.label(), 'HEB 200');
   });
 
+  testWidgets('cena listy i edytor sprawdzają zakres przed podmianą zapisu',
+      (tester) async {
+    const original = SteelOrder(items: [
+      SteelItem(
+          shape: SteelShape.heb, section: 'HEB 200', lengthMm: 1000, count: 3)
+    ], pricePerKg: 3.25);
+    SharedPreferences.setMockInitialValues(
+        {SteelOrderStore.key: jsonEncode(original.toJson())});
+    await _pump(tester);
+    await _tapKey(tester, 'sw-tab-list');
+    Finder key(String k) => find.byKey(ValueKey('sw-$k'));
+    await tester.enterText(key('price-1'), '100000000000000000');
+    await tester.pumpAndSettle();
+    expect(key('invalid'), findsOneWidget);
+    expect(key('order-cost'), findsNothing);
+    expect(tester.widget<IconButton>(key('appbar-share')).onPressed, isNull);
+    await tester.pump(const Duration(seconds: 1));
+    expect((await const SteelOrderStore().load()).toJson(), original.toJson());
+    await _tapKey(tester, 'sw-restore');
+    await _tapKey(tester, 'sw-edit-0');
+    await tester.enterText(key('edit-price'), '100000000000000000');
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(key('edit-save')).onPressed, isNull);
+    await tester.enterText(key('edit-price'), '4,50');
+    await tester.pumpAndSettle();
+    await _tapKey(tester, 'sw-edit-save');
+    await tester.pump(const Duration(seconds: 1));
+    expect((await const SteelOrderStore().load()).items.single.unitPrice, 4.5);
+  });
+  testWidgets('wycena niepełna wskazuje pozycje i pozwala je uzupełnić',
+      (tester) async {
+    const item =
+        SteelItem(shape: SteelShape.heb, section: 'HEB 200', lengthMm: 1000);
+    final order = SteelOrder(items: [item.copyWith(unitPrice: 3.25), item]);
+    SharedPreferences.setMockInitialValues(
+        {SteelOrderStore.key: jsonEncode(order.toJson())});
+    await _pump(tester);
+    await _tapKey(tester, 'sw-tab-list');
+    expect(find.text('Koszt częściowy'), findsOneWidget);
+    expect(find.byKey(const ValueKey('sw-unpriced-1')), findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('sw-price-1')), '0');
+    await tester.pumpAndSettle();
+    expect(find.text('Koszt częściowy'), findsNothing);
+    expect(find.byKey(const ValueKey('sw-unpriced-1')), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+  });
   testWidgets('po angielsku', (tester) async {
     await _pump(tester, language: AppLanguage.en);
     expect(find.text('Steel weight'), findsOneWidget);

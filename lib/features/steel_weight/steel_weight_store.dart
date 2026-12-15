@@ -51,46 +51,8 @@ class SteelOrderStore {
         order.wastePct < 0) {
       throw const FormatException('Invalid steel order');
     }
-    // Keep the existing domain calculation; refuse operands outside exact
-    // integer-grosz range before double rounding could saturate an estimate.
-    const maxExactGrosze = 9007199254740991.0;
-    var pricedGrosze = 0;
-    for (final item in order.items) {
-      final own = item.unitPrice;
-      if (own != null && (!own.isFinite || own < 0)) {
-        throw const FormatException('Invalid item price');
-      }
-      final price = own ?? order.pricePerKg;
-      if (price == null) continue;
-      final quantity = own != null && item.priceUnit == PriceUnit.perM
-          ? item.totalLengthM
-          : item.totalKg;
-      final raw = quantity * price * 100;
-      if (!raw.isFinite || raw < 0 || raw > maxExactGrosze) {
-        throw const FormatException(
-            'Steel item cost exceeds the supported range');
-      }
-      pricedGrosze += itemCostGrosze(item, order.pricePerKg)!;
-      if (pricedGrosze > maxExactGrosze) {
-        throw const FormatException(
-            'Steel order cost exceeds the supported range');
-      }
-    }
-    final allowance = pricedGrosze * order.wastePct / 100;
-    if (!allowance.isFinite ||
-        allowance < 0 ||
-        allowance > maxExactGrosze - pricedGrosze) {
-      throw const FormatException(
-          'Steel allowance exceeds the supported range');
-    }
-    final totals = summarizeOrder(order);
-    if (!totals.netKg.isFinite ||
-        !totals.orderKg.isFinite ||
-        !totals.totalLengthM.isFinite ||
-        !totals.paintM2.isFinite) {
-      throw const FormatException(
-          'Steel order geometry exceeds the supported range');
-    }
+    // Validate the same rounded totals as the preview and share text.
+    summarizeOrder(order);
     final ids =
         order.items.map((item) => item.recordId).whereType<String>().toList();
     if (ids.any((id) => id.isEmpty || id.length > 128) ||
