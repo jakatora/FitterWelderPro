@@ -15,6 +15,7 @@ import '../services/account_service.dart';
 import '../services/trade_fields.dart';
 import '../legal/legal_texts.dart';
 import 'legal_screen.dart';
+import 'trade_cv_page.dart';
 import '../widgets/number_field.dart';
 import '../feedback/feedback_consent.dart';
 import '../feedback/feedback_uploader.dart';
@@ -783,6 +784,18 @@ class _AccountScreenState extends State<AccountScreen> {
                     onPressed: _submitProfile,
                     child: Text(
                         context.tr(pl: 'Zapisz profil', en: 'Save profile'))),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  key: const Key('create-trade-cv'),
+                  icon: const Icon(Icons.picture_as_pdf_outlined),
+                  label: Text(context.tr(pl: 'Przygotuj CV PDF', en: 'Create CV PDF')),
+                  onPressed: () {
+                    FocusScope.of(context).unfocus();
+                    final page = TradeCvPage(account: service,
+                        draft: {..._profileDraft(), 'email': a['email']});
+                    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+                  },
+                ),
                 if (!widget.professionalOnly) ...[
                   if (service.isAdmin)
                     ListTile(
