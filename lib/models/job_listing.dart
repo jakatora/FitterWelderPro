@@ -45,7 +45,7 @@ class JobListing {
   bool get isExpired {
     final exp = expiresAt;
     if (exp == null) return false;
-    return DateTime.now().millisecondsSinceEpoch > exp;
+    return DateTime.now().millisecondsSinceEpoch >= exp;
   }
 
   Map<String, Object?> toRow() => {

@@ -127,7 +127,10 @@ class _JobsScreenState extends State<JobsScreen> {
           for (final listing in owned) {
             if (listing.id != listingId) continue;
             receivedListingState = true;
-            if (!listing.isPaid) break;
+            if (!listing.isPaid ||
+                (listing.expiresAt ?? 0) <= DateTime.now().millisecondsSinceEpoch) {
+              break;
+            }
             await _load();
             return;
           }
