@@ -133,6 +133,12 @@ String spoolBasisText(SpoolTolerance t, {required bool en}) {
 
 /// Brak danych — po co wracać.
 String spoolGapText(SpoolGap g, {required bool en}) => switch (g) {
+      SpoolGap.chooseRotation => en
+          ? 'Choose the reading to use for this check.'
+          : 'Wybierz pomiar do oceny skrętu.',
+      SpoolGap.confirmGaps => en
+          ? 'Check both gaps before applying the difference.'
+          : 'Sprawdź obie szczeliny przed użyciem różnicy.',
       SpoolGap.unreadableKind => en
           ? 'Check the isometric, select the measurement type and measure again.'
           : 'Sprawdź izometrię, wybierz rodzaj pomiaru i zmierz ponownie.',
@@ -221,6 +227,13 @@ String spoolToleranceText(SpoolTolerance t, SpoolUnit u, {required bool en}) {
   return mm == null ? '—' : '±${spoolFormatBoth(mm, u, en: en)}';
 }
 
+String spoolRotationReadings(SpoolItem item, SpoolUnit u, {required bool en}) {
+  final arc = item.measuredMm;
+  final angle = item.angleDeg;
+  return '${en ? 'Offset' : 'Przesunięcie'}: ${arc == null ? '—' : spoolFormatBoth(arc, u, en: en)}'
+      ' · ${en ? 'Angle' : 'Kąt'}: ${angle == null ? '—' : '${spoolNum(angle, en: en)}°'}';
+}
+
 /// Wiersz pozycji: „rysunek 1250 mm, zmierzono 1253,5 mm → odchyłka
 /// +3,5 mm; tolerancja ±3 mm (PFI ES-3, …) → POZA TOLERANCJĄ”.
 String spoolItemLine(SpoolItemResult r, SpoolUnit u, {required bool en}) {
@@ -236,11 +249,20 @@ String spoolItemLine(SpoolItemResult r, SpoolUnit u, {required bool en}) {
         '${it.drawingMm == null ? '—' : len(it.drawingMm!)}');
     parts.add('${en ? 'measured' : 'zmierzono'} '
         '${it.measuredMm == null ? '—' : len(it.measuredMm!)}');
+  } else if (it.rotationNeedsChoice) {
+    parts.add(spoolRotationReadings(it, u, en: en));
+    parts.add('PCD ${it.baseMm == null ? '—' : len(it.baseMm!)}');
   } else if (it.kind == SpoolItemKind.boltRotation && it.rotationByAngle) {
     parts.add('${en ? 'angle' : 'kąt'} '
-        '${it.angleDeg == null ? '—' : '${spoolNum(it.angleDeg!, en: en, decimals: 3)}°'}');
+        '${it.angleDeg == null ? '—' : '${spoolNum(it.angleDeg!, en: en)}°'}');
     parts.add('PCD ${it.baseMm == null ? '—' : len(it.baseMm!)}');
   } else {
+    if (it.tiltGaps case final gaps?) {
+      String gap(double? value) =>
+          value == null ? '—' : spoolFormatMm(value, en: en);
+      parts.add(
+          '${en ? 'Gaps' : 'Szczeliny'} A = ${gap(gaps.a)}, B = ${gap(gaps.b)}');
+    }
     if (it.baseMm != null) {
       parts.add('${it.kind.baseLabel(en: en)} ${len(it.baseMm!)}');
     }

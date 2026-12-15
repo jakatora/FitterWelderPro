@@ -108,6 +108,8 @@ enum SpoolToleranceBasis {
 /// Dlaczego pozycja nie ma werdyktu.
 enum SpoolGap {
   unreadableKind,
+  chooseRotation,
+  confirmGaps,
   noDrawing,
   noMeasured,
   noPcd,
@@ -169,6 +171,10 @@ bool spoolDnValid(int dn) => dn > 0 && dn <= kSpoolMaxDn;
 
 const Object _keep = Object();
 
+/// Odczyty szczelin po wybraniu kalkulatora zamiast ręcznej odchyłki.
+/// Przy rozbieżności z zapisaną różnicą najpierw wymagają potwierdzenia.
+typedef SpoolTiltGaps = ({double? a, double? b, bool confirmed});
+
 class SpoolItem {
   final String id;
   final SpoolItemKind kind;
@@ -182,7 +188,16 @@ class SpoolItem {
   /// Pozycje liniowe: wymiar zmierzony, mm. Pozostałe: zmierzona odchyłka
   /// (przesunięcie po obwodzie, różnica szczelin, przesunięcie boczne,
   /// strzałka łuku), mm, ≥ 0.
-  final double? measuredMm;
+  final double? _manualMm;
+  final SpoolTiltGaps? tiltGaps;
+
+  double? get measuredMm {
+    final gaps = tiltGaps;
+    if (gaps == null) return _manualMm;
+    return gaps.confirmed
+        ? faceTiltFromGaps(gaps.a, gaps.b, baseMm)?.deviationMm
+        : null;
+  }
 
   /// Średnica / długość odniesienia, mm: nachylenie czoła — średnica, na
   /// której zmierzono odchyłkę; skręt otworów — średnica podziałowa (PCD);
@@ -191,6 +206,7 @@ class SpoolItem {
 
   /// Skręt otworów zmierzony jako kąt (stopnie) zamiast przesunięcia.
   final bool rotationByAngle;
+  final bool rotationNeedsChoice;
   final double? angleDeg;
 
   /// DN tej pozycji, gdy inny niż spoola (tolerancja liniowa ES-3).
@@ -220,9 +236,11 @@ class SpoolItem {
     required this.kind,
     this.label = '',
     this.drawingMm,
-    this.measuredMm,
+    double? measuredMm,
+    this.tiltGaps,
     this.baseMm,
     this.rotationByAngle = false,
+    this.rotationNeedsChoice = false,
     this.angleDeg,
     this.dn,
     this.invalidDn,
@@ -231,7 +249,7 @@ class SpoolItem {
     this.tolMinusMm,
     this.toleranceDamaged = false,
     this.note = '',
-  });
+  }) : _manualMm = measuredMm;
 
   /// Wpisano choć jedną część tolerancji niesymetrycznej.
   bool get hasAsymmetric => tolPlusMm != null || tolMinusMm != null;
@@ -240,7 +258,7 @@ class SpoolItem {
   /// mm, w górę do siatki. Skręt jako kąt → przesunięcie po obwodzie na
   /// średnicy podziałowej.
   double? get measuredDeviationMm {
-    if (kind.isLinear) return null;
+    if (kind.isLinear || rotationNeedsChoice) return null;
     if (kind == SpoolItemKind.boltRotation && rotationByAngle) {
       final a = angleDeg;
       final pcd = baseMm;
@@ -269,6 +287,8 @@ class SpoolItem {
   /// Nic nie wpisano.
   bool get isBlank =>
       kind != SpoolItemKind.unreadable &&
+      !rotationNeedsChoice &&
+      tiltGaps == null &&
       label.trim().isEmpty &&
       drawingMm == null &&
       measuredMm == null &&
@@ -287,6 +307,7 @@ class SpoolItem {
     String? label,
     Object? drawingMm = _keep,
     Object? measuredMm = _keep,
+    SpoolTiltGaps? tiltGaps,
     Object? baseMm = _keep,
     bool? rotationByAngle,
     Object? angleDeg = _keep,
@@ -310,11 +331,13 @@ class SpoolItem {
       label: label ?? this.label,
       drawingMm:
           identical(drawingMm, _keep) ? this.drawingMm : _asDouble(drawingMm),
-      measuredMm: identical(measuredMm, _keep)
-          ? this.measuredMm
-          : _asDouble(measuredMm),
+      measuredMm:
+          identical(measuredMm, _keep) ? _manualMm : _asDouble(measuredMm),
+      // Wpisanie odchyłki ręcznie odłącza poprzednie odczyty.
+      tiltGaps: identical(measuredMm, _keep) ? tiltGaps ?? this.tiltGaps : null,
       baseMm: identical(baseMm, _keep) ? this.baseMm : _asDouble(baseMm),
       rotationByAngle: rotationByAngle ?? this.rotationByAngle,
+      rotationNeedsChoice: rotationByAngle == null && rotationNeedsChoice,
       angleDeg:
           identical(angleDeg, _keep) ? this.angleDeg : _asDouble(angleDeg),
       dn: identical(dn, _keep) ? this.dn : dn as int?,
@@ -339,7 +362,13 @@ class SpoolItem {
         'drawingMm': drawingMm,
         'measuredMm': measuredMm,
         'baseMm': baseMm,
-        'byAngle': rotationByAngle,
+        'byAngle': rotationNeedsChoice ? null : rotationByAngle,
+        if (rotationNeedsChoice) 'chooseRotation': true,
+        if (tiltGaps case final gaps?) ...{
+          'gapAMm': gaps.a,
+          'gapBMm': gaps.b,
+          if (!gaps.confirmed) 'confirmGaps': true,
+        },
         'angleDeg': angleDeg,
         'dn': dn,
         if (invalidDn != null) 'invalidDn': invalidDn,
@@ -390,6 +419,27 @@ class SpoolItem {
     final measured = readNum('measuredMm', allowZero: !kind.isLinear);
     final base = readNum('baseMm', allowZero: false);
     final angle = readNum('angleDeg');
+    final byAngle = raw['byAngle'];
+    // Przed dodaniem pomiaru kąta zapisywany był wyłącznie łuk.
+    final legacyArc = !raw.containsKey('byAngle') && raw['angleDeg'] == null;
+    final chooseRotation = kind == SpoolItemKind.boltRotation &&
+        (raw['chooseRotation'] == true || (byAngle is! bool && !legacyArc));
+    if (chooseRotation && (raw['chooseRotation'] != true || byAngle != null)) {
+      damaged = true;
+    }
+    SpoolTiltGaps? tiltGaps;
+    if (kind == SpoolItemKind.faceTilt &&
+        (raw.containsKey('gapAMm') ||
+            raw.containsKey('gapBMm') ||
+            raw['confirmGaps'] == true)) {
+      final a = readNum('gapAMm');
+      final b = readNum('gapBMm');
+      final derived = faceTiltFromGaps(a, b, base)?.deviationMm;
+      final confirm = raw['confirmGaps'] == true;
+      final mismatch = !confirm && derived != measured;
+      if (mismatch || (confirm && measured != null)) damaged = true;
+      tiltGaps = (a: a, b: b, confirmed: !confirm && !mismatch);
+    }
     final (tol, tolBad) = _readNum(raw, 'tolMm', allowZero: false);
     final (plus, plusBad) = _readNum(raw, 'tolPlusMm', allowZero: true);
     final (minus, minusBad) = _readNum(raw, 'tolMinusMm', allowZero: true);
@@ -423,7 +473,9 @@ class SpoolItem {
         drawingMm: drawing,
         measuredMm: measured,
         baseMm: base,
-        rotationByAngle: raw['byAngle'] == true,
+        rotationByAngle: byAngle == true && !chooseRotation,
+        rotationNeedsChoice: chooseRotation,
+        tiltGaps: tiltGaps,
         angleDeg: angle,
         dn: dn,
         invalidDn: invalidDn,
@@ -706,6 +758,10 @@ class SpoolCheck {
     if (item.kind.isLinear) {
       if ((item.drawingMm ?? 0) <= 0) gaps.add(SpoolGap.noDrawing);
       if ((item.measuredMm ?? 0) <= 0) gaps.add(SpoolGap.noMeasured);
+    } else if (item.rotationNeedsChoice) {
+      gaps.add(SpoolGap.chooseRotation);
+    } else if (item.tiltGaps?.confirmed == false) {
+      gaps.add(SpoolGap.confirmGaps);
     } else if (item.kind == SpoolItemKind.boltRotation &&
         item.rotationByAngle) {
       if (item.angleDeg == null) gaps.add(SpoolGap.noMeasured);
@@ -759,6 +815,7 @@ class SpoolCheck {
               drawingMm: it.drawingMm,
               baseMm: it.baseMm,
               rotationByAngle: it.rotationByAngle,
+              rotationNeedsChoice: it.rotationNeedsChoice,
               dn: it.dn,
               invalidDn: it.invalidDn,
               toleranceMm: it.toleranceMm,

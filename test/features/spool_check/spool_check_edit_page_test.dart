@@ -98,6 +98,101 @@ Future<SpoolCheck> _saved() async {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  testWidgets('edycja jednej szczeliny w calach nie zaokrągla drugiej',
+      (tester) async {
+    final initial = SpoolCheck.blank(id: 'qa', now: _now)
+        .copyWith(unit: SpoolUnit.inch, items: [
+      const SpoolItem(
+          id: 'F2',
+          kind: SpoolItemKind.faceTilt,
+          baseMm: 200,
+          tiltGaps: (a: 0.9, b: 0.1, confirmed: true))
+    ]);
+    final spy = await _pump(tester, initial: initial);
+    await _enter(tester, 'sc-i-0-gapA', '1/32');
+    final c = await _saved();
+    expect(c.items.single.tiltGaps?.b, 0.1);
+    expect(c.items.single.measuredMm, 0.69375);
+    await _tapKey(tester, 'sc-share-text');
+    expect(
+        spy.texts.single.$1, contains('Szczeliny A = 0,79375 mm, B = 0,1 mm'));
+    await _enter(tester, 'sc-i-0-base', '');
+    expect((await _saved()).evaluate().overall, SpoolOverall.incomplete);
+    expect(await _field(tester, 'sc-i-0-measured'), '');
+    await _enter(tester, 'sc-i-0-base', '8');
+    expect((await _saved()).items.single.measuredMm, 0.69375);
+  });
+
+  for (final lang in AppLanguage.values) {
+    testWidgets('uszkodzony tryb skrętu, odczyt, oba wybory i eksport: $lang',
+        (tester) async {
+      final raw = SpoolCheck.blank(id: 'qa', now: _now).toJson();
+      raw['items'] = [
+        {
+          'id': 'x',
+          'kind': 'boltRotation',
+          'measuredMm': 0.1,
+          'angleDeg': 0.572958,
+          'baseMm': 300,
+          'tolMm': 1.5,
+          'byAngle': 'true'
+        }
+      ];
+      final spy = await _pump(tester,
+          initial: SpoolCheck.fromJson(raw)!,
+          language: lang,
+          size: const Size(320, 680),
+          textScale: 1.5);
+      final en = lang == AppLanguage.en;
+      for (final key in ['sc-i-0-mode-angle', 'sc-i-0-mode-arc']) {
+        expect(tester.widget<ChoiceChip>(await _show(tester, key)).selected,
+            isFalse);
+      }
+      await _tapKey(tester, 'sc-share-text');
+      expect(spy.texts.single.$1,
+          contains(en ? 'Choose the reading' : 'Wybierz pomiar'));
+      await _tapKey(tester, 'sc-i-0-mode-angle');
+      expect((await _saved()).evaluate().overall, SpoolOverall.out);
+      final reported = en ? '0.572958°' : '0,572958°';
+      expect(await _text(tester, 'sc-i-0-calc-rotation'), contains(reported));
+      await _tapKey(tester, 'sc-share-text');
+      expect(spy.texts.last.$1, contains(reported));
+      await _tapKey(tester, 'sc-i-0-mode-arc');
+      expect((await _saved()).evaluate().overall, SpoolOverall.ok);
+      expect((await _saved()).items.single.angleDeg, 0.572958);
+    });
+  }
+
+  testWidgets(
+      'zmiana użytej szczeliny aktualizuje protokół po ponownym otwarciu',
+      (tester) async {
+    await _pump(tester);
+    await _tapKey(tester, 'sc-add-faceTilt');
+    await _enter(tester, 'sc-i-0-base', '300');
+    await _enter(tester, 'sc-i-0-gapA', '0,9');
+    await _enter(tester, 'sc-i-0-gapB', '0,3');
+    await _tapKey(tester, 'sc-i-0-calc-apply');
+    expect((await _saved()).evaluate().overall, SpoolOverall.ok);
+    await _enter(tester, 'sc-i-0-gapA', '1,6');
+    final edited = await _saved();
+    expect(edited.evaluate().overall, SpoolOverall.out);
+    expect(edited.items.single.measuredMm, 1.3);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _pump(tester, initial: edited);
+    expect(await _field(tester, 'sc-i-0-gapA'), '1,6');
+    expect(await _field(tester, 'sc-i-0-gapB'), '0,3');
+    await _enter(tester, 'sc-i-0-gapB', '');
+    expect((await _saved()).evaluate().overall, SpoolOverall.incomplete);
+    expect(await _field(tester, 'sc-i-0-measured'), '');
+    await _enter(tester, 'sc-i-0-gapB', '0,6');
+    expect((await _saved()).items.single.measuredMm, 1);
+    await _enter(tester, 'sc-i-0-base', '200');
+    expect((await _saved()).evaluate().overall, SpoolOverall.out);
+    await _enter(tester, 'sc-i-0-measured', '0,5');
+    expect((await _saved()).evaluate().overall, SpoolOverall.ok);
+    expect(await _field(tester, 'sc-i-0-gapA'), '');
+  });
+
   for (final lang in AppLanguage.values) {
     testWidgets('naprawa pozycji z kopią, anulowaniem i eksportem: $lang',
         (tester) async {
@@ -418,7 +513,7 @@ void main() {
         findsOneWidget);
     await _enter(tester, 'sc-i-0-gapA', '1,3');
     await _enter(tester, 'sc-i-0-gapB', '0');
-    await _tapKey(tester, 'sc-i-0-calc-apply');
+    expect(await _field(tester, 'sc-i-0-measured'), '1,3');
     expect(await _text(tester, 'sc-i-0-verdict'), 'POZA TOLERANCJĄ');
     expect((await _saved()).items.single.measuredMm, 1.3);
   });

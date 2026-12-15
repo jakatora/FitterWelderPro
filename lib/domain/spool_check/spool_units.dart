@@ -37,12 +37,20 @@ const double _kEpsSteps = 1e-3;
 const double kSpoolCompareEpsMm = 1e-9;
 
 /// Tolerancja: w dół do siatki (ostrzej).
-double spoolFloorMm(double mm) =>
-    (mm * _kGridPerMm + _kEpsSteps).floorToDouble() / _kGridPerMm;
+double spoolFloorMm(double mm) {
+  final scaled = mm * _kGridPerMm;
+  if (!scaled.isFinite) return mm;
+  return (scaled + _kEpsSteps).floorToDouble() / _kGridPerMm;
+}
 
 /// Odchyłka: w górę do siatki (ostrzej).
-double spoolCeilMm(double mm) =>
-    (mm * _kGridPerMm - _kEpsSteps).ceilToDouble() / _kGridPerMm;
+double spoolCeilMm(double mm) {
+  final scaled = mm * _kGridPerMm;
+  // Przy tak dużej wartości double nie ma już części ułamkowej. Nie
+  // wprowadzaj Infinity do zapisywanego pomiaru przez samo skalowanie.
+  if (!scaled.isFinite) return mm;
+  return (scaled - _kEpsSteps).ceilToDouble() / _kGridPerMm;
+}
 
 /// Wartość w jednostce [u] → mm (dokładnie, bez zaokrąglania).
 double spoolToMm(double v, SpoolUnit u) =>
@@ -61,8 +69,9 @@ double spoolToleranceFromInch(double inch) =>
     spoolToleranceToMm(inch, SpoolUnit.inch);
 
 /// Wartość wyliczona (np. łuk z kąta) — W GÓRĘ do 0,001 mm.
+// Zapas jest w mm, nie w krokach gęstszej siatki spoolCeilMm.
 double spoolCeilMicron(double mm) =>
-    (mm * 1000 - _kEpsSteps).ceilToDouble() / 1000;
+    ((mm - kSpoolCompareEpsMm) * 1000).ceilToDouble() / 1000;
 
 /// Odchyłka |a − b| w mm, W GÓRĘ do siatki.
 double spoolDeviationMm(double a, double b) => spoolCeilMm((a - b).abs());

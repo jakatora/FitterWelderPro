@@ -39,6 +39,119 @@ SpoolItem _ff(double? drawing, double? measured,
 SpoolItemResult _one(SpoolCheck c) => c.evaluate().items.single;
 
 void main() {
+  test('przeskalowanie skrajnej szczeliny nie blokuje zapisu protokołu', () {
+    const it = SpoolItem(
+        id: 'F1',
+        kind: SpoolItemKind.faceTilt,
+        baseMm: 300,
+        tiltGaps: (a: double.maxFinite, b: 0.0, confirmed: true));
+    final raw = jsonEncode(_check(items: [it]).toJson());
+    final back = SpoolCheck.fromJson(jsonDecode(raw))!;
+    expect(back.items.single.measuredMm, double.maxFinite);
+    expect(_one(back).verdict, SpoolVerdict.out);
+    expect(back.damagedOnLoad, 0);
+    expect(spoolFloorMm(double.maxFinite), double.maxFinite);
+  });
+
+  test('zaokrąglenie do mikrometra stosuje ten sam zapas w mm co siatka spoola',
+      () {
+    // π × 300 × 0,572958 / 360 = 1,50000053634625… mm.
+    expect(boltArcFromAngle(0.572958, 300), 1.501);
+    expect(spoolCeilMicron(1.5), 1.5);
+    expect(spoolCeilMicron(1.50000000001), 1.5);
+    expect(spoolCeilMicron(1.50000001), 1.501);
+    final check = _check(items: [
+      const SpoolItem(
+          id: 'F1',
+          kind: SpoolItemKind.boltRotation,
+          rotationByAngle: true,
+          angleDeg: 0.572958,
+          baseMm: 300,
+          toleranceMm: 1.5)
+    ]);
+    expect(_one(check).verdict, SpoolVerdict.out);
+  });
+
+  test('niezgodność zapisanej odchyłki ze szczelinami wymaga potwierdzenia',
+      () {
+    final row = {
+      'id': 'F1',
+      'kind': 'faceTilt',
+      'baseMm': 300,
+      'measuredMm': 0.6,
+      'gapAMm': 1.6,
+      'gapBMm': 0.3
+    };
+    final check = SpoolCheck.fromJson(_check().toJson()..['items'] = [row])!;
+    expect(check.damagedOnLoad, 1);
+    expect(_one(check).verdict, SpoolVerdict.none);
+    expect(_one(check).gaps, contains(SpoolGap.confirmGaps));
+    final saved = SpoolCheck.fromJson(check.toJson())!;
+    expect(saved.damagedOnLoad, 0);
+    expect(saved.items.single.tiltGaps?.a, 1.6);
+    expect(_one(saved).verdict, SpoolVerdict.none);
+    final corrected = saved.withItem(saved.items.single
+        .copyWith(tiltGaps: (a: 1.6, b: 0.3, confirmed: true)));
+    expect(_one(corrected).verdict, SpoolVerdict.out);
+    expect(SpoolCheck.fromJson(corrected.toJson())!.damagedOnLoad, 0);
+    final duplicate = corrected.duplicateFor(
+        newId: 'copy', now: DateTime(2026, 12, 15), itemId: (i) => 'id$i');
+    expect(duplicate.items.single.tiltGaps, isNull);
+    expect(duplicate.items.single.measuredMm, isNull);
+    expect(_one(duplicate).verdict, SpoolVerdict.none);
+  });
+
+  test('uszkodzony wybór kąta nie zatwierdza ukrytego przesunięcia', () {
+    for (final mode in [null, 'true', 1, 'false', false, true]) {
+      final row = {
+        'id': 'b1',
+        'kind': 'boltRotation',
+        'measuredMm': 0.1,
+        'angleDeg': 1.0,
+        'baseMm': 300,
+        'tolMm': 1.5,
+        'byAngle': mode
+      };
+      final c = SpoolCheck.fromJson(_check().toJson()..['items'] = [row])!;
+      if (mode is bool) {
+        expect(c.damagedOnLoad, 0);
+        expect(_one(c).verdict, mode ? SpoolVerdict.out : SpoolVerdict.ok);
+        continue;
+      }
+      expect(_one(c).verdict, SpoolVerdict.none);
+      expect(_one(c).deviationMm, isNull);
+      expect(c.damagedOnLoad, 1);
+      final back = SpoolCheck.fromJson(c.toJson())!;
+      expect(back.damagedOnLoad, 0);
+      expect(_one(back).verdict, SpoolVerdict.none);
+      final it = back.items.single;
+      expect(it.measuredMm, 0.1);
+      expect(it.angleDeg, 1);
+      final angle = back.withItem(it.copyWith(rotationByAngle: true));
+      expect(_one(angle).deviationMm, 2.618);
+      expect(_one(angle).verdict, SpoolVerdict.out);
+      expect(_one(back.withItem(it.copyWith(rotationByAngle: false))).verdict,
+          SpoolVerdict.ok);
+    }
+  });
+
+  test(
+      'starszy zapis bez byAngle: sam łuk jest jednoznaczny, dwa pomiary wymagają wyboru',
+      () {
+    final row = <String, Object?>{
+      'id': 'x',
+      'kind': 'boltRotation',
+      'measuredMm': 0.5
+    };
+    SpoolCheck read() =>
+        SpoolCheck.fromJson(_check().toJson()..['items'] = [row])!;
+    expect(read().damagedOnLoad, 0);
+    expect(_one(read()).verdict, SpoolVerdict.ok);
+    row['angleDeg'] = 1;
+    expect(_one(read()).verdict, SpoolVerdict.none);
+    expect(read().damagedOnLoad, 1);
+  });
+
   test('JSON: zero jest prawidłową odchyłką, ale nie długością liniową', () {
     final c = _check(items: [
       _ff(2, 0),

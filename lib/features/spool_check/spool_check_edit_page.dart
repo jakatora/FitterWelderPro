@@ -1131,8 +1131,8 @@ class _ItemCardState extends State<_ItemCard> {
     _tol.text = spoolFieldText(_it.toleranceMm, _unit, en: _en);
     _tolPlus.text = spoolFieldText(_it.tolPlusMm, _unit, en: _en);
     _tolMinus.text = spoolFieldText(_it.tolMinusMm, _unit, en: _en);
-    _gapA.clear();
-    _gapB.clear();
+    _gapA.text = spoolFieldText(_it.tiltGaps?.a, _unit, en: _en);
+    _gapB.text = spoolFieldText(_it.tiltGaps?.b, _unit, en: _en);
   }
 
   @override
@@ -1386,15 +1386,22 @@ class _ItemCardState extends State<_ItemCard> {
         gap();
       }
     } else if (kind == SpoolItemKind.boltRotation) {
+      if (it.rotationNeedsChoice) {
+        children.add(QuoteNotice(
+          key: ValueKey('$_k-choose-rotation'),
+          adaptToDark: true,
+          text: '${spoolGapText(SpoolGap.chooseRotation, en: en)}\n'
+              '${spoolRotationReadings(it, _unit, en: en)}',
+        ));
+      }
       children.add(Wrap(
         spacing: 8,
         runSpacing: 4,
         children: [
           ChoiceChip(
             key: ValueKey('$_k-mode-arc'),
-            label:
-                Text(en ? 'Offset along circle' : 'Przesunięcie po obwodzie'),
-            selected: !it.rotationByAngle,
+            label: Text(en ? 'Arc length' : 'Długość łuku'),
+            selected: !it.rotationNeedsChoice && !it.rotationByAngle,
             materialTapTargetSize: MaterialTapTargetSize.padded,
             onSelected: (_) =>
                 _change((i) => i.copyWith(rotationByAngle: false)),
@@ -1402,7 +1409,7 @@ class _ItemCardState extends State<_ItemCard> {
           ChoiceChip(
             key: ValueKey('$_k-mode-angle'),
             label: Text(en ? 'Angle' : 'Kąt'),
-            selected: it.rotationByAngle,
+            selected: !it.rotationNeedsChoice && it.rotationByAngle,
             materialTapTargetSize: MaterialTapTargetSize.padded,
             onSelected: (_) =>
                 _change((i) => i.copyWith(rotationByAngle: true)),
@@ -1410,32 +1417,34 @@ class _ItemCardState extends State<_ItemCard> {
         ],
       ));
       gap();
-      if (it.rotationByAngle) {
-        children.add(TextField(
-          key: ValueKey('$_k-angle'),
-          controller: _angle,
-          keyboardType: numberKeyboard(),
-          inputFormatters: numberInputFormatters(),
-          decoration: InputDecoration(
-            labelText: en ? 'Rotation angle' : 'Kąt skrętu',
-            suffixText: '°',
-          ),
-          onChanged: (t) {
-            final v = parseDecimal(t);
-            _change(
-                (i) => i.copyWith(angleDeg: v != null && v >= 0 ? v : null));
-          },
-        ));
-      } else {
-        children.add(_lengthField(
-          'measured',
-          _measured,
-          kind.measuredLabel(en: en),
-          (t) => _change((i) => i.copyWith(measuredMm: _len(t))),
-          error: _lenError(_measured),
-        ));
+      if (!it.rotationNeedsChoice) {
+        if (it.rotationByAngle) {
+          children.add(TextField(
+            key: ValueKey('$_k-angle'),
+            controller: _angle,
+            keyboardType: numberKeyboard(),
+            inputFormatters: numberInputFormatters(),
+            decoration: InputDecoration(
+              labelText: en ? 'Rotation angle' : 'Kąt skrętu',
+              suffixText: '°',
+            ),
+            onChanged: (t) {
+              final v = parseDecimal(t);
+              _change(
+                  (i) => i.copyWith(angleDeg: v != null && v >= 0 ? v : null));
+            },
+          ));
+        } else {
+          children.add(_lengthField(
+            'measured',
+            _measured,
+            kind.measuredLabel(en: en),
+            (t) => _change((i) => i.copyWith(measuredMm: _len(t))),
+            error: _lenError(_measured),
+          ));
+        }
+        gap();
       }
-      gap();
       children.add(_lengthField(
         'base',
         _base,
@@ -1449,16 +1458,20 @@ class _ItemCardState extends State<_ItemCard> {
       final pcd = it.baseMm;
       final dev = it.measuredDeviationMm;
       if (pcd != null && dev != null) {
+        // Nie wyliczaj z powrotem wpisanego kąta z zaokrąglonego łuku.
+        final angleText = it.rotationByAngle
+            ? '${spoolNum(it.angleDeg!, en: en)}°'
+            : '≈${spoolNum(boltAngleFromArc(dev, pcd), en: en, decimals: 4)}°';
         children.add(Padding(
           padding: const EdgeInsets.only(top: 6),
           child: Text(
             key: ValueKey('$_k-calc-rotation'),
             en
                 ? '= ${spoolFormatBoth(dev, _unit, en: en)} along the circle '
-                    '= ${spoolNum(boltAngleFromArc(dev, pcd), en: en, decimals: 3)}° '
+                    '· $angleText '
                     'on PCD ${spoolFormatLength(pcd, _unit, en: en)}'
                 : '= ${spoolFormatBoth(dev, _unit, en: en)} po obwodzie '
-                    '= ${spoolNum(boltAngleFromArc(dev, pcd), en: en, decimals: 3)}° '
+                    '· $angleText '
                     'na PCD ${spoolFormatLength(pcd, _unit, en: en)}',
             style: TextStyle(fontSize: 13, color: context.spoolColor(kTextSec)),
           ),
@@ -1470,8 +1483,19 @@ class _ItemCardState extends State<_ItemCard> {
         'measured',
         _measured,
         kind.measuredLabel(en: en),
-        (t) => _change((i) => i.copyWith(measuredMm: _len(t))),
+        (t) {
+          if (it.tiltGaps != null) {
+            _gapA.clear();
+            _gapB.clear();
+          }
+          _change((i) => i.copyWith(measuredMm: _len(t)));
+        },
         error: _lenError(_measured),
+        helper: it.tiltGaps != null
+            ? (en
+                ? 'Manual entry clears gaps A and B.'
+                : 'Wpis ręczny usuwa szczeliny A i B.')
+            : null,
       ));
       gap();
       final baseLabel = kind.baseLabel(en: en);
@@ -1480,7 +1504,11 @@ class _ItemCardState extends State<_ItemCard> {
           'base',
           _base,
           baseLabel,
-          (t) => _change((i) => i.copyWith(baseMm: _len(t, allowZero: false))),
+          (t) {
+            final next = _it.copyWith(baseMm: _len(t, allowZero: false));
+            if (next.tiltGaps != null) _syncDeviation(next);
+            widget.onChanged(next);
+          },
           error: _lenError(_base, allowZero: false),
           helper: kind == SpoolItemKind.faceTilt
               ? (en
@@ -1621,11 +1649,33 @@ class _ItemCardState extends State<_ItemCard> {
     );
   }
 
+  void _syncDeviation(SpoolItem next) {
+    _measured.text = spoolFieldText(next.measuredMm, _unit, en: _en);
+  }
+
+  void _setGaps(double? a, double? b, {required bool confirmed}) {
+    final next = _it.copyWith(tiltGaps: (a: a, b: b, confirmed: confirmed));
+    _syncDeviation(next);
+    widget.onChanged(next);
+  }
+
+  void _editGap(String text, {required bool first}) {
+    final saved = _it.tiltGaps;
+    if (saved == null) {
+      setState(() {});
+      return;
+    }
+    // Drugi odczyt bierz z rekordu, nie z zaokrąglonego pola calowego.
+    _setGaps(first ? _len(text) : saved.a, first ? saved.b : _len(text),
+        confirmed: saved.confirmed);
+  }
+
   /// Nachylenie czoła z dwóch szczelin (kątownik + szczelinomierz).
   Widget _tiltCalculator() {
     final en = _en;
-    final a = _len(_gapA.text);
-    final b = _len(_gapB.text);
+    final saved = _it.tiltGaps;
+    final a = saved == null ? _len(_gapA.text) : saved.a;
+    final b = saved == null ? _len(_gapB.text) : saved.b;
     final reading = faceTiltFromGaps(a, b, _it.baseMm);
     final dev = _it.measuredDeviationMm;
     final base = _it.baseMm;
@@ -1674,10 +1724,10 @@ class _ItemCardState extends State<_ItemCard> {
           const SizedBox(height: 8),
           FieldPair(
             left: _lengthField('gapA', _gapA, en ? 'Gap A' : 'Szczelina A',
-                (_) => setState(() {}),
+                (text) => _editGap(text, first: true),
                 error: _lenError(_gapA)),
             right: _lengthField('gapB', _gapB, en ? 'Gap B' : 'Szczelina B',
-                (_) => setState(() {}),
+                (text) => _editGap(text, first: false),
                 error: _lenError(_gapB)),
           ),
           if (base == null && (a != null || b != null))
@@ -1692,20 +1742,48 @@ class _ItemCardState extends State<_ItemCard> {
               ),
             ),
           const SizedBox(height: 8),
-          FilledButton.icon(
-            key: ValueKey('$_k-calc-apply'),
-            style: FilledButton.styleFrom(
-                minimumSize: const Size(0, kMinTapTarget)),
-            onPressed: reading == null
-                ? null
-                : () {
-                    _measured.text =
-                        spoolFieldText(reading.deviationMm, _unit, en: en);
-                    _change((i) => i.copyWith(measuredMm: reading.deviationMm));
-                  },
-            icon: const Icon(Icons.south),
-            label: Text(en ? 'Use as deviation' : 'Wpisz jako odchyłkę'),
-          ),
+          if (saved?.confirmed == true)
+            Text(
+              a == null || b == null
+                  ? (en
+                      ? 'Enter both gaps to get a verdict.'
+                      : 'Uzupełnij obie szczeliny, aby uzyskać ocenę.')
+                  : (en
+                      ? 'The deviation updates automatically.'
+                      : 'Odchyłka przelicza się automatycznie.'),
+              key: ValueKey('$_k-calc-linked'),
+              style: TextStyle(
+                  color: a == null || b == null
+                      ? context.spoolColor(kWarn)
+                      : Theme.of(context).colorScheme.primary,
+                  fontWeight: FontWeight.w600),
+            )
+          else ...[
+            if (saved != null || (dev != null && (a != null || b != null)))
+              Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    saved != null
+                        ? spoolGapText(SpoolGap.confirmGaps, en: en)
+                        : en
+                            ? 'Preview only. The record still uses the manual reading.'
+                            : 'Podgląd. W protokole nadal obowiązuje wpis ręczny.',
+                    style: TextStyle(color: context.spoolColor(kWarn)),
+                  )),
+            FilledButton.icon(
+              key: ValueKey('$_k-calc-apply'),
+              style: FilledButton.styleFrom(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                  minimumSize: const Size(0, kMinTapTarget)),
+              onPressed: reading == null
+                  ? null
+                  : () => _setGaps(a, b, confirmed: true),
+              icon: const Icon(Icons.link),
+              label: Text(en ? 'Use A and B' : 'Użyj A i B',
+                  textAlign: TextAlign.center),
+            ),
+          ],
           for (final l in lines)
             Padding(
               padding: const EdgeInsets.only(top: 6),
