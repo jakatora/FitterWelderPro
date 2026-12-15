@@ -57,7 +57,8 @@ Vec3? outwardAt(AiSegment s, String node) {
 
 /// Roles of the runs meeting at a tee / olet [c], or null when the drawing
 /// does not say and the directions do not tell.
-Map<String, PortRole>? portRoles(AiComponent c, List<AiSegment> incident) {
+Map<String, PortRole>? portRoles(AiComponent c, List<AiSegment> incident,
+    {Map<String, List<String>> parts = const {}}) {
   final ids = [for (final s in incident) s.id];
   if (ids.isEmpty) return null;
 
@@ -65,9 +66,13 @@ Map<String, PortRole>? portRoles(AiComponent c, List<AiSegment> incident) {
   if (c.runIds.isNotEmpty || c.branchId != null) {
     final roles = <String, PortRole>{};
     for (final id in ids) {
-      if (c.runIds.contains(id)) {
+      final sources = parts[id] ?? [id];
+      final main = sources.any(c.runIds.contains);
+      final side = sources.contains(c.branchId);
+      if (main && side) return null;
+      if (main) {
         roles[id] = PortRole.run;
-      } else if (id == c.branchId) {
+      } else if (side) {
         roles[id] = PortRole.branch;
       }
     }
@@ -118,7 +123,7 @@ class OletMergeResult {
   /// segment each (id `a+b`), everything else as it was.
   final List<AiSegment> segments;
 
-  /// Merged segment id → the two original segment ids, in walking order.
+  /// Merged segment id → all original segment ids, in walking order.
   final Map<String, List<String>> parts;
 
   /// Olets whose header could not be told from their branch: olet id → the
@@ -141,6 +146,7 @@ OletMergeResult mergeOletHeaders(
 ) {
   var list = List<AiSegment>.of(segments);
   final parts = <String, List<String>>{};
+  final reserved = segments.map((s) => s.id).toSet();
   final ambiguous = <String, List<String>>{};
 
   for (final c in components.values) {
@@ -150,7 +156,7 @@ OletMergeResult mergeOletHeaders(
     if (incident.length < 2) continue;
 
     List<AiSegment>? header;
-    final roles = portRoles(c, incident);
+    final roles = portRoles(c, incident, parts: parts);
     if (roles != null) {
       final runs = incident.where((s) => roles[s.id] == PortRole.run).toList();
       if (runs.length == 2) header = runs;
@@ -177,16 +183,26 @@ OletMergeResult mergeOletHeaders(
       final v = a.toId == c.id ? av : -av;
       direction = {'x': v.x, 'y': v.y, 'z': v.z};
     }
-    double? mm;
-    if (a.dimensionMm != null && b.dimensionMm != null) {
-      mm = a.dimensionMm! + b.dimensionMm!;
+    Iterable<String> originals(AiSegment s, bool reverse) {
+      final ids = parts[s.id] ?? [s.id];
+      return reverse ? ids.reversed : ids;
     }
-    String text(AiSegment s) =>
-        s.rawDimension ?? s.dimensionMm?.toString() ?? '?';
+    final ordered = [
+      ...originals(a, a.fromId == c.id),
+      ...originals(b, b.toId == c.id),
+    ];
+    final base = ordered.join('+');
+    var id = base;
+    for (var n = 2; !reserved.add(id); n++) {
+      id = '$base#$n';
+    }
+    // Never concatenate source text. A trailing inch sign would change
+    // the unit of the entire sum. The planner converts each original first.
+    final x = a.dimensionMm, y = b.dimensionMm;
     final merged = AiSegment(
-      id: '${a.id}+${b.id}',
-      dimensionMm: mm,
-      rawDimension: '${text(a)}+${text(b)}',
+      id: id,
+      dimensionMm: x != null && y != null && x > 0 && y > 0 && (x+y).isFinite
+          ? x+y : null,
       fromId: aFar,
       toId: bFar,
       confidence: _worse(a.confidence, b.confidence),
@@ -199,7 +215,12 @@ OletMergeResult mergeOletHeaders(
       spoolId: a.spoolId ?? b.spoolId,
       userConfirmed: a.userConfirmed && b.userConfirmed,
     );
-    parts[merged.id] = [a.id, b.id];
+    parts[merged.id] = ordered;
+    for (final ids in ambiguous.values) {
+      for (var n = 0; n < ids.length; n++) {
+        if (ids[n] == a.id || ids[n] == b.id) ids[n] = merged.id;
+      }
+    }
     final at = list.indexOf(a);
     list = [
       for (var i = 0; i < list.length; i++)

@@ -31,6 +31,7 @@
 library;
 
 import '../data/pipe_schedules.dart';
+import '../domain/iso_notebook/iso_length_text.dart';
 import '../domain/fitter/size_query.dart';
 import 'scan_markings.dart';
 import '../models/prefab/component_behaviour.dart';
@@ -1090,6 +1091,7 @@ ScanPlan planFromScan(
   }
 
   // ── Graph ────────────────────────────────────────────────────────────
+  final originals = {for (final part in pipeSegments) part.id: part};
   final merge = mergeOletHeaders(pipeSegments, components);
   pipeSegments = merge.segments;
   final assembly = assemblyLinks(components.values);
@@ -1109,7 +1111,7 @@ ScanPlan planFromScan(
       roles[e.key] = {e.value.single.id: PortRole.branch};
       continue;
     }
-    final r = portRoles(c!, e.value);
+    final r = portRoles(c!, e.value, parts: merge.parts);
     if (r != null) roles[e.key] = r;
   }
 
@@ -1262,51 +1264,53 @@ ScanPlan planFromScan(
     }
 
     // ── Dimension ────────────────────────────────────────────────────
-    final rawDimension = seg.rawDimension?.trim();
-    double? isoMm = seg.dimensionMm;
-    if (isoMm == null && rawDimension != null && rawDimension.isNotEmpty) {
-      // The model sometimes reads the text but cannot normalise it (feet and
-      // inches on an ASME drawing). Converting text we can actually parse is
-      // a conversion, not a guess.
-      isoMm = UnitParser.parseToMm(rawDimension);
-      if (isoMm == null) {
-        try {
-          isoMm = parseIsoExpression(rawDimension);
-        } on FormatException {
-          isoMm = null;
-        }
-      }
-    }
-    if (isoMm != null && (!isoMm.isFinite || isoMm <= 0)) isoMm = null;
-
-    // The number and the text it was read from must agree. The model
-    // converts feet and inches (and reads "1,500") itself; a slip there with
-    // the correct text beside it is exactly what this layer is for (spec §2
-    // rule 4). Text we cannot parse says nothing either way.
-    final dimFromModel = seg.dimensionMm;
-    if (!seg.userConfirmed &&
-        dimFromModel != null &&
-        isoMm != null &&
-        rawDimension != null &&
-        rawDimension.isNotEmpty) {
-      final fromText = _mmFromDrawingText(rawDimension);
-      if (fromText != null &&
-          (fromText - dimFromModel).abs() > kDimensionTextToleranceMm) {
+    final sourceIds = merge.parts[segmentId];
+    final sources = sourceIds == null ? [seg] : [
+      for (final id in sourceIds) originals[id]!,
+    ];
+    if (sourceIds != null && _knownDn(fitter.segmentDn[segmentId]) == null) {
+      final diameters = sources
+          .map((s) => _printedDn(s, scan.sizeNotation))
+          .whereType<int>()
+          .toSet();
+      if (diameters.length > 1) {
+        final labels = diameters.map((d) => 'DN$d').join(' / ');
         gaps.add(ScanIssue(
-          code: ScanIssueCode.dimensionTextMismatch,
+          code: ScanIssueCode.diameterConflict,
           blocking: true,
           segmentId: segmentId,
-          dimensionLabel: rawDimension,
-          pl: 'Wymiar „$rawDimension” z rysunku to ${_mmText(fromText)} mm, '
-              'a odczyt podał ${_mmText(dimFromModel)} mm — sprawdź na '
-              'rysunku i wpisz właściwy (stuknij wymiar ISO odcinka).',
-          en: 'The drawing says “$rawDimension” = ${_mmText(fromText)} mm, '
-              'but the reading gave ${_mmText(dimFromModel)} mm — check the '
-              'drawing and enter the right one (tap the segment\'s ISO '
-              'dimension).',
+          pl: 'Różne średnice jednej rury ($labels). Sprawdź rysunek i stuknij DN, aby wybrać średnicę.',
+          en: 'Different sizes on one pipe ($labels). Check the drawing and tap DN to choose the size.',
         ));
       }
     }
+    final lengths = <double>[];
+    for (final source in sources) {
+      final mm = scanDimensionMm(source);
+      if (mm == null) continue;
+      lengths.add(mm);
+      if (!scanDimensionMismatch(source)) continue;
+      final printed = source.rawDimension!.trim();
+      final fromText = _mmFromDrawingText(printed)!;
+      final prefix = sourceIds == null ? '' : '${source.id} · ';
+      gaps.add(ScanIssue(
+        code: ScanIssueCode.dimensionTextMismatch,
+        blocking: true,
+        segmentId: segmentId,
+        dimensionLabel: printed,
+        pl: '${prefix}Wymiar „$printed” z rysunku to ${_mmText(fromText)} mm, '
+            'a odczyt podał ${_mmText(mm)} mm — sprawdź na '
+            'rysunku i wpisz właściwy (stuknij wymiar ISO odcinka).',
+        en: '${prefix}The drawing says “$printed” = ${_mmText(fromText)} mm, '
+            'but the reading gave ${_mmText(mm)} mm — check the '
+            'drawing and enter the right one (tap the segment\'s ISO '
+            'dimension).',
+      ));
+    }
+    final sum = lengths.fold<double>(0, (v, mm) => v + mm);
+    double? isoMm = lengths.length == sources.length && sum.isFinite ? sum : null;
+    final rawDimension = sourceIds == null ? seg.rawDimension?.trim() :
+        isoMm == null ? null : lengths.map(isoLengthExpression).join('+');
 
     // An offset dimensioned only by its projections: its true length is
     // arithmetic on printed numbers (√ of the squares), shown with the
@@ -1651,6 +1655,20 @@ String _mmText(double v) =>
 /// conversion to whole millimetres, and nothing more.
 const double kDimensionTextToleranceMm = 0.5;
 
+/// Validate each printed span before adding it to a continuous header.
+/// A supplied invalid value needs a correction, not a fallback to raw text.
+double? scanDimensionMm(AiSegment part) {
+  final mm = part.dimensionMm ?? _mmFromDrawingText(part.rawDimension ?? '');
+  return mm != null && mm.isFinite && mm > 0 ? mm : null;
+}
+
+bool scanDimensionMismatch(AiSegment part) {
+  if (part.userConfirmed || part.dimensionMm == null) return false;
+  final printed = _mmFromDrawingText(part.rawDimension ?? '');
+  return printed != null &&
+      (printed - part.dimensionMm!).abs() > kDimensionTextToleranceMm;
+}
+
 /// Millimetres of a dimension as printed on the drawing — `1500`,
 /// `4'-6"`, `1500 mm`, `3000+525` — or null when the text is not a plain
 /// length this app can read.
@@ -1856,12 +1874,7 @@ _Sizes _resolveSizes({
   int? explicitOf(AiSegment s) {
     final f = fitter.segmentDn[s.id];
     if (f != null && _knownDn(f) != null) return f;
-    if (s.dn != null && _knownDn(s.dn) != null) return s.dn;
-    final nps = s.nps;
-    if (nps != null) {
-      return _parseSizeToDn(nps, notation) ?? _parseSizeToDn(nps, 'NPS');
-    }
-    return null;
+    return _printedDn(s, notation);
   }
 
   final explicit = [for (final s in segments) explicitOf(s)];
@@ -3448,6 +3461,12 @@ int? _parseSizeToDn(String? raw, String sizeNotation) {
       // Notation unknown — refuse to guess.
       return null;
   }
+}
+
+int? _printedDn(AiSegment s, String notation) {
+  final nps = s.nps;
+  return _knownDn(s.dn) ?? (nps == null ? null :
+      _parseSizeToDn(nps, notation) ?? _parseSizeToDn(nps, 'NPS'));
 }
 
 int? _knownDn(int? dn) {

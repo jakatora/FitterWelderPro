@@ -36,6 +36,7 @@ import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
 import '../database/project_dao.dart';
+import '../domain/iso_notebook/iso_length_text.dart';
 import '../widgets/account_session_popup.dart';
 import '../widgets/local_record_scope.dart';
 import '../database/weld_journal_dao.dart';
@@ -45,6 +46,7 @@ import '../services/iso_scanner_ai.dart';
 import '../services/scan_outputs.dart';
 import '../services/scan_to_project.dart';
 import '../services/iso_parser.dart';
+import '../services/unit_parser.dart';
 import '../services/prefab_engine.dart' show SideStop;
 import '../services/welder_identity.dart';
 import '../data/pipe_schedules.dart';
@@ -367,13 +369,19 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     if (parts.length == 1) {
       return (segmentId: parts.single, isFrom: isStart);
     }
-    final a = _scan.segments.where((s) => s.id == parts.first).firstOrNull;
-    final b = _scan.segments.where((s) => s.id == parts.last).firstOrNull;
-    if (a == null || b == null) return null;
-    final shared = {a.fromId, a.toId}.intersection({b.fromId, b.toId});
-    final olet = shared.isEmpty ? null : shared.first;
-    final half = isStart ? a : b;
-    return (segmentId: half.id, isFrom: half.fromId != olet);
+    // Only the adjacent source span can tell which end is internal.
+    // Two distant open ends both have null IDs and never form a joint.
+    final id = isStart ? parts.first : parts.last;
+    final next = isStart ? parts[1] : parts[parts.length - 2];
+    final outer = _scan.segments.where((s) => s.id == id).firstOrNull;
+    final inner = _scan.segments.where((s) => s.id == next).firstOrNull;
+    if (outer == null || inner == null) return null;
+    final shared = {outer.fromId, outer.toId}
+        .intersection({inner.fromId, inner.toId})
+      ..remove(null)
+      ..remove('');
+    if (shared.length != 1) return null;
+    return (segmentId: id, isFrom: outer.fromId != shared.single);
   }
 
   /// Points one end of a segment at a component of the given type, creating
@@ -471,10 +479,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   /// Writes the project and every cut that can be saved, or nothing at all;
   /// with [withJournal] also the weld journal entries of the saved runs.
   ///
-  /// The two DAOs do not share a transaction, so atomicity is enforced here:
-  /// the first failure undoes what was already written and the fitter is
-  /// told. A project with half its segments is worse than no project — he
-  /// would cut from it. Cuts that are still blocked are NOT written; they
+  /// The project and all its cuts share a single transaction. Optional
+  /// journal entries follow separately and a partial journal is reported.
+  /// Cuts that are still blocked are NOT written; they
   /// are named in a confirmation before the save, so nothing is left out
   /// silently.
   Future<void> _save({bool withJournal = false}) async {
@@ -524,6 +531,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         );
       } catch (e) {
         if (!mounted) return;
+        if (!session.isCurrent) return;
         debugPrint('Scan journal lookup: ${e.runtimeType}');
         setState(() {
           _saving = false;
@@ -603,6 +611,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         rows.add(row);
       }
       await projectDao.insertWithSegments(project, rows);
+      if (!session.isCurrent) return;
     } catch (error) {
       debugPrint('Scan project import: ${error.runtimeType}');
       if (!mounted || !session.isCurrent) return;
@@ -623,17 +632,19 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         stamp = (await WelderIdentityService.instance.get())?.stamp ?? '';
       } catch (_) {}
       for (final entry in journal.toInsert) {
+        if (!session.isCurrent) return;
         try {
           await journalDao.insert(entry, by: stamp);
           created++;
         } catch (e) {
-          journalError = '$e';
+          debugPrint('Scan journal insert: ${e.runtimeType}');
+          journalError = _tr('Błąd zapisu', 'Save failed');
           break;
         }
       }
     }
 
-    if (!mounted) return;
+    if (!mounted || !session.isCurrent) return;
     // Haptyka to sygnal dla palca, nie warunek przejscia — czekanie na nia
     // opoznialo (a w srodowisku testowym calkiem blokowalo) wejscie na cut liste.
     Haptic.saved();
@@ -749,13 +760,51 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
 
   // ── Editing dialogs ─────────────────────────────────────────────────────
 
+  Widget _headerSpan(BuildContext ctx, AiSegment part, int index, int count) {
+    final ink = _ReviewInk(ctx);
+    final mm = scanDimensionMm(part);
+    final raw = part.rawDimension?.trim() ?? '';
+    final mismatch = scanDimensionMismatch(part);
+    final uncertain = !part.userConfirmed && part.confidence != AiConfidence.high;
+    final check = mismatch || uncertain || mm == null;
+    final where = index == 0 ? _tr('Początek', 'Start') :
+        index == count - 1 ? _tr('Koniec', 'End') :
+        _tr('Między odejściami', 'Between outlets');
+    final value = mm == null ? _tr('Brak wymiaru', 'Missing dimension') : '${_fmt(mm)} mm';
+    final label = raw.isEmpty || raw == _fmt(mm) ? value :
+        mismatch ? _tr('Rysunek $raw · odczyt $value', 'Drawing $raw · reading $value') :
+        mm == null ? '$raw · $value' : '$raw = $value';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: check ? ink.amber.withValues(alpha:.11) : ink.fitting,
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: ListTile(
+          key: ValueKey('scan-span-${part.id}'),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          title: Text('${part.id} · $where', style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(label, style: TextStyle(color: ink.secondary)),
+            if (check || part.userConfirmed)
+              Text(check ? _tr('Sprawdź wymiar', 'Check dimension') : _tr('Potwierdzono', 'Confirmed'),
+                  style: TextStyle(color: check ? ink.amber : ink.green, fontWeight: FontWeight.w700)),
+          ]),
+          trailing: Icon(check ? Icons.warning_amber_rounded : Icons.edit_outlined,
+              color: check ? ink.amber : ink.accent),
+          onTap: () => Navigator.pop(ctx, part),
+        ),
+      ),
+    );
+  }
+
   Future<void> _editDimension(PlannedSegment seg) async {
     var partId = seg.sourceId;
     var initial = seg.isoExpr?.trim().isNotEmpty == true
         ? seg.isoExpr!.trim()
         : (seg.isoMm != null ? _fmt(seg.isoMm) : '');
     if (seg.sourceParts.length > 1) {
-      // A merged olet header: its two dimensions are corrected one by one.
+      // A header may cross several takeoffs. Correct one printed span at a time.
       final parts = [
         for (final id in seg.sourceParts)
           _scan.segments.where((s) => s.id == id).firstOrNull,
@@ -763,32 +812,35 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       final picked = await showOwnerBoundBottomSheet<AiSegment>(
         context: context,
         backgroundColor: _ReviewInk(context).card,
+        isScrollControlled: true,
         builder: (ctx) => SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(_tr(
-                  'Rura główna przy olecie ma na rysunku dwa wymiary — '
-                      'który poprawiasz?',
-                  'The header at the olet has two dimensions on the drawing '
-                      '— which one?',
-                )),
-              ),
-              for (final p in parts)
-                ListTile(
-                  title: Text(
-                      '${p.id}: ${p.rawDimension ?? _fmt(p.dimensionMm)}'),
-                  onTap: () => Navigator.pop(ctx, p),
-                ),
-            ],
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * .85),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+              shrinkWrap: true,
+              children: [
+                Text(_tr('Jedna rura główna', 'One continuous pipe'),
+                    style: Theme.of(ctx).textTheme.titleLarge),
+                const SizedBox(height: 6),
+                Text(_tr('Przy odejściach rura pozostaje w całości. Wybierz wymiar do sprawdzenia.',
+                    'The pipe stays continuous at the outlets. Choose a dimension to check.')),
+                const SizedBox(height: 10),
+                for (final (index, part) in parts.indexed)
+                  _headerSpan(ctx, part, index, parts.length),
+                TextButton(onPressed: () => Navigator.pop(ctx),
+                    child: Text(_tr('Anuluj', 'Cancel'))),
+              ],
+            ),
           ),
         ),
       );
       if (picked == null) return;
       partId = picked.id;
-      initial = picked.rawDimension ?? _fmt(picked.dimensionMm);
+      initial = picked.rawDimension?.trim() ?? '';
+      if (initial.isEmpty && scanDimensionMm(picked) != null) {
+        initial = isoLengthExpression(scanDimensionMm(picked)!);
+      }
     }
     if (!mounted || !widget.session.isCurrent) return;
     final path = widget.imagePath;
@@ -1735,7 +1787,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                   label: Text(
                     seg.isoMm == null
                         ? _tr('WPISZ WYMIAR', 'ENTER DIMENSION')
-                        : '${medium ? '? ' : ''}ISO ${seg.isoExpr?.trim().isNotEmpty == true ? seg.isoExpr!.trim() : _fmt(seg.isoMm)}',
+                        : seg.sourceParts.length > 1
+                            ? 'ISO ${seg.isoExpr!.replaceAll('+', ' + ')} = ${_fmt(seg.isoMm)} mm'
+                            : '${medium ? '? ' : ''}ISO ${seg.isoExpr?.trim().isNotEmpty == true ? seg.isoExpr!.trim() : _fmt(seg.isoMm)}',
                   ),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: seg.isoMm == null
@@ -1816,6 +1870,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                 .replaceFirst('za redukcją', 'after reducer'),
           ].join(' · ');
     return InkWell(
+      key: ValueKey('scan-size-${seg.sourceId}'),
       onTap: () => wallMissing ? _editWall(seg) : _editSize(seg),
       borderRadius: BorderRadius.circular(6),
       child: Padding(
@@ -1853,6 +1908,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         start: isStart, polish: !_isEnglish);
 
     return InkWell(
+      key: ValueKey('scan-end-${seg.sourceId}-${isStart ? "start" : "end"}'),
       onTap: () => _editEnd(seg, isStart: isStart),
       borderRadius: BorderRadius.circular(8),
       child: Container(
@@ -2511,8 +2567,9 @@ class _DimensionDialogState extends State<_DimensionDialog> {
     final t = tekst.trim();
     if (t.isNotEmpty) {
       try {
-        final v = parseIsoExpression(t);
-        if (v > 0) {
+        final v = (t.length <= 512 ? UnitParser.parseToMm(t) : null) ??
+            parseIsoExpression(t);
+        if (v.isFinite && v > 0) {
           _mm = v;
         } else {
           _blad = _tr('Wymiar musi być większy od zera.',
