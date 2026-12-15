@@ -30,6 +30,19 @@ final _questions = <String, RegExp>{
 };
 
 ToolQuestion? matchToolQuestion(String raw, String normalized) {
+  if (const {
+    'co oznacza p',
+    'co znaczy p',
+    'co to jest p',
+    'co oznacza symbol p',
+    'co oznacza p na p id',
+    'what does p mean',
+    'what does p stand for',
+    'what does p mean on p id',
+  }.contains(normalized)) {
+    // A pump tag like P-101 cannot be treated as an instrument.
+    return (id: 'pid_model', fields: const {'guide': 'P'});
+  }
   final tag = _pidQuestion.firstMatch(normalized)?[1];
   if (tag != null) {
     return (id: 'pid_model', fields: {'guide': tag.toUpperCase()});

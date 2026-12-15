@@ -82,6 +82,21 @@ class ToolRow extends StatelessWidget {
       this.showSection = false,
       this.fields = const {}});
 
+  String _description(BuildContext context) {
+    final tag = fields['guide'];
+    final angle = fields['angle'];
+    if (tool.id == 'pid_model' && tag is String) {
+      return context.tr(pl: 'Co oznacza $tag?', en: 'What does $tag mean?');
+    }
+    if (tool.id == 'elbow_cut' && angle is String) {
+      return context.tr(
+        pl: 'Żądany kąt ${angle.replaceAll(".", ",")}°',
+        en: 'Target angle $angle°',
+      );
+    }
+    return tool.subtitle(context);
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -142,7 +157,7 @@ class ToolRow extends StatelessWidget {
                               // Jedna linia: menu ma być zwarte, a tytuł
                               // sam mówi, co to za narzędzie.
                               Text(
-                                tool.subtitle(context),
+                                _description(context),
                                 maxLines: MediaQuery.sizeOf(context).width < 400
                                     ? 2
                                     : 1,
@@ -161,7 +176,7 @@ class ToolRow extends StatelessWidget {
                           tooltip: _pinHint(context, pinned),
                           onPressed: () => toggleToolPin(context, tool),
                           isSelected: pinned,
-                          icon: const Icon(Icons.push_pin_outlined, size: 19),
+                          icon: const Icon(Icons.push_pin_outlined, size: 19, color: kTextSec),
                           selectedIcon: const Icon(Icons.push_pin,
                               size: 19, color: kGold),
                         ),

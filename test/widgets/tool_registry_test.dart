@@ -232,6 +232,9 @@ void main() {
           }
         }
       }
+      expect(searchTools('Co oznacza P?', AppLanguage.pl).single.fields['guide'], 'P');
+      expect(searchTools('Co oznacza P-101?', AppLanguage.pl)
+          .any((h) => h.fields['guide'] == 'P'), isFalse);
       for (final query in ['Co oznacza PIC?', 'What does PIC-102 mean?', 'PIC']) {
         final hit = searchTools(query, AppLanguage.pl).single;
         expect(hit.tool.id, 'pid_model');
