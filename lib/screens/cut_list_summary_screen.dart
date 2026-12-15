@@ -80,7 +80,7 @@ const _kText   = Color(0xFF203039);
 const _kTag    = _kBlue;
 
 /// What the share/copy menu in the AppBar can do.
-enum _ShareAction { csvFile, text, copyCsv, copyText }
+enum _ShareAction { blankPdf, csvFile, text, copyCsv, copyText }
 
 class CutListSummaryScreen extends StatelessWidget {
   final String projectId;
@@ -119,6 +119,8 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
   HeatTrace? _heatTrace;
   // Pieces ticked off at the saw: `segmentId|part` → CUT when ticked.
   Map<String, double> _marks = const {};
+  bool _marksAvailable = false;
+  int _pendingMarks = 0;
   late final _cutMarks = CutMarkDao(captureOwner: widget.session.captureOwner);
   bool _loading = true;
   bool _exporting = false;
@@ -171,9 +173,15 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
         trace = await loadHeatTrace(widget.projectId, segs,
             heats: ComponentHeatDao(captureOwner: widget.session.captureOwner),
             library: ComponentLibraryDao(captureOwner: widget.session.captureOwner));
-        marks = await _cutMarks.forProject(widget.projectId);
       } catch (e) {
-        debugPrint('[CutListSummary] heats/marks failed: $e');
+        debugPrint('[CutListSummary] heats failed: $e');
+      }
+      var marksAvailable = false;
+      try {
+        marks = await _cutMarks.forProject(widget.projectId);
+        marksAvailable = true;
+      } catch (e) {
+        debugPrint('[CutListSummary] marks failed: $e');
       }
 
       if (gen != _loadGen || !mounted) return;
@@ -183,6 +191,7 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
         _summary    = summary;
         _heatTrace  = trace;
         _marks      = marks;
+        _marksAvailable = marksAvailable;
         _loading    = false;
         _loadError  = null;
       });
@@ -249,16 +258,19 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
     );
   }
 
-  Future<void> _exportPdf() async {
+  Future<void> _exportPdf({bool blank = false}) async {
     // P1-28: re-entrancy guard before any await — double-tapping the IconButton
     // on flaky touchscreens otherwise queues a second exportCutList while the
     // first is still writing to /tmp.
-    if (_exporting) return;
+    if (_exporting || _pendingMarks > 0 || !_marksAvailable || _loading || _loadError != null) return;
     final p = _project;
     // Snapshot segments so a concurrent _load() (e.g. user navigated back and
     // forward, hot-restart, or a future projectId-change driven reload) cannot
     // race the PDF builder mid-write.
     final segsSnapshot = List<Segment>.unmodifiable(_segments);
+    // _toggleCut replaces the map. A tap during export belongs to the next PDF.
+    final ticks = _marks;
+    final includeProgress = !blank && _hasTicks;
     if (p == null || segsSnapshot.isEmpty) return;
     final english = _english;
     final origin = _shareOrigin();
@@ -271,6 +283,7 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
       final delivery = await PdfExportService.exportCutList(
         project: p,
         segments: segsSnapshot,
+        isCut: includeProgress ? (piece) => _marked(piece, ticks) : null,
         english: english,
         sharePositionOrigin: origin,
         heatRows: heatRows,
@@ -291,7 +304,7 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
       messenger.hideCurrentSnackBar();
       messenger.showSnackBar(
         SnackBar(
-          content: Text(msg),
+          content: Text(msg, style: const TextStyle(color: Colors.white)),
           backgroundColor: _kRed,
           duration: const Duration(seconds: 7),
           behavior: SnackBarBehavior.floating,
@@ -300,7 +313,7 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
             textColor: Colors.white,
             onPressed: () {
               if (_disposed || !mounted) return;
-              _exportPdf();
+              _exportPdf(blank: blank);
             },
           ),
         ),
@@ -347,7 +360,9 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
     // not being mid-export. _exporting separately drives the spinner swap
     // below, but disabled state is shared so a queued-render second tap on
     // the share menu can't slip through while PDF is writing.
-    final exportsEnabled = !_exporting && hasPlan && _segments.isNotEmpty;
+    final exportsEnabled = !_loading && _loadError == null && !_exporting &&
+        hasPlan && _segments.isNotEmpty;
+    final canPrint = exportsEnabled && _marksAvailable && _pendingMarks == 0;
     return Scaffold(
       appBar: workshopAppBar(context, feedbackId: 'cut_list',
         title: Text(context.tr(pl: 'Lista cięć', en: 'Cut list')),
@@ -367,7 +382,7 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
                 // ≥48dp tap target preserved via Material default IconButton
                 // BoxConstraints; greyed-out state communicated by the null
                 // onPressed (theme handles the alpha).
-                onPressed: exportsEnabled ? _exportPdf : null,
+                onPressed: canPrint ? _exportPdf : null,
               ),
             // The share icon SHARES: CSV as a file or the plan as text via the
             // OS share sheet; copying to the clipboard sits next to it in the
@@ -379,6 +394,14 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
               enabled: exportsEnabled,
               onSelected: (a) => _onShareAction(a, p),
               itemBuilder: (context) => [
+                if (canPrint && _hasTicks)
+                  PopupMenuItem(
+                    value: _ShareAction.blankPdf,
+                    child: ListTile(
+                      leading: const Icon(Icons.picture_as_pdf_outlined),
+                      title: Text(context.tr(pl: 'PDF bez odhaczeń', en: 'PDF without ticks')),
+                    ),
+                  ),
                 PopupMenuItem(
                   value: _ShareAction.csvFile,
                   child: ListTile(
@@ -458,7 +481,16 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
                       )
                     else ...[
                       // ── PODSUMOWANIE ZBIORCZE ─────────────────────────
-                      CutListGlobalSummary(summary: summary, isCut: _isCut),
+                      if (!_marksAvailable)
+                        TextButton.icon(
+                          icon: const Icon(Icons.refresh),
+                          label: Text(context.tr(
+                            pl: 'Nie udało się odczytać postępu cięcia. Spróbuj ponownie',
+                            en: 'Could not load cutting progress. Try again',
+                          )),
+                          onPressed: _load,
+                        ),
+                      CutListGlobalSummary(summary: summary, isCut: _marksAvailable ? _isCut : null),
                       const SizedBox(height: 12),
 
                       // ── OSTRZEŻENIE: ODCINEK DŁUŻSZY NIŻ SZTANGA ──────
@@ -479,7 +511,7 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
                           stockLengthMm: p.stockLengthMm,
                           sawKerfMm: p.sawKerfMm,
                           isCut: _isCut,
-                          onToggleCut: _toggleCut,
+                          onToggleCut: _marksAvailable ? _toggleCut : null,
                         );
                       }),
                     ],
@@ -526,11 +558,17 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
     );
   }
 
-  bool _isCut(BarPiece piece) {
+  bool get _hasTicks => _marks.isNotEmpty &&
+      (_summary?.groups.any((group) =>
+          group.plans.any((plan) => plan.pieces.any(_isCut))) ?? false);
+
+  bool _isCut(BarPiece piece) => _marked(piece, _marks);
+
+  static bool _marked(BarPiece piece, Map<String, double> marks) {
     final id = piece.sourceId;
     if (id == null) return false;
     return CutMarkDao.stillValid(
-        _marks[CutMarkDao.keyOf(id, piece.part)], piece.sourceLengthMm);
+        marks[CutMarkDao.keyOf(id, piece.part)], piece.sourceLengthMm);
   }
 
   /// Ticks a piece off (or back on) at the saw. Saved at once, locally.
@@ -549,9 +587,10 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
         next[key] = piece.sourceLengthMm;
       }
       _marks = next;
+      _pendingMarks++;
     });
-    await Haptic.tap();
     try {
+      await Haptic.tap();
       if (wasCut) {
         await _cutMarks.unmark(segmentId: id, part: piece.part);
       } else {
@@ -565,10 +604,18 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
     } catch (e) {
       debugPrint('[CutListSummary] cut mark failed: $e');
       if (!mounted) return;
-      final marks = await _cutMarks.forProject(p.id).catchError((_) => _marks);
-      if (!mounted) return;
-      setState(() => _marks = marks);
+      if (widget.projectId != p.id) return;
+      try {
+        final marks = await _cutMarks.forProject(p.id);
+        if (!mounted || widget.projectId != p.id) return;
+        setState(() => _marks = marks);
+      } catch (_) {
+        if (!mounted || widget.projectId != p.id) return;
+        setState(() => _marksAvailable = false);
+      }
       _snack(context.tr(pl: 'Nie udało się zapisać odhaczenia.', en: 'Could not save the tick.'), _kRed);
+    } finally {
+      if (mounted) setState(() => _pendingMarks--);
     }
   }
 
@@ -588,6 +635,8 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
         context.tr(pl: 'Skopiowano do schowka', en: 'Copied to clipboard');
     try {
       switch (action) {
+        case _ShareAction.blankPdf:
+          await _exportPdf(blank: true);
         case _ShareAction.csvFile:
           final csv = _buildCsv(p);
           await Haptic.tap();
@@ -635,7 +684,10 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
     final messenger = ScaffoldMessenger.of(context);
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
-      SnackBar(content: Text(text), backgroundColor: color),
+      SnackBar(
+        content: Text(text, style: const TextStyle(color: Colors.white)),
+        backgroundColor: color,
+      ),
     );
   }
 }
@@ -941,7 +993,7 @@ class CutListOversizeWarning extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: _kWarn.withValues(alpha: 0.10),
+        color: Color.alphaBlend(_kWarn.withValues(alpha: 0.10), _kCard),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: _kWarn.withValues(alpha: 0.8), width: 1.5),
       ),

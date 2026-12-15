@@ -21,6 +21,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:cut_list_app/database/cut_mark_dao.dart';
+import 'package:cut_list_app/database/db.dart';
 import 'package:cut_list_app/database/project_dao.dart';
 import 'package:cut_list_app/database/segment_dao.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
@@ -123,6 +124,44 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('unreadable marks do not turn completed cuts into pending cuts',
+      (tester) async {
+    const pid = 'marks-offline';
+    Future<void> renameMarks(String from, String to) async {
+      final db = await AppDatabase.get();
+      expect(db.path, ':memory:');
+      await db.execute('ALTER TABLE $from RENAME TO $to');
+    }
+
+    await tester.runAsync(() async {
+      await insertTestProject(pid);
+      await SegmentDao().insert(_segRow(pid, 1, 1200));
+      await CutMarkDao().mark(
+          projectId: pid, segmentId: '$pid-s1', part: 1, cutMm: 1200);
+      await renameMarks('cut_marks', 'missing_marks');
+    });
+    try {
+      await tester.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.en),
+        child: const MaterialApp(home: CutListSummaryScreen(projectId: pid)),
+      ));
+      final retry = find.textContaining('Could not load cutting progress');
+      await settle(tester, () => retry.evaluate().isNotEmpty);
+      expect(retry, findsOneWidget);
+      expect(find.text('Cut: 0 / 1'), findsNothing);
+      expect(find.byKey(const ValueKey('cut-tick-$pid-s1-1')), findsNothing);
+      final pdf = find.byWidgetPredicate(
+          (w) => w is IconButton && w.tooltip == 'Export PDF');
+      expect(tester.widget<IconButton>(pdf).onPressed, isNull);
+    } finally {
+      await tester.runAsync(() => renameMarks('missing_marks', 'cut_marks'));
+    }
+    await tester.tap(find.textContaining('Could not load cutting progress'));
+    await settle(tester, () => find.text('Cut: 1 / 1').evaluate().isNotEmpty);
+    expect(find.text('Cut: 1 / 1'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('stock edit resets changed split ticks in the visible progress', (tester) async {
     const pid = 'changed-split-progress';
     await tester.runAsync(() async {
@@ -153,6 +192,23 @@ void main() {
     await tester.runAsync(() => ProjectDao().updateSettings(pid,
         name: 'Split progress', stockLengthMm: 4000, sawKerfMm: 3, gapMm: 0));
     await showPlan('Ucięte: 1 / 3');
+    await tester.tap(find.byTooltip('Eksportuj PDF'));
+    await settle(tester, () => shareCalls.isNotEmpty);
+    String pdfName() {
+      final path = ((shareCalls.removeAt(0).arguments as Map)['paths'] as List)
+          .single as String;
+      expect(path, endsWith('.pdf'));
+      return File(path).uri.pathSegments.last;
+    }
+    expect(pdfName(), startsWith('CutList_Progress_Split_progress_'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Udostępnij / kopiuj'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('PDF bez odhaczeń'));
+    await settle(tester, () => shareCalls.isNotEmpty);
+    expect(pdfName(), startsWith('CutList_Split_progress_'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ucięte: 1 / 3'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

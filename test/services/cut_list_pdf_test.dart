@@ -134,6 +134,28 @@ double _luminance(double r, double g, double b) =>
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('PDF marks the right split part and distinguishes equal cuts', () async {
+    for (final en in [false, true]) {
+      final bytes = await PdfExportService.buildCutListPdf(
+        theme: await _oneFontTheme(),
+        project: _project('QA'),
+        segments: [_seg(1, 7000), _seg(2, 1000), _seg(3, 1000)],
+        english: en,
+        generatedAt: DateTime(2026, 12, 15, 11, 24),
+        isCut: (piece) =>
+            (piece.sourceId == 'seg-1' && piece.part == 2) ||
+            piece.sourceId == 'seg-3',
+      );
+      final text = _pdfText(bytes);
+      expect(text, contains(en ? 'X = cut 2 / 4' : 'X = ucięte 2 / 4'));
+      expect(text, contains('2026-12-15 11:24'));
+      expect(text, contains('X S01 (2/2): 1000'));
+      expect(text, contains('X S03: 1000'));
+      expect(text, isNot(contains('X S02:')));
+      expect(text, isNot(contains('X S01 (1/2)')));
+    }
+  });
+
   test('PDF attachment with a long project name is writable and keeps its full title', () async {
     final directory = await Directory.systemTemp.createTemp('fwp-pdf-long-name-');
     const provider = MethodChannel('plugins.flutter.io/path_provider');

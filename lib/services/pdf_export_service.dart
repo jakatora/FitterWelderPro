@@ -37,6 +37,7 @@ class PdfExportService {
     required List<Segment> segments,
     bool english = false,
     Rect? sharePositionOrigin,
+    bool Function(BarPiece)? isCut,
     bool Function()? canDeliver,
     List<HeatReportRow> heatRows = const [],
   }) async {
@@ -47,10 +48,12 @@ class PdfExportService {
       segments: segments,
       english: english,
       generatedAt: now,
+      isCut: isCut,
       heatRows: heatRows,
     );
     if (bytes.length < 100) throw StateError('Incomplete cut-list PDF');
-    final name = 'CutList_${cutListFileStem(project.name ?? '')}_'
+    final prefix = isCut == null ? 'CutList' : 'CutList_Progress';
+    final name = '${prefix}_${cutListFileStem(project.name ?? '')}_'
         '${now.millisecondsSinceEpoch}.pdf';
     return saveOrSharePdf(bytes,
         fileName: name,
@@ -76,6 +79,7 @@ class PdfExportService {
     bool english = false,
     DateTime? generatedAt,
     List<HeatReportRow> heatRows = const [],
+    bool Function(BarPiece)? isCut,
     @visibleForTesting pw.ThemeData? theme,
   }) async {
     final doc = pw.Document(theme: theme ?? await loadTheme());
@@ -91,6 +95,21 @@ class PdfExportService {
       joinGapMm: project.gapMm,
     );
 
+    // Resolve each mark once for both the counter and the bar rows. Equal
+    // lengths need not be the same segment or the same part of a split.
+    final done = Set<BarPiece>.identity();
+    var total = 0;
+    if (isCut != null) {
+      for (final group in summary.groups) {
+        for (final bar in group.plans) {
+          for (final piece in bar.pieces) {
+            total++;
+            if (isCut(piece)) done.add(piece);
+          }
+        }
+      }
+    }
+
     doc.addPage(pw.MultiPage(
       pageFormat: PdfPageFormat.a4,
       maxPages: 20 + segments.length + heatRows.length + summary.totalBars,
@@ -105,6 +124,15 @@ class PdfExportService {
       ),
       build: (ctx) => [
         _buildSummaryBlock(project, summary, t),
+        if (done.isNotEmpty)
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(top: 6),
+            child: pw.Text(
+              '${t("X = ucięte", "X = cut")}  ${done.length} / $total'
+              '    ·    ${t("Stan na", "As of")} $stamp',
+              style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
+            ),
+          ),
         if (project.gapMm > 0)
           pw.Padding(
             padding: const pw.EdgeInsets.only(top: 5),
@@ -121,7 +149,7 @@ class PdfExportService {
         ],
         pw.SizedBox(height: 16),
         for (final group in summary.groups)
-          ..._buildGroupBlock(group, project, t),
+          ..._buildGroupBlock(group, project, t, done),
         pw.SizedBox(height: 8),
         ..._buildSegmentTable(segments, summary, t),
         if (heatRows.isNotEmpty) ...[
@@ -273,7 +301,7 @@ class PdfExportService {
   // ── Blok grupy rur ────────────────────────────────────────────────────────
   // Tables must be direct MultiPage children to continue on the next page.
   static List<pw.Widget> _buildGroupBlock(
-      CutListGroup g, Project project, _Tr t) {
+      CutListGroup g, Project project, _Tr t, Set<BarPiece> done) {
     final netMm = g.netPipeMm;
     final offcuts = formatCutMm(g.offcutMm);
     final kerf = formatCutMm(g.sawLossMm(project.stockLengthMm));
@@ -324,7 +352,7 @@ class PdfExportService {
             ],
           ),
           for (var i = 0; i < g.plans.length; i++)
-            ..._barRows(i, g.plans[i], project),
+            ..._barRows(i, g.plans[i], project, done),
         ],
       ),
       pw.SizedBox(height: 4),
@@ -342,19 +370,19 @@ class PdfExportService {
   }
 
   static Iterable<pw.TableRow> _barRows(
-      int index, BarPlan bar, Project project) sync* {
+      int index, BarPlan bar, Project project, Set<BarPiece> done) sync* {
     // A single table row cannot span two sheets. Keep short cuts from one
     // stock bar together in bounded batches and show its totals only once.
     const batchSize = 16;
     for (var start = 0; start < bar.pieces.length; start += batchSize) {
       final pieces = bar.pieces.skip(start).take(batchSize).toList();
-      yield _barRow(index, bar, project, pieces, first: start == 0);
+      yield _barRow(index, bar, project, pieces, done, first: start == 0);
     }
   }
 
   static pw.TableRow _barRow(
       int index, BarPlan bar, Project project, List<BarPiece> pieces,
-      {required bool first}) {
+      Set<BarPiece> done, {required bool first}) {
     final wastePct = project.stockLengthMm > 0
         ? (bar.remainingMm / project.stockLengthMm * 100)
         : 0.0;
@@ -364,7 +392,7 @@ class PdfExportService {
         _cell('${index + 1}', size: 11, bold: true),
         // Pieces are the numbers the saw operator reads: largest type on the
         // page, each prefixed with its segment tag (S03, S03 (1/2)) and an
-        // empty box to tick with a pen once it is cut.
+        // box left empty for the saw operator until the piece is cut.
         pw.Padding(
           padding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 4),
           child: pw.Wrap(
@@ -381,7 +409,7 @@ class PdfExportService {
                           style: pw.TextStyle(fontSize: 11, color: _kInk)),
                       pw.SizedBox(width: 6),
                     ],
-                    _tickBox(),
+                    _tickBox(done.contains(pieces[i])),
                     pw.SizedBox(width: 4),
                     pw.Text(formatBarPiece(pieces[i]),
                         style: pw.TextStyle(fontSize: 11, color: _kInk)),
@@ -399,8 +427,12 @@ class PdfExportService {
     );
   }
 
-  /// Empty square to tick a piece off with a pen at the saw.
-  static pw.Widget _tickBox() => pw.Container(
+  /// Keep unchecked boxes empty for marking on the workshop printout.
+  static pw.Widget _tickBox(bool cut) => pw.Container(
+        alignment: pw.Alignment.center,
+        child: cut
+            ? pw.Text('X', style: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold))
+            : null,
         width: 9,
         height: 9,
         decoration: pw.BoxDecoration(
