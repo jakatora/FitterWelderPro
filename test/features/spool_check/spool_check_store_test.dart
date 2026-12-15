@@ -78,6 +78,25 @@ String _many(int n) => jsonEncode(spoolChecksToJson([
     ]));
 
 void main() {
+  test('naprawa zestawu nie zajmuje kolejnych kopii przy każdym znaku',
+      () async {
+    final raw = jsonEncode([_c('a').toJson()..['set'] = 'unknown']);
+    SharedPreferences.setMockInitialValues({SpoolCheckStore.key: raw});
+    const store = SpoolCheckStore();
+    final check = (await store.load()).single;
+    for (final text in ['x', 'xy', 'xyz', 'xyza']) {
+      await store.upsert(check.copyWith(notes: text));
+      final current = (await store.load()).single;
+      expect(current.notes, text);
+      expect(current.evaluate().overall, SpoolOverall.incomplete);
+    }
+    await store.upsert(check.copyWith(toleranceSet: SpoolToleranceSet.pfiEs3));
+    expect((await store.load()).single.evaluate().overall, SpoolOverall.ok);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString(SpoolCheckStore.corruptBackupKey), raw);
+    expect(prefs.get(SpoolCheckStore.corruptLastBackupKey), isNull);
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('odmowa zapisu nie dodaje protokołu do odczytanej historii', () async {
@@ -182,7 +201,15 @@ void main() {
     expect(load.damaged, isTrue);
     expect(load.droppedChecks, 1);
     expect(load.damagedEntries, 1);
-    expect(load.checks.single.items, hasLength(1));
+    expect(load.checks.single.items, hasLength(2));
+    expect(load.checks.single.items.last.kind, SpoolItemKind.unreadable);
+    const store = SpoolCheckStore();
+    for (final text in ['a', 'b', 'c']) {
+      await store.upsert(load.checks.single.copyWith(notes: text));
+      final report = await store.loadReport();
+      expect(report.damaged, isFalse);
+      expect(report.checks.single.evaluate().count(SpoolVerdict.none), 1);
+    }
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString(SpoolCheckStore.corruptBackupKey), raw);
   });

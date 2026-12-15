@@ -354,8 +354,10 @@ class _SpoolCheckPageState extends State<_SpoolCheckBody> {
         children: [
           if (items != null && items.length >= SpoolCheckStore.warnAt)
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('sc-store-warn'),
-              color: items.length >= SpoolCheckStore.maxEntries ? kFail : kWarn,
+              color: context.spoolColor(
+                  items.length >= SpoolCheckStore.maxEntries ? kFail : kWarn),
               icon: Icons.inventory_2_outlined,
               text: context.tr(
                 pl: 'Historia: ${items.length}/${SpoolCheckStore.maxEntries} '
@@ -368,15 +370,17 @@ class _SpoolCheckPageState extends State<_SpoolCheckBody> {
             ),
           if (_damage?.backupFailed ?? false)
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('sc-store-unavailable-banner'),
-              color: kFail,
+              color: context.spoolColor(kFail),
               icon: Icons.sd_card_alert_outlined,
               text: spoolStoreUnavailableText(context),
             ),
           if (_damage != null)
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('sc-load-damaged'),
-              color: kFail,
+              color: context.spoolColor(kFail),
               icon: Icons.report_gmailerrorred_outlined,
               text: _damage!.unreadable
                   ? context.tr(
@@ -395,6 +399,7 @@ class _SpoolCheckPageState extends State<_SpoolCheckBody> {
                           'records. A raw copy is kept on the phone.'),
             ),
           QuoteSection(
+            adaptToDark: true,
             title: context.tr(pl: 'Nowy spool', en: 'New spool'),
             subtitle: items != null && items.isNotEmpty
                 ? null
@@ -434,6 +439,7 @@ class _SpoolCheckPageState extends State<_SpoolCheckBody> {
             ],
           ),
           QuoteSection(
+            adaptToDark: true,
             title: context.tr(pl: 'Historia ($count)', en: 'History ($count)'),
             children: [
               if (items == null)
@@ -451,7 +457,8 @@ class _SpoolCheckPageState extends State<_SpoolCheckBody> {
                           pl: 'Brak zapisanych protokołów.',
                           en: 'No saved records yet.'),
                   key: const ValueKey('sc-empty'),
-                  style: const TextStyle(color: kTextSec, fontSize: 13.5),
+                  style: TextStyle(
+                      color: context.spoolColor(kTextSec), fontSize: 13.5),
                 ),
                 if (_loadFailed)
                   TextButton.icon(
@@ -525,6 +532,7 @@ class _SpoolCheckPageState extends State<_SpoolCheckBody> {
               },
             ),
           QuoteNotice(
+            adaptToDark: true,
             icon: Icons.gavel_outlined,
             text: spoolCheckDisclaimer(en: en),
           ),
@@ -554,7 +562,7 @@ class _HistoryTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final r = check.evaluate();
     final o = r.overall;
-    final color = spoolOverallColor(o);
+    final color = context.spoolColor(spoolOverallColor(o));
     final sub = [
       check.date,
       if (check.isoNo.trim().isNotEmpty && check.spoolNo.trim().isNotEmpty)
@@ -568,10 +576,10 @@ class _HistoryTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
-        color: kCard,
+        color: context.spoolColor(kCard),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
-          side: const BorderSide(color: kBorder),
+          side: BorderSide(color: context.spoolColor(kBorder)),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -592,14 +600,15 @@ class _HistoryTile extends StatelessWidget {
                         Text(spoolCheckTitle(check, en: en),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                color: kText,
+                            style: TextStyle(
+                                color: context.spoolColor(kText),
                                 fontSize: 15,
                                 fontWeight: FontWeight.w700)),
                         const SizedBox(height: 2),
                         Text(sub,
-                            style: const TextStyle(
-                                color: kTextSec, fontSize: 12.5)),
+                            style: TextStyle(
+                                color: context.spoolColor(kTextSec),
+                                fontSize: 12.5)),
                         const SizedBox(height: 2),
                         Text(spoolOverallShort(o, en: en),
                             key: ValueKey('sc-hist-status-$index'),
@@ -613,7 +622,8 @@ class _HistoryTile extends StatelessWidget {
                   PopupMenuButton<_ItemAction>(
                     key: ValueKey('sc-menu-$index'),
                     tooltip: en ? 'More' : 'Więcej',
-                    icon: const Icon(Icons.more_vert, color: kTextSec),
+                    icon: Icon(Icons.more_vert,
+                        color: context.spoolColor(kTextSec)),
                     onSelected: onAction,
                     itemBuilder: (_) => [
                       PopupMenuItem(

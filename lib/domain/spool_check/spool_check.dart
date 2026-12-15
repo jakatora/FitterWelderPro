@@ -54,7 +54,13 @@ enum SpoolItemKind {
   branchOffset,
 
   /// Prostoliniowość / łuk.
-  straightness;
+  straightness,
+
+  /// Pozycja z uszkodzonego zapisu. Nie jest rodzajem dostępnym przy dodawaniu.
+  unreadable;
+
+  static Iterable<SpoolItemKind> get selectable =>
+      values.where((k) => k != unreadable);
 
   /// Wymiar z rysunku i zmierzony — odchyłka = różnica.
   bool get isLinear => switch (this) {
@@ -101,6 +107,7 @@ enum SpoolToleranceBasis {
 
 /// Dlaczego pozycja nie ma werdyktu.
 enum SpoolGap {
+  unreadableKind,
   noDrawing,
   noMeasured,
   noPcd,
@@ -261,6 +268,7 @@ class SpoolItem {
 
   /// Nic nie wpisano.
   bool get isBlank =>
+      kind != SpoolItemKind.unreadable &&
       label.trim().isEmpty &&
       drawingMm == null &&
       measuredMm == null &&
@@ -342,15 +350,36 @@ class SpoolItem {
         'note': note,
       };
 
-  /// Odczyt z JSON: `(pozycja, uszkodzona)`. Nieznany rodzaj → `null`
-  /// (pozycja pominięta). Pole liczbowe obecne, ale nieczytelne → `null`
+  /// Odczyt z JSON: `(pozycja, uszkodzona)`. Przy nieznanym rodzaju
+  /// zostaje miejsce w protokole, bez domyślania się znaczenia liczb.
+  /// Pole liczbowe obecne, ale nieczytelne → `null`
   /// i znacznik uszkodzenia; nieczytelna tolerancja dodatkowo
   /// [toleranceDamaged] — bez cichego podstawienia normy.
-  static (SpoolItem?, bool) fromJson(Object? raw, {required int index}) {
-    if (raw is! Map) return (null, true);
+  static (SpoolItem, bool) fromJson(Object? raw, {required int index}) {
+    if (raw is! Map) {
+      return (
+        SpoolItem(id: 'item-$index', kind: SpoolItemKind.unreadable),
+        true
+      );
+    }
+    final rawId = _str(raw['id']);
+    var damaged = rawId.trim().isEmpty;
+    final id = damaged ? 'item-$index' : rawId;
     final kind = SpoolItemKind.byName(raw['kind']);
-    if (kind == null) return (null, true);
-    var damaged = false;
+    if (kind == null || kind == SpoolItemKind.unreadable) {
+      final item = SpoolItem(
+          id: id,
+          kind: SpoolItemKind.unreadable,
+          label: _str(raw['label']),
+          note: _str(raw['note']));
+      final canonical = item.toJson();
+      return (
+        item,
+        damaged ||
+            kind == null ||
+            raw.keys.any((key) => raw[key] != canonical[key])
+      );
+    }
     double? readNum(String key, {bool allowZero = true}) {
       final (v, bad) = _readNum(raw, key, allowZero: allowZero);
       if (bad) damaged = true;
@@ -358,7 +387,7 @@ class SpoolItem {
     }
 
     final drawing = readNum('drawingMm', allowZero: false);
-    final measured = readNum('measuredMm');
+    final measured = readNum('measuredMm', allowZero: !kind.isLinear);
     final base = readNum('baseMm', allowZero: false);
     final angle = readNum('angleDeg');
     final (tol, tolBad) = _readNum(raw, 'tolMm', allowZero: false);
@@ -386,10 +415,9 @@ class SpoolItem {
         invalidDn = '?';
       }
     }
-    final id = raw['id'];
     return (
       SpoolItem(
-        id: id is String && id.isNotEmpty ? id : 'item-$index',
+        id: id,
         kind: kind,
         label: _str(raw['label']),
         drawingMm: drawing,
@@ -592,6 +620,9 @@ class SpoolCheck {
 
   /// Tolerancja pozycji wg zestawu protokołu.
   SpoolTolerance toleranceFor(SpoolItem item) {
+    if (item.kind == SpoolItemKind.unreadable) {
+      return const SpoolTolerance.missing(SpoolGap.unreadableKind);
+    }
     final set = toleranceSet;
     if (set == null) {
       return const SpoolTolerance.missing(SpoolGap.setUnreadable);
@@ -632,6 +663,8 @@ class SpoolCheck {
       return const SpoolTolerance.missing(SpoolGap.noTolerance);
     }
     switch (item.kind) {
+      case SpoolItemKind.unreadable:
+        return const SpoolTolerance.missing(SpoolGap.unreadableKind);
       case SpoolItemKind.faceToFace:
       case SpoolItemKind.centerToFace:
       case SpoolItemKind.centerToCenter:
@@ -671,13 +704,14 @@ class SpoolCheck {
   SpoolItemResult evaluateItem(SpoolItem item) {
     final gaps = <SpoolGap>[];
     if (item.kind.isLinear) {
-      if (item.drawingMm == null) gaps.add(SpoolGap.noDrawing);
-      if (item.measuredMm == null) gaps.add(SpoolGap.noMeasured);
+      if ((item.drawingMm ?? 0) <= 0) gaps.add(SpoolGap.noDrawing);
+      if ((item.measuredMm ?? 0) <= 0) gaps.add(SpoolGap.noMeasured);
     } else if (item.kind == SpoolItemKind.boltRotation &&
         item.rotationByAngle) {
       if (item.angleDeg == null) gaps.add(SpoolGap.noMeasured);
       if (item.baseMm == null) gaps.add(SpoolGap.noPcd);
-    } else if (item.measuredMm == null) {
+    } else if (item.kind != SpoolItemKind.unreadable &&
+        item.measuredMm == null) {
       gaps.add(SpoolGap.noMeasured);
     }
     final tol = toleranceFor(item);
@@ -799,7 +833,7 @@ class SpoolCheck {
       };
 
   /// Odczyt z JSON. `null` dla wpisu bez identyfikatora albo daty.
-  /// Nieczytelne pozycje są pomijane, nieczytelne pola — puste (brak
+  /// Nieczytelne pozycje zachowują miejsce, nieczytelne pola są puste (brak
   /// werdyktu); wszystko liczone w [damagedOnLoad].
   static SpoolCheck? fromJson(Object? raw) {
     if (raw is! Map) return null;
@@ -810,16 +844,41 @@ class SpoolCheck {
     var damaged = 0;
     final rawItems = raw['items'];
     final items = <SpoolItem>[];
-    if (rawItems != null && rawItems is! List) damaged++;
+    if (raw.containsKey('items') && rawItems is! List) {
+      damaged++;
+      items.add(const SpoolItem(id: 'item-0', kind: SpoolItemKind.unreadable));
+    }
     if (rawItems is List) {
+      // Edycja, usuwanie i cofanie korzystają z ID. Nie zabieraj oryginalnego
+      // ID późniejszej pozycji podczas naprawiania braków i duplikatów.
+      final reserved = {
+        for (final e in rawItems)
+          if (e is Map) _str(e['id'])
+      };
+      final seen = <String>{};
       for (final (i, e) in rawItems.indexed) {
         final (item, bad) = SpoolItem.fromJson(e, index: i);
-        if (bad) damaged++;
-        if (item != null) items.add(item);
+        final missingId = e is! Map || _str(e['id']).trim().isEmpty;
+        if (missingId || !seen.add(item.id)) {
+          var suffix = 0;
+          var key = 'item-$i';
+          while (reserved.contains(key) || !seen.add(key)) {
+            key = 'item-$i-${++suffix}';
+          }
+          items.add(item.copyWith(id: key));
+          damaged++;
+        } else {
+          if (bad) damaged++;
+          items.add(item);
+        }
       }
     }
     final set = SpoolToleranceSet.byName(raw['set']);
-    if (set == null) damaged++;
+    // Po wykonaniu kopii nieznany zestaw zapisujemy jako jawne null.
+    // Pozostaje bez werdyktu, ale nie zajmuje kolejnych kopii przy edycji.
+    if (set == null && (raw['set'] != null || !raw.containsKey('set'))) {
+      damaged++;
+    }
     final rawDn = raw['dn'];
     int? dn;
     if (rawDn != null) {

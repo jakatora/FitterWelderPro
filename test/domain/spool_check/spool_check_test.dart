@@ -39,6 +39,82 @@ SpoolItem _ff(double? drawing, double? measured,
 SpoolItemResult _one(SpoolCheck c) => c.evaluate().items.single;
 
 void main() {
+  test('JSON: zero jest prawidłową odchyłką, ale nie długością liniową', () {
+    final c = _check(items: [
+      _ff(2, 0),
+      const SpoolItem(id: 'b', kind: SpoolItemKind.boltRotation, measuredMm: 0)
+    ]);
+    expect(c.evaluate().overall, SpoolOverall.incomplete);
+    final back = SpoolCheck.fromJson(c.toJson())!;
+    expect(back.evaluate().overall, SpoolOverall.incomplete);
+    expect(back.items.first.measuredMm, isNull);
+    expect(back.evaluate().items.last.verdict, SpoolVerdict.ok);
+    expect(back.damagedOnLoad, 1);
+  });
+
+  test('JSON: brak rodzaju pozycji nie może dać zielonego protokołu', () {
+    final raw = _check(items: [_ff(1250, 1253)]).toJson();
+    raw['items'] = <Object?>[
+      ...(raw['items'] as List),
+      {'id': 'b', 'label': 'B7', 'kind': 'unknown', 'measuredMm': 42},
+      null,
+    ];
+    final c = SpoolCheck.fromJson(raw)!;
+    expect(c.evaluate().overall, SpoolOverall.incomplete);
+    expect(c.evaluate().count(SpoolVerdict.none), 2);
+    expect(c.items[1].label, 'B7');
+    expect(c.items[1].measuredMm, isNull);
+    final back = SpoolCheck.fromJson(jsonDecode(jsonEncode(c.toJson())))!;
+    expect(back.damagedOnLoad, 0);
+    expect(back.evaluate().overall, SpoolOverall.incomplete);
+    expect(
+        back
+            .copyWith(items: [
+              back.items.first.copyWith(measuredMm: 1254),
+              ...back.items.skip(1)
+            ])
+            .evaluate()
+            .overall,
+        SpoolOverall.out);
+    final next = back.duplicateFor(
+        newId: 'copy', now: DateTime(2026, 12, 15), itemId: (i) => 'n$i');
+    expect(next.items.length, 3);
+    expect(
+        next
+            .withItem(next.items.first.copyWith(measuredMm: 1250))
+            .evaluate()
+            .overall,
+        SpoolOverall.incomplete);
+  });
+
+  test('JSON: powielone ID i kolizja ID zastępczego nie łączą pomiarów', () {
+    final raw = _check(items: [
+      _ff(200, 201, id: 'same'),
+      _ff(200, 207, id: 'same'),
+      _ff(200, 199, id: ' '),
+      _ff(200, 202, id: 'item-2'),
+    ]).toJson();
+    final c = SpoolCheck.fromJson(raw)!;
+    expect(c.items.map((i) => i.id).toSet().length, 4);
+    expect(c.items.last.id, 'item-2');
+    expect(c.damagedOnLoad, 2);
+    final edited = c.withItem(c.items.first.copyWith(measuredMm: 200));
+    expect(edited.items.map((i) => i.measuredMm), [200, 207, 199, 202]);
+    expect(edited.evaluate().overall, SpoolOverall.out);
+    expect(SpoolCheck.fromJson(edited.toJson())!.damagedOnLoad, 0);
+  });
+
+  test('JSON: nieczytelna lista zachowuje brak pomiaru po dodaniu poprawnego',
+      () {
+    final raw = _check(dn: null).copyWith(spoolNo: '').toJson()
+      ..['items'] = '?';
+    final c = SpoolCheck.fromJson(raw)!;
+    expect(c.isBlank, isFalse);
+    expect(
+        c.copyWith(items: [...c.items, _ff(25, 26, tol: 1)]).evaluate().overall,
+        SpoolOverall.incomplete);
+  });
+
   test(
       'ES-3 długości: DN150 ±3 mm (ostrzejsza z 1/8″ i 3,0 mm) — 3,0 mm '
       'w tolerancji, 3,001 mm poza', () {
@@ -365,7 +441,7 @@ void main() {
   });
 
   test(
-      'JSON: nieznany rodzaj pozycji i wpis bez id pominięte i policzone; '
+      'JSON: nieznana pozycja zachowana, brak ID protokołu policzony; '
       'nieczytelny zestaw → brak werdyktu', () {
     final good = _check(items: [_ff(1250, 1251)]).toJson();
     final badKind = {
@@ -386,7 +462,9 @@ void main() {
     expect(parsed.droppedChecks, 1);
     expect(parsed.damagedEntries, 2);
     expect(parsed.checks.map((c) => c.id), ['c1', 'c2', 'c3']);
-    expect(parsed.checks[1].items.single.id, 'y');
+    expect(parsed.checks[1].items.last.id, 'y');
+    expect(parsed.checks[1].items.first.kind, SpoolItemKind.unreadable);
+    expect(parsed.checks[1].evaluate().overall, SpoolOverall.incomplete);
     final unreadable = parsed.checks[2];
     expect(unreadable.toleranceSet, isNull);
     expect(_one(unreadable).verdict, SpoolVerdict.none);

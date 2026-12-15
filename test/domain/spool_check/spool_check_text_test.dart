@@ -68,7 +68,7 @@ void main() {
     final t = spoolCheckProtocolText(_filled().copyWith(unit: SpoolUnit.inch),
         en: true);
     expect(t, startsWith('SPOOL DIMENSIONAL CHECK — RECORD'));
-    expect(t, contains('VERDICT: Spool OUT OF TOLERANCE — 1 of 3 item(s).'));
+    expect(t, contains('VERDICT: Spool OUT OF TOLERANCE — 1 of 3 items.'));
     expect(
         t,
         contains('deviation +≈0.138″ (3.5 mm); tolerance ±≈0.118″ '

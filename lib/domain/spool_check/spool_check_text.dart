@@ -19,6 +19,8 @@ String spoolCheckDisclaimer({required bool en}) => en
 
 extension SpoolItemKindText on SpoolItemKind {
   String label({required bool en}) => switch (this) {
+        SpoolItemKind.unreadable =>
+          en ? 'Unknown measurement type' : 'Nieznany rodzaj pomiaru',
         SpoolItemKind.faceToFace =>
           en ? 'Face-to-face (F–F)' : 'Czoło–czoło (F–F)',
         SpoolItemKind.centerToFace =>
@@ -40,6 +42,7 @@ extension SpoolItemKindText on SpoolItemKind {
 
   /// Co wpisać jako „zmierzono”.
   String measuredLabel({required bool en}) => switch (this) {
+        SpoolItemKind.unreadable => en ? 'No reading' : 'Brak odczytu',
         SpoolItemKind.faceToFace ||
         SpoolItemKind.centerToFace ||
         SpoolItemKind.centerToCenter ||
@@ -130,6 +133,9 @@ String spoolBasisText(SpoolTolerance t, {required bool en}) {
 
 /// Brak danych — po co wracać.
 String spoolGapText(SpoolGap g, {required bool en}) => switch (g) {
+      SpoolGap.unreadableKind => en
+          ? 'Check the isometric, select the measurement type and measure again.'
+          : 'Sprawdź izometrię, wybierz rodzaj pomiaru i zmierz ponownie.',
       SpoolGap.noDrawing =>
         en ? 'no drawing dimension' : 'brak wymiaru z rysunku',
       SpoolGap.noMeasured => en ? 'no measurement' : 'brak pomiaru',
@@ -171,6 +177,7 @@ String spoolVerdictText(SpoolVerdict v, {required bool en}) => switch (v) {
 /// Główny komunikat protokołu.
 String spoolOverallText(SpoolCheckResult r, {required bool en}) {
   final n = r.items.length;
+  final noun = n == 1 ? 'item' : 'items';
   switch (r.overall) {
     case SpoolOverall.empty:
       return en
@@ -179,18 +186,18 @@ String spoolOverallText(SpoolCheckResult r, {required bool en}) {
     case SpoolOverall.out:
       final o = r.count(SpoolVerdict.out);
       return en
-          ? 'Spool OUT OF TOLERANCE — $o of $n item(s). Do not ship before '
+          ? 'Spool OUT OF TOLERANCE — $o of $n $noun. Do not ship before '
               'correction or a decision.'
           : 'Spool POZA TOLERANCJĄ — pozycje poza: $o z $n. Nie wysyłać '
               'przed poprawką albo decyzją.';
     case SpoolOverall.incomplete:
       final none = r.count(SpoolVerdict.none);
       return en
-          ? 'No verdict for $none of $n item(s) — complete the data.'
+          ? 'No verdict for $none of $n $noun — complete the data.'
           : 'Bez werdyktu: $none z $n poz. — uzupełnij dane.';
     case SpoolOverall.ok:
       return en
-          ? 'Spool within tolerance — $n/$n item(s) checked.'
+          ? 'Spool within tolerance — $n/$n $noun checked.'
           : 'Spool w tolerancji — $n/$n poz. sprawdzonych.';
   }
 }
@@ -218,6 +225,10 @@ String spoolToleranceText(SpoolTolerance t, SpoolUnit u, {required bool en}) {
 /// +3,5 mm; tolerancja ±3 mm (PFI ES-3, …) → POZA TOLERANCJĄ”.
 String spoolItemLine(SpoolItemResult r, SpoolUnit u, {required bool en}) {
   final it = r.item;
+  if (it.kind == SpoolItemKind.unreadable) {
+    return '${spoolVerdictText(SpoolVerdict.none, en: en)}. '
+        '${spoolGapText(SpoolGap.unreadableKind, en: en)}';
+  }
   String len(double mm) => spoolFormatLength(mm, u, en: en);
   final parts = <String>[];
   if (it.kind.isLinear) {

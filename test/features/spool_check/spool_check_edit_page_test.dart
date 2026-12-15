@@ -98,8 +98,64 @@ Future<SpoolCheck> _saved() async {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  for (final lang in AppLanguage.values) {
+    testWidgets('naprawa pozycji z kopią, anulowaniem i eksportem: $lang',
+        (tester) async {
+      final raw = SpoolCheck.blank(id: 'qa', now: _now)
+          .copyWith(spoolNo: 'QA-S1', dn: 100)
+          .toJson();
+      raw['items'] = [
+        {'id': 'r', 'kind': 'faceToFace', 'drawingMm': 50, 'measuredMm': 51},
+        {
+          'id': 'r',
+          'kind': 'unknown',
+          'label': 'FF-7',
+          'note': 'ISO-9',
+          'measuredMm': 400,
+          'tolMm': 4
+        }
+      ];
+      final check = SpoolCheck.fromJson(raw)!;
+      final spy = await _pump(tester,
+          initial: check,
+          language: lang,
+          size: const Size(320, 680),
+          textScale: 1.5);
+      await _tapKey(tester, 'sc-share-text');
+      final en = lang == AppLanguage.en;
+      expect(spy.texts.single.$1,
+          contains(en ? 'No verdict for 1 of 2' : 'Bez werdyktu: 1 z 2'));
+      expect(
+          spy.texts.single.$1,
+          contains(en
+              ? 'Unknown measurement type — FF-7'
+              : 'Nieznany rodzaj pomiaru — FF-7'));
+      await _tapKey(tester, 'sc-i-1-recover');
+      await tester.tap(find.byKey(const ValueKey('sc-recover-cancel')));
+      await tester.pumpAndSettle();
+      await _tapKey(tester, 'sc-i-1-recover');
+      await tester.tap(find.byKey(const ValueKey('sc-recover-faceToFace')));
+      await tester.pumpAndSettle();
+      final saved = await _saved();
+      expect(saved.items.last.label, 'FF-7');
+      expect(saved.items.last.note, 'ISO-9');
+      expect(saved.items.last.toleranceMm, isNull);
+      expect(saved.items.last.measuredMm, isNull);
+      expect(saved.evaluate().overall, SpoolOverall.incomplete);
+      await _enter(tester, 'sc-i-1-drawing', '500');
+      await _enter(tester, 'sc-i-1-measured', '503');
+      expect((await _saved()).evaluate().overall, SpoolOverall.ok);
+      await _enter(tester, 'sc-i-1-measured', '503,001');
+      final latest = await _saved();
+      expect(latest.evaluate().overall, SpoolOverall.out);
+      expect(latest.items.first.measuredMm, 51);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final language in AppLanguage.values) {
-    testWidgets('large fractions and overflowing inches do not break the form: $language',
+    testWidgets(
+        'large fractions and overflowing inches do not break the form: $language',
         (tester) async {
       await _pump(tester, language: language);
       await _tapKey(tester, 'sc-unit-inch');
@@ -113,7 +169,8 @@ void main() {
       await _enter(tester, 'sc-i-0-measured', '1${'0' * 308}');
       expect(tester.takeException(), isNull);
       expect((await _saved()).items.single.measuredMm, isNull);
-      expect((await _saved()).evaluate().items.single.verdict, SpoolVerdict.none);
+      expect(
+          (await _saved()).evaluate().items.single.verdict, SpoolVerdict.none);
       expect(await _field(tester, 'sc-i-0-measured'), '1${'0' * 308}');
     });
   }
@@ -463,7 +520,7 @@ void main() {
     await _pump(tester, size: const Size(360, 640), textScale: 1.5);
     expect(tester.takeException(), isNull);
     await _tapKey(tester, 'sc-unit-inch');
-    for (final k in SpoolItemKind.values) {
+    for (final k in SpoolItemKind.selectable) {
       await _tapKey(tester, 'sc-add-${k.name}');
       expect(tester.takeException(), isNull, reason: k.name);
     }
@@ -491,7 +548,7 @@ void main() {
       'sc-unit-mm',
       'sc-unit-inch',
       for (final s in SpoolToleranceSet.values) 'sc-set-${s.name}',
-      for (final k in SpoolItemKind.values) 'sc-add-${k.name}',
+      for (final k in SpoolItemKind.selectable) 'sc-add-${k.name}',
       'sc-i-0-del',
       'sc-i-0-mode-arc',
       'sc-i-0-mode-angle',
@@ -516,8 +573,11 @@ void main() {
           initial: SpoolCheck.blank(id: 'c1', now: _now).copyWith(date: date));
       await _tapKey(tester, 'sc-date');
       expect(tester.takeException(), isNull);
-      expect(tester.widget<DatePickerDialog>(find.byType(DatePickerDialog))
-          .initialDate, expected);
+      expect(
+          tester
+              .widget<DatePickerDialog>(find.byType(DatePickerDialog))
+              .initialDate,
+          expected);
     });
   }
 }

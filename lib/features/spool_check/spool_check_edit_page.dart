@@ -37,6 +37,29 @@ Future<void> spoolCheckDefaultShareText(String text, String subject) async {
   await Share.share(text, subject: subject);
 }
 
+// Skrót (F–F) itp. powinien zawsze mieścić się w jednym wierszu.
+extension on SpoolItemKind {
+  String caption(bool en) => label(en: en).replaceAllMapped(
+      RegExp(r'\(([FC])–([FC])\)'), (m) => '(${m[1]}‑${m[2]})');
+}
+
+extension SpoolPalette on BuildContext {
+  Color spoolColor(Color light) {
+    final colors = Theme.of(this).colorScheme;
+    if (colors.brightness == Brightness.light) return light;
+    return switch (light) {
+      kPass => const Color(0xff91dfb4),
+      kFail => colors.error,
+      kWarn => const Color(0xffffd18b),
+      kBorder => colors.outlineVariant,
+      kText => colors.onSurface,
+      kCard => colors.surfaceContainerLow,
+      kBg => colors.surfaceContainerHigh,
+      _ => colors.onSurfaceVariant,
+    };
+  }
+}
+
 Color spoolOverallColor(SpoolOverall o) => switch (o) {
       SpoolOverall.ok => kPass,
       SpoolOverall.out => kFail,
@@ -436,20 +459,20 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
               const SizedBox(height: 12),
               if (_p.damagedOnLoad > 0)
                 QuoteNotice(
+                  adaptToDark: true,
                   key: const ValueKey('sc-damaged-notice'),
-                  color: kFail,
+                  color: context.spoolColor(kFail),
                   icon: Icons.report_gmailerrorred_outlined,
                   text: context.tr(
-                    pl: 'Zapis tego protokołu był częściowo nieczytelny '
-                        '(${_p.damagedOnLoad}) — pominięte pola są puste, kopia '
-                        'surowego zapisu została w telefonie. Sprawdź pozycje.',
-                    en: 'Part of this record could not be read '
-                        '(${_p.damagedOnLoad}) — the skipped fields are empty, a '
-                        'raw copy is kept on the phone. Check the items.',
+                    pl: 'Wykryto błędy zapisu (${_p.damagedOnLoad}). Sprawdź pozycje pomiaru. '
+                        'Oryginał zachowano na urządzeniu.',
+                    en: 'Record errors found (${_p.damagedOnLoad}). Check the measurement items. '
+                        'The original is stored on this device.',
                   ),
                 ),
               if (_p.spoolNo.trim().isEmpty && !_p.isBlank)
                 QuoteNotice(
+                  adaptToDark: true,
                   key: const ValueKey('sc-spoolno-missing'),
                   icon: Icons.edit_note,
                   text: context.tr(
@@ -460,6 +483,7 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
                 ),
               if (_duplicateNo)
                 QuoteNotice(
+                  adaptToDark: true,
                   key: const ValueKey('sc-spoolno-duplicate'),
                   icon: Icons.copy_outlined,
                   text: context.tr(
@@ -473,6 +497,7 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
               _itemsSection(result, en),
               _addSection(en),
               QuoteSection(
+                adaptToDark: true,
                 title: context.tr(pl: 'Uwagi', en: 'Notes'),
                 children: [
                   TextField(
@@ -504,6 +529,7 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
               ),
               const SizedBox(height: 12),
               QuoteNotice(
+                adaptToDark: true,
                 icon: Icons.gavel_outlined,
                 text: spoolCheckDisclaimer(en: en),
               ),
@@ -527,6 +553,7 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
 
   Widget _headerSection(bool en) {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Spool', en: 'Spool'),
       subtitle: context.tr(
           pl: 'Dane z izometrii. Protokół zapisuje się sam.',
@@ -561,13 +588,14 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
           style: OutlinedButton.styleFrom(
             minimumSize: const Size(0, 56),
             alignment: Alignment.centerLeft,
-            foregroundColor: kText,
-            side: const BorderSide(color: kBorder),
+            foregroundColor: context.spoolColor(kText),
+            side: BorderSide(color: context.spoolColor(kBorder)),
           ),
           onPressed: _pickDate,
           child: Row(
             children: [
-              const Icon(Icons.event_outlined, size: 20, color: kTextSec),
+              Icon(Icons.event_outlined,
+                  size: 20, color: context.spoolColor(kTextSec)),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -601,7 +629,8 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
         ),
         const SizedBox(height: 12),
         Text(context.tr(pl: 'Jednostka', en: 'Units'),
-            style: const TextStyle(fontSize: 12.5, color: kTextSec)),
+            style:
+                TextStyle(fontSize: 12.5, color: context.spoolColor(kTextSec))),
         const SizedBox(height: 6),
         Wrap(
           spacing: 8,
@@ -626,7 +655,7 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
                   'liczy się w mm.',
               en: 'Changing units only changes the display — the verdict is '
                   'computed in mm.'),
-          style: const TextStyle(fontSize: 12, color: kTextMut),
+          style: TextStyle(fontSize: 12, color: context.spoolColor(kTextMut)),
         ),
       ],
     );
@@ -638,6 +667,7 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
     String both(double mm) => spoolFormatBoth(mm, unit, en: en);
     final band = _p.dn == null ? null : es3LinearBandFor(_p.dn!);
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('sc-tolerances'),
       title: context.tr(pl: 'Tolerancje', en: 'Tolerances'),
       subtitle: context.tr(
@@ -663,8 +693,9 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
         const SizedBox(height: 8),
         if (set == null)
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('sc-set-unreadable'),
-            color: kFail,
+            color: context.spoolColor(kFail),
             text: context.tr(
                 pl: 'Zapisany zestaw tolerancji jest nieczytelny — wybierz '
                     'go ponownie. Do tego czasu pozycje nie mają werdyktu.',
@@ -763,11 +794,95 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
         key: ValueKey(key),
         padding: const EdgeInsets.only(bottom: 6),
         child: Text('• $text',
-            style: const TextStyle(fontSize: 13, color: kText, height: 1.35)),
+            style: TextStyle(
+                fontSize: 13, color: context.spoolColor(kText), height: 1.35)),
       );
+
+  Future<void> _recoverItem(SpoolItem item, int index, bool en) async {
+    if (!_session.isCurrent) return;
+    final kind = await showOwnerBoundDialog<SpoolItemKind>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        title: Text(en ? 'Measurement ${index + 1}' : 'Pomiar ${index + 1}'),
+        contentPadding: const EdgeInsets.only(top: 12),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final k in SpoolItemKind.selectable)
+                TextButton(
+                  key: ValueKey('sc-recover-${k.name}'),
+                  style: TextButton.styleFrom(
+                    alignment: Alignment.centerLeft,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 24, vertical: 12),
+                    minimumSize: const Size(0, kMinTapTarget),
+                  ),
+                  onPressed: () => Navigator.pop(ctx, k),
+                  child: Text(k.caption(en)),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('sc-recover-cancel'),
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(en ? 'Cancel' : 'Anuluj'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || !_session.isCurrent || kind == null) return;
+    // Zachowaj znak i notatkę. Nie przenoś niepewnych pomiarów ani tolerancji.
+    _setItem(
+        SpoolItem(id: item.id, kind: kind, label: item.label, note: item.note));
+  }
+
+  Widget _unreadableCard(SpoolItem item, int index, bool en) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      key: ValueKey('sc-card-${item.id}'),
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: colors.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('${index + 1}. ${spoolItemTitle(item, en: en)}',
+              style: TextStyle(
+                  color: colors.onSurface,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          Text(spoolGapText(SpoolGap.unreadableKind, en: en),
+              style: TextStyle(color: colors.onSurfaceVariant, height: 1.35)),
+          const SizedBox(height: 12),
+          FilledButton(
+            key: ValueKey('sc-i-$index-recover'),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(0, kMinTapTarget),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            ),
+            onPressed: () => _recoverItem(item, index, en),
+            child: Text(
+                en ? 'Choose measurement type' : 'Wybierz rodzaj pomiaru',
+                textAlign: TextAlign.center),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _itemsSection(SpoolCheckResult result, bool en) {
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('sc-items'),
       title: context.tr(
           pl: 'Pozycje pomiaru (${result.items.length})',
@@ -783,25 +898,30 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
                 pl: 'Brak pozycji — dodaj poniżej.',
                 en: 'No items — add them below.'),
             key: const ValueKey('sc-items-empty'),
-            style: const TextStyle(color: kTextSec, fontSize: 13.5),
+            style:
+                TextStyle(color: context.spoolColor(kTextSec), fontSize: 13.5),
           ),
         for (final (i, r) in result.items.indexed)
-          _ItemCard(
-            key: ValueKey('sc-card-${r.item.id}'),
-            index: i,
-            result: r,
-            check: _p,
-            en: en,
-            suggestion: _suggestion(i),
-            onChanged: _setItem,
-            onDelete: () => _removeItem(r.item),
-          ),
+          if (r.item.kind == SpoolItemKind.unreadable)
+            _unreadableCard(r.item, i, en)
+          else
+            _ItemCard(
+              key: ValueKey('sc-card-${r.item.id}'),
+              index: i,
+              result: r,
+              check: _p,
+              en: en,
+              suggestion: _suggestion(i),
+              onChanged: _setItem,
+              onDelete: () => _removeItem(r.item),
+            ),
       ],
     );
   }
 
   Widget _addSection(bool en) {
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('sc-add'),
       title: context.tr(pl: 'Dodaj pozycję', en: 'Add item'),
       children: [
@@ -809,14 +929,14 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
           spacing: 8,
           runSpacing: 8,
           children: [
-            for (final k in SpoolItemKind.values)
+            for (final k in SpoolItemKind.selectable)
               OutlinedButton.icon(
                 key: ValueKey('sc-add-${k.name}'),
                 style: OutlinedButton.styleFrom(
                     minimumSize: const Size(0, kMinTapTarget)),
                 onPressed: () => _addItem(k),
                 icon: const Icon(Icons.add, size: 18),
-                label: Text(k.label(en: en)),
+                label: Text(k.caption(en)),
               ),
           ],
         ),
@@ -826,6 +946,7 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
 
   Widget _howToSection(bool en) {
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('sc-howto'),
       title: context.tr(
           pl: 'Jak mierzyć — praktyka warsztatowa',
@@ -838,8 +959,10 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Text('• ${s.label(en: en)}',
-                style:
-                    const TextStyle(fontSize: 13, color: kText, height: 1.4)),
+                style: TextStyle(
+                    fontSize: 13,
+                    color: context.spoolColor(kText),
+                    height: 1.4)),
           ),
       ],
     );
@@ -847,6 +970,7 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
 
   Widget _sourcesSection(bool en) {
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('sc-sources'),
       title: context.tr(
           pl: 'Źródła i wartości odniesienia',
@@ -856,8 +980,10 @@ class _SpoolCheckEditPageState extends State<SpoolCheckEditPage> {
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Text('• ${s.label(en: en)}',
-                style: const TextStyle(
-                    fontSize: 12.5, color: kTextSec, height: 1.4)),
+                style: TextStyle(
+                    fontSize: 12.5,
+                    color: context.spoolColor(kTextSec),
+                    height: 1.4)),
           ),
       ],
     );
@@ -877,7 +1003,7 @@ class _StatusCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final o = result.overall;
-    final color = spoolOverallColor(o);
+    final color = context.spoolColor(spoolOverallColor(o));
     final counts = en
         ? 'Within: ${result.count(SpoolVerdict.ok)} · out: '
             '${result.count(SpoolVerdict.out)} · no verdict: '
@@ -917,13 +1043,17 @@ class _StatusCard extends StatelessWidget {
                     '${en ? 'Judged against' : 'Oceniono wobec'}: '
                     '${spoolSetBasisText(check, en: en)}',
                     key: const ValueKey('sc-status-basis'),
-                    style: const TextStyle(
-                        color: kText, fontSize: 13, height: 1.35),
+                    style: TextStyle(
+                        color: context.spoolColor(kText),
+                        fontSize: 13,
+                        height: 1.35),
                   ),
                   const SizedBox(height: 4),
                   Text(counts,
-                      style: const TextStyle(
-                          color: kTextSec, fontSize: 12.5, height: 1.3)),
+                      style: TextStyle(
+                          color: context.spoolColor(kTextSec),
+                          fontSize: 12.5,
+                          height: 1.3)),
                 ],
               ),
             ),
@@ -1191,7 +1321,7 @@ class _ItemCardState extends State<_ItemCard> {
     final r = widget.result;
     final it = _it;
     final en = _en;
-    final color = spoolVerdictColor(r.verdict);
+    final color = context.spoolColor(spoolVerdictColor(r.verdict));
     final kind = it.kind;
     final children = <Widget>[];
     void gap() => children.add(const SizedBox(height: 10));
@@ -1330,7 +1460,7 @@ class _ItemCardState extends State<_ItemCard> {
                 : '= ${spoolFormatBoth(dev, _unit, en: en)} po obwodzie '
                     '= ${spoolNum(boltAngleFromArc(dev, pcd), en: en, decimals: 3)}° '
                     'na PCD ${spoolFormatLength(pcd, _unit, en: en)}',
-            style: const TextStyle(fontSize: 13, color: kTextSec),
+            style: TextStyle(fontSize: 13, color: context.spoolColor(kTextSec)),
           ),
         ));
       }
@@ -1421,7 +1551,7 @@ class _ItemCardState extends State<_ItemCard> {
                   'replace ±; one field alone gives no verdict.'
               : 'Opcjonalnie, tolerancja niesymetryczna (np. +0 / −3): oba '
                   'pola zastępują ±; jedno pole — brak werdyktu.',
-          style: const TextStyle(fontSize: 12, color: kTextMut),
+          style: TextStyle(fontSize: 12, color: context.spoolColor(kTextMut)),
         ),
       ));
       gap();
@@ -1445,7 +1575,7 @@ class _ItemCardState extends State<_ItemCard> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
-        color: kBg,
+        color: context.spoolColor(kBg),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
           side: BorderSide(color: color.withValues(alpha: 0.6)),
@@ -1459,9 +1589,9 @@ class _ItemCardState extends State<_ItemCard> {
                 children: [
                   Expanded(
                     child: Text(
-                      '${widget.index + 1}. ${kind.label(en: en)}',
-                      style: const TextStyle(
-                          color: kText,
+                      '${widget.index + 1}. ${kind.caption(en)}',
+                      style: TextStyle(
+                          color: context.spoolColor(kText),
                           fontSize: 15,
                           fontWeight: FontWeight.w800),
                     ),
@@ -1472,7 +1602,8 @@ class _ItemCardState extends State<_ItemCard> {
                     constraints: const BoxConstraints(
                         minWidth: kMinTapTarget, minHeight: kMinTapTarget),
                     onPressed: widget.onDelete,
-                    icon: const Icon(Icons.delete_outline, color: kTextSec),
+                    icon: Icon(Icons.delete_outline,
+                        color: context.spoolColor(kTextSec)),
                   ),
                 ],
               ),
@@ -1524,9 +1655,9 @@ class _ItemCardState extends State<_ItemCard> {
       key: ValueKey('$_k-calc'),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: kCard,
+        color: context.spoolColor(kCard),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: kBorder),
+        border: Border.all(color: context.spoolColor(kBorder)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1537,7 +1668,8 @@ class _ItemCardState extends State<_ItemCard> {
                     'gauge) on the diameter above'
                 : 'Kalkulator: szczeliny w dwóch przeciwległych punktach '
                     '(kątownik + szczelinomierz) na średnicy powyżej',
-            style: const TextStyle(fontSize: 12.5, color: kTextSec),
+            style:
+                TextStyle(fontSize: 12.5, color: context.spoolColor(kTextSec)),
           ),
           const SizedBox(height: 8),
           FieldPair(
@@ -1555,7 +1687,8 @@ class _ItemCardState extends State<_ItemCard> {
                 en
                     ? 'Enter the diameter measured across.'
                     : 'Wpisz średnicę, na której zmierzono.',
-                style: const TextStyle(fontSize: 12.5, color: kWarn),
+                style:
+                    TextStyle(fontSize: 12.5, color: context.spoolColor(kWarn)),
               ),
             ),
           const SizedBox(height: 8),
@@ -1576,8 +1709,9 @@ class _ItemCardState extends State<_ItemCard> {
           for (final l in lines)
             Padding(
               padding: const EdgeInsets.only(top: 6),
-              child:
-                  Text(l, style: const TextStyle(fontSize: 13, color: kText)),
+              child: Text(l,
+                  style: TextStyle(
+                      fontSize: 13, color: context.spoolColor(kText))),
             ),
         ],
       ),
@@ -1625,12 +1759,15 @@ class _ResultBox extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('${en ? 'Deviation' : 'Odchyłka'}: $devText',
-              style: const TextStyle(fontSize: 13.5, color: kText)),
+              style:
+                  TextStyle(fontSize: 13.5, color: context.spoolColor(kText))),
           Text('${en ? 'Tolerance' : 'Tolerancja'}: $tolText',
-              style: const TextStyle(fontSize: 13.5, color: kText)),
+              style:
+                  TextStyle(fontSize: 13.5, color: context.spoolColor(kText))),
           if (t.basis != null)
             Text('${en ? 'Against' : 'Wobec'}: ${spoolBasisText(t, en: en)}',
-                style: const TextStyle(fontSize: 12.5, color: kTextSec)),
+                style: TextStyle(
+                    fontSize: 12.5, color: context.spoolColor(kTextSec))),
           const SizedBox(height: 4),
           Text(
             spoolVerdictText(r.verdict, en: en),
@@ -1640,7 +1777,8 @@ class _ResultBox extends StatelessWidget {
           ),
           for (final g in r.gaps)
             Text('• ${spoolGapText(g, en: en)}',
-                style: const TextStyle(fontSize: 12.5, color: kWarn)),
+                style: TextStyle(
+                    fontSize: 12.5, color: context.spoolColor(kWarn))),
         ],
       ),
     );
