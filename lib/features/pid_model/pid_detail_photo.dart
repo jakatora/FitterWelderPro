@@ -1,4 +1,5 @@
 import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/account_session_popup.dart';
 import 'pid_legend_index.dart';
 import 'pid_photo_contrast.dart';
 import 'dart:typed_data' show BytesBuilder;
@@ -151,7 +152,7 @@ class _PidDetailPhotoState extends State<PidDetailPhoto> {
 
   Future<void> viewPhoto() async {
     final data = image;
-    if (data == null) return;
+    if (data == null || !widget.owner.isCurrent) return;
     var saving = false;
     var comparing = widget.isLegend && widget.originalPreview != null, contrast = false;
     Widget closeup({bool useFocus = false}) => PidSavedCloseUp(
@@ -162,7 +163,7 @@ class _PidDetailPhotoState extends State<PidDetailPhoto> {
       if ((line == null && widget.area == null) || saving) return;
       final rect = reset
           ? null
-          : await showDialog<Rect>(
+          : await showOwnerBoundDialog<Rect>(
               context: ctx,
               builder: (_) => PidPhotoText(
                   data: data,
@@ -202,7 +203,7 @@ class _PidDetailPhotoState extends State<PidDetailPhoto> {
               ])),
           Expanded(child: ClipRect(child: child)),
         ]));
-    final picked = await showDialog<LegendValveChoice>(
+    final picked = await showOwnerBoundDialog<LegendValveChoice>(
         context: context,
         builder: (ctx) => StatefulBuilder(
             builder: (ctx, refresh) => Dialog.fullscreen(
@@ -212,7 +213,7 @@ class _PidDetailPhotoState extends State<PidDetailPhoto> {
                           icon:const Icon(Icons.view_list_outlined),
                           label:Text(tr('Przeglądaj symbole z legendy','Browse symbols in legend')),
                           onPressed:() async {
-                            final result=await showDialog<LegendValveChoice>(context:ctx,
+                            final result=await showOwnerBoundDialog<LegendValveChoice>(context:ctx,
                               builder:(_)=>PidLegendIndex(bytes:data,turns:turns,originalPreview:widget.originalPreview,
                                   canIdentify:widget.onIdentify!=null));
                             if(result!=null && ctx.mounted) Navigator.pop(ctx,result);
@@ -230,7 +231,7 @@ class _PidDetailPhotoState extends State<PidDetailPhoto> {
                               icon: const Icon(Icons.document_scanner_outlined),
                               onPressed: saving
                                   ? null
-                                  : () => showDialog<void>(
+                                  : () => showOwnerBoundDialog<void>(
                                       context: ctx,
                                       builder: (_) => PidPhotoText(data: data, turns: turns))),
                           IconButton(
@@ -326,7 +327,7 @@ class _PidDetailPhotoState extends State<PidDetailPhoto> {
                                         child: AspectRatio(aspectRatio: 4 / 3, child: closeup())))
                           ])
                         : Center(child: AspectRatio(aspectRatio: 4 / 3, child: closeup()))))));
-    if(picked!=null && mounted)widget.onIdentify?.call(picked);
+    if(picked!=null && mounted && widget.owner.isCurrent)widget.onIdentify?.call(picked);
   }
 
   @override

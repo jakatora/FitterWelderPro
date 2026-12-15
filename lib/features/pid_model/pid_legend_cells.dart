@@ -95,7 +95,18 @@ List<PidLegendCell> readPidLegendCells((Uint8List,int) job) {
     final rules=entry.value;
     for(var i=1;i<rules.length;i++){
       final above=rules[i-1],below=rules[i],height=below.y-above.y;
-      if(above.start!=below.start || height<11 || height>h*.19)continue;
+      if(height<11 || height>h*.19)continue;
+      // A valve or letter inside a cell can interrupt the neighbouring
+      // pair of rules for several scan lines. Only split at a divider
+      // spanning the actual row, not the short strokes of its symbol.
+      if (above.start != below.start) {
+        final mid = (above.y + below.y) / 2;
+        final margin = math.max(3, height * .08);
+        final divided = vertical.any((v) =>
+            v.from <= above.y + margin && v.to >= below.y - margin &&
+            v.at(mid) > left.at(mid) + 6 && v.at(mid) < right.at(mid) - 6);
+        if (divided) continue;
+      }
       final a=_intersect(above.row,left),b=_intersect(above.row,right);
       final c=_intersect(below.row,right),d=_intersect(below.row,left);
       final width=b.dx-a.dx;
@@ -136,7 +147,11 @@ PidLegendCell? _cropLegendCell(img.Image image,List<Offset> corners, {List<Strin
           if(v>154)continue;
           final around=math.max(cell.getPixel(x-3,y).luminance,cell.getPixel(x+3,y).luminance);
           if(around-v<29)continue;
-          if(x<rectWidth*.38)left++;else right++;
+          if (x < rectWidth * .38) {
+            left++;
+          } else {
+            right++;
+          }
           minX=math.min(x,minX);maxX=math.max(x,maxX);
           minY=math.min(y,minY);maxY=math.max(y,maxY);
         }

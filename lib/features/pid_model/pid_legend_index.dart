@@ -7,9 +7,11 @@ import 'package:flutter/services.dart';
 import '../../i18n/app_language.dart';
 import 'pid_info.dart';
 import 'pid_legend_cells.dart';
+import 'pid_legend_reading.dart';
+import '../../widgets/account_session_popup.dart';
 import 'pid_project.dart' show readLegendCaptions;
 
-typedef LegendValveChoice = ({String original,ValveType type});
+typedef LegendValveChoice = ({String original, ValveType type});
 
 const _reviewedPhotos = {
   'db78c25a9920203c1a324f2127e1680b3f7042383d612acbc91124ce35525a94',
@@ -17,136 +19,454 @@ const _reviewedPhotos = {
   '74ea742e1729e349e503f3aefa3afadecd6d5568c3f372b579cb2a068e54b0ee',
 };
 
-String _foldLegend(String s)=>s.toLowerCase().replaceAll('ß','ss')
-    .replaceAll('ä','a').replaceAll('ü','u').replaceAll('ö','o')
-    .replaceAll('ł','l').replaceAll('ś','s').replaceAll('ć','c').replaceAll('ó','o')
-    .replaceAll('ą','a').replaceAll('ę','e').replaceAll('ż','z').replaceAll('ź','z')
-    .replaceAll('ń','n').replaceAll(RegExp(r'[^a-z0-9]'),'');
+String _foldLegend(String s) => s
+    .toLowerCase()
+    .replaceAll('ß', 'ss')
+    .replaceAll('ä', 'a')
+    .replaceAll('ü', 'u')
+    .replaceAll('ö', 'o')
+    .replaceAll('ł', 'l')
+    .replaceAll('ś', 's')
+    .replaceAll('ć', 'c')
+    .replaceAll('ó', 'o')
+    .replaceAll('ą', 'a')
+    .replaceAll('ę', 'e')
+    .replaceAll('ż', 'z')
+    .replaceAll('ź', 'z')
+    .replaceAll('ń', 'n')
+    .replaceAll(RegExp(r'[^a-z0-9]'), '');
+
+typedef _Selection = ({String label, LegendValveChoice? choice});
 
 class _Entry {
-  const _Entry(this.cell,this.words,{this.verified=false});
+  _Entry(this.cell, List<String> words, {bool verified = false})
+      : source = LegendReading(words, reviewed: verified);
   final PidLegendCell cell;
-  final List<String> words;
-  final bool verified;
-  String translated(bool pl){
-    if(verified) return words.map((s)=>translatePid(s,pl)??s).join(' · ');
-    final possible=words.map((s)=>translatePid(s,pl)).nonNulls.toSet();
-    return possible.length==1 ? possible.single : '';
-  }
-  String get original=>words.join(verified?' ':' / ');
-  LegendValveChoice? get valve {
-    final type=switch(translated(false).split(' · ').first.toLowerCase()){
-      'ball valve'=>ValveType.ball,
-      'check valve'=>ValveType.check,
-      'threaded-flange butterfly valve'=>ValveType.butterfly,
-      'angle-pattern cap valve'=>ValveType.angle,
-      'safety relief valve'=>ValveType.safety,
-      'diaphragm valve'=>ValveType.diaphragm,
-      _=>null
-    };
-    return type==null?null:(type:type,original:original);
-  }
+  final LegendReading source;
+  String? manual;
+  LegendReading get reading =>
+      manual == null ? source : LegendReading([manual!]);
 }
 
 class PidLegendIndex extends StatefulWidget {
-  const PidLegendIndex({super.key,required this.bytes,required this.turns,this.originalPreview,this.canIdentify=false});
+  const PidLegendIndex(
+      {super.key,
+      required this.bytes,
+      required this.turns,
+      this.originalPreview,
+      this.canIdentify = false,
+      this.readText = readLegendCaptions});
+  final Future<List<List<String>>> Function(List<Uint8List>) readText;
   final Uint8List bytes;
   final int turns;
   final Widget Function(BoxConstraints)? originalPreview;
   final bool canIdentify;
   @override
-  State<PidLegendIndex> createState()=>_PidLegendIndexState();
+  State<PidLegendIndex> createState() => _PidLegendIndexState();
 }
 
 class _PidLegendIndexState extends State<PidLegendIndex> {
-  late final Future<List<_Entry>> entries=read();
-  String query='';
-  String tr(String p,String e)=>context.tr(pl:p,en:e);
+  late final Future<List<_Entry>> entries = read();
+  final query = TextEditingController();
+  @override
+  void dispose() {
+    query.dispose();
+    super.dispose();
+  }
+
+  String tr(String p, String e) => context.tr(pl: p, en: e);
   Future<List<_Entry>> read() async {
-    final key=await compute(_hash,widget.bytes);
-    if(_reviewedPhotos.contains(key)){
-      final schema=jsonDecode(await rootBundle.loadString('assets/pid/reviewed_legend.json')) as Map;
-      final cells=await compute(readReviewedLegend,(widget.bytes,(schema['rows'] as List).cast<Map>()));
-      return [for(final c in cells)_Entry(c,c.labels,verified:true)];
+    final key = await compute(_hash, widget.bytes);
+    if (_reviewedPhotos.contains(key)) {
+      final schema = jsonDecode(
+              await rootBundle.loadString('assets/pid/reviewed_legend.json'))
+          as Map;
+      final cells = await compute(readReviewedLegend,
+          (widget.bytes, (schema['rows'] as List).cast<Map>()));
+      return [for (final c in cells) _Entry(c, c.labels, verified: true)];
     }
-    final cells=await compute(readPidLegendCells,(widget.bytes,widget.turns));
+    final cells =
+        await compute(readPidLegendCells, (widget.bytes, widget.turns));
     // The photographed rows remain usable when local text recognition is unavailable.
-    final captions=await readLegendCaptions([for(final c in cells)c.image]);
-    return [for(final (i,c) in cells.indexed)_Entry(c,captions[i])];
+    var captions = const <List<String>>[];
+    if (mounted && cells.isNotEmpty) {
+      try {
+        captions = await widget.readText([for (final c in cells) c.image]);
+      } on Exception {
+        // Keep all printed rows available even if a local OCR worker fails.
+      }
+    }
+    return [
+      for (final (i, c) in cells.indexed)
+        _Entry(c, captions.length == cells.length ? captions[i] : const [])
+    ];
   }
-  static String _hash(Uint8List data)=>sha256.convert(data).toString();
-  String section(String group)=>switch(group){
-    'equipment'=>tr('Urządzenia','Equipment'),'valves'=>tr('Armatura','Valves and fittings'),
-    'drives'=>tr('Napędy','Actuators'),'joints'=>tr('Połączenia','Connections'),
-    'misc'=>tr('Pozostałe oznaczenia','Other symbols'),_=>''
-  };
+
+  static String _hash(Uint8List data) => sha256.convert(data).toString();
+  String section(String group) => switch (group) {
+        'equipment' => tr('Urządzenia', 'Equipment'),
+        'valves' => tr('Armatura', 'Valves and fittings'),
+        'drives' => tr('Napędy', 'Actuators'),
+        'joints' => tr('Połączenia', 'Connections'),
+        'misc' => tr('Pozostałe oznaczenia', 'Other symbols'),
+        _ => ''
+      };
   Future<void> detail(_Entry e) async {
-    final pl=context.language==AppLanguage.pl;
-    final title=e.translated(pl);
-    final choice=await showDialog<LegendValveChoice>(context:context,builder:(ctx)=>AlertDialog(
-      insetPadding:const EdgeInsets.symmetric(horizontal:16,vertical:20),
-      title:Text(title.isEmpty?tr('Pozycja legendy','Legend entry'):title),
-      content:SizedBox(width:440,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,
-        crossAxisAlignment:CrossAxisAlignment.start,children:[
-          if(widget.originalPreview case final preview?) ...[
-            Text(tr('Symbol na schemacie','Symbol on drawing'),style:Theme.of(ctx).textTheme.titleSmall),
-            SizedBox(height:98,width:double.infinity,child:LayoutBuilder(builder:(_,bounds)=>preview(bounds))),
-            const SizedBox(height:12)
-          ],
-          Text(tr('Wiersz legendy','Printed legend row'),style:Theme.of(ctx).textTheme.titleSmall),
-          const SizedBox(height:6),
-          ClipRRect(borderRadius:BorderRadius.circular(6),child:Image.memory(e.cell.image,
-              width:double.infinity,height:100,fit:BoxFit.contain)),
-          if(e.original.isNotEmpty)SelectableText(e.original),
-          if(!e.verified) Text(tr('Odczyt ze zdjęcia. Sprawdź wydrukowany wiersz.', 'Read from the photo. Check the printed row.'),
-              style:Theme.of(ctx).textTheme.bodySmall),
-        ]))),
-      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:Text(tr('Wróć','Back'))),
-        if(e.valve case final choice? when widget.canIdentify)
-          FilledButton(onPressed:()=>Navigator.pop(ctx,choice),child:Text(tr('Użyj w edycji zaworu','Use to edit valve')))]
-    ));
-    if(choice!=null && mounted)Navigator.pop(context,choice);
+    FocusScope.of(context).unfocus();
+    final selected = await showOwnerBoundDialog<_Selection>(
+        context: context,
+        builder: (_) =>
+            _InspectRow(e, widget.canIdentify, widget.originalPreview));
+    if (!mounted || selected == null) return;
+    if (selected.choice case final choice?) {
+      Navigator.pop(context, choice);
+    } else {
+      setState(() {
+        e.manual = selected.label.isEmpty ? null : selected.label;
+        query.clear();
+      });
+    }
   }
+
   @override
   Widget build(BuildContext context) {
-    final pl=context.language==AppLanguage.pl;
-    return Dialog.fullscreen(child:Scaffold(appBar: workshopAppBar(context,leading:const CloseButton(),
-      title:Text(tr('Symbole z legendy','Drawing legend symbols'))),body:SafeArea(child:
-      FutureBuilder<List<_Entry>>(future:entries,builder:(ctx,snapshot){
-        if(snapshot.hasError)return Center(child:Padding(padding:const EdgeInsets.all(18),
-            child:Text(tr('Nie udało się odczytać tabeli. Otwórz zdjęcie legendy i powiększ wybrany symbol.',
-                'The table could not be read. Open the legend photo and zoom in on the symbol.'))));
-        final rows=snapshot.data;
-        if(rows==null)return Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
-          const CircularProgressIndicator(),const SizedBox(height:16),Text(tr('Odczytywanie legendy…','Reading legend…'))]));
-        if(rows.isEmpty)return Center(child:Padding(padding:const EdgeInsets.all(18),child:Text(tr(
-          'Brak czytelnych wierszy tabeli. Możesz obrócić zdjęcie lub zaznaczyć tekst na legendzie.',
-          'No clear table rows. You can rotate the photo or select text on the legend.'))));
-        final q=_foldLegend(query);
-        final filtered=rows.where((r)=>q.isEmpty || [r.original,r.translated(pl),section(r.cell.group)]
-            .any((s)=>_foldLegend(s).contains(q))).toList();
-        return Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:720),child:Column(children:[
-          Padding(padding:const EdgeInsets.fromLTRB(16,12,16,8),child:TextField(
-              onChanged:(v)=>setState(()=>query=v),decoration:InputDecoration(prefixIcon:const Icon(Icons.search),
-                  labelText:tr('Szukaj nazwy lub oznaczenia','Search name or marking')))),
-          if(filtered.isEmpty)Expanded(child:Center(child:Text(tr('Brak pasujących pozycji','No matching entries'))))
-          else Expanded(child:ListView.builder(itemCount:filtered.length,itemBuilder:(_,i){
-            final e=filtered[i],t=e.translated(pl),group=e.cell.group;
-            return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-              if(group.isNotEmpty && (i==0 || group!=filtered[i-1].cell.group))
-                Padding(padding:const EdgeInsets.fromLTRB(16,14,16,6),
-                  child:Text(section(group),style:Theme.of(ctx).textTheme.titleMedium)),
-              ListTile(contentPadding:const EdgeInsets.symmetric(horizontal:16,vertical:4),
-                leading:SizedBox(width:80,height:52,child:ClipRRect(borderRadius:BorderRadius.circular(5),
-                  child:ColoredBox(color:const Color(0xffdee0e3),
-                      child:Image.memory(e.cell.symbol,fit:BoxFit.contain,filterQuality:FilterQuality.medium)))),
-                title:Text(t.isEmpty ? (e.original.isEmpty?tr('Wiersz legendy','Printed legend row'):e.original):t),
-                subtitle:t.isNotEmpty && e.original!=t?Text(e.original):null,
-                trailing:const Icon(Icons.chevron_right),onTap:()=>detail(e)),
-              const Divider(height:1)
-            ]);
-          }))
-        ])));
-      }))));
+    final pl = context.language == AppLanguage.pl;
+    return Dialog.fullscreen(
+        child: Scaffold(
+            appBar: workshopAppBar(context,
+                leading: const CloseButton(),
+                title: Text(tr('Symbole z legendy', 'Drawing legend symbols'))),
+            body: SafeArea(
+                child: FutureBuilder<List<_Entry>>(
+                    future: entries,
+                    builder: (ctx, snapshot) {
+                      if (snapshot.hasError) {
+                        return Center(
+                            child: Padding(
+                                padding: const EdgeInsets.all(18),
+                                child: Text(tr(
+                                    'Nie udało się odczytać tabeli. Otwórz zdjęcie legendy i powiększ wybrany symbol.',
+                                    'The table could not be read. Open the legend photo and zoom in on the symbol.'))));
+                      }
+                      final rows = snapshot.data;
+                      if (rows == null) {
+                        return Center(
+                            child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                              const CircularProgressIndicator(),
+                              const SizedBox(height: 16),
+                              Text(tr(
+                                  'Odczytywanie legendy…', 'Reading legend…'))
+                            ]));
+                      }
+                      if (rows.isEmpty) {
+                        return Center(
+                            child: Padding(
+                                padding: const EdgeInsets.all(18),
+                                child: Text(tr(
+                                    'Brak czytelnych wierszy tabeli. Możesz obrócić zdjęcie lub zaznaczyć tekst na legendzie.',
+                                    'No clear table rows. You can rotate the photo or select text on the legend.'))));
+                      }
+                      final q = _foldLegend(query.text);
+                      final filtered = rows
+                          .where((r) =>
+                              q.isEmpty ||
+                              [
+                                ...r.reading.searchTerms,
+                                ...r.source.words,
+                                r.reading.title(pl),
+                                section(r.cell.group)
+                              ].any((s) => _foldLegend(s).contains(q)))
+                          .toList();
+                      return Center(
+                          child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 720),
+                              child: Column(children: [
+                                Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                        16, 12, 16, 8),
+                                    child: TextField(
+                                        controller: query,
+                                        key: const Key('legend-search'),
+                                        onChanged: (_) => setState(() {}),
+                                        decoration: InputDecoration(
+                                            prefixIcon:
+                                                const Icon(Icons.search),
+                                            suffixIcon: query.text.isEmpty
+                                                ? null
+                                                : IconButton(
+                                                    tooltip:
+                                                        tr('Wyczyść', 'Clear'),
+                                                    icon:
+                                                        const Icon(Icons.close),
+                                                    onPressed: () =>
+                                                        setState(query.clear)),
+                                            labelText: tr('Szukaj w legendzie',
+                                                'Search legend')))),
+                                if (filtered.isEmpty)
+                                  Expanded(
+                                      child: Center(
+                                          child: Text(tr(
+                                              'Brak pasujących pozycji',
+                                              'No matching entries'))))
+                                else
+                                  Expanded(
+                                      child: ListView.builder(
+                                          itemCount: filtered.length,
+                                          itemBuilder: (_, i) {
+                                            final e = filtered[i],
+                                                reading = e.reading,
+                                                t = reading.title(pl),
+                                                group = e.cell.group;
+                                            return Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.stretch,
+                                                children: [
+                                                  if (group.isNotEmpty &&
+                                                      (i == 0 ||
+                                                          group !=
+                                                              filtered[i - 1]
+                                                                  .cell
+                                                                  .group))
+                                                    Padding(
+                                                        padding:
+                                                            const EdgeInsets
+                                                                .fromLTRB(
+                                                                16, 14, 16, 6),
+                                                        child: Text(
+                                                            section(group),
+                                                            style: Theme.of(ctx)
+                                                                .textTheme
+                                                                .titleMedium)),
+                                                  ListTile(
+                                                      key: ValueKey(
+                                                          'legend-row-${rows.indexOf(e)}'),
+                                                      contentPadding:
+                                                          const EdgeInsets.symmetric(
+                                                              horizontal: 12,
+                                                              vertical: 6),
+                                                      leading: SizedBox(
+                                                          width: 80,
+                                                          height: 52,
+                                                          child: ClipRRect(
+                                                              borderRadius:
+                                                                  BorderRadius.circular(
+                                                                      5),
+                                                              child: ColoredBox(
+                                                                  color: const Color(
+                                                                      0xffdee0e3),
+                                                                  child: Image.memory(
+                                                                      e.cell
+                                                                          .symbol,
+                                                                      fit: BoxFit
+                                                                          .contain,
+                                                                      filterQuality:
+                                                                          FilterQuality
+                                                                              .medium)))),
+                                                      title: Text(t.isNotEmpty
+                                                          ? t
+                                                          : reading.conflicting
+                                                              ? tr('Różne odczyty', 'Conflicting readings')
+                                                              : reading.original.isEmpty
+                                                                  ? tr('Wiersz legendy', 'Printed legend row')
+                                                                  : reading.original),
+                                                      subtitle: e.manual != null
+                                                          ? Text(tr('Wpisano ręcznie', 'Entered manually'))
+                                                          : reading.conflicting || !reading.exact && !reading.reviewed
+                                                              ? Text(tr('Sprawdź na zdjęciu', 'Check photo'))
+                                                              : t.isNotEmpty && reading.original != t
+                                                                  ? Text(reading.original)
+                                                                  : null,
+                                                      trailing: const Icon(Icons.chevron_right),
+                                                      onTap: () => detail(e)),
+                                                  const Divider(height: 1)
+                                                ]);
+                                          }))
+                              ])));
+                    }))));
+  }
+}
+
+class _InspectRow extends StatefulWidget {
+  const _InspectRow(this.row, this.canIdentify, this.preview);
+  final _Entry row;
+  final bool canIdentify;
+  final Widget Function(BoxConstraints)? preview;
+  @override
+  State<_InspectRow> createState() => _InspectRowState();
+}
+
+class _InspectRowState extends State<_InspectRow> {
+  late final input = TextEditingController(text: widget.row.manual);
+  bool zoom = false;
+  @override
+  void dispose() {
+    input.dispose();
+    super.dispose();
+  }
+
+  String tr(String pl, String en) => context.tr(pl: pl, en: en);
+  @override
+  Widget build(BuildContext context) {
+    final e = widget.row;
+    final style = Theme.of(context).textTheme;
+    final pl = context.language == AppLanguage.pl;
+    final source = e.source;
+    final typed = input.text.trim();
+    final current = typed.isEmpty ? source : LegendReading([typed]);
+    final title = current.title(pl);
+    final confirmed = current.valve;
+    final printed = Image.memory(e.cell.image,
+        fit: BoxFit.contain,
+        width: double.infinity,
+        semanticLabel: tr('Wiersz legendy', 'Printed legend row'));
+    return Dialog.fullscreen(
+        child: Scaffold(
+            appBar: workshopAppBar(context,
+                leading: const CloseButton(),
+                title: Text(tr('Sprawdź symbol', 'Check symbol'))),
+            body: SafeArea(
+                child: Align(
+                    alignment: Alignment.topCenter,
+                    child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 620),
+                        child: SingleChildScrollView(
+                            padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
+                            keyboardDismissBehavior:
+                                ScrollViewKeyboardDismissBehavior.onDrag,
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  if (widget.preview case final preview?) ...[
+                                    Text(
+                                        tr('Symbol na schemacie',
+                                            'Symbol on drawing'),
+                                        style: style.titleSmall),
+                                    SizedBox(
+                                        height: 100,
+                                        child: LayoutBuilder(
+                                            builder: (_, bounds) =>
+                                                preview(bounds))),
+                                    const SizedBox(height: 12)
+                                  ],
+                                  Text(
+                                      tr('Wiersz legendy',
+                                          'Printed legend row'),
+                                      style: style.titleSmall),
+                                  const SizedBox(height: 6),
+                                  Material(
+                                      color: Colors.white,
+                                      clipBehavior: Clip.antiAlias,
+                                      borderRadius: BorderRadius.circular(10),
+                                      child: SizedBox(
+                                          height: zoom ? 210 : 108,
+                                          child: InteractiveViewer(
+                                              key: ValueKey(zoom),
+                                              maxScale: 8,
+                                              child: zoom
+                                                  ? Image.memory(e.cell.symbol,
+                                                      semanticLabel: tr(
+                                                          'Symbol z legendy',
+                                                          'Legend symbol'),
+                                                      height: 204,
+                                                      fit: BoxFit.contain)
+                                                  : printed))),
+                                  Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: TextButton.icon(
+                                          key: const Key('legend-enlarge'),
+                                          icon: Icon(zoom
+                                              ? Icons.zoom_out
+                                              : Icons.zoom_in),
+                                          onPressed: () =>
+                                              setState(() => zoom = !zoom),
+                                          label: Text(zoom
+                                              ? tr('Cały wiersz', 'Fit row')
+                                              : tr('Powiększ symbol',
+                                                  'Enlarge symbol')))),
+                                  if (source.original.isNotEmpty)
+                                    SelectableText(source.original,
+                                        style: style.bodyLarge),
+                                  if (!source.reviewed) ...[
+                                    const SizedBox(height: 8),
+                                    Text(source.conflicting
+                                        ? tr(
+                                            'Odczyty się różnią. Przepisz nazwę z legendy, aby sprawdzić symbol.',
+                                            'The readings disagree. Type the printed name to check the symbol.')
+                                        : !source.exact
+                                            ? tr(
+                                                'Nie udało się potwierdzić nazwy. Przepisz ją z legendy.',
+                                                'Name not recognized. Type the caption from the legend.')
+                                            : tr(
+                                                'Porównaj odczyt z wydrukiem. W razie potrzeby popraw nazwę.',
+                                                'Check against the printed row. Correct the caption if necessary.')),
+                                    const SizedBox(height: 16),
+                                    TextField(
+                                        key: const Key('legend-caption'),
+                                        controller: input,
+                                        maxLength: 170,
+                                        maxLines: 2,
+                                        minLines: 1,
+                                        autocorrect: false,
+                                        enableSuggestions: false,
+                                        onChanged: (_) => setState(() {}),
+                                        decoration: InputDecoration(
+                                            labelText: tr('Nazwa z legendy',
+                                                'Printed name'),
+                                            counterText: '',
+                                            suffixIcon: input.text.isEmpty
+                                                ? null
+                                                : IconButton(
+                                                    tooltip:
+                                                        tr('Wyczyść', 'Clear'),
+                                                    icon:
+                                                        const Icon(Icons.close),
+                                                    onPressed: () => setState(
+                                                        input.clear)))),
+                                  ],
+                                  const SizedBox(height: 14),
+                                  if (title.isNotEmpty)
+                                    Text(title,
+                                        key: const Key("legend-meaning"),
+                                        style: style.titleLarge)
+                                  else if (typed.isNotEmpty)
+                                    Text(tr(
+                                        'Brak dokładnego dopasowania w słowniku.',
+                                        'No exact dictionary match.')),
+                                  if (typed.isNotEmpty || e.manual != null) ...[
+                                    const SizedBox(height: 10),
+                                    Text(
+                                        tr('Poprawka będzie widoczna do zamknięcia listy. Zdjęcie pozostaje bez zmian.',
+                                            'The correction lasts until you close the list. The photo stays unchanged.'),
+                                        style: style.bodySmall),
+                                    OutlinedButton(
+                                        key: const Key('legend-apply-caption'),
+                                        onPressed: () =>
+                                            Navigator.pop<_Selection>(context,
+                                                (label: typed, choice: null)),
+                                        child: Text(typed.isEmpty
+                                            ? tr('Przywróć odczyt',
+                                                'Restore reading')
+                                            : tr('Pokaż na liście',
+                                                'Show in list'))),
+                                  ],
+                                  if (widget.canIdentify &&
+                                      confirmed != null) ...[
+                                    const SizedBox(height: 12),
+                                    FilledButton(
+                                        key: const Key('legend-use'),
+                                        onPressed: () =>
+                                            Navigator.pop<_Selection>(context, (
+                                              label: typed,
+                                              choice: (
+                                                original: current.original,
+                                                type: confirmed
+                                              )
+                                            )),
+                                        child: Text(tr('Użyj w edycji zaworu',
+                                            'Use to edit valve')))
+                                  ]
+                                ])))))));
   }
 }
