@@ -3,7 +3,7 @@ import '../services/account_service.dart';
 
 /// A popup may outlive its originating page. Bind it to the opening session,
 /// hiding its contents and removing only its own route when that session ends.
-WidgetBuilder _boundBuilder(WidgetBuilder builder) {
+WidgetBuilder ownerBoundPopupBuilder(WidgetBuilder builder) {
   final account = AccountService.instance;
   final revision = account.sessionRevision;
   return (_) =>
@@ -14,7 +14,7 @@ MaterialPageRoute<T> ownerBoundPageRoute<T>({
   required WidgetBuilder builder,
   bool fullscreenDialog = false,
 }) => MaterialPageRoute<T>(
-      builder: _boundBuilder(builder),
+      builder: ownerBoundPopupBuilder(builder),
       fullscreenDialog: fullscreenDialog,
     );
 
@@ -25,7 +25,7 @@ Future<T?> showOwnerBoundDialog<T>(
     showDialog<T>(
         context: context,
         barrierDismissible: barrierDismissible,
-        builder: _boundBuilder(builder));
+        builder: ownerBoundPopupBuilder(builder));
 Future<T?> showOwnerBoundBottomSheet<T>(
         {required BuildContext context,
         required WidgetBuilder builder,
@@ -35,7 +35,7 @@ Future<T?> showOwnerBoundBottomSheet<T>(
         ShapeBorder? shape}) =>
     showModalBottomSheet<T>(
         context: context,
-        builder: _boundBuilder(builder),
+        builder: ownerBoundPopupBuilder(builder),
         isScrollControlled: isScrollControlled,
         showDragHandle: showDragHandle,
         backgroundColor: backgroundColor,

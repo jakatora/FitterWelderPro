@@ -80,7 +80,7 @@ void main() {
     expect(jsonDecode(encoded), original);
     expect(isoSketchRoundTripForTesting(encoded), encoded);
     expect(isoSketchSkippedItemsForTesting(encoded), 0);
-    expect(kIsoSketchFormatVersion, 6);
+    expect(kIsoSketchFormatVersion, greaterThanOrEqualTo(6));
   });
   test('legacy sketches retain their original format and fields', () {
     final old = representativeIsoSketch();

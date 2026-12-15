@@ -48,6 +48,7 @@ class Ded implements SketchDeduct {
 class Dim implements SketchDimension {
   Dim(
     this.iso, {
+    this.needsCheck = false,
     this.ref = DimRef.centreToCentre,
     this.deducts = const [],
     this.stopA,
@@ -55,6 +56,8 @@ class Dim implements SketchDimension {
   });
   @override
   final String iso;
+  @override
+  final bool needsCheck;
   @override
   final DimRef ref;
   @override

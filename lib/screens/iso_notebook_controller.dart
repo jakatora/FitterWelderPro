@@ -608,6 +608,7 @@ class IsoNotebookController extends ChangeNotifier {
     final old=pipe.calc;
     final value=mm==mm.roundToDouble() ? mm.toStringAsFixed(0) : mm.toString();
     final dimension=_CutCalc(old?.isReference==true ? '($value)' : value,
+      needsCheck:old?.needsCheck ?? false,
       deducts:old?.deducts ?? const [], ref:old?.ref ?? DimRef.centreToCentre,
       stopA:old?.stopA,stopB:old?.stopB);
     s._push();

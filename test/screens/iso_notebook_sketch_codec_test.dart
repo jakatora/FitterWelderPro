@@ -13,6 +13,24 @@ import 'package:cut_list_app/screens/iso_notebook_screen.dart';
 import '../support/iso_sketch_fixture.dart';
 
 void main() {
+  test('format 7 preserves checks, rejects downgrades and corrupt flags', () {
+    final doc = representativeIsoSketch()..['format'] = 7;
+    final calc = ((doc['items'] as List).first as Map)['calc'] as Map;
+    calc['needsCheck'] = true;
+    final encoded = jsonEncode(doc);
+    expect(jsonDecode(isoSketchRoundTripForTesting(encoded)), doc);
+    doc['format'] = 6;
+    expect(() => isoSketchRoundTripForTesting(jsonEncode(doc)),
+        throwsA(isA<IsoSketchFormatException>()));
+    doc['format'] = 7;
+    for (final invalid in ['true', 1, null]) {
+      calc['needsCheck'] = invalid;
+      expect(isoSketchSkippedItemsForTesting(jsonEncode(doc)), 1);
+    }
+    calc.remove('needsCheck');
+    expect(jsonDecode(isoSketchRoundTripForTesting(jsonEncode(doc)))['format'], 1);
+  });
+
   test('invalid fitting headings do not prevent recovery of the rest of the sheet', () {
     final sketch = representativeIsoSketch();
     final items = sketch['items'] as List<Object?>;

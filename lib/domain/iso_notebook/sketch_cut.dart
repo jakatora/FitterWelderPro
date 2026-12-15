@@ -72,6 +72,9 @@ abstract interface class SketchDimension {
   /// "(1500)" — a reference dimension, printed but never sawn.
   bool get isReference;
 
+  /// A field measurement kept for review, never a fabrication length.
+  bool get needsCheck;
+
   /// Where the dimension stops at the pipe's end `a` / `b`, as chosen (or
   /// confirmed) in the dimension window — both set or both null.
   ///
@@ -851,7 +854,7 @@ SketchCutBreakdown? sketchCutBreakdown(
   Iterable<SketchPipe> pipes = const [],
 }) {
   final c = pipe.dimension;
-  if (c == null || c.isReference) return null;
+  if (c == null || c.isReference || c.needsCheck) return null;
   final double isoMm;
   try {
     isoMm = parseIsoExpression(c.iso);

@@ -7,6 +7,7 @@ import 'package:cut_list_app/services/account_service.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -22,6 +23,7 @@ import 'package:cut_list_app/screens/iso_notebook_screen.dart';
 import 'package:cut_list_app/widgets/iso_expression_keys.dart';
 
 import '../support/iso_sketch_fixture.dart';
+import '../support/test_account.dart';
 
 const _openButton = 'Otwórz zeszyt';
 
@@ -310,6 +312,132 @@ void main() {
     expect(segment.cutMm, 2000 - 2 * 152 - 2 * 2.25);
     expect(segment.label, 'R1');
     expect(find.byType(FitterScreen), findsOneWidget);
+  });
+
+  testWidgets('pomiar do sprawdzenia nie trafia do CUT przed potwierdzeniem',
+      (tester) async {
+    final sketch = _sketch()..['format'] = 7;
+    final calc = ((sketch['items'] as List).first as Map)['calc'] as Map;
+    calc['needsCheck'] = true;
+    await boot(tester, sketch);
+    expect(find.text('Suma CUT: 1690.0 mm'), findsNothing);
+    await tester.tap(find.text('Lista cięć'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('pomiar do sprawdzenia'), findsWidgets);
+    expect(find.textContaining('1690'), findsNothing);
+    String? summary;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        summary = (call.arguments as Map)['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.tap(find.byTooltip('Kopiuj'));
+    await tester.pumpAndSettle();
+    expect(summary, contains('ISO: 2000'));
+    expect(summary, contains('pomiar do sprawdzenia'));
+    expect(summary, isNot(contains('1690')));
+    await tester.tap(find.byKey(const ValueKey('iso-check-R1')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('iso-needs-check')), findsOneWidget);
+    await tester.tap(find.text('Anuluj'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Zamknij'));
+    await tester.pumpAndSettle();
+    final canvas = find.byWidgetPredicate((w) =>
+        w is Semantics &&
+        (w.properties.label?.startsWith('Płótno szkicu izometrycznego') ??
+            false));
+    final flag = find.byKey(const ValueKey('iso-needs-check'));
+    Future<void> edit() async {
+      await tester.tapAt(tester.getCenter(canvas));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(flag);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> ok() async {
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+    }
+
+    await edit();
+    expect(tester.widget<CheckboxListTile>(flag).value, isTrue);
+    expect(find.byKey(const ValueKey('iso-preview-cut-value')), findsNothing);
+    await tester.tap(flag);
+    await tester.pumpAndSettle();
+    expect(find.text('1690.0 mm'), findsOneWidget);
+    await tester.tap(find.text('Anuluj'));
+    await tester.pumpAndSettle();
+    await edit();
+    expect(tester.widget<CheckboxListTile>(flag).value, isTrue);
+    await tester.enterText(find.byType(TextField).first, '2010');
+    await ok();
+    final saved = await IsoDrawingDao().getById('sketch-1');
+    final json = jsonDecode(saved!.json) as Map;
+    expect(json['format'], 7);
+    expect(json['items'][0]['calc']['iso'], '2010');
+    expect(json['items'][0]['calc']['needsCheck'], isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(_launcher());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(_openButton));
+    await tester.pumpAndSettle();
+    await edit();
+    expect(tester.widget<CheckboxListTile>(flag).value, isTrue);
+    await tester.tap(flag);
+    await tester.pumpAndSettle();
+    await ok();
+    expect(find.text('Suma CUT: 1700.0 mm'), findsOneWidget);
+    final checked = jsonDecode((await IsoDrawingDao().getById('sketch-1'))!.json);
+    expect(checked['format'], 2);
+    expect(checked['items'][0]['calc']['needsCheck'], isNull);
+    await edit();
+    await tester.tap(flag);
+    await tester.pumpAndSettle();
+    await ok();
+    expect(find.textContaining('1700.0 mm'), findsNothing);
+    expect(find.text('Odcinki: 0/1'), findsOneWidget);
+    await tester.tap(find.byTooltip('Wprowadź wymiary'));
+    await tester.pumpAndSettle();
+    expect(find.text('Do sprawdzenia · bez CUT'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, '2200');
+    await tester.tap(find.text('Oblicz cut list'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 700));
+    final batch = jsonDecode((await IsoDrawingDao().getById('sketch-1'))!.json);
+    expect(batch['items'][0]['calc']['iso'], '2200');
+    expect(batch['items'][0]['calc']['needsCheck'], isTrue);
+    expect(find.textContaining('1890.0 mm'), findsNothing);
+    expect(await ProjectDao().listAll(), isEmpty);
+  });
+
+  testWidgets('wylogowanie ukrywa otwarty pomiar i nie zatwierdza wpisu',
+      (tester) async {
+    await tester.runAsync(seedSignedInAccount);
+    addTearDown(seedGuestAccount);
+    final sketch = _sketch()..['format'] = 7;
+    (((sketch['items'] as List).first as Map)['calc'] as Map)['needsCheck'] = true;
+    await boot(tester, sketch);
+    await tester.tap(find.text('Lista cięć'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('iso-check-R1')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '2185');
+    await tester.pumpAndSettle();
+    await tester.runAsync(AccountService.instance.signOut);
+    await tester.pumpAndSettle();
+    expect(find.text('2185'), findsNothing);
+    expect(find.byKey(const ValueKey('iso-needs-check')), findsNothing);
+    expect(find.textContaining('4"-CWS-2001'), findsNothing);
+    final rows = await (await AppDatabase.get()).query(IsoDrawingDao.table);
+    expect(rows.single['json'], isNot(contains('2185')));
+    expect(await IsoDrawingDao().getById('sketch-1'), isNull);
   });
 
   testWidgets('pole ISO zeszytu: klawiatura liczbowa + pasek operatorów',

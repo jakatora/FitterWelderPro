@@ -428,6 +428,12 @@ SketchPlanNote? sketchCutIssue(
       'no dimension — enter it on the sketch',
     );
   }
+  if (dim.needsCheck) {
+    return const SketchPlanNote(
+      'pomiar do sprawdzenia — nie ciąć',
+      'measurement to verify — do not cut',
+    );
+  }
   if (dim.isReference) {
     return const SketchPlanNote(
       'wymiar odniesienia w nawiasie — nie jest do cięcia',

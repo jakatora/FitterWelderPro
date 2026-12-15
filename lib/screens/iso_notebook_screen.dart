@@ -136,8 +136,12 @@ class _CutCalc implements SketchDimension {
   @override
   final SideStop? stopB;
 
+  @override
+  final bool needsCheck;
+
   const _CutCalc(this.iso,
-      {this.deducts = const [],
+      {this.needsCheck = false,
+      this.deducts = const [],
       this.ref = DimRef.centreToCentre,
       this.stopA,
       this.stopB});
@@ -152,7 +156,7 @@ class _CutCalc implements SketchDimension {
   @override
   bool get isReference {
     final t = iso.trim();
-    return t.startsWith('(') && t.endsWith(')');
+    return !needsCheck && t.startsWith('(') && t.endsWith(')');
   }
 
   // NOTE: there is deliberately no `cutMm` getter here any more. It computed
@@ -2163,7 +2167,16 @@ class _IsoState extends State<_IsoNotebookContent> {
         if (item is _Seg) {
           return Rect.fromPoints(item.a, item.b).inflate(16).overlaps(world);
         }
-        if (item is _Comp) return world.inflate(24).contains(item.pos);
+        if (item is _Comp) {
+          // A specified elbow has a three-line callout above its symbol.
+          // Keep the compass off that area on a shallow phone canvas.
+          if (item.isElbow && item.cteMm != null &&
+              Rect.fromCenter(center: item.pos - const Offset(0, 42),
+                  width: 100, height: 46).overlaps(world)) {
+            return true;
+          }
+          return world.inflate(24).contains(item.pos);
+        }
         if (item is _Note) return world.inflate(16).contains(item.pos);
         return false;
       });
@@ -3088,6 +3101,7 @@ class _IsoState extends State<_IsoNotebookContent> {
       required Offset segB,
       bool newPipe = false}) async {
     final isoCtrl = TextEditingController(text: current?.iso ?? '');
+    var needsCheck = current?.needsCheck ?? false;
     final previewAnchor = GlobalKey();
     final referenceAnchor = GlobalKey();
     final inputAnchor = GlobalKey();
@@ -3167,7 +3181,7 @@ class _IsoState extends State<_IsoNotebookContent> {
     final route = DialogRoute<_CalcResult>(
       context: context,
       themes: InheritedTheme.capture(from: context, to: navigator.context),
-      builder: (dctx) => StatefulBuilder(
+      builder: ownerBoundPopupBuilder((dctx) => StatefulBuilder(
         builder: (dctx, setLocal) {
           final cs = Theme.of(dctx).colorScheme;
 
@@ -3208,6 +3222,7 @@ class _IsoState extends State<_IsoNotebookContent> {
           final blockedByRows = badRows.isNotEmpty;
           _CutCalc previewCalc(SideStop a, SideStop b) => _CutCalc(
                 isoCtrl.text,
+                needsCheck: needsCheck,
                 deducts: [
                   if (calcMode)
                     for (final r in rows)
@@ -3343,7 +3358,9 @@ class _IsoState extends State<_IsoNotebookContent> {
               : missingPoints
                   ? _tr('Wybierz punkty', 'Select endpoints')
                   : issue != null && !referenceOnly
-                      ? _tr('Brak CUT', 'CUT unavailable')
+                      ? (needsCheck
+                          ? _tr('Nie ciąć', 'Do not cut')
+                          : _tr('Brak CUT', 'CUT unavailable'))
                       : cutMm != null
                           ? 'CUT ${cutMm.toStringAsFixed(1)} mm'
                           : _tr('Wymiar odcinka', 'Segment dimension');
@@ -3366,10 +3383,10 @@ class _IsoState extends State<_IsoNotebookContent> {
             insetPadding: keyboard || compact
                 ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
                 : null,
-            titlePadding: keyboard
+            titlePadding: keyboard || compact
                 ? const EdgeInsets.fromLTRB(12, 4, 12, 0)
                 : null,
-            contentPadding: keyboard
+            contentPadding: keyboard || compact
                 ? const EdgeInsets.fromLTRB(16, 6, 16, 6)
                 : null,
             actionsPadding: keyboard || compact
@@ -3403,8 +3420,9 @@ class _IsoState extends State<_IsoNotebookContent> {
                                     'Hide keyboard and show details')),
                           ]),
                         )
-                      : Text(_tr('Wymiar / cięcie odcinka',
-                          'Segment dimension / cut')),
+                      : Text(compact
+                          ? _tr('Wymiar ISO', 'ISO dimension')
+                          : _tr('Wymiar / cięcie odcinka', 'Segment dimension / cut')),
                 ),
                 if (current != null)
                   _RemoveHeaderButton(
@@ -3517,6 +3535,19 @@ class _IsoState extends State<_IsoNotebookContent> {
                         onChanged: (_) => rebuild(),
                       ),
                     ],
+
+                    if (!referenceOnly || needsCheck)
+                      CheckboxListTile(
+                        key: const ValueKey('iso-needs-check'),
+                        contentPadding: EdgeInsets.zero,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        title: Text(_tr('Sprawdź później', 'Verify later')),
+                        subtitle: needsCheck ? Text(_tr(
+                            'Po sprawdzeniu odznacz, aby obliczyć CUT.',
+                            'Clear after checking to calculate the cut.')) : null,
+                        value: needsCheck,
+                        onChanged: (value) => setLocal(() => needsCheck = value == true),
+                      ),
 
                     // ── Where the dimension stops (flange / valve / reducer /
                     // cap on an end) — in words, with the CUT of each choice.
@@ -3801,6 +3832,7 @@ class _IsoState extends State<_IsoNotebookContent> {
                             dctx,
                             _CalcResult.set(
                                 _CutCalc(iso,
+                                    needsCheck: needsCheck,
                                     deducts: List.unmodifiable(deducts),
                                     ref: ref,
                                     // Stored only where there was a choice
@@ -3818,7 +3850,7 @@ class _IsoState extends State<_IsoNotebookContent> {
             ],
           );
         },
-      ),
+      )),
     );
     try {
       return await navigator.push(route);
@@ -6250,6 +6282,7 @@ class _IsoState extends State<_IsoNotebookContent> {
               final def = sketchDefaultStops(seg, comps, tol);
               _items[idx] = seg.withCalc(old != null
                   ? _CutCalc(txt,
+                      needsCheck: old.needsCheck,
                       deducts: old.deducts,
                       ref: old.ref,
                       stopA: old.stopA,
@@ -6351,6 +6384,7 @@ class _IsoState extends State<_IsoNotebookContent> {
       final project = linked?.project;
       final ready = <(_Seg, String, double)>[];
       final references = <String>[];
+      final review = <(_Seg, String, String)>[];
       final missingByReason = <String, List<String>>{};
       var index = 0;
       for (final entry in rows.entries) {
@@ -6359,6 +6393,8 @@ class _IsoState extends State<_IsoNotebookContent> {
         final issue = entry.value.issue;
         if (pipe.calc?.isReference == true) {
           references.add('$label · ${pipe.calc!.iso}');
+        } else if (pipe.calc?.needsCheck == true && issue != null) {
+          review.add((pipe, label, _tr(issue.pl, issue.en)));
         } else if (issue != null) {
           (missingByReason[_tr(issue.pl, issue.en)] ??= []).add(label);
         } else {
@@ -6491,6 +6527,30 @@ class _IsoState extends State<_IsoNotebookContent> {
                                 Navigator.pop(ctx2, _CutListAction.edit);
                               },
                             ),
+                          if (review.isNotEmpty) ...[
+                            Text(_tr('Sprawdź przed cięciem', 'Verify before cutting'),
+                                style: Theme.of(ctx2).textTheme.titleSmall),
+                            for (final (pipe, label, reason) in review)
+                              ListTile(
+                                key: ValueKey('iso-check-$label'),
+                                contentPadding: EdgeInsets.zero,
+                                title: Text('$label · ISO ${pipe.calc!.iso} mm'),
+                                subtitle: Text(reason, style: TextStyle(color: cs.error)),
+                                trailing: IconButton(
+                                  tooltip: _tr('Pokaż $label na szkicu', 'Show $label on the sketch'),
+                                  icon: const Icon(Icons.my_location_outlined),
+                                  onPressed: () {
+                                    selectedPipe = pipe;
+                                    Navigator.pop(ctx2, _CutListAction.locate);
+                                  },
+                                ),
+                                onTap: () {
+                                  lastOffset = scroll.offset;
+                                  selectedPipe = pipe;
+                                  Navigator.pop(ctx2, _CutListAction.edit);
+                                },
+                              ),
+                          ],
                           if (pending.isNotEmpty) ...[
                             Text(pendingTitle,
                                 style: Theme.of(ctx2).textTheme.titleSmall),
@@ -7266,7 +7326,7 @@ class _IsoState extends State<_IsoNotebookContent> {
     double totalMm = 0;
     for (final s in pipes) {
       final v = cutBySeg[s];
-      if (v == null) continue; // undimensioned
+      if (v == null || s.calc?.needsCheck == true) continue;
       dimensioned++;
       if (v.isFinite && v >= 0) totalMm += v;
     }
@@ -8319,7 +8379,7 @@ class _Painter extends CustomPainter {
         if (it.t != _Tool.pipe) continue;
         pipeCount++;
         final c = it.calc;
-        if (c == null) continue;
+        if (c == null || c.needsCheck) continue;
         dimensioned++;
         // Same engine result the cut list and the summary bar print. The
         // legacy `c.cutMm` shortcut here is what made the title block on the
@@ -8953,7 +9013,7 @@ class _Painter extends CustomPainter {
     final isoTrim = c.iso.trim();
     // "(1500)" — a reference dimension. Never a cut target, so it resolves to
     // NaN by design and must NOT be painted as a fault.
-    final isRef = isoTrim.startsWith('(') && isoTrim.endsWith(')');
+    final isRef = c.isReference;
     // A value that differs from the raw ISO is a CUT, not a plain dimension
     // — colour it as such regardless of WHICH deduct produced the difference.
     final isCut = c.hasDeducts ||
@@ -8961,7 +9021,7 @@ class _Painter extends CustomPainter {
     // Non-finite OR non-positive: the engine could not produce a length a
     // saw can cut. The old label printed the negative millimetres straight
     // onto the drawing while the table beside it said "(nieczytelne)".
-    final cutUsable = !isRef && cutMm.isFinite && cutMm > 0;
+    final cutUsable = !isRef && !c.needsCheck && cutMm.isFinite && cutMm > 0;
     final isDoubtful = doubtful.contains(seg);
     final accent = (!isRef && (!cutUsable || isDoubtful))
         ? cs.error
@@ -9029,7 +9089,16 @@ class _Painter extends CustomPainter {
     // Lay out the two horizontal labels as a single block. Moving the
     // second row along the pipe normal used to cover the CUT on diagonals.
     TextPainter? sub;
-    if (isCut && cutUsable && base.isFinite && base != cutMm) {
+    if (c.needsCheck) {
+      sub = TextPainter(
+        text: TextSpan(
+          text: english ? 'DO NOT CUT' : 'NIE CIĄĆ',
+          style: TextStyle(fontFamily: kWorkshopFontFamily, color: cs.error,
+              fontSize: 10, fontWeight: FontWeight.w800),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+    } else if (isCut && cutUsable && base.isFinite && base != cutMm) {
       final isoStr = base == base.roundToDouble()
           ? base.toStringAsFixed(0)
           : base.toStringAsFixed(1);
@@ -11230,6 +11299,10 @@ class _DimensionsSheetState extends State<_DimensionsSheet> {
                                       : TextInputAction.next,
                               decoration: InputDecoration(
                                 isDense: true,
+                                helperText: seg.calc?.needsCheck == true
+                                    ? widget.tr('Do sprawdzenia · bez CUT', 'To verify · no CUT')
+                                    : null,
+                                helperMaxLines: 3,
                                 hintText: widget.tr(
                                     'Wymiar ISO (mm)',
                                     'ISO dimension (mm)'),

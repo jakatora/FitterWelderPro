@@ -110,6 +110,19 @@ double _builderCut(Segment s, double gap) {
 }
 
 void main() {
+  test('niepotwierdzony pomiar nie tworzy długości ani pozycji CUT', () {
+    final pending = Pipe(_e1, _e2, Dim('2000', needsCheck: true));
+    expect(_nb(pending).isNaN, isTrue);
+    expect(sketchCutBreakdown(pending, _comps, gapMm: _gap), isNull);
+    final plan = planProjectFromSketch(
+        pipes: [pending, p1], components: _comps, gapMm: _gap);
+    expect(plan.segments.single.label, 'R2');
+    expect(plan.skipped.single.label, 'R1');
+    expect(plan.skipped.single.reason.pl, contains('nie ciąć'));
+    expect(plan.skipped.single.reason.en, contains('do not cut'));
+    expect(_nb(p2), 1690);
+  });
+
   group('sketchCutMm — the notebook formula, with the weld gap', () {
     test('kolano–kolano: 2000 − 2×152 − 2×gap', () {
       expect(_nb(p2, gap: 0), 2000 - 152 - 152);

@@ -10,7 +10,7 @@ part of 'iso_notebook_screen.dart';
 // are private to it; nothing here touches widgets, the database or the
 // screen state.
 //
-// FORMAT (kIsoSketchFormatVersion = 6):
+// FORMAT (kIsoSketchFormatVersion = 7):
 //   {
 //     "format": 1, 2, 3, 4, 5 or 6,
 //     "name": "6\"-CWS-1234",
@@ -61,6 +61,9 @@ part of 'iso_notebook_screen.dart';
 // FORMAT 6 stores spatialTee: its unit run ray and an optional perpendicular
 // branch ray. Unknown roll stays explicit; older builds refuse this format.
 //
+// FORMAT 7 marks measurements awaiting verification. A reader that drops
+// needsCheck would turn a preliminary value into a cut on the shop floor.
+//
 // EVOLVING THE FORMAT: a new field that an older build would drop on its
 // next autosave MUST bump [kIsoSketchFormatVersion]. An older build refuses a
 // newer format (it starts a fresh sketch and leaves the stored one alone),
@@ -71,7 +74,7 @@ part of 'iso_notebook_screen.dart';
 // ═══════════════════════════════════════════════════════════════════════════
 
 /// Version of the JSON document written into `iso_drawings.json`.
-const int kIsoSketchFormatVersion = 6;
+const int kIsoSketchFormatVersion = 7;
 
 /// The stored sketch cannot be opened by this build.
 class IsoSketchFormatException implements Exception {
@@ -122,6 +125,7 @@ List<double> _encodeOffset(Offset o) => [
 
 Map<String, Object?> _encodeCalc(_CutCalc c) => {
       'iso': c.iso,
+      if (c.needsCheck) 'needsCheck': true,
       'ref': c.ref.name,
       if (c.hasStops) 'stopA': c.stopA!.name,
       if (c.hasStops) 'stopB': c.stopB!.name,
@@ -181,17 +185,19 @@ Map<String, Object?> _encodeItem(_Item it) {
 }
 
 Map<String, Object?> _encodeIsoSketch(_IsoSketch s) => {
-      'format': s.items.any((it) => it is _Comp && it.spatialTee != null)
-          ? 6
-          : s.items.any((it) => it is _Comp && it.spatialDirection != null)
-              ? 5
-              : s.items.any((it) =>
-                      (it is _Seg && it.spatialDirection != null) ||
-                      (it is _Comp && it.spatialBend != null))
-                  ? 4
-                  : _sketchHasStops(s)
-                      ? 3
-                      : (s.gapMm > 0 ? 2 : 1),
+      'format': s.items.whereType<_Seg>().any((it) => it.calc?.needsCheck == true)
+          ? 7
+          : s.items.any((it) => it is _Comp && it.spatialTee != null)
+              ? 6
+              : s.items.any((it) => it is _Comp && it.spatialDirection != null)
+                  ? 5
+                  : s.items.any((it) =>
+                          (it is _Seg && it.spatialDirection != null) ||
+                          (it is _Comp && it.spatialBend != null))
+                      ? 4
+                      : _sketchHasStops(s)
+                          ? 3
+                          : (s.gapMm > 0 ? 2 : 1),
       'name': s.name,
       if (s.gapMm > 0) 'gapMm': s.gapMm,
       'items': [for (final it in s.items) _encodeItem(it)],
@@ -280,8 +286,12 @@ _CutCalc _decodeCalc(Object? raw) {
   final stopB = _optionalEnum(_stopByName, raw['stopB']);
   // Both or neither: a half pair cannot be cut from.
   if ((stopA == null) != (stopB == null)) throw const _UnreadableItem();
+  if (raw.containsKey('needsCheck') && raw['needsCheck'] is! bool) {
+    throw const _UnreadableItem();
+  }
   return _CutCalc(
     _string(raw['iso']),
+    needsCheck: raw['needsCheck'] == true,
     deducts: deducts,
     ref: raw['ref'] == null
         ? DimRef.centreToCentre
@@ -423,6 +433,10 @@ _IsoSketch _decodeIsoSketch(Object? raw) {
     throw const IsoSketchFormatException('items is not a list');
   }
 
+  if (format < 7 && itemsRaw.any((it) =>
+      it is Map && it['calc'] is Map && (it['calc'] as Map).containsKey('needsCheck'))) {
+    throw const IsoSketchFormatException('measurement review requires format 7');
+  }
   if (format < 6 &&
       itemsRaw.any((it) => it is Map && it['spatialTee'] != null)) {
     throw const IsoSketchFormatException('spatial tee requires format 6');
