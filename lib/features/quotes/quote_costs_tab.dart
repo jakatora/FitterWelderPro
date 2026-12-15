@@ -140,6 +140,10 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
       ? context.tr(pl: 'Nie może być ujemna', en: 'Cannot be negative')
       : null;
 
+  String? _unitRateError(double? v) => v != null && v > QuoteRates.maxUnitRate
+      ? context.tr(pl: 'Limit 1 000 000 000', en: 'Maximum 1 000 000 000')
+      : _nonNegative(v);
+
   Widget _money(String id, String label, double value, ValueChanged<double> set,
           {String unit = 'zł'}) =>
       _field(
@@ -147,7 +151,7 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
         label: label,
         value: value,
         unit: unit,
-        validate: _nonNegative,
+        validate: _unitRateError,
         onChanged: (v) {
           if (v != null && v >= 0) set(v);
         },
@@ -158,6 +162,13 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
       ownerBoundPageRoute(builder: (_) => const HourlyRatePage(pickMode: true)),
     );
     if (rate == null || !mounted) return;
+    if (!rate.isFinite || rate < 0 || rate > QuoteRates.maxUnitRate) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(context.tr(
+              pl: 'Stawka poza zakresem. Sprawdź dane w kalkulatorze godzinowym.',
+              en: 'Rate out of range. Check the hourly calculator inputs.'))));
+      return;
+    }
     _drafts._errors.remove('welder');
     setState(() => _gen++);
     _rates(r.copyWith(welderRate: rate));
@@ -567,7 +578,7 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
                       pl: '${m.code} za złącze', en: '${m.code} per joint'),
                   unit: 'zł',
                   value: r.ndtOf(m).pricePerJoint,
-                  validate: _nonNegative,
+                  validate: _unitRateError,
                   onChanged: (v) {
                     if (v != null && v >= 0) {
                       _rates(r.copyWith(ndt: {
@@ -656,7 +667,7 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
               helper: context.tr(
                   pl: 'Opcjonalna cena za cal-średnicę do porównania. Nie zmienia wyceny.',
                   en: 'Optional market rate per diameter-inch for comparison only.'),
-              validate: _nonNegative,
+              validate: _unitRateError,
               onChanged: (v) {
                 if (v == null || v >= 0) {
                   _rates(r.copyWith(marketDiRate: v ?? 0));

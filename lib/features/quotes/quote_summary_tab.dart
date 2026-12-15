@@ -21,9 +21,10 @@ import '../../services/quote_export.dart';
 import '../../services/quote_settings.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/haptic.dart';
+import '../../utils/decimal_math.dart';
 import '../../widgets/number_field.dart';
 import '../../widgets/readout.dart';
-import '../../widgets/field_pair.dart' show FieldRow;
+import '../../widgets/field_pair.dart' show FieldRow, FieldPair;
 import 'quote_edit_page.dart' show QuoteChanged;
 import 'quote_widgets.dart';
 
@@ -119,8 +120,8 @@ class QuoteSummaryTab extends StatelessWidget {
                 : context.tr(
                     pl: 'Skopiowano tekst wyceny.', en: 'Quote text copied.')
             : context.tr(
-                pl: 'Nie udało się udostępnić tekstu.',
-                en: 'Could not share text.'))));
+                pl: 'Nie udało się skopiować tekstu.',
+                en: 'Could not copy text.'))));
   }
 
   void _markSent(ShareResult res) {
@@ -163,38 +164,13 @@ class QuoteSummaryTab extends StatelessWidget {
     }
   }
 
-  Future<void> _editPack(BuildContext context, QuoteProcess p) async {
-    final c = TextEditingController(text: numText(quote.rates.packKgOf(p)));
+  Future<void> _editPack(BuildContext context, ShoppingItem item) async {
+    final p = item.process!;
     final v = await showOwnerBoundDialog<double>(
       context: context,
-      builder: (d) => AlertDialog(
-        title: Text(context.tr(
-            pl: 'Opakowanie — ${p.label}', en: 'Pack size — ${p.label}')),
-        content: TextField(
-          key: const ValueKey('pack-size'),
-          controller: c,
-          autofocus: true,
-          keyboardType: numberKeyboard(),
-          inputFormatters: numberInputFormatters(),
-          decoration: const InputDecoration(
-              suffixText: 'kg', border: OutlineInputBorder()),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(d),
-              child: Text(context.tr(pl: 'Anuluj', en: 'Cancel'))),
-          FilledButton(
-            onPressed: () {
-              final x = parseDecimal(c.text);
-              if (x != null && x > 0) Navigator.pop(d, x);
-            },
-            child: Text(context.tr(pl: 'Zapisz', en: 'Save')),
-          ),
-        ],
-      ),
+      builder: (d) => _PackDialog(item: item),
     );
-    c.dispose();
-    if (v == null) return;
+    if (v == null || !context.mounted) return;
     WeldQuote apply(WeldQuote cur) => cur.copyWith(
         rates: cur.rates.copyWith(packKg: {...cur.rates.packKg, p: v}));
     final update = onUpdate;
@@ -207,6 +183,26 @@ class QuoteSummaryTab extends StatelessWidget {
 
   Widget _shoppingSection(
       BuildContext context, List<ShoppingItem> items, bool en) {
+    final canOrder = items.every((i) => i.packs > 0);
+    final reserve = shoppingReserve(quote.rates);
+    final options = {0.0, 10.0, 20.0, 30.0, reserve}.toList()..sort();
+    Future<void> deliver({required bool copy, Rect? origin}) async {
+      final session = LocalRecordSession.capture();
+      if (!canOrder || !await _prepare(context, session) || !context.mounted) {
+        return;
+      }
+      final text = buildShoppingText(quote: quote, items: items, en: en);
+      if (copy || kIsWeb) return _copy(context, session, text, shopping: true);
+      try {
+        await Share.share(text,
+            subject: quote.number, sharePositionOrigin: origin);
+      } catch (_) {
+        if (context.mounted) {
+          await _copy(context, session, text, shopping: true);
+        }
+      }
+    }
+
     return QuoteSection(
       adaptToDark: true,
       title: context.tr(pl: 'Lista zakupów', en: 'Shopping list'),
@@ -218,8 +214,7 @@ class QuoteSummaryTab extends StatelessWidget {
           ListTile(
             key: ValueKey('shop-${i.kind.name}-${i.process?.code ?? ''}'),
             contentPadding: EdgeInsets.zero,
-            onTap:
-                i.process == null ? null : () => _editPack(context, i.process!),
+            onTap: i.process == null ? null : () => _editPack(context, i),
             leading: Icon(
               i.kind == ShoppingKind.filler
                   ? Icons.inventory_2_outlined
@@ -242,10 +237,7 @@ class QuoteSummaryTab extends StatelessWidget {
                           fontSize: 14)),
                 ]),
             subtitle: Text(
-              '${context.tr(pl: 'potrzeba', en: 'needed')} '
-              '${formatQty(i.needed, english: en)} ${i.inKg ? 'kg' : 'm³'}'
-              ' · ${context.tr(pl: 'z zapasem', en: 'with reserve')} '
-              '${formatQty(i.withReserve, english: en)} ${i.inKg ? 'kg' : 'm³'}',
+              shoppingItemUsage(i, en: en),
               style: TextStyle(fontSize: 12, color: context.calcTextMut),
             ),
           ),
@@ -257,37 +249,57 @@ class QuoteSummaryTab extends StatelessWidget {
           children: [
             Text(context.tr(pl: 'Zapas:', en: 'Reserve:'),
                 style: TextStyle(color: context.calcTextSec)),
-            for (final pct in const [0.0, 10.0, 20.0, 30.0])
+            for (final pct in options)
               ChoiceChip(
-                key: ValueKey('reserve-${pct.round()}'),
-                label: Text('${pct.round()}%'),
-                selected: quote.rates.stockReservePct == pct,
+                key: ValueKey('reserve-${formatQuoteInput(pct, en: true)}'),
+                label: Text('${formatQuoteInput(pct, en: en)}%'),
+                selected: reserve == pct,
                 onSelected: (_) => onChanged(quote.copyWith(
                     rates: quote.rates.copyWith(stockReservePct: pct))),
               ),
           ],
         ),
         const SizedBox(height: 8),
-        OutlinedButton.icon(
-          key: const ValueKey('share-shopping'),
-          style: OutlinedButton.styleFrom(
-              minimumSize: const Size.fromHeight(kMinTapTarget)),
-          onPressed: () async {
-            final session = LocalRecordSession.capture();
-            if (!await _prepare(context, session) || !context.mounted) return;
-            final text = buildShoppingText(quote: quote, items: items, en: en);
-            if (kIsWeb) return _copy(context, session, text, shopping: true);
-            try {
-              await Share.share(text, subject: quote.number);
-            } catch (_) {
-              if (context.mounted) {
-                await _copy(context, session, text, shopping: true);
-              }
-            }
-          },
-          icon: const Icon(Icons.shopping_cart_outlined),
-          label: Text(context.tr(
-              pl: 'Wyślij listę zakupów', en: 'Send the shopping list')),
+        if (!canOrder || result.invalidJointCount > 0)
+          QuoteNotice(
+            adaptToDark: true,
+            icon: Icons.error_outline,
+            color: context.calcFail,
+            text: !canOrder
+                ? context.tr(
+                    pl: 'Sprawdź opakowania i pojemność butli w kosztach.',
+                    en: 'Check pack sizes and the cylinder size under Costs.')
+                : context.tr(
+                    pl: 'Lista niepełna. Pominięte błędne pozycje: ${result.invalidJointCount}.',
+                    en: 'Incomplete list. Invalid items omitted: ${result.invalidJointCount}.'),
+          ),
+        FieldPair(
+          left: OutlinedButton.icon(
+            key: const ValueKey('copy-shopping'),
+            style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(kMinTapTarget)),
+            onPressed: canOrder ? () => deliver(copy: true) : null,
+            icon: const Icon(Icons.copy_outlined),
+            label: Text(context.tr(pl: 'Kopiuj listę', en: 'Copy list')),
+          ),
+          right: Builder(
+              builder: (buttonContext) => FilledButton.tonalIcon(
+                    key: const ValueKey('share-shopping'),
+                    style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(kMinTapTarget)),
+                    onPressed: canOrder
+                        ? () async {
+                            final box =
+                                buttonContext.findRenderObject() as RenderBox;
+                            await deliver(
+                                copy: false,
+                                origin:
+                                    box.localToGlobal(Offset.zero) & box.size);
+                          }
+                        : null,
+                    icon: const Icon(Icons.share_outlined),
+                    label: Text(context.tr(pl: 'Udostępnij', en: 'Share')),
+                  )),
         ),
       ],
     );
@@ -349,9 +361,14 @@ class QuoteSummaryTab extends StatelessWidget {
       (context.tr(pl: 'Zysk', en: 'Profit'), r.marginGrosze, context.calcPass),
     ];
     final cyl = quote.rates.cylinderM3 > 0 ? quote.rates.cylinderM3 : 10.0;
-    String cylinders(double m3) => m3 <= 0
-        ? ''
-        : ' · ${(m3 / cyl - 1e-9).ceil()} ${context.tr(pl: 'butl.', en: 'cyl.')}';
+    String cylinders(double m3) {
+      final count = shoppingPackCount(m3, cyl);
+      if (count == 0) {
+        return context.tr(pl: 'Sprawdź pojemność', en: 'Check capacity');
+      }
+      return context.tr(
+          pl: '$count butl. bez zapasu', en: '$count cyl. before reserve');
+    }
 
     String rate(double value) => formatQuoteInput(value, en: en);
     String qty(double value, {int decimals = 2}) =>
@@ -555,8 +572,7 @@ class QuoteSummaryTab extends StatelessWidget {
                     label: context.tr(pl: 'Argon', en: 'Argon'),
                     value:
                         '${qty(r.shieldGasM3(QuoteGasKind.argon), decimals: 2)} m³',
-                    sub: cylinders(r.shieldGasM3(QuoteGasKind.argon))
-                        .replaceFirst(' · ', ''),
+                    sub: cylinders(r.shieldGasM3(QuoteGasKind.argon)),
                   ),
                 if (r.shieldGasM3(QuoteGasKind.mix) > 0)
                   FactTile(
@@ -565,8 +581,7 @@ class QuoteSummaryTab extends StatelessWidget {
                     label: context.tr(pl: 'Mieszanka', en: 'Gas mix'),
                     value:
                         '${qty(r.shieldGasM3(QuoteGasKind.mix), decimals: 2)} m³',
-                    sub: cylinders(r.shieldGasM3(QuoteGasKind.mix))
-                        .replaceFirst(' · ', ''),
+                    sub: cylinders(r.shieldGasM3(QuoteGasKind.mix)),
                   ),
                 if (r.purgeL > 0)
                   FactTile(
@@ -574,7 +589,7 @@ class QuoteSummaryTab extends StatelessWidget {
                     icon: Icons.air,
                     label: context.tr(pl: 'Gaz formujący', en: 'Purge gas'),
                     value: '${qty(r.purgeM3, decimals: 2)} m³',
-                    sub: cylinders(r.purgeM3).replaceFirst(' · ', ''),
+                    sub: cylinders(r.purgeM3),
                   ),
                 if (r.fluxKg > 0)
                   FactTile(
@@ -743,5 +758,100 @@ class QuoteSummaryTab extends StatelessWidget {
             'sprawdź, czy nie zostawiasz pieniędzy na stole.',
         en: 'Your quote is ${formatPln(-diff, english: true)} (${-pct}%) below the market — '
             'check you are not leaving money on the table.');
+  }
+}
+
+class _PackDialog extends StatefulWidget {
+  final ShoppingItem item;
+  const _PackDialog({required this.item});
+  @override
+  State<_PackDialog> createState() => _PackDialogState();
+}
+
+class _PackDialogState extends State<_PackDialog> {
+  late double? _size = widget.item.packSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.item;
+    final en = context.language == AppLanguage.en;
+    final size = _size;
+    final count = shoppingPackCount(item.withReserve, size ?? 0);
+    final valid = count > 0;
+    final total = valid
+        ? formatQuoteInput(decimalProduct(size!, count.toDouble()), en: en)
+        : '';
+    final label = item.process!.label;
+    return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      scrollable: true,
+      title: Text(context.tr(pl: 'Paczka · $label', en: 'Pack · $label'),
+          style: Theme.of(context)
+              .textTheme
+              .titleLarge
+              ?.copyWith(fontSize: 19, fontWeight: FontWeight.w700)),
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(shoppingItemUsage(item, en: en),
+              style: Theme.of(context).textTheme.bodyMedium),
+          const SizedBox(height: 16),
+          TextFormField(
+            key: const ValueKey('pack-size'),
+            initialValue: formatQuoteInput(item.packSize, en: en),
+            autofocus: true,
+            keyboardType: numberKeyboard(),
+            inputFormatters: numberInputFormatters(),
+            onChanged: (raw) => setState(() => _size = parseDecimal(raw)),
+            onFieldSubmitted: (raw) {
+              final edited = parseDecimal(raw);
+              if (edited != null &&
+                  shoppingPackCount(item.withReserve, edited) > 0) {
+                Navigator.pop(context, edited);
+              }
+            },
+            decoration: InputDecoration(
+              labelText: context.tr(pl: 'Masa paczki', en: 'Pack weight'),
+              suffixText: 'kg',
+              border: const OutlineInputBorder(),
+              error: valid
+                  ? null
+                  : Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Text(
+                          size != null && size > 0
+                              ? context.tr(
+                                  pl: 'Wpisz większą masę paczki.',
+                                  en: 'Enter a larger pack weight.')
+                              : context.tr(
+                                  pl: 'Wpisz masę większą od zera.',
+                                  en: 'Enter a weight above zero.'),
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodySmall
+                              ?.copyWith(
+                                  color: Theme.of(context).colorScheme.error)),
+                    ),
+            ),
+          ),
+          if (valid) ...[
+            const SizedBox(height: 22),
+            Text(context.tr(pl: 'Do zakupu', en: 'To buy'),
+                style: Theme.of(context).textTheme.bodySmall),
+            Text('$count × ${formatQuoteInput(size!, en: en)} kg = $total kg',
+                style: Theme.of(context).textTheme.titleMedium),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(context.tr(pl: 'Anuluj', en: 'Cancel'))),
+        FilledButton(
+            onPressed: valid ? () => Navigator.pop(context, size) : null,
+            child: Text(context.tr(pl: 'Zapisz', en: 'Save'))),
+      ],
+    );
   }
 }

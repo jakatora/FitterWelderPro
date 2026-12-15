@@ -126,7 +126,7 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
       );
 
   Widget _num(String id, String label, double value, ValueChanged<double> set,
-          {String? unit, double max = 1e9, String? group}) =>
+          {String? unit, double max = QuoteRates.maxUnitRate, String? group}) =>
       QuoteNumberField(
         key: ValueKey('set-$id-$_gen'),
         label: label,
@@ -246,7 +246,16 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
                             builder: (_) =>
                                 const HourlyRatePage(pickMode: true)),
                       );
-                      if (rate == null || !mounted) return;
+                      if (rate == null || !context.mounted) return;
+                      if (!rate.isFinite ||
+                          rate < 0 ||
+                          rate > QuoteRates.maxUnitRate) {
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                            content: Text(context.tr(
+                                pl: 'Stawka poza zakresem. Sprawdź dane w kalkulatorze godzinowym.',
+                                en: 'Rate out of range. Check the hourly calculator inputs.'))));
+                        return;
+                      }
                       _invalidRates.remove('welder');
                       _gen++;
                       _rates(_r.copyWith(welderRate: rate));

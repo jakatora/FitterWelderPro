@@ -160,6 +160,18 @@ void main() {
         isFalse);
   });
 
+  testWidgets('koszty i szablon odrzucają tę samą skrajnie dużą stawkę',
+      (t) async {
+    await editor(t);
+    for (final id in ['welder', 'ndt-price-RT', 'di-rate', 'kwh']) {
+      await enter(t, id, '9000000000000000000000');
+      expect(t.widget<FilledButton>(save).onPressed, isNull, reason: id);
+      expect(find.text('RAZEM NETTO'), findsNothing, reason: id);
+      await enter(t, id, '1,125');
+      expect(t.widget<FilledButton>(save).onPressed, isNotNull);
+    }
+  });
+
   testWidgets('awaria zapisu moich stawek pozwala ponowić próbę', (t) async {
     await _open(
         t,

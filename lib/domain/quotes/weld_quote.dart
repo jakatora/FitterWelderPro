@@ -499,6 +499,9 @@ enum NdtMethod {
 
 /// Stawki i ceny — kopia w każdej wycenie.
 class QuoteRates {
+  /// Same input range in the company template and individual quotes.
+  static const double maxUnitRate = 1e9;
+
   /// Stawka spawacza, zł/h netto.
   final double welderRate;
 
