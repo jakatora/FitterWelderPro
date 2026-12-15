@@ -2,6 +2,7 @@
 // treściach tworzonych przez użytkowników (wytyczna 1.2).
 
 import 'support/test_account.dart';
+import 'support/test_database.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -20,6 +21,7 @@ import 'package:cut_list_app/services/user_profile.dart';
 import 'package:cut_list_app/services/welder_identity.dart';
 
 void main() {
+  useTestDatabase();
   useGuestAccount();
   group('filtr treści', () {
     test('przepuszcza normalną rozmowę montera', () {
@@ -203,9 +205,12 @@ void main() {
       );
 
       await tester.tap(find.text('Delete'));
-      for (var i = 0; i < 12; i++) {
+      for (var i = 0; i < 32; i++) {
         await tester.pump(const Duration(milliseconds: 120));
+        if (find.text('Got it').evaluate().isNotEmpty) break;
+        await flushTestDatabase(tester);
       }
+      await tester.pumpAndSettle();
 
       expect(
         WelderIdentityService.instance.current,
@@ -227,6 +232,11 @@ void main() {
       await tester.tap(find.text('Got it'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Tools'));
+      // Allow SQLite to finish the initial HomeScreen reads outside fake time.
+      for (var i = 0; i < 20; i++) {
+        await flushTestDatabase(tester);
+        await tester.pump(const Duration(milliseconds: 50));
+      }
       await tester.pumpAndSettle();
       expect(find.byType(HomeScreen), findsOneWidget);
       expect(find.byType(OnboardingNameScreen), findsNothing);

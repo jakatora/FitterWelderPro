@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../config/app_version.dart';
+import '../features/ideas/idea_board.dart';
 import '../feedback/feedback_signal.dart';
 import '../feedback/feedback_store.dart';
 import '../feedback/feedback_uploader.dart';
@@ -383,51 +384,91 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
                       controller: _scroll,
                       padding: const EdgeInsets.all(20),
                       children: [
-                        if (widget.module case final module?) ...[
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: colors.primaryContainer,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.all(14),
-                              child: Row(children: [
-                                Icon(Icons.build_circle_outlined,
-                                    color: colors.onPrimaryContainer),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                    child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                        tr(
-                                            pl: 'Moduł • v$kAppVersion',
-                                            en: 'Module • v$kAppVersion'),
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .bodySmall
-                                            ?.copyWith(
-                                                color:
-                                                    colors.onPrimaryContainer)),
-                                    Text(module.name,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleMedium
-                                            ?.copyWith(
-                                                color:
-                                                    colors.onPrimaryContainer)),
-                                  ],
-                                )),
-                              ]),
-                            ),
-                          ),
-                        ] else
-                          Text(
-                              tr(
-                                  pl: 'Co możemy poprawić?',
-                                  en: 'What could work better?'),
-                              style: Theme.of(context).textTheme.headlineSmall),
-                        const SizedBox(height: 16),
+                        LayoutBuilder(builder: (context, constraints) {
+                          final label = Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (widget.module case final module?) ...[
+                                  DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: colors.primaryContainer,
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(14),
+                                      child: Row(children: [
+                                        Icon(Icons.build_circle_outlined,
+                                            color: colors.onPrimaryContainer),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                            child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                                tr(
+                                                    pl: 'Moduł • v$kAppVersion',
+                                                    en:
+                                                        'Module • v$kAppVersion'),
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .bodySmall
+                                                    ?.copyWith(
+                                                        color: colors
+                                                            .onPrimaryContainer)),
+                                            Text(module.name,
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .titleMedium
+                                                    ?.copyWith(
+                                                        color: colors
+                                                            .onPrimaryContainer)),
+                                          ],
+                                        )),
+                                      ]),
+                                    ),
+                                  ),
+                                ] else
+                                  Text(
+                                      tr(
+                                          pl: 'Prywatnie do zespołu',
+                                          en: 'Private feedback'),
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleMedium),
+                              ]);
+                          if (widget._copyText != null) return label;
+                          final ideas = OutlinedButton.icon(
+                            key: const Key('community-ideas'),
+                            onPressed: _busy
+                                ? null
+                                : () => Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                        builder: (_) => IdeaBoard(
+                                            moduleId: widget.module?.id))),
+                            icon: const Icon(Icons.how_to_vote_outlined),
+                            label: Text(tr(
+                                pl: 'Pomysły społeczności',
+                                en: 'Community ideas')),
+                          );
+                          if (constraints.maxWidth >= 520 &&
+                              MediaQuery.textScalerOf(context).scale(16) <=
+                                  18) {
+                            return Row(children: [
+                              Expanded(child: label),
+                              const SizedBox(width: 12),
+                              ideas
+                            ]);
+                          }
+                          return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                ideas,
+                                const SizedBox(height: 16),
+                                label,
+                              ]);
+                        }),
+                        const SizedBox(height: 12),
                         SegmentedButton<bool>(
                             style: const ButtonStyle(
                                 minimumSize:

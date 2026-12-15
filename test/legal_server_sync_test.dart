@@ -54,6 +54,7 @@ void main() {
     expect(text, contains('Jeśli włączysz powiadomienia telefonu, serwer zapisze token urządzenia'));
     expect(text, contains('wyłączenie powiadomień'));
     expect(text, contains('prywatnie właścicielowi'));
+    expect(text, contains('po Twojej zgodzie i ocenie administratora'));
     expect(text, contains('starsze niż miesiąc kalendarzowy'));
     expect(text, contains('nie obejmuje wpisów na tablicy ani komentarzy'));
   });
@@ -63,6 +64,7 @@ void main() {
     expect(text, contains('The server does not store the photo or the result'));
     expect(text, contains('daily limit'));
     expect(text, contains('Posts, attached photos and comments are public'));
+    expect(text, contains('after your consent and administrator approval'));
     expect(text, contains('Notifications and contact invitations appear in your account'));
     expect(text, contains('If you enable phone notifications, the server stores a device token'));
     expect(text, contains('turn off phone notifications'));

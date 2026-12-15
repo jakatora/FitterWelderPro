@@ -334,7 +334,7 @@ class AccountService extends ChangeNotifier {
     }
     if (cleanupError != null) {
       throw AccountException(
-          'Konto usunięto, ale nie udało się usunąć pamięci asystenta z urządzenia. / The account was deleted, but assistant memory could not be removed from this device.');
+          'Konto usunięto, ale nie udało się usunąć wszystkich lokalnych danych z urządzenia. / The account was deleted, but some local data could not be removed from this device.');
     }
   }
 

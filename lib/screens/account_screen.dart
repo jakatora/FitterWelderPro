@@ -1,5 +1,7 @@
 import 'dart:convert';
-import '../services/legacy_voice_data.dart';
+import '../services/account_cleanup.dart';
+import '../features/ideas/idea_board.dart';
+import '../widgets/account_session_popup.dart';
 import '../widgets/workshop_app_bar.dart';
 import '../widgets/workspace_body.dart';
 import '../widgets/form_validation.dart';
@@ -886,7 +888,7 @@ class _AccountScreenState extends State<AccountScreen> {
       }
       await _run(() async {
         final clearMemory =
-            await LegacyVoiceData.prepareAccountDeletion();
+            await prepareAccountCleanup();
         await service.deleteAccount(credential,
             expectedRevision: revision, clearDeletedAccountMemory: clearMemory);
         if (revision == service.sessionRevision) password.clear();
@@ -912,6 +914,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
   bool saving = false;
   bool fetching = false;
   int? nextBefore;
+  int pendingIdeas = 0;
   @override
   void initState() {
     super.initState();
@@ -933,6 +936,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
     setState(() {
       items = null;
       nextBefore = null;
+      pendingIdeas = 0;
       error = null;
       saving = false;
       fetching = false;
@@ -960,6 +964,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
         setState(() {
           final page = (r['items'] as List).whereType<Map<String, dynamic>>();
           items = [if (more) ...?items, ...page];
+          pendingIdeas = r['pendingIdeas'] as int? ?? 0;
           nextBefore = int.tryParse('${r['nextBefore']}');
           error = null;
         });
@@ -1033,6 +1038,23 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
     ));
   }
 
+  Widget _reviewIdeas() => OutlinedButton.icon(
+        key: const Key('admin-review-ideas'),
+        onPressed: fetching || saving ? null : () async {
+          final generation = _generation;
+          await Navigator.push(context, ownerBoundPageRoute<void>(
+            builder: (_) => const IdeaBoard(reviewQueue: true),
+          ));
+          if (mounted && generation == _generation && service.isAdmin) {
+            await _load();
+          }
+        },
+        icon: const Icon(Icons.how_to_vote_outlined),
+        label: Text(context.tr(
+            pl: 'Oceń pomysły ($pendingIdeas)',
+            en: 'Ideas to review ($pendingIdeas)')),
+      );
+
   Widget _reportsBody(BuildContext context) {
     if (!service.isAdmin) {
       return _panel(Icons.lock_outline, context.tr(
@@ -1043,10 +1065,15 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
       return _panel(Icons.cloud_off_outlined, error!, retry: () => _load());
     }
     if (rows == null) return const Center(child: CircularProgressIndicator());
-    if (rows.isEmpty) {
+    if (rows.isEmpty && pendingIdeas == 0) {
       return _panel(Icons.inbox_outlined, context.tr(pl: 'Brak raportów', en: 'No reports'));
     }
     return ListView(padding: const EdgeInsets.fromLTRB(12, 8, 12, 24), children: [
+      if (pendingIdeas > 0) _reviewIdeas(),
+      if (rows.isEmpty)
+        Padding(padding: const EdgeInsets.all(16), child: Text(context.tr(
+          pl: 'Brak prywatnych raportów', en: 'No private reports'),
+          textAlign: TextAlign.center)),
       if (error != null)
         ListTile(title: Text(error!), trailing: IconButton(
           tooltip: context.tr(pl: 'Spróbuj ponownie', en: 'Try again'),

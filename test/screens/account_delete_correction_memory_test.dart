@@ -85,6 +85,10 @@ void main() {
       Future<String?> readLegacyMemory() async =>
           const FlutterSecureStorage().read(key: await legacyKey());
       final prefs = await SharedPreferences.getInstance();
+      const keyA = 'community_idea_retry_v1.owner.account%3Aa%40example.test';
+      const keyB = 'community_idea_retry_v1.owner.account%3Ab%40example.test';
+      await prefs.setString(keyA, 'idea A');
+      await prefs.setString(keyB, 'idea B');
       const historyKey = 'assistant_history_v1';
       final owners = [
         'guest',
@@ -163,6 +167,8 @@ void main() {
         expect((await settleOperation(t, readLegacyMemory())),
             equals('old entry'));
       }
+      expect(prefs.getString(keyA), status == 401 ? 'idea A' : null);
+      expect(prefs.getString(keyB), 'idea B');
       final retained = (jsonDecode(prefs.getString(historyKey)!) as List)
           .map((row) => row['ownerScope'])
           .toList();

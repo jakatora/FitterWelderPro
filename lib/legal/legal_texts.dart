@@ -145,6 +145,11 @@ LegalDocument privacyPolicy(BuildContext c) => LegalDocument(
             en:'Posts, attached photos and comments are public under your account name. Like counts are public. Notifications and contact invitations appear in your account. Your following list is private. You can unfollow an author on their profile or in People. If you enable phone notifications, the server stores a device token and delivers notifications via Firebase Cloud Messaging. You can select events and turn off phone notifications in notification settings. You can undo a like, report content or block its author. Deleting a post removes its photo and comments. Ideas and issues sends your text, category, app version, platform and reference privately to the owner, including by email via Resend. To remove an already delivered email copy, contact the owner.'),
         ),
         LegalSection(
+          c.tr(pl:'Pomysły społeczności',en:'Community ideas'),
+          c.tr(pl:'W „Pomysłach społeczności” serwer łączy zgłoszenia i głosy z kontem. Dopiero po Twojej zgodzie i ocenie administratora treść i liczba głosów są publiczne, bez nazwy konta. Możesz cofnąć głos lub wycofać pomysł. Przy braku potwierdzenia wysyłki kopia pozostaje na urządzeniu do ponowienia lub usunięcia. Usunięcie konta usuwa z serwera jego pomysły i głosy.',
+            en:'In Community ideas the server links submissions and votes to your account. Only after your consent and administrator approval are the text and vote count made public without your account name. You can undo a vote or withdraw an idea. If delivery is unconfirmed, a copy stays on this device until you retry or remove it. Deleting your account removes your ideas and votes from the server.'),
+        ),
+        LegalSection(
           c.tr(
               pl: 'Kiedy aplikacja łączy się z serwerem',
               en: 'When the app contacts the server'),
