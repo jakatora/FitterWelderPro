@@ -462,6 +462,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
   String? _draftOwner;
   String? _pendingText;
   String? _pendingKey;
+  VoidCallback? _retrySend;
   AccountService? _pendingAccount;
   int? _pendingRevision;
   late final AccountService _observedAccount;
@@ -514,6 +515,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
     setState(() {
       _messages.clear();
       _seenKeys.clear();
+      _retrySend = null;
       _pendingText = null;
       _pendingKey = null;
       _pendingAccount = null;
@@ -814,9 +816,11 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
 
   Future<void> _send({String? retryText, String? retryDraft, String? retryKey,
       AccountService? retryAccount, int? retryRevision}) async {
+    if (!mounted) return;
     bool retryIsCurrent() => retryKey == null ||
         (identical(AccountService.instance, retryAccount) &&
             retryAccount?.sessionRevision == retryRevision &&
+            _ctrl.text == retryDraft &&
             _pendingText == retryText && _pendingKey == retryKey);
     void notifyStaleRetry() {
       final messenger = ScaffoldMessenger.of(context);
@@ -899,7 +903,10 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
       return;
     }
     if (_sending) return;
-    setState(() => _sending = true);
+    setState(() {
+      _sending = true;
+      _retrySend = null;
+    });
     // Klucz idempotencji: ta sama treść po nieudanej próbie („Ponów" albo
     // ponowne „Wyślij") idzie z TYM SAMYM kluczem. Jeśli pierwsza próba
     // jednak doszła, serwer zwróci ją zamiast zapisać drugi raz.
@@ -1006,26 +1013,22 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
             en: 'Send failed. Check your connection and try again.',
           );
       }
-      // For retryable errors (network / generic) add a "Spróbuj ponownie"
-      // SnackBarAction so the user can re-send without re-typing — the text
-      // is still in the input field because we don't clear it until the
-      // post succeeds. Rate-limit (429), rejected text and a rejected install
-      // secret don't get the action: they need the user to wait, rephrase or
-      // contact us, not mash retry.
+      // Keep the draft visible. Editing it dismisses this action, so retry
+      // can never submit an older text in place of the newly typed message.
       final isRetryable =
           failure == ChatFailure.offline || failure == ChatFailure.server;
+      if (isRetryable && _ctrl.text == draft) {
+        setState(() {
+          _retrySend = () => _send(
+              retryText: text, retryDraft: draft, retryKey: key,
+              retryAccount: account, retryRevision: accountRevision);
+        });
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(message),
         duration:
             Duration(seconds: failure == ChatFailure.installSecret ? 10 : 6),
-        action: isRetryable
-            ? SnackBarAction(
-                label: context.tr(pl: 'Ponów', en: 'Retry'),
-                onPressed: () => _send(retryText: text, retryDraft: draft,
-                    retryKey: key, retryAccount: account,
-                    retryRevision: accountRevision),
-              )
-            : null,
       ));
     }
   }
@@ -1331,7 +1334,9 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
       body: WorkspaceBody(maxWidth: 920, child: LayoutBuilder(builder: (_, constraints) {
         // When the keyboard takes most of the screen, leave space for the last
         // message. Retention and connection notes remain in the room history.
-        final inlineNotices = notices.isNotEmpty && constraints.maxHeight < 290;
+        final compactRetry = _retrySend != null && constraints.maxHeight < 220;
+        final inlineNotices = notices.isNotEmpty &&
+            constraints.maxHeight < (_retrySend == null ? 290 : 420);
         final scale = MediaQuery.textScalerOf(context);
         final minimumField = scale.scale(16) * 1.5 + scale.scale(12) * 1.5 + 32;
         final fieldHeight = math.min(constraints.maxHeight - 11,
@@ -1439,16 +1444,51 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
                 ),
             ]),
           ),
+          if (_retrySend != null && !compactRetry)
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: constraints.maxHeight * .3),
+              child: SingleChildScrollView(
+                primary: false,
+                child: ColoredBox(
+                  color: colors.errorContainer,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 8, 4),
+                    child: Row(children: [
+                      Expanded(
+                        child: Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            context.tr(pl: 'Brak potwierdzenia wysyłki.',
+                                en: 'Delivery not confirmed.'),
+                            style: TextStyle(color: colors.onErrorContainer, fontSize: 13),
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: _retrySend,
+                        style: TextButton.styleFrom(
+                          foregroundColor: colors.onErrorContainer,
+                          minimumSize: const Size(48, 48),
+                        ),
+                        child: Text(context.tr(pl: 'Ponów', en: 'Retry')),
+                      ),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
           _Composer(
             controller: _ctrl,
             hint:widget.post==null?null:context.tr(pl:'Napisz komentarz…',en:'Write a comment…'),
             fieldHeight: math.max(0, fieldHeight),
             onChanged: (value) {
+              if (_retrySend != null) setState(() => _retrySend = null);
               _draftOwner = value.isEmpty ? null
                   : AccountService.instance.localOwnerId ?? _draftOwner;
             },
             sending: _sending,
-            onSend: _send,
+            retrying: compactRetry,
+            onSend: compactRetry ? _retrySend! : _send,
           ),
         ]);
       })),
@@ -1747,6 +1787,7 @@ InputCounterWidgetBuilder _messageCounter(
 class _Composer extends StatelessWidget {
   final TextEditingController controller;
   final bool sending;
+  final bool retrying;
   final double fieldHeight;
   final VoidCallback onSend;
   final ValueChanged<String> onChanged;
@@ -1755,6 +1796,7 @@ class _Composer extends StatelessWidget {
     this.hint,
     required this.controller,
     required this.sending,
+    required this.retrying,
     required this.fieldHeight,
     required this.onChanged,
     required this.onSend,
@@ -1808,7 +1850,20 @@ class _Composer extends StatelessWidget {
               )),
             ),
             const SizedBox(width: 4),
-            ValueListenableBuilder<TextEditingValue>(
+            if (retrying)
+              FilledButton.icon(
+                onPressed: onSend,
+                icon: const Icon(Icons.refresh, size: 18),
+                label: Text(context.tr(pl: 'Ponów', en: 'Retry')),
+                style: FilledButton.styleFrom(
+                  backgroundColor: colors.errorContainer,
+                  foregroundColor: colors.onErrorContainer,
+                  minimumSize: const Size(48, 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+              )
+            else
+              ValueListenableBuilder<TextEditingValue>(
               valueListenable: controller,
               builder: (context, value, _) {
                 final available = value.text.trim().isNotEmpty && !sending;

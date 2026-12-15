@@ -104,6 +104,13 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
     super.dispose();
   }
 
+  Future<ChatMessage?> _readPost(int id) async {
+    final batch = await _chat.listMessageBatch('board',
+        beforeId: id + 1, limit: 1);
+    // A deleted or moderated post can be replaced by its neighbour in the API.
+    return batch.messages.where((m) => m.id == id).firstOrNull;
+  }
+
   Future<void> _load({bool older = false}) async {
     if (older && (_loading || _cursor == null)) return;
     if (!older && widget.section == BoardSection.people) {
@@ -131,11 +138,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
           owner.requireCurrent();
           if (!mounted || req != _request) return;
           final group = page.skip(start).take(4);
-          final found = await Future.wait(group.map((id) async {
-            final batch = await _chat.listMessageBatch('board',
-                beforeId: id + 1, limit: 1);
-            return batch.messages.where((m) => m.id == id).firstOrNull;
-          }));
+          final found = await Future.wait(group.map(_readPost));
           rows.addAll(found.whereType<ChatMessage>());
         }
         if (offset + page.length < saved.length) next = offset + page.length;
@@ -165,11 +168,12 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
   }
 
   bool? _wasActive;
+  bool _threadOpen = false;
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final active = TickerMode.valuesOf(context).enabled;
-    if (active && _wasActive == false) {
+    if (active && _wasActive == false && !_threadOpen) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _load();
       });
@@ -454,18 +458,62 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
   }
 
   Future<void> _thread(ChatMessage m) async {
-    await Navigator.push(
-        context,
-        MaterialPageRoute(
-            builder: (_) => _RoomView(
-                post: m,
-                room: ChatRoom(
-                    id: 'thread-${m.id}',
-                    namePl: 'Komentarze',
-                    nameEn: 'Comments',
-                    descPl: '',
-                    descEn: ''))));
-    if (mounted) await _load();
+    if (_threadOpen) return;
+    final revision = _revision;
+    _threadOpen = true;
+    try {
+      await Navigator.push(
+          context,
+          MaterialPageRoute(
+              builder: (_) => _RoomView(
+                  post: m,
+                  room: ChatRoom(
+                      id: 'thread-${m.id}',
+                      namePl: 'Komentarze',
+                      nameEn: 'Comments',
+                      descPl: '',
+                      descEn: ''))));
+    } finally {
+      // The route can re-enable TickerMode after the pop future completes.
+      // Refresh this post only, preserving older pages and the search result.
+      _wasActive = null;
+      _threadOpen = false;
+    }
+    if (!mounted || revision != _revision) return;
+    await _refreshPost(m.id);
+  }
+
+  Future<void> _refreshPost(int id) async {
+    final previous = _posts.where((p) => p.id == id).firstOrNull;
+    if (previous == null) return;
+    final revision = _revision;
+    bool stillListed() =>
+        revision == _revision && _posts.contains(previous);
+    try {
+      final updated = await _readPost(id);
+      if (!mounted || !stillListed()) return;
+      setState(() {
+        final index = _posts.indexOf(previous);
+        if (updated == null || !_visible(updated)) {
+          _posts.removeAt(index);
+        } else {
+          _posts[index] = updated;
+        }
+      });
+    } catch (_) {
+      if (!mounted || !stillListed()) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(context.tr(
+            pl: 'Nie udało się odświeżyć wpisu.',
+            en: 'Could not refresh the post.')),
+        action: SnackBarAction(
+          label: context.tr(pl: 'Odśwież wpis', en: 'Refresh post'),
+          onPressed: () {
+            if (mounted && stillListed()) _refreshPost(id);
+          },
+        ),
+      ));
+    }
   }
 
   Future<void> _action(ChatMessage m, String action) async {

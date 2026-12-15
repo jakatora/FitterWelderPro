@@ -176,9 +176,48 @@ void main() {
     expect(find.textContaining('did not recognise this app installation'),
         findsOneWidget);
     expect(find.textContaining('INSTALL_SECRET'), findsNothing);
-    expect(find.widgetWithText(SnackBarAction, 'Retry'), findsNothing);
+    expect(find.text('Retry'), findsNothing);
     // Tekst zostaje w polu — nic nie zginęło.
     expect(find.text('Dzień dobry'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('edycja po awarii usuwa ponowienie poprzedniej treści',
+      (tester) async {
+    await openRoom(tester);
+    final texts = <String>[];
+    final keys = <String?>[];
+    var failed = true;
+    ApiClient.instance.debugSetClient(MockClient((r) async {
+      if (r.method == 'GET') return _json(200, {'messages': []});
+      final text = jsonDecode(utf8.decode(r.bodyBytes))['text'] as String;
+      texts.add(text);
+      keys.add(r.headers[kIdempotencyKeyHeader]);
+      if (failed) return _json(503, {});
+      return _json(201, {
+        'message': _msg(3, _myDevice, 'a_me', 'Marek Kowalczyk', text, true)
+      });
+    }));
+    final input = find.byType(TextField);
+    await tester.enterText(input, 'DN 50');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await pumpFor(tester, 12);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(texts, ['DN 50', 'DN 50']);
+    expect(keys.first, isNotNull);
+    expect(keys.first, keys.last);
+
+    failed = false;
+    await tester.enterText(input, 'DN 80');
+    await tester.pump();
+    expect(find.text('Retry'), findsNothing);
+    await tester.tap(find.byTooltip('Send'));
+    await pumpFor(tester, 5);
+    expect(texts, ['DN 50', 'DN 50', 'DN 80']);
+    expect(keys.last, isNot(keys.first));
+    expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+    expect(find.text('DN 80'), findsOneWidget);
     await close(tester);
   });
 

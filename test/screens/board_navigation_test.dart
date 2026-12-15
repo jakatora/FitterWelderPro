@@ -403,6 +403,172 @@ void main() {
     await t.pump();
     expect(find.text('Brak pasujących wpisów.'), findsOneWidget);
   });
+  testWidgets('powrót z komentarzy zachowuje starszy wynik wyszukiwania i reakcję',
+      (t) async {
+    await seedSignedInAccount();
+    await LegalConsent.instance.accept();
+    final owner = await LocalRecordOwner.capture();
+    for (var i = 1; i <= 13; i++) {
+      await BoardBookmarks.toggle(owner, i);
+    }
+    const question = 'Kołnierz DN 80 — macie zdjęcie?';
+    const comment = 'Sprawdzę w warsztacie.';
+    var liked = false;
+    var offline = true;
+    var removed = false;
+    var refreshOffline = false;
+    final commentKeys = <String?>[];
+    final comments = <Map<String, dynamic>>[];
+    final loaded = <int>[];
+    http.Response json(Object data) => http.Response.bytes(
+        utf8.encode(jsonEncode(data)), 200,
+        headers: {'content-type': 'application/json; charset=utf-8'});
+    ApiClient.instance.debugSetClient(MockClient((r) async {
+      final path = r.url.path;
+      if (path.endsWith('/device/register')) {
+        return json({'registered': true, 'author_id': 'qa-me'});
+      }
+      if (path.endsWith('/board/1/like')) {
+        liked = jsonDecode(r.body)['liked'] as bool;
+        return json({'likes': liked ? 1 : 0, 'comments': 0, 'liked': liked});
+      }
+      if (!path.endsWith('/chat/messages')) return http.Response('{}', 404);
+      if (r.method == 'POST') {
+        final body = jsonDecode(utf8.decode(r.bodyBytes));
+        expect(body['room'], 'thread-1');
+        expect(body['text'], comment);
+        commentKeys.add(r.headers[kIdempotencyKeyHeader]);
+        if (offline) return http.Response('{}', 503);
+        comments.add({
+          ...post, 'id': 42, 'room': 'thread-1', 'text': comment,
+          'nickname': 'Jan Nowak', 'author_id': 'qa-me', 'mine': true,
+        });
+        return json({'message': comments.single});
+      }
+      final params = r.url.queryParameters;
+      if (params['room'] == 'thread-1') return json({'messages': comments});
+      final id = int.parse(params['before_id']!) - 1;
+      loaded.add(id);
+      if (refreshOffline) return http.Response('{}', 503);
+      return json({
+        'messages': [
+          if (id != 1 || !removed)
+            {
+              ...post, 'id': id, 'text': id == 1 ? question : 'TIG $id',
+              'liked': id == 1 && liked, 'likes': id == 1 && liked ? 1 : 0,
+              'comments': id == 1 ? comments.length : 0,
+            }
+        ]
+      });
+    }));
+    Future<void> tap(Finder f) async {
+      await t.ensureVisible(f);
+      await t.pumpAndSettle();
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+    await t.pumpWidget(
+        app(const CommunityBoardScreen(section: BoardSection.saved)));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), 'kolnierz dn80');
+    t.testTextInput.hide();
+    await t.pumpAndSettle();
+    await tap(find.text('Przeszukaj starsze wpisy'));
+    expect(loaded, hasLength(13));
+    await tap(find.text('Lubię · 0'));
+    expect(find.text('Lubisz · 1'), findsOneWidget);
+    await tap(find.text('Komentarze · 0'));
+    await t.enterText(find.byType(TextField), comment);
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Wyślij'));
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+    await t.pumpAndSettle();
+    expect(t.widget<TextField>(find.byType(TextField)).controller!.text, comment);
+    expect(commentKeys, hasLength(2));
+    expect(find.text('Ponów'), findsOneWidget);
+    expect(t.getBottomLeft(find.text('Ponów')).dy,
+        lessThanOrEqualTo(t.getTopLeft(find.byType(TextField)).dy));
+    offline = false;
+    await tap(find.text('Ponów'));
+    expect(commentKeys, hasLength(3));
+    expect(commentKeys.first, isNotNull);
+    expect(commentKeys.toSet(), hasLength(1));
+    expect(comments, hasLength(1));
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(find.text(question), findsOneWidget);
+    expect(find.text('Komentarze · 1'), findsOneWidget);
+    expect(find.text('Lubisz · 1'), findsOneWidget);
+    expect(loaded.skip(13), [1]);
+    await tap(find.text('Komentarze · 1'));
+    expect(find.text(comment), findsOneWidget);
+    refreshOffline = true;
+    await t.pageBack();
+    await t.pump(const Duration(seconds: 1));
+    await t.pumpAndSettle();
+    expect(find.text(question), findsOneWidget);
+    refreshOffline = false;
+    removed = true;
+    await tap(find.text('Odśwież wpis'));
+    expect(loaded.skip(13), [1, 1, 1, 1]);
+    await t.pumpAndSettle();
+    expect(find.text(question), findsNothing);
+    expect(find.text('Brak pasujących wpisów.'), findsOneWidget);
+  });
+
+  testWidgets('powrót z wątku na drugiej stronie Tablicy zachowuje pozycję',
+      (t) async {
+    await seedSignedInAccount();
+    await LegalConsent.instance.accept();
+    final cursors = <String?>[];
+    var updated = false;
+    ApiClient.instance.debugSetClient(MockClient((r) async {
+      final params = r.url.queryParameters;
+      if (params['room'] != 'board') {
+        return http.Response('{"messages":[]}', 200);
+      }
+      final before = params['before_id'];
+      cursors.add(before);
+      final ids = before == null ? List.generate(25, (i) => i + 2) : [1];
+      return http.Response.bytes(
+          utf8.encode(jsonEncode({
+            'messages': [
+              for (final id in ids)
+                {
+                  ...post,
+                  'id': id,
+                  'text': 'Rura DN $id',
+                  'comments': id == 1 ? (updated ? 3 : 2) : 0,
+                }
+            ]
+          })),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+    }));
+    await t.pumpWidget(app(const CommunityBoardScreen()));
+    await t.pumpAndSettle();
+    final scroll = find.descendant(
+        of: find.byType(ListView), matching: find.byType(Scrollable)).first;
+    final older = find.text('Starsze wpisy');
+    await t.scrollUntilVisible(older, 450, scrollable: scroll);
+    await t.pumpAndSettle();
+    await t.tap(older);
+    await t.pumpAndSettle();
+    final comments = find.text('Komentarze · 2');
+    await t.ensureVisible(comments);
+    await t.pumpAndSettle();
+    final y = t.getTopLeft(comments).dy;
+    await t.tap(comments);
+    await t.pumpAndSettle();
+    updated = true;
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(cursors, [null, '2', '2']);
+    expect(find.text('Rura DN 1'), findsOneWidget);
+    expect(t.getTopLeft(find.text('Komentarze · 3')).dy, closeTo(y, 1));
+  });
+
   testWidgets('Ludzie wyszukują nazwisko z metodą w dowolnej kolejności',
       (t) async {
     await t.pumpWidget(
