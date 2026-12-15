@@ -2,6 +2,7 @@
 
 import '../../widgets/account_session_popup.dart';
 import 'package:flutter/material.dart';
+import '../../widgets/workshop_calculation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/quotes/quote_calculator.dart';
@@ -38,7 +39,8 @@ class QuoteScopeTab extends StatelessWidget {
 
   Future<void> _editJoint(BuildContext context, [QuoteJoint? j]) async {
     final saved = await Navigator.of(context).push<QuoteJoint>(
-      ownerBoundPageRoute(builder: (_) => QuoteJointPage(quote: quote, joint: j)),
+      ownerBoundPageRoute(
+          builder: (_) => QuoteJointPage(quote: quote, joint: j)),
     );
     if (saved == null) return;
     onUpdate((cur) {
@@ -144,7 +146,7 @@ class QuoteScopeTab extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Row(
               children: [
-                const Icon(Icons.tune, size: 18, color: kTextMut),
+                Icon(Icons.tune, size: 18, color: context.calcTextMut),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -155,12 +157,13 @@ class QuoteScopeTab extends StatelessWidget {
                       if (quote.purge)
                         context.tr(pl: 'formowanie', en: 'purge'),
                     ].join('  ·  '),
-                    style: const TextStyle(fontSize: 12.5, color: kTextSec),
+                    style:
+                        TextStyle(fontSize: 12.5, color: context.calcTextSec),
                   ),
                 ),
                 Text(context.tr(pl: 'Zmień', en: 'Change'),
-                    style: const TextStyle(
-                        color: kArc, fontWeight: FontWeight.w700)),
+                    style: TextStyle(
+                        color: context.calcArc, fontWeight: FontWeight.w700)),
               ],
             ),
           ),
@@ -168,7 +171,8 @@ class QuoteScopeTab extends StatelessWidget {
         const SizedBox(height: 8),
         if (result.invalidJointCount > 0)
           QuoteNotice(
-            color: kFail,
+            adaptToDark: true,
+            color: context.calcFail,
             icon: Icons.error_outline,
             text: context.tr(
                 pl: 'Pozycje z błędem (${result.invalidJointCount}) nie są liczone — popraw je.',
@@ -186,7 +190,7 @@ class QuoteScopeTab extends StatelessWidget {
                     'Sch 40 in 5G. The app works out deposit, time, filler, '
                     'gas and power, and — from your rates — the price.',
               ),
-              style: const TextStyle(color: kTextSec, height: 1.45),
+              style: TextStyle(color: context.calcTextSec, height: 1.45),
             ),
           ),
         for (final (i, j) in quote.joints.indexed)
@@ -226,6 +230,7 @@ class QuoteScopeTab extends StatelessWidget {
         ),
         const SizedBox(height: 20),
         QuoteSection(
+          adaptToDark: true,
           title: context.tr(pl: 'Pozycje dodatkowe', en: 'Additional items'),
           subtitle: context.tr(
               pl: 'Dojazd, wynajem agregatu, materiał, PWHT u podwykonawcy, '
@@ -244,12 +249,13 @@ class QuoteScopeTab extends StatelessWidget {
                 subtitle: Text(
                   '${formatQuoteInput(e.quantity, en: en)} ${e.unit} × ${formatQuoteInput(e.unitPrice, en: en, minDecimals: 2)} zł'
                   '${e.withMarkup ? '' : context.tr(pl: '  ·  bez narzutu', en: '  ·  no markup')}',
-                  style: const TextStyle(fontSize: 12, color: kTextMut),
+                  style: TextStyle(fontSize: 12, color: context.calcTextMut),
                 ),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(formatPln(quote.rounding.cost(e.quantity, e.unitPrice)),
+                    Text(
+                        formatPln(quote.rounding.cost(e.quantity, e.unitPrice)),
                         style: const TextStyle(fontWeight: FontWeight.w700)),
                     IconButton(
                       tooltip: context.tr(pl: 'Usuń', en: 'Delete'),
@@ -302,10 +308,12 @@ class _JointCard extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 10),
       child: Ink(
         decoration: BoxDecoration(
-          color: kCard,
+          color: context.calcCard,
           borderRadius: BorderRadius.circular(12),
-          border:
-              Border.all(color: bad ? kFail.withValues(alpha: 0.6) : kBorder),
+          border: Border.all(
+              color: bad
+                  ? context.calcFail.withValues(alpha: 0.6)
+                  : context.calcBorder),
         ),
         child: InkWell(
           onTap: onEdit,
@@ -320,12 +328,12 @@ class _JointCard extends StatelessWidget {
                   height: 44,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: kArc.withValues(alpha: 0.12),
+                    color: context.calcArc.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text('${joint.count}×',
-                      style: const TextStyle(
-                          color: kArc,
+                      style: TextStyle(
+                          color: context.calcArc,
                           fontWeight: FontWeight.w900,
                           fontSize: 15)),
                 ),
@@ -338,19 +346,20 @@ class _JointCard extends StatelessWidget {
                           style: const TextStyle(
                               fontWeight: FontWeight.w700, fontSize: 15)),
                       Text(jointSizeLabel(joint, en: en),
-                          style:
-                              const TextStyle(fontSize: 12.5, color: kTextSec)),
+                          style: TextStyle(
+                              fontSize: 12.5, color: context.calcTextSec)),
                       if (joint.label.trim().isNotEmpty)
                         Text(joint.label.trim(),
-                            style: const TextStyle(
-                                fontSize: 12.5, color: kTextSec)),
+                            style: TextStyle(
+                                fontSize: 12.5, color: context.calcTextSec)),
                       const SizedBox(height: 4),
                       if (bad)
                         Text(
                           (r?.problems ?? joint.problems)
                               .map((p) => jointProblemText(p, en: en))
                               .join(' · '),
-                          style: const TextStyle(fontSize: 12, color: kFail),
+                          style:
+                              TextStyle(fontSize: 12, color: context.calcFail),
                         )
                       else
                         Text(
@@ -360,7 +369,8 @@ class _JointCard extends StatelessWidget {
                             '${formatQty(r.depositedKg, decimals: 2)} kg',
                             formatHours(r.weldHours + r.prepHours),
                           ].join('  ·  '),
-                          style: const TextStyle(fontSize: 12, color: kTextMut),
+                          style: TextStyle(
+                              fontSize: 12, color: context.calcTextMut),
                         ),
                     ],
                   ),
@@ -405,10 +415,14 @@ class _ExtraDialog extends StatefulWidget {
 class _ExtraDialogState extends State<_ExtraDialog> {
   late final QuoteExtra _e = widget.extra ?? QuoteExtra(id: const Uuid().v4());
   late final _desc = TextEditingController(text: _e.description);
-  late final _qty = TextEditingController(text: formatQuoteInput(_e.quantity, en: AppLanguageController.isEnglish));
+  late final _qty = TextEditingController(
+      text: formatQuoteInput(_e.quantity, en: AppLanguageController.isEnglish));
   late final _unit = TextEditingController(text: _e.unit);
   late final _price = TextEditingController(
-      text: _e.unitPrice == 0 ? '' : formatQuoteInput(_e.unitPrice, en: AppLanguageController.isEnglish));
+      text: _e.unitPrice == 0
+          ? ''
+          : formatQuoteInput(_e.unitPrice,
+              en: AppLanguageController.isEnglish));
   late bool _markup = _e.withMarkup;
 
   @override
@@ -493,7 +507,7 @@ class _ExtraDialogState extends State<_ExtraDialog> {
                         'które klient zwraca bez marży).',
                     en: 'Turn off for pass-through costs (e.g. fees the client '
                         'refunds without margin).'),
-                style: const TextStyle(fontSize: 12, color: kTextMut),
+                style: TextStyle(fontSize: 12, color: context.calcTextMut),
               ),
             ),
           ],

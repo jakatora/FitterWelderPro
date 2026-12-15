@@ -76,8 +76,8 @@ class _FailOnceRatesStore extends PieceworkRatesStore {
 Future<void> _waitFor(WidgetTester tester, Finder finder,
     {bool visible = true}) async {
   for (var i = 0; i < 30; i++) {
-    await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)));
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
     await tester.pump(const Duration(milliseconds: 50));
     if ((finder.evaluate().isNotEmpty) == visible) return;
   }
@@ -166,6 +166,60 @@ Future<void> _pickWelder(WidgetTester tester, String label) async {
 
 void main() {
   useTestDatabase();
+  testWidgets(
+      'Zmiana stempla czyści godziny, brygada nie dostaje osobistego minimum',
+      (tester) async {
+    await _pump(tester,
+        welds: _welds(),
+        prefs: _saved(_rates.copyWith(hoursPerDay: 8)),
+        hourlyMin: 9500);
+    await tester.enterText(_field('piecework-hours-0'), '4');
+    await tester.pumpAndSettle();
+    expect(_key('piecework-hourly-compare'), findsOneWidget);
+    await _pickWelder(tester, 'AB-03');
+    expect(
+        tester.widget<TextField>(_field('piecework-hours-1')).controller!.text,
+        isEmpty);
+    await _pickWelder(tester, 'Cała brygada (każda spoina raz)');
+    expect(_key('piecework-hourly-compare'), findsNothing);
+    expect(
+        find.descendant(
+            of: _key('piecework-per-hour'), matching: find.text('—')),
+        findsOneWidget);
+    await tester.enterText(_field('piecework-hours-2'), '6');
+    await tester.pumpAndSettle();
+    expect(_key('piecework-hourly-compare'), findsNothing);
+    expect(
+        find.descendant(
+            of: _key('piecework-per-hour'),
+            matching: find.text('69,00${nb}zł')),
+        findsOneWidget);
+  });
+  testWidgets(
+      'Nie udostępnia poprzedniej kwoty po błędnej stawce lub godzinach',
+      (tester) async {
+    await _pump(tester, welds: _welds(), prefs: _saved(_rates));
+    Future<void> type(String key, String text) async {
+      await tester.enterText(_field(key), text);
+      await tester.pumpAndSettle();
+    }
+
+    await type('piecework-rate-di', '1,2,3');
+    await type('piecework-hours-0', '0');
+    await type('piecework-rate-di', '45');
+    expect(_key('piecework-total'), findsNothing);
+    for (final kind in ['text', 'pdf']) {
+      expect(
+          tester
+              .widget<OutlinedButton>(_key('piecework-share-$kind'))
+              .onPressed,
+          isNull);
+    }
+    await type('piecework-hours-0', '4');
+    expect(_total('324,00${nb}zł'), findsOneWidget);
+    expect(tester.widget<OutlinedButton>(_key('piecework-share-pdf')).onPressed,
+        isNotNull);
+  });
 
   testWidgets(
       'dziennik z bazy (DAO): naprawa R1 potrąca, spoina bez OD pominięta, '
@@ -524,17 +578,25 @@ void main() {
   test('akord za spoinę zachowuje wartość i wskazuje brakujące średnice', () {
     final noOd = _w('W-01', 'JK', '2026-10-14', od: '');
     final known = _w('W-02', 'JK', '2026-10-14', od: '60.3');
-    final rates = const PieceworkRates(mode: PieceworkMode.weld, rateGrosze: 1875);
+    final rates =
+        const PieceworkRates(mode: PieceworkMode.weld, rateGrosze: 1875);
     for (final (second, pl, en) in [
-      (noOd.copyWith(weldNo: 'W-02'), 'DI nieznane (brak OD)', 'DI unknown (no OD)'),
+      (
+        noOd.copyWith(weldNo: 'W-02'),
+        'DI nieznane (brak OD)',
+        'DI unknown (no OD)'
+      ),
       (known, '2 DI (1 z 2 spoin)', '2 DI (1 of 2 welds)'),
     ]) {
-      final result = computePiecework(entries: [noOd, second], rates: rates,
+      final result = computePiecework(
+          entries: [noOd, second],
+          rates: rates,
           range: pieceworkRange(PieceworkPeriod.today, _clock()));
       expect(result.baseGrosze, 3750);
       expect(pieceworkDiText(result, en: false), pl);
       final report = PieceworkReport(result: result, generatedAt: _clock());
-      expect(PieceworkExport.factRows(report, en: true), contains(('Welds', '2 · $en')));
+      expect(PieceworkExport.factRows(report, en: true),
+          contains(('Welds', '2 · $en')));
     }
   });
 

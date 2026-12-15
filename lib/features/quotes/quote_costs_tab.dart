@@ -3,6 +3,7 @@
 
 import '../../widgets/account_session_popup.dart';
 import 'package:flutter/material.dart';
+import '../../widgets/workshop_calculation.dart';
 
 import '../../domain/quotes/quote_process.dart';
 import '../../domain/quotes/weld_quote.dart';
@@ -146,8 +147,8 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
             children: [
               Expanded(
                 child: Text(p.label,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w800, color: kText)),
+                    style: TextStyle(
+                        fontWeight: FontWeight.w800, color: context.calcText)),
               ),
               if (prof != def)
                 TextButton(
@@ -284,6 +285,7 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
           16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
       children: [
         QuoteSection(
+          adaptToDark: true,
           title: context.tr(pl: 'Robocizna', en: 'Labour'),
           children: [
             FieldPair(
@@ -305,7 +307,7 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
               context.tr(
                   pl: 'Spawacz: czas spawania. Monter: fazowanie, ustawienie, sczepianie.',
                   en: 'Welder: welding time. Fitter: bevelling, fit-up, tacking.'),
-              style: const TextStyle(fontSize: 11.5, color: kTextMut),
+              style: TextStyle(fontSize: 11.5, color: context.calcTextMut),
             ),
             Align(
               alignment: Alignment.centerLeft,
@@ -323,6 +325,7 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
           ],
         ),
         QuoteSection(
+          adaptToDark: true,
           title: context.tr(pl: 'Spoiwo', en: 'Filler metal'),
           subtitle: context.tr(
               pl: 'Ceny netto za kg dla: ${en ? q.material.labelEn : q.material.labelPl}.',
@@ -341,6 +344,7 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
           ],
         ),
         QuoteSection(
+          adaptToDark: true,
           title: context.tr(pl: 'Gazy i energia', en: 'Gases and power'),
           children: [
             if (usesArgon) ...[
@@ -433,6 +437,7 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
           ],
         ),
         QuoteSection(
+          adaptToDark: true,
           title: context.tr(
               pl: 'Badania nieniszczące', en: 'Non-destructive testing'),
           subtitle: context.tr(
@@ -448,8 +453,9 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
                     child: Padding(
                       padding: const EdgeInsets.only(top: 12),
                       child: Text(m.code,
-                          style: const TextStyle(
-                              fontWeight: FontWeight.w800, color: kText)),
+                          style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              color: context.calcText)),
                     ),
                   ),
                   Expanded(
@@ -496,6 +502,7 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
           ],
         ),
         QuoteSection(
+          adaptToDark: true,
           title:
               context.tr(pl: 'Narzut, zysk, VAT', en: 'Overhead, profit, VAT'),
           children: [
@@ -558,7 +565,7 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
                   en: '"np." — service for a business in another EU country '
                       '(reverse charge); "zw." — small-business exemption. '
                       'Confirm the rate with your accountant.'),
-              style: const TextStyle(fontSize: 11.5, color: kTextMut),
+              style: TextStyle(fontSize: 11.5, color: context.calcTextMut),
             ),
             const SizedBox(height: 12),
             QuoteNumberField(
@@ -596,7 +603,7 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
               context.tr(
                   pl: 'Wydajność, uzysk, jarzenie łuku. Skalibruj na swojej brygadzie.',
                   en: 'Deposition, efficiency, arc duty. Calibrate on your crew.'),
-              style: const TextStyle(fontSize: 12, color: kTextMut),
+              style: TextStyle(fontSize: 12, color: context.calcTextMut),
             ),
             childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
             children: [for (final p in used) _profileEditor(p)],

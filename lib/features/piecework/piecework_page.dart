@@ -9,6 +9,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import '../../widgets/workshop_calculation.dart';
 import '../../widgets/workspace_body.dart';
 import 'package:flutter/services.dart';
 
@@ -114,7 +115,6 @@ class _PieceworkBody extends StatefulWidget {
 const String _kCrew = '';
 
 class _PieceworkPageState extends State<_PieceworkBody> {
-
   /// Nieusunięte wpisy dziennika.
   List<WeldEntry> _all = const [];
   PieceworkRates _rates = const PieceworkRates();
@@ -136,6 +136,72 @@ class _PieceworkPageState extends State<_PieceworkBody> {
   int? _hourlyMin;
   double? _typedHours;
   int _hoursField = 0;
+  final _invalid = <String, String>{};
+  final _anchors = <String, GlobalKey>{};
+
+  void _resetHours() {
+    _typedHours = null;
+    _invalid.remove('piecework-hours-$_hoursField');
+    _anchors.remove('piecework-hours-$_hoursField');
+    _hoursField++;
+  }
+
+  void _chooseWelder(String? value) {
+    final next = value == _kCrew ? null : value;
+    if (next == _welder || !widget.session.isCurrent) return;
+    setState(() {
+      _welder = next;
+      _resetHours();
+    });
+  }
+
+  Widget _number({
+    required String id,
+    required String label,
+    required String unit,
+    required double? value,
+    required ValueChanged<double?> onChanged,
+    required String? Function(double?) validate,
+    bool allowEmpty = false,
+    String? helper,
+    int decimals = 2,
+  }) =>
+      KeyedSubtree(
+          key: _anchors.putIfAbsent(id, () => GlobalKey()),
+          child: QuoteNumberField(
+            key: ValueKey(id),
+            label: label,
+            unit: unit,
+            value: value,
+            helper: helper,
+            allowEmpty: allowEmpty,
+            decimals: decimals,
+            preservePrecision: true,
+            validate: validate,
+            onInvalidInput: () => setState(() => _invalid[id] = label),
+            onChanged: (v) {
+              if (_invalid.containsKey(id)) setState(() => _invalid.remove(id));
+              onChanged(v);
+            },
+          ));
+
+  Widget _fixInput() {
+    final first = _invalid.entries.first;
+    return OutlinedButton.icon(
+      onPressed: () {
+        final anchor = _anchors[first.key]?.currentContext;
+        if (anchor != null) {
+          Scrollable.ensureVisible(anchor,
+              alignment: .1, duration: const Duration(milliseconds: 260));
+        }
+      },
+      icon: const Icon(Icons.error_outline),
+      style: OutlinedButton.styleFrom(foregroundColor: context.calcFail),
+      label:
+          Text(_tr('Popraw pole „${first.value}”', 'Correct “${first.value}”')),
+    );
+  }
+
   bool _loading = true;
   bool _failed = false;
   bool _exporting = false;
@@ -199,6 +265,7 @@ class _PieceworkPageState extends State<_PieceworkBody> {
           !stamps.any((s) => s.toLowerCase() == _welder!.toLowerCase())) {
         // Stempla nie ma już w dzienniku (poprawiony, usunięte spoiny).
         _welder = null;
+        _resetHours();
       }
       _loading = false;
     });
@@ -207,7 +274,15 @@ class _PieceworkPageState extends State<_PieceworkBody> {
   void _setRates(PieceworkRates r) {
     if (!widget.session.isCurrent) return;
     if (r == _rates) return;
-    setState(() => _rates = r);
+    setState(() {
+      if (r.mode != _rates.mode) {
+        _invalid.remove('piecework-rate-${_rates.mode.code}');
+      }
+      if (r.wallRule != WallRule.mm) _invalid.remove('piecework-wall-mm-value');
+      if (r.wallRule == WallRule.none) _invalid.remove('piecework-wall-pct');
+      if (!r.repairPaid) _invalid.remove('piecework-repair-pct');
+      _rates = r;
+    });
     _queueRatesSave(r);
   }
 
@@ -246,13 +321,17 @@ class _PieceworkPageState extends State<_PieceworkBody> {
 
   void _setPeriod(PieceworkPeriod p, {DateTime? from, DateTime? to}) {
     if (!widget.session.isCurrent) return;
+    if (p == _period &&
+        (p != PieceworkPeriod.custom ||
+            (from == _customFrom && to == _customTo))) {
+      return;
+    }
     setState(() {
       _period = p;
       if (from != null) _customFrom = from;
       if (to != null) _customTo = to;
       // Wpisane godziny dotyczyły poprzedniego okresu.
-      _typedHours = null;
-      _hoursField++;
+      _resetHours();
     });
   }
 
@@ -296,39 +375,48 @@ class _PieceworkPageState extends State<_PieceworkBody> {
       result: result,
       hours: pieceworkHours(
         typed: _typedHours,
-        perDay: _rates.hoursPerDay,
+        perDay: _welder == null ? null : _rates.hoursPerDay,
         days: result.daysWorked,
       ),
-      hourlyMinGrosze: _hourlyMin,
+      hourlyMinGrosze: _welder == null ? null : _hourlyMin,
       generatedAt: _now,
     );
   }
 
   Future<void> _shareText(PieceworkReport r) async {
-    if (!widget.session.isCurrent) return;
+    if (_exporting || _invalid.isNotEmpty || !widget.session.isCurrent) return;
     final en = context.language == AppLanguage.en;
     final text = buildPieceworkText(r, en: en);
     final copied = _tr('Skopiowano zestawienie.', 'Summary copied.');
     final messenger = ScaffoldMessenger.of(context);
-    if (kIsWeb) {
-      await Clipboard.setData(ClipboardData(text: text));
-      if (!mounted || !widget.session.isCurrent) return;
-      messenger.showSnackBar(SnackBar(content: Text(copied)));
-      return;
-    }
+    setState(() => _exporting = true);
     try {
-      await widget.shareText(text, PieceworkExport.subject(r, en: en));
-    } catch (e) {
-      debugPrint('[piecework] share text failed: $e');
+      if (!kIsWeb) {
+        try {
+          await widget.shareText(text, PieceworkExport.subject(r, en: en));
+          return;
+        } catch (e) {
+          debugPrint('[piecework] share failed: $e');
+        }
+      }
       if (!mounted || !widget.session.isCurrent) return;
       await Clipboard.setData(ClipboardData(text: text));
       if (!mounted || !widget.session.isCurrent) return;
       messenger.showSnackBar(SnackBar(content: Text(copied)));
+    } catch (_) {
+      if (mounted && widget.session.isCurrent) {
+        messenger.showSnackBar(SnackBar(
+            content: Text(_tr(
+                'Nie udało się udostępnić zestawienia. Spróbuj ponownie.',
+                'Could not share the summary. Please try again.'))));
+      }
+    } finally {
+      if (mounted) setState(() => _exporting = false);
     }
   }
 
   Future<void> _sharePdf(PieceworkReport r) async {
-    if (_exporting || !widget.session.isCurrent) return;
+    if (_exporting || _invalid.isNotEmpty || !widget.session.isCurrent) return;
     final en = context.language == AppLanguage.en;
     final failed =
         _tr('Nie udało się przygotować PDF.', 'Could not prepare the PDF.');
@@ -350,7 +438,8 @@ class _PieceworkPageState extends State<_PieceworkBody> {
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(_tr('Akord: ile zarobiłem', 'Piecework: what I earned')),
         actions: [
           const HelpButton(help: kHelpPiecework),
@@ -364,7 +453,7 @@ class _PieceworkPageState extends State<_PieceworkBody> {
       ),
       body: WorkspaceBody(
           child: _loading
-              ? const Center(child: CircularProgressIndicator(color: kArc))
+              ? Center(child: CircularProgressIndicator(color: context.calcArc))
               : (_failed ? _error() : _content(_report(), en))),
     );
   }
@@ -375,7 +464,8 @@ class _PieceworkPageState extends State<_PieceworkBody> {
           Text(
             _tr('Nie udało się odczytać dziennika spoin.',
                 'Could not read the weld journal.'),
-            style: const TextStyle(color: kFail, fontWeight: FontWeight.w700),
+            style:
+                TextStyle(color: context.calcFail, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 12),
           OutlinedButton.icon(
@@ -397,15 +487,17 @@ class _PieceworkPageState extends State<_PieceworkBody> {
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
-          _scopeSection(report, en),
-          _resultSection(report, en),
-          _ratesSection(en),
-          _shareSection(report, en),
-          Text(
-            pieceworkDefinitions(en: en).map((d) => '• $d').join('\n'),
-            style:
-                const TextStyle(fontSize: 11.5, color: kTextMut, height: 1.4),
-          ),
+          Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            _scopeSection(report, en),
+            _resultSection(report, en),
+            _ratesSection(en),
+            _shareSection(report, en),
+            Text(
+              pieceworkDefinitions(en: en).map((d) => '• $d').join('\n'),
+              style: TextStyle(
+                  fontSize: 11.5, color: context.calcTextMut, height: 1.4),
+            ),
+          ])
         ],
       );
 
@@ -426,6 +518,7 @@ class _PieceworkPageState extends State<_PieceworkBody> {
     };
     final r = report.result.range;
     return QuoteSection(
+      adaptToDark: true,
       title: _tr('Okres i spawacz', 'Period and welder'),
       children: [
         Wrap(
@@ -479,8 +572,7 @@ class _PieceworkPageState extends State<_PieceworkBody> {
                 DropdownMenuItem(
                     value: s, child: Text(s, overflow: TextOverflow.ellipsis)),
             ],
-            onChanged: (v) =>
-                setState(() => _welder = (v == null || v == _kCrew) ? null : v),
+            onChanged: _chooseWelder,
           ),
         ),
       ],
@@ -492,9 +584,11 @@ class _PieceworkPageState extends State<_PieceworkBody> {
   Widget _resultSection(PieceworkReport report, bool en) {
     if (_all.isEmpty) {
       return QuoteSection(
+        adaptToDark: true,
         title: _tr('Zarobek', 'Earnings'),
         children: [
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('piecework-empty'),
             text: _tr(
                 'Dodaj pierwszą spoinę do dziennika. Tutaj zobaczysz zarobek za wybrany okres według swoich stawek.',
@@ -516,11 +610,13 @@ class _PieceworkPageState extends State<_PieceworkBody> {
     final perHour = report.perHourGrosze;
     final notes = pieceworkNotes(r, en: en);
     return QuoteSection(
+      adaptToDark: true,
       title: _tr('Zarobek', 'Earnings'),
       subtitle: '${report.periodText(en: en)} · ${report.welderText(en: en)}',
       children: [
         if (r.isEmpty && r.skippedNoOd.isEmpty)
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('piecework-none'),
             text: _tr(
                 'Brak spoin w tym okresie dla wybranego spawacza. Zmień okres '
@@ -528,71 +624,83 @@ class _PieceworkPageState extends State<_PieceworkBody> {
                 'No welds in this period for the chosen welder. Change the '
                     'period or the welder.'),
           ),
-        _TotalReadout(
-          key: const ValueKey('piecework-total'),
-          label: _tr('Akord brutto', 'Piecework, gross'),
-          value: formatPln(r.totalGrosze),
-          unit:
-              '${weldsCount(r.welds, en: en)} · ${pieceworkDiText(r, en: en)}',
-        ),
-        const SizedBox(height: 12),
-        for (final row in pieceworkRows(r, en: en))
+        if (_invalid.isNotEmpty)
+          _fixInput()
+        else ...[
+          _TotalReadout(
+            key: const ValueKey('piecework-total'),
+            label: _tr('Akord brutto', 'Piecework, gross'),
+            value: formatPln(r.totalGrosze),
+            unit:
+                '${weldsCount(r.welds, en: en)} · ${pieceworkDiText(r, en: en)}',
+          ),
+          const SizedBox(height: 12),
+          for (final row in pieceworkRows(r, en: en))
+            _AmountRow(
+              key: ValueKey('piecework-row-${row.id}'),
+              label: row.label,
+              grosze: row.grosze,
+            ),
+          Divider(color: context.calcBorder, height: 16),
           _AmountRow(
-            key: ValueKey('piecework-row-${row.id}'),
-            label: row.label,
-            grosze: row.grosze,
+            key: const ValueKey('piecework-row-total'),
+            label: _tr('Razem (przed podatkiem)', 'Total (before tax)'),
+            grosze: r.totalGrosze,
+            strong: true,
           ),
-        const Divider(color: kBorder, height: 16),
-        _AmountRow(
-          key: const ValueKey('piecework-row-total'),
-          label: _tr('Razem (przed podatkiem)', 'Total (before tax)'),
-          grosze: r.totalGrosze,
-          strong: true,
-        ),
-        const SizedBox(height: 10),
-        _Tiles(children: [
-          FactTile(
-            key: const ValueKey('piecework-per-day'),
-            icon: Icons.today,
-            label: _tr('Średnio na dzień', 'Average per day'),
-            value: r.perDayGrosze == null ? '—' : formatPln(r.perDayGrosze!),
-            sub: '${_tr('dni z wpisami', 'days with entries')}: '
-                '${r.daysWorked}',
-          ),
-          FactTile(
-            key: const ValueKey('piecework-per-hour'),
-            icon: Icons.schedule,
-            label: _tr('Na godzinę', 'Per hour'),
-            value: perHour == null ? '—' : formatPln(perHour),
-            sub: hoursText(report, en: en) ??
-                _tr('wpisz godziny poniżej', 'enter the hours below'),
-          ),
-        ]),
-        if (cmp != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              cmp,
-              key: const ValueKey('piecework-hourly-compare'),
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: perHour! >= report.hourlyMinGrosze! ? kPass : kWarn,
+          const SizedBox(height: 10),
+          _Tiles(children: [
+            FactTile(
+              adaptToDark: true,
+              key: const ValueKey('piecework-per-day'),
+              icon: Icons.today,
+              label: _tr('Średnio na dzień', 'Average per day'),
+              value: r.perDayGrosze == null ? '—' : formatPln(r.perDayGrosze!),
+              sub: '${_tr('dni z wpisami', 'days with entries')}: '
+                  '${r.daysWorked}',
+            ),
+            FactTile(
+              adaptToDark: true,
+              key: const ValueKey('piecework-per-hour'),
+              icon: Icons.schedule,
+              label: _tr('Na godzinę', 'Per hour'),
+              value: perHour == null ? '—' : formatPln(perHour),
+              sub: hoursText(report, en: en) ??
+                  _tr('wpisz godziny poniżej', 'enter the hours below'),
+            ),
+          ]),
+          if (cmp != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                cmp,
+                key: const ValueKey('piecework-hourly-compare'),
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: perHour! >= report.hourlyMinGrosze!
+                      ? context.calcPass
+                      : context.calcWarn,
+                ),
               ),
             ),
-          ),
+        ],
         const SizedBox(height: 12),
-        QuoteNumberField(
-          key: ValueKey('piecework-hours-$_hoursField'),
+        _number(
+          id: 'piecework-hours-$_hoursField',
           label: _tr('Godziny w okresie (opcjonalnie)',
               'Hours in the period (optional)'),
           unit: 'h',
           value: _typedHours,
           allowEmpty: true,
           decimals: 1,
-          helper: _tr(
-              'Z karty pracy. Puste = „godzin dziennie" ze stawek × dni z wpisami.',
-              'From the timesheet. Empty = "hours per day" from the rates × days with entries.'),
+          helper: _welder == null
+              ? _tr(
+                  'Wpisz sumę roboczogodzin całej brygady. Nie używamy indywidualnej dniówki.',
+                  'Enter total person-hours for the whole crew. Individual hours per day do not apply.')
+              : _tr(
+                  'Z karty pracy. Puste = „godzin dziennie" ze stawek × dni z wpisami.',
+                  'From the timesheet. Empty = "hours per day" from the rates × days with entries.'),
           validate: (x) => x != null && x <= 0
               ? _tr('Wpisz liczbę większą od zera', 'Enter a number above zero')
               : null,
@@ -603,7 +711,8 @@ class _PieceworkPageState extends State<_PieceworkBody> {
         for (final n in notes)
           Padding(
             padding: const EdgeInsets.only(top: 6),
-            child: Text(n, style: const TextStyle(fontSize: 12, color: kWarn)),
+            child: Text(n,
+                style: TextStyle(fontSize: 12, color: context.calcWarn)),
           ),
       ],
     );
@@ -619,7 +728,8 @@ class _PieceworkPageState extends State<_PieceworkBody> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           QuoteNotice(
-            color: kFail,
+            adaptToDark: true,
+            color: context.calcFail,
             icon: Icons.report_problem_outlined,
             text: _tr(
                 'Pominięte — brak wymiaru (OD): ${weldsCount(list.length, en: en)}. '
@@ -635,12 +745,12 @@ class _PieceworkPageState extends State<_PieceworkBody> {
               child: Text(
                 '• ${skippedWeldLine(e)}',
                 key: ValueKey('piecework-skipped-${e.id}'),
-                style: const TextStyle(fontSize: 12.5, color: kText),
+                style: TextStyle(fontSize: 12.5, color: context.calcText),
               ),
             ),
           if (list.length > shown)
             Text('… +${list.length - shown}',
-                style: const TextStyle(fontSize: 12.5, color: kTextSec)),
+                style: TextStyle(fontSize: 12.5, color: context.calcTextSec)),
           const SizedBox(height: 8),
           OutlinedButton.icon(
             key: const ValueKey('piecework-fix-journal'),
@@ -666,8 +776,8 @@ class _PieceworkPageState extends State<_PieceworkBody> {
 
   Widget _pct(String key, String label, int bp, ValueChanged<int> onBp,
           {double max = 1000, String? helper}) =>
-      QuoteNumberField(
-        key: ValueKey(key),
+      _number(
+        id: key,
         label: label,
         unit: '%',
         value: bp / 100,
@@ -691,13 +801,16 @@ class _PieceworkPageState extends State<_PieceworkBody> {
   Widget _sub(String text) => Padding(
         padding: const EdgeInsets.only(top: 14, bottom: 8),
         child: Text(text,
-            style: const TextStyle(
-                fontSize: 13, fontWeight: FontWeight.w800, color: kText)),
+            style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: context.calcText)),
       );
 
   Widget _ratesSection(bool en) {
     final r = _rates;
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('piecework-rates'),
       title: _tr('Stawki', 'Rates'),
       subtitle: _tr(
@@ -706,8 +819,9 @@ class _PieceworkPageState extends State<_PieceworkBody> {
       children: [
         if (_ratesReadFailed)
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('piecework-rates-read-failed'),
-            color: kFail,
+            color: context.calcFail,
             text: _tr(
                 'Nie udało się odczytać zapisanych stawek. Widać wartości '
                     'domyślne; przy zmianie spróbujemy zachować poprzedni zapis.',
@@ -716,8 +830,9 @@ class _PieceworkPageState extends State<_PieceworkBody> {
           )
         else if (_ratesDamaged)
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('piecework-rates-damaged'),
-            color: kFail,
+            color: context.calcFail,
             text: _tr(
                 'Zapisane stawki były uszkodzone — nieczytelne pola wróciły do '
                     'wartości domyślnych. Surowy zapis trafi pod '
@@ -728,13 +843,15 @@ class _PieceworkPageState extends State<_PieceworkBody> {
           ),
         if (_ratesSaving)
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('piecework-rates-saving'),
             text: _tr('Zapisywanie stawek…', 'Saving rates…'),
           ),
         if (_ratesSaveFailed) ...[
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('piecework-rates-save-failed'),
-            color: kFail,
+            color: context.calcFail,
             text: _tr(
                 'Nie udało się zapisać stawek. Wynik używa bieżących, '
                     'niezapisanych kwot. Ponów zapis przed rozliczeniem.',
@@ -768,14 +885,14 @@ class _PieceworkPageState extends State<_PieceworkBody> {
           ],
         ),
         const SizedBox(height: 12),
-        QuoteNumberField(
-          key: ValueKey('piecework-rate-${r.mode.code}'),
+        _number(
+          id: 'piecework-rate-${r.mode.code}',
           label: _tr('Stawka', 'Rate'),
           unit: pieceworkRateUnit(r.mode, en: en),
           value: r.rateGrosze / 100,
           validate: (x) =>
-              x != null && (x < 0 || toGrosze(x) > kPieceworkMaxRateGrosze)
-                  ? _tr('Wpisz kwotę od 0', 'Enter an amount from 0')
+              x != null && (x < 0 || x > kPieceworkMaxRateGrosze / 100)
+                  ? _tr('Od 0 do 100 000 zł', 'From 0 to 100,000 zł')
                   : null,
           onChanged: (x) {
             if (x == null || x < 0) return;
@@ -831,8 +948,8 @@ class _PieceworkPageState extends State<_PieceworkBody> {
         if (r.wallRule != WallRule.none) ...[
           const SizedBox(height: 10),
           if (r.wallRule == WallRule.mm) ...[
-            QuoteNumberField(
-              key: const ValueKey('piecework-wall-mm-value'),
+            _number(
+              id: 'piecework-wall-mm-value',
               label: _tr('Ścianka od', 'Wall from'),
               unit: 'mm',
               value: r.wallMm,
@@ -874,7 +991,7 @@ class _PieceworkPageState extends State<_PieceworkBody> {
           subtitle: Text(
             _tr('Za każdą naprawę (R1, R2…) % wartości spoiny.',
                 'For each repair (R1, R2…) a % of the weld value.'),
-            style: const TextStyle(fontSize: 12, color: kTextMut),
+            style: TextStyle(fontSize: 12, color: context.calcTextMut),
           ),
           value: r.repairPaid,
           onChanged: (x) => _setRates(r.copyWith(repairPaid: x)),
@@ -883,8 +1000,8 @@ class _PieceworkPageState extends State<_PieceworkBody> {
           _pct('piecework-repair-pct', _tr('Za naprawę', 'Per repair'),
               r.repairBp, (v) => _setRates(r.copyWith(repairBp: v))),
         _sub(_tr('Dzień pracy', 'Working day')),
-        QuoteNumberField(
-          key: const ValueKey('piecework-min-day'),
+        _number(
+          id: 'piecework-min-day',
           label:
               _tr('Minimum dzienne (opcjonalnie)', 'Daily minimum (optional)'),
           unit: 'zł',
@@ -896,8 +1013,8 @@ class _PieceworkPageState extends State<_PieceworkBody> {
               'A day with welds below the minimum is topped up. One welder '
                   'only.'),
           validate: (x) =>
-              x != null && (x < 0 || toGrosze(x) > kPieceworkMaxRateGrosze)
-                  ? _tr('Wpisz kwotę od 0', 'Enter an amount from 0')
+              x != null && (x < 0 || x > kPieceworkMaxRateGrosze / 100)
+                  ? _tr('Od 0 do 100 000 zł', 'From 0 to 100,000 zł')
                   : null,
           onChanged: (x) {
             if (x == null) {
@@ -910,8 +1027,8 @@ class _PieceworkPageState extends State<_PieceworkBody> {
           },
         ),
         const SizedBox(height: 10),
-        QuoteNumberField(
-          key: const ValueKey('piecework-hpd'),
+        _number(
+          id: 'piecework-hpd',
           label:
               _tr('Godzin dziennie (opcjonalnie)', 'Hours per day (optional)'),
           unit: 'h',
@@ -939,16 +1056,20 @@ class _PieceworkPageState extends State<_PieceworkBody> {
   // ─── Udostępnianie ─────────────────────────────────────────────────────
 
   Widget _shareSection(PieceworkReport report, bool en) => QuoteSection(
+        adaptToDark: true,
         title: _tr('Zestawienie', 'Summary'),
         subtitle: _tr(
             'Do sprawdzenia rozliczenia z firmą. PDF zawiera listę spoina po spoinie.',
             'To check the settlement with the company. The PDF lists every weld.'),
         children: [
+          if (_invalid.isNotEmpty) ...[_fixInput(), const SizedBox(height: 10)],
           OutlinedButton.icon(
             key: const ValueKey('piecework-share-text'),
             style: OutlinedButton.styleFrom(
                 minimumSize: const Size.fromHeight(kMinTapTarget)),
-            onPressed: () => unawaited(_shareText(report)),
+            onPressed: _invalid.isNotEmpty || _exporting
+                ? null
+                : () => unawaited(_shareText(report)),
             icon: const Icon(Icons.sms_outlined),
             label: Text(_tr('Wyślij tekstem (SMS, WhatsApp)',
                 'Send as text (SMS, WhatsApp)')),
@@ -958,7 +1079,9 @@ class _PieceworkPageState extends State<_PieceworkBody> {
             key: const ValueKey('piecework-share-pdf'),
             style: OutlinedButton.styleFrom(
                 minimumSize: const Size.fromHeight(kMinTapTarget)),
-            onPressed: _exporting ? null : () => unawaited(_sharePdf(report)),
+            onPressed: _invalid.isNotEmpty || _exporting
+                ? null
+                : () => unawaited(_sharePdf(report)),
             icon: _exporting
                 ? const SizedBox(
                     width: 18,
@@ -993,10 +1116,10 @@ class _TotalReadout extends StatelessWidget {
       children: [
         Text(
           label.toUpperCase(),
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w700,
-            color: kTextMut,
+            color: context.calcTextMut,
             letterSpacing: 1.4,
           ),
         ),
@@ -1012,12 +1135,12 @@ class _TotalReadout extends StatelessWidget {
               child: Text(
                 value,
                 maxLines: 1,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 36,
                   height: 1.0,
                   fontWeight: FontWeight.w700,
                   letterSpacing: -0.5,
-                  color: kArc,
+                  color: context.calcArc,
                   fontFeatures: [
                     FontFeature.tabularFigures(),
                     FontFeature.slashedZero(),
@@ -1030,10 +1153,10 @@ class _TotalReadout extends StatelessWidget {
         const SizedBox(height: 4),
         Text(
           unit.toUpperCase(),
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w600,
-            color: kTextMut,
+            color: context.calcTextMut,
             letterSpacing: 1.2,
           ),
         ),
@@ -1042,7 +1165,7 @@ class _TotalReadout extends StatelessWidget {
           height: 2,
           decoration: BoxDecoration(
             gradient: LinearGradient(
-              colors: [kArc, kArc.withValues(alpha: 0)],
+              colors: [context.calcArc, context.calcArc.withValues(alpha: 0)],
             ),
           ),
         ),
@@ -1085,7 +1208,7 @@ class _AmountRow extends StatelessWidget {
                       style: TextStyle(
                         fontSize: strong ? 15 : 13.5,
                         fontWeight: strong ? FontWeight.w700 : FontWeight.w500,
-                        color: strong ? kText : kTextSec,
+                        color: strong ? context.calcText : context.calcTextSec,
                       )),
                 ),
                 const SizedBox(width: 8),
@@ -1100,7 +1223,7 @@ class _AmountRow extends StatelessWidget {
                       style: TextStyle(
                         fontSize: strong ? 16 : 14,
                         fontWeight: strong ? FontWeight.w800 : FontWeight.w600,
-                        color: strong ? kArc : kText,
+                        color: strong ? context.calcArc : context.calcText,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),

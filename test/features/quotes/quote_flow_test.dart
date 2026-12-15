@@ -2,7 +2,6 @@
 // „moje stawki" i przepływ na ekranie: nowa wycena → spoina → zapis.
 
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -78,8 +77,108 @@ WeldQuote _sample({String id = 'q1', String number = 'WYC/2026/001'}) =>
       updatedAt: DateTime(2026, 10, 1).millisecondsSinceEpoch,
     );
 
+class _FailedSave extends WeldQuoteDao {
+  @override
+  Future<WeldQuote> save(WeldQuote q) async => throw StateError('test');
+}
+
 void main() {
   useTestDatabase();
+
+  testWidgets('Zużycie i lista zakupów na 320 dp z tekstem 150%',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 740);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final quote = _sample();
+    await tester.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(
+            home: Scaffold(
+                body: QuoteSummaryTab(
+                    quote: quote,
+                    result: computeQuote(quote),
+                    settings: const QuoteSettings(),
+                    beforeExport: () async {},
+                    onChanged: (_) {})))));
+    await tester.pumpAndSettle();
+    for (final key in ['quote-consumption', 'share-shopping', 'pdf-client']) {
+      final target = find.byKey(ValueKey(key));
+      await tester.scrollUntilVisible(target, 260,
+          scrollable: find.byType(Scrollable).first);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+  });
+  testWidgets(
+      'Filtry sumują tylko widoczne wyceny i rozpoznają numer oraz polskie litery',
+      (tester) async {
+    tester.view.physicalSize = const Size(540, 1300);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final one = _sample().copyWith(client: 'Śląsk Łódź');
+    final two = _sample(id: 'q2', number: 'WYC/2026/002')
+        .copyWith(status: QuoteStatus.accepted);
+    await tester.runAsync(() async {
+      await (await AppDatabase.get()).delete('weld_quotes');
+      await WeldQuoteDao().save(one);
+      await WeldQuoteDao().save(two);
+    });
+    await tester.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: const MaterialApp(home: QuoteListPage())));
+    await _settle(tester);
+    await tester.pumpAndSettle();
+    final search = find.byKey(const ValueKey('quote-search'));
+    await tester.enterText(search, 'lodz slask wyc2026001');
+    await tester.pumpAndSettle();
+    expect(find.text('Śląsk Łódź'), findsOneWidget);
+    expect(find.text(two.client), findsNothing);
+    expect(
+        find.text(
+            'Wyświetlono 1 z 2 · ${formatPln(computeQuote(one).netGrosze)} netto'),
+        findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('filter-ACCEPTED')));
+    await tester.pumpAndSettle();
+    expect(find.text('Brak pasujących wycen'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('quote-clear-search')));
+    await tester.pumpAndSettle();
+    expect(find.text(two.client), findsOneWidget);
+    expect(find.text('Śląsk Łódź'), findsNothing);
+  });
+  testWidgets('Błąd zapisu po edycji blokuje wysłanie niezapisanej ceny',
+      (tester) async {
+    tester.view.physicalSize = const Size(900, 6000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var requests = 0;
+    const channel = MethodChannel('dev.fluttercommunity.plus/share');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      requests++;
+      return 'test';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(
+            home: QuoteEditPage(
+                quote: _sample(),
+                dao: _FailedSave(),
+                settings: const QuoteSettings(),
+                initialTab: 0))));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.byKey(const ValueKey('quote-title')), 'Nowy tytuł');
+    await tester.tap(find.byKey(const ValueKey('quote-total-bar')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('share-text')));
+    await tester.pumpAndSettle();
+    expect(requests, 0);
+    expect(find.textContaining('Nie potwierdzono zapisu'), findsOneWidget);
+  });
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
@@ -103,7 +202,9 @@ void main() {
       final changes = <QuoteStatus>[];
       await tester.pumpWidget(AppLanguageScope(
         controller: AppLanguageController(AppLanguage.pl),
-        child: MaterialApp(home: Scaffold(body: QuoteSummaryTab(
+        child: MaterialApp(
+            home: Scaffold(
+                body: QuoteSummaryTab(
           quote: quote,
           result: computeQuote(quote),
           settings: const QuoteSettings(),
@@ -253,12 +354,24 @@ void main() {
 
   test('tekst oferty ujmuje również koszt starszej pozycji bez opisu', () {
     final quote = _sample().copyWith(joints: [], extras: const [
-      QuoteExtra(id: 'e', quantity: 0.125, unit: 'h', unitPrice: 8.04, withMarkup: false),
+      QuoteExtra(
+          id: 'e',
+          quantity: 0.125,
+          unit: 'h',
+          unitPrice: 8.04,
+          withMarkup: false),
     ]);
     for (final en in [false, true]) {
-      final text = buildQuoteShareText(quote: quote, result: computeQuote(quote),
-          settings: const QuoteSettings(), en: en);
-      expect(text, contains(en ? 'Additional item — 0.125 h' : 'Pozycja dodatkowa — 0,125 h'));
+      final text = buildQuoteShareText(
+          quote: quote,
+          result: computeQuote(quote),
+          settings: const QuoteSettings(),
+          en: en);
+      expect(
+          text,
+          contains(en
+              ? 'Additional item — 0.125 h'
+              : 'Pozycja dodatkowa — 0,125 h'));
       expect(text, contains(formatPln(101)));
       expect(text, contains(formatPln(124)));
     }
@@ -335,7 +448,9 @@ void main() {
     expect(find.textContaining('4 spoin'), findsOneWidget);
   });
 
-  testWidgets('praca rozliczana w części godziny zachowuje ilość po ponownej edycji', (tester) async {
+  testWidgets(
+      'praca rozliczana w części godziny zachowuje ilość po ponownej edycji',
+      (tester) async {
     tester.view.physicalSize = const Size(780, 1600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);

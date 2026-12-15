@@ -45,11 +45,14 @@ import 'dart:convert';
 
 import '../../data/pipe_schedules.dart';
 import '../../utils/decimal_parse.dart';
+import '../../utils/decimal_math.dart';
 import '../progress/progress_filter.dart' show DayRange;
-import '../progress/progress_report.dart' show dayLabel, progressNum, weldsCount;
+import '../progress/progress_report.dart'
+    show dayLabel, progressNum, weldsCount;
 import '../progress/weld_progress.dart' show weldDiameterInches;
 import '../progress/work_calendar.dart';
-import '../quotes/quote_calculator.dart' show formatPln, npsInchesForOd;
+import '../quotes/quote_calculator.dart'
+    show formatPln, npsInchesForOd, toGrosze;
 import '../weld_journal/weld_dates.dart' show isoDate;
 import '../weld_journal/weld_entry.dart';
 
@@ -79,7 +82,7 @@ String bpText(int bp, {required bool en}) =>
     '${progressNum(bp / 100, en: en, decimals: 2)}%';
 
 /// Punkty bazowe z procentu (12,5 → 1250), zaokrąglone.
-int bpFromPct(double pct) => pct.isFinite ? (pct * 100).round() : 0;
+int bpFromPct(double pct) => toGrosze(pct);
 
 // ─── Stawki ───────────────────────────────────────────────────────────────
 
@@ -306,7 +309,11 @@ PieceworkRatesDecode decodePieceworkRates(String? raw) {
   int intOf(String k, int def, int max) {
     if (!has(k)) return def;
     final v = map[k];
-    if (v is num && v.isFinite && v == v.roundToDouble() && v >= 0 && v <= max) {
+    if (v is num &&
+        v.isFinite &&
+        v == v.roundToDouble() &&
+        v >= 0 &&
+        v <= max) {
       return v.toInt();
     }
     intact = false;
@@ -316,7 +323,11 @@ PieceworkRatesDecode decodePieceworkRates(String? raw) {
   int? intOrNull(String k, int max) {
     if (!has(k) || map[k] == null) return null;
     final v = map[k];
-    if (v is num && v.isFinite && v == v.roundToDouble() && v >= 0 && v <= max) {
+    if (v is num &&
+        v.isFinite &&
+        v == v.roundToDouble() &&
+        v >= 0 &&
+        v <= max) {
       return v.toInt();
     }
     intact = false;
@@ -889,9 +900,7 @@ PieceworkResult computePiecework({
       continue;
     }
     if (!range.contains(day)) {
-      if (todayDay != null &&
-          day.isAfter(range.to) &&
-          day.isAfter(todayDay)) {
+      if (todayDay != null && day.isAfter(range.to) && day.isAfter(todayDay)) {
         future++;
       }
       continue;
@@ -977,9 +986,8 @@ PieceworkResult computePiecework({
     undatedWelds: undated,
     unstampedWelds: unstamped,
     futureWelds: future,
-    minDayBlockedDays: min == null
-        ? const []
-        : (skippedByDay.keys.toList()..sort()),
+    minDayBlockedDays:
+        min == null ? const [] : (skippedByDay.keys.toList()..sort()),
   );
 }
 
@@ -1006,7 +1014,9 @@ _WeldAmounts _wholeWeld(WeldEntry e, PieceworkRates rates, double? inches) {
     posG,
     wallG,
     rejected ? pctOfGrosze(value, rates.rejectBp) : 0,
-    rates.repairPaid ? e.repairs.length * pctOfGrosze(value, rates.repairBp) : 0,
+    rates.repairPaid
+        ? e.repairs.length * pctOfGrosze(value, rates.repairBp)
+        : 0,
   );
 }
 
@@ -1042,7 +1052,8 @@ PieceworkHours pieceworkHours({
     return PieceworkHours(typed, PieceworkHoursSource.typed);
   }
   if (perDay != null && perDay.isFinite && perDay > 0 && days > 0) {
-    return PieceworkHours(perDay * days, PieceworkHoursSource.perDay);
+    return PieceworkHours(
+        decimalProduct(perDay, days.toDouble()), PieceworkHoursSource.perDay);
   }
   return PieceworkHours.none;
 }
@@ -1050,7 +1061,15 @@ PieceworkHours pieceworkHours({
 /// Zarobek na godzinę w groszach (połówka od zera) albo null bez godzin.
 int? pieceworkPerHour(int totalGrosze, double? hours) {
   if (hours == null || !hours.isFinite || hours <= 0) return null;
-  return roundGrosze(totalGrosze / hours);
+  // The entered hours are decimal. A floating-point quotient such as
+  // 21 / 0.56 falls just below the exact 37.5-cent rounding boundary.
+  final (coefficient, places) = decimalComponents(hours);
+  final ten = BigInt.from(10);
+  final unit = places < 0 ? coefficient * ten.pow(-places) : coefficient;
+  final amount = BigInt.from(totalGrosze).abs() *
+      (places > 0 ? ten.pow(places) : BigInt.one);
+  final rounded = (amount + unit ~/ BigInt.two) ~/ unit;
+  return (totalGrosze < 0 ? -rounded : rounded).toInt();
 }
 
 // ─── Raport ───────────────────────────────────────────────────────────────
@@ -1146,7 +1165,9 @@ String pieceworkDiText(PieceworkResult r, {required bool en}) {
   final measured = r.lines.where((line) => line.weldDi != null).length;
   if (measured == 0) return en ? 'DI unknown (no OD)' : 'DI nieznane (brak OD)';
   if (measured == r.welds) return sum;
-  return en ? '$sum ($measured of ${r.welds} welds)' : '$sum ($measured z ${r.welds} spoin)';
+  return en
+      ? '$sum ($measured of ${r.welds} welds)'
+      : '$sum ($measured z ${r.welds} spoin)';
 }
 
 /// Wiersz rozbicia kwoty.
@@ -1172,7 +1193,9 @@ List<PieceworkRow> pieceworkRows(PieceworkResult r, {required bool en}) {
         ? 'Base: ${pieceworkDiText(r, en: en)} × $rate'
         : 'Podstawa: ${pieceworkDiText(r, en: en)} × $rate',
     PieceworkMode.weld => r.sharedWelds == 0
-        ? (en ? 'Base: ${welds(r.welds)} × $rate' : 'Podstawa: ${welds(r.welds)} × $rate')
+        ? (en
+            ? 'Base: ${welds(r.welds)} × $rate'
+            : 'Podstawa: ${welds(r.welds)} × $rate')
         : (en
             ? 'Base: share ${progressNum(r.weldsShare, en: en, decimals: 2)} of ${welds(r.welds)} × $rate'
             : 'Podstawa: udział ${progressNum(r.weldsShare, en: en, decimals: 2)} z ${welds(r.welds)} × $rate'),
@@ -1376,7 +1399,8 @@ String buildPieceworkText(PieceworkReport report, {required bool en}) {
     ..writeln(
         '${report.title(en: en).toUpperCase()} — ${report.periodText(en: en)}')
     ..writeln('${en ? 'Welder' : 'Spawacz'}: ${report.welderText(en: en)}')
-    ..writeln('${en ? 'Rate' : 'Stawka'}: ${pieceworkRateText(r.rates, en: en)}')
+    ..writeln(
+        '${en ? 'Rate' : 'Stawka'}: ${pieceworkRateText(r.rates, en: en)}')
     ..writeln('${en ? 'Welds' : 'Spoiny'}: ${weldsCount(r.welds, en: en)} · '
         '${pieceworkDiText(r, en: en)} · '
         '${en ? 'days with entries' : 'dni z wpisami'}: ${r.daysWorked}')
@@ -1423,7 +1447,8 @@ String buildPieceworkText(PieceworkReport report, {required bool en}) {
   String two(int v) => v.toString().padLeft(2, '0');
   b
     ..writeln()
-    ..write('Fitter Welder Pro · ${isoDate(g)} ${two(g.hour)}:${two(g.minute)} · '
+    ..write(
+        'Fitter Welder Pro · ${isoDate(g)} ${two(g.hour)}:${two(g.minute)} · '
         '${en ? 'from the weld journal' : 'z dziennika spoin'}');
   return b.toString();
 }

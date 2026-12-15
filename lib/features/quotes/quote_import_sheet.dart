@@ -10,6 +10,7 @@ import '../../widgets/account_session_popup.dart';
 import '../../widgets/workshop_app_bar.dart';
 import '../../widgets/workspace_body.dart';
 import 'package:flutter/material.dart';
+import '../../widgets/workshop_calculation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../database/iso_scan_dao.dart';
@@ -167,8 +168,9 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
         // Uszkodzony odczyt — na liście, ale nie do otwarcia.
       }
     }
-    final label =
-        scan == null ? (r.name ?? '') : scanImportLabel(scan, fallbackName: r.name);
+    final label = scan == null
+        ? (r.name ?? '')
+        : scanImportLabel(scan, fallbackName: r.name);
     return _ScanItem(r, scan, label);
   }
 
@@ -264,8 +266,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
       _plan = null;
     });
     try {
-      final list =
-          await (widget.loadCutProjects ?? loadCutProjectsForImport)();
+      final list = await (widget.loadCutProjects ?? loadCutProjectsForImport)();
       if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _cutProjects = [for (final p in list) _cutItem(p)];
@@ -324,8 +325,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     );
     _cutWelds = res;
     final plan = planQuoteImport(res.welds,
-        defaultPosition: _defaultPosition,
-        stainless: _cutStainless(item.data));
+        defaultPosition: _defaultPosition, stainless: _cutStainless(item.data));
     final label = cutImportLabel(item.data.project, english: _en);
     _setPlan(
       plan,
@@ -412,7 +412,8 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
           context.tr(pl: 'Zapisane skany ISO', en: 'Stored ISO scans'),
         _Stage.journal => context.tr(pl: 'Dziennik spoin', en: 'Weld journal'),
         _Stage.cut => context.tr(pl: 'Projekty CUT', en: 'CUT projects'),
-        _Stage.preview => context.tr(pl: 'Podgląd importu', en: 'Import preview'),
+        _Stage.preview =>
+          context.tr(pl: 'Podgląd importu', en: 'Import preview'),
       };
 
   Widget _sourceTile({
@@ -425,10 +426,10 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
       Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: Material(
-          color: kCard,
+          color: context.calcCard,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
-            side: const BorderSide(color: kBorder),
+            side: BorderSide(color: context.calcBorder),
           ),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
@@ -445,10 +446,10 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
                       height: 44,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: kArc.withValues(alpha: 0.12),
+                        color: context.calcArc.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: Icon(icon, color: kArc),
+                      child: Icon(icon, color: context.calcArc),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -460,12 +461,14 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
                                   fontWeight: FontWeight.w700, fontSize: 15.5)),
                           const SizedBox(height: 2),
                           Text(subtitle,
-                              style: const TextStyle(
-                                  fontSize: 12.5, color: kTextSec, height: 1.35)),
+                              style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: context.calcTextSec,
+                                  height: 1.35)),
                         ],
                       ),
                     ),
-                    const Icon(Icons.chevron_right, color: kTextMut),
+                    Icon(Icons.chevron_right, color: context.calcTextMut),
                   ],
                 ),
               ),
@@ -486,7 +489,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
                 en: 'Welds you already have in the app go into the quote as '
                     'items — grouped by joint type, size and position. You see '
                     'a preview first and untick what is not part of the job.'),
-            style: const TextStyle(color: kTextSec, height: 1.45),
+            style: TextStyle(color: context.calcTextSec, height: 1.45),
           ),
         ),
         _sourceTile(
@@ -532,12 +535,13 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
               en: 'There are no CUT projects. Build a route of pipe pieces '
                   'and fittings in the Cut list module — the project shows '
                   'up here.'),
-          style: const TextStyle(color: kTextSec, height: 1.45),
+          style: TextStyle(color: context.calcTextSec, height: 1.45),
         ),
       ];
     }
     return [
       QuoteSection(
+        adaptToDark: true,
         title: context.tr(
             pl: 'Wybierz projekt (ostatnio zmieniane na górze)',
             en: 'Pick a project (last changed first)'),
@@ -562,7 +566,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
       contentPadding: EdgeInsets.zero,
       minVerticalPadding: 10,
       enabled: !empty && !item.broken,
-      leading: const Icon(Icons.content_cut, color: kArc),
+      leading: Icon(Icons.content_cut, color: context.calcArc),
       title: Text(title),
       subtitle: Text(
         [
@@ -575,16 +579,17 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
             context.tr(pl: 'brak odcinków', en: 'no pipe pieces')
           else ...[
             context.tr(
-                pl: 'spoiny: ${item.weldCount}', en: 'welds: ${item.weldCount}'),
+                pl: 'spoiny: ${item.weldCount}',
+                en: 'welds: ${item.weldCount}'),
             if (item.checkCount > 0)
               context.tr(
                   pl: 'do sprawdzenia: ${item.checkCount}',
                   en: 'to check: ${item.checkCount}'),
           ],
         ].join('  ·  '),
-        style: const TextStyle(fontSize: 12, color: kTextMut),
+        style: TextStyle(fontSize: 12, color: context.calcTextMut),
       ),
-      trailing: const Icon(Icons.chevron_right, color: kTextMut),
+      trailing: Icon(Icons.chevron_right, color: context.calcTextMut),
       onTap: () => _pickCut(item),
     );
   }
@@ -608,24 +613,28 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
         padding: const EdgeInsets.only(bottom: 10),
         child: Text(
           '$_label  ·  ${_date(p.updatedAt)}',
-          style: const TextStyle(
-              fontWeight: FontWeight.w700, color: kTextSec, fontSize: 13),
+          style: TextStyle(
+              fontWeight: FontWeight.w700,
+              color: context.calcTextSec,
+              fontSize: 13),
         ),
       ),
       if (mismatch)
         QuoteNotice(
+          adaptToDark: true,
           key: const ValueKey('import-cut-material'),
           icon: Icons.science_outlined,
           text: context.tr(
               pl: 'Projekt CUT: ${projectSs ? 'stal nierdzewna (SS)' : 'stal '
-                  'węglowa (CS)'}, a wycena: ${material.labelPl}. Stopiwo i '
+                      'węglowa (CS)'}, a wycena: ${material.labelPl}. Stopiwo i '
                   'czas liczą się z materiału wyceny — sprawdź go.',
               en: 'CUT project: ${projectSs ? 'stainless steel (SS)' : 'carbon '
-                  'steel (CS)'}, but the quote: ${material.labelEn}. Filler '
+                      'steel (CS)'}, but the quote: ${material.labelEn}. Filler '
                   'metal and time follow the quote material — check it.'),
         ),
       if (res.flangeEnds > 0 || res.valveEnds > 0)
         QuoteSection(
+          adaptToDark: true,
           key: const ValueKey('import-cut-joints'),
           title: context.tr(pl: 'Kołnierze i zawory', en: 'Flanges and valves'),
           subtitle: context.tr(
@@ -787,6 +796,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     ];
     return [
       QuoteSection(
+        adaptToDark: true,
         key: const ValueKey('import-cut-assumptions'),
         title: context.tr(
             pl: 'Założenia liczenia spoin', en: 'How welds are counted'),
@@ -797,12 +807,15 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('•  ',
-                      style: TextStyle(color: kTextSec, height: 1.4)),
+                  Text('•  ',
+                      style:
+                          TextStyle(color: context.calcTextSec, height: 1.4)),
                   Expanded(
                     child: Text(r,
-                        style: const TextStyle(
-                            fontSize: 12.5, color: kTextSec, height: 1.4)),
+                        style: TextStyle(
+                            fontSize: 12.5,
+                            color: context.calcTextSec,
+                            height: 1.4)),
                   ),
                 ],
               ),
@@ -821,12 +834,13 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
                   'ISO — odczyt zapisze się sam i wróci tutaj.',
               en: 'There are no stored scans. Scan an isometric in the ISO '
                   'scanner — the reading is stored and shows up here.'),
-          style: const TextStyle(color: kTextSec, height: 1.45),
+          style: TextStyle(color: context.calcTextSec, height: 1.45),
         ),
       ];
     }
     return [
       QuoteSection(
+        adaptToDark: true,
         title: context.tr(
             pl: 'Wybierz odczyt (najnowsze na górze)',
             en: 'Pick a reading (newest first)'),
@@ -837,7 +851,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
               contentPadding: EdgeInsets.zero,
               minVerticalPadding: 10,
               enabled: item.scan != null,
-              leading: const Icon(Icons.history, color: kArc),
+              leading: Icon(Icons.history, color: context.calcArc),
               title: Text(item.label.isEmpty
                   ? context.tr(pl: 'Skan bez nazwy', en: 'Unnamed scan')
                   : item.label),
@@ -850,9 +864,9 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
                   if (item.scan == null)
                     context.tr(pl: 'uszkodzony odczyt', en: 'damaged reading'),
                 ].join('  ·  '),
-                style: const TextStyle(fontSize: 12, color: kTextMut),
+                style: TextStyle(fontSize: 12, color: context.calcTextMut),
               ),
-              trailing: const Icon(Icons.chevron_right, color: kTextMut),
+              trailing: Icon(Icons.chevron_right, color: context.calcTextMut),
               onTap: () => _pickScan(item),
             ),
         ],
@@ -872,7 +886,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
                   'albo z mapy spoin skanu ISO.',
               en: 'The weld journal is empty. Welds get there by hand or from '
                   'the weld map of an ISO scan.'),
-          style: const TextStyle(color: kTextSec, height: 1.45),
+          style: TextStyle(color: context.calcTextSec, height: 1.45),
         ),
       ];
     }
@@ -887,6 +901,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
         labelText: l, isDense: true, border: const OutlineInputBorder());
     return [
       QuoteSection(
+        adaptToDark: true,
         title: context.tr(pl: 'Zakres z dziennika', en: 'Journal scope'),
         children: [
           DropdownButtonFormField<String>(
@@ -954,7 +969,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
                       'dokończenia pakietu.',
                   en: 'No weld date and no welder stamp — e.g. a quote to '
                       'finish a package.'),
-              style: const TextStyle(fontSize: 12, color: kTextMut),
+              style: TextStyle(fontSize: 12, color: context.calcTextMut),
             ),
           ),
         ],
@@ -968,9 +983,8 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     final selectedGroups =
         plan.groups.where((g) => _selected.contains(g.key)).toList();
     final selectedWelds = selectedGroups.fold(0, (a, g) => a + g.count);
-    final noSize = plan.skipped
-        .where((s) => s.reason == ImportSkipReason.noSize)
-        .toList();
+    final noSize =
+        plan.skipped.where((s) => s.reason == ImportSkipReason.noSize).toList();
     final badSize = plan.skipped
         .where((s) => s.reason == ImportSkipReason.badSize)
         .toList();
@@ -988,12 +1002,15 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
           padding: const EdgeInsets.only(bottom: 10),
           child: Text(
             '$_label  ·  ${_date(_scan!.record.createdAt)}',
-            style: const TextStyle(
-                fontWeight: FontWeight.w700, color: kTextSec, fontSize: 13),
+            style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: context.calcTextSec,
+                fontSize: 13),
           ),
         ),
       if (plan.isEmpty)
         QuoteNotice(
+          adaptToDark: true,
           text: context.tr(
               pl: 'W tym źródle nie ma spoin.',
               en: 'There are no welds in this source.'),
@@ -1010,11 +1027,13 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
                     'items ($selectedWelds of ${plan.weldCount} welds). Item '
                     'label: "$_label".'),
             key: const ValueKey('import-summary'),
-            style: const TextStyle(fontSize: 13, color: kTextSec, height: 1.4),
+            style: TextStyle(
+                fontSize: 13, color: context.calcTextSec, height: 1.4),
           ),
         ),
         if (noSize.isNotEmpty)
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('import-skipped'),
             icon: Icons.straighten,
             text: context.tr(
@@ -1029,8 +1048,9 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
           ),
         if (badSize.isNotEmpty)
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('import-bad-size'),
-            color: kFail,
+            color: context.calcFail,
             icon: Icons.error_outline,
             text: context.tr(
                 pl: 'Pominięte (wymiar poza zakresem): ${badSize.length} — '
@@ -1042,6 +1062,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
           ),
         if (flanges.isNotEmpty)
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('import-check-flanges'),
             icon: Icons.help_outline,
             text: context.tr(
@@ -1056,6 +1077,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
           ),
         if (valves.isNotEmpty)
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('import-check-valves'),
             icon: Icons.help_outline,
             text: context.tr(
@@ -1070,6 +1092,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
           ),
         if (untyped.isNotEmpty)
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('import-check-untyped'),
             icon: Icons.help_outline,
             text: context.tr(
@@ -1088,6 +1111,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
           ),
         if (openPorts.isNotEmpty)
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('import-check-open-ports'),
             icon: Icons.help_outline,
             text: context.tr(
@@ -1164,12 +1188,12 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
         .where((g) => _selected.contains(g.key))
         .fold(0, (a, g) => a + g.count);
     return Material(
-      color: kCard,
+      color: context.calcCard,
       child: SafeArea(
         top: false,
         child: Container(
-          decoration: const BoxDecoration(
-              border: Border(top: BorderSide(color: kBorder))),
+          decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: context.calcBorder))),
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
           child: FilledButton.icon(
             key: const ValueKey('import-confirm'),
@@ -1204,17 +1228,23 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
       ];
     } else if (_error != null) {
       children = [
-        QuoteNotice(text: _error!, color: kFail, icon: Icons.error_outline),
-        Align(alignment: Alignment.centerLeft, child: TextButton.icon(
-          onPressed: switch (_stage) {
-            _Stage.scans => _openScans,
-            _Stage.journal => _openJournal,
-            _Stage.cut => _openCut,
-            _ => _back,
-          },
-          icon: const Icon(Icons.refresh),
-          label: Text(context.tr(pl: 'Spróbuj ponownie', en: 'Try again')),
-        )),
+        QuoteNotice(
+            adaptToDark: true,
+            text: _error!,
+            color: context.calcFail,
+            icon: Icons.error_outline),
+        Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: switch (_stage) {
+                _Stage.scans => _openScans,
+                _Stage.journal => _openJournal,
+                _Stage.cut => _openCut,
+                _ => _back,
+              },
+              icon: const Icon(Icons.refresh),
+              label: Text(context.tr(pl: 'Spróbuj ponownie', en: 'Try again')),
+            )),
       ];
     } else {
       children = switch (_stage) {
@@ -1237,7 +1267,8 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
         if (!didPop) _back();
       },
       child: Scaffold(
-        appBar: workshopAppBar(context,
+        appBar: workshopAppBar(
+          context,
           leading: _stage == _Stage.source
               ? IconButton(
                   tooltip: context.tr(pl: 'Zamknij', en: 'Close'),
@@ -1252,7 +1283,8 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
                 ),
           title: Text(_title),
         ),
-        body: WorkspaceBody(child: ListView(
+        body: WorkspaceBody(
+            child: ListView(
           key: ValueKey(_stage),
           padding: EdgeInsets.fromLTRB(
               16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -1318,11 +1350,13 @@ class _GroupTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
-        color: kCard,
+        color: context.calcCard,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
           side: BorderSide(
-              color: selected ? kArc.withValues(alpha: 0.6) : kBorder),
+              color: selected
+                  ? context.calcArc.withValues(alpha: 0.6)
+                  : context.calcBorder),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -1335,7 +1369,7 @@ class _GroupTile extends StatelessWidget {
                 Checkbox(
                   value: selected,
                   onChanged: (v) => onSelected(v ?? false),
-                  activeColor: kArc,
+                  activeColor: context.calcArc,
                   checkColor: kOnArc,
                 ),
                 Padding(
@@ -1345,13 +1379,15 @@ class _GroupTile extends StatelessWidget {
                     height: 44,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color: (selected ? kArc : kTextMut)
+                      color: (selected ? context.calcArc : context.calcTextMut)
                           .withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Text('${g.count}×',
                         style: TextStyle(
-                            color: selected ? kArc : kTextMut,
+                            color: selected
+                                ? context.calcArc
+                                : context.calcTextMut,
                             fontWeight: FontWeight.w900,
                             fontSize: 15)),
                   ),
@@ -1367,8 +1403,8 @@ class _GroupTile extends StatelessWidget {
                             style: const TextStyle(
                                 fontWeight: FontWeight.w700, fontSize: 15)),
                         Text(jointSizeLabel(joint, en: en),
-                            style: const TextStyle(
-                                fontSize: 12.5, color: kTextSec)),
+                            style: TextStyle(
+                                fontSize: 12.5, color: context.calcTextSec)),
                         Text(
                           [
                             _positionShort(position, en: en),
@@ -1376,12 +1412,14 @@ class _GroupTile extends StatelessWidget {
                           ].join('  ·  '),
                           style: TextStyle(
                               fontSize: 12.5,
-                              color: changed ? kArc : kTextSec),
+                              color: changed
+                                  ? context.calcArc
+                                  : context.calcTextSec),
                         ),
                         if (where.isNotEmpty)
                           Text(where.join('  ·  '),
-                              style: const TextStyle(
-                                  fontSize: 12, color: kTextMut)),
+                              style: TextStyle(
+                                  fontSize: 12, color: context.calcTextMut)),
                         if (g.kindAssumedCount > 0)
                           Text(
                             context.tr(
@@ -1389,31 +1427,31 @@ class _GroupTile extends StatelessWidget {
                                     '— przyjęto doczołową',
                                 en: 'Joint type not marked (${g.kindAssumedCount}) '
                                     '— taken as butt weld'),
-                            style:
-                                const TextStyle(fontSize: 12, color: kWarn),
+                            style: TextStyle(
+                                fontSize: 12, color: context.calcWarn),
                           ),
                         if (g.kind == JointKind.branch && g.headerOdMm <= 0)
                           Text(
                             context.tr(
                                 pl: 'Rura główna nieznana — uzupełnij w pozycji',
                                 en: 'Header unknown — fill it in the item'),
-                            style:
-                                const TextStyle(fontSize: 12, color: kWarn),
+                            style: TextStyle(
+                                fontSize: 12, color: context.calcWarn),
                           ),
                         if (refs.isNotEmpty)
                           Text(refs,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  fontSize: 11.5, color: kTextMut)),
+                              style: TextStyle(
+                                  fontSize: 11.5, color: context.calcTextMut)),
                       ],
                     ),
                   ),
                 ),
                 PopupMenuButton<WeldPosition>(
-                  tooltip:
-                      context.tr(pl: 'Pozycja spawania', en: 'Welding position'),
-                  icon: const Icon(Icons.swap_vert, color: kTextSec),
+                  tooltip: context.tr(
+                      pl: 'Pozycja spawania', en: 'Welding position'),
+                  icon: Icon(Icons.swap_vert, color: context.calcTextSec),
                   onSelected: onPosition,
                   itemBuilder: (_) => [
                     for (final p in WeldPosition.values)

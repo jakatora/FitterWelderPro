@@ -4,6 +4,7 @@
 import '../../widgets/account_session_popup.dart';
 import '../../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
+import '../../widgets/workshop_calculation.dart';
 import '../../widgets/workspace_body.dart';
 
 import '../../domain/quotes/quote_process.dart';
@@ -82,8 +83,11 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(context.tr(pl: 'Nie udało się zapisać danych firmy i stawek.', en: 'Could not save the company details and rates.')),
-        action: SnackBarAction(label: context.tr(pl: 'Ponów', en: 'Retry'), onPressed: _save),
+        content: Text(context.tr(
+            pl: 'Nie udało się zapisać danych firmy i stawek.',
+            en: 'Could not save the company details and rates.')),
+        action: SnackBarAction(
+            label: context.tr(pl: 'Ponów', en: 'Retry'), onPressed: _save),
       ));
       return;
     }
@@ -152,7 +156,8 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
         if (discard == true && context.mounted) Navigator.of(context).pop();
       },
       child: Scaffold(
-        appBar: workshopAppBar(context,
+        appBar: workshopAppBar(
+          context,
           title: Text(context.tr(
               pl: 'Moje stawki i firma', en: 'My rates and company')),
           actions: [
@@ -160,12 +165,13 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
               key: const ValueKey('settings-save'),
               onPressed: _saving ? null : _save,
               child: Text(context.tr(pl: 'Zapisz', en: 'Save'),
-                  style: const TextStyle(
-                      color: kArc, fontWeight: FontWeight.w800)),
+                  style: TextStyle(
+                      color: context.calcArc, fontWeight: FontWeight.w800)),
             ),
           ],
         ),
-        body: WorkspaceBody(child: ListView(
+        body: WorkspaceBody(
+            child: ListView(
           padding: EdgeInsets.fromLTRB(
               16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
           children: [
@@ -173,10 +179,11 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
               context.tr(
                   pl: 'To szablon NOWYCH wycen. Zapisane wyceny mają własną kopię stawek.',
                   en: 'This is the template for NEW quotes. Saved quotes keep their own copy of the rates.'),
-              style: const TextStyle(fontSize: 12.5, color: kTextSec),
+              style: TextStyle(fontSize: 12.5, color: context.calcTextSec),
             ),
             const SizedBox(height: 12),
             QuoteSection(
+              adaptToDark: true,
               title: context.tr(
                   pl: 'Firma (nagłówek oferty)', en: 'Company (quote header)'),
               children: [
@@ -195,6 +202,7 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
               ],
             ),
             QuoteSection(
+              adaptToDark: true,
               title: context.tr(pl: 'Robocizna', en: 'Labour'),
               children: [
                 FieldPair(
@@ -229,6 +237,7 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
               ],
             ),
             QuoteSection(
+              adaptToDark: true,
               title: context.tr(pl: 'Gazy i energia', en: 'Gases and power'),
               children: [
                 FieldPair(
@@ -257,6 +266,7 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
               ],
             ),
             QuoteSection(
+              adaptToDark: true,
               title: context.tr(
                   pl: 'Ceny spoiw (zł/kg netto)',
                   en: 'Filler prices (net per kg)'),
@@ -288,6 +298,7 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
               ],
             ),
             QuoteSection(
+              adaptToDark: true,
               title: context.tr(
                   pl: 'Narzut, zysk, VAT', en: 'Overhead, profit, VAT'),
               children: [
@@ -319,6 +330,7 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
               ],
             ),
             QuoteSection(
+              adaptToDark: true,
               title: context.tr(
                   pl: 'Domyślnie w nowej wycenie',
                   en: 'Defaults for a new quote'),
@@ -378,6 +390,7 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
               ],
             ),
             QuoteSection(
+              adaptToDark: true,
               title: context.tr(
                   pl: 'Warunki na ofercie', en: 'Terms on the quote'),
               children: [

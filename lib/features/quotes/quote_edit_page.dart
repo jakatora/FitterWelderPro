@@ -8,6 +8,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
+import '../../widgets/workshop_calculation.dart';
 import '../../widgets/workspace_body.dart';
 
 import '../../database/weld_quote_dao.dart';
@@ -191,7 +192,8 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
           FilledButton(
               style: FilledButton.styleFrom(backgroundColor: kFail),
               onPressed: () => Navigator.pop(d, true),
-              child: Text(context.tr(pl: 'Wyjdź bez zapisu', en: 'Leave unsaved'))),
+              child: Text(
+                  context.tr(pl: 'Wyjdź bez zapisu', en: 'Leave unsaved'))),
         ],
       ),
     );
@@ -203,7 +205,8 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
 
   @override
   Widget build(BuildContext context) {
-    final result = computeQuote(_q);
+    final snapshot = _q;
+    final result = computeQuote(snapshot);
     final scrollTabs = MediaQuery.sizeOf(context).width <
         360 * MediaQuery.textScalerOf(context).scale(14) / 14;
     return PopScope(
@@ -214,7 +217,8 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
         if (leave && context.mounted) Navigator.of(context).pop(true);
       },
       child: Scaffold(
-        appBar: workshopAppBar(context,
+        appBar: workshopAppBar(
+          context,
           title: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -238,7 +242,7 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
                 ].join('  ·  '),
                 style: TextStyle(
                     fontSize: 12,
-                    color: _saveFailed ? kFail : kTextMut,
+                    color: _saveFailed ? context.calcFail : context.calcTextMut,
                     fontWeight: FontWeight.w500),
               ),
             ],
@@ -259,7 +263,8 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
             ],
           ),
         ),
-        body: WorkspaceBody(child: TabBarView(
+        body: WorkspaceBody(
+            child: TabBarView(
           controller: _tabs,
           children: [
             _DetailsTab(quote: _q, settings: _settings, onChanged: _change),
@@ -282,7 +287,12 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
               settings: _settings,
               onChanged: _change,
               onUpdate: _update,
-              beforeExport: _saveNow,
+              beforeExport: () async {
+                await _saveNow();
+                if (_saveFailed || _dirty || !identical(snapshot, _q)) {
+                  throw StateError('Quote snapshot not saved');
+                }
+              },
             ),
           ],
         )),
@@ -302,15 +312,15 @@ class _TotalBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: kCard,
+      color: context.calcCard,
       child: InkWell(
         key: const ValueKey('quote-total-bar'),
         onTap: onTap,
         child: SafeArea(
           top: false,
           child: Container(
-            decoration: const BoxDecoration(
-                border: Border(top: BorderSide(color: kBorder))),
+            decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: context.calcBorder))),
             padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
             child: Row(
               children: [
@@ -321,43 +331,54 @@ class _TotalBar extends StatelessWidget {
                     children: [
                       Text(
                         context.tr(pl: 'RAZEM NETTO', en: 'TOTAL NET'),
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontSize: 10.5,
-                            color: kTextMut,
+                            color: context.calcTextMut,
                             fontWeight: FontWeight.w800,
                             letterSpacing: 1.2),
                       ),
-                      Text(
-                        formatPln(result.netGrosze),
-                        style: const TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                          color: kArc,
-                          fontFeatures: [FontFeature.tabularFigures()],
-                        ),
-                      ),
+                      FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            formatPln(result.netGrosze,
+                                english: context.language == AppLanguage.en),
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                              color: context.calcArc,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          )),
                     ],
                   ),
                 ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      '${context.tr(pl: 'brutto', en: 'gross')} ${formatPln(result.grossGrosze)}',
-                      style: const TextStyle(
-                          fontSize: 13,
-                          color: kTextSec,
-                          fontFeatures: [FontFeature.tabularFigures()]),
-                    ),
-                    Text(
-                      '${formatQty(result.labourHours, decimals: 1)} h · ${formatQty(result.depositedKg, decimals: 2)} kg',
-                      style: const TextStyle(fontSize: 12, color: kTextMut),
-                    ),
-                  ],
-                ),
+                const SizedBox(width: 8),
+                Flexible(
+                    child: Align(
+                        alignment: Alignment.centerRight,
+                        heightFactor: 1,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '${context.tr(pl: 'brutto', en: 'gross')} ${formatPln(result.grossGrosze, english: context.language == AppLanguage.en)}',
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  color: context.calcTextSec,
+                                  fontFeatures: [FontFeature.tabularFigures()]),
+                            ),
+                            Text(
+                              '${formatQty(result.labourHours, decimals: 1)} h · ${formatQty(result.depositedKg, decimals: 2)} kg',
+                              style: TextStyle(
+                                  fontSize: 12, color: context.calcTextMut),
+                            ),
+                          ],
+                        ))),
                 const SizedBox(width: 4),
-                const Icon(Icons.chevron_right, color: kTextMut),
+                Icon(Icons.chevron_right, color: context.calcTextMut),
               ],
             ),
           ),
@@ -465,6 +486,7 @@ class _DetailsTabState extends State<_DetailsTab>
           16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
       children: [
         QuoteSection(
+          adaptToDark: true,
           title: context.tr(pl: 'Oferta', en: 'Quote'),
           children: [
             TextField(
@@ -524,6 +546,7 @@ class _DetailsTabState extends State<_DetailsTab>
           ],
         ),
         QuoteSection(
+          adaptToDark: true,
           title: context.tr(pl: 'Materiał', en: 'Material'),
           children: [
             Wrap(
@@ -554,12 +577,13 @@ class _DetailsTabState extends State<_DetailsTab>
                         'przegrodami i przepływ w czasie grani.',
                     en: 'Stainless, duplex, P91 — pre-purge between dams and '
                         'flow while the root is welded.'),
-                style: const TextStyle(fontSize: 12, color: kTextMut),
+                style: TextStyle(fontSize: 12, color: context.calcTextMut),
               ),
             ),
           ],
         ),
         QuoteSection(
+          adaptToDark: true,
           title: context.tr(pl: 'Metoda spawania', en: 'Welding method'),
           subtitle: context.tr(
               pl: 'Dla wszystkich pozycji — pojedynczą pozycję można zmienić osobno.',
@@ -586,12 +610,13 @@ class _DetailsTabState extends State<_DetailsTab>
                         'wypełnienie i lico ${q.scheme.fill.label}.',
                     en: 'Root (~3 mm from the groove bottom) ${q.scheme.root!.label}, '
                         'fill and cap ${q.scheme.fill.label}.'),
-                style: const TextStyle(fontSize: 12, color: kTextMut),
+                style: TextStyle(fontSize: 12, color: context.calcTextMut),
               ),
             ],
           ],
         ),
         QuoteSection(
+          adaptToDark: true,
           title: context.tr(pl: 'Warunki pracy', en: 'Working conditions'),
           children: [
             for (final s in QuoteSite.values)
@@ -599,7 +624,7 @@ class _DetailsTabState extends State<_DetailsTab>
                 key: ValueKey('site-${s.code}'),
                 contentPadding: EdgeInsets.zero,
                 selected: q.site == s,
-                selectedColor: kArc,
+                selectedColor: context.calcArc,
                 onTap: () => widget.onChanged(q.copyWith(site: s)),
                 leading: Icon(q.site == s
                     ? Icons.radio_button_checked
@@ -609,7 +634,7 @@ class _DetailsTabState extends State<_DetailsTab>
                   context.tr(
                       pl: 'robocizna ×${numText(s.factor)}',
                       en: 'labour ×${numText(s.factor)}'),
-                  style: const TextStyle(fontSize: 12, color: kTextMut),
+                  style: TextStyle(fontSize: 12, color: context.calcTextMut),
                 ),
               ),
             const SizedBox(height: 6),
@@ -631,6 +656,7 @@ class _DetailsTabState extends State<_DetailsTab>
           ],
         ),
         QuoteSection(
+          adaptToDark: true,
           title: context.tr(pl: 'Uwagi na ofercie', en: 'Notes on the quote'),
           children: [
             TextField(

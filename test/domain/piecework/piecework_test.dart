@@ -8,7 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:cut_list_app/domain/piecework/piecework.dart';
 import 'package:cut_list_app/domain/progress/progress_filter.dart'
     show DayRange;
-import 'package:cut_list_app/domain/quotes/quote_calculator.dart' show formatPln;
+import 'package:cut_list_app/domain/quotes/quote_calculator.dart'
+    show formatPln;
 import 'package:cut_list_app/domain/weld_journal/weld_entry.dart';
 import 'package:cut_list_app/domain/weld_journal/weld_ndt.dart';
 import 'package:cut_list_app/domain/weld_journal/weld_repair.dart';
@@ -18,7 +19,8 @@ import '../../support/weld_fixtures.dart';
 const String nb = ' ';
 
 /// Cały październik 2026.
-final DayRange october = DayRange(DateTime(2026, 10, 1), DateTime(2026, 10, 31));
+final DayRange october =
+    DayRange(DateTime(2026, 10, 1), DateTime(2026, 10, 31));
 
 const PieceworkRates di45 = PieceworkRates(rateGrosze: 4500);
 
@@ -71,7 +73,8 @@ void main() {
       ]);
       expect(r.welds, 4);
       expect(r.di, 12.5);
-      expect([for (final l in r.lines) l.baseGrosze], [9000, 18000, 2250, 27000]);
+      expect(
+          [for (final l in r.lines) l.baseGrosze], [9000, 18000, 2250, 27000]);
       expect(r.totalGrosze, 56250);
       expect(formatPln(r.totalGrosze), '562,50${nb}zł');
       expect(r.approxWelds, 0);
@@ -195,7 +198,8 @@ void main() {
       expect(notes, contains(startsWith('1 spoina: bez pozycji')));
     });
 
-    test('grubość: próg w mm, Sch 80 z OD (nierdzewna 80S), brak t → bez dopłaty',
+    test(
+        'grubość: próg w mm, Sch 80 z OD (nierdzewna 80S), brak t → bez dopłaty',
         () {
       bool? thick(WeldEntry e, WallRule rule, [double mm = 10]) =>
           pieceworkThickWall(e, rule: rule, wallMm: mm);
@@ -216,8 +220,10 @@ void main() {
               rateGrosze: 4500, wallRule: WallRule.mm, wallBp: 1000));
       expect(r.totalGrosze, 9000);
       expect(r.unknownWalls, 1);
-      expect(pieceworkNotes(r, en: false),
-          contains('1 spoina: brak grubości ścianki — bez dopłaty za grubość.'));
+      expect(
+          pieceworkNotes(r, en: false),
+          contains(
+              '1 spoina: brak grubości ścianki — bez dopłaty za grubość.'));
     });
   });
 
@@ -288,7 +294,8 @@ void main() {
           'Base: 3 welds × 150,00${nb}zł/weld');
     });
 
-    test('spoiny bez wymiaru pominięte w trybie DI: lista, kwota ich nie zawiera',
+    test(
+        'spoiny bez wymiaru pominięte w trybie DI: lista, kwota ich nie zawiera',
         () {
       final r = run([
         cs('a', od: ''),
@@ -298,7 +305,8 @@ void main() {
       expect(r.welds, 1);
       expect(r.totalGrosze, 9000);
       expect([for (final e in r.skippedNoOd) e.id], ['a', 'b']);
-      expect(skippedWeldLine(r.skippedNoOd.first), 'a · 2026-10-14 · L-12 · Blok 4');
+      expect(skippedWeldLine(r.skippedNoOd.first),
+          'a · 2026-10-14 · L-12 · Blok 4');
     });
 
     test('spoina z dwoma stemplami dzielona po równo; brygada liczy ją raz',
@@ -325,8 +333,9 @@ void main() {
           [333, 333, 334]);
       expect([splitGrosze(101, 0, 2), splitGrosze(101, 1, 2)], [50, 51]);
       const perWeld = PieceworkMode.weld;
-      final three = [cs('w', welder: 'CC-3', rootWelder: 'aa-1')
-          .copyWith(capWelder: 'BB-2')];
+      final three = [
+        cs('w', welder: 'CC-3', rootWelder: 'aa-1').copyWith(capWelder: 'BB-2')
+      ];
       // Kolejność podziału: stemple alfabetycznie, nie pole spoiny.
       final ten = [
         for (final s in ['AA-1', 'BB-2', 'CC-3'])
@@ -348,7 +357,8 @@ void main() {
       expect(oneOhOne.reduce((a, b) => a + b), 101);
     });
 
-    test('suma udziałów wszystkich stempli = kwota spoiny w widoku brygady, '
+    test(
+        'suma udziałów wszystkich stempli = kwota spoiny w widoku brygady, '
         'także z dopłatami, potrąceniem i naprawami', () {
       final welds = <String, List<WeldEntry>>{
         '3 stemple, 316L': [
@@ -414,7 +424,11 @@ void main() {
       expect([
         for (final s in ['AB-03', 'JK-12', 'ZZ-9'])
           run(ss, rates: r20, welder: s).materialGrosze,
-      ], [66, 67, 67]);
+      ], [
+        66,
+        67,
+        67
+      ]);
       expect(run(ss, rates: r20, welder: null).totalGrosze, 1200);
     });
 
@@ -505,7 +519,8 @@ void main() {
         for (final w in welds) w.od.isEmpty ? w.copyWith(od: '60.3') : w,
       ], rates: rates);
       expect(fixed.minDayBlockedDays, isEmpty);
-      expect([for (final d in fixed.days) d.topUpGrosze], [32000, 41000, 41000]);
+      expect(
+          [for (final d in fixed.days) d.topUpGrosze], [32000, 41000, 41000]);
       // Bez minimum — bez uwag o dniach.
       expect(run(welds).minDayBlockedDays, isEmpty);
       expect(run(welds, rates: rates, welder: null).minDayBlockedDays, isEmpty);
@@ -517,7 +532,8 @@ void main() {
 
     test('dziś, tydzień od poniedziałku, miesiąc, poprzedni miesiąc, własny',
         () {
-      DayRange r(PieceworkPeriod p, {DateTime? now, DateTime? a, DateTime? b}) =>
+      DayRange r(PieceworkPeriod p,
+              {DateTime? now, DateTime? a, DateTime? b}) =>
           pieceworkRange(p, now ?? wed, customFrom: a, customTo: b);
       expect(r(PieceworkPeriod.today),
           DayRange(DateTime(2026, 10, 14), DateTime(2026, 10, 14)));
@@ -546,8 +562,8 @@ void main() {
     test('granice dni: 23:59 i 00:00, zegar UTC na czas lokalny, zmiana czasu',
         () {
       final welds = [cs('a', date: '2026-10-14')];
-      PieceworkResult at(DateTime now) => run(welds,
-          range: pieceworkRange(PieceworkPeriod.today, now));
+      PieceworkResult at(DateTime now) =>
+          run(welds, range: pieceworkRange(PieceworkPeriod.today, now));
       expect(at(DateTime(2026, 10, 14, 23, 59, 59)).welds, 1);
       expect(at(DateTime(2026, 10, 15)).welds, 0);
       expect(at(DateTime(2026, 10, 14)).welds, 1);
@@ -643,13 +659,17 @@ void main() {
       expect(divRoundHalf(4, 3), 1);
       expect(roundGrosze(2250.5), 2251);
       expect(bpFromPct(12.5), 1250);
+      expect(bpFromPct(0.145), 15);
+      expect(pieceworkPerHour(21, 0.56), 38);
+      expect(pieceworkPerHour(-21, 0.56), -38);
+      expect(pieceworkPerHour(21, pieceworkHours(perDay: 0.14, days: 4).hours),
+          38);
       expect(bpText(1250, en: false), '12,5%');
       expect(bpText(1250, en: true), '12.5%');
     });
 
     test('spoina dzielona: 1 DI × 45,01 zł ÷ 2 = 22,505 → 22,51 zł', () {
-      final r = run(
-          [cs('a', od: '33.4', welder: 'JK-12', rootWelder: 'AB-03')],
+      final r = run([cs('a', od: '33.4', welder: 'JK-12', rootWelder: 'AB-03')],
           rates: const PieceworkRates(rateGrosze: 4501));
       expect(r.lines.single.baseGrosze, 2251);
     });
@@ -677,8 +697,8 @@ void main() {
       final perDay = pieceworkHours(perDay: 10, days: 3);
       expect(perDay.hours, 30);
       expect(perDay.source, PieceworkHoursSource.perDay);
-      expect(pieceworkHours(typed: 0, days: 3).source,
-          PieceworkHoursSource.none);
+      expect(
+          pieceworkHours(typed: 0, days: 3).source, PieceworkHoursSource.none);
       expect(pieceworkHours(perDay: 10, days: 0).hours, isNull);
     });
   });
@@ -756,8 +776,7 @@ void main() {
           generatedAt: DateTime(2026, 10, 17, 15, 30),
         );
 
-    test('tekst do wysłania: kwoty, rozbicie i pominięte spoiny (PL i EN)',
-        () {
+    test('tekst do wysłania: kwoty, rozbicie i pominięte spoiny (PL i EN)', () {
       final r = report([cs('a'), cs('b', od: '114.3'), cs('c', od: '')],
           hours: const PieceworkHours(10, PieceworkHoursSource.typed));
       final pl = buildPieceworkText(r, en: false);
@@ -768,9 +787,13 @@ void main() {
       expect(pl, contains('Podstawa: 6 DI × 45,00${nb}zł/DI: 270,00${nb}zł'));
       expect(pl, contains('RAZEM: 270,00${nb}zł'));
       expect(pl, contains('27,00${nb}zł/h (10 h (wpisane))'));
-      expect(pl, contains('POMINIĘTE — brak wymiaru (OD), kwota ich NIE zawiera: 1 spoina'));
+      expect(
+          pl,
+          contains(
+              'POMINIĘTE — brak wymiaru (OD), kwota ich NIE zawiera: 1 spoina'));
       expect(pl, contains('• c · 2026-10-14 · L-12 · Blok 4'));
-      expect(pl, endsWith('Fitter Welder Pro · 2026-10-17 15:30 · z dziennika spoin'));
+      expect(pl,
+          endsWith('Fitter Welder Pro · 2026-10-17 15:30 · z dziennika spoin'));
 
       final en = buildPieceworkText(r, en: true);
       expect(en, startsWith('PIECEWORK EARNINGS — 2026-10-01 – 2026-10-31\n'));
@@ -783,17 +806,18 @@ void main() {
     test('porównanie ze stawką z „Ile brać za godzinę"', () {
       final hours = const PieceworkHours(4, PieceworkHoursSource.typed);
       // 270 zł / 4 h = 67,50 zł/h.
-      final less = report([cs('a'), cs('b', od: '114.3')],
-          hours: hours, min: 9500);
-      expect(hourlyCompareText(less, en: false),
+      final less =
+          report([cs('a'), cs('b', od: '114.3')], hours: hours, min: 9500);
+      expect(
+          hourlyCompareText(less, en: false),
           'Akord daje 67,50${nb}zł/h, a minimum z „Ile brać za godzinę" to '
           '95,00${nb}zł/h — 27,50${nb}zł/h mniej.');
-      final more = report([cs('a'), cs('b', od: '114.3')],
-          hours: hours, min: 6000);
-      expect(hourlyCompareText(more, en: true), endsWith('7,50${nb}zł/h more.'));
-      expect(hourlyCompareText(report([cs('a')], min: 6000), en: false),
-          isNull);
+      final more =
+          report([cs('a'), cs('b', od: '114.3')], hours: hours, min: 6000);
+      expect(
+          hourlyCompareText(more, en: true), endsWith('7,50${nb}zł/h more.'));
+      expect(
+          hourlyCompareText(report([cs('a')], min: 6000), en: false), isNull);
     });
   });
 }
-

@@ -6,6 +6,7 @@ import '../../widgets/workshop_app_bar.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../widgets/workshop_calculation.dart';
 import '../../widgets/workspace_body.dart';
 import 'package:uuid/uuid.dart';
 
@@ -16,6 +17,7 @@ import '../../i18n/app_language.dart';
 import '../../services/quote_settings.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/help_button.dart';
+import '../../utils/search_text.dart';
 import 'quote_edit_page.dart';
 import 'quote_help.dart';
 import 'quote_settings_page.dart';
@@ -50,8 +52,9 @@ class _QuoteList extends StatefulWidget {
   State<_QuoteList> createState() => _QuoteListPageState();
 }
 
-class _QuoteListPageState extends State<_QuoteList> {
+typedef _QuoteTotals = ({int netGrosze, int weldCount});
 
+class _QuoteListPageState extends State<_QuoteList> {
   void _onStoreChanged() {
     if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
       unawaited(_load());
@@ -67,8 +70,7 @@ class _QuoteListPageState extends State<_QuoteList> {
   bool _loading = true;
   bool _failed = false;
   int _loadRevision = 0;
-  int _acceptedCount = 0;
-  int _acceptedNet = 0;
+  Map<String, _QuoteTotals> _totals = const {};
   bool _openingNew = false;
 
   @override
@@ -93,17 +95,16 @@ class _QuoteListPageState extends State<_QuoteList> {
       final settings = await widget.store.load();
       final quotes = await _dao.listAll(onlyDeleted: bin);
       if (!mounted || revision != _loadRevision) return;
-      final accepted =
-          quotes.where((quote) => quote.status == QuoteStatus.accepted);
-      final acceptedNet = bin
-          ? 0
-          : accepted.fold<int>(
-              0, (sum, quote) => sum + computeQuote(quote).netGrosze);
+      final totals = <String, _QuoteTotals>{};
+      for (final quote in quotes) {
+        final cost = computeQuote(quote);
+        totals[quote.id] =
+            (netGrosze: cost.netGrosze, weldCount: cost.weldCount);
+      }
       setState(() {
         _settings = settings;
         _all = quotes;
-        _acceptedCount = bin ? 0 : accepted.length;
-        _acceptedNet = acceptedNet;
+        _totals = totals;
         _failed = false;
         _loading = false;
       });
@@ -118,15 +119,26 @@ class _QuoteListPageState extends State<_QuoteList> {
   }
 
   List<WeldQuote> get _visible {
-    if (_trash) return _all;
     final terms = _search.text.trim().toLowerCase().split(RegExp(r'\s+'));
     return _all.where((w) {
-      if (_filter != null && w.status != _filter) return false;
+      if (!_trash && _filter != null && w.status != _filter) return false;
       if (terms.first.isEmpty) return true;
       final hay =
           [w.number, w.title, w.client, w.notes].join(' ').toLowerCase();
-      return terms.every(hay.contains);
+      final folded = foldSearchText(hay).replaceAll(' ', '');
+      return terms.every((term) {
+        if (hay.contains(term)) return true;
+        // A non-Latin term must not turn into a match for every customer.
+        if (!RegExp(r'^[a-z0-9ąćęłńóśźż./_-]+$').hasMatch(term)) return false;
+        final key = foldSearchText(term).replaceAll(' ', '');
+        return key.isNotEmpty && folded.contains(key);
+      });
     }).toList();
+  }
+
+  void _clearFilters() {
+    _search.clear();
+    setState(() => _filter = null);
   }
 
   Future<void> _open(WeldQuote q, {int tab = 1, bool isNew = false}) async {
@@ -261,6 +273,14 @@ class _QuoteListPageState extends State<_QuoteList> {
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
     final visible = _visible;
+    final filtering =
+        _search.text.trim().isNotEmpty || (!_trash && _filter != null);
+    final counted = filtering
+        ? visible
+        : visible.where((q) => q.status == QuoteStatus.accepted);
+    final net =
+        counted.fold<int>(0, (sum, q) => sum + _totals[q.id]!.netGrosze);
+    final amount = formatPln(net, english: en);
     return Scaffold(
       appBar: workshopAppBar(
         context,
@@ -274,7 +294,7 @@ class _QuoteListPageState extends State<_QuoteList> {
             tooltip: context.tr(
                 pl: 'Moje stawki i firma', en: 'My rates and company'),
             icon: const Icon(Icons.tune),
-            onPressed: _openSettings,
+            onPressed: _loading || _failed ? null : _openSettings,
           ),
           IconButton(
             key: const ValueKey('quote-trash'),
@@ -285,6 +305,7 @@ class _QuoteListPageState extends State<_QuoteList> {
             onPressed: () {
               setState(() {
                 _trash = !_trash;
+                _search.clear();
                 _loading = true;
               });
               unawaited(_load());
@@ -305,7 +326,7 @@ class _QuoteListPageState extends State<_QuoteList> {
             ),
       body: WorkspaceBody(
           child: _loading
-              ? const Center(child: CircularProgressIndicator(color: kArc))
+              ? Center(child: CircularProgressIndicator(color: context.calcArc))
               : ListView(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
                   children: [
@@ -314,7 +335,7 @@ class _QuoteListPageState extends State<_QuoteList> {
                         context.tr(
                             pl: 'Nie udało się odczytać wycen z bazy.',
                             en: 'Could not read quotes from the database.'),
-                        style: const TextStyle(color: kFail),
+                        style: TextStyle(color: context.calcFail),
                       ),
                       Align(
                           alignment: Alignment.centerLeft,
@@ -329,8 +350,8 @@ class _QuoteListPageState extends State<_QuoteList> {
                     ],
                     if (!_trash && _all.isEmpty && !_failed) ...[
                       const SizedBox(height: 12),
-                      const Icon(Icons.request_quote_outlined,
-                          size: 56, color: kTextMut),
+                      Icon(Icons.request_quote_outlined,
+                          size: 56, color: context.calcTextMut),
                       const SizedBox(height: 12),
                       Text(
                         context.tr(
@@ -346,7 +367,8 @@ class _QuoteListPageState extends State<_QuoteList> {
                           en: 'Add welds and rates to calculate labour and materials. You can save the finished quote as a PDF.',
                         ),
                         textAlign: TextAlign.center,
-                        style: const TextStyle(color: kTextSec, height: 1.45),
+                        style:
+                            TextStyle(color: context.calcTextSec, height: 1.45),
                       ),
                       const SizedBox(height: 16),
                       Center(
@@ -361,7 +383,7 @@ class _QuoteListPageState extends State<_QuoteList> {
                       if (_settings.company.isEmpty)
                         Center(
                             child: TextButton.icon(
-                          onPressed: _openSettings,
+                          onPressed: _loading || _failed ? null : _openSettings,
                           icon: const Icon(Icons.tune),
                           label: Text(context.tr(
                               pl: 'Ustaw stawki i dane firmy',
@@ -372,53 +394,39 @@ class _QuoteListPageState extends State<_QuoteList> {
                       Text(
                           context.tr(
                               pl: 'Kosz jest pusty.', en: 'The bin is empty.'),
-                          style: const TextStyle(color: kTextSec)),
-                    if (!_trash && _all.isNotEmpty) ...[
-                      if (_acceptedCount > 0)
-                        Container(
-                          margin: const EdgeInsets.only(bottom: 12),
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: kPass.withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                                color: kPass.withValues(alpha: 0.35)),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.handshake_outlined,
-                                  color: kPass),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  context.tr(
-                                      pl: 'Przyjęte: $_acceptedCount · ${formatPln(_acceptedNet)} netto',
-                                      en: 'Accepted: $_acceptedCount · ${formatPln(_acceptedNet)} net'),
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w700),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      if (_all.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: TextField(
-                            controller: _search,
-                            decoration: InputDecoration(
-                              prefixIcon: const Icon(Icons.search),
-                              hintText: context.tr(
-                                  pl: 'Szukaj: klient, numer, przedmiot…',
-                                  en: 'Search: client, number, subject…'),
-                              isDense: true,
-                              border: const OutlineInputBorder(),
-                            ),
+                          style: TextStyle(color: context.calcTextSec)),
+                    if (_all.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: TextField(
+                          key: const ValueKey('quote-search'),
+                          controller: _search,
+                          textInputAction: TextInputAction.search,
+                          decoration: InputDecoration(
+                            prefixIcon: const Icon(Icons.search),
+                            suffixIcon: _search.text.isEmpty
+                                ? null
+                                : IconButton(
+                                    key: const ValueKey('quote-clear-search'),
+                                    tooltip: context.tr(
+                                        pl: 'Wyczyść wyszukiwanie',
+                                        en: 'Clear search'),
+                                    onPressed: _search.clear,
+                                    icon: const Icon(Icons.close)),
+                            labelText: context.tr(
+                                pl: 'Szukaj w wycenach', en: 'Search quotes'),
+                            hintText: context.tr(
+                                pl: 'Klient, numer, przedmiot…',
+                                en: 'Client, number, subject…'),
+                            isDense: true,
+                            border: const OutlineInputBorder(),
                           ),
                         ),
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
+                      ),
+                      if (!_trash)
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
                           children: [
                             ChoiceChip(
                               label:
@@ -427,7 +435,6 @@ class _QuoteListPageState extends State<_QuoteList> {
                               onSelected: (_) => setState(() => _filter = null),
                             ),
                             for (final s in QuoteStatus.values) ...[
-                              const SizedBox(width: 6),
                               ChoiceChip(
                                 key: ValueKey('filter-${s.code}'),
                                 label: Text(en ? s.labelEn : s.labelPl),
@@ -438,10 +445,47 @@ class _QuoteListPageState extends State<_QuoteList> {
                             ],
                           ],
                         ),
-                      ),
                       const SizedBox(height: 10),
+                      if (!_trash && counted.isNotEmpty)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: context.calcPass.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                                color:
+                                    context.calcPass.withValues(alpha: 0.35)),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                  filtering
+                                      ? Icons.filter_alt_outlined
+                                      : Icons.handshake_outlined,
+                                  color: context.calcPass),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  filtering
+                                      ? context.tr(
+                                          pl:
+                                              'Wyświetlono ${visible.length} z ${_all.length} · $amount netto',
+                                          en:
+                                              'Showing ${visible.length} of ${_all.length} · $amount net')
+                                      : context.tr(
+                                          pl: 'Przyjęte: ${counted.length} · $amount netto',
+                                          en: 'Accepted: ${counted.length} · $amount net'),
+                                  key: const ValueKey('quote-subtotal'),
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                     ],
-                    if (!_trash && _all.isNotEmpty && visible.isEmpty)
+                    if (_all.isNotEmpty && visible.isEmpty)
                       ListTile(
                         title: Text(context.tr(
                             pl: 'Brak pasujących wycen',
@@ -449,10 +493,7 @@ class _QuoteListPageState extends State<_QuoteList> {
                         subtitle: Align(
                             alignment: Alignment.centerLeft,
                             child: TextButton(
-                              onPressed: () {
-                                _search.clear();
-                                setState(() => _filter = null);
-                              },
+                              onPressed: _clearFilters,
                               child: Text(context.tr(
                                   pl: 'Wyczyść filtry', en: 'Clear filters')),
                             )),
@@ -461,6 +502,7 @@ class _QuoteListPageState extends State<_QuoteList> {
                       _QuoteCard(
                         key: ValueKey('quote-${q.id}'),
                         quote: q,
+                        result: _totals[q.id]!,
                         trash: _trash,
                         onOpen: () => _open(q, tab: 3),
                         onDuplicate: () => _duplicate(q),
@@ -473,15 +515,18 @@ class _QuoteListPageState extends State<_QuoteList> {
   }
 }
 
-Color _statusColor(QuoteStatus s) => switch (s) {
-      QuoteStatus.draft => kTextMut,
-      QuoteStatus.sent => const Color(0xFF4A9EFF),
-      QuoteStatus.accepted => kPass,
-      QuoteStatus.rejected => kFail,
+Color _statusColor(BuildContext context, QuoteStatus s) => switch (s) {
+      QuoteStatus.draft => context.calcTextMut,
+      QuoteStatus.sent => Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xFF9BCBFF)
+          : const Color(0xFF14518A),
+      QuoteStatus.accepted => context.calcPass,
+      QuoteStatus.rejected => context.calcFail,
     };
 
 class _QuoteCard extends StatelessWidget {
   final WeldQuote quote;
+  final _QuoteTotals result;
   final bool trash;
   final VoidCallback onOpen;
   final VoidCallback onDuplicate;
@@ -491,6 +536,7 @@ class _QuoteCard extends StatelessWidget {
   const _QuoteCard({
     super.key,
     required this.quote,
+    required this.result,
     required this.trash,
     required this.onOpen,
     required this.onDuplicate,
@@ -501,20 +547,20 @@ class _QuoteCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
-    final r = computeQuote(quote);
+    final r = result;
     final d = DateTime.fromMillisecondsSinceEpoch(quote.updatedAt);
     String two(int v) => v.toString().padLeft(2, '0');
     final date = '${two(d.day)}.${two(d.month)}.${d.year}';
-    final color = _statusColor(quote.status);
-    // Ink zamiast dekoracji Containera — fala dotknięcia ma być widoczna.
+    final color = _statusColor(context, quote.status);
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: Ink(
-        decoration: BoxDecoration(
-          color: kCard,
+      child: Material(
+        color: context.calcCard,
+        shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: kBorder),
+          side: BorderSide(color: context.calcBorder),
         ),
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: trash ? null : onOpen,
           borderRadius: BorderRadius.circular(12),
@@ -527,18 +573,18 @@ class _QuoteCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Flexible(
-                            child: Text(
-                              quote.number.isEmpty ? '—' : quote.number,
-                              style: const TextStyle(
-                                  fontSize: 12,
-                                  color: kTextMut,
-                                  fontWeight: FontWeight.w700),
-                            ),
+                          Text(
+                            quote.number.isEmpty ? '—' : quote.number,
+                            style: TextStyle(
+                                fontSize: 12,
+                                color: context.calcTextMut,
+                                fontWeight: FontWeight.w700),
                           ),
-                          const SizedBox(width: 8),
                           Container(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 7, vertical: 2),
@@ -567,29 +613,32 @@ class _QuoteCard extends StatelessWidget {
                       ),
                       if (quote.client.trim().isNotEmpty)
                         Text(quote.client.trim(),
-                            style:
-                                const TextStyle(fontSize: 13, color: kTextSec)),
+                            style: TextStyle(
+                                fontSize: 13, color: context.calcTextSec)),
                       const SizedBox(height: 6),
                       Text(
-                        '${formatPln(r.netGrosze)} ${context.tr(pl: 'netto', en: 'net')}'
+                        '${formatPln(r.netGrosze, english: en)} ${context.tr(pl: 'netto', en: 'net')}'
                         '  ·  ${r.weldCount} ${context.tr(pl: 'spoin', en: 'welds')}'
                         '  ·  $date',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 13,
-                          color: kText,
+                          color: context.calcText,
                           fontWeight: FontWeight.w600,
                           fontFeatures: [FontFeature.tabularFigures()],
                         ),
                       ),
+                      if (trash)
+                        TextButton.icon(
+                          key: ValueKey('restore-${quote.id}'),
+                          onPressed: onRestore,
+                          icon: const Icon(Icons.restore),
+                          label:
+                              Text(context.tr(pl: 'Przywróć', en: 'Restore')),
+                        ),
                     ],
                   ),
                 ),
-                if (trash)
-                  TextButton(
-                    onPressed: onRestore,
-                    child: Text(context.tr(pl: 'Przywróć', en: 'Restore')),
-                  )
-                else
+                if (!trash)
                   PopupMenuButton<String>(
                     tooltip: context.tr(pl: 'Więcej', en: 'More'),
                     onSelected: (v) => switch (v) {

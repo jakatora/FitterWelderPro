@@ -7,6 +7,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import '../../widgets/workshop_calculation.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -22,6 +23,7 @@ import '../../theme/app_theme.dart';
 import '../../utils/haptic.dart';
 import '../../widgets/number_field.dart';
 import '../../widgets/readout.dart';
+import '../../widgets/field_pair.dart' show FieldRow;
 import 'quote_edit_page.dart' show QuoteChanged;
 import 'quote_widgets.dart';
 
@@ -79,11 +81,53 @@ class QuoteSummaryTab extends StatelessWidget {
     return ok == true;
   }
 
+  Future<bool> _prepare(
+      BuildContext context, LocalRecordSession session) async {
+    try {
+      await beforeExport();
+      return context.mounted && session.isCurrent;
+    } catch (_) {
+      if (context.mounted && session.isCurrent) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(context.tr(
+                pl: 'Nie potwierdzono zapisu bieżącej wyceny. Sprawdź dane i ponów eksport.',
+                en: 'The current quote could not be saved. Check it and retry the export.'))));
+      }
+      return false;
+    }
+  }
+
+  Future<void> _copy(
+      BuildContext context, LocalRecordSession session, String text,
+      {bool shopping = false}) async {
+    if (!context.mounted || !session.isCurrent) return;
+    bool ok;
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      ok = true;
+    } catch (_) {
+      ok = false;
+    }
+    if (!context.mounted || !session.isCurrent) return;
+    if (ok) Haptic.copied();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(ok
+            ? shopping
+                ? context.tr(
+                    pl: 'Skopiowano listę zakupów.',
+                    en: 'Shopping list copied.')
+                : context.tr(
+                    pl: 'Skopiowano tekst wyceny.', en: 'Quote text copied.')
+            : context.tr(
+                pl: 'Nie udało się udostępnić tekstu.',
+                en: 'Could not share text.'))));
+  }
+
   void _markSent(ShareResult res) {
     if (res.status != ShareResultStatus.success) return;
     final update = onUpdate;
     if (update != null) {
-      update((cur) => cur.status == QuoteStatus.draft
+      update((cur) => identical(cur, quote) && cur.status == QuoteStatus.draft
           ? cur.copyWith(status: QuoteStatus.sent)
           : cur);
     } else if (quote.status == QuoteStatus.draft) {
@@ -97,11 +141,18 @@ class QuoteSummaryTab extends StatelessWidget {
     final en = context.language == AppLanguage.en;
     if (!internal && !await _confirmSend(context)) return;
     if (!current()) return;
-    await beforeExport();
-    if (!current()) return;
+    if (!context.mounted ||
+        !await _prepare(context, session) ||
+        !context.mounted) {
+      return;
+    }
     try {
       final res = await QuoteExport.sharePdf(
-          quote: quote, settings: settings, internal: internal, en: en, canDeliver: current);
+          quote: quote,
+          settings: settings,
+          internal: internal,
+          en: en,
+          canDeliver: current);
       if (!internal && current()) _markSent(res);
     } catch (_) {
       if (!context.mounted) return;
@@ -157,6 +208,7 @@ class QuoteSummaryTab extends StatelessWidget {
   Widget _shoppingSection(
       BuildContext context, List<ShoppingItem> items, bool en) {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Lista zakupów', en: 'Shopping list'),
       subtitle: context.tr(
           pl: 'Pełne opakowania z zapasem. Dotknij spoiwa, żeby zmienić opakowanie.',
@@ -174,20 +226,27 @@ class QuoteSummaryTab extends StatelessWidget {
                   : (i.kind == ShoppingKind.flux
                       ? Icons.grain
                       : Icons.propane_tank_outlined),
-              color: kTextSec,
+              color: context.calcTextSec,
             ),
-            title: Text(shoppingItemLabel(i, en: en)),
+            title: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(shoppingItemLabel(i, en: en)),
+                  Text(shoppingItemQty(i, en: en),
+                      style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: context.calcText,
+                          fontSize: 14)),
+                ]),
             subtitle: Text(
               '${context.tr(pl: 'potrzeba', en: 'needed')} '
               '${formatQty(i.needed)} ${i.inKg ? 'kg' : 'm³'}'
               ' · ${context.tr(pl: 'z zapasem', en: 'with reserve')} '
               '${formatQty(i.withReserve)} ${i.inKg ? 'kg' : 'm³'}',
-              style: const TextStyle(fontSize: 12, color: kTextMut),
-            ),
-            trailing: Text(
-              shoppingItemQty(i, en: en),
-              style: const TextStyle(
-                  fontWeight: FontWeight.w800, color: kText, fontSize: 14),
+              style: TextStyle(fontSize: 12, color: context.calcTextMut),
             ),
           ),
         const SizedBox(height: 6),
@@ -197,7 +256,7 @@ class QuoteSummaryTab extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(context.tr(pl: 'Zapas:', en: 'Reserve:'),
-                style: const TextStyle(color: kTextSec)),
+                style: TextStyle(color: context.calcTextSec)),
             for (final pct in const [0.0, 10.0, 20.0, 30.0])
               ChoiceChip(
                 key: ValueKey('reserve-${pct.round()}'),
@@ -214,16 +273,16 @@ class QuoteSummaryTab extends StatelessWidget {
           style: OutlinedButton.styleFrom(
               minimumSize: const Size.fromHeight(kMinTapTarget)),
           onPressed: () async {
+            final session = LocalRecordSession.capture();
+            if (!await _prepare(context, session) || !context.mounted) return;
             final text = buildShoppingText(quote: quote, items: items, en: en);
-            if (kIsWeb) {
-              await Clipboard.setData(ClipboardData(text: text));
-              Haptic.copied();
-              return;
-            }
+            if (kIsWeb) return _copy(context, session, text, shopping: true);
             try {
               await Share.share(text, subject: quote.number);
             } catch (_) {
-              await Clipboard.setData(ClipboardData(text: text));
+              if (context.mounted) {
+                await _copy(context, session, text, shopping: true);
+              }
             }
           },
           icon: const Icon(Icons.shopping_cart_outlined),
@@ -239,26 +298,20 @@ class QuoteSummaryTab extends StatelessWidget {
     bool current() => context.mounted && session.isCurrent;
     final en = context.language == AppLanguage.en;
     if (!await _confirmSend(context) || !current()) return;
-    await beforeExport();
-    if (!current()) return;
-    final text = buildQuoteShareText(
-        quote: quote, result: result, settings: settings, en: en);
-    if (kIsWeb) {
-      await Clipboard.setData(ClipboardData(text: text));
-      Haptic.copied();
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(context.tr(
-              pl: 'Skopiowano tekst wyceny.', en: 'Quote text copied.'))));
+    if (!context.mounted ||
+        !await _prepare(context, session) ||
+        !context.mounted) {
       return;
     }
+    final text = buildQuoteShareText(
+        quote: quote, result: result, settings: settings, en: en);
+    if (kIsWeb) return _copy(context, session, text);
     try {
-      final result = await QuoteExport.shareText(
-          quote: quote, settings: settings, en: en);
+      final result =
+          await QuoteExport.shareText(quote: quote, settings: settings, en: en);
       if (current()) _markSent(result);
     } catch (_) {
-      if (!current()) return;
-      await Clipboard.setData(ClipboardData(text: text));
+      if (context.mounted) await _copy(context, session, text);
     }
   }
 
@@ -268,7 +321,11 @@ class QuoteSummaryTab extends StatelessWidget {
     final r = result;
     final shopping = shoppingList(r, quote.rates);
     final parts = <(String, int, Color)>[
-      (context.tr(pl: 'Robocizna', en: 'Labour'), r.labourGrosze, kArc),
+      (
+        context.tr(pl: 'Robocizna', en: 'Labour'),
+        r.labourGrosze,
+        context.calcArc
+      ),
       (
         context.tr(pl: 'Materiały i media', en: 'Materials and utilities'),
         r.materialsGrosze,
@@ -289,7 +346,7 @@ class QuoteSummaryTab extends StatelessWidget {
         r.overheadGrosze,
         const Color(0xFFE8C14B)
       ),
-      (context.tr(pl: 'Zysk', en: 'Profit'), r.marginGrosze, kPass),
+      (context.tr(pl: 'Zysk', en: 'Profit'), r.marginGrosze, context.calcPass),
     ];
     final cyl = quote.rates.cylinderM3 > 0 ? quote.rates.cylinderM3 : 10.0;
     String cylinders(double m3) => m3 <= 0
@@ -302,7 +359,8 @@ class QuoteSummaryTab extends StatelessWidget {
       children: [
         if (r.invalidJointCount > 0)
           QuoteNotice(
-            color: kFail,
+            adaptToDark: true,
+            color: context.calcFail,
             icon: Icons.error_outline,
             text: context.tr(
                 pl: '${r.invalidJointCount} poz. z błędem nie jest liczonych — popraw je w zakładce Spoiny.',
@@ -310,32 +368,43 @@ class QuoteSummaryTab extends StatelessWidget {
           ),
         if (quote.joints.isEmpty && quote.extras.isEmpty)
           QuoteNotice(
+            adaptToDark: true,
             text: context.tr(
                 pl: 'Wycena jest pusta — dodaj spoiny w zakładce Spoiny.',
                 en: 'The quote is empty — add welds on the Welds tab.'),
           ),
         QuoteSection(
+          adaptToDark: true,
           title: context.tr(pl: 'Cena', en: 'Price'),
           children: [
             Readout(
+              adaptiveSurface: true,
               label: quote.rates.vat.rate > 0
                   ? context.tr(pl: 'Razem brutto', en: 'Total gross')
                   : context.tr(pl: 'Razem', en: 'Total'),
-              value: formatPln(r.grossGrosze, withUnit: false),
+              value: formatPln(r.grossGrosze, withUnit: false, english: en),
               unit: 'zł · VAT ${quote.rates.vat.label}',
               hot: true,
             ),
             const SizedBox(height: 12),
             MoneyRow(
+                english: en,
+                alignAmountEnd: true,
+                adaptToDark: true,
                 label: context.tr(pl: 'Netto', en: 'Net'),
                 grosze: r.netGrosze,
                 strong: true),
             if (quote.rates.vat.rate > 0)
               MoneyRow(
-                  label: 'VAT ${quote.rates.vat.label}', grosze: r.vatGrosze),
+                  english: en,
+                  alignAmountEnd: true,
+                  adaptToDark: true,
+                  label: 'VAT ${quote.rates.vat.label}',
+                  grosze: r.vatGrosze),
           ],
         ),
         QuoteSection(
+          adaptToDark: true,
           title: context.tr(pl: 'Z czego się składa', en: 'Breakdown'),
           children: [
             // Pasek proporcji netto.
@@ -370,6 +439,9 @@ class QuoteSummaryTab extends StatelessWidget {
                     const SizedBox(width: 8),
                     Expanded(
                       child: MoneyRow(
+                        english: en,
+                        alignAmountEnd: true,
+                        adaptToDark: true,
                         label:
                             '${p.$1}  ${r.netGrosze > 0 ? '${(p.$2 * 100 / r.netGrosze).round()}%' : ''}',
                         grosze: p.$2,
@@ -381,6 +453,9 @@ class QuoteSummaryTab extends StatelessWidget {
             for (final k in QuoteCostKind.values)
               if (r.costOf(k) != 0)
                 MoneyRow(
+                  english: en,
+                  alignAmountEnd: true,
+                  adaptToDark: true,
                   label: costKindLabel(k, en: en),
                   grosze: r.costOf(k),
                   hint: switch (k) {
@@ -402,31 +477,38 @@ class QuoteSummaryTab extends StatelessWidget {
                 ),
             if (r.passThroughGrosze != 0)
               MoneyRow(
+                  english: en,
+                  alignAmountEnd: true,
+                  adaptToDark: true,
                   label: context.tr(
                       pl: 'Pozycje bez narzutu', en: 'Pass-through items'),
                   grosze: r.passThroughGrosze),
             MoneyRow(
+                english: en,
+                alignAmountEnd: true,
+                adaptToDark: true,
                 label:
                     '${context.tr(pl: 'Koszty ogólne', en: 'Overhead')} ${formatQty(quote.rates.overheadPct)}%',
                 grosze: r.overheadGrosze),
             MoneyRow(
+                english: en,
+                alignAmountEnd: true,
+                adaptToDark: true,
                 label:
                     '${context.tr(pl: 'Zysk', en: 'Profit')} ${formatQty(quote.rates.marginPct)}%',
                 grosze: r.marginGrosze),
           ],
         ),
         QuoteSection(
+          adaptToDark: true,
           title: context.tr(pl: 'Czas i zużycie', en: 'Time and consumption'),
           children: [
-            GridView.count(
-              crossAxisCount: MediaQuery.sizeOf(context).width > 600 ? 3 : 2,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 8,
-              crossAxisSpacing: 8,
-              childAspectRatio: 1.55,
+            FieldRow(
+              key: const ValueKey('quote-consumption'),
+              minColumnWidth: 158,
               children: [
                 FactTile(
+                  adaptToDark: true,
                   icon: Icons.schedule,
                   label: context.tr(pl: 'Roboczogodziny', en: 'Man-hours'),
                   value: '${formatQty(r.labourHours, decimals: 1)} h',
@@ -435,6 +517,7 @@ class QuoteSummaryTab extends StatelessWidget {
                       en: 'weld ${formatQty(r.weldHours, decimals: 1)} · prep ${formatQty(r.prepHours, decimals: 1)}'),
                 ),
                 FactTile(
+                  adaptToDark: true,
                   icon: Icons.calendar_today_outlined,
                   label: context.tr(pl: 'Dni robocze', en: 'Working days'),
                   value: formatQty(r.workingDays, decimals: 1),
@@ -443,6 +526,7 @@ class QuoteSummaryTab extends StatelessWidget {
                       en: 'crew ${quote.crew} × 8 h'),
                 ),
                 FactTile(
+                  adaptToDark: true,
                   icon: Icons.scale_outlined,
                   label: context.tr(pl: 'Stopiwo', en: 'Weld metal'),
                   value: '${formatQty(r.depositedKg, decimals: 2)} kg',
@@ -451,6 +535,7 @@ class QuoteSummaryTab extends StatelessWidget {
                       en: 'filler ${formatQty(r.fillerKg, decimals: 2)} kg'),
                 ),
                 FactTile(
+                  adaptToDark: true,
                   icon: Icons.bolt_outlined,
                   label: context.tr(pl: 'Czas łuku', en: 'Arc time'),
                   value: formatHours(r.arcHours),
@@ -458,6 +543,7 @@ class QuoteSummaryTab extends StatelessWidget {
                 ),
                 if (r.shieldGasM3(QuoteGasKind.argon) > 0)
                   FactTile(
+                    adaptToDark: true,
                     icon: Icons.propane_tank_outlined,
                     label: context.tr(pl: 'Argon', en: 'Argon'),
                     value:
@@ -467,6 +553,7 @@ class QuoteSummaryTab extends StatelessWidget {
                   ),
                 if (r.shieldGasM3(QuoteGasKind.mix) > 0)
                   FactTile(
+                    adaptToDark: true,
                     icon: Icons.propane_tank_outlined,
                     label: context.tr(pl: 'Mieszanka', en: 'Gas mix'),
                     value:
@@ -476,6 +563,7 @@ class QuoteSummaryTab extends StatelessWidget {
                   ),
                 if (r.purgeL > 0)
                   FactTile(
+                    adaptToDark: true,
                     icon: Icons.air,
                     label: context.tr(pl: 'Gaz formujący', en: 'Purge gas'),
                     value: '${formatQty(r.purgeM3, decimals: 2)} m³',
@@ -483,6 +571,7 @@ class QuoteSummaryTab extends StatelessWidget {
                   ),
                 if (r.fluxKg > 0)
                   FactTile(
+                    adaptToDark: true,
                     icon: Icons.grain,
                     label: context.tr(pl: 'Topnik', en: 'Flux'),
                     value: '${formatQty(r.fluxKg, decimals: 1)} kg',
@@ -497,13 +586,14 @@ class QuoteSummaryTab extends StatelessWidget {
                   '${e.key.label}: ${context.tr(pl: 'spoiwo', en: 'filler')} ${formatQty(e.value.fillerKg, decimals: 2)} kg · '
                   '${context.tr(pl: 'łuk', en: 'arc')} ${formatHours(e.value.arcHours)}'
                   '${e.value.shieldGasL > 0 ? ' · ${context.tr(pl: 'gaz', en: 'gas')} ${formatQty(e.value.shieldGasL / 1000, decimals: 2)} m³' : ''}',
-                  style: const TextStyle(fontSize: 12, color: kTextSec),
+                  style: TextStyle(fontSize: 12, color: context.calcTextSec),
                 ),
               ),
           ],
         ),
         if (shopping.isNotEmpty) _shoppingSection(context, shopping, en),
         QuoteSection(
+          adaptToDark: true,
           title: context.tr(pl: 'Wskaźniki', en: 'Indicators'),
           subtitle: context.tr(
               pl: 'Netto. Porównaj ze stawkami, które znasz z rynku.',
@@ -511,12 +601,18 @@ class QuoteSummaryTab extends StatelessWidget {
           children: [
             if (r.weldCount > 0)
               MoneyRow(
+                  english: en,
+                  alignAmountEnd: true,
+                  adaptToDark: true,
                   label: context.tr(
                       pl: 'Na spoinę (${r.weldCount} szt.)',
                       en: 'Per weld (${r.weldCount})'),
                   grosze: r.netPerWeldGrosze),
             if (r.diameterInches > 0)
               MoneyRow(
+                english: en,
+                alignAmountEnd: true,
+                adaptToDark: true,
                 label: context.tr(
                     pl: 'Na cal-średnicę (${r.diApprox ? '≈ ' : ''}${formatQty(r.diameterInches, decimals: 1)} DI)',
                     en: 'Per dia-inch (${r.diApprox ? '≈ ' : ''}${formatQty(r.diameterInches, decimals: 1)} DI)'),
@@ -529,6 +625,9 @@ class QuoteSummaryTab extends StatelessWidget {
               ),
             if (r.weldLengthM > 0)
               MoneyRow(
+                  english: en,
+                  alignAmountEnd: true,
+                  adaptToDark: true,
                   label: context.tr(
                       pl: 'Na metr spoiny (${formatQty(r.weldLengthM, decimals: 1)} m)',
                       en: 'Per metre of weld (${formatQty(r.weldLengthM, decimals: 1)} m)'),
@@ -536,6 +635,9 @@ class QuoteSummaryTab extends StatelessWidget {
             if (r.marketNetGrosze > 0) ...[
               const Divider(height: 18),
               MoneyRow(
+                english: en,
+                alignAmountEnd: true,
+                adaptToDark: true,
                 label: context.tr(
                     pl: 'Wg stawki rynkowej ${formatQty(quote.rates.marketDiRate)} zł/DI',
                     en: 'At market rate ${formatQty(quote.rates.marketDiRate)} zł/DI'),
@@ -546,13 +648,16 @@ class QuoteSummaryTab extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
-                  color: r.netGrosze > r.marketNetGrosze ? kWarn : kPass,
+                  color: r.netGrosze > r.marketNetGrosze
+                      ? context.calcWarn
+                      : context.calcPass,
                 ),
               ),
             ],
           ],
         ),
         QuoteSection(
+          adaptToDark: true,
           title: context.tr(pl: 'Wyślij', en: 'Send'),
           children: [
             FilledButton.icon(
@@ -597,7 +702,7 @@ class QuoteSummaryTab extends StatelessWidget {
                 context.tr(
                     pl: 'Uzupełnij dane firmy w „Moje stawki i firma" (lista wycen → ikona ustawień) — trafią do nagłówka oferty.',
                     en: 'Fill in your company in "My rates and company" (quote list → settings icon) — they go into the quote header.'),
-                style: const TextStyle(fontSize: 12, color: kTextMut),
+                style: TextStyle(fontSize: 12, color: context.calcTextMut),
               ),
             ],
           ],
@@ -610,7 +715,8 @@ class QuoteSummaryTab extends StatelessWidget {
               en: 'Estimate: weld metal from the groove geometry, times from typical '
                   'process rates and estimating rules. After a few jobs compare with '
                   'reality and adjust the "Process assumptions".'),
-          style: const TextStyle(fontSize: 11.5, color: kTextMut, height: 1.4),
+          style: TextStyle(
+              fontSize: 11.5, color: context.calcTextMut, height: 1.4),
         ),
       ],
     );

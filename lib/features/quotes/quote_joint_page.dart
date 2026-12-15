@@ -4,6 +4,7 @@
 
 import '../../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
+import '../../widgets/workshop_calculation.dart';
 import '../../widgets/workspace_body.dart';
 import 'package:uuid/uuid.dart';
 
@@ -335,6 +336,7 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
   Widget _pipeSize(bool en) {
     final kind = _j.kind;
     return QuoteSection(
+      adaptToDark: true,
       title: kind == JointKind.branch
           ? context.tr(pl: 'Króciec', en: 'Branch')
           : context.tr(pl: 'Rura', en: 'Pipe'),
@@ -425,7 +427,7 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
             context.tr(
                 pl: 'Długość spoiny liczona z linii przenikania króćca z rurą główną.',
                 en: 'Weld length from the branch–header intersection line.'),
-            style: const TextStyle(fontSize: 11.5, color: kTextMut),
+            style: TextStyle(fontSize: 11.5, color: context.calcTextMut),
           ),
         ],
       ],
@@ -452,6 +454,7 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
   Widget _plateSize(bool en) {
     final fillet = _j.kind == JointKind.plateFillet;
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Blacha / spoina', en: 'Plate / weld'),
       children: [
         FieldPair(
@@ -478,6 +481,7 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
     if (kind.isFillet) return const SizedBox.shrink();
     final branch = kind == JointKind.branch;
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Rowek', en: 'Groove'),
       subtitle: branch
           ? context.tr(
@@ -566,7 +570,7 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
             context.tr(
                 pl: 'α to kąt CAŁEGO rowka: faza 30° na obu elementach = 60°.',
                 en: 'α is the INCLUDED angle: 30° bevel on both parts = 60°.'),
-            style: const TextStyle(fontSize: 11.5, color: kTextMut),
+            style: TextStyle(fontSize: 11.5, color: context.calcTextMut),
           ),
         ],
       ],
@@ -574,6 +578,7 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
   }
 
   Widget _countAndPosition(bool en) => QuoteSection(
+        adaptToDark: true,
         title: context.tr(pl: 'Ilość i pozycja', en: 'Quantity and position'),
         children: [
           Row(
@@ -638,7 +643,7 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
             context.tr(
                 pl: 'Pozycja wydłuża czas spawania: ×${numText(_j.position.factor)}.',
                 en: 'Position stretches the welding time: ×${numText(_j.position.factor)}.'),
-            style: const TextStyle(fontSize: 11.5, color: kTextMut),
+            style: TextStyle(fontSize: 11.5, color: context.calcTextMut),
           ),
         ],
       );
@@ -646,6 +651,7 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
   Widget _processAndPrep(bool en) {
     final auto = autoPrepMinutes(_j);
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Proces i przygotowanie', en: 'Process and prep'),
       children: [
         DropdownButtonFormField<String>(
@@ -681,8 +687,7 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
         const SizedBox(height: 12),
         _numField(
           _prep,
-          context.tr(
-              pl: 'Przygotowanie 1 spoiny', en: 'Prep per weld'),
+          context.tr(pl: 'Przygotowanie 1 spoiny', en: 'Prep per weld'),
           unit: 'min',
           helper: context.tr(
               pl: 'Fazowanie, ustawienie, sczepianie. Puste = automatycznie: '
@@ -698,8 +703,9 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
           maxLength: 80,
           decoration: InputDecoration(
             labelText: context.tr(
-                pl: 'Opis (opcjonalnie), np. „kolektor, prefabrykacja"',
-                en: 'Description (optional), e.g. "header, prefab"'),
+                pl: 'Opis (opcjonalnie)', en: 'Description (optional)'),
+            hintText: context.tr(
+                pl: 'Np. kolektor, prefabrykacja', en: 'E.g. header, prefab'),
             isDense: true,
             border: const OutlineInputBorder(),
           ),
@@ -712,8 +718,9 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
     final problems = _j.problems;
     if (problems.isNotEmpty) {
       return QuoteNotice(
+        adaptToDark: true,
         text: problems.map((p) => jointProblemText(p, en: en)).join('\n'),
-        color: kFail,
+        color: context.calcFail,
         icon: Icons.error_outline,
       );
     }
@@ -727,6 +734,7 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
     ));
     final n = _j.count;
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Podgląd pozycji', en: 'Item preview'),
       children: [
         Wrap(
@@ -748,6 +756,7 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
         // Bez „n × cena”: cena za spoinę jest zaokrąglona do grosza, więc
         // iloczyn potrafi rozjechać się z sumą o grosz.
         MoneyRow(
+          adaptToDark: true,
           label: context.tr(
               pl: 'Pozycja netto ($n szt.)', en: 'Item net ($n pcs)'),
           hint: context.tr(
@@ -766,7 +775,7 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
   Widget _kv(String k, String v) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(k, style: const TextStyle(fontSize: 11.5, color: kTextMut)),
+          Text(k, style: TextStyle(fontSize: 11.5, color: context.calcTextMut)),
           Text(v,
               style: const TextStyle(
                   fontSize: 15,
@@ -780,16 +789,19 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
     final en = context.language == AppLanguage.en;
     final editing = widget.joint != null;
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(editing
             ? context.tr(pl: 'Edycja pozycji', en: 'Edit item')
             : context.tr(pl: 'Nowa pozycja', en: 'New item')),
       ),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
           QuoteSection(
+            adaptToDark: true,
             title: context.tr(pl: 'Rodzaj złącza', en: 'Joint type'),
             children: [_kindChips(en)],
           ),

@@ -2,6 +2,7 @@
 // wiersz kwoty, chip wyboru.
 
 import 'package:flutter/material.dart';
+import '../../widgets/workshop_calculation.dart';
 
 import '../../domain/quotes/quote_calculator.dart';
 import '../../i18n/app_language.dart';
@@ -84,7 +85,12 @@ class QuoteSection extends StatelessWidget {
                 ),
               ),
             ),
-            if (trailing != null) trailing!,
+            if (trailing != null) ...[
+              const SizedBox(width: 8),
+              Flexible(
+                  child:
+                      Align(alignment: Alignment.centerRight, child: trailing!))
+            ],
           ],
         ),
         if (subtitle != null) ...[
@@ -235,6 +241,7 @@ class _QuoteNumberFieldState extends State<QuoteNumberField> {
 
 /// Wiersz „etykieta ........ 1 234,56 zł" (przytrzymanie kopiuje kwotę).
 class MoneyRow extends StatelessWidget {
+  final bool adaptToDark;
   final String label;
   final int grosze;
   final bool strong;
@@ -244,6 +251,7 @@ class MoneyRow extends StatelessWidget {
   final String? hint;
 
   const MoneyRow({
+    this.adaptToDark = false,
     super.key,
     required this.label,
     required this.grosze,
@@ -273,12 +281,17 @@ class MoneyRow extends StatelessWidget {
                       style: TextStyle(
                         fontSize: strong ? 15 : 13.5,
                         fontWeight: strong ? FontWeight.w700 : FontWeight.w500,
-                        color: strong ? kText : kTextSec,
+                        color: strong
+                            ? (adaptToDark ? context.calcText : kText)
+                            : (adaptToDark ? context.calcTextSec : kTextSec),
                       )),
                   if (hint != null)
                     Text(hint!,
-                        style:
-                            const TextStyle(fontSize: 11.5, color: kTextMut)),
+                        style: TextStyle(
+                            fontSize: 11.5,
+                            color: (adaptToDark
+                                ? context.calcTextMut
+                                : kTextMut))),
                 ],
               ),
             ),
@@ -296,7 +309,9 @@ class MoneyRow extends StatelessWidget {
                   style: TextStyle(
                     fontSize: strong ? 16 : 14,
                     fontWeight: strong ? FontWeight.w800 : FontWeight.w600,
-                    color: hot ? kArc : kText,
+                    color: hot
+                        ? (adaptToDark ? context.calcArc : kArc)
+                        : (adaptToDark ? context.calcText : kText),
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
@@ -311,12 +326,14 @@ class MoneyRow extends StatelessWidget {
 
 /// Etykieta + wartość w siatce faktów („Roboczogodziny · 12,5 h").
 class FactTile extends StatelessWidget {
+  final bool adaptToDark;
   final String label;
   final String value;
   final String? sub;
   final IconData icon;
 
   const FactTile({
+    this.adaptToDark = false,
     super.key,
     required this.label,
     required this.value,
@@ -332,36 +349,41 @@ class FactTile extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: kBg,
+          color: (adaptToDark ? context.calcBg : kBg),
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: kBorder),
+          border:
+              Border.all(color: (adaptToDark ? context.calcBorder : kBorder)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(children: [
-              Icon(icon, size: 16, color: kTextMut),
+              Icon(icon,
+                  size: 16,
+                  color: (adaptToDark ? context.calcTextMut : kTextMut)),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(label,
                     softWrap: true,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 11.5,
-                        color: kTextMut,
+                        color: (adaptToDark ? context.calcTextMut : kTextMut),
                         fontWeight: FontWeight.w600)),
               ),
             ]),
             const SizedBox(height: 6),
             Text(value,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w800,
-                  color: kText,
+                  color: (adaptToDark ? context.calcText : kText),
                   fontFeatures: [FontFeature.tabularFigures()],
                 )),
             if (sub != null)
               Text(sub!,
-                  style: const TextStyle(fontSize: 11.5, color: kTextSec)),
+                  style: TextStyle(
+                      fontSize: 11.5,
+                      color: (adaptToDark ? context.calcTextSec : kTextSec))),
           ],
         ),
       ),
