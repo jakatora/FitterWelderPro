@@ -55,14 +55,21 @@ import '../widgets/iso_expression_keys.dart';
 import '../widgets/number_field.dart';
 import '../widgets/project_identity_fields.dart';
 
-const _kCard = Color(0xFFFFFFFF);
-const _kBorder = Color(0xFFD8E3DD);
-const _kOrange = Color(0xFF09695E);
-const _kAmber = Color(0xFF80580D);
-const _kRed = Color(0xFFA63535);
-const _kGreen = Color(0xFF256949);
-const _kSec = Color(0xFF41594F);
-const _kMuted = kTextMut;
+// Shared by the review cards, correction dialogs and pickers.
+class _ReviewInk {
+  _ReviewInk(BuildContext context) : theme = Theme.of(context);
+  final ThemeData theme;
+  bool get dark => theme.brightness == Brightness.dark;
+  Color get card => dark ? theme.colorScheme.surfaceContainerLow : Colors.white;
+  Color get border => dark ? theme.colorScheme.outline : const Color(0xFFD8E3DD);
+  Color get accent => dark ? const Color(0xFF88E4D4) : const Color(0xFF09695E);
+  Color get amber => dark ? const Color(0xFFFFD88D) : const Color(0xFF80580D);
+  Color get red => dark ? const Color(0xFFFFB4AB) : const Color(0xFFA63535);
+  Color get green => dark ? const Color(0xFF96E4B6) : const Color(0xFF256949);
+  Color get secondary => dark ? theme.colorScheme.onSurface : const Color(0xFF41594F);
+  Color get muted => dark ? theme.colorScheme.onSurfaceVariant : kTextMut;
+  Color get fitting => dark ? theme.colorScheme.surfaceContainerHighest : const Color(0xFFEEF4EF);
+}
 
 /// Default stock bar length (mm) for a project created from a scan — the
 /// same 6 m the manual "new project" form starts from.
@@ -278,6 +285,10 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
           _wallThicknessMm != null &&
           _materialGroup != null,
     );
+    if (_reviewOnly && !_segments.any((s) => _gate.gapsFor(s.sourceId).isNotEmpty ||
+        _plan.warningsFor(s.sourceId).isNotEmpty)) {
+      _reviewOnly = false;
+    }
     _welds = buildWeldMap(_scan, _segments);
     _bom = compareBom(_scan, _segments);
     _spools = buildSpools(_scan, _segments, _welds);
@@ -623,7 +634,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
         ..showSnackBar(SnackBar(
           content: Text(msg),
           duration: const Duration(seconds: 7),
-          backgroundColor: journalError.isEmpty ? null : _kRed,
+          backgroundColor: journalError.isEmpty ? null : _ReviewInk(context).red,
         ));
     }
     Navigator.of(context).pushReplacement(
@@ -640,7 +651,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
     return showOwnerBoundDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: _kCard,
+        backgroundColor: _ReviewInk(context).card,
         title: Text(_tr('Zapisać projekt?', 'Save the project?')),
         content: SingleChildScrollView(
           child: Column(
@@ -664,7 +675,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                         '${blocked.map((s) => s.label).join(', ')}. Add them '
                         'in the project later or go back and complete them.',
                   ),
-                  style: const TextStyle(color: _kAmber),
+                  style: TextStyle(color: _ReviewInk(context).amber),
                 ),
               ],
               if (journal != null) ...[
@@ -710,7 +721,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
       ].whereType<AiSegment>().toList();
       final picked = await showOwnerBoundBottomSheet<AiSegment>(
         context: context,
-        backgroundColor: _kCard,
+        backgroundColor: _ReviewInk(context).card,
         builder: (ctx) => SafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -759,7 +770,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
         (endpoint.isAxial || endpoint.isPhysical);
     final picked = await showOwnerBoundBottomSheet<_TypeChoice>(
       context: context,
-      backgroundColor: _kCard,
+      backgroundColor: _ReviewInk(context).card,
       isScrollControlled: true,
       builder: (ctx) => _TypePickerSheet(
         title: isStart
@@ -810,7 +821,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
     final options = kPipeWalls.map((r) => r.dn).toList();
     final picked = await showOwnerBoundBottomSheet<int>(
       context: context,
-      backgroundColor: _kCard,
+      backgroundColor: _ReviewInk(context).card,
       isScrollControlled: true,
       builder: (ctx) => SafeArea(
         child: ConstrainedBox(
@@ -838,7 +849,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                     'Read the DN next to the run on the drawing. The choice '
                         'carries through reducers to the next runs.',
                   ),
-                  style: const TextStyle(fontSize: 12.5, color: _kSec),
+                  style: TextStyle(fontSize: 12.5, color: _ReviewInk(context).secondary),
                 ),
               ),
               Flexible(
@@ -852,7 +863,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                           dn == seg.dn
                               ? Icons.radio_button_checked
                               : Icons.radio_button_unchecked,
-                          color: dn == seg.dn ? _kOrange : _kMuted,
+                          color: dn == seg.dn ? _ReviewInk(context).accent : _ReviewInk(context).muted,
                         ),
                         title: Text('DN$dn'),
                         onTap: () => Navigator.pop(ctx, dn),
@@ -913,7 +924,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
 
     final picked = await showOwnerBoundBottomSheet<ScanStops>(
       context: context,
-      backgroundColor: _kCard,
+      backgroundColor: _ReviewInk(context).card,
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -941,7 +952,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                       'axis, the face or the end — each option shows the cut '
                       'it produces.',
                 ),
-                style: const TextStyle(fontSize: 12.5, color: _kSec),
+                style: TextStyle(fontSize: 12.5, color: _ReviewInk(context).secondary),
               ),
             ),
             for (final ref in options.keys)
@@ -951,13 +962,13 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                   ref == current
                       ? Icons.radio_button_checked
                       : Icons.radio_button_unchecked,
-                  color: options[ref] == null ? _kMuted : _kOrange,
+                  color: options[ref] == null ? _ReviewInk(context).muted : _ReviewInk(context).accent,
                 ),
                 title: Text(
                   ref.label(polish: context.language != AppLanguage.en),
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
-                    color: options[ref] == null ? _kMuted : null,
+                    color: options[ref] == null ? _ReviewInk(context).muted : null,
                   ),
                 ),
                 subtitle: Column(
@@ -965,14 +976,14 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                   children: [
                     Text(
                       _stopsInWords(seg, ref),
-                      style: const TextStyle(fontSize: 13, color: _kSec),
+                      style: TextStyle(fontSize: 13, color: _ReviewInk(context).secondary),
                     ),
                     Text(
                       options[ref] == null
                           ? _tr('nie da się policzyć', 'cannot be computed')
                           : 'CUT ${options[ref]!.toStringAsFixed(1)} mm',
                       style: TextStyle(
-                        color: options[ref] == null ? _kMuted : _kGreen,
+                        color: options[ref] == null ? _ReviewInk(context).muted : _ReviewInk(context).green,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -1027,6 +1038,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
     );
   }
 
+  bool _reviewOnly = false;
+
   Widget _cutsTab() {
     // Segment-scoped warnings live on their own card, in colour, next to the
     // number they are about — repeating them here would bury the ones that
@@ -1044,17 +1057,38 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
             .any((w) => w.code == ScanIssueCode.mediumConfidence))
           s,
     ];
+    final pending = [
+      for (final s in _segments)
+        if (_gate.gapsFor(s.sourceId).isNotEmpty ||
+            _plan.warningsFor(s.sourceId).isNotEmpty) s,
+    ];
+    // Only the view changes. The full review gate still controls the project,
+    // CUT total, welds and the confirmation before saving.
+    final filtered = _reviewOnly && pending.isNotEmpty;
+    final visible = filtered ? pending : _segments;
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 20),
       children: [
         if (widget.imagePath != null) _drawingPanel(widget.imagePath!),
         if (_saveError != null) _errorBanner(_saveError!),
         if (_gate.projectGaps.isNotEmpty) _gapsCard(),
-        if (_gate.blocked.isNotEmpty) _blockedCutsCard(),
+        if (pending.isNotEmpty && _segments.length > 1)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: OutlinedButton.icon(
+              key: const ValueKey('scan-focus-review'),
+              onPressed: () => setState(() => _reviewOnly = !filtered),
+              icon: Icon(filtered ? Icons.list_alt : Icons.filter_alt_outlined),
+              label: Text(filtered
+                  ? _tr('Pokaż wszystkie (${_segments.length})', 'Show all (${_segments.length})')
+                  : _tr('Tylko do sprawdzenia (${pending.length})', 'Only cuts to review (${pending.length})')),
+            ),
+          ),
+        if (!filtered && _gate.blocked.isNotEmpty) _blockedCutsCard(),
         if (warnings.isNotEmpty) _warningsCard(warnings),
-        if (glance.isNotEmpty)
+        if (!filtered && glance.isNotEmpty)
           _issueCard(
-            color: _kAmber,
+            color: _ReviewInk(context).amber,
             icon: Icons.visibility_outlined,
             title: _tr(
                 'Do rzutu oka (${glance.length}) — wymiar odczytany średnio '
@@ -1066,27 +1100,29 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                 '${_tr('Odcinek', 'Segment')} ${s.label}: ISO '
                     '${s.isoExpr?.trim().isNotEmpty == true ? s.isoExpr!.trim() : _fmt(s.isoMm)}',
             ],
-            textColor: const Color(0xFF6D4D10),
+            textColor: _ReviewInk(context).amber,
           ),
-        _headerCard(),
+        if (!filtered || _gate.projectGaps.isNotEmpty || _gapMm == null) _headerCard(),
         const SizedBox(height: 10),
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
           child: Text(
-            _tr('Odcinki (${_segments.length})',
-                'Segments (${_segments.length})'),
-            style: const TextStyle(
-                fontSize: 13, fontWeight: FontWeight.w800, color: _kSec),
+            filtered
+                ? _tr('Do sprawdzenia: ${visible.length} z ${_segments.length}. Filtr nie zmienia zapisu projektu.',
+                    'Reviewing ${visible.length} of ${_segments.length}. The filter does not change what gets saved.')
+                : _tr('Odcinki (${_segments.length})', 'Segments (${_segments.length})'),
+            style: TextStyle(
+                fontSize: 13, fontWeight: FontWeight.w800, color: _ReviewInk(context).secondary),
           ),
         ),
-        for (final seg in _segments) _segmentCard(seg),
+        for (final seg in visible) _segmentCard(seg),
         if (_segments.isEmpty)
           Padding(
             padding: const EdgeInsets.all(16),
             child: Text(
               _tr('Ze skanu nie wyszedł żaden odcinek rury.',
                   'The scan produced no pipe runs.'),
-              style: const TextStyle(color: _kRed, fontSize: 14),
+              style: TextStyle(color: _ReviewInk(context).red, fontSize: 14),
             ),
           ),
       ],
@@ -1102,17 +1138,17 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
       key: const ValueKey('scan-review-drawing'),
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
-      color: _kCard,
+      color: _ReviewInk(context).card,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
-        side: const BorderSide(color: _kBorder),
+        side: BorderSide(color: _ReviewInk(context).border),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
           initiallyExpanded: true,
-          leading: const Icon(Icons.image_outlined, color: _kSec),
+          leading: Icon(Icons.image_outlined, color: _ReviewInk(context).secondary),
           title: Text(
             _tr('Rysunek — zdjęcie ze skanu', 'Drawing — the scanned photo'),
             style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
@@ -1120,7 +1156,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
           subtitle: Text(
             _tr('Rozsuń dwoma palcami, żeby przybliżyć wymiar',
                 'Pinch to zoom in on a dimension'),
-            style: const TextStyle(fontSize: 12.5, color: _kSec),
+            style: TextStyle(fontSize: 12.5, color: _ReviewInk(context).secondary),
           ),
           children: [
             SizedBox(
@@ -1138,7 +1174,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                       child: Text(
                         _tr('Zdjęcia nie ma już w telefonie.',
                             'The photo is no longer on the phone.'),
-                        style: const TextStyle(color: _kMuted),
+                        style: TextStyle(color: _ReviewInk(context).muted),
                       ),
                     ),
             ),
@@ -1183,20 +1219,20 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: _kRed.withValues(alpha: 0.18),
-        border: Border.all(color: _kRed, width: 1.4),
+        color: _ReviewInk(context).red.withValues(alpha: 0.18),
+        border: Border.all(color: _ReviewInk(context).red, width: 1.4),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.report_gmailerrorred, color: _kRed),
+          Icon(Icons.report_gmailerrorred, color: _ReviewInk(context).red),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
               message,
-              style: const TextStyle(
-                  fontSize: 14, fontWeight: FontWeight.w700, color: _kRed),
+              style: TextStyle(
+                  fontSize: 14, fontWeight: FontWeight.w700, color: _ReviewInk(context).red),
             ),
           ),
         ],
@@ -1208,12 +1244,12 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
   Widget _gapsCard() {
     final gaps = _gate.projectGaps;
     return _issueCard(
-      color: _kRed,
+      color: _ReviewInk(context).red,
       icon: Icons.block,
       title: _tr('Bez tego nie zapiszę projektu (${gaps.length})',
           'Blocking the save (${gaps.length})'),
       lines: [for (final g in gaps) g.text(polish: !_isEnglish)],
-      textColor: const Color(0xFF7F302D),
+      textColor: _ReviewInk(context).red,
     );
   }
 
@@ -1228,7 +1264,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
       }
     }
     return _issueCard(
-      color: _kRed,
+      color: _ReviewInk(context).red,
       icon: Icons.content_cut,
       title: _tr(
         'Te cięcia czekają na decyzję (${_gate.blocked.length}) — reszta '
@@ -1237,7 +1273,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
             'saves without them',
       ),
       lines: lines,
-      textColor: const Color(0xFF7F302D),
+      textColor: _ReviewInk(context).red,
     );
   }
 
@@ -1288,12 +1324,12 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
 
   Widget _warningsCard(List<String> warnings) {
     return _issueCard(
-      color: _kAmber,
+      color: _ReviewInk(context).amber,
       icon: Icons.warning_amber_rounded,
       title: _tr('AI nie jest pewna (${warnings.length}) — sprawdź na rysunku',
           'AI is unsure (${warnings.length}) — check against the drawing'),
       lines: warnings,
-      textColor: const Color(0xFF6D4D10),
+      textColor: _ReviewInk(context).amber,
     );
   }
 
@@ -1321,7 +1357,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                 ? _tr('Linia, ISO, rewizja, klient, klasa — brak na tabliczce',
                     'Line, ISO, revision, client, class — not on the title block')
                 : summary,
-            style: const TextStyle(fontSize: 12, color: _kSec),
+            style: TextStyle(fontSize: 12, color: _ReviewInk(context).secondary),
           ),
           onExpansionChanged: (_) => setState(() {}),
           children: [
@@ -1336,13 +1372,27 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
     );
   }
 
+  Widget _pair(Widget first, Widget second) {
+    return LayoutBuilder(builder: (context, box) {
+      final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+      if (box.maxWidth < 410 * scale) {
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          first, const SizedBox(height: 10), second,
+        ]);
+      }
+      return Row(children: [
+        Expanded(child: first), const SizedBox(width: 10), Expanded(child: second),
+      ]);
+    });
+  }
+
   Widget _headerCard() {
     final draft = _plan.project;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: _kCard,
-        border: Border.all(color: _kBorder),
+        color: _ReviewInk(context).card,
+        border: Border.all(color: _ReviewInk(context).border),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Column(
@@ -1350,8 +1400,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
         children: [
           Text(
             _tr('Projekt', 'Project'),
-            style: const TextStyle(
-                fontSize: 13, fontWeight: FontWeight.w800, color: _kSec),
+            style: TextStyle(
+                fontSize: 13, fontWeight: FontWeight.w800, color: _ReviewInk(context).secondary),
           ),
           const SizedBox(height: 8),
           TextField(
@@ -1368,26 +1418,19 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
           ),
           _identityTile(),
           const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _numberField(
+          _pair(
+            _numberField(
                   controller: _diaCtrl,
                   label: _tr('Średnica OD (mm)', 'Diameter OD (mm)'),
                   missing: _diameterMm == null,
                   source: draft.diameterSource,
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _numberField(
+            _numberField(
                   controller: _wallCtrl,
                   label: _tr('Ścianka (mm)', 'Wall (mm)'),
                   missing: _wallThicknessMm == null,
                   source: draft.wallThicknessSource,
                 ),
-              ),
-            ],
           ),
           const SizedBox(height: 12),
           TextField(
@@ -1404,7 +1447,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                 'Root gap — taken off the CUT at every weld, as in the '
                     'segment builder',
               ),
-              helperMaxLines: 2,
+              helperMaxLines: 6,
               errorText: _gapMm == null
                   ? _tr('wpisz gap (0, jeśli bez szczeliny)',
                       'enter the gap (0 for none)')
@@ -1414,7 +1457,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
           const SizedBox(height: 12),
           Text(
             _tr('Materiał', 'Material'),
-            style: const TextStyle(fontSize: 12.5, color: _kSec),
+            style: TextStyle(fontSize: 12.5, color: _ReviewInk(context).secondary),
           ),
           const SizedBox(height: 6),
           Wrap(
@@ -1436,7 +1479,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
             Text(
               _tr('Z rysunku: ${draft.materialText}',
                   'From drawing: ${draft.materialText}'),
-              style: const TextStyle(fontSize: 12, color: _kMuted),
+              style: TextStyle(fontSize: 12, color: _ReviewInk(context).muted),
             ),
           ],
           if (draft.dn != null || draft.schedule != null) ...[
@@ -1449,7 +1492,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                   _tr('pominięto ${_plan.auxiliarySegmentCount} linii pomocn.',
                       '${_plan.auxiliarySegmentCount} aux lines skipped'),
               ].join('  ·  '),
-              style: const TextStyle(fontSize: 12, color: _kMuted),
+              style: TextStyle(fontSize: 12, color: _ReviewInk(context).muted),
             ),
           ],
         ],
@@ -1476,7 +1519,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
             labelText: label,
             errorText: missing ? _tr('wpisz wartość', 'enter a value') : null,
             filled: missing,
-            fillColor: missing ? _kRed.withValues(alpha: 0.12) : null,
+            fillColor: missing ? _ReviewInk(context).red.withValues(alpha: 0.12) : null,
           ),
         ),
         const SizedBox(height: 3),
@@ -1488,7 +1531,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
           },
           style: TextStyle(
             fontSize: 11,
-            color: source == ScanValueSource.none ? _kRed : _kMuted,
+            color: source == ScanValueSource.none ? _ReviewInk(context).red : _ReviewInk(context).muted,
             fontWeight: source == ScanValueSource.none
                 ? FontWeight.w700
                 : FontWeight.w400,
@@ -1514,38 +1557,33 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
     final medium =
         segWarnings.any((w) => w.code == ScanIssueCode.mediumConfidence);
     final borderColor = blocked
-        ? _kRed
+        ? _ReviewInk(context).red
         : unsure
-            ? _kAmber
-            : _kBorder;
+            ? _ReviewInk(context).amber
+            : _ReviewInk(context).border;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: _kCard,
+        color: _ReviewInk(context).card,
         border: Border.all(color: borderColor, width: blocked || unsure ? 1.4 : 1),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Flexible(
-                child: Text(
-                  '#${seg.label}',
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 15, fontWeight: FontWeight.w900, color: _kSec),
-                ),
-              ),
-              const SizedBox(width: 8),
+              Text('#${seg.label}', style: TextStyle(
+                  fontSize: 15, fontWeight: FontWeight.w900, color: _ReviewInk(context).secondary)),
               if (seg.startsNewRun)
-                _tag(_tr('NOWY CIĄG', 'NEW RUN'), _kAmber),
-              if (seg.isBranch) _tag(_tr('ROZGAŁĘZIENIE', 'BRANCH'), _kAmber),
-              if (blocked) _tag(_tr('NIE ZAPISZĘ', 'NOT SAVED'), _kRed),
-              const Spacer(),
+                _tag(_tr('NOWY CIĄG', 'NEW RUN'), _ReviewInk(context).amber),
+              if (seg.isBranch) _tag(_tr('ROZGAŁĘZIENIE', 'BRANCH'), _ReviewInk(context).amber),
+              if (blocked) _tag(_tr('NIE ZAPISZĘ', 'NOT SAVED'), _ReviewInk(context).red),
               Text(
                 seg.cutMm == null
                     ? _tr('CUT — brak', 'CUT — none')
@@ -1553,7 +1591,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                 style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w900,
-                  color: seg.cutMm == null ? _kRed : _kOrange,
+                  color: seg.cutMm == null ? _ReviewInk(context).red : _ReviewInk(context).accent,
                 ),
               ),
             ],
@@ -1566,9 +1604,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
               Expanded(
                 child: _endButton(seg, isStart: true),
               ),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 6),
-                child: Icon(Icons.arrow_forward, size: 16, color: _kMuted),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Icon(Icons.arrow_forward, size: 16, color: _ReviewInk(context).muted),
               ),
               Expanded(
                 child: _endButton(seg, isStart: false),
@@ -1576,10 +1614,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
             ],
           ),
           const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
+          _pair(
+            OutlinedButton.icon(
                   key: ValueKey('scan-iso-${seg.sourceId}'),
                   onPressed: () => _editDimension(seg),
                   icon: Icon(
@@ -1589,25 +1625,21 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                     seg.isoMm == null
                         ? _tr('WPISZ WYMIAR', 'ENTER DIMENSION')
                         : '${medium ? '? ' : ''}ISO ${seg.isoExpr?.trim().isNotEmpty == true ? seg.isoExpr!.trim() : _fmt(seg.isoMm)}',
-                    overflow: TextOverflow.ellipsis,
                   ),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: seg.isoMm == null
-                        ? _kRed
-                        : (medium ? _kAmber : null),
+                        ? _ReviewInk(context).red
+                        : (medium ? _ReviewInk(context).amber : null),
                     backgroundColor:
-                        medium ? _kAmber.withValues(alpha: 0.12) : null,
+                        medium ? _ReviewInk(context).amber.withValues(alpha: 0.12) : null,
                     side: BorderSide(
                         color: seg.isoMm == null
-                            ? _kRed
-                            : (medium ? _kAmber : _kBorder),
+                            ? _ReviewInk(context).red
+                            : (medium ? _ReviewInk(context).amber : _ReviewInk(context).border),
                         width: medium ? 1.6 : 1),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
+            OutlinedButton.icon(
                   onPressed: needsRef ? () => _editDimRef(seg) : null,
                   icon: Icon(
                     needsRef ? Icons.help_outline : Icons.check,
@@ -1617,37 +1649,35 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                     seg.stops == null
                         ? _tr('ODNIESIENIE?', 'REFERENCE?')
                         : seg.stops!.label(polish: !_isEnglish),
-                    overflow: TextOverflow.ellipsis,
                   ),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: seg.stops == null ? _kRed : _kSec,
+                    disabledForegroundColor: _ReviewInk(context).secondary,
+                    foregroundColor: seg.stops == null ? _ReviewInk(context).red : _ReviewInk(context).secondary,
                     side: BorderSide(
-                        color: seg.stops == null ? _kRed : _kBorder),
+                        color: seg.stops == null ? _ReviewInk(context).red : _ReviewInk(context).border),
                   ),
                 ),
-              ),
-            ],
           ),
           if (seg.isoNote != null) ...[
             const SizedBox(height: 8),
-            _noteLine(Icons.functions, _kSec,
+            _noteLine(Icons.functions, _ReviewInk(context).secondary,
                 _tr('Wymiar z rzutów: ${seg.isoNote} mm',
                     'Dimension from projections: ${seg.isoNote} mm')),
           ],
           if (seg.refSource == ScanRefSource.drawing) ...[
             const SizedBox(height: 8),
-            _noteLine(Icons.visibility, _kSec,
+            _noteLine(Icons.visibility, _ReviewInk(context).secondary,
                 _tr('Odniesienie wymiaru odczytane z linii wymiarowej rysunku.',
                     'Dimension reference read off the drawing\'s dimension line.')),
           ],
           for (final w in segWarnings) ...[
             const SizedBox(height: 8),
-            _noteLine(Icons.warning_amber_rounded, _kAmber,
+            _noteLine(Icons.warning_amber_rounded, _ReviewInk(context).amber,
                 w.text(polish: !_isEnglish)),
           ],
           for (final g in segGaps) ...[
             const SizedBox(height: 8),
-            _noteLine(Icons.block, _kRed, g.text(polish: !_isEnglish)),
+            _noteLine(Icons.block, _ReviewInk(context).red, g.text(polish: !_isEnglish)),
           ],
         ],
       ),
@@ -1668,7 +1698,11 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
               'OD ${_fmt(seg.diameterMm)}'
                   '${seg.wallThicknessMm == null ? '' : ' × ${_fmt(seg.wallThicknessMm)}'}',
             if (wallMissing) _tr('ścianka?', 'wall?'),
-            if (seg.dnNote != null) seg.dnNote!,
+            if (seg.dnNote != null) !_isEnglish ? seg.dnNote! : seg.dnNote!
+                .replaceFirst('średnica projektu (rura główna)', 'project size (main pipe)')
+                .replaceFirst('średnica projektu', 'project size')
+                .replaceFirst('podane przez montera', 'entered by fitter')
+                .replaceFirst('za redukcją', 'after reducer'),
           ].join(' · ');
     return InkWell(
       onTap: () => wallMissing ? _editWall(seg) : _editSize(seg),
@@ -1678,7 +1712,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
         child: Row(
           children: [
             Icon(Icons.circle_outlined,
-                size: 14, color: bad ? _kRed : _kMuted),
+                size: 14, color: bad ? _ReviewInk(context).red : _ReviewInk(context).muted),
             const SizedBox(width: 6),
             Expanded(
               child: Text(
@@ -1687,7 +1721,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 12,
-                  color: bad ? _kRed : _kMuted,
+                  color: bad ? _ReviewInk(context).red : _ReviewInk(context).muted,
                   fontWeight: bad ? FontWeight.w800 : FontWeight.w400,
                 ),
               ),
@@ -1713,8 +1747,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
-          color: bad ? _kRed.withValues(alpha: 0.12) : const Color(0xFFEEF4EF),
-          border: Border.all(color: bad ? _kRed : _kBorder),
+          color: bad ? _ReviewInk(context).red.withValues(alpha: 0.12) : _ReviewInk(context).fitting,
+          border: Border.all(color: bad ? _ReviewInk(context).red : _ReviewInk(context).border),
           borderRadius: BorderRadius.circular(8),
         ),
         child: Column(
@@ -1722,21 +1756,17 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
           children: [
             Text(
               label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w800,
-                color: bad ? _kRed : const Color(0xFF203039),
+                color: bad ? _ReviewInk(context).red : _ReviewInk(context).secondary,
               ),
             ),
             const SizedBox(height: 2),
             Text(
               detail,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                  fontSize: 11.5, color: bad ? _kRed : _kMuted),
+                  fontSize: 11.5, color: bad ? _ReviewInk(context).red : _ReviewInk(context).muted),
             ),
           ],
         ),
@@ -1818,7 +1848,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                     'fitting joint, numbered W-001… by the app.' : 'Numbers and '
                     'type from the drawing.'}',
           ),
-          style: const TextStyle(fontSize: 13, color: _kSec),
+          style: TextStyle(fontSize: 13, color: _ReviewInk(context).secondary),
         ),
         const SizedBox(height: 10),
         FilledButton.icon(
@@ -1839,13 +1869,13 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                 'journal (status Pending, linked to the project). Welds '
                 'already there for this drawing are skipped.',
           ),
-          style: const TextStyle(fontSize: 11.5, color: _kMuted),
+          style: TextStyle(fontSize: 11.5, color: _ReviewInk(context).muted),
         ),
         const SizedBox(height: 10),
         for (final w in _welds) _weldCard(w),
         if (_welds.isEmpty)
           Text(_tr('Brak spoin do pokazania.', 'No welds to show.'),
-              style: const TextStyle(color: _kMuted)),
+              style: TextStyle(color: _ReviewInk(context).muted)),
       ],
     );
   }
@@ -1866,8 +1896,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: _kCard,
-        border: Border.all(color: unsure ? _kAmber : _kBorder),
+        color: _ReviewInk(context).card,
+        border: Border.all(color: unsure ? _ReviewInk(context).amber : _ReviewInk(context).border),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Column(
@@ -1879,9 +1909,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                   style: const TextStyle(
                       fontSize: 15, fontWeight: FontWeight.w900)),
               const SizedBox(width: 8),
-              _tag(loc, w.isField ? _kOrange : _kSec),
-              if (w.jointType.isNotEmpty) _tag(w.jointType, _kSec),
-              if (w.numberAssigned) _tag(_tr('NR NADANY', 'AUTO NO.'), _kMuted),
+              _tag(loc, w.isField ? _ReviewInk(context).accent : _ReviewInk(context).secondary),
+              if (w.jointType.isNotEmpty) _tag(w.jointType, _ReviewInk(context).secondary),
+              if (w.numberAssigned) _tag(_tr('NR NADANY', 'AUTO NO.'), _ReviewInk(context).muted),
             ],
           ),
           const SizedBox(height: 4),
@@ -1896,7 +1926,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
               if (w.nde != null) 'NDE ${w.nde}',
               if (w.pwht == true) 'PWHT',
             ].join(' · '),
-            style: const TextStyle(fontSize: 12, color: _kMuted),
+            style: TextStyle(fontSize: 12, color: _ReviewInk(context).muted),
           ),
           if (unsure)
             Padding(
@@ -1904,7 +1934,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
               child: Text(
                 _tr('Niepewny odczyt spoiny — sprawdź numer na rysunku.',
                     'Low-confidence weld reading — check its number.'),
-                style: const TextStyle(fontSize: 12, color: _kAmber),
+                style: TextStyle(fontSize: 12, color: _ReviewInk(context).amber),
               ),
             ),
         ],
@@ -1926,7 +1956,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                 'the sum of the cuts) against the drawing\'s bill of '
                 'materials.',
           ),
-          style: const TextStyle(fontSize: 13, color: _kSec),
+          style: TextStyle(fontSize: 13, color: _ReviewInk(context).secondary),
         ),
         const SizedBox(height: 10),
         if (_scan.billOfMaterials.isEmpty)
@@ -1937,7 +1967,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                   'odczytała) — pokazuję tylko to, co wynika ze skanu.',
                   'The drawing has no bill of materials (or the AI did not '
                   'read it) — showing only what the scan gives.'),
-              style: const TextStyle(fontSize: 12.5, color: _kAmber),
+              style: TextStyle(fontSize: 12.5, color: _ReviewInk(context).amber),
             ),
           ),
         for (final l in _bom) _bomCard(l),
@@ -1947,9 +1977,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
 
   Widget _bomCard(BomLine l) {
     final color = switch (l.status) {
-      BomLineStatus.ok => _kGreen,
-      BomLineStatus.mismatch => _kRed,
-      BomLineStatus.notCompared => _kMuted,
+      BomLineStatus.ok => _ReviewInk(context).green,
+      BomLineStatus.mismatch => _ReviewInk(context).red,
+      BomLineStatus.notCompared => _ReviewInk(context).muted,
     };
     final icon = switch (l.status) {
       BomLineStatus.ok => Icons.check_circle,
@@ -1963,9 +1993,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: _kCard,
+        color: _ReviewInk(context).card,
         border: Border.all(
-            color: l.status == BomLineStatus.mismatch ? _kRed : _kBorder),
+            color: l.status == BomLineStatus.mismatch ? _ReviewInk(context).red : _ReviewInk(context).border),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Row(
@@ -1986,7 +2016,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                       '${q(l.scanQty)} $unit',
                       'drawing ${q(l.drawingQty)} $unit · scan '
                       '${q(l.scanQty)} $unit'),
-                  style: const TextStyle(fontSize: 12, color: _kMuted),
+                  style: TextStyle(fontSize: 12, color: _ReviewInk(context).muted),
                 ),
                 if (note.isNotEmpty)
                   Text(note, style: TextStyle(fontSize: 12, color: color)),
@@ -2011,7 +2041,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
             child: Text(
               _tr('Rysunek nie dzieli trasy na spoole — cała trasa poniżej.',
                   'The drawing marks no spools — the whole route below.'),
-              style: const TextStyle(fontSize: 12.5, color: _kSec),
+              style: TextStyle(fontSize: 12.5, color: _ReviewInk(context).secondary),
             ),
           ),
         for (final s in _spools) _spoolCard(s),
@@ -2024,8 +2054,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: _kCard,
-        border: Border.all(color: _kBorder),
+        color: _ReviewInk(context).card,
+        border: Border.all(color: _ReviewInk(context).border),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Column(
@@ -2045,7 +2075,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                   '${s.missingCuts == 0 ? '' : ' (+${s.missingCuts} no CUT)'}'
                   ' · welds ${s.welds.length} (field ${s.fieldWelds})',
             ),
-            style: const TextStyle(fontSize: 12, color: _kMuted),
+            style: TextStyle(fontSize: 12, color: _ReviewInk(context).muted),
           ),
           const SizedBox(height: 6),
           for (final seg in s.segments)
@@ -2053,14 +2083,14 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
               '• ${seg.label}: ${seg.cutMm == null ? _tr('CUT — brak', 'CUT — none') : 'CUT ${seg.cutMm!.toStringAsFixed(1)} mm'}'
               '${seg.dn == null ? '' : ' · DN${seg.dn}'}',
               style: TextStyle(
-                  fontSize: 12.5, color: seg.cutMm == null ? _kRed : null),
+                  fontSize: 12.5, color: seg.cutMm == null ? _ReviewInk(context).red : null),
             ),
           if (s.welds.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(
                 '${_tr('Spoiny', 'Welds')}: ${s.welds.map((w) => w.isField ? '${w.number} (FW)' : w.number).join(', ')}',
-                style: const TextStyle(fontSize: 12, color: _kSec),
+                style: TextStyle(fontSize: 12, color: _ReviewInk(context).secondary),
               ),
             ),
         ],
@@ -2076,17 +2106,17 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
     if (projectBlocked > 0) {
       status = _tr('Uzupełnij $projectBlocked ${_gapWord(projectBlocked)}',
           'Fix $projectBlocked blocking item(s)');
-      statusColor = _kRed;
+      statusColor = _ReviewInk(context).red;
     } else if (_gate.savable.isEmpty) {
       status = _tr('Żadne cięcie nie jest gotowe', 'No cut is ready');
-      statusColor = _kRed;
+      statusColor = _ReviewInk(context).red;
     } else if (blockedCuts > 0) {
       status = _tr('Zapiszę ${_gate.savable.length} z ${_segments.length} cięć',
           'Saving ${_gate.savable.length} of ${_segments.length} cuts');
-      statusColor = _kAmber;
+      statusColor = _ReviewInk(context).amber;
     } else {
       status = _tr('Gotowe do zapisu', 'Ready to save');
-      statusColor = _kGreen;
+      statusColor = _ReviewInk(context).green;
     }
     final summary = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2095,8 +2125,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
         Text(
           '${_tr('Suma CUT', 'Total CUT')}: '
           '${_totalCutMm.toStringAsFixed(1)} mm',
-          style: const TextStyle(
-              fontSize: 14, fontWeight: FontWeight.w900, color: _kOrange),
+          style: TextStyle(
+              fontSize: 14, fontWeight: FontWeight.w900, color: _ReviewInk(context).accent),
         ),
         const SizedBox(height: 2),
         Text(
@@ -2123,9 +2153,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
     return SafeArea(
       child: Container(
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-        decoration: const BoxDecoration(
-          color: _kCard,
-          border: Border(top: BorderSide(color: _kBorder)),
+        decoration: BoxDecoration(
+          color: _ReviewInk(context).card,
+          border: Border(top: BorderSide(color: _ReviewInk(context).border)),
         ),
         child: LayoutBuilder(builder: (context, constraints) {
           final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
@@ -2262,7 +2292,7 @@ class _TypePickerSheet extends StatelessWidget {
                       'then pick the point the dimension is measured to '
                       '(a weld or an open end).',
                 ),
-                style: const TextStyle(fontSize: 12, color: _kSec),
+                style: TextStyle(fontSize: 12, color: _ReviewInk(context).secondary),
               ),
             ),
             Flexible(
@@ -2272,7 +2302,7 @@ class _TypePickerSheet extends StatelessWidget {
                   if (offerTypedValue)
                     ListTile(
                       dense: true,
-                      leading: const Icon(Icons.edit, size: 20, color: _kOrange),
+                      leading: Icon(Icons.edit, size: 20, color: _ReviewInk(context).accent),
                       title: Text(typedValueLabel,
                           style: const TextStyle(fontWeight: FontWeight.w800)),
                       onTap: () => Navigator.pop(
@@ -2287,7 +2317,7 @@ class _TypePickerSheet extends StatelessWidget {
                             ? Icons.horizontal_rule
                             : Icons.settings_input_component,
                         size: 20,
-                        color: choice.type == currentType ? _kOrange : _kMuted,
+                        color: choice.type == currentType ? _ReviewInk(context).accent : _ReviewInk(context).muted,
                       ),
                       title: Text(english ? choice.en : choice.pl),
                       onTap: () => Navigator.pop(context, choice),
@@ -2383,10 +2413,10 @@ class _DimensionDialogState extends State<_DimensionDialog> {
   Widget build(BuildContext context) {
     final gotowe = _mm != null;
     return AlertDialog(
-      backgroundColor: _kCard,
+      backgroundColor: _ReviewInk(context).card,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: _kBorder),
+        side: BorderSide(color: _ReviewInk(context).border),
       ),
       title: Text(
         _tr('Wymiar odcinka ${widget.label ?? widget.seqNo}',
@@ -2430,7 +2460,7 @@ class _DimensionDialogState extends State<_DimensionDialog> {
           const SizedBox(height: 14),
           Row(
             children: [
-              const Icon(Icons.straighten, size: 18, color: _kMuted),
+              Icon(Icons.straighten, size: 18, color: _ReviewInk(context).muted),
               const SizedBox(width: 8),
               Text(
                 gotowe
@@ -2439,7 +2469,7 @@ class _DimensionDialogState extends State<_DimensionDialog> {
                 style: TextStyle(
                   fontSize: 20,
                   fontWeight: FontWeight.w800,
-                  color: gotowe ? _kGreen : _kMuted,
+                  color: gotowe ? _ReviewInk(context).green : _ReviewInk(context).muted,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
@@ -2451,10 +2481,10 @@ class _DimensionDialogState extends State<_DimensionDialog> {
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: Text(_tr('Anuluj', 'Cancel'),
-              style: const TextStyle(color: _kSec)),
+              style: TextStyle(color: _ReviewInk(context).secondary)),
         ),
         FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: _kOrange),
+          style: FilledButton.styleFrom(backgroundColor: const Color(0xFF09695E), foregroundColor: Colors.white),
           onPressed: gotowe
               ? () {
                   Haptic.saved();
@@ -2510,7 +2540,7 @@ class _NumberDialogState extends State<_NumberDialog> {
   Widget build(BuildContext context) {
     final ok = _value != null;
     return AlertDialog(
-      backgroundColor: _kCard,
+      backgroundColor: _ReviewInk(context).card,
       title: Text(widget.title,
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
       content: Column(
@@ -2518,7 +2548,7 @@ class _NumberDialogState extends State<_NumberDialog> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(widget.help,
-              style: const TextStyle(fontSize: 12.5, color: _kSec)),
+              style: TextStyle(fontSize: 12.5, color: _ReviewInk(context).secondary)),
           const SizedBox(height: 10),
           TextField(
             controller: _ctrl,
@@ -2540,10 +2570,10 @@ class _NumberDialogState extends State<_NumberDialog> {
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: Text(widget.tr('Anuluj', 'Cancel'),
-              style: const TextStyle(color: _kSec)),
+              style: TextStyle(color: _ReviewInk(context).secondary)),
         ),
         FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: _kOrange),
+          style: FilledButton.styleFrom(backgroundColor: const Color(0xFF09695E), foregroundColor: Colors.white),
           onPressed: ok ? () => Navigator.pop(context, _value) : null,
           child: Text(widget.tr('Zapisz', 'Save')),
         ),

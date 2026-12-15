@@ -64,6 +64,39 @@ AiScanResult _goodScan() => AiScanResult(
       ],
     );
 
+AiScanResult _checkScan() => AiScanResult(
+      sizeNotation: 'DN',
+      titleBlock: AiTitleBlock(
+        lineNumber: 'DN100-CWS-1234',
+        material: 'A312 TP304L',
+        schedule: '10S',
+      ),
+      segments: [
+        AiSegment(
+          id: 's1',
+          dimensionMm: 1500,
+          rawDimension: '1500',
+          toId: 'c1',
+          confidence: AiConfidence.low,
+        ),
+        AiSegment(
+          id: 's2',
+          dimensionMm: 900,
+          rawDimension: '900',
+          fromId: 'c1',
+          confidence: AiConfidence.high,
+        ),
+      ],
+      components: [
+        AiComponent(
+          id: 'c1',
+          type: 'elbow90',
+          label: 'ELBOW 90 LR',
+          confidence: AiConfidence.high,
+        ),
+      ],
+    );
+
 /// The same drawing with the title block unreadable: no size, no schedule, no
 /// material. Every project column is a gap.
 AiScanResult _headerlessScan() => AiScanResult(
@@ -112,6 +145,25 @@ bool _saveEnabled(WidgetTester tester) =>
 
 void main() {
   useTestDatabase();
+
+  testWidgets('review filter preserves the total and restores all cuts after a correction', (t) async {
+    await _pumpScreen(t, ScanReviewScreen(scan: _checkScan()));
+    final filter=find.byKey(const ValueKey('scan-focus-review'));
+    expect(find.text('Suma CUT: 748.0 mm'), findsOneWidget);
+    expect(find.text('ISO 900'), findsOneWidget);
+    await t.tap(filter);
+    await _settle(t);
+    expect(find.text('ISO 900'), findsNothing);
+    expect(find.text('ISO 1500'), findsOneWidget);
+    expect(find.text('Suma CUT: 748.0 mm'), findsOneWidget);
+    await t.tap(find.text('ISO 1500'));
+    await _settle(t);
+    await t.tap(find.widgetWithText(FilledButton, 'Zapisz'));
+    await _settle(t);
+    expect(filter, findsNothing);
+    expect(find.text('ISO 900'), findsOneWidget);
+    expect(find.text('Suma CUT: 2096.0 mm'), findsOneWidget);
+  });
 
   testWidgets('nieczytelna tabelka blokuje zapis i mówi, czego brakuje',
       (tester) async {
