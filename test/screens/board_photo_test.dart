@@ -4,6 +4,7 @@ import 'package:cut_list_app/database/local_record_owner.dart';
 import 'package:cut_list_app/services/board_post_draft.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/screens/chat_screen.dart';
+import 'package:cut_list_app/services/account_service.dart';
 import 'package:cut_list_app/services/api_client.dart';
 import 'package:cut_list_app/services/board_photo.dart';
 import 'package:cut_list_app/services/legal_consent.dart';
@@ -68,6 +69,138 @@ void main() {
     expect(await BoardPostDraft.read(owner), isNull);
     await seedGuestAccount();
     expect((await BoardPostDraft.read(await LocalRecordOwner.capture()))!.requestId, 'w2');
+  });
+
+  group('Edycja zapisanego wpisu', () {
+    late LocalRecordOwner owner;
+    late BoardPostDraft original;
+    late List<http.Request> attempts;
+
+    Future<void> prepare() async {
+      SharedPreferences.setMockInitialValues({});
+      PremiumService.instance.resetForTest();
+      await seedSignedInAccount();
+      await LegalConsent.instance.accept();
+      owner = await LocalRecordOwner.capture();
+      original = BoardPostDraft(
+        text: 'Kołnierz DN 50',
+        requestId: 'original',
+        photo: img.encodeJpg(img.Image(width: 8, height: 8)),
+      );
+      await BoardPostDraft.replace(owner, null, original);
+      attempts = [];
+      ApiClient.instance.debugSetClient(MockClient((request) async {
+        attempts.add(request);
+        return http.Response('{}', 429);
+      }));
+    }
+
+    tearDown(() => ApiClient.instance.debugSetClient(null));
+
+    Future<void> open(WidgetTester t) async {
+      await prepare();
+      await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(
+          theme: buildAppTheme(),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                child: const Text('Otwórz'),
+                onPressed: () => Navigator.push(context,
+                    MaterialPageRoute(builder: (_) => const BoardPostComposer())),
+              ),
+            ),
+          ),
+        ),
+      ));
+      await t.tap(find.text('Otwórz'));
+      await t.pumpAndSettle();
+    }
+
+    testWidgets('odrzucenie zmian zachowuje poprzednie zdjęcie i tekst',
+        (t) async {
+      await open(t);
+      await t.enterText(find.byType(TextField), 'Kołnierz DN 80');
+      await t.tap(find.text('Usuń zdjęcie'));
+      await t.pumpAndSettle();
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      await t.tap(find.text('Odrzuć zmiany'));
+      await t.pumpAndSettle();
+      final restored = await BoardPostDraft.read(owner);
+      expect(restored!.text, original.text);
+      expect(restored.photo, original.photo);
+      expect(restored.requestId, original.requestId);
+      await t.tap(find.text('Otwórz'));
+      await t.pumpAndSettle();
+      expect(find.text(original.text), findsOneWidget);
+      expect(find.text('Usuń zdjęcie'), findsOneWidget);
+      expect(attempts, isEmpty);
+    });
+
+    testWidgets('zapis bez publikacji, kontrola treści i limit wysyłki',
+        (t) async {
+      await open(t);
+      await t.enterText(find.byType(TextField), 'Kołnierz DN 80');
+      await t.pumpAndSettle();
+      await t.tap(find.text('Zapisz szkic'));
+      await t.pumpAndSettle();
+      expect(attempts, isEmpty);
+      final saved = await BoardPostDraft.read(owner);
+      expect(saved!.text, 'Kołnierz DN 80');
+      expect(saved.photo, original.photo);
+      expect(saved.requestId, isNot(original.requestId));
+      await t.tap(find.text('Otwórz'));
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField), 'idiota');
+      await t.tap(find.text('Opublikuj'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Usuń obraźliwe słowa'), findsOneWidget);
+      expect(attempts, isEmpty);
+      await t.enterText(find.byType(TextField), saved.text);
+      await t.pump();
+      await t.tap(find.text('Opublikuj'));
+      await t.pumpAndSettle();
+      expect(attempts.single.headers[kIdempotencyKeyHeader], saved.requestId);
+      expect(find.textContaining('Limit publikacji'), findsOneWidget);
+      expect((await BoardPostDraft.read(owner))!.requestId, saved.requestId);
+      expect(find.text('Usuń zdjęcie'), findsOneWidget);
+    });
+
+    testWidgets('nowszy szkic blokuje nadpisanie i wysyłkę starych zmian',
+        (t) async {
+      await open(t);
+      await BoardPostDraft.replace(owner, original.requestId,
+          const BoardPostDraft(text: 'DN 100', requestId: 'newer'));
+      await t.enterText(find.byType(TextField), 'DN 80');
+      await t.pump();
+      await t.tap(find.text('Zapisz szkic'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Nie zapisano szkicu'), findsOneWidget);
+      expect(find.text('DN 80'), findsOneWidget);
+      await t.tap(find.text('Opublikuj'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Wpis nie został wysłany'), findsOneWidget);
+      expect(attempts, isEmpty);
+      expect((await BoardPostDraft.read(owner))!.text, 'DN 100');
+    });
+
+    testWidgets('po zmianie konta znika treść, zdjęcie i przyciski edycji',
+        (t) async {
+      await open(t);
+      await t.enterText(find.byType(TextField), 'Zmieniony tekst');
+      await t.pump();
+      await AccountService.instance.invalidateSession();
+      await t.pumpAndSettle();
+      expect(find.textContaining('Zmieniono konto'), findsOneWidget);
+      expect(find.text('Zmieniony tekst'), findsNothing);
+      expect(find.byType(Image), findsNothing);
+      expect(find.text('Zapisz szkic'), findsNothing);
+      expect(find.text('Opublikuj'), findsNothing);
+      expect(await BoardPostDraft.read(await LocalRecordOwner.capture()), isNull);
+      expect(attempts, isEmpty);
+    });
   });
 
   testWidgets(

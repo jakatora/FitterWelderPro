@@ -1120,12 +1120,33 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
     _saved = draft;
   }
 
+  Future<void> _saveAndClose() async {
+    if (busy || !_current || !_hasContent || _unchanged) return;
+    FocusScope.of(context).unfocus();
+    setState(() => busy = true);
+    try {
+      await _keepDraft();
+      if (mounted && _current) Navigator.pop(context);
+    } catch (_) {
+      if (mounted && _current) {
+        setState(() => error = context.tr(
+              pl: 'Nie zapisano szkicu. Treść pozostaje w edytorze.',
+              en: 'Draft not saved. Your content is still in the editor.',
+            ));
+      }
+    } finally {
+      if (mounted && _current) setState(() => busy = false);
+    }
+  }
+
   Future<void> _close({bool discardSaved = false}) async {
     if (_choosingExit || busy && _current) return;
     if (!_current || _unchanged && !discardSaved) {
       Navigator.pop(context);
       return;
     }
+    FocusScope.of(context).unfocus();
+    final editing = _saved != null && !discardSaved;
     _choosingExit = true;
     try {
       final choice = await showDialog<String>(
@@ -1134,7 +1155,9 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
           title: Text(
             discardSaved
                 ? ctx.tr(pl: 'Usunąć szkic?', en: 'Delete this draft?')
-                : ctx.tr(pl: 'Zamknąć wpis?', en: 'Close this post?'),
+                : editing
+                    ? ctx.tr(pl: 'Zamknąć szkic?', en: 'Close this draft?')
+                    : ctx.tr(pl: 'Zamknąć wpis?', en: 'Close this post?'),
           ),
           content: Text(
             discardSaved
@@ -1142,10 +1165,15 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
                     pl: 'Usuniesz z tego urządzenia treść szkicu i wybrane zdjęcie.',
                     en: 'This will remove the draft and its photo from this device.',
                   )
-                : ctx.tr(
-                    pl: 'Szkic zachowa treść i zdjęcie na tym urządzeniu.',
-                    en: 'A draft keeps your text and photo on this device.',
-                  ),
+                : editing
+                    ? ctx.tr(
+                        pl: 'Jeśli odrzucisz zmiany, zachowasz poprzednią wersję szkicu.',
+                        en: 'Discarding changes keeps the last saved version of this draft.',
+                      )
+                    : ctx.tr(
+                        pl: 'Szkic zachowa treść i zdjęcie na tym urządzeniu.',
+                        en: 'A draft keeps your text and photo on this device.',
+                      ),
           ),
           actions: [
             TextButton(
@@ -1157,22 +1185,29 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
               child: Text(
                 discardSaved
                     ? ctx.tr(pl: 'Usuń szkic', en: 'Delete draft')
-                    : ctx.tr(pl: 'Odrzuć', en: 'Discard'),
+                    : editing
+                        ? ctx.tr(pl: 'Odrzuć zmiany', en: 'Discard changes')
+                        : ctx.tr(pl: 'Odrzuć', en: 'Discard'),
               ),
             ),
             if (_hasContent && !discardSaved)
               FilledButton(
                 onPressed: () => Navigator.pop(ctx, 'keep'),
-                child: Text(ctx.tr(pl: 'Zachowaj szkic', en: 'Keep draft')),
+                child: Text(editing
+                    ? ctx.tr(pl: 'Zapisz zmiany', en: 'Save changes')
+                    : ctx.tr(pl: 'Zachowaj szkic', en: 'Keep draft')),
               ),
           ],
         ),
       );
       if (!mounted || !_current || choice == null) return;
-      setState(() => busy = true);
       if (choice == 'keep') {
-        await _keepDraft();
-      } else if (_saved != null) {
+        await _saveAndClose();
+        return;
+      }
+      // Only a confirmed trash action may remove the saved version.
+      if (discardSaved && _saved != null) {
+        setState(() => busy = true);
         await BoardPostDraft.replace(_owner!, _saved!.requestId, null);
       }
       if (mounted && _current) Navigator.pop(context);
@@ -1244,6 +1279,13 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
           ));
       return;
     }
+    if (ContentFilter.isObjectionable(value)) {
+      setState(() => error = context.tr(
+            pl: 'Usuń obraźliwe słowa przed publikacją.',
+            en: 'Remove offensive language before publishing.',
+          ));
+      return;
+    }
     setState(() {
       busy = true;
       error = null;
@@ -1257,7 +1299,19 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
         throw StateError('session');
       }
       final id = _requestId();
-      if (_saved != null && !_unchanged) await _keepDraft();
+      if (_saved != null && !_unchanged) {
+        try {
+          await _keepDraft();
+        } catch (_) {
+          if (mounted && _current) {
+            setState(() => error = context.tr(
+                  pl: 'Nie zapisano zmian w szkicu. Wpis nie został wysłany.',
+                  en: 'Draft changes could not be saved. The post was not sent.',
+                ));
+          }
+          return;
+        }
+      }
       if (!mounted || !_current) return;
       await ChatService.instance.postMessage(
         room: 'board',
@@ -1285,18 +1339,122 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
         }
       }
       if (mounted && _current) Navigator.pop(context, true);
-    } catch (_) {
-      if (mounted) {
-        setState(
-          () => error = context.tr(
-            pl: 'Nie potwierdzono publikacji. Treść pozostała w formularzu.',
-            en: 'Publication not confirmed. Your text is still here.',
-          ),
-        );
-      }
+    } catch (e) {
+      if (!mounted || !_current) return;
+      final tr = context.tr;
+      setState(() {
+        error = switch (classifyChatError(e)) {
+          ChatFailure.rateLimited => tr(
+              pl: 'Limit publikacji. Odczekaj chwilę i spróbuj ponownie.',
+              en: 'Posting limit reached. Wait a moment and try again.'),
+          ChatFailure.rejected => tr(
+              pl: 'Nie potwierdzono publikacji. Sprawdź treść i załącznik.',
+              en: 'Publication not confirmed. Check the text and attachment.'),
+          ChatFailure.accountRequired => tr(
+              pl: 'Zaloguj się ponownie, aby opublikować wpis.',
+              en: 'Sign in again to publish your post.'),
+          ChatFailure.installSecret => tr(
+              pl: 'Nie rozpoznano urządzenia. Zapisz szkic i uruchom aplikację ponownie.',
+              en: 'Device not recognized. Save your draft and restart the app.'),
+          ChatFailure.offline || ChatFailure.server => tr(
+              pl: 'Nie potwierdzono publikacji. Sprawdź połączenie i spróbuj ponownie.',
+              en: 'Publication not confirmed. Check your connection and try again.'),
+        };
+      });
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  Widget _postError(BuildContext context, double height) {
+    final colors = Theme.of(context).colorScheme;
+    // In landscape with the keyboard up, show the error in the action bar.
+    // The close button restores the actions without discarding the draft.
+    return ColoredBox(
+      color: colors.errorContainer,
+      child: SafeArea(
+        top: false,
+        bottom: height < 210,
+        child: Padding(
+          padding: const EdgeInsets.only(left: 16, right: 4),
+          child: Row(children: [
+            Expanded(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: height * .6),
+                child: SingleChildScrollView(
+                  primary: false,
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(error!,
+                        style: TextStyle(
+                            color: colors.onErrorContainer, fontSize: 13)),
+                  ),
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip:
+                  context.tr(pl: 'Zamknij komunikat', en: 'Dismiss message'),
+              icon: const Icon(Icons.close),
+              color: colors.onErrorContainer,
+              onPressed: () => setState(() => error = null),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _postActions(BuildContext context) {
+    final tr = context.tr;
+    final save = tr(pl: 'Zapisz szkic', en: 'Save draft');
+    final publish = tr(pl: 'Opublikuj', en: 'Publish');
+    return LayoutBuilder(builder: (context, constraints) {
+      final compact = constraints.maxWidth <
+          24 * MediaQuery.textScalerOf(context).scale(14);
+      const style = ButtonStyle(
+        minimumSize: WidgetStatePropertyAll(Size(48, 48)),
+        padding: WidgetStatePropertyAll(EdgeInsets.all(8)),
+      );
+      return Row(children: [
+        Expanded(
+          flex: compact ? 4 : 5,
+          child: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: text,
+            builder: (_, __, ___) {
+              final action =
+                  busy || !_hasContent || _unchanged ? null : _saveAndClose;
+              return compact
+                  ? Tooltip(
+                      message: save,
+                      child: OutlinedButton(
+                        onPressed: action,
+                        style: style,
+                        child: Text(tr(pl: 'Zapisz', en: 'Save')),
+                      ),
+                    )
+                  : OutlinedButton.icon(
+                      onPressed: action,
+                      style: style,
+                      icon: const Icon(Icons.save_outlined, size: 18),
+                      label: Text(save),
+                    );
+            },
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          flex: 5,
+          child: FilledButton.icon(
+            onPressed: busy ? null : send,
+            style: style,
+            icon: const Icon(Icons.send_outlined, size: 18),
+            label: Text(publish),
+          ),
+        ),
+      ]);
+    });
   }
 
   @override
@@ -1346,117 +1504,122 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
             ? const Center(child: CircularProgressIndicator())
             : WorkspaceBody(
                 maxWidth: 660,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(
-                      child: ListView(
-                        padding: const EdgeInsets.all(20),
-                        children: [
-                          Text(
-                            _saved == null
-                                ? tr(
-                                    pl: 'Przy wpisie będzie widoczny podpis z Twojego konta.',
-                                    en: 'This public post will show your profile name.',
-                                  )
-                                : tr(
-                                    pl: 'Szkic na tym urządzeniu. Po publikacji będzie widoczny podpis z Twojego konta.',
-                                    en: 'Draft on this device. Your published post will show your profile name.',
-                                  ),
+                child: LayoutBuilder(builder: (context, bounds) {
+                  final short = bounds.maxHeight < 210;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: ListView(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: short ? 2 : 20,
                           ),
-                          const SizedBox(height: 16),
-                          TextField(
-                            controller: text,
-                            enabled: !busy,
-                            maxLength: 400,
-                            maxLengthEnforcement: MaxLengthEnforcement.none,
-                            buildCounter: _messageCounter(text, showFrom: 0),
-                            onChanged: (_) {
-                              if (error != null) setState(() => error = null);
-                            },
-                            minLines: 4,
-                            maxLines: 9,
-                            decoration: InputDecoration(
-                              labelText: tr(pl: 'Treść wpisu', en: 'Post text'),
-                              alignLabelWithHint: true,
-                              hintText: tr(
-                                pl: 'Opisz problem. Przy pytaniu o spoinę podaj metodę, materiał i grubość.',
-                                en: 'Describe the issue. For a weld, include the process, material and thickness.',
+                          children: [
+                            if (short)
+                              const SizedBox.shrink()
+                            else
+                              Text(
+                                _saved == null
+                                    ? tr(
+                                        pl: 'Przy wpisie będzie widoczny podpis z Twojego konta.',
+                                        en: 'This public post will show your profile name.',
+                                      )
+                                    : tr(
+                                        pl: 'Szkic na tym urządzeniu. Po publikacji będzie widoczny podpis z Twojego konta.',
+                                        en: 'Draft on this device. Your published post will show your profile name.',
+                                      ),
                               ),
+                            SizedBox(height: short ? 0 : 16),
+                            TextField(
+                              controller: text,
+                              enabled: !busy,
+                              maxLength: 400,
+                              maxLengthEnforcement: MaxLengthEnforcement.none,
+                              buildCounter: _messageCounter(text, showFrom: short ? 350 : 0),
+                              onChanged: (_) {
+                                if (error != null) setState(() => error = null);
+                              },
+                              minLines: short ? 1 : 4,
+                              maxLines: 9,
+                              decoration: short
+                                  ? InputDecoration.collapsed(
+                                      hintText: tr(
+                                          pl: 'Treść wpisu', en: 'Post text'),
+                                    )
+                                  : InputDecoration(
+                                      labelText: tr(
+                                          pl: 'Treść wpisu', en: 'Post text'),
+                                      alignLabelWithHint: true,
+                                      hintText: tr(
+                                        pl: 'Opisz problem. Przy pytaniu o spoinę podaj metodę, materiał i grubość.',
+                                        en: 'Describe the issue. For a weld, include the process, material and thickness.',
+                                      ),
+                                    ),
                             ),
-                          ),
-                          if (photo != null) ...[
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(12),
-                              child: Image.memory(
-                                photo!,
-                                height: 180,
-                                fit: BoxFit.contain,
+                            if (photo != null) ...[
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(12),
+                                child: Image.memory(
+                                  photo!,
+                                  height: 180,
+                                  fit: BoxFit.contain,
+                                ),
                               ),
-                            ),
-                            TextButton.icon(
-                              onPressed: busy
-                                  ? null
-                                  : () => setState(() {
-                                        photo = null;
-                                        key = null;
-                                      }),
-                              icon: const Icon(Icons.delete_outline),
-                              label: Text(
-                                  tr(pl: 'Usuń zdjęcie', en: 'Remove photo')),
-                            ),
-                          ],
-                          if (canTakeBoardPhoto) ...[
+                              TextButton.icon(
+                                onPressed: busy
+                                    ? null
+                                    : () => setState(() {
+                                          photo = null;
+                                          key = null;
+                                          error = null;
+                                        }),
+                                icon: const Icon(Icons.delete_outline),
+                                label: Text(
+                                    tr(pl: 'Usuń zdjęcie', en: 'Remove photo')),
+                              ),
+                            ],
+                            if (canTakeBoardPhoto) ...[
+                              OutlinedButton.icon(
+                                onPressed:
+                                    busy ? null : () => pickPhoto(camera: true),
+                                icon: const Icon(Icons.photo_camera_outlined),
+                                label: Text(
+                                    tr(pl: 'Zrób zdjęcie', en: 'Take photo')),
+                              ),
+                              const SizedBox(height: 8),
+                            ],
                             OutlinedButton.icon(
-                              onPressed:
-                                  busy ? null : () => pickPhoto(camera: true),
-                              icon: const Icon(Icons.photo_camera_outlined),
+                              onPressed: busy ? null : () => pickPhoto(),
+                              icon: const Icon(
+                                  Icons.add_photo_alternate_outlined),
                               label: Text(
-                                  tr(pl: 'Zrób zdjęcie', en: 'Take photo')),
+                                photo == null
+                                    ? tr(
+                                        pl: 'Wybierz zdjęcie',
+                                        en: 'Choose photo')
+                                    : tr(
+                                        pl: 'Wybierz inne zdjęcie',
+                                        en: 'Choose another photo'),
+                              ),
                             ),
-                            const SizedBox(height: 8),
                           ],
-                          OutlinedButton.icon(
-                            onPressed: busy ? null : () => pickPhoto(),
-                            icon:
-                                const Icon(Icons.add_photo_alternate_outlined),
-                            label: Text(
-                              photo == null
-                                  ? tr(
-                                      pl: 'Wybierz zdjęcie', en: 'Choose photo')
-                                  : tr(
-                                      pl: 'Wybierz inne zdjęcie',
-                                      en: 'Choose another photo'),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (error != null)
-                      Semantics(
-                        liveRegion: true,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 20),
-                          child: Text(
-                            error!,
-                            style: TextStyle(
-                                color: Theme.of(context).colorScheme.error),
-                          ),
                         ),
                       ),
-                    SafeArea(
-                      top: false,
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 6, 20, 8),
-                        child: FilledButton.icon(
-                          onPressed: busy ? null : send,
-                          icon: const Icon(Icons.send_outlined),
-                          label: Text(tr(pl: 'Opublikuj', en: 'Publish')),
+                      if (error != null) _postError(context, bounds.maxHeight),
+                      if (error == null || !short)
+                        SafeArea(
+                          top: false,
+                          child: Padding(
+                            padding: short
+                                ? const EdgeInsets.symmetric(horizontal: 20)
+                                : const EdgeInsets.fromLTRB(20, 6, 20, 8),
+                            child: _postActions(context),
+                          ),
                         ),
-                      ),
-                    ),
-                  ],
-                ),
+                    ],
+                  );
+                }),
               ),
       ),
     );
