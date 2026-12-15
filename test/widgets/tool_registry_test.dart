@@ -145,6 +145,7 @@ void main() {
         'HardnessPage',
         // Akord: zarobek z dziennika spoin.
         'PieceworkPage',
+        'WorkOffersPage',
         // Śruby do kołnierzy: długość i komplet.
         'BoltKitPage',
         // Plan badań NDT z dziennika spoin.

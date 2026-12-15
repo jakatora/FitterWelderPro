@@ -26,6 +26,7 @@ import '../features/interpass/interpass_page.dart';
 import '../features/ndt_plan/ndt_plan_page.dart';
 import '../features/pass_plan/pass_plan_page.dart';
 import '../features/piecework/piecework_page.dart';
+import '../features/work_offers_page.dart';
 import '../features/power_source/power_source_page.dart';
 import '../features/qualification_range/qualification_range_page.dart';
 import '../features/rigging/rigging_page.dart';
@@ -2710,6 +2711,25 @@ final List<ToolSpec> kToolRegistry = [
       'self-employed',
       'contractor',
       'income'
+    ],
+  ),
+  ToolSpec(
+    id: 'work_offers',
+    group: ToolGroup.costing,
+    titlePl: 'Porównaj oferty pracy',
+    titleEn: 'Compare job offers',
+    subtitlePl: 'Stawki godzinowe i akord po kosztach wyjazdu',
+    subtitleEn: 'Hourly and piecework pay after travel and living costs',
+    icon: Icons.compare_arrows_rounded,
+    color: const Color(0xFF06695F),
+    builder: (_) => const WorkOffersPage(),
+    keywordsPl: const [
+      'praca za granicą', 'oferty pracy', 'zarobki', 'stawki', 'diety',
+      'nadgodziny', 'nocleg', 'wyjazd', 'porownanie ofert', 'akord',
+    ],
+    keywordsEn: const [
+      'work abroad', 'job offers', 'pay', 'rates', 'allowance', 'per diem',
+      'overtime', 'accommodation', 'travel', 'compare', 'piecework',
     ],
   ),
   ToolSpec(
