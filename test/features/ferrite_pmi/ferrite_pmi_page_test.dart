@@ -164,6 +164,13 @@ void main() {
     await _tapKey(tester, 'fp-site-0-r-0');
     final edit = find.byKey(const ValueKey('fp-reading-edit'));
     final save = find.byKey(const ValueKey('fp-reading-save'));
+    // A paste must never silently turn a negative into a positive reading.
+    await tester.enterText(edit, '-41');
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(find.descendant(
+      of: edit,
+      matching: find.byType(EditableText),
+    )).controller.text, '28');
     await tester.enterText(edit, '1,2,3');
     await tester.pumpAndSettle();
     expect(tester.widget<FilledButton>(save).onPressed, isNull);

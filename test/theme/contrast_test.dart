@@ -164,7 +164,12 @@ void main() {
       final src = File(path).readAsStringSync().toUpperCase();
       expect(src.contains('0XFF5A6478'), isFalse, reason: path);
       expect(src.contains('0XFF55607A'), isFalse, reason: path);
-      expect(src.contains('KTEXTMUT') || src.contains('ONSURFACEVARIANT'), isTrue,
+      // calcTextMut uses kTextMut in light mode and onSurfaceVariant in dark.
+      expect(
+          src.contains('KTEXTMUT') ||
+              src.contains('ONSURFACEVARIANT') ||
+              src.contains('CONTEXT.CALCTEXTMUT'),
+          isTrue,
           reason: '$path: brak współdzielonego koloru tekstu pomocniczego');
     }
   });

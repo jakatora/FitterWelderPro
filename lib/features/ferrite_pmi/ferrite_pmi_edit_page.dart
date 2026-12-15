@@ -1524,6 +1524,7 @@ class _EditReadingState extends State<_EditReading> {
         key: const ValueKey('fp-reading-edit'),
         initialValue: widget.value,
         keyboardType: numberKeyboard(),
+        inputFormatters: numberInputFormatters(),
         onChanged: (v) => setState(() => _text = v),
         onFieldSubmitted: (v) {
           if (parseFerriteReading(v.trim(), widget.unit) != null) {
