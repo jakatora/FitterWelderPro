@@ -70,6 +70,32 @@ void main() {
     await _openTimer(tester);
   }
 
+  testWidgets('00:00 dopiero na końcu odliczania, stoper liczy pełne sekundy',
+      (tester) async {
+    await pumpApp(tester);
+    final timer = WeldTimerService.instance;
+    timer.start();
+    await tester.pump(const Duration(milliseconds: 900));
+    timer.pause();
+    await tester.pump();
+    expect(_display(tester), '00:00');
+    timer.reset();
+    timer.startPurge(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 1250));
+    timer.pause();
+    await tester.pump();
+    expect(_display(tester), '00:01');
+    expect(timer.finished, isFalse);
+    await tester.tap(find.text('Resume'));
+    await tester.pump(const Duration(milliseconds: 750));
+    timer.tick();
+    await tester.pump();
+    expect(_display(tester), '00:00');
+    expect(timer.finished, isTrue);
+    expect(fx.alarms, hasLength(1));
+    timer.reset();
+  });
+
   testWidgets('timer liczy dalej po zmianie zakładki', (tester) async {
     await pumpApp(tester);
     await tester.tap(find.text('Cooldown'));
@@ -255,6 +281,10 @@ void main() {
     expect(t.mode, WeldTimerMode.purge);
     expect(t.running, isTrue);
     expect(t.purgeSeconds, 139); // 138,3 s w górę
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pump();
+    expect(_display(tester), '02:19');
+    expect(tester.widget<TextField>(_field('Purge time (s)')).controller!.text, '139');
     t.reset();
     await tester.pump();
   });

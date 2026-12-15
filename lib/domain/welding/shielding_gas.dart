@@ -119,19 +119,36 @@ double? usableCylinderGasL({
     if (!perWeld.isFinite) return null;
     welds = minutes / perWeld;
     if (!welds.isFinite) return null;
+    welds = _stableCount(welds);
   }
   return (gasL: gas, flowMinutes: minutes, welds: welds);
 }
 
-/// Liczba butli (ułamkowa) potrzebna na [totalGasL].
+// Floating-point arithmetic can produce 59.99999999999999 full welds
+// or 1.0000000000000002 cylinders. Only correct noise within four
+// relative machine epsilons. A tiny positive order must never become zero.
+const _roundoff = 4 * 2.220446049250313e-16;
+
+double _stableCount(double value) {
+  final whole = value.roundToDouble();
+  return whole > 0 && (value - whole).abs() <= _roundoff * value
+      ? whole
+      : value;
+}
+
+/// Liczba butli (ułamkowa) po odjęciu dostępnego gazu [availableGasL].
 double? cylindersNeeded({
   required double totalGasL,
   required double usableGasPerCylinderL,
+  double availableGasL = 0,
 }) {
   if (!totalGasL.isFinite || totalGasL < 0) return null;
+  if (!availableGasL.isFinite || availableGasL < 0) return null;
   if (!usableGasPerCylinderL.isFinite || usableGasPerCylinderL <= 0) {
     return null;
   }
-  final count = totalGasL / usableGasPerCylinderL;
-  return count.isFinite ? count : null;
+  final missing = totalGasL - availableGasL;
+  if (missing <= _roundoff * totalGasL) return 0;
+  final count = missing / usableGasPerCylinderL;
+  return count.isFinite ? _stableCount(count) : null;
 }

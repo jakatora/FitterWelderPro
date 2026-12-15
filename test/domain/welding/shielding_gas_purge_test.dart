@@ -16,6 +16,29 @@ import 'package:cut_list_app/domain/welding/purge.dart';
 import 'package:cut_list_app/domain/welding/shielding_gas.dart';
 
 void main() {
+  test('200 spoin po 15 L nie wymaga drugiej butli 3000 L', () {
+    final gas = estimateGasConsumption(
+        welds: 200, weldMinutes: 1.1, torchLpm: 12, preFlowS: 4, postFlowS: 5)!;
+    final count = cylindersNeeded(totalGasL: gas.totalL, usableGasPerCylinderL: 3000)!;
+    expect(count.ceil(), 1);
+    expect(cylindersNeeded(totalGasL: gas.totalL, availableGasL: 3000,
+        usableGasPerCylinderL: 3000), 0);
+    expect(cylindersNeeded(totalGasL: gas.totalL, availableGasL: 2999.999999,
+        usableGasPerCylinderL: 3000)!.ceil(), 1);
+    expect(cylindersNeeded(totalGasL: gas.totalL, availableGasL: -1,
+        usableGasPerCylinderL: 3000), isNull);
+    expect(cylindersNeeded(totalGasL: 3000.000001, usableGasPerCylinderL: 3000)!.ceil(), 2);
+    expect(cylindersNeeded(totalGasL: 0.000001, usableGasPerCylinderL: 3000)!.ceil(), 1);
+  });
+
+  test('60 spoin po 50 L mieści się w 3000 L, niedobór pozostaje widoczny', () {
+    double completed(double pressure) => cylinderRemaining(
+        waterCapacityL: 20, currentPressureBar: pressure,
+        torchLpm: 12, weldMinutes: 4, preFlowS: 5, postFlowS: 5)!.welds!;
+    expect(completed(150).floor(), 60);
+    expect(completed(149.999999).floor(), 59);
+  });
+
   group('estimateGasConsumption', () {
     test('20 spoin × 5 min × 10 L/min + pre/post 5+10 s = 1050 L', () {
       final g = estimateGasConsumption(

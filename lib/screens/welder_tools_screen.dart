@@ -67,11 +67,13 @@ class _WelderToolsScreenState extends State<WelderToolsScreen> {
   final GlobalKey<_WeldTimerTabState> _timerKey = GlobalKey<_WeldTimerTabState>();
   final _purgeFlow = TextEditingController();
   final _purgeMinutes = TextEditingController();
+  final _purgeSeconds = TextEditingController();
 
   @override
   void dispose() {
     _purgeFlow.dispose();
     _purgeMinutes.dispose();
+    _purgeSeconds.dispose();
     super.dispose();
   }
 
@@ -79,18 +81,22 @@ class _WelderToolsScreenState extends State<WelderToolsScreen> {
     FocusScope.of(ctx).unfocus();
     final oldFlow = _purgeFlow.text;
     final oldMinutes = _purgeMinutes.text;
-    // Keep the same whole-second duration as the timer.
-    final duration = (seconds.ceil() / 60).toString().replaceFirst(RegExp(r'\.0$'), '');
-    void update(String q, String time) {
+    final oldSeconds = _purgeSeconds.text;
+    final total = seconds.ceil();
+    final minutes = (total ~/ 60).toString();
+    final remainder = (total % 60).toString();
+    void update(String q, String min, String sec) {
       _purgeFlow.text = q;
-      _purgeMinutes.text = time;
+      _purgeMinutes.text = min;
+      _purgeSeconds.text = sec;
       _gasKey.currentState?._calc();
     }
-    update(flow, duration);
+    update(flow, minutes, remainder);
     DefaultTabController.of(ctx).animateTo(WelderToolsScreen.tabGas);
     ScaffoldMessenger.of(ctx)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
+        persist: false,
         content: Text(ctx.tr(
           pl: 'Na spoinę dodano $flow L/min przez ${seconds.ceil()} s.',
           en: 'Added $flow L/min for ${seconds.ceil()} s per weld.',
@@ -98,8 +104,11 @@ class _WelderToolsScreenState extends State<WelderToolsScreen> {
         action: SnackBarAction(
           label: ctx.tr(pl: 'Cofnij', en: 'Undo'),
           onPressed: () {
-            if (mounted && _purgeFlow.text == flow && _purgeMinutes.text == duration) {
-              update(oldFlow, oldMinutes);
+            if (mounted &&
+                _purgeFlow.text == flow &&
+                _purgeMinutes.text == minutes &&
+                _purgeSeconds.text == remainder) {
+              update(oldFlow, oldMinutes, oldSeconds);
             }
           },
         ),
@@ -134,7 +143,8 @@ class _WelderToolsScreenState extends State<WelderToolsScreen> {
             ),
           ),
           body: WorkspaceBody(child: TabBarView(children: [
-            _GasConsumptionTab(key: _gasKey, flow: _purgeFlow, minutes: _purgeMinutes),
+            _GasConsumptionTab(key: _gasKey, flow: _purgeFlow,
+                minutes: _purgeMinutes, seconds: _purgeSeconds),
             _O2PurgeTab(key: _purgeKey, onUse: (q, s) => _usePurge(tabContext, q, s)),
             _WeldTimerTab(key: _timerKey),
             _PressureConverterTab(key: _pressureKey),
@@ -467,7 +477,17 @@ class _O2PurgeTabState extends State<_O2PurgeTab> with AutomaticKeepAliveClientM
           child: OutlinedButton.icon(
             style: OutlinedButton.styleFrom(minimumSize: const Size(0, 56)),
             onPressed: _estimate!.timeSec <= WeldTimerService.maxPurgeSeconds
-                ? () => startPurgeCountdown(context, Duration(seconds: _estimate!.timeSec.ceil()))
+                ? () async {
+                    FocusScope.of(context).unfocus();
+                    final started = await startPurgeCountdown(
+                      context,
+                      Duration(seconds: _estimate!.timeSec.ceil()),
+                      showStartMessage: false,
+                    );
+                    if (started && context.mounted) {
+                      DefaultTabController.of(context).animateTo(WelderToolsScreen.tabTimer);
+                    }
+                  }
                 : null,
             icon: const Icon(Icons.timer_outlined),
             label: Text(_tr('Start timera purge (${_fmtTime(_estimate!.timeSec)})',
@@ -498,8 +518,9 @@ class _O2PurgeTabState extends State<_O2PurgeTab> with AutomaticKeepAliveClientM
 // ZAKŁADKA: ZUŻYCIE GAZU
 // ═══════════════════════════════════════════════════════════════════════════
 class _GasConsumptionTab extends StatefulWidget {
-  final TextEditingController flow, minutes;
-  const _GasConsumptionTab({super.key, required this.flow, required this.minutes});
+  final TextEditingController flow, minutes, seconds;
+  const _GasConsumptionTab({super.key, required this.flow,
+      required this.minutes, required this.seconds});
   @override
   State<_GasConsumptionTab> createState() => _GasConsumptionTabState();
 }
@@ -517,6 +538,7 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab> with AutomaticKe
   final _postCtrl = TextEditingController(text: '10'); // post-flow [s]
   TextEditingController get _purgeCtrl => widget.flow;
   TextEditingController get _purgeTCtrl => widget.minutes;
+  TextEditingController get _purgeSCtrl => widget.seconds;
   // Cylinder: WATER capacity [L] + fill pressure [bar] (+ optional residual
   // reserve). "50 L" on a cylinder is its water volume, not 50 L of gas —
   // 50 L × 200 bar ≈ 10 000 L of argon (audit 2026-09: was ~200× off).
@@ -550,6 +572,12 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab> with AutomaticKe
       _error = null; _gas = null; _bottles = null; _gasPerCylinderL = null; _purgeNote = null;
       final n  = _num(_nCtrl);
       final t  = _num(_tCtrl);
+      final seconds = _num(_purgeSCtrl) ?? 0;
+      if (_malformed(_purgeSCtrl) || seconds < 0 ||
+          seconds >= 60 || seconds != seconds.truncateToDouble()) {
+        _purgeNote = _tr('Dodaj od 0 do 59 pełnych sekund.', 'Add 0 to 59 whole seconds.');
+        return;
+      }
       if (_nCtrl.text.trim().isEmpty) return;
       final torch = _num(_torchCtrl);
       if (torch == null || torch <= 0) {
@@ -565,6 +593,7 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab> with AutomaticKe
         return;
       }
       if (t == null || t <= 0) { _error = _tr('Podaj czas spawania na spoinę (min)', 'Enter weld time per joint (min)'); return; }
+      final pt = (_num(_purgeTCtrl) ?? 0) + seconds / 60;
       final g = estimateGasConsumption(
         welds: n,
         weldMinutes: t,
@@ -572,13 +601,12 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab> with AutomaticKe
         preFlowS: _num(_preCtrl) ?? 0,
         postFlowS: _num(_postCtrl) ?? 0,
         purgeLpm: _num(_purgeCtrl) ?? 0,
-        purgeMinutes: _num(_purgeTCtrl) ?? 0,
+        purgeMinutes: pt,
       );
       if (g == null) { _error = _tr('Sprawdź przepływy i czasy (> 0)', 'Check flows and times (> 0)'); return; }
       // Purge liczy się tylko z parą Q + czas — jedno bez drugiego dawało
       // po cichu 0 L.
       final pq = _num(_purgeCtrl) ?? 0;
-      final pt = _num(_purgeTCtrl) ?? 0;
       _purgeNote = (pq > 0) != (pt > 0)
           ? _tr('Purge: podaj i przepływ Q, i czas — uzupełnij lub wyczyść oba pola, aby policzyć całość.',
                 'Purge: enter both the flow Q and the time — complete or clear both fields to get the total.')
@@ -642,11 +670,15 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab> with AutomaticKe
           right: _NumField(ctrl: _postCtrl, label: _tr('Po spawaniu', 'Post-flow'), hint: '0', unit: 's', onChanged: _calc),
         ),
         _SecLabel(_tr('Purge (jeśli dotyczy)', 'Purge (if applicable)')),
+        _NumField(ctrl: _purgeCtrl, label: 'Purge Q (L/min)', hint: '10',
+            unit: 'L/min', onChanged: _calc),
+        const SizedBox(height: 10),
         FieldPair(
-          left: _NumField(ctrl: _purgeCtrl, label: _tr('Purge Q (L/min)', 'Purge Q (L/min)'), hint: '10', unit: 'L/min', onChanged: _calc),
-          right: _NumField(ctrl: _purgeTCtrl, label: _tr('Czas purge (min)', 'Purge time (min)'), hint: '2', unit: 'min', onChanged: _calc),
+          left: _NumField(ctrl: _purgeTCtrl, label: _tr('Czas purge (min)', 'Purge time (min)'), hint: '0', unit: 'min', onChanged: _calc),
+          right: _NumField(ctrl: _purgeSCtrl, label: _tr('Dodatkowe sekundy', 'Extra seconds'),
+              hint: '0–59', unit: 's', onChanged: _calc),
         ),
-        if (_purgeNote != null) _NoteText(_purgeNote!),
+        if (_purgeNote != null) _ErrBox(_purgeNote!),
         _SecLabel(_tr('Butla', 'Cylinder')),
         Wrap(spacing: 8, children: [
           for (final (v, p) in _cylinders)
@@ -698,8 +730,12 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab> with AutomaticKe
               onPressed: () => copyToClipboard(context, [
                 '${_tr('Liczba spoin', 'Welds')} ${_nCtrl.text} × ${_tCtrl.text} min',
                 '${_tr('Palnik', 'Torch')} ${_torchCtrl.text} L/min · ${_precise(_gas!.torchL + _gas!.prePostFlowL)} L',
+                '${_tr('Przed i po spawaniu', 'Pre/post-flow')} ${_preCtrl.text.isEmpty ? 0 : _preCtrl.text} s + ${_postCtrl.text.isEmpty ? 0 : _postCtrl.text} s',
                 if (_gas!.purgeL > 0)
-                  '${_tr('Formowanie', 'Purge')} ${_purgeCtrl.text} L/min · ${_precise(_gas!.purgeL)} L',
+                  '${_tr('Formowanie', 'Purge')} ${_purgeCtrl.text} L/min × '
+                  '${_purgeTCtrl.text.isEmpty ? 0 : _purgeTCtrl.text} min '
+                  '${_purgeSCtrl.text.isEmpty ? 0 : _purgeSCtrl.text} s '
+                  '${_tr('na spoinę', 'per weld')} · ${_precise(_gas!.purgeL)} L',
                 '${_tr('Razem', 'Total')} ${_precise(_gas!.totalL)} L',
                 '${_waterCtrl.text} L × (${_pressureCtrl.text} − ${_reserveCtrl.text.isEmpty ? 0 : _reserveCtrl.text}) bar ≈ ${_precise(_gasPerCylinderL!)} L',
                 '${_tr('Szacunek dla jednego gazu', 'Estimate for one gas')} · ${_bottles!.ceil()} $pcs',
@@ -750,8 +786,11 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab> with AutomaticKe
       reserveBar: reserve,
     );
     if (remaining == null) return null;
-    final needed = gas.totalL - remaining;
-    return needed <= 0 ? 0 : (needed / full).ceil();
+    return cylindersNeeded(
+      totalGasL: gas.totalL,
+      usableGasPerCylinderL: full,
+      availableGasL: remaining,
+    )?.ceil();
   }
 
   List<Widget> _remainingCard() {
@@ -785,10 +824,14 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab> with AutomaticKe
             'The pressure must be above the reserve and the flow > 0.')),
       ];
     }
-    final wholeMinutes = r.flowMinutes.round();
-    final h = wholeMinutes ~/ 60;
-    final m = wholeMinutes % 60;
-    final time = r.flowMinutes < 1 ? '${_precise(r.flowMinutes * 60)} s' : h > 0 ? '$h h $m min' : '$m min';
+    final seconds = (r.flowMinutes * 60).round();
+    final time = r.flowMinutes < 1
+        ? '${_precise(r.flowMinutes * 60)} s'
+        : [
+            if (seconds >= 3600) '${seconds ~/ 3600} h',
+            if (seconds % 3600 >= 60) '${seconds ~/ 60 % 60} min',
+            if (seconds % 60 != 0) '${seconds % 60} s',
+          ].join(' ');
     return [
       _ResultCard(rows: [
         _RRow(_tr('Ciągły wypływ z palnika', 'Continuous torch flow'), time, primary: true),
@@ -831,14 +874,14 @@ Future<bool> confirmWeldTimerInterrupt(
     WeldTimerMode.cool => context.tr(pl: 'odliczanie chłodzenia', en: 'the cooldown countdown'),
     WeldTimerMode.purge => context.tr(pl: 'odliczanie purge', en: 'the purge countdown'),
   };
-  final left = timer.remaining ?? timer.elapsed;
+  final left = _fmtClock(timer.remaining ?? timer.elapsed, countdown: timer.isCountdown);
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
       title: Text(ctx.tr(pl: 'Przerwać odliczanie?', en: 'Stop the countdown?')),
       content: Text(ctx.tr(
-        pl: 'Biegnie $modeName (${_fmtClock(left)}). Zmiana skasuje ten czas.',
-        en: '$modeName is running (${_fmtClock(left)}). Changing it clears that time.',
+        pl: 'Biegnie $modeName ($left). Zmiana skasuje ten czas.',
+        en: '$modeName is running ($left). Changing it clears that time.',
       )),
       actions: [
         TextButton(
@@ -860,7 +903,7 @@ Future<bool> confirmWeldTimerInterrupt(
 /// Start odliczania purge przez [WeldTimerService] (alarm, tło, pełny
 /// ekran) — z potwierdzeniem, gdy biegnie inne odliczanie.
 Future<bool> startPurgeCountdown(BuildContext context, Duration duration,
-    {WeldTimerService? service}) async {
+    {WeldTimerService? service, bool showStartMessage = true}) async {
   final timer = service ?? WeldTimerService.instance;
   if (duration <= Duration.zero || duration > const Duration(seconds: WeldTimerService.maxPurgeSeconds)) {
     return false;
@@ -870,7 +913,7 @@ Future<bool> startPurgeCountdown(BuildContext context, Duration duration,
   }
   if (!context.mounted) return false;
   timer.startPurge(duration);
-  if (!context.mounted) return true;
+  if (!context.mounted || !showStartMessage) return true;
   ScaffoldMessenger.maybeOf(context)
     ?..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(
@@ -884,8 +927,13 @@ Future<bool> startPurgeCountdown(BuildContext context, Duration duration,
   return true;
 }
 
-String _fmtClock(Duration d) {
-  final total = d.inSeconds;
+String _fmtClock(Duration d, {bool countdown = false}) {
+  // A positive fractional second is still time left. The stopwatch
+  // continues to show completed seconds.
+  final total = countdown
+      ? (d.inMicroseconds + Duration.microsecondsPerSecond - 1) ~/
+          Duration.microsecondsPerSecond
+      : d.inSeconds;
   final h = total ~/ 3600;
   final m = (total % 3600) ~/ 60;
   final s = total % 60;
@@ -1000,52 +1048,70 @@ class _WeldTimerTabState extends State<_WeldTimerTab> {
     final alarmText = weldTimerAlarmText(_timer.currentAlarm,
         english: context.language == AppLanguage.en);
 
+    // Small phones must keep the clock and pause button in reach.
+    final clockFirst = compact && (locked || finished);
+    final settings = <Widget>[
+      // Wybór trybu
+      Flex(mainAxisSize: MainAxisSize.min, direction: compact ? Axis.vertical : Axis.horizontal, children: [
+        for (final m in [
+          (WeldTimerMode.weld, _tr('Spawanie', 'Welding')),
+          (WeldTimerMode.cool, _tr('Chłodzenie', 'Cooldown')),
+          (WeldTimerMode.purge, 'Purge'),
+        ])
+          Flexible(fit: compact ? FlexFit.loose : FlexFit.tight, child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: _ModeButton(
+              label: m.$2,
+              selected: mode == m.$1,
+              onTap: () async {
+                if (m.$1 == _timer.mode) return;
+                // Zmiana trybu kasuje biegnące / zapauzowane odliczanie —
+                // najpierw pytamy (przycisk trybu jest tuż nad zegarem).
+                if (_timer.hasProgress &&
+                    !await confirmWeldTimerInterrupt(context, _timer)) {
+                  return;
+                }
+                if (!mounted) return;
+                if (m.$1 == WeldTimerMode.purge) _applyPurge();
+                if (m.$1 == WeldTimerMode.cool) { _applyCoolTime(); _applyMaxTemp(); }
+                _timer.setMode(m.$1);
+              },
+            ),
+          )),
+      ]),
+      const SizedBox(height: 16),
+
+      // Parametry
+      if (mode == WeldTimerMode.cool) ...[
+        FieldPair(
+          left: _NumField(ctrl: _maxTempCtrl, readOnly: locked, label: _tr('Maks. temp. międzyściegowa z WPS (°C)', 'Max. interpass temp. from WPS (°C)'), hint: '150', unit: '°C', onChanged: _applyMaxTemp),
+          right: _NumField(ctrl: _coolTimeCtrl, readOnly: locked, label: _tr('Czas chłodz. (min)', 'Cool time (min)'), hint: '2', unit: 'min', onChanged: _applyCoolTime),
+        ),
+        const SizedBox(height: 12),
+      ],
+      if (mode == WeldTimerMode.purge) ...[
+        _NumField(ctrl: _purgeInputCtrl, readOnly: locked, label: _tr('Czas purge (s)', 'Purge time (s)'), hint: '90', unit: 's', onChanged: _applyPurge, decimal: false),
+        const SizedBox(height: 12),
+      ],
+    ];
     return ListView(
+      key: ValueKey(clockFirst),
       padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewPaddingOf(context).bottom),
       children: [
-        // Wybór trybu
-        Flex(mainAxisSize: MainAxisSize.min, direction: compact ? Axis.vertical : Axis.horizontal, children: [
-          for (final m in [
-            (WeldTimerMode.weld, _tr('Spawanie', 'Welding')),
-            (WeldTimerMode.cool, _tr('Chłodzenie', 'Cooldown')),
-            (WeldTimerMode.purge, 'Purge'),
-          ])
-            Flexible(fit: compact ? FlexFit.loose : FlexFit.tight, child: Padding(
-              padding: const EdgeInsets.all(4),
-              child: _ModeButton(
-                label: m.$2,
-                selected: mode == m.$1,
-                onTap: () async {
-                  if (m.$1 == _timer.mode) return;
-                  // Zmiana trybu kasuje biegnące / zapauzowane odliczanie —
-                  // najpierw pytamy (przycisk trybu jest tuż nad zegarem).
-                  if (_timer.hasProgress &&
-                      !await confirmWeldTimerInterrupt(context, _timer)) {
-                    return;
-                  }
-                  if (!mounted) return;
-                  if (m.$1 == WeldTimerMode.purge) _applyPurge();
-                  if (m.$1 == WeldTimerMode.cool) { _applyCoolTime(); _applyMaxTemp(); }
-                  _timer.setMode(m.$1);
-                },
-              ),
-            )),
-        ]),
-        const SizedBox(height: 16),
-
-        // Parametry
-        if (mode == WeldTimerMode.cool) ...[
-          FieldPair(
-            left: _NumField(ctrl: _maxTempCtrl, readOnly: locked, label: _tr('Maks. temp. międzyściegowa z WPS (°C)', 'Max. interpass temp. from WPS (°C)'), hint: '150', unit: '°C', onChanged: _applyMaxTemp),
-            right: _NumField(ctrl: _coolTimeCtrl, readOnly: locked, label: _tr('Czas chłodz. (min)', 'Cool time (min)'), hint: '2', unit: 'min', onChanged: _applyCoolTime),
+        if (!clockFirst)
+          ...settings
+        else ...[
+          Text(
+            switch (mode) {
+              WeldTimerMode.weld => _tr('Spawanie', 'Welding'),
+              WeldTimerMode.cool => _tr('Chłodzenie', 'Cooldown'),
+              WeldTimerMode.purge => _tr('Formowanie rur', 'Pipe purge'),
+            },
+            style: TextStyle(color: context._kSec, fontWeight: FontWeight.w700),
+            textAlign: TextAlign.center,
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
         ],
-        if (mode == WeldTimerMode.purge) ...[
-          _NumField(ctrl: _purgeInputCtrl, readOnly: locked, label: _tr('Czas purge (s)', 'Purge time (s)'), hint: '90', unit: 's', onChanged: _applyPurge, decimal: false),
-          const SizedBox(height: 12),
-        ],
-
         if (error != null)
           _ErrBox(error)
         else
@@ -1061,7 +1127,7 @@ class _WeldTimerTabState extends State<_WeldTimerTab> {
             FittedBox(
               fit: BoxFit.scaleDown,
               child: Text(
-                _fmtClock(remaining ?? elapsed),
+                _fmtClock(remaining ?? elapsed, countdown: remaining != null),
                 key: const ValueKey('weld-timer-display'),
                 style: TextStyle(fontSize: 64, fontWeight: FontWeight.w800, letterSpacing: 2,
                     fontFeatures: const [FontFeature.tabularFigures()],
@@ -1078,12 +1144,12 @@ class _WeldTimerTabState extends State<_WeldTimerTab> {
                 borderRadius: BorderRadius.circular(4),
               ),
               const SizedBox(height: 6),
-              Text('${_tr('minęło', 'elapsed')} ${_fmtClock(elapsed)} / ${_fmtClock(target)}',
+              Text('${_tr('minęło', 'elapsed')} ${_fmtClock(elapsed)} / ${_fmtClock(target, countdown: true)}',
                    style: TextStyle(fontSize: 13, color: context._kMuted)),
             ],
             if (finished) ...[
               const SizedBox(height: 10),
-              Text(_tr('✓ CZAS MINĄŁ', '✓ TIME UP'),
+              Text(_tr('CZAS MINĄŁ', 'TIME UP'),
                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: context._kGreen)),
               const SizedBox(height: 6),
               Text(
@@ -1106,7 +1172,9 @@ class _WeldTimerTabState extends State<_WeldTimerTab> {
               label: Text(
                 running
                     ? _tr('Pauza', 'Pause')
-                    : (finished ? _tr('Jeszcze raz', 'Again') : _tr('Start', 'Start')),
+                    : locked
+                        ? _tr('Wznów', 'Resume')
+                        : finished ? _tr('Jeszcze raz', 'Again') : 'Start',
                 style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
               ),
             ),
@@ -1120,6 +1188,10 @@ class _WeldTimerTabState extends State<_WeldTimerTab> {
             ),
           ),
         ),
+        if (clockFirst) ...[
+          const SizedBox(height: 12),
+          ...settings,
+        ],
         if (target != null && locked)
           _NoteText(_tr('Aby zmienić czas, wyzeruj timer.', 'Reset the timer to change the duration.')),
         if (target != null) ...[

@@ -139,14 +139,14 @@ void main() {
       // 4.75 min plus 15 s of pre/post flow, so 23 whole welds.
       expect(find.text('1198 L'), findsOneWidget);
       expect(find.text('Enter number of welds'), findsNothing);
-      expect(find.text('2 h 0 min'), findsOneWidget);
+      expect(find.text('1 h 59 min 48 s'), findsOneWidget);
       expect(find.text('≈ 23'), findsOneWidget);
       await _enter(tester, 'Cylinder gauge now', '10');
       expect(find.text('Cylinder at reserve'), findsOneWidget);
-      expect(find.text('2 h 0 min'), findsNothing);
+      expect(find.text('1 h 59 min 48 s'), findsNothing);
       await _enter(tester, 'Cylinder gauge now', '69.9');
       await _enter(tester, 'Torch gas flow', '');
-      expect(find.text('2 h 0 min'), findsNothing);
+      expect(find.text('1 h 59 min 48 s'), findsNothing);
     });
 
     testWidgets('1050 L przy butli 50 L × 200 bar to ~0,1 butli, nie 21',
@@ -283,12 +283,17 @@ void main() {
     expect(_selectedTab(tester), WelderToolsScreen.tabGas);
     expect(_text(tester, 'Number of welds'), '6');
     expect(_text(tester, 'Purge Q (L/min)'), '10');
+    expect(_text(tester, 'Purge time (min)'), '2');
+    expect(_text(tester, 'Extra seconds'), '19');
+    expect(tester.widget<SnackBar>(find.byType(SnackBar)).persist, isFalse);
     // 6 × 139 sekund × 10 L/min = 139 L, palnik 315 L.
     expect(find.text('139 L'), findsOneWidget);
     expect(find.text('454 L'), findsOneWidget);
     await tester.tap(find.text('Undo'));
     await tester.pumpAndSettle();
     expect(_text(tester, 'Purge Q (L/min)'), isEmpty);
+    expect(_text(tester, 'Purge time (min)'), isEmpty);
+    expect(_text(tester, 'Extra seconds'), isEmpty);
     expect(find.text('315 L'), findsOneWidget);
     await _openTab(tester, 'Pressure');
     await _openTab(tester, 'Pipe purge');
@@ -322,6 +327,47 @@ void main() {
       await _enter(tester, label, '');
       expect(copy, findsOneWidget);
     }
+  });
+
+  testWidgets('sekundy formowania można wpisać osobno, błąd blokuje kopiowanie',
+      (tester) async {
+    await _pump(tester);
+    await _enter(tester, 'Number of welds', '6');
+    await _enter(tester, 'Time per weld (min)', '5');
+    await _enter(tester, 'Purge Q (L/min)', '10');
+    await _enter(tester, 'Extra seconds', '19');
+    expect(find.text('334 L'), findsOneWidget);
+    final copy = find.byKey(const ValueKey('welder-gas-copy'));
+    expect(copy, findsOneWidget);
+    for (final invalid in ['60', '0.5', ',']) {
+      await _enter(tester, 'Extra seconds', invalid);
+      expect(find.textContaining('59 whole seconds'), findsOneWidget);
+      expect(copy, findsNothing);
+      expect(find.text('334 L'), findsNothing);
+    }
+    await _enter(tester, 'Extra seconds', '59');
+    await _enter(tester, 'Purge time (min)', '1.5');
+    expect(find.text('464 L'), findsOneWidget);
+    expect(copy, findsOneWidget);
+  });
+
+  testWidgets('butla na granicy nie pojawia się dwa razy w zamówieniu',
+      (tester) async {
+    await _pump(tester);
+    await _enter(tester, 'Number of welds', '200');
+    await _enter(tester, 'Time per weld (min)', '1.1');
+    await _enter(tester, 'Torch gas flow', '12');
+    await _enter(tester, 'Pre-flow', '4');
+    await _enter(tester, 'Post-flow', '5');
+    await tester.tap(find.text('20 L / 150 bar'));
+    await tester.pumpAndSettle();
+    await _enter(tester, 'Cylinder gauge now', '150');
+    expect(find.text('2 pcs'), findsNothing);
+    expect(find.text('0 pcs'), findsOneWidget);
+    expect(find.text('≈ 200'), findsOneWidget);
+    await _enter(tester, 'Cylinder gauge now', '149,99');
+    expect(find.text('0 pcs'), findsNothing);
+    expect(find.text('≈ 199'), findsOneWidget);
   });
 
   testWidgets('1 Pa zachowuje wartość w bar i MPa', (tester) async {
