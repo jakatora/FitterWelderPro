@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import '../theme/app_theme.dart' show kWorkshopFontFamily;
 import '../widgets/workshop_app_bar.dart';
 
 import 'package:flutter/material.dart';
@@ -45,6 +48,7 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
   final _first = TextEditingController();
   final _second = TextEditingController();
   final _resultsKey = GlobalKey();
+  final _elbowSelector = GlobalKey();
   ({
     double first,
     double second,
@@ -117,6 +121,18 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
         context.tr(
             pl: 'Odległość między punktami przecięcia osi kolan:\n$offset / sin(${guideNumber(angle)}°) = $travel mm',
             en: 'Distance between the elbow centreline intersection points:\n$offset / sin(${guideNumber(angle)}°) = $travel mm'),
+        if (rise == 0)
+          context.tr(
+              pl: 'Osie są na tej samej wysokości. Obrót od pionu wynosi 90°, od poziomu 0°.',
+              en: 'Both axes are at the same height. Roll is 90° from vertical and 0° from horizontal.')
+        else if (spread == 0)
+          context.tr(
+              pl: 'Osie są jedna nad drugą. Obrót od pionu wynosi 0°, od poziomu 90°.',
+              en: 'One axis is directly above the other. Roll is 0° from vertical and 90° from horizontal.')
+        else
+          context.tr(
+              pl: 'Obrót od pionu = atan(Spread / Rise). Obrót od poziomu = 90° − obrót od pionu.',
+              en: 'Roll from vertical = atan(Spread / Rise). Roll from horizontal = 90° − roll from vertical.'),
         if (_cut case final cut?) ...[
           context.tr(
               pl: 'Od rozstawu osi odejmij zabudowy obu kolan i dwie szczeliny.',
@@ -517,12 +533,22 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
                       en: 'CUT LENGTH (OPTIONAL)')),
                   const SizedBox(height: 8),
                   FieldCaption(
+                    key: _elbowSelector,
                     label: context.tr(
                         pl: 'Kolana ASME B16.9 LR lub pomiar',
                         en: 'ASME B16.9 LR elbows or measured'),
                     builder: (caption, _) => DropdownButtonFormField<int>(
                       initialValue: _dn,
                       isExpanded: true,
+                      itemHeight: null,
+                      selectedItemBuilder: caption == null
+                          ? (_) => [
+                              Text(context.tr(pl: 'Tylko osie', en: 'Axes only')),
+                              Text(context.tr(pl: 'Własne T1 i T2', en: 'T1 and T2')),
+                              for (final e in kElbowTakeouts)
+                                Text('DN${e.dn} (${e.nps}")'),
+                            ]
+                          : null,
                       decoration: InputDecoration(
                           labelText: caption,
                           border: const OutlineInputBorder()),
@@ -686,6 +712,10 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
                     ),
                     const SizedBox(height: 14),
                   ],
+                  if (_lastCalculation != null && (_cut == null || _hasCut)) ...[
+                    _offsetSketch(_lastCalculation!.$3),
+                    const SizedBox(height: 14),
+                  ],
                   _result(_travelController,
                       label: context.tr(
                           pl: 'Między osiami kolan (Travel)',
@@ -719,19 +749,8 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
                           en: 'Run = True Offset / tan(θ)',
                         )),
                     const SizedBox(height: 12),
-                    _result(_rollVController,
-                        label: context.tr(
-                          pl: 'Obrót kolana od pionu = atan(Spread / Rise)',
-                          en: 'Elbow roll from vertical = atan(Spread / Rise)',
-                        ),
-                        suffix: '°'),
-                    const SizedBox(height: 12),
-                    _result(_rollHController,
-                        label: context.tr(
-                          pl: 'Obrót od poziomu = atan(Rise / Spread)',
-                          en: 'Roll from horizontal = atan(Rise / Spread)',
-                        ),
-                        suffix: '°'),
+                    _rollView(_lastCalculation!.$1, _lastCalculation!.$2),
+                    const SizedBox(height: 8),
                     Text(
                       context.tr(
                         pl: 'Travel to wymiar osiowy między kolanami, nie długość cięcia. Run to rzut wzdłuż kierunku początkowej rury.',
@@ -773,6 +792,139 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
     return context.tr(
         pl: '$prefix Brakuje ${_local(delta)} mm na obie zabudowy i szczeliny.',
         en: '$prefix Short by ${_local(delta)} mm before allowing for any pipe.');
+  }
+
+  Widget _rollView(double rise, double spread) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final hint = context.tr(
+      pl: 'Oba kąty opisują to samo ustawienie. Stronę odsadzki sprawdź na rysunku.',
+      en: 'Both angles describe the same roll. Check the drawing for the offset direction.',
+    );
+    return Container(
+      key: const ValueKey('rolling-end-view'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        color: cs.surfaceContainerLow,
+      ),
+      child: Column(children: [
+        Row(children: [
+          CustomPaint(
+            size: const Size.square(108),
+            painter: _RollPainter(
+              roll: math.atan2(spread, rise),
+              colors: cs,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(context.tr(pl: 'Widok od czoła', en: 'End view'),
+                    style: theme.textTheme.titleSmall),
+                const SizedBox(height: 4),
+                Text(hint, style: theme.textTheme.bodySmall),
+              ],
+            ),
+          ),
+        ]),
+        const SizedBox(height: 14),
+        LayoutBuilder(builder: (context, bounds) {
+          final vertical = _result(_rollVController,
+              label: context.tr(pl: 'Obrót od pionu', en: 'Roll from vertical'),
+              suffix: '°');
+          final horizontal = _result(_rollHController,
+              label: context.tr(pl: 'Obrót od poziomu', en: 'Roll from horizontal'),
+              suffix: '°');
+          if (bounds.maxWidth < MediaQuery.textScalerOf(context).scale(410)) {
+            return Column(children: [
+              vertical,
+              const SizedBox(height: 12),
+              horizontal,
+            ]);
+          }
+          return Row(children: [
+            Expanded(child: vertical),
+            const SizedBox(width: 12),
+            Expanded(child: horizontal),
+          ]);
+        }),
+      ]),
+    );
+  }
+
+  Widget _offsetSketch(double angle) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final cut = _cut;
+    final degrees = _num(angle);
+    return Container(
+      key: const ValueKey('rolling-sketch'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: cs.outlineVariant),
+        color: cs.surface,
+      ),
+      child: Column(children: [
+        Text(
+          context.tr(pl: 'Dwa kolana po $degrees°', en: 'Two $degrees° elbows'),
+          style: theme.textTheme.titleSmall,
+          textAlign: TextAlign.center,
+        ),
+        Text(
+          context.tr(
+            pl: 'Płaszczyzna odsadzki · bez\u00a0skali',
+            en: 'Offset plane · not to scale',
+          ),
+          style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+          textAlign: TextAlign.center,
+        ),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 430),
+          child: CustomPaint(
+            size: const Size(double.infinity, 118),
+            painter: _OffsetSketchPainter(
+              angle: angle,
+              first: cut?.first,
+              second: cut?.second,
+              colors: cs,
+              fontSize: MediaQuery.textScalerOf(context).scale(13).clamp(13.0, 18.0),
+            ),
+          ),
+        ),
+        if (cut == null) ...[
+          Text(
+            context.tr(
+              pl: 'Tylko osie · brak długości cięcia',
+              en: 'Centrelines only · no cut length',
+            ),
+            textAlign: TextAlign.center,
+            style: theme.textTheme.labelLarge,
+          ),
+          TextButton.icon(
+            key: const ValueKey('rolling-choose-elbows'),
+            onPressed: () {
+              final target = _elbowSelector.currentContext;
+              if (target != null) {
+                Scrollable.ensureVisible(target,
+                    alignment: 0.25,
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOut);
+              }
+            },
+            icon: const Icon(Icons.straighten_outlined),
+            label: Text(
+              context.tr(pl: 'Wybierz kolana', en: 'Select elbows'),
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ],
+      ]),
+    );
   }
 
   Widget _cutBar(double first, double second, double gap, double length) {
@@ -877,30 +1029,185 @@ class _RollingOffsetScreenState extends State<RollingOffsetScreen> {
 
   Widget _result(TextEditingController ctrl,
       {required String label, String suffix = 'mm'}) {
+    final style = Theme.of(context).textTheme.titleLarge?.copyWith(
+      color: Theme.of(context).colorScheme.primary,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
     return FieldCaption(
-        label: label,
-        builder: (caption, _) => TextField(
-              controller: ctrl,
-              readOnly: true,
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                color: Theme.of(context).colorScheme.primary,
-                fontFeatures: const [FontFeature.tabularFigures()],
+      label: label,
+      builder: (caption, _) {
+        final decoration = InputDecoration(
+          hintText: '—',
+          floatingLabelBehavior: FloatingLabelBehavior.always,
+          labelText: caption,
+          suffixText: suffix,
+          border: const OutlineInputBorder(),
+          filled: true,
+          suffixIcon: IconButton(
+            icon: const Icon(Icons.content_copy, size: 18),
+            tooltip: context.tr(pl: 'Kopiuj', en: 'Copy'),
+            onPressed: ctrl.text.trim().isEmpty
+                ? null
+                : () => copyToClipboard(context, ctrl.text, label: label),
+          ),
+        );
+        // A horizontally scrolling read-only field can hide the last digit
+        // under the unit on narrow phones with large accessibility fonts.
+        if (caption == null && ctrl.text.isNotEmpty) {
+          return InputDecorator(
+            decoration: decoration,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: FittedBox(
+                alignment: Alignment.centerLeft,
+                fit: BoxFit.scaleDown,
+                child: Text(ctrl.text, style: style),
               ),
-              decoration: InputDecoration(
-                hintText: '—',
-                floatingLabelBehavior: FloatingLabelBehavior.always,
-                labelText: caption,
-                suffixText: suffix,
-                border: const OutlineInputBorder(),
-                filled: true,
-                suffixIcon: IconButton(
-                  icon: const Icon(Icons.content_copy, size: 18),
-                  tooltip: context.tr(pl: 'Kopiuj', en: 'Copy'),
-                  onPressed: ctrl.text.trim().isEmpty
-                      ? null
-                      : () => copyToClipboard(context, ctrl.text, label: label),
-                ),
-              ),
-            ));
+            ),
+          );
+        }
+        return TextField(
+          controller: ctrl,
+          readOnly: true,
+          style: style,
+          decoration: decoration,
+        );
+      },
+    );
   }
+}
+
+/// In-plane view of the pair, as distinct from the end view at the inputs.
+/// Angles are exact. Symbol sizes stay legible even for very short inserts.
+/// The separate deduction bar shows the actual proportions along Travel.
+class _OffsetSketchPainter extends CustomPainter {
+  const _OffsetSketchPainter({
+    required this.angle,
+    required this.first,
+    required this.second,
+    required this.colors,
+    required this.fontSize,
+  });
+
+  final double angle;
+  final double? first;
+  final double? second;
+  final ColorScheme colors;
+  final double fontSize;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final theta = angle * math.pi / 180;
+    final direction = Offset(angle == 90 ? 0 : math.cos(theta), -math.sin(theta));
+    final normal = Offset(-direction.dy, direction.dx);
+    // Reserve lateral space for both parallel leads. Use a single scale for
+    // both axes so 30°, 45° and 60° remain distinct at all viewport widths.
+    final width = math.max(0.0, size.width - 110);
+    final height = size.height - 42;
+    final travel = direction.dx == 0
+        ? height
+        : math.min(height / -direction.dy, width / direction.dx);
+    if (travel < 1) return;
+    final centre = size.center(Offset.zero);
+    final a = centre - direction * (travel / 2);
+    final b = centre + direction * (travel / 2);
+    final longer = math.max(first ?? 1.0, second ?? 1.0);
+    final symbol = math.min(22.0, travel * 0.24);
+    double takeout(double? t) => symbol * ((t ?? 1.0) / longer).clamp(0.55, 1.0);
+    final t1 = takeout(first);
+    final t2 = takeout(second);
+    final left = a - Offset(t1, 0);
+    final right = b + Offset(t2, 0);
+    final start = a + direction * t1;
+    final end = b - direction * t2;
+    final pipe = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 6
+      ..color = colors.onSurfaceVariant;
+    canvas.drawLine(Offset(4, a.dy), left, pipe);
+    canvas.drawLine(right, Offset(size.width - 4, b.dy), pipe);
+    if (first != null) pipe.color = colors.primary;
+    canvas.drawLine(start, end, pipe);
+
+    // Each conic is tangent to its two leads at the faces. The control
+    // points are the theoretical axis intersections used to measure Travel.
+    final weight = math.cos(theta / 2);
+    final elbows = Path()
+      ..moveTo(left.dx, left.dy)
+      ..conicTo(a.dx, a.dy, start.dx, start.dy, weight)
+      ..moveTo(end.dx, end.dy)
+      ..conicTo(b.dx, b.dy, right.dx, right.dy, weight);
+    canvas.drawPath(elbows, pipe
+      ..color = colors.onSurface
+      ..strokeWidth = 10);
+    final line = Paint()
+      ..color = colors.onSurface
+      ..strokeWidth = 2;
+    for (final face in [start, end]) {
+      canvas.drawLine(face - normal * 8, face + normal * 8, line);
+    }
+    void label(String text, Offset at) {
+      final painter = TextPainter(
+        textDirection: TextDirection.ltr,
+        text: TextSpan(
+          text: text,
+          style: TextStyle(
+            fontFamily: kWorkshopFontFamily,
+            fontWeight: FontWeight.w700,
+            fontSize: fontSize,
+            color: colors.onSurface,
+          ),
+        ),
+      )..layout();
+      painter.paint(canvas, at - painter.size.center(Offset.zero));
+      painter.dispose();
+    }
+    label(first == null ? '1' : 'T1', a - const Offset(29, 24));
+    label(second == null ? '2' : 'T2', b + const Offset(29, 24));
+  }
+
+  @override
+  bool shouldRepaint(_OffsetSketchPainter old) =>
+      angle != old.angle || first != old.first || second != old.second ||
+      colors != old.colors || fontSize != old.fontSize;
+}
+
+/// The input distances have no sign. This shows the magnitude of the roll
+/// from vertical, without imposing a left/right installation direction.
+class _RollPainter extends CustomPainter {
+  const _RollPainter({required this.roll, required this.colors});
+
+  final double roll;
+  final ColorScheme colors;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const origin = Offset(14, 94);
+    final end = origin + Offset(math.sin(roll), -math.cos(roll)) * 80;
+    final axis = Paint()
+      ..style = PaintingStyle.stroke
+      ..color = colors.outline
+      ..strokeWidth = 1.5;
+    canvas.drawLine(origin, const Offset(14, 4), axis);
+    canvas.drawLine(origin, const Offset(104, 94), axis);
+    if (roll > 0) {
+      final arc = Rect.fromCircle(center: origin, radius: 42);
+      canvas.drawArc(arc, -math.pi / 2, roll, true,
+          Paint()..color = colors.primary.withValues(alpha: 0.14));
+      canvas.drawArc(arc, -math.pi / 2, roll, false, axis
+        ..color = colors.primary
+        ..strokeWidth = 2);
+    }
+    canvas.drawLine(origin, end, axis
+      ..color = colors.primary
+      ..strokeWidth = 3);
+    for (final point in [origin, end]) {
+      canvas.drawCircle(point, 11, Paint()..color = colors.surface);
+      canvas.drawCircle(point, 10, axis..color = colors.onSurface);
+      canvas.drawCircle(point, 2.5, Paint()..color = colors.primary);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RollPainter old) => roll != old.roll || colors != old.colors;
 }

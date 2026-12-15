@@ -61,8 +61,8 @@ String _result(WidgetTester tester, String label) =>
 const _rise = 'Rise (odchylenie pionowe)';
 const _spread = 'Spread (odchylenie boczne)';
 const _travel = 'Między osiami kolan (Travel)';
-const _rollV = 'Obrót kolana od pionu = atan(Spread / Rise)';
-const _rollH = 'Obrót od poziomu = atan(Rise / Spread)';
+const _rollV = 'Obrót od pionu';
+const _rollH = 'Obrót od poziomu';
 const _takeout = 'Take-out kolana T';
 const _cut = 'Rura do cięcia';
 
@@ -80,6 +80,66 @@ Future<void> _pickDn(WidgetTester tester, String item) async {
 }
 
 void main() {
+  testWidgets('odsadzka pokazuje oba kolana i prowadzi od osi do wstawki',
+      (tester) async {
+    await tester.pumpWidget(_app(const RollingOffsetScreen()));
+    const sketch = ValueKey('rolling-sketch');
+    const choose = ValueKey('rolling-choose-elbows');
+    expect(find.byKey(sketch), findsNothing);
+    await _enter(tester, _rise, '300');
+    await _enter(tester, _spread, '400');
+    await _tap(tester, find.text('OBLICZ'));
+    expect(find.byKey(sketch), findsOneWidget);
+    expect(find.text('Dwa kolana po 45°'), findsOneWidget);
+    expect(_result(tester, _travel), '707.1');
+    await _tap(tester, find.byKey(choose));
+    expect(find.byType(DropdownButtonFormField<int>).hitTestable(), findsOneWidget);
+    await _pickDn(tester, 'DN100 (4")');
+    expect(find.byKey(sketch), findsNothing);
+    await _enter(tester, 'Szczelina spoiny (mm)', '3');
+    await _tap(tester, find.text('OBLICZ'));
+    expect(find.byKey(choose), findsNothing);
+    expect(_result(tester, _cut), '573.1');
+    await _tap(tester, find.text('60°'));
+    expect(find.byKey(sketch), findsNothing);
+    expect(find.byKey(const ValueKey('rolling-copy')), findsNothing);
+    await _tap(tester, find.text('OBLICZ'));
+    expect(find.text('Dwa kolana po 60°'), findsOneWidget);
+    expect(_result(tester, _travel), '577.4');
+    expect(_result(tester, _cut), '395.8');
+    await _tap(tester, find.text('Inny'));
+    await _enter(tester, 'Kąt kolana (°)', '90');
+    await _tap(tester, find.text('OBLICZ'));
+    expect(find.text('Dwa kolana po 90°'), findsOneWidget);
+    expect(_result(tester, _cut), '190.0');
+    await _tap(tester, find.byIcon(Icons.refresh));
+    expect(find.byKey(sketch), findsNothing);
+  });
+
+  testWidgets('320 dp przy 180% mieści cały wynik cięcia przed jednostką',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 740);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(_app(const RollingOffsetScreen()));
+    await _tap(tester, find.text('Inny'));
+    final inputs = find.byWidgetPredicate((w) => w is TextField && !w.readOnly);
+    await tester.enterText(inputs.at(0), '5,2');
+    await tester.enterText(inputs.at(1), '0');
+    await tester.enterText(inputs.at(2), '12000');
+    await _pickDn(tester, 'DN100 (4")');
+    await tester.enterText(inputs.at(3), '3');
+    await _tap(tester, find.text('OBLICZ'));
+    final number = find.text('132382.9');
+    expect(number, findsOneWidget);
+    final field = find.ancestor(of: number, matching: find.byType(InputDecorator));
+    final unit = find.descendant(of: field, matching: find.text('mm'));
+    expect(tester.getTopRight(number).dx + 6, lessThan(tester.getTopLeft(unit).dx));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('powrót z pomiaru wymaga decyzji i zachowuje T1 po anulowaniu',
       (tester) async {
     await tester.pumpWidget(_app(Builder(
@@ -167,6 +227,7 @@ void main() {
     await _tap(tester, find.text('OBLICZ'));
     expect(find.textContaining('tan(18,75°)'), findsOneWidget);
     expect(_result(tester, _cut), '1046.7');
+    expect(find.text('Dwa kolana po 37,5°'), findsOneWidget);
     await _enter(tester, 'Kąt kolana (°)', '-30');
     expect(_result(tester, _travel), isEmpty);
     await _tap(tester, find.text('OBLICZ'));
@@ -189,6 +250,7 @@ void main() {
       await _enter(tester, _spread, value);
       await _tap(tester, find.text('OBLICZ'));
       expect(_result(tester, _cut), isEmpty);
+      expect(find.byKey(const ValueKey('rolling-sketch')), findsNothing);
       expect(find.byKey(const ValueKey('rolling-copy')), findsNothing);
     }
     await _tap(tester, find.byIcon(Icons.refresh));
@@ -244,10 +306,17 @@ void main() {
     await _tap(tester, find.text('OBLICZ'));
     expect(_result(tester, _travel), '565.7');
     expect(_result(tester, _rollV), '90.0');
+    expect(_result(tester, _rollH), '0.0');
+    expect(find.byKey(const ValueKey('rolling-end-view')), findsOneWidget);
+    await _tap(tester, find.text('Pokaż jak'));
+    expect(find.textContaining('Osie są na tej samej wysokości'), findsOneWidget);
+    expect(find.textContaining('atan(Spread / Rise)'), findsNothing);
     await _enter(tester, _rise, '400');
     await _enter(tester, _spread, '0');
     await _tap(tester, find.text('OBLICZ'));
     expect(_result(tester, _rollV), '0.0');
+    expect(_result(tester, _rollH), '90.0');
+    expect(find.textContaining('Osie są jedna nad drugą'), findsOneWidget);
     await _enter(tester, _spread, '');
     await _tap(tester, find.text('OBLICZ'));
     expect(_result(tester, _travel), isEmpty);
