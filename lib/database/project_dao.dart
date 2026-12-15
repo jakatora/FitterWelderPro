@@ -9,6 +9,7 @@ import '../services/prefab_engine.dart';
 import '../services/heat_photo_storage.dart' show deleteUnusedHeatPhotos;
 import '../services/bar_nesting.dart' show splitCutLengths, CutPlanTooLarge, CutSplitImpossible;
 import 'cut_mark_dao.dart';
+import 'iso_drawing_dao.dart';
 import 'local_record_owner.dart';
 import 'owned_table.dart';
 import 'segment_dao.dart';
@@ -95,7 +96,8 @@ class ProjectDao {
 
   /// Import a verified drawing as one unit. A failed segment write also
   /// rolls back its project, including when the user changes accounts.
-  Future<void> insertWithSegments(Project p, List<Map<String, Object?>> segments) async {
+  Future<void> insertWithSegments(Project p, List<Map<String, Object?>> segments,
+      {({IsoDrawingRecord drawing, String batch})? sketch}) async {
     final (owner, db) = await _projects.ownerAndDb();
     await db.transaction((txn) async {
       owner.requireCurrent();
@@ -124,6 +126,15 @@ class ProjectDao {
           batch.insert('segments', SegmentDao.normalizeIdentity(segment));
         }
         await batch.commit(noResult: true);
+      }
+      // Only a successful import can replace the drawing's active project.
+      // Compare the exact bytes that were read or last saved by the editor.
+      if (sketch != null) {
+        final drawing = sketch.drawing;
+        final changed = await txn.update('iso_drawings', {'cut_batch': sketch.batch},
+            where: 'id = ? AND owner_scope = ? AND created_at = ? AND json = ?',
+            whereArgs: [drawing.id, owner.key, drawing.createdAt, drawing.json]);
+        if (changed != 1) throw StateError('ISO source changed during import');
       }
       owner.requireCurrent();
     });

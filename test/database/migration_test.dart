@@ -67,6 +67,7 @@ const Map<String, List<String>> _expectedSchema = <String, List<String>>{
     'cut_mm',
     'created_at',
     'updated_at',
+    'iso_origin',
     // v22: oznaczenie sztuki i spool.
     'label',
     'spool_id',
@@ -328,6 +329,7 @@ const Map<String, List<String>> _expectedSchema = <String, List<String>>{
   ],
   // ISO notebook autosave: the sketch used to live only in RAM.
   'iso_drawings': <String>[
+    'cut_batch',
     'id',
     'name',
     'json',
@@ -972,6 +974,43 @@ void main() {
   }
 
   // ── Schema completeness from each historical starting point ─────────────
+
+  test('v35 CUT and sketches survive v36 without guessing equal pieces', () async {
+    final db = await migrateFrom(35, (legacy) async {
+      await AppDatabase.createSchema(legacy);
+      await legacy.execute('DROP INDEX idx_segments_iso_origin');
+      await legacy.execute('ALTER TABLE segments DROP COLUMN iso_origin');
+      await legacy.execute('ALTER TABLE iso_drawings DROP COLUMN cut_batch');
+      await legacy.insert('iso_drawings', {
+        'id': 'iso1', 'json': '{"format":1,"items":[]}', 'created_at': 1, 'updated_at': 2,
+      });
+      await legacy.insert('projects', {
+        'id': 'p', 'diameter_mm': 114.3, 'wall_thickness_mm': 6.02,
+        'current_diameter_mm': 114.3, 'created_at': 1, 'updated_at': 1,
+      });
+      for (final n in [1, 2]) {
+        await legacy.insert('segments', {
+          'id': 's$n', 'project_id': 'p', 'seq_no': n, 'label': 'R$n',
+          'diameter_mm': 114.3, 'wall_thickness_mm': 6.02, 'start_kind': 'logical',
+          'end_kind': 'logical', 'start_value_mm': 0, 'end_value_mm': 0,
+          'iso_expr': '2000', 'iso_mm': 2000, 'cut_mm': 2000,
+          'created_at': 1, 'updated_at': 1,
+        });
+      }
+      await legacy.insert('cut_marks', {
+        'project_id': 'p', 'segment_id': 's2', 'part': 1, 'cut_mm': 2000, 'marked_at': 1,
+      });
+    });
+    addTearDown(db.close);
+    await expectShippingSchema(db, from: 35);
+    final drawing = (await db.query('iso_drawings')).single;
+    expect(drawing['cut_batch'], isNull);
+    expect(drawing['json'], '{"format":1,"items":[]}');
+    expect((await db.query('segments')).map((row) => row['iso_origin']), [null, null]);
+    expect((await db.query('cut_marks')).single['segment_id'], 's2');
+    expect((await db.rawQuery('PRAGMA index_list(segments)')).map((row) => row['name']),
+        contains('idx_segments_iso_origin'));
+  });
 
   test('v28 parameters survive v29 upgrade as guest without assignment to an account', () async {
     final db = await migrateFrom(28, (db) async {

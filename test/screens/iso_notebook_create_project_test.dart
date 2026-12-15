@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:cut_list_app/database/db.dart';
+import 'package:cut_list_app/database/cut_mark_dao.dart';
 import 'package:cut_list_app/database/iso_drawing_dao.dart';
 import 'package:cut_list_app/database/project_dao.dart';
 import 'package:cut_list_app/database/segment_dao.dart';
@@ -103,6 +104,7 @@ void main() {
     SharedPreferences.setMockInitialValues({'iso_notebook_hint_hidden': true});
     final db = await AppDatabase.get();
     await db.delete(IsoDrawingDao.table);
+    await db.delete('cut_marks');
     await db.delete('segments');
     await db.delete('projects');
   });
@@ -128,6 +130,67 @@ void main() {
     await tester.tap(find.byIcon(Icons.folder_open_outlined));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('linked ISO sketch shows only the correct parts after reopening and editing',
+      (tester) async {
+    final doc = _sketch();
+    final items=doc['items'] as List;
+    final template=items.first as Map;
+    items.clear();
+    for(var i=0;i<2;i++) {
+      final x=100.0+i*146.0,y=220.0-i*72.0;
+      items.add({...template,'a':[x,y],'b':[x+146.0,y-72.0],
+          'calc':{...(template['calc'] as Map),'iso':'7000'}});
+    }
+    await boot(tester,doc);
+    await openSketchMenu(tester);
+    await tester.tap(find.text('Utwórz projekt CUT…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('sketch-project-od')), '114.3');
+    await tester.enterText(find.byKey(const ValueKey('sketch-project-wall')), '6.02');
+    await tester.tap(find.byKey(const ValueKey('sketch-project-create')));
+    await tester.pumpAndSettle();
+    final project = (await ProjectDao().listAll()).single;
+    final segs = await SegmentDao().listForProject(project.id);
+    for(final s in segs){
+      for(final part in [1, if(s.label=='R2') 2]) {
+        await CutMarkDao().mark(projectId:project.id,segmentId:s.id,part:part,cutMm:7000);
+      }
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(_launcher());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(_openButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lista cięć'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Ucięto 1/2'), findsOneWidget);
+    expect(find.textContaining('Ucięto 2/2'), findsOneWidget);
+    await tester.tap(find.textContaining('Otwórz projekt ·'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FitterScreen),findsOneWidget);
+    expect(await ProjectDao().listAll(),hasLength(1));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Pokaż R2 na szkicu'));
+    await tester.pumpAndSettle();
+    expect(find.text('R2\nUcięto 2/2'),findsOneWidget);
+    await tester.tap(find.byTooltip('Edytuj wymiar R2'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first,'7100');
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds:700));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Ucięto 2/2'),findsNothing);
+    await tester.tap(find.text('Lista cięć'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Szkic i projekt różnią się'),findsOneWidget);
+    expect(find.textContaining('Ucięto 1/2'),findsOneWidget);
+    expect(find.textContaining('Ucięto 2/2'),findsNothing);
+    expect((await SegmentDao().listForProject(project.id)).last.cutMm,7000);
+  });
 
   testWidgets('szczelina ze szkicu odejmuje się raz na każdy spawany koniec',
       (tester) async {

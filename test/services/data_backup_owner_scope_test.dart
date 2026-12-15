@@ -1,3 +1,9 @@
+import 'package:cut_list_app/database/iso_drawing_dao.dart';
+import 'package:cut_list_app/database/local_record_owner.dart';
+import 'package:cut_list_app/domain/iso_notebook/sketch_to_project.dart';
+import 'package:cut_list_app/services/iso_cut_progress.dart';
+import 'package:cut_list_app/services/iso_sketch_project_writer.dart';
+import '../domain/iso_notebook/sketch_fakes.dart';
 // Kopia zapasowa a konta: eksport niesie tylko dane BIEŻĄCEGO właściciela
 // (certyfikaty, historię ich potwierdzeń i ich skany), a przywrócenie na
 // innym koncie nigdy nie kasuje ani nie nadpisuje rejestrów innych kont.
@@ -120,6 +126,41 @@ void main() {
     await f.writeAsBytes(utf8.encode('PHOTO-$name'));
     return f.path;
   }
+
+  test('ISO batch survives remapped drawing, project and pipe IDs without sharing ticks', () async {
+    AccountService.instance = account;
+    await account.signIn('A', 'fixture-password');
+    const drawing = IsoDrawingRecord(id:'original', name:'R1', json:'{}', createdAt:1, updatedAt:1);
+    await IsoDrawingDao().upsert(drawing);
+    final captured = await LocalRecordOwner.capture();
+    const source = IsoCutSource(drawing,['geometry']);
+    SketchProjectPlan plan() => planProjectFromSketch(
+      pipes:[Pipe(Offset.zero,const Offset(128,0),Dim('1000'))], components:[]);
+    final original = await createProjectFromSketch(plan(), const SketchProjectSettings(
+      name:'ISO', materialGroup:'SS', dn:100, schedule:'40', diameterMm:114.3,
+      wallThicknessMm:6.02, stockLengthMm:6000, sawKerfMm:1), source:source);
+    final seg = (await SegmentDao().listForProject(original)).single;
+    await CutMarkDao().mark(projectId:original,segmentId:seg.id,part:1,cutMm:1000);
+    final archive = await (await DataBackup.createBackupFile(now: DateTime(2026,12,15,12)))
+        .copy(p.join(sandbox.path,'iso-link.zip'));
+    await account.signIn('B', 'fixture-password');
+    await expectLater(source.load(plan,owner:captured),throwsA(isA<AccountException>()));
+    await DataBackup.restore(archive.path);
+    final copy = (await IsoDrawingDao().latest())!;
+    expect(copy.id,isNot(drawing.id));
+    final owner = await LocalRecordOwner.capture();
+    expect(await source.load(plan,owner:owner),isNull);
+    final imported = IsoCutSource(copy,['geometry']);
+    final linked = (await imported.load(plan,owner:owner))!;
+    expect(linked.project.id,isNot(original));
+    expect(linked.pipes[0]!.complete,isTrue);
+    final part = (await SegmentDao().listForProject(linked.project.id)).single;
+    expect(part.id,isNot(seg.id));
+    await CutMarkDao().unmark(segmentId:part.id,part:1);
+    expect((await imported.load(plan,owner:owner))!.pipes[0]!.complete,isFalse);
+    await account.signIn('A', 'fixture-password');
+    expect((await source.load(plan,owner:await LocalRecordOwner.capture()))!.pipes[0]!.complete,isTrue);
+  });
 
   test(
       'PMI backup carries only its owner and restores only into the target owner',

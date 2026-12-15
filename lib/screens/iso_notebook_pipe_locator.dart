@@ -1,7 +1,14 @@
 part of 'iso_notebook_screen.dart';
 
+String _pipeProgressText(BuildContext context, IsoPipeProgress? progress) {
+  if (progress == null) return '';
+  final count = '${progress.done}/${progress.total}';
+  return '\n${context.tr(pl: 'Ucięto $count', en: 'Cut $count')}';
+}
+
 class _PipeLocator extends StatefulWidget {
-  const _PipeLocator({required this.rows});
+  const _PipeLocator({required this.rows, required this.progress});
+  final Map<_Seg, IsoPipeProgress> progress;
   final Map<_Seg, _CheckedPipe> rows;
 
   @override
@@ -70,7 +77,7 @@ class _PipeLocatorState extends State<_PipeLocator> {
                                 : (pl ? issue.pl : issue.en);
                         return ListTile(
                           title: Text(sketchPipeLabel(index + 1)),
-                          subtitle: Text(summary),
+                          subtitle: Text('$summary${_pipeProgressText(context, widget.progress[pipe])}'),
                           trailing: const Icon(Icons.my_location_outlined),
                           onTap: () => Navigator.pop(ctx, pipe),
                         );
@@ -83,7 +90,8 @@ class _PipeLocatorState extends State<_PipeLocator> {
 
 class _LocatedPipeActions extends StatelessWidget {
   const _LocatedPipeActions(
-      {required this.label, required this.onEdit, required this.onFit});
+      {required this.label, required this.progress, required this.onEdit, required this.onFit});
+  final IsoPipeProgress? progress;
   final String label;
   final VoidCallback onEdit, onFit;
   @override
@@ -93,13 +101,13 @@ class _LocatedPipeActions extends StatelessWidget {
       color: colors.primaryContainer,
       borderRadius: BorderRadius.circular(14),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Padding(
-            padding: const EdgeInsetsDirectional.only(start: 12, end: 4),
-            child: Text(label,
+        Flexible(child: Padding(
+            padding: const EdgeInsetsDirectional.only(start: 12, end: 4, top: 4, bottom: 4),
+            child: Text('$label${_pipeProgressText(context, progress)}',
                 style: Theme.of(context)
                     .textTheme
                     .titleSmall
-                    ?.copyWith(color: colors.onPrimaryContainer))),
+                    ?.copyWith(color: colors.onPrimaryContainer)))),
         IconButton(
             icon: const Icon(Icons.edit_outlined),
             onPressed: onEdit,
@@ -147,7 +155,16 @@ class _LocatedPipeHighlight extends CustomPainter {
                 color: Colors.white)),
         textDirection: TextDirection.ltr)
       ..layout();
-    final centre = Offset.lerp(a, b, .5)! - const Offset(0, 18);
+    // The axis and dimension chips occupy the middle of the pipe. Place
+    // the locator along the first third, to the side of the axis chip.
+    final delta = b - a;
+    final length = delta.distance;
+    final normal = length == 0 ? const Offset(0, 1)
+        : Offset(-delta.dy, delta.dx) / length;
+    final side = pipe.calc == null ? 1.0 : -1.0;
+    final centre = length > 150
+        ? Offset.lerp(a, b, .26)! + normal * (side * 20)
+        : Offset.lerp(a, b, .5)! + normal * (side * (15 * scale + 28));
     final box = Rect.fromCenter(
         center: centre, width: text.width + 14, height: text.height + 5);
     canvas.drawRRect(RRect.fromRectAndRadius(box, const Radius.circular(5)),

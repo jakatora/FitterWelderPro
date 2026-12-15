@@ -23,6 +23,9 @@ class IsoDrawingRecord {
   final String name;
   final String json;
 
+  /// Only the CUT import transaction writes this, never the autosave.
+  final bool hasCutBatch;
+
   /// `millisecondsSinceEpoch` of the first save.
   final int createdAt;
 
@@ -34,6 +37,7 @@ class IsoDrawingRecord {
     required this.id,
     required this.name,
     required this.json,
+    this.hasCutBatch = false,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -50,6 +54,7 @@ class IsoDrawingRecord {
         id: r['id'] as String,
         name: (r['name'] as String?) ?? '',
         json: (r['json'] as String?) ?? '',
+        hasCutBatch: r['cut_batch'] != null,
         createdAt: (r['created_at'] as num?)?.toInt() ?? 0,
         updatedAt: (r['updated_at'] as num?)?.toInt() ?? 0,
       );

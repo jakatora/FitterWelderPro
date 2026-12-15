@@ -2,6 +2,8 @@
 import '../services/account_service.dart';
 import '../database/local_record_owner.dart';
 import '../database/project_dao.dart';
+import '../services/iso_cut_progress.dart';
+import '../widgets/work_tab_scope.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -220,7 +222,7 @@ class _Seg implements _Item, SketchPipe, SketchSpatialPipe {
 /// has that elbow's `cteMm` deducted from the ISO before showing CUT.
 typedef _CheckedPipe = ({SketchPlanNote? issue, SketchCutBreakdown? breakdown});
 
-enum _CutListAction { edit, locate, find, dimensions, project }
+enum _CutListAction { edit, locate, find, dimensions, project, existing }
 
 enum _ElbowSubtype { lr90, sr90, lr45, sr45 }
 
@@ -680,10 +682,10 @@ _Axis _classifyAxis(Offset a, Offset b) {
 
 /// The axis tag painted on a pipe A→B: with an N-arrow placed, the
 /// directional label (N/S/E/W/↑/↓); without one, the anonymous Roman numeral;
-/// '⚠' for an off-axis line.
+/// '!' for an off-axis line. The workshop font has no warning triangle.
 String _axisTagText(Offset a, Offset b, _AxisMapping? mapping) {
   final axis = _classifyAxis(a, b);
-  if (axis == _Axis.off) return '⚠';
+  if (axis == _Axis.off) return '!';
   final dirLabel = mapping?.labelForLine(a, b) ?? '';
   return dirLabel.isNotEmpty ? dirLabel : axis.label;
 }
@@ -1017,6 +1019,15 @@ class _IsoState extends State<_IsoNotebookContent> {
   /// True once this sketch has a row in `iso_drawings` (loaded from it or
   /// written to it). An untouched empty sheet is never written.
   bool _drawingStored = false;
+  IsoDrawingRecord? _savedDrawing;
+  bool _hasCutBatch = false;
+  IsoPipeProgress? _locatedProgress;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!WorkTabScope.activeOf(context)) _locatedProgress = null;
+  }
 
   /// Bumped on every change; [_savedSeq] is the value the database holds.
   int _editSeq = 0;
@@ -1327,6 +1338,7 @@ class _IsoState extends State<_IsoNotebookContent> {
     setState(() {
       f();
       _version++;
+      _locatedProgress = null;
       // Every drawing change funnels through here, so this is the one place
       // that has to remember there is unsaved work — and schedule its save.
       _markEdited();
@@ -1431,7 +1443,10 @@ class _IsoState extends State<_IsoNotebookContent> {
       return false;
     }
     _saveFailureShown = false;
-    if (seq > _savedSeq) _savedSeq = seq;
+    if (seq > _savedSeq && record.id == _drawingId) {
+      _savedSeq = seq;
+      _savedDrawing = record;
+    }
     final clean = _savedSeq == _editSeq;
     if (clean) _markClean();
     return clean;
@@ -1563,6 +1578,9 @@ class _IsoState extends State<_IsoNotebookContent> {
       _lastDnByTool
         ..clear()
         ..addAll(sketch.lastDnByTool);
+      _savedDrawing = forked ? null : record;
+      _hasCutBatch = !forked && record.hasCutBatch;
+      _locatedProgress = null;
       if (forked) {
         _drawingId = const Uuid().v4();
         _drawingCreatedAt = DateTime.now().millisecondsSinceEpoch;
@@ -1646,6 +1664,9 @@ class _IsoState extends State<_IsoNotebookContent> {
       _drawingId = const Uuid().v4();
       _drawingCreatedAt = DateTime.now().millisecondsSinceEpoch;
       _drawingStored = persist;
+      _savedDrawing = null;
+      _hasCutBatch = false;
+      _locatedProgress = null;
       _lastEditedAt = null;
       _version++;
       _editSeq++;
@@ -1888,16 +1909,18 @@ class _IsoState extends State<_IsoNotebookContent> {
     });
   }
 
-  void _locatePipe(_Seg pipe) {
+  void _locatePipe(_Seg pipe, IsoPipeProgress? progress) {
     final size = _canvasSize;
     if (size == null || size.isEmpty || !_items.contains(pipe)) return;
     final bounds = Rect.fromPoints(pipe.a, pipe.b).inflate(26);
+    final reserve = progress == null ? 0.0 : math.min(68.0, size.height * .25);
     final scale = math.min(3.0, math.min(size.width * .84 / bounds.width,
-        size.height * .62 / bounds.height));
+        (size.height - reserve) * .62 / bounds.height));
     setState(() {
       _locatedPipe = pipe;
+      _locatedProgress = progress;
       _viewScale = scale;
-      _viewOffset = size.center(Offset.zero) - bounds.center * scale;
+      _viewOffset = size.center(Offset(0, -reserve / 2)) - bounds.center * scale;
     });
   }
 
@@ -5192,6 +5215,20 @@ class _IsoState extends State<_IsoNotebookContent> {
     pipes: pipes, components: _comps.toList(growable: false), gapMm: _gapMm, tol: _s * 0.45,
   );
 
+  IsoCutSource _cutSource(IsoDrawingRecord record, List<_Seg> pipes) {
+    final components = _comps.toList(growable: false);
+    final tolerance = _s * .45;
+    return IsoCutSource(record, [
+      for (final pipe in pipes) [
+        _encodeItem(pipe),
+        for (final part in components)
+          if ((part.pos - pipe.a).distance <= tolerance ||
+              (part.pos - pipe.b).distance <= tolerance)
+            _encodeItem(part),
+      ],
+    ]);
+  }
+
   /// "Utwórz projekt CUT": the dimensioned pipes of the sketch become the
   /// segments of a new project (see sketch_to_project.dart), with exactly the
   /// CUTs shown here; then the project opens.
@@ -5210,8 +5247,20 @@ class _IsoState extends State<_IsoNotebookContent> {
     try {
       final owner = await _drawingOwner;
       if (!mounted || !owner.isCurrent || _sessionFrozen || version != _version) return;
+      if (!_drawingStored) _markEdited();
+      if (!await _flushSave()) return;
+      if (!mounted || !owner.isCurrent || _sessionFrozen || version != _version) return;
+      final saved = _savedDrawing;
+      if (saved == null || saved.id != _drawingId) throw StateError('Missing source sketch');
       projectId = await createProjectFromSketch(plan, settings,
+          source: _cutSource(saved, pipes),
           projectDao: ProjectDao(captureOwner: () => _drawingOwner));
+      if (mounted && saved.id == _drawingId) {
+        setState(() {
+          _hasCutBatch = true;
+          _locatedProgress = null;
+        });
+      }
       if (!mounted || !owner.isCurrent || _sessionFrozen) return;
     } catch (e) {
       debugPrint('ISO notebook: creating the project failed (${e.runtimeType})');
@@ -6270,8 +6319,36 @@ class _IsoState extends State<_IsoNotebookContent> {
     final drawingId = _drawingId;
     double lastOffset = 0;
     while (mounted && !_sessionFrozen && drawingId == _drawingId) {
+      final version = _version;
+      if (_hasCutBatch && _dirty) {
+        if (!await _flushSave()) return;
+        if (!mounted || _sessionFrozen || version != _version) return;
+      }
       final rows = _checkedCuts;
       if (rows.isEmpty) return;
+      final saved = _savedDrawing;
+      IsoCutProgress? linked;
+      var unavailable = false;
+      final progress = <_Seg, IsoPipeProgress>{};
+      if (_hasCutBatch && saved != null) {
+        final pipes = _pipes;
+        try {
+          final owner = await _drawingOwner;
+          if (!mounted || _sessionFrozen || version != _version || !owner.isCurrent) return;
+          linked = await _cutSource(saved, pipes).load(() => _planCuts(pipes), owner: owner);
+          if (!mounted || !owner.isCurrent || _sessionFrozen || version != _version) return;
+          if (linked != null) {
+            for (final entry in linked.pipes.entries) {
+              progress[pipes[entry.key]] = entry.value;
+            }
+          }
+        } catch (e) {
+          debugPrint('ISO: could not read cutting progress (${e.runtimeType})');
+          unavailable = true;
+        }
+      }
+      if (!mounted || _sessionFrozen || version != _version) return;
+      final project = linked?.project;
       final ready = <(_Seg, String, double)>[];
       final references = <String>[];
       final missingByReason = <String, List<String>>{};
@@ -6302,8 +6379,10 @@ class _IsoState extends State<_IsoNotebookContent> {
         isScrollControlled: true,
         builder: (ctx) {
           final cs = Theme.of(ctx).colorScheme;
+          final compact = project != null && (MediaQuery.sizeOf(ctx).height < 740 ||
+              MediaQuery.textScalerOf(ctx).scale(16) > 20);
           return DraggableScrollableSheet(
-            initialChildSize: 0.7,
+            initialChildSize: compact ? .94 : .7,
             maxChildSize: 0.95,
             minChildSize: 0.4,
             expand: false,
@@ -6374,13 +6453,30 @@ class _IsoState extends State<_IsoNotebookContent> {
                         controller: scroll,
                         padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                         children: [
+                          if (project != null)
+                            Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: TextButton.icon(
+                                icon: const Icon(Icons.folder_open_outlined),
+                                onPressed: () => Navigator.pop(ctx2, _CutListAction.existing),
+                                label: Text('${_tr("Otwórz projekt", "Open project")} · ${project.name ?? "CUT"}'),
+                              ),
+                            ),
+                          if (unavailable || linked?.changed == true)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Text(unavailable
+                                  ? _tr('Nie udało się odczytać postępu cięcia.', 'Could not load cutting progress.')
+                                  : _tr('Szkic i projekt różnią się. Postęp widać tylko przy zgodnych odcinkach.',
+                                      'Sketch and project differ. Only matching pipes show progress.')),
+                            ),
                           for (final (pipe, label, cut) in ready)
                             ListTile(
                               contentPadding: EdgeInsets.zero,
-                              title: Text('$label · ${_tr("Do cięcia", "Cut length")} '
+                              title: Text('$label · ${compact ? "CUT" : _tr("Do cięcia", "Cut length")} '
                                   '${_fmtMm(cut)} mm', style: Theme.of(ctx2).textTheme.titleMedium),
-                              subtitle: Text('${_tr("Wymiar ISO", "ISO measurement")} '
-                                  '${pipe.calc!.iso} mm'),
+                              subtitle: Text('${compact ? "ISO" : _tr("Wymiar ISO", "ISO measurement")} '
+                                  '${pipe.calc!.iso} mm${_pipeProgressText(ctx2, progress[pipe])}'),
                               trailing: IconButton(
                                 tooltip: _tr('Pokaż $label na szkicu', 'Show $label on the sketch'),
                                 icon: const Icon(Icons.my_location_outlined),
@@ -6419,7 +6515,9 @@ class _IsoState extends State<_IsoNotebookContent> {
                               child: TextButton.icon(
                                 onPressed: () => Navigator.pop(ctx2, _CutListAction.project),
                                 icon: const Icon(Icons.folder_open_outlined),
-                                label: Text(_tr('Utwórz projekt CUT', 'Create CUT project')),
+                                label: Text(project == null
+                                    ? _tr('Utwórz projekt CUT', 'Create CUT project')
+                                    : _tr('Utwórz nowy projekt CUT', 'Create new CUT project')),
                               ),
                             ),
                           ExpansionTile(
@@ -6465,22 +6563,28 @@ class _IsoState extends State<_IsoNotebookContent> {
           if (pipe != null && _items.contains(pipe)) await _editPipeDimension(pipe);
         case _CutListAction.locate:
           final pipe = selectedPipe;
-          if (pipe != null) _locatePipe(pipe);
+          if (pipe != null) _locatePipe(pipe, progress[pipe]);
           return;
         case _CutListAction.find:
           final match = await showOwnerBoundBottomSheet<_Seg>(
             context: context,
             isScrollControlled: true,
-            builder: (ctx) => _PipeLocator(rows: rows),
+            builder: (ctx) => _PipeLocator(rows: rows, progress: progress),
           );
           if (!mounted || _sessionFrozen || drawingId != _drawingId) return;
           if (match != null) {
-            _locatePipe(match);
+            _locatePipe(match, progress[match]);
             return;
           }
         case _CutListAction.dimensions:
           await _enterAllDimensions();
           return;
+        case _CutListAction.existing:
+          if (project == null) return;
+          setState(() => _locatedProgress = null);
+          await Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => FitterScreen(projectId: project.id),
+          ));
         case _CutListAction.project:
           await _createProjectFromSketch();
           return;
@@ -7322,6 +7426,7 @@ class _IsoState extends State<_IsoNotebookContent> {
                     child: Align(alignment: AlignmentDirectional.bottomStart,
                       child: _LocatedPipeActions(
                         label: sketchPipeLabel(locatedIndex + 1),
+                        progress: _locatedProgress,
                         onEdit: () => _editPipeDimension(located),
                         onFit: () {
                           setState(() => _locatedPipe = null);
@@ -8905,7 +9010,7 @@ class _Painter extends CustomPainter {
       label = cutMm == cutMm.roundToDouble()
           ? cutMm.toStringAsFixed(0)
           : cutMm.toStringAsFixed(1);
-      if (isDoubtful) label = '⚠ $label ?';
+      if (isDoubtful) label = '! $label ?';
     }
 
     final tp = TextPainter(

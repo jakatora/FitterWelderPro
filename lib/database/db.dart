@@ -93,7 +93,9 @@ class AppDatabase {
   // v33: coupon log and WPS library belong to account/guest; their history /
   //   versions follow the parent row (CouponDao / WpsDao).
   // v35: required reading at the gauge, captured with the pressure test.
-  static const int _dbVersion = 35;
+  // v36: ISO drawings track the most recent explicit CUT import. Older
+  // projects stay unlinked rather than guessing from labels or lengths.
+  static const int _dbVersion = 36;
 
   /// The schema version [get] opens the database at.
   ///
@@ -565,6 +567,11 @@ CREATE TABLE IF NOT EXISTS projects (
       await _ensureColumn(db, 'hydrotest_records', 'gauge_target_bar', 'REAL');
     }
 
+    if (oldVersion < 36) {
+      await _ensureColumn(db, 'iso_drawings', 'cut_batch', 'TEXT');
+      await _ensureColumn(db, 'segments', 'iso_origin', 'TEXT');
+    }
+
     // Last, now that every column the indexes reference exists.
     await _createIndexes(db);
   }
@@ -958,6 +965,7 @@ CREATE TABLE IF NOT EXISTS segments (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
 ${_columnsDdl(kSegmentIdentityColumns)},
+  iso_origin TEXT,
   UNIQUE (project_id, seq_no),
   FOREIGN KEY(project_id) REFERENCES projects(id)
 );
@@ -1203,6 +1211,7 @@ CREATE TABLE IF NOT EXISTS hydrotest_records (
     await db.execute('''
 CREATE TABLE IF NOT EXISTS iso_drawings (
   id TEXT PRIMARY KEY,
+  cut_batch TEXT,
   owner_scope TEXT NOT NULL DEFAULT 'guest',
   name TEXT NOT NULL DEFAULT '',
   json TEXT NOT NULL,
@@ -1470,6 +1479,11 @@ ${_columnsDdl(kWpsLibraryV25Columns)},
         'CREATE INDEX IF NOT EXISTS idx_library_d_w ON component_library(material_group, diameter_mm, wall_thickness_mm);');
     await db.execute(
         'CREATE INDEX IF NOT EXISTS idx_segments_project ON segments(project_id);');
+    final segmentColumns = await db.rawQuery('PRAGMA table_info(segments)');
+    if (segmentColumns.any((r) => r['name'] == 'iso_origin')) {
+      await db.execute(
+          'CREATE INDEX IF NOT EXISTS idx_segments_iso_origin ON segments(iso_origin);');
+    }
     await db.execute(
         'CREATE INDEX IF NOT EXISTS idx_heat_project ON heat_photos(project_id);');
     await db.execute(

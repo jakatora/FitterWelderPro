@@ -10,12 +10,14 @@ import 'package:uuid/uuid.dart';
 import '../database/project_dao.dart';
 import '../domain/iso_notebook/sketch_to_project.dart';
 import '../models/project.dart';
+import 'iso_cut_progress.dart';
 
 /// Creates the project and its segments; returns the new project's id.
 Future<String> createProjectFromSketch(
   SketchProjectPlan plan,
   SketchProjectSettings settings, {
   ProjectDao? projectDao,
+  IsoCutSource? source,
   int? nowMs,
 }) async {
   if (!plan.canCreate) {
@@ -24,6 +26,7 @@ Future<String> createProjectFromSketch(
   final projects = projectDao ?? ProjectDao();
   const uuid = Uuid();
   final projectId = uuid.v4();
+  final batch = uuid.v4();
   final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
 
   final project = Project(
@@ -44,15 +47,20 @@ Future<String> createProjectFromSketch(
   final rows = <Map<String, Object?>>[];
   for (final seg in plan.segments) {
     final size = sketchSegmentSize(seg, settings);
-    rows.add(sketchSegmentRow(
+    final row = sketchSegmentRow(
       seg,
       id: uuid.v4(),
       projectId: projectId,
       diameterMm: size.diameterMm,
       wallThicknessMm: size.wallThicknessMm,
       nowMs: now,
-    ));
+    );
+    if (source != null) {
+      row['iso_origin'] = source.origin(batch, seg, project, row);
+    }
+    rows.add(row);
   }
-  await projects.insertWithSegments(project, rows);
+  await projects.insertWithSegments(project, rows,
+      sketch: source == null ? null : (drawing: source.drawing, batch: batch));
   return projectId;
 }
