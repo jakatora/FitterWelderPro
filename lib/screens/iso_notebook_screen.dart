@@ -7718,6 +7718,18 @@ class _GhostPainter extends CustomPainter {
       primary != old.primary;
 }
 
+/// A dimension can still intersect a corner panel when every candidate
+/// location is occupied. Prefer hiding that panel to hiding a digit of CUT.
+bool isoOverlayObscuresLabels(
+  Rect panel,
+  Iterable<Rect> labels, {
+  required double scale,
+  required Offset offset,
+}) {
+  final worldPanel = ((panel.topLeft - offset) / scale) & (panel.size / scale);
+  return labels.any(worldPanel.inflate(2).overlaps);
+}
+
 class _Painter extends CustomPainter {
   final List<_Item> items;
   final int version; // ticks on every mutation so shouldRepaint catches it
@@ -7815,13 +7827,19 @@ class _Painter extends CustomPainter {
     canvas.translate(viewOffset.dx, viewOffset.dy);
     canvas.scale(viewScale);
     if (!printMode) _drawGrid(canvas, size);
-    _drawItems(canvas, size);
+    final labels = _drawItems(canvas, size);
     if (dragA != null && dragB != null) _drawPreview(canvas);
     canvas.restore();
-    if (_statusFits(size)) _drawTitleBlock(canvas, size);
+    bool clear(Rect panel) => !isoOverlayObscuresLabels(
+          panel, labels, scale: viewScale, offset: viewOffset);
+    if (_statusFits(size) && clear(_statusArea(size))) {
+      _drawTitleBlock(canvas, size);
+    }
     // P2-04: legend visibility now driven by the user toggle + the
     // auto-hide threshold computed in the parent build().
-    if (_legendFits(size)) _drawColorLegend(canvas, size);
+    if (_legendFits(size) && clear(_legendArea(size))) {
+      _drawColorLegend(canvas, size);
+    }
   }
 
   // Let the sketch take priority if a fitting would be hidden under a
@@ -7829,11 +7847,12 @@ class _Painter extends CustomPainter {
   bool _coversFitting(Rect area) => items.whereType<_Comp>().any((item) =>
       area.inflate(18 * viewScale).contains(item.pos * viewScale + viewOffset));
 
-  bool _statusFits(Size size) => showStatusBox &&
-      !_coversFitting(Rect.fromLTWH(0, size.height - 110, 184, 110));
+  Rect _statusArea(Size size) => Rect.fromLTWH(0, size.height - 110, 184, 110);
+  Rect _legendArea(Size size) =>
+      Rect.fromLTWH(size.width - 80, size.height - 88, 80, 88);
 
-  bool _legendFits(Size size) => showColorLegend &&
-      !_coversFitting(Rect.fromLTWH(size.width - 80, size.height - 88, 80, 88));
+  bool _statusFits(Size size) => showStatusBox && !_coversFitting(_statusArea(size));
+  bool _legendFits(Size size) => showColorLegend && !_coversFitting(_legendArea(size));
 
   void _drawColorLegend(Canvas canvas, Size size) {
     const boxW = 60.0;
@@ -8122,7 +8141,7 @@ class _Painter extends CustomPainter {
     }
   }
 
-  void _drawItems(Canvas canvas, Size size) {
+  Iterable<Rect> _drawItems(Canvas canvas, Size size) {
     final viewport = (-viewOffset / viewScale) & (size / viewScale);
     final occupied = <Rect>[
       if (showCompass)
@@ -8143,6 +8162,9 @@ class _Painter extends CustomPainter {
     for (final it in items) {
       if (it is _Seg) _drawSeg(canvas, it.a, it.b, it.t, alpha: 1.0);
     }
+    // Skip reserved panels and fitting anchors, retaining actual label
+    // positions chosen below, including any least-overlap fallback.
+    final firstLabel = occupied.length;
     // Insulation overlay — drawn after main pipes so cladding sits outside.
     for (final it in items) {
       if (it is _Seg && it.t == _Tool.pipe && it.insulated) {
@@ -8184,6 +8206,7 @@ class _Painter extends CustomPainter {
     for (final it in items) {
       if (it is _Note) _drawNote(canvas, it);
     }
+    return occupied.skip(firstLabel);
   }
 
   /// Sequential SP-001, SP-002 … tags on every spool break so the prefab
