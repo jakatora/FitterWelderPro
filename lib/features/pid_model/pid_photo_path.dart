@@ -3,9 +3,9 @@ import 'dart:ui';
 import 'pid_info.dart';
 import 'pid_reader.dart';
 
-enum PidPathBreak { conflict, diameter, route, fluid, missing, review, colour }
+enum PidPathBreak { conflict, diameter, route, fluid, missing, review, colour, crossing, arrows }
 
-typedef PidPhotoEnd=({Offset position,PipeTrace last,PipeTrace? component,bool junction,PidPathBreak? reason});
+typedef PidPhotoEnd=({Offset position,PipeTrace last,PipeTrace? component,bool junction,PidPathBreak? reason,List<PipeTrace> nearby});
 typedef _Tip=({int index,bool first,Offset p});
 
 /// Follows the geometry already drawn on a photographed sheet. Separate runs
@@ -59,6 +59,7 @@ class PidPhotoPath {
         (x.dn.trim(), y.dn.trim(), PidPathBreak.diameter),
         (x.route.trim(), y.route.trim(), PidPathBreak.route),
       ];
+      if (x.localRoute != y.localRoute) return PidPathBreak.missing;
       var missing = false;
       for (final (left, right, reason) in fields) {
         if (left == right) continue;
@@ -73,10 +74,12 @@ class PidPhotoPath {
       }
       return null;
     }
+    bool checkedLine(PidInfo info) => !info.needsReview && !info.localRoute &&
+        info.route.trim().isNotEmpty && !RegExp(r'^L-\d+$').hasMatch(info.route);
     final queue=[start],parents=<PipeTrace,PipeTrace?>{start:null},ends=<PidPhotoEnd>[];
-    void stop(Offset p,PipeTrace t,PipeTrace? device,bool junction,[PidPathBreak? reason]){
+    void stop(Offset p,PipeTrace t,PipeTrace? device,bool junction,[PidPathBreak? reason, Iterable<PipeTrace> nearby=const []]){
       if(ends.any((e)=>(e.position-p).distance<.6 && e.component==device))return;
-      ends.add((position:p,last:t,component:device,junction:junction,reason:reason));
+      ends.add((position:p,last:t,component:device,junction:junction,reason:reason,nearby:List<PipeTrace>.unmodifiable(nearby)));
     }
     for(var index=0;index<queue.length;index++){
       final t=queue[index];
@@ -124,7 +127,8 @@ class PidPhotoPath {
           continue;
         }
         final options=<PipeTrace>{};
-        var touching=0;
+        final neighbours = <PipeTrace>{};
+        final straight = <PipeTrace>{};
         PidPathBreak? reason;
         for(final bin in near(p)){
           for(final tip in centres[bin]??const <_Tip>[]){
@@ -134,7 +138,7 @@ class PidPhotoPath {
             final dot=inward.dx*v.dx+inward.dy*v.dy;
             // Duplicate strokes going in the same direction cannot continue each other.
             if(dot>.93)continue;
-            touching++;
+            neighbours.add(other);
             final blocked = barrier(t, other);
             if (blocked != null) {
               reason = blocked;
@@ -142,25 +146,34 @@ class PidPhotoPath {
             }
             final d=tip.p-p;
             if(dot<-.93 && (d.dx*v.dy-d.dy*v.dx).abs()>.5)continue;
+            // At a shared tip, two visible arrows both entering or both
+            // leaving cannot establish a single through-flow. Do not infer
+            // flow for any intervening stroke without its own marking.
+            final a = t.info.flowMark, b = other.info.flowMark;
+            if (a != null && a.visible && b != null && b.visible &&
+                (a.forward == first) == (b.forward == tip.first)) {
+              reason = PidPathBreak.arrows;
+              continue;
+            }
+            if (dot < -.93) straight.add(other);
             options.add(other);
           }
         }
-        if(touching>1){
-          // At a printed intersection the same checked line ID can establish
-          // its continuation in either walking direction. A nearby unnamed
-          // stroke is still a separate, unresolved branch.
-          final route=t.info.route;
-          final named=route.isNotEmpty && !RegExp(r'^L-\d+$').hasMatch(route) && !t.info.needsReview
-              ? options.where((p)=>p.info.route==route && !p.info.needsReview).toList() : <PipeTrace>[];
-          if(named.length==1 || named.length==touching && touching==2){
-            options..clear()..addAll(named);
-          }else{
-            stop(p,t,null,true);
+        if (neighbours.length > 1) {
+          // A repeated line number is not evidence of a tee. Pass only
+          // straight across a separately identified line. Never turn onto
+          // a branch, or let an app-generated label resolve a crossing.
+          final clear = checkedLine(t.info) && options.length == 1 &&
+              straight.contains(options.single) &&
+              neighbours.every((p) => checkedLine(p.info) &&
+                  (p == options.single || p.info.route.trim() != t.info.route.trim()));
+          if (!clear) {
+            stop(p, t, null, true, PidPathBreak.crossing, neighbours);
             continue;
           }
         }
         if(options.isEmpty){
-          stop(p,t,null,touching>0,reason);
+          stop(p,t,null,neighbours.isNotEmpty,reason,neighbours);
           continue;
         }
         for(final next in options){

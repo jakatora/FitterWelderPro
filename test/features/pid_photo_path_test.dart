@@ -2,6 +2,8 @@ import 'package:image/image.dart' as img;
 import 'dart:convert';
 import 'package:cut_list_app/features/pid_model/pid_dexpi.dart';
 import 'package:cut_list_app/features/pid_model/pid_info.dart';
+import 'package:cut_list_app/features/pid_model/pid_mesh.dart';
+import 'package:cut_list_app/features/pid_model/pid_location.dart';
 import 'package:cut_list_app/features/pid_model/pid_pipe_flow_mark.dart';
 import 'package:cut_list_app/features/pid_model/pid_reader.dart';
 import 'package:cut_list_app/features/pid_model/pid_photo_path.dart';
@@ -106,6 +108,27 @@ void main() {
     }
   });
 
+  test('BG 27.04 keeps the DN 32 run to 27.04.38 apart from the DN 15 takeoff',
+      () {
+    final sheet =
+        jsonDecode(File('assets/pid/reviewed_bg27.json').readAsStringSync())
+            as Map;
+    final parts =
+        (sheet['parts'] as List).cast<Map>().map(PipeTrace.read).toList();
+    final valve = parts.singleWhere((t) => t.info.tag == '27.04.38');
+    final pipe = parts.singleWhere((t) =>
+        t.info.kind == PidKind.pipe && t.x2 == valve.x1 && t.y2 == valve.y1);
+    final path = PidPhotoPath.trace(pipe, parts);
+    expect(path.ends.singleWhere((e) => e.component != null).component,
+        same(valve));
+    expect(path.strokes.map((t) => t.info.dn), everyElement('32'));
+    final crossing = path.ends.singleWhere((e) => e.junction);
+    expect(crossing.reason, PidPathBreak.crossing);
+    expect(
+        crossing.nearby.map((t) => t.info.dn), unorderedEquals(['15', '32']));
+    expect(path.strokes.every((t) => t.info.pipeFluidCode.isEmpty), isTrue);
+  });
+
   test('a change or a gap ends the highlight without inventing a branch', () {
     final first = section(0);
     for (final pair in [
@@ -144,6 +167,79 @@ void main() {
     expect(PidPhotoPath.trace(start, [start, crossing, same]).strokes, [start]);
     expect(PidPhotoPath.trace(crossing, [start, crossing, same]).strokes,
         [crossing]);
+  });
+
+  test('a shared number, local id or unverified arm cannot prove a tee', () {
+    final a = section(0), b = section(1);
+    PipeTrace vertical(PidInfo info) =>
+        PipeTrace(80, 105, 80, 45, TraceInk.red, info);
+    for (final arm in [
+      vertical(a.info),
+      vertical(section(2, route: '').info),
+      vertical(section(2, route: 'B', source: PidSource.candidate).info),
+      vertical(const PidInfo(
+          route: 'Z9', localRoute: true, source: PidSource.reviewed)),
+      vertical(section(2, dn: '60').info),
+    ]) {
+      for (final parts in [
+        [a, b, arm],
+        [arm, b, a]
+      ]) {
+        for (final start in parts) {
+          final path = PidPhotoPath.trace(start, parts);
+          expect(path.strokes, [start]);
+          final end = path.ends.singleWhere((e) => e.junction);
+          expect(end.reason, PidPathBreak.crossing);
+          expect(end.nearby, unorderedEquals(parts.where((t) => t != start)));
+        }
+      }
+    }
+    final turn = [a, vertical(a.info), section(1, route: 'B')];
+    expect(PidPhotoPath.trace(a, turn).strokes, [a]);
+  });
+
+  test('a checked, distinct crossing keeps each straight route separate', () {
+    final a = section(0), b = section(1);
+    final info = section(2, route: 'B').info;
+    final c = PipeTrace(80, 45, 80, 105, TraceInk.red, info);
+    final d = PipeTrace(80, 105, 80, 165, TraceInk.red, info);
+    final parts = [d, b, c, a];
+    for (final line in [
+      [a, b],
+      [c, d]
+    ]) {
+      for (final start in line) {
+        expect(PidPhotoPath.trace(start, parts).strokes, unorderedEquals(line));
+      }
+    }
+  });
+
+  test('arrows at elbows use physical tips and ignore suggestions', () {
+    for (final forwards in [true, false]) {
+      final a =
+          section(0, flow: PidPipeFlowMark(.3, forwards, PidFlowSource.user));
+      for (final reversed in [true, false]) {
+        for (final source in PidFlowSource.values) {
+          for (final direction in [true, false]) {
+            final mark = PidPipeFlowMark(.8, direction, source);
+            final info = section(1, flow: mark).info;
+            final b = reversed
+                ? PipeTrace(80, 50, 80, 105, TraceInk.red, info)
+                : PipeTrace(80, 105, 80, 50, TraceInk.red, info);
+            for (final start in [a, b]) {
+              final path = PidPhotoPath.trace(start, [a, b]);
+              if (mark.visible && (forwards == direction) == reversed) {
+                expect(path.strokes, [start]);
+                expect(path.ends.singleWhere((e) => e.junction).reason,
+                    PidPathBreak.arrows);
+              } else {
+                expect(path.strokes, unorderedEquals([a, b]));
+              }
+            }
+          }
+        }
+      }
+    }
   });
 
   test(
@@ -204,6 +300,65 @@ void main() {
   });
 
   testWidgets(
+      'comparison and close-up follow each quarter turn without leaking disputed labels',
+      (t) async {
+    final a = section(0);
+    final sheet = PidDrawing(
+        300, 225, img.encodePng(img.Image(width: 300, height: 225)), [
+      a,
+      section(1, fluid: 'Q11', dn: '50'),
+      PipeTrace(
+          80,
+          105,
+          80,
+          40,
+          TraceInk.red,
+          section(2, route: 'BAD-17', dn: '80', fluid: 'W2', conflict: true)
+              .info),
+    ]);
+    for (final (turns, label)
+        in ['z prawej', 'na dole', 'z lewej', 'u góry'].indexed) {
+      await t.pumpWidget(AppLanguageScope(
+          controller: AppLanguageController(AppLanguage.pl),
+          child: MaterialApp(
+              home: PidPhotoPathView(
+                  key: ValueKey(turns),
+                  drawing: sheet,
+                  initial: a,
+                  parts: sheet.traces,
+                  industry: PidIndustry.general,
+                  radius: 1,
+                  bores: PidBoreScale.schematic,
+                  turns: turns,
+                  allowModel: false))));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('photo-path-end-1')));
+      await t.pumpAndSettle();
+      expect(find.text('$label · A-10 · DN 50 · medium Q11'), findsOneWidget);
+      for (final s in ['BAD-17', 'DN 80', 'W2']) {
+        expect(find.textContaining(s), findsNothing);
+      }
+      final inspect = find.byKey(const ValueKey('photo-path-inspect'));
+      await t.ensureVisible(inspect);
+      await t.tap(inspect);
+      await t.pumpAndSettle();
+      expect(
+          t.widget<PidPartLocation>(find.byType(PidPartLocation)).turns, turns);
+      final viewer = find.byKey(const ValueKey('location-view'));
+      final transform =
+          t.widget<InteractiveViewer>(viewer).transformationController!.value;
+      expect(transform.getMaxScaleOnAxis(), closeTo(225 / 72, .001));
+      final image = t.renderObject<RenderBox>(
+          find.descendant(of: viewer, matching: find.byType(Image)));
+      final point = image.localToGlobal(
+          Offset(image.size.width * 80 / 300, image.size.height * 105 / 225));
+      expect((point - t.getCenter(viewer)).distance, lessThan(.01));
+      await t.tap(find.byType(CloseButton).last);
+      await t.pumpAndSettle();
+    }
+  });
+
+  testWidgets(
       'open saved photo, filter exact fluid and DN, follow a pipe, compare its ends and return',
       (t) async {
     t.view.physicalSize = const Size(720, 1200);
@@ -243,6 +398,23 @@ void main() {
     expect(find.textContaining('Różne kody medium'), findsOneWidget);
     expect(find.textContaining('Strzałka od tego punktu'), findsOneWidget);
     await tap(find.byKey(const ValueKey('photo-path-end-1')));
+    expect(find.text('z prawej · A-10 · DN 15 · medium Q11'), findsOneWidget);
+    t.view.physicalSize = const Size(320, 710);
+    t.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    await t.pumpAndSettle();
+    await tap(find.byKey(const ValueKey('photo-path-inspect')));
+    final zoom = t
+        .widget<InteractiveViewer>(find.byKey(const ValueKey('location-view')));
+    expect(zoom.transformationController!.value.getMaxScaleOnAxis(),
+        greaterThan(1));
+    await tap(find.descendant(
+        of: find.byType(PidPartLocation), matching: find.byType(CloseButton)));
+    expect(find.byType(PidPartLocation), findsNothing);
+    t.view.physicalSize = const Size(720, 1200);
+    t.platformDispatcher.clearTextScaleFactorTestValue();
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('photo-path-compare')), findsOneWidget);
     expect(find.byKey(const ValueKey('photo-path-open-part')), findsNothing);
     await tap(find.byType(CloseButton).first);
     expect(find.byType(PidPhotoPathView), findsNothing);

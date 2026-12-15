@@ -62,6 +62,8 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
     ].join(' ');
   }
   String breakDescription(PidPathBreak reason) => switch (reason) {
+    PidPathBreak.crossing => tr('Nie wiadomo, które odcinki są połączone', 'Unclear which sections connect'),
+    PidPathBreak.arrows => tr('Strzałki wskazują różne kierunki przepływu', 'Flow arrows disagree at this point'),
     PidPathBreak.fluid => tr('Różne kody medium', 'Different fluid codes'),
     PidPathBreak.diameter => tr('Zmiana DN bez potwierdzonej redukcji', 'DN changes without a confirmed reducer'),
     PidPathBreak.route => tr('Inny numer linii', 'Different line number'),
@@ -71,13 +73,83 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
     PidPathBreak.colour => tr('Zmiana koloru bez potwierdzenia linii', 'Colour changes without line confirmation'),
   };
 
+  String neighbourLabel(PidPhotoEnd end, PipeTrace section, {bool current = false}) {
+    final info = section.info;
+    final a = Offset(section.x1, section.y1), b = Offset(section.x2, section.y2);
+    // Location relative to this junction in the visible frame, never flow.
+    var delta = (a - end.position).distance < (b - end.position).distance
+        ? b - a : a - b;
+    for (var i = 0; i < widget.turns % 4; i++) {
+      delta = Offset(-delta.dy, delta.dx);
+    }
+    final horizontal = delta.dx < 0 ? tr('z lewej', 'left') : tr('z prawej', 'right');
+    final vertical = delta.dy < 0 ? tr('u góry', 'above') : tr('na dole', 'below');
+    final where = delta.dx.abs() > delta.dy.abs() * 2.4 ? horizontal :
+      delta.dy.abs() > delta.dx.abs() * 2.4 ? vertical : '$vertical $horizontal';
+    return [
+      current ? tr('Wybrany','Selected') : where,
+      if (info.routeConflict || info.dnOrigin == 'conflict')
+        breakDescription(PidPathBreak.conflict)
+      else ...[
+        if (info.route.isNotEmpty && !info.localRoute &&
+            !RegExp(r'^L-\d+$').hasMatch(info.route)) info.route,
+        if (info.dn.isNotEmpty) 'DN ${info.dn}',
+        if (info.pipeFluidCode.isNotEmpty) '${tr('medium','fluid')} ${info.pipeFluidCode}',
+        if (info.needsReview) tr('do sprawdzenia', 'unverified'),
+      ],
+    ].join(' · ');
+  }
+
+  final _comparison = GlobalKey();
+
+  void selectEnd(int index) {
+    setState(() => selected = index);
+    if (model || path.ends[index].nearby.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || selected != index) return;
+      final target = _comparison.currentContext;
+      if (target != null) {
+        Scrollable.ensureVisible(target, alignment: .5,
+            duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+      }
+    });
+  }
+
+  Widget compare(PidPhotoEnd end) {
+    final theme = Theme.of(context);
+    return Container(
+      key: const ValueKey('photo-path-compare'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color:theme.colorScheme.surfaceContainerHigh,
+          borderRadius:BorderRadius.circular(14)),
+      child: Column(crossAxisAlignment:CrossAxisAlignment.stretch, children:[
+        Text(tr('Porównaj odcinki','Compare sections'), style:theme.textTheme.titleMedium),
+        const SizedBox(height:4),
+        Text(neighbourLabel(end,end.last, current:true),
+            style:theme.textTheme.bodyMedium?.copyWith(fontWeight:FontWeight.w700)),
+        for (final section in end.nearby)
+          Padding(padding:const EdgeInsets.only(top:6), child:Text(neighbourLabel(end, section))),
+        const SizedBox(height:8),
+        Text(tr('Położenie na zdjęciu. Połączenie niepotwierdzone.',
+            'Position on photo. Connection unconfirmed.'),style:theme.textTheme.bodySmall),
+        const SizedBox(height:6),
+        FilledButton.tonalIcon(key:const ValueKey('photo-path-inspect'),
+          onPressed:()=>showOwnerBoundDialog<void>(context:context,builder:(_)=>PidPartLocation(
+            drawing:widget.drawing,region:Rect.fromCircle(center:end.position,radius:5),
+            title:tr('Punkt na arkuszu','Point on sheet'),zoomOnOpen:true,area:true,
+            turns:widget.turns,minVisibleSpan:72)),
+          icon:const Icon(Icons.zoom_in), label:Text(tr('Powiększ punkt','Zoom to point'))),
+      ]),
+    );
+  }
+
   String describe(PipeTrace p){
     final i=pins.indexOf(p);
     return i>=0?endName(path.ends[i]):p.info.label(pl);
   }
   void pick(PipeTrace p){
     final i=pins.indexOf(p);
-    if(i>=0)setState(()=>selected=i);
+    if(i>=0)selectEnd(i);
   }
 
   String? arrowAt(PidPhotoEnd end) {
@@ -106,7 +178,8 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
     final map=model?PidPathModel(startInPerspective:true,mesh:mesh,pins:pins,current:current,frame:frame,turns:widget.turns,pl:pl,select:pick):
         PidConnectionMap(drawing:widget.drawing,turns:widget.turns,current:current,parts:pins,strokes:path.strokes,
             arrows:const [],emphasized:end==null?const []:path.to(end),frame:frame,go:pick,name:describe);
-    final list=ListView(padding:const EdgeInsets.fromLTRB(16,16,16,20),children:[
+    final list=SingleChildScrollView(padding:const EdgeInsets.fromLTRB(16,16,16,20),
+        child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Text(title,style:Theme.of(context).textTheme.titleLarge),
       if (info.pipeFluidCode.isNotEmpty)
         Text('${tr('Kod medium', 'Fluid code')} · ${info.pipeFluidCode} (DEXPI)'),
@@ -126,23 +199,24 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
         leading:CircleAvatar(radius:14,child:Text('${n+1}')),title:Text(endName(e)),
         subtitle:Text([
           if(e.component?.info.dn.isNotEmpty==true && e.component!.info.dnOrigin!='conflict')'DN ${e.component!.info.dn}',
-          if(arrowAt(e) case final text?)text,
+          if (arrowAt(e) case final text? when e.reason != PidPathBreak.arrows) text,
           if(e.component==null && !e.junction)tr('Dalszy przebieg do ustalenia','Further route unknown'),
           if(e.reason case final reason?) breakDescription(reason)
           else if(e.junction)tr('Porównaj odgałęzienia na rysunku','Check the branches on the drawing')
         ].join(' · ')),trailing:Icon(i==n?Icons.my_location:Icons.chevron_right),
-        onTap:()=>setState(()=>selected=n)),
+        onTap:()=>selectEnd(n)),
       if(i == n && end!=null)...[
-        const Divider(),
+        if (end.nearby.isNotEmpty && !model) KeyedSubtree(key:_comparison,child:compare(end))
+        else const Divider(),
         if(end.component!=null) FilledButton.tonalIcon(key:const ValueKey('photo-path-open-part'),
           onPressed:()=>Navigator.pop(context,end.component),icon:const Icon(Icons.info_outline),
           label:Text(tr('Otwórz kartę elementu','Open component card'))),
         TextButton.icon(onPressed:()=>showOwnerBoundDialog<void>(context:context,builder:(_)=>PidPartLocation(drawing:widget.drawing,
-            region:end.component?.info.evidence??Rect.fromCircle(center:end.position,radius:4),title:endName(end))),
+            turns:widget.turns,region:end.component?.info.evidence??Rect.fromCircle(center:end.position,radius:4),title:endName(end))),
           icon:const Icon(Icons.my_location),label:Text(tr('Miejsce na całym arkuszu','Locate on full sheet')))
       ],
       ]
-    ]);
+    ]));
     return Dialog.fullscreen(child:Scaffold(appBar: workshopAppBar(context,leading:const CloseButton(),
       title:Text(tr('Przebieg rury','Pipe path')),actions:[
         if (widget.allowModel) TextButton.icon(key:const ValueKey('photo-path-mode'),onPressed:()=>setState(()=>model=!model),

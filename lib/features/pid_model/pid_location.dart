@@ -13,7 +13,12 @@ class PidPartLocation extends StatefulWidget {
       required this.region,
       required this.title,
       this.zoomOnOpen = false,
+      this.turns = 0,
+      this.minVisibleSpan = 0,
       this.area = false});
+  final int turns;
+  // Keep the surroundings of a small point visible in drawing coordinates.
+  final double minVisibleSpan;
   final bool area, zoomOnOpen;
   final PidDrawing drawing;
   final Rect region;
@@ -44,8 +49,11 @@ class _PidPartLocationState extends State<PidPartLocation> {
                       enabled: contrast, toggle: () => setState(() => contrast = !contrast))
                 ]),
             body: SafeArea(child: LayoutBuilder(builder: (ctx, bounds) {
-              final viewport = Size(bounds.maxWidth, math.max(1.0, bounds.maxHeight - 68));
-              final fit = applyBoxFit(BoxFit.contain, const Size(4, 3), viewport).destination;
+              final stack = bounds.maxWidth < 298 + 120 * (MediaQuery.textScalerOf(context).scale(14) / 14 - 1);
+              final controls = math.min(bounds.maxHeight * .48, stack ? 116.0 : 68.0);
+              final viewport = Size(bounds.maxWidth, math.max(1.0, bounds.maxHeight - controls));
+              final fit = applyBoxFit(BoxFit.contain, const Size(4, 3),
+                  widget.turns.isOdd ? viewport.flipped : viewport).destination;
               final sheet = drawingRect(fit, widget.drawing);
               final toScreen = sheet.width / widget.drawing.width;
               final rect = Rect.fromLTRB(
@@ -54,9 +62,10 @@ class _PidPartLocationState extends State<PidPartLocation> {
                   widget.region.right * toScreen + sheet.left,
                   widget.region.bottom * toScreen + sheet.top);
               void zoomToRegion() {
+                final span = math.max(1.0, widget.minVisibleSpan * toScreen);
                 final scale = math
-                    .min(fit.width * .52 / math.max(1, rect.width),
-                        fit.height * .52 / math.max(1, rect.height))
+                    .min(fit.width / math.max(span, rect.width / .52),
+                        fit.height / math.max(span, rect.height / .52))
                     .clamp(1.0, 12.0);
                 final x =
                     (fit.width / 2 - rect.center.dx * scale).clamp(fit.width * (1 - scale), 0.0);
@@ -74,7 +83,8 @@ class _PidPartLocationState extends State<PidPartLocation> {
               return Column(children: [
                 Expanded(
                     child: Center(
-                        child: SizedBox.fromSize(
+                        child: RotatedBox(quarterTurns: widget.turns,
+                          child: SizedBox.fromSize(
                             size: fit,
                             child: ColoredBox(
                                 color: const Color(0xff111b26),
@@ -94,10 +104,13 @@ class _PidPartLocationState extends State<PidPartLocation> {
                                               builder: (context, matrix, child) => CustomPaint(
                                                   painter:
                                                       _Locator(rect, matrix.getMaxScaleOnAxis()))))
-                                    ])))))),
+                                    ]))))))),
                 SizedBox(
-                    height: 68,
-                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    height: controls,
+                    child: Center(child: SingleChildScrollView(child: Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 6,
+                      children: [
                       TextButton.icon(
                           onPressed: () => transform.value = Matrix4.identity(),
                           icon: const Icon(Icons.fit_screen),
@@ -108,7 +121,7 @@ class _PidPartLocationState extends State<PidPartLocation> {
                           label: Text(widget.area
                               ? tr('Zbliż fragment', 'Zoom to area')
                               : tr('Zbliż symbol', 'Zoom to symbol')))
-                    ]))
+                    ]))))
               ]);
             }))));
   }
