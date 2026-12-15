@@ -11,9 +11,13 @@ import '../database/local_record_owner.dart';
 /// One local draft the author chose to keep on this device.
 class BoardPostDraft {
   const BoardPostDraft(
-      {required this.text, required this.requestId, this.photo});
+      {required this.text,
+      required this.requestId,
+      this.photo,
+      this.isQuestion = false});
   final String text;
   final String requestId;
+  final bool isQuestion;
   final Uint8List? photo;
 
   static String _key(LocalRecordOwner owner) =>
@@ -55,6 +59,7 @@ class BoardPostDraft {
     }
     final text = row['text'];
     final id = row['requestId'];
+    final question = row['isQuestion'] == true;
     final attached = row['photo'] != null || row['photoSha256'] != null;
     final photo = _readPhoto(row['photo'], row['photoSha256']);
     if (text is! String ||
@@ -62,9 +67,11 @@ class BoardPostDraft {
         !RegExp(r'^[a-zA-Z0-9_-]{1,128}$').hasMatch(id) ||
         (attached && photo == null) ||
         (text.trim().isEmpty && photo == null)) {
-      throw DamagedBoardDraft._(owner, raw, text is String ? text : '', photo);
+      throw DamagedBoardDraft._(
+          owner, raw, text is String ? text : '', photo, question);
     }
-    return BoardPostDraft(text: text, requestId: id, photo: photo);
+    return BoardPostDraft(
+        text: text, requestId: id, photo: photo, isQuestion: question);
   }
 
   static Future<BoardPostDraft?> read(LocalRecordOwner owner) async {
@@ -79,6 +86,7 @@ class BoardPostDraft {
       stored != null &&
       stored.requestId == requestId &&
       stored.text == text &&
+      stored.isQuestion == isQuestion &&
       listEquals(stored.photo, photo);
 
   Future<bool> isSaved(LocalRecordOwner owner) async =>
@@ -110,6 +118,7 @@ class BoardPostDraft {
               jsonEncode({
                 'text': next.text,
                 'requestId': next.requestId,
+                if (next.isQuestion) 'isQuestion': true,
                 if (next.photo != null) ...{
                   'photo': base64Encode(next.photo!),
                   'photoSha256': sha256.convert(next.photo!).toString(),
@@ -134,7 +143,9 @@ class BoardPostDraft {
 /// A failed read does not modify the device. Only explicit recovery or
 /// confirmed removal may replace this exact snapshot in its original session.
 class DamagedBoardDraft implements Exception {
-  DamagedBoardDraft._(this._owner, this._raw, this.text, this.photo);
+  DamagedBoardDraft._(this._owner, this._raw, this.text, this.photo,
+      [this._isQuestion = false]);
+  final bool _isQuestion;
 
   final LocalRecordOwner _owner;
   final Object _raw;
@@ -145,11 +156,12 @@ class DamagedBoardDraft implements Exception {
 
   // A legacy JPEG may have valid headers but unreadable pixels.
   DamagedBoardDraft withoutPhoto() =>
-      DamagedBoardDraft._(_owner, _raw, text, null);
+      DamagedBoardDraft._(_owner, _raw, text, null, _isQuestion);
 
   Future<void> recover(String newId) {
     if (!canRecover) throw StateError('Nothing to recover');
-    return _resolve(BoardPostDraft(text: text, requestId: newId, photo: photo));
+    return _resolve(BoardPostDraft(
+        text: text, requestId: newId, photo: photo, isQuestion: _isQuestion));
   }
 
   Future<void> discard() => _resolve(null);

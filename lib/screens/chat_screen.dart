@@ -481,6 +481,61 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
   int _lastAppliedMessageRequest = 0;
   bool _pollFailed = false;
   bool _retentionConfirmed = false;
+  BoardQuestion? _question;
+  bool _choosingAnswer = false;
+  bool _answerOnly = false;
+
+  ChatMessage? get _pickedReply {
+    final answer = _question?.answer;
+    if (answer == null ||
+        BlockedUsers.instance.isBlockedAny([answer.authorId, answer.deviceId]) ||
+        ReportedMessages.instance.isReported(answer.id)) {
+      return null;
+    }
+    return answer;
+  }
+
+  void _updateQuestion(BoardQuestion? next) {
+    _question = next;
+    if (_pickedReply == null) _answerOnly = false;
+  }
+
+  Future<void> _selectReply(ChatMessage reply) async {
+    final state = _question;
+    final post = widget.post;
+    if (state == null || post == null || !state.canSelect ||
+        _choosingAnswer || _isMine(reply) || reply.room != widget.room.id) {
+      return;
+    }
+    final revision = _observedAccountRevision;
+    final expected = state.answer?.id;
+    final next = expected == reply.id ? null : reply.id;
+    setState(() => _choosingAnswer = true);
+    try {
+      final result = await ChatService.instance.chooseAnswer(post.id, next, expected);
+      if (!mounted || revision != _observedAccountRevision) return;
+      setState(() {
+        _lastAppliedMessageRequest = ++_messageRequestSequence;
+        _polling = false;
+        _updateQuestion(result);
+      });
+    } catch (error) {
+      if (!mounted || revision != _observedAccountRevision) return;
+      final conflict = error is ApiException && error.statusCode == 409;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(conflict
+            ? context.tr(pl: 'Wybór zmienił się. Sprawdź aktualną odpowiedź.',
+                en: 'The selection changed. Check the current answer.')
+            : context.tr(pl: 'Nie potwierdzono zmiany. Sprawdź wątek i spróbuj ponownie.',
+                en: 'Change not confirmed. Check the thread and try again.')),
+      ));
+      await _refresh();
+    } finally {
+      if (mounted && revision == _observedAccountRevision) {
+        setState(() => _choosingAnswer = false);
+      }
+    }
+  }
   bool _hasNewMessages = false;
   String? _error;
   Timer? _poller;
@@ -526,6 +581,8 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
       _lastFetchedId = 0;
       _supportsIdCursor = false;
       _retentionConfirmed = false;
+      _updateQuestion(null);
+      _choosingAnswer = false;
       _hasNewMessages = false;
       _loading = true;
     });
@@ -656,6 +713,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
             !before.contains(_keyOf(m)) && !received.contains(_keyOf(m)) &&
             (cutoff == null || !m.createdAt.toUtc().isBefore(cutoff))).toList();
         _retentionConfirmed = cutoff != null;
+        _updateQuestion(batch.question);
         _supportsIdCursor = batch.supportsIdCursor;
         _lastFetchedId = batch.messages.fold<int>(
             0, (highest, message) => message.id > highest ? message.id : highest);
@@ -689,6 +747,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
         if (widget.post != null && e is ApiException && e.statusCode == 404) {
           _messages.clear();
           _seenKeys.clear();
+          _updateQuestion(null);
         }
         _error = e.toString();
         _loading = false;
@@ -735,6 +794,13 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
       if (!mounted || request < _lastAppliedMessageRequest) return;
       _lastAppliedMessageRequest = request;
       final cutoff = batch.retainedSince;
+      // A removed selection can mean moderation or deletion. Deltas alone
+      // cannot retire a comment that was already on this device.
+      if (_question?.answer != null &&
+          _question?.answer?.id != batch.question?.answer?.id) {
+        await _refresh();
+        return;
+      }
       // P1-42 — dedupe on composite (id + createdAt) so identical-timestamp
       // burst posts with distinct ids still come through; identical id+ts
       // pairs (the same logical message we already have) get filtered.
@@ -747,6 +813,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
       final previousOffset = position?.pixels;
       setState(() {
         _retentionConfirmed = cutoff != null;
+        _updateQuestion(batch.question);
         if (batch.supportsIdCursor) {
           for (final message in batch.messages) {
             if (message.id > _lastFetchedId) _lastFetchedId = message.id;
@@ -790,6 +857,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
           if (widget.post != null && error is ApiException && error.statusCode == 404) {
             _messages.clear();
             _seenKeys.clear();
+            _updateQuestion(null);
             _error = context.tr(pl:'Wpis jest już niedostępny.',en:'This post is no longer available.');
           }
           _polling = false;
@@ -1267,8 +1335,19 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
     final name = context.language == AppLanguage.pl
         ? widget.room.namePl
         : widget.room.nameEn;
-    final visibleMessages = _visibleMessages;
+    final picked = _pickedReply;
+    final selectedOnly = _answerOnly && picked != null;
+    final visibleMessages = selectedOnly ? [picked] : _visibleMessages;
     final notices = <Widget>[
+          if (picked != null)
+            TextButton.icon(
+              key: const ValueKey('question-filter'),
+              icon: Icon(selectedOnly ? Icons.forum_outlined : Icons.check_circle_outline),
+              onPressed: () => setState(() => _answerOnly = !selectedOnly),
+              label: Text(selectedOnly
+                  ? context.tr(pl: 'Wszystkie komentarze', en: 'All comments')
+                  : context.tr(pl: 'Pokaż wybraną odpowiedź', en: 'Show selected answer')),
+            ),
           if (widget.post case final post? when !_pollFailed)
             ListTile(dense:true, title:Text(post.nickname,maxLines:1,overflow:TextOverflow.ellipsis),
               subtitle:Text(post.text.isEmpty && post.hasPhoto ? context.tr(pl: 'Zdjęcie', en: 'Photo') : post.text,maxLines:1,overflow:TextOverflow.ellipsis),
@@ -1339,7 +1418,8 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
         // message. Retention and connection notes remain in the room history.
         final compactRetry = _retrySend != null && constraints.maxHeight < 220;
         final inlineNotices = notices.isNotEmpty &&
-            constraints.maxHeight < (_retrySend == null ? 290 : 420);
+            constraints.maxHeight < ((_retrySend == null ? 290 : 420) +
+                (picked == null ? 0 : 160));
         final scale = MediaQuery.textScalerOf(context);
         final minimumField = scale.scale(16) * 1.5 + scale.scale(12) * 1.5 + 32;
         final fieldHeight = math.min(constraints.maxHeight - 11,
@@ -1397,6 +1477,28 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
                                       isMine: _isMine(message),
                                       onActions: () => _messageActions(message),
                                     ),
+                                    if (picked?.id == message.id)
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                                        child: Text(
+                                          context.tr(pl: 'Wybrana przez autora pytania', en: 'Selected by the person who asked'),
+                                          style: Theme.of(context).textTheme.labelLarge?.copyWith(color: colors.primary),
+                                        ),
+                                      ),
+                                    if (_question?.canSelect == true && !_isMine(message))
+                                      Align(
+                                        alignment: AlignmentDirectional.centerStart,
+                                        child: TextButton.icon(
+                                          key: ValueKey('select-reply-${message.id}'),
+                                          icon: Icon(picked?.id == message.id ? Icons.undo : Icons.check_circle_outline),
+                                          label: Text(picked?.id == message.id
+                                              ? context.tr(pl: 'Cofnij wybór', en: 'Undo selection')
+                                              : _question?.answer == null
+                                                  ? context.tr(pl: 'Wybierz odpowiedź', en: 'Select answer')
+                                                  : context.tr(pl: 'Zmień wybór na tę odpowiedź', en: 'Choose this answer instead')),
+                                          onPressed: _choosingAnswer ? null : () => _selectReply(message),
+                                        ),
+                                      ),
                                   ]);
                                 },
                               ),

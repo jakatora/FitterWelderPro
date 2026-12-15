@@ -57,12 +57,28 @@ class ChatRoom {
       );
 }
 
+class BoardQuestion {
+  final bool canSelect;
+  final ChatMessage? answer;
+  const BoardQuestion({required this.canSelect, this.answer});
+
+  static BoardQuestion? parse(Object? raw, String room) {
+    if (!room.startsWith('thread-') || raw is! Map<String, dynamic>) return null;
+    final value = raw['answer'];
+    final answer = value is Map<String, dynamic> && value['room'] == room
+        ? ChatMessage.fromJson(value)
+        : null;
+    return BoardQuestion(canSelect: raw['can_select'] == true, answer: answer);
+  }
+}
+
 class ChatMessageBatch {
   final List<ChatMessage> messages;
   final DateTime? retainedSince;
   final bool supportsIdCursor;
+  final BoardQuestion? question;
   const ChatMessageBatch(this.messages,
-      {this.retainedSince, this.supportsIdCursor = false});
+      {this.retainedSince, this.supportsIdCursor = false, this.question});
 }
 
 class ChatMessage {
@@ -89,6 +105,8 @@ class ChatMessage {
   final int comments;
   final bool liked;
   final bool hasPhoto;
+  final bool isQuestion;
+  final bool answered;
   const ChatMessage({
     required this.id,
     required this.room,
@@ -98,6 +116,8 @@ class ChatMessage {
     required this.createdAt,
     required this.flags,
     this.hasPhoto=false,
+    this.isQuestion = false,
+    this.answered = false,
     this.likes=0, this.comments=0, this.liked=false,
     this.authorId,
     this.professionalProfile,
@@ -122,12 +142,16 @@ class ChatMessage {
           DateTime.tryParse(j['created_at'] as String? ?? '') ?? DateTime.now(),
       flags: j['flags'] as int? ?? 0,
       hasPhoto:j['has_photo'] == true,
+      isQuestion: j['is_question'] == true,
+      answered: j['answered'] == true,
       likes:j['likes'] as int? ?? 0, comments:j['comments'] as int? ?? 0, liked:j['liked'] == true,
     );
   }
 
   ChatMessage withActivity(Map<String,dynamic> activity) => ChatMessage(
     id:id,room:room,deviceId:deviceId,nickname:nickname,text:text,createdAt:createdAt,flags:flags,
+    isQuestion: isQuestion,
+    answered: activity['answered'] as bool? ?? answered,
     hasPhoto:hasPhoto,authorId:authorId,mine:mine,professionalProfile:professionalProfile,
     likes:activity['likes'] as int,comments:activity['comments'] as int,liked:activity['liked'] as bool,
   );
@@ -333,6 +357,7 @@ class ChatService {
         ? null
         : body['retained_since'];
     return ChatMessageBatch(messages,
+        question: BoardQuestion.parse(body['question'], room),
         retainedSince: cutoff is String ? DateTime.tryParse(cutoff)?.toUtc() : null,
         supportsIdCursor: body['cursor_version'] == 1);
   }
@@ -348,6 +373,7 @@ class ChatService {
     required String room,
     required String text,
     Uint8List? photo,
+    bool isQuestion = false,
     String? idempotencyKey,
   }) async {
     final account = AccountService.instance;
@@ -372,7 +398,9 @@ class ChatService {
     _requireChatSession(account, revision);
     final body = await ApiClient.instance
         .postJson(
-          photo == null ? BackendConfig.chatMessages : '/api/fitter/chat/board/photo-posts',
+          isQuestion
+              ? '/api/fitter/chat/board/questions'
+              : photo == null ? BackendConfig.chatMessages : '/api/fitter/chat/board/photo-posts',
           body: {
             'room': room,
             'device_id': deviceId,
@@ -389,6 +417,27 @@ class ChatService {
         .catchError((Object error) => _accountError(error, account, revision));
     _requireChatSession(account, revision);
     return ChatMessage.fromJson(body['message'] as Map<String, dynamic>);
+  }
+
+  Future<BoardQuestion> chooseAnswer(int postId, int? next, int? expected) async {
+    final account = AccountService.instance;
+    final revision = account.sessionRevision;
+    final headers = {
+      ...await PremiumService.instance.authHeaders(),
+      ...await account.headers(),
+    };
+    _requireChatSession(account, revision);
+    final body = await ApiClient.instance.postJson(
+      '/api/fitter/chat/board/$postId/answer',
+      body: {'answer_id': next, 'expected_id': expected},
+      headers: headers,
+    ).catchError((Object error) => _accountError(error, account, revision));
+    _requireChatSession(account, revision);
+    final result = BoardQuestion.parse(body['question'], 'thread-$postId');
+    if (result == null || result.answer?.id != next) {
+      throw const FormatException('Answer not confirmed');
+    }
+    return result;
   }
 
   Future<Map<String,dynamic>> setPostLike(int id, bool liked) async {

@@ -24,6 +24,18 @@ class _DelayedIdentity extends InMemorySharedPreferencesStore {
   }
 }
 
+Future<dynamic> runOperation(String operation) {
+  final chat = ChatService.instance;
+  return switch (operation) {
+    'list' => chat.listMessages('general'),
+    'post' => chat.postMessage(room: 'general', text: 'from A'),
+    'answer' => chat.chooseAnswer(17, 18, null),
+    'question' => chat.postMessage(room: 'board', text: 'A?', isQuestion: true),
+    'report' => chat.report(1),
+    _ => throw ArgumentError(operation),
+  };
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() {
@@ -35,7 +47,7 @@ void main() {
     PremiumService.instance.resetForTest();
   });
   tearDown(() => ApiClient.instance.debugSetClient(null));
-  for (final operation in ['list', 'post', 'report']) {
+  for (final operation in ['list', 'post', 'report', 'answer', 'question']) {
     test('queued chat $operation sends nothing after account change', () async {
       final account = AccountService.forTesting(MockClient((request) async {
         final id = jsonDecode(request.body)['email'];
@@ -57,12 +69,7 @@ void main() {
         requests.add(request);
         return http.Response('{"messages":[]}', 200);
       }));
-      final Future<dynamic> call = operation == 'list'
-          ? ChatService.instance.listMessages('general')
-          : operation == 'post'
-              ? ChatService.instance
-                  .postMessage(room: 'general', text: 'from A')
-              : ChatService.instance.report(1);
+      final call = runOperation(operation);
       final rejected = expectLater(call, throwsA(isA<AccountException>()));
       await disk.entered.future;
       await account.signIn('B', 'password');
@@ -91,12 +98,7 @@ void main() {
           entered.complete();
           return pending.future;
         }));
-        final Future<dynamic> call = operation == 'list'
-            ? ChatService.instance.listMessages('general')
-            : operation == 'post'
-                ? ChatService.instance
-                    .postMessage(room: 'general', text: 'from A')
-                : ChatService.instance.report(1);
+        final call = runOperation(operation);
         final rejected = expectLater(call, throwsA(isA<AccountException>()));
         await entered.future;
         await account.signIn('B', 'password');

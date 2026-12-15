@@ -919,6 +919,17 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                                               style: Theme.of(context)
                                                   .textTheme
                                                   .bodySmall),
+                                        if (m.isQuestion)
+                                          Padding(
+                                            padding: const EdgeInsets.symmetric(vertical: 6),
+                                            child: Text(
+                                              m.answered
+                                                  ? tr(pl: 'Pytanie · wybrano odpowiedź', en: 'Question · answer selected')
+                                                  : tr(pl: 'Pytanie', en: 'Question'),
+                                              style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                                                  color: Theme.of(context).colorScheme.primary),
+                                            ),
+                                          ),
                                         if (m.hasPhoto) _BoardPhoto(m.id),
                                         if (m.text.isNotEmpty)
                                           Padding(
@@ -1048,6 +1059,7 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
   bool _loading = true, _choosingExit = false, _stale = false;
   LocalRecordOwner? _owner;
   BoardPostDraft? _saved;
+  bool _isQuestion = false;
   DamagedBoardDraft? _damaged;
   bool _recoveryFailed = false;
   Uint8List? _unreadablePhoto;
@@ -1057,7 +1069,8 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
   bool get _hasContent => text.text.trim().isNotEmpty || photo != null;
   bool get _unchanged => _saved == null
       ? !_hasContent
-      : _saved!.text == text.text && identical(_saved!.photo, photo);
+      : _saved!.isQuestion == _isQuestion &&
+          _saved!.text == text.text && identical(_saved!.photo, photo);
 
   @override
   void initState() {
@@ -1086,6 +1099,7 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
       if (!mounted || !_current || !owner.isCurrent) return;
       _owner = owner;
       _saved = draft;
+      _isQuestion = draft?.isQuestion ?? false;
       _damaged = null;
       _stale = false;
       error = null;
@@ -1159,6 +1173,7 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
       text: text.text,
       photo: photo,
       requestId: _requestId(),
+      isQuestion: _isQuestion,
     );
     await BoardPostDraft.replace(owner, _saved, draft);
     owner.requireCurrent();
@@ -1318,6 +1333,13 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
           ));
       return;
     }
+    if (value.isEmpty && _isQuestion) {
+      setState(() => error = context.tr(
+            pl: 'Wpisz pytanie, nawet jeśli dodajesz zdjęcie.',
+            en: 'Write your question, even with a photo.',
+          ));
+      return;
+    }
     if (value.isEmpty && photo == null) {
       setState(() => error = context.tr(
             pl: 'Dodaj zdjęcie lub wpisz treść.',
@@ -1387,6 +1409,7 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
         text: value,
         photo: photo,
         idempotencyKey: id,
+        isQuestion: _isQuestion,
       );
       if (!mounted || !_current) return;
       if (_saved != null) {
@@ -1412,6 +1435,13 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
       if (!mounted || !_current) return;
       final tr = context.tr;
       setState(() {
+        if (_isQuestion && e is ApiException && e.statusCode == 404) {
+          error = tr(
+            pl: 'Ten serwer nie obsługuje jeszcze pytań. Możesz zapisać szkic.',
+            en: 'This server does not support questions yet. You can save a draft.',
+          );
+          return;
+        }
         error = switch (classifyChatError(e)) {
           ChatFailure.rateLimited => tr(
               pl: 'Limit publikacji. Odczekaj chwilę i spróbuj ponownie.',
@@ -1624,7 +1654,25 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
                                         en: 'Draft on this device. Your published post will show your profile name.',
                                       ),
                               ),
-                            SizedBox(height: short ? 0 : 16),
+                            if (!short || _isQuestion)
+                              CheckboxListTile(
+                                contentPadding: EdgeInsets.zero,
+                                controlAffinity: ListTileControlAffinity.leading,
+                                value: _isQuestion,
+                                title: Text(tr(pl: 'Zadaj pytanie', en: 'Ask a question')),
+                                subtitle: _isQuestion && !short
+                                    ? Text(tr(
+                                        pl: 'W komentarzach możesz wybrać pomocną odpowiedź.',
+                                        en: 'You can choose a helpful reply in the comments.',
+                                      ))
+                                    : null,
+                                onChanged: busy || _stale ? null : (value) => setState(() {
+                                  _isQuestion = value == true;
+                                  key = null;
+                                  error = null;
+                                }),
+                              ),
+                            SizedBox(height: short ? 0 : 8),
                             TextField(
                               controller: text,
                               enabled: !busy,
@@ -1635,7 +1683,7 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
                               onChanged: (_) {
                                 if (error != null) setState(() => error = null);
                               },
-                              minLines: short ? 1 : 4,
+                              minLines: short ? 1 : photo != null ? 2 : 4,
                               maxLines: 9,
                               decoration: short
                                   ? InputDecoration.collapsed(
@@ -1643,8 +1691,9 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
                                           pl: 'Treść wpisu', en: 'Post text'),
                                     )
                                   : InputDecoration(
-                                      labelText: tr(
-                                          pl: 'Treść wpisu', en: 'Post text'),
+                                      labelText: _isQuestion
+                                          ? tr(pl: 'Pytanie', en: 'Question')
+                                          : tr(pl: 'Treść wpisu', en: 'Post text'),
                                       alignLabelWithHint: true,
                                       hintText: tr(
                                         pl: 'Opisz problem. Przy pytaniu o spoinę podaj metodę, materiał i grubość.',
@@ -1657,7 +1706,7 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
                                 borderRadius: BorderRadius.circular(12),
                                 child: Image.memory(
                                   photo!,
-                                  height: 180,
+                                  height: 150,
                                   fit: BoxFit.contain,
                                   errorBuilder: (context, _, __) {
                                     _unreadablePhoto = photo;
