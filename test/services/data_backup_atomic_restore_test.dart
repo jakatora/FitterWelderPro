@@ -18,6 +18,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:cut_list_app/data/app_database.dart' as module_db;
 import 'package:cut_list_app/database/db.dart';
+import 'package:cut_list_app/database/component_heat_dao.dart';
+import 'package:cut_list_app/database/project_dao.dart';
+import 'package:cut_list_app/database/segment_dao.dart';
+import 'package:cut_list_app/models/component_heat.dart';
+import 'package:cut_list_app/services/heat_traceability.dart';
 import 'package:cut_list_app/screens/weld_journal_screen.dart';
 import 'package:cut_list_app/services/data_backup.dart';
 import '../support/test_account.dart';
@@ -572,6 +577,53 @@ void main() {
     final heat = (await (await AppDatabase.get()).query('component_heats',
         where: 'id = ?', whereArgs: ['heat-phone-a'])).single;
     expect(p.normalize(heat['image_path']! as String), p.normalize(imported.path));
+  });
+
+  test('ZIP keeps equal pipe pieces, heat numbers and photo links distinct after restore', () async {
+    const id = 'split';
+    await _insertProject(id, 'ISO-42');
+    final db = await AppDatabase.get();
+    await db.update('projects', {'gap_mm': 3}, where: 'id = ?', whereArgs: [id]);
+    await db.insert('segments', {
+      'id': 'S1', 'project_id': id, 'seq_no': 1,
+      'diameter_mm': 60.3, 'wall_thickness_mm': 2.0,
+      'start_kind': 'logical', 'end_kind': 'logical',
+      'start_value_mm': 0, 'end_value_mm': 0,
+      'iso_expr': '12003', 'iso_mm': 12003, 'cut_mm': 12003,
+      'created_at': 1, 'updated_at': 1,
+    });
+    await phoneA.heatPhotos.create(recursive: true);
+    for (final part in [2, 1]) {
+      final image = File(p.join(phoneA.heatPhotos.path, part == 1 ? 'shared.jpg' : 'other.jpg'));
+      await image.writeAsBytes([0xff, 0xd8, 0xff, part]);
+      await ComponentHeatDao().add(
+          projectId: id, segmentId: 'S1', side: TraceSide.pipe,
+          piece: (part: part, lengthMm: 6000.0),
+          heatNo: 'H-00$part', imagePath: image.path);
+    }
+    final archive = await backupAndCarry();
+    await seedPhoneB();
+    await DataBackup.restore(archive.path);
+    await _useCurrentPhone(phoneB);
+    final trace = await loadHeatTrace(id, await SegmentDao().listForProject(id));
+    expect(trace.index.unplaced(trace.points), isEmpty);
+    final places = trace.points.where((pt) => pt.side == TraceSide.pipe).toList();
+    expect(places.map((pt) => pt.piece?.part), [1, 2]);
+    for (final pt in places) {
+      final part = pt.piece!.part;
+      expect(pt.piece!.lengthMm, 6000);
+      final heat = trace.index.forPoint(pt).single;
+      expect(heat.heatNo, 'H-00$part');
+      expect(p.isWithin(phoneB.heatPhotos.path, heat.imagePath!), isTrue);
+      expect(await File(heat.imagePath!).readAsBytes(), [0xff, 0xd8, 0xff, part]);
+    }
+    expect(await File(p.join(phoneB.heatPhotos.path, 'shared.jpg')).readAsBytes(), [11,11,11]);
+    await ProjectDao().updateSettings(id, name: 'ISO-42',
+        stockLengthMm: 6000, sawKerfMm: 1, gapMm: 4);
+    final changed = await loadHeatTrace(id, await SegmentDao().listForProject(id));
+    expect(changed.index.unplaced(changed.points).single.heatNo, 'H-002');
+    expect(changed.index.forPoint(changed.points.firstWhere(
+        (pt) => pt.piece?.part == 1)).single.heatNo, 'H-001');
   });
 
   for (final version in const [17, 18]) {
