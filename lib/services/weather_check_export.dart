@@ -6,7 +6,6 @@
 /// renderuje prawdziwe strony. Górna połowa czysta, dolna — platforma.
 library;
 
-
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -300,7 +299,8 @@ class WeatherCheckExport {
               pw.TableRow(children: [
                 pw.Container(
                   color: _kHeadFill,
-                  padding: const pw.EdgeInsets.all(4),
+                  padding:
+                      const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 3),
                   child: pw.Text(k,
                       style: pw.TextStyle(
                           fontSize: 8.5,
@@ -308,7 +308,8 @@ class WeatherCheckExport {
                           color: _kInk)),
                 ),
                 pw.Padding(
-                  padding: const pw.EdgeInsets.all(4),
+                  padding:
+                      const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 3),
                   child: pw.Text(v,
                       style: pw.TextStyle(fontSize: 8.5, color: _kInk)),
                 ),
@@ -459,36 +460,51 @@ class WeatherCheckExport {
             table(weatherThresholdRows(record.thresholds, english: en)),
           ],
         ],
-        pw.SizedBox(height: 10),
+        // Keep the scope of the assessment and its signatures together.
         pw.Container(
-          padding: const pw.EdgeInsets.all(8),
-          decoration: pw.BoxDecoration(
-            color: _kWarnFill,
-            border: pw.Border.all(color: _kAccent, width: 0.8),
-          ),
-          child: pw.Text(weatherDisclaimer(english: en),
-              style: pw.TextStyle(fontSize: 8, color: _kInk)),
-        ),
-        pw.SizedBox(height: 16),
-        pw.Row(children: [
-          for (final role in en
-              ? const ['Measured by (welder)', 'Supervisor', 'QC / Inspector']
-              : const ['Pomiar (spawacz)', 'Nadzór', 'Kontrola jakości / QC'])
-            pw.Expanded(
-              child: pw.Container(
-                margin: const pw.EdgeInsets.symmetric(horizontal: 3),
-                padding: const pw.EdgeInsets.all(6),
-                height: 46,
-                decoration: pw.BoxDecoration(
-                    border: pw.Border.all(color: _kRule, width: 0.5)),
-                child: pw.Text(role,
-                    style: pw.TextStyle(
-                        fontSize: 7.5,
-                        fontWeight: pw.FontWeight.bold,
-                        color: _kInk)),
-              ),
-            ),
-        ]),
+            width: double.infinity,
+            child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+                children: [
+                  pw.SizedBox(height: 8),
+                  pw.Container(
+                    padding: const pw.EdgeInsets.all(8),
+                    decoration: pw.BoxDecoration(
+                      color: _kWarnFill,
+                      border: pw.Border.all(color: _kAccent, width: 0.8),
+                    ),
+                    child: pw.Text(weatherDisclaimer(english: en),
+                        style: pw.TextStyle(fontSize: 8, color: _kInk)),
+                  ),
+                  pw.SizedBox(height: 9),
+                  pw.Row(children: [
+                    for (final role in en
+                        ? const [
+                            'Measured by (welder)',
+                            'Supervisor',
+                            'QC / Inspector'
+                          ]
+                        : const [
+                            'Pomiar (spawacz)',
+                            'Nadzór',
+                            'Kontrola jakości / QC'
+                          ])
+                      pw.Expanded(
+                        child: pw.Container(
+                          margin: const pw.EdgeInsets.symmetric(horizontal: 3),
+                          padding: const pw.EdgeInsets.all(6),
+                          height: 46,
+                          decoration: pw.BoxDecoration(
+                              border: pw.Border.all(color: _kRule, width: 0.5)),
+                          child: pw.Text(role,
+                              style: pw.TextStyle(
+                                  fontSize: 7.5,
+                                  fontWeight: pw.FontWeight.bold,
+                                  color: _kInk)),
+                        ),
+                      ),
+                  ]),
+                ])),
       ],
     ));
     return doc;

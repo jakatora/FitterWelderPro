@@ -41,7 +41,7 @@ const _universalEn = <String>[
   'Stainless-only tools used (no iron cross-contamination)',
 ];
 
-const _allSet = 'All set — you can strike the arc.';
+const _allSet = 'Checklist complete. Confirm compliance with the WPS.';
 const _tickEvery = 'Tick every item before welding.';
 
 String _today() {
@@ -69,6 +69,55 @@ Future<void> _pumpScreen(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('stare cofnięcie nie może zniszczyć nowej listy', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await _pumpScreen(tester);
+    await tester.tap(find.text(_universalEn.first));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.clear_all));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Reset'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(_universalEn[1]));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getStringList('preweld_done_${_today()}'), [_universalIds[1]]);
+  });
+  testWidgets('same n/d nie zatwierdzają spoiny i można je wyzerować',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await _pumpScreen(tester);
+    for (final id in _universalIds) {
+      await tester.tap(find.byKey(ValueKey('checklist-na-$id')));
+      await tester.pump();
+    }
+    expect(find.text(_allSet), findsNothing);
+    expect(find.byKey(const ValueKey('checklist-save-to-weld')), findsNothing);
+    await tester.tap(find.byIcon(Icons.clear_all));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+  });
+  testWidgets(
+      'same zapisane n/d mają potwierdzenie i filtr pomija oznaczone punkty',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'preweld_na_${_today()}': [_universalIds.first]
+    });
+    await _pumpScreen(tester);
+    await tester.tap(find.text('Same weld'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('checklist-pending')));
+    await tester.pumpAndSettle();
+    expect(find.text(_universalEn.first), findsNothing);
+    expect(find.text(_universalEn.last), findsOneWidget);
+    await tester.tap(find.text(_universalEn.last));
+    await tester.pumpAndSettle();
+    expect(find.text('1/10'), findsOneWidget);
+    expect(find.text(_universalEn.last), findsNothing);
+  });
+
   test('lista uniwersalna w teście ma 11 pozycji', () {
     expect(_universalIds.length, 11);
     expect(_universalEn.length, 11);
@@ -157,8 +206,7 @@ void main() {
 
   // Audyt 2026-09: jedno odhaczenie rano dawało „Gotowe” dla każdej kolejnej
   // spoiny tego dnia (stan w SharedPreferences na cały dzień).
-  testWidgets(
-      'komplet zapisany wcześniej nie daje „All set” bez potwierdzenia',
+  testWidgets('komplet zapisany wcześniej nie daje „All set” bez potwierdzenia',
       (tester) async {
     SharedPreferences.setMockInitialValues({
       'preweld_done_${_today()}': _universalIds,

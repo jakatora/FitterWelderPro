@@ -20,6 +20,25 @@ import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/theme/app_theme.dart';
 import 'package:cut_list_app/widgets/readout.dart';
 
+class _FlakyRead extends WeatherCheckStore {
+  int calls = 0;
+  @override
+  Future<({WeatherThresholds thresholds, bool repaired})>
+      loadThresholdsDetailed() async {
+    if (++calls == 1) throw StateError('read');
+    return super.loadThresholdsDetailed();
+  }
+}
+
+class _Unavailable extends _ShareSpy {
+  @override
+  Future<void> text(String t, String subject) async =>
+      throw StateError('offline');
+  @override
+  Future<void> pdf(WeatherCheckRecord r, bool en) async =>
+      throw StateError('offline');
+}
+
 class _ShareSpy {
   final List<(String, String)> texts = [];
   final List<(WeatherCheckRecord, bool)> pdfs = [];
@@ -121,6 +140,35 @@ String _dew(WidgetTester tester) =>
 Finder _verdict(WeatherVerdict v) => _key('wx-verdict-${v.name}');
 
 void main() {
+  testWidgets('błąd odczytu progów wstrzymuje ocenę do ponowienia',
+      (tester) async {
+    final store = _FlakyRead();
+    await _pump(tester, store: store);
+    expect(_key('wx-bar'), findsNothing);
+    await tester.tap(_key('wx-load-retry'));
+    await tester.pumpAndSettle();
+    await _calm(tester);
+    expect(store.calls, 2);
+    expect(_verdict(WeatherVerdict.go), findsOneWidget);
+  });
+  testWidgets('błąd eksportu tekstu nie kasuje pól ani historii',
+      (tester) async {
+    await _pump(tester, spy: _Unavailable());
+    await _calm(tester);
+    await _tap(tester, 'wx-share-text');
+    expect(_key('wx-text-failed'), findsOneWidget);
+    expect(_dew(tester), '4,7');
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'wx-save');
+    await _tap(tester, 'wx-history');
+    await _tap(tester, 'wx-record-${_clock.microsecondsSinceEpoch}');
+    for (final kind in ['text', 'pdf']) {
+      await _tap(tester, 'wx-rec-share-$kind');
+      expect(_key('wx-record-share-error'), findsOneWidget);
+    }
+  });
+
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   testWidgets('wpisanie wartości zmienia werdykt', (tester) async {

@@ -132,7 +132,10 @@ void main() {
         .where((key) => key.value.startsWith('checklist-na-'))
         .toList();
     expect(keys.length, 11);
-    for (final key in keys) {
+    await tester
+        .tap(find.byKey(const ValueKey('checklist-check-univ-fitup-gap')));
+    await tester.pump();
+    for (final key in keys.skip(1)) {
       await tester.tap(find.byKey(key));
       await tester.pump();
     }

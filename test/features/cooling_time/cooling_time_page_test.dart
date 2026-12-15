@@ -45,14 +45,20 @@ void main() {
   String resultText(WidgetTester tester) =>
       tester.widget<Readout>(find.byKey(const ValueKey('cool-result'))).value;
 
-  Finder verdict(T85Verdict v) => find.byKey(ValueKey('cool-verdict-${v.name}'));
+  Finder verdict(T85Verdict v) =>
+      find.byKey(ValueKey('cool-verdict-${v.name}'));
 
-  testWidgets('uncomputable finite inputs show an explanation instead of an empty error', (tester) async {
+  testWidgets(
+      'uncomputable finite inputs show an explanation instead of an empty error',
+      (tester) async {
     await pump(tester);
     await tester.enterText(find.byKey(const ValueKey('cool-t0')), '-274');
     await tester.pump();
     expect(find.byKey(const ValueKey('cool-result')), findsNothing);
-    expect(find.text('Dane są poza zakresem obliczeń. Sprawdź Q, temperaturę i grubość.'), findsOneWidget);
+    expect(
+        find.text(
+            'Dane są poza zakresem obliczeń. Sprawdź Q, temperaturę i grubość.'),
+        findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -98,8 +104,8 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('cool-t0')), '20');
     await tester.enterText(find.byKey(const ValueKey('cool-d')), '8');
     await tester.pump();
-    await tester.ensureVisible(
-        find.byKey(const ValueKey('cool-shape-filletTee')));
+    await tester
+        .ensureVisible(find.byKey(const ValueKey('cool-shape-filletTee')));
     await tester.tap(find.byKey(const ValueKey('cool-shape-filletTee')));
     await tester.pump();
     // F2 0,45–0,67: 7,99–11,90 s.
@@ -134,15 +140,42 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.tap(find.byKey(const ValueKey('cool-mode-params')));
     await tester.pump();
-    await tester.scrollUntilVisible(find.byKey(const ValueKey('cool-chart')), 200,
-        scrollable: find.descendant(of: find.byKey(const ValueKey('cool-list')),
-            matching: find.byType(Scrollable)).first);
+    await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('cool-chart')), 200,
+        scrollable: find
+            .descendant(
+                of: find.byKey(const ValueKey('cool-list')),
+                matching: find.byType(Scrollable))
+            .first);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.byKey(const ValueKey('cool-chart')), findsOneWidget);
   });
 
+  testWidgets(
+      'granice Q w podpowiedzi nadal mieszczą się w oknie i podgląd zawiera dane',
+      (tester) async {
+    await pump(tester);
+    await tester.enterText(find.byKey(const ValueKey('cool-t0')), '20');
+    await tester.enterText(find.byKey(const ValueKey('cool-d')), '10');
+    await tester.pumpAndSettle();
+    final limits = tester
+        .widgetList<Text>(find.byType(Text))
+        .map((t) => t.data ?? '')
+        .firstWhere((s) => RegExp(r'^\d+,\d+–\d+,\d+ kJ/mm$').hasMatch(s));
+    for (final energy in limits.split(' ').first.split('–')) {
+      await tester.enterText(find.byKey(const ValueKey('cool-q')), energy);
+      await tester.pumpAndSettle();
+      expect(verdict(T85Verdict.inWindow), findsOneWidget, reason: energy);
+    }
+    await tester.tap(find.byKey(const ValueKey('calculation-report')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<SelectableText>(find.byType(SelectableText)).data,
+        contains('T0 = 20 °C · d = 10 mm'));
+  });
+
   test('osie wykresu: ładne granice', () {
+    expect(CoolingTimePainter.qTop(13), greaterThan(13));
     expect(CoolingTimePainter.niceCeil(1.7), 2);
     expect(CoolingTimePainter.niceCeil(2.2), 2.5);
     expect(CoolingTimePainter.niceCeil(13), 20);
@@ -161,7 +194,8 @@ void main() {
     expect(verdict(T85Verdict.inWindow), findsNothing);
   });
 
-  testWidgets('werdykt przy granicy podaje wynik z 2 miejscami', (tester) async {
+  testWidgets('werdykt przy granicy podaje wynik z 2 miejscami',
+      (tester) async {
     await pump(tester);
     await tester.enterText(find.byKey(const ValueKey('cool-t0')), '20');
     await tester.pump();

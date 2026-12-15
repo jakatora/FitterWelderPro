@@ -43,6 +43,26 @@ WeatherCheckRecord _record({
 }
 
 void main() {
+  test('zwykły pomiar wraz z podpisami mieści się na jednym A4', () async {
+    final r = _record(
+        input: const WeatherInput(
+            ambientC: 15,
+            rhPct: 50,
+            windMs: 1,
+            process: WeatherProcess.mma111,
+            surfaceState: SurfaceState.dry));
+    for (final en in [false, true]) {
+      final doc = await WeatherCheckExport.buildPdfDocument(
+          record: r,
+          english: en,
+          font: _font('Roboto-Regular.ttf'),
+          boldFont: _font('Roboto-Bold.ttf'),
+          generatedAt: r.takenAt);
+      await doc.save();
+      expect(doc.document.pdfPageList.pages.length, 1);
+    }
+  });
+
   test('PDF: PL i EN, z warunkami, zaleceniami i zmienionymi progami',
       () async {
     final r = _record(

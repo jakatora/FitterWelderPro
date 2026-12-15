@@ -12,11 +12,11 @@
 //  • próg łagodniejszy od domyślnego (z norm) dostaje ostrzeżenie przy polu.
 
 import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/workshop_calculation.dart';
 import 'package:flutter/material.dart';
 
 import '../../domain/welding/weather_conditions.dart';
 import '../../i18n/app_language.dart';
-import '../../theme/app_theme.dart';
 import '../../widgets/number_field.dart';
 import '../quotes/quote_widgets.dart';
 import '../../widgets/workspace_body.dart';
@@ -114,15 +114,18 @@ class _WeatherThresholdsViewState extends State<WeatherThresholdsView> {
     final looser =
         _composed == null ? const <String>[] : looserThanDefaults(_composed!);
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(context.tr(pl: 'Ustawienia progów', en: 'Thresholds')),
       ),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         key: const ValueKey('wx-th-list'),
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
           QuoteNotice(
+            adaptToDark: true,
             text: context.tr(
                 pl: 'Domyślne progi to najostrzejsze wartości z norm opisanych '
                     'przy polach. Zmień je, jeśli specyfikacja projektu lub '
@@ -202,10 +205,11 @@ class _WeatherThresholdsViewState extends State<WeatherThresholdsView> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: FieldCaption(
-        helperStyle: TextStyle(fontSize: 12, color: looser ? kFail : kTextMut),
+        helperStyle: TextStyle(
+            fontSize: 12,
+            color: looser ? context.calcFail : context.calcTextMut),
         label: thresholdLabel(f, english: _en),
-        helper:
-            '${context.tr(pl: 'Domyślnie', en: 'Default')} '
+        helper: '${context.tr(pl: 'Domyślnie', en: 'Default')} '
             '${weatherNumAuto(def, english: _en)} $unit$kmh$looserNote · '
             '${_basis(f).text(_en)}',
         builder: (fieldLabel, fieldHelper) => TextField(
@@ -221,7 +225,9 @@ class _WeatherThresholdsViewState extends State<WeatherThresholdsView> {
             errorMaxLines: 3,
             helperText: fieldHelper,
             helperMaxLines: 7,
-            helperStyle: TextStyle(fontSize: 12, color: looser ? kFail : kTextMut),
+            helperStyle: TextStyle(
+                fontSize: 12,
+                color: looser ? context.calcFail : context.calcTextMut),
             isDense: true,
             border: const OutlineInputBorder(),
           ),

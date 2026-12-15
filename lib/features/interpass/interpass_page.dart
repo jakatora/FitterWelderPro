@@ -1,4 +1,5 @@
 import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/workshop_calculation.dart';
 import '../../widgets/local_record_scope.dart';
 // Temperatura podgrzania i międzyściegowa — rejestr pomiarów spoin dla QC:
 // lista spoin (SharedPreferences, bez zmian schematu bazy), nowa spoina,
@@ -49,11 +50,12 @@ Future<List<WeldEntry>> interpassDefaultJournalWelds() async =>
 
 /// Kolor werdyktu: czerwony tylko „poza limitem”, zielony tylko OK, szary
 /// przy braku limitu z WPS (neutralnie), w pozostałych — ostrzeżenie.
-Color interpassStatusColor(InterpassAssessment a) => switch (a.status) {
-      InterpassWeldStatus.outOfLimits => kFail,
-      InterpassWeldStatus.ok => kPass,
-      InterpassWeldStatus.noLimit => kTextSec,
-      _ => kWarn,
+Color interpassStatusColor(BuildContext context, InterpassAssessment a) =>
+    switch (a.status) {
+      InterpassWeldStatus.outOfLimits => context.calcFail,
+      InterpassWeldStatus.ok => context.calcPass,
+      InterpassWeldStatus.noLimit => context.calcTextSec,
+      _ => context.calcWarn,
     };
 
 class InterpassPage extends StatelessWidget {
@@ -114,7 +116,6 @@ class _OwnedInterpassPage extends StatefulWidget {
 }
 
 class _InterpassPageState extends State<_OwnedInterpassPage> {
-
   void _onStoreChanged() {
     if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
       unawaited(_reload());
@@ -248,7 +249,8 @@ class _InterpassPageState extends State<_OwnedInterpassPage> {
                   FilledButton(
                     key: const ValueKey('ip-delete-confirm'),
                     style: FilledButton.styleFrom(
-                        backgroundColor: kFail, foregroundColor: Colors.white),
+                        backgroundColor: context.calcFail,
+                        foregroundColor: Colors.white),
                     onPressed: () => Navigator.pop(dialogCtx, true),
                     child: Text(context.tr(pl: 'Usuń', en: 'Delete')),
                   ),
@@ -309,23 +311,27 @@ class _InterpassPageState extends State<_OwnedInterpassPage> {
     final items = _items;
     final count = items?.length ?? 0;
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(context.tr(
             pl: 'Podgrzanie i międzyściegowa', en: 'Preheat and interpass')),
       ),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         key: const ValueKey('ip-list'),
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
           QuoteNotice(
+            adaptToDark: true,
             icon: Icons.thermostat_outlined,
             text: interpassDisclaimer(en: en),
           ),
           if (_corrupt && !_loadFailed)
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('ip-corrupt'),
-              color: kFail,
+              color: context.calcFail,
               icon: Icons.report_problem_outlined,
               text: _backupFailed
                   ? context.tr(
@@ -341,6 +347,7 @@ class _InterpassPageState extends State<_OwnedInterpassPage> {
                     ),
             ),
           QuoteSection(
+            adaptToDark: true,
             title: context.tr(pl: 'Nowa spoina', en: 'New weld'),
             subtitle: context.tr(
               pl: 'Limity z WPS, pomiar przed każdym ściegiem, werdykt '
@@ -370,13 +377,16 @@ class _InterpassPageState extends State<_OwnedInterpassPage> {
                         'them — a full log cannot take a new weld.',
                   ),
                   key: const ValueKey('ip-limit-warn'),
-                  style: const TextStyle(
-                      color: kWarn, fontSize: 13, fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                      color: context.calcWarn,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600),
                 ),
               ],
             ],
           ),
           QuoteSection(
+            adaptToDark: true,
             title: context.tr(pl: 'Spoiny ($count)', en: 'Welds ($count)'),
             children: [
               if (items == null)
@@ -394,7 +404,7 @@ class _InterpassPageState extends State<_OwnedInterpassPage> {
                           pl: 'Brak zapisanych spoin.',
                           en: 'No saved welds yet.'),
                   key: const ValueKey('ip-empty'),
-                  style: const TextStyle(color: kTextSec, fontSize: 13.5),
+                  style: TextStyle(color: context.calcTextSec, fontSize: 13.5),
                 )
               else
                 for (final (i, w) in items.indexed)
@@ -436,7 +446,7 @@ class _WeldTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final a = weld.assess();
-    final color = interpassStatusColor(a);
+    final color = interpassStatusColor(context, a);
     final chrono = a.chrono;
     final sub = [
       if (weld.wpsRef.trim().isNotEmpty) 'WPS ${weld.wpsRef.trim()}',
@@ -446,10 +456,10 @@ class _WeldTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
-        color: kBg,
+        color: context.calcBg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
-          side: const BorderSide(color: kBorder),
+          side: BorderSide(color: context.calcBorder),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -478,14 +488,14 @@ class _WeldTile extends StatelessWidget {
                         Text(title,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                color: kText,
+                            style: TextStyle(
+                                color: context.calcText,
                                 fontSize: 15,
                                 fontWeight: FontWeight.w700)),
                         const SizedBox(height: 2),
                         Text(sub,
-                            style: const TextStyle(
-                                color: kTextSec, fontSize: 12.5)),
+                            style: TextStyle(
+                                color: context.calcTextSec, fontSize: 12.5)),
                         const SizedBox(height: 2),
                         Text(interpassStatusShort(a, en: en),
                             key: ValueKey('ip-item-status-$index'),
@@ -502,7 +512,8 @@ class _WeldTile extends StatelessWidget {
                     constraints: const BoxConstraints(
                         minWidth: kMinTapTarget, minHeight: kMinTapTarget),
                     onPressed: onDelete,
-                    icon: const Icon(Icons.delete_outline, color: kTextSec),
+                    icon:
+                        Icon(Icons.delete_outline, color: context.calcTextSec),
                   ),
                 ],
               ),

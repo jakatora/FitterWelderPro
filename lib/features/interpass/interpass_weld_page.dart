@@ -1,4 +1,5 @@
 import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/workshop_calculation.dart';
 import '../../widgets/local_record_scope.dart';
 // Temperatura podgrzania i międzyściegowa — jedna spoina: ustawienia (nr,
 // opis, WPS, limity z WPS, metoda, liczba ściegów), pomiary przed ściegami,
@@ -117,7 +118,6 @@ class _OwnedInterpassWeldPage extends StatefulWidget {
 }
 
 class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
-
   Future<bool> _reloadRecord() async {
     final before = jsonEncode(_w.toJson());
     final load = await widget.store.load();
@@ -140,6 +140,7 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
   late InterpassUnit _unit = widget.unit;
   bool _busy = false;
   bool _saveFailureShown = false;
+  int _revision = 0;
 
   static bool get _enNow => AppLanguageController.isEnglish;
 
@@ -156,6 +157,15 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
       TextEditingController(text: _w.passCount?.toString() ?? '');
   late final _mPass = TextEditingController(text: '${_w.nextPass}');
   final _mTemp = TextEditingController();
+  // Preserve the actual reading. A converted field is only a display value.
+  InterpassTemp? _converted;
+  InterpassTemp? get _measurement => _converted ?? _parseTemp(_mTemp.text);
+  bool get _invalidLimit =>
+      _tempError(_preMin.text) != null ||
+      _tempError(_intMin.text) != null ||
+      _tempError(_intMax.text) != null ||
+      _passCountError(_passes.text) != null;
+
   final _mNote = TextEditingController();
 
   /// Data / godzina nowego pomiaru wybrane ręcznie; `null` = chwila dodania.
@@ -258,7 +268,14 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
   /// i werdykt bez zmian. Wpisywany pomiar przeliczony.
   void _setUnit(InterpassUnit u) {
     if (u == _unit) return;
-    final typed = _parseTemp(_mTemp.text);
+    final typed = _measurement;
+    if (_invalidLimit || (typed == null && _mTemp.text.trim().isNotEmpty)) {
+      _snack('ip-invalid-unit',
+          pl: 'Popraw błędne pole przed zmianą jednostki.',
+          en: 'Correct the invalid field before switching units.');
+      return;
+    }
+    _converted = typed;
     setState(() {
       _unit = u;
       _preMin.text = _tempText(_w.limits.preheatMin);
@@ -280,8 +297,25 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
   void _set(InterpassWeld Function(InterpassWeld w) change) {
     setState(() => _w =
         change(_w).copyWith(updatedAt: widget.now().millisecondsSinceEpoch));
+    _writeLatest();
+  }
+
+  void _writeLatest() {
+    if (!widget.session.isCurrent) return;
     final snapshot = _w;
-    unawaited(widget.store.upsert(snapshot).catchError((Object e) {
+    final revision = ++_revision;
+    unawaited(widget.store.upsert(snapshot).then<void>((_) {
+      if (mounted &&
+          widget.session.isCurrent &&
+          revision == _revision &&
+          _saveFailureShown) {
+        setState(() => _saveFailureShown = false);
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      }
+    }).catchError((Object e) {
+      if (!mounted || !widget.session.isCurrent || revision != _revision) {
+        return;
+      }
       debugPrint('[interpass] save failed: $e');
       _reportSaveFailure(full: e is InterpassStoreFull);
     }));
@@ -291,7 +325,7 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
   /// po cichu.
   void _reportSaveFailure({required bool full}) {
     if (!mounted || _saveFailureShown) return;
-    _saveFailureShown = true;
+    setState(() => _saveFailureShown = true);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       key: const ValueKey('ip-save-failed'),
       duration: const Duration(seconds: 8),
@@ -370,13 +404,15 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
 
   bool get _canAdd =>
       _passNo(_mPass.text) != null &&
-      _parseTemp(_mTemp.text) != null &&
+      !_invalidLimit &&
+      _measurement != null &&
       (!_crayon || _mMelted != null) &&
       !_atFuture;
 
   void _addReading() {
     final pass = _passNo(_mPass.text);
-    final t = _parseTemp(_mTemp.text);
+    if (!_canAdd || !widget.session.isCurrent) return;
+    final t = _measurement;
     if (pass == null || t == null || (_crayon && _mMelted == null)) return;
     final now = widget.now();
     final at = _resolvedAt(now);
@@ -399,6 +435,7 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
     _set((w) => w.addReading(r));
     final check = _w.assess().checkOf(r);
     setState(() {
+      _converted = null;
       _mTemp.clear();
       _mNote.clear();
       _mMelted = null;
@@ -545,7 +582,7 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
     final picked = await showModalBottomSheet<WeldEntry>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: kCard,
+      backgroundColor: context.calcCard,
       builder: (_) => LocalRecordScope(
           restartOnAccountChange: false,
           originSession: widget.session,
@@ -582,6 +619,8 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
   // ── Udostępnianie ──────────────────────────────────────────────────────
 
   Future<void> _shareText() async {
+    if (_busy || !widget.session.isCurrent) return;
+    setState(() => _busy = true);
     final en = context.language == AppLanguage.en;
     unawaited(Haptic.tap());
     try {
@@ -589,11 +628,18 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
           interpassSubject(english: en));
     } catch (e) {
       debugPrint('[interpass] share text failed: $e');
+      if (mounted && widget.session.isCurrent) {
+        _snack('ip-text-failed',
+            pl: 'Nie udało się udostępnić tekstu. Spróbuj ponownie.',
+            en: 'Could not share text. Try again.');
+      }
+    } finally {
+      if (mounted && widget.session.isCurrent) setState(() => _busy = false);
     }
   }
 
   Future<void> _sharePdf() async {
-    if (_busy) return;
+    if (_busy || !widget.session.isCurrent) return;
     final en = context.language == AppLanguage.en;
     setState(() => _busy = true);
     try {
@@ -620,15 +666,19 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
         ? context.tr(pl: 'Pomiary temperatury', en: 'Temperature readings')
         : '${context.tr(pl: 'Spoina', en: 'Weld')} ${_w.weldNo.trim()}';
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(title),
         actions: [
+          CalculationReportButton(
+              session: widget.session,
+              reportBuilder: () => interpassProtocolText(_w, _unit, en: en)),
           IconButton(
             key: const ValueKey('ip-share-text'),
             tooltip: context.tr(pl: 'Udostępnij tekst', en: 'Share as text'),
             constraints: const BoxConstraints(
                 minWidth: kMinTapTarget, minHeight: kMinTapTarget),
-            onPressed: _shareText,
+            onPressed: _busy ? null : _shareText,
             icon: const Icon(Icons.ios_share),
           ),
           IconButton(
@@ -641,11 +691,19 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
           ),
         ],
       ),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         key: const ValueKey('ip-edit-list'),
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
+          if (_saveFailureShown)
+            TextButton.icon(
+                key: const ValueKey('ip-save-retry'),
+                onPressed: _writeLatest,
+                icon: const Icon(Icons.sync_problem),
+                label: Text(context.tr(
+                    pl: 'Nie zapisano. Ponów zapis', en: 'Not saved. Retry'))),
           _StatusCard(
             assessment: a,
             en: en,
@@ -663,6 +721,7 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
           _shareButtons(),
           const SizedBox(height: 12),
           QuoteNotice(
+            adaptToDark: true,
             icon: Icons.gavel_outlined,
             text: interpassDisclaimer(en: en),
           ),
@@ -677,7 +736,7 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
         Expanded(
           child: Text(
             context.tr(pl: 'Jednostka', en: 'Unit'),
-            style: const TextStyle(color: kTextSec, fontSize: 13.5),
+            style: TextStyle(color: context.calcTextSec, fontSize: 13.5),
           ),
         ),
         SegmentedButton<InterpassUnit>(
@@ -722,6 +781,7 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
 
   Widget _weldSection(bool en) {
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('ip-weld'),
       title: context.tr(pl: 'Spoina', en: 'Weld'),
       subtitle: context.tr(
@@ -792,6 +852,7 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
     final l = _w.limits;
     final minUnset = l.interpassMinUnset;
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('ip-limits'),
       title: context.tr(pl: 'Limity z WPS', en: 'WPS limits'),
       subtitle: interpassBoundaryNote(en: en),
@@ -854,13 +915,12 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: FieldCaption(
-            label: context.tr(pl: 'Liczba ściegów spoiny', en: 'Number of passes'),
+            label:
+                context.tr(pl: 'Liczba ściegów spoiny', en: 'Number of passes'),
             helper: context.tr(
-              pl:
-                  'Bez niej werdykt nie będzie zielony — nie wiadomo, '
+              pl: 'Bez niej werdykt nie będzie zielony — nie wiadomo, '
                   'czy każdy ścieg ma pomiar.',
-              en:
-                  'Without it the verdict cannot turn green — nobody '
+              en: 'Without it the verdict cannot turn green — nobody '
                   'can tell whether every pass has a reading.',
             ),
             builder: (fieldLabel, fieldHelper) => TextField(
@@ -881,7 +941,7 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
         ),
         Text(
           context.tr(pl: 'Metoda pomiaru', en: 'Measuring method'),
-          style: const TextStyle(color: kTextSec, fontSize: 13),
+          style: TextStyle(color: context.calcTextSec, fontSize: 13),
         ),
         const SizedBox(height: 6),
         Wrap(
@@ -906,7 +966,8 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
         Text(
           interpassMethodNote(_w.method, en: en),
           key: const ValueKey('ip-method-note'),
-          style: const TextStyle(color: kTextMut, fontSize: 12.5, height: 1.4),
+          style: TextStyle(
+              color: context.calcTextMut, fontSize: 12.5, height: 1.4),
         ),
       ],
     );
@@ -915,6 +976,7 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
   Widget _readingsSection(InterpassAssessment a, bool en) {
     final chrono = a.chrono;
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('ip-readings'),
       title: context.tr(
           pl: 'Pomiary (${chrono.length})', en: 'Readings (${chrono.length})'),
@@ -927,8 +989,10 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
                 en: 'No readings — without them the verdict cannot turn '
                     'green.'),
             key: const ValueKey('ip-readings-empty'),
-            style: const TextStyle(
-                color: kWarn, fontSize: 13, fontWeight: FontWeight.w600),
+            style: TextStyle(
+                color: context.calcWarn,
+                fontSize: 13,
+                fontWeight: FontWeight.w600),
           ),
         for (final (i, r) in chrono.indexed)
           _ReadingRow(
@@ -951,6 +1015,7 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
     final future = interpassAtInFuture(at, now);
     final pass = _passNo(_mPass.text);
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('ip-add'),
       title: context.tr(pl: 'Nowy pomiar', en: 'New reading'),
       children: [
@@ -969,7 +1034,8 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
             ),
             Expanded(
               child: FieldCaption(
-                label: context.tr(pl: 'Przed ściegiem nr', en: 'Before pass no.'),
+                label:
+                    context.tr(pl: 'Przed ściegiem nr', en: 'Before pass no.'),
                 helper: pass == null ? null : interpassPassLabel(pass, en: en),
                 builder: (fieldLabel, fieldHelper) => TextField(
                   key: const ValueKey('ip-m-pass'),
@@ -1014,7 +1080,7 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
               errorText: _tempError(_mTemp.text),
               errorMaxLines: 2,
             ),
-            onChanged: (_) => setState(() {}),
+            onChanged: (_) => setState(() => _converted = null),
           ),
         ),
         if (_crayon) ...[
@@ -1077,7 +1143,7 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
                             'its latest past occurrence.'),
                 key: const ValueKey('ip-m-at'),
                 style: TextStyle(
-                    color: future ? kFail : kTextSec,
+                    color: future ? context.calcFail : context.calcTextSec,
                     fontSize: 12.5,
                     fontWeight: future ? FontWeight.w700 : null),
               ),
@@ -1101,8 +1167,10 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
                 pl: 'Chwila w przyszłości — popraw datę lub godzinę.',
                 en: 'That time is in the future — fix the date or time.'),
             key: const ValueKey('ip-m-future'),
-            style: const TextStyle(
-                color: kFail, fontSize: 12.5, fontWeight: FontWeight.w700),
+            style: TextStyle(
+                color: context.calcFail,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700),
           ),
         const SizedBox(height: 10),
         FieldCaption(
@@ -1118,6 +1186,15 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
           ),
         ),
         const SizedBox(height: 12),
+        if (_invalidLimit)
+          QuoteNotice(
+              adaptToDark: true,
+              key: const ValueKey('ip-fix-limits'),
+              color: context.calcFail,
+              icon: Icons.error_outline,
+              text: context.tr(
+                  pl: 'Popraw limity WPS lub liczbę ściegów. Protokół zawiera ostatnie poprawne dane.',
+                  en: 'Correct the WPS limits or pass count. The record uses the last valid entries.')),
         FilledButton.icon(
           key: const ValueKey('ip-m-add'),
           style: FilledButton.styleFrom(minimumSize: const Size(0, 60)),
@@ -1134,6 +1211,7 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
 
   Widget _rulesSection(bool en) {
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('ip-rules'),
       title: context.tr(
           pl: 'Miejsce pomiaru i źródła', en: 'Where to measure — sources'),
@@ -1145,8 +1223,8 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Text('• $t',
-                style:
-                    const TextStyle(fontSize: 12.5, color: kText, height: 1.4)),
+                style: TextStyle(
+                    fontSize: 12.5, color: context.calcText, height: 1.4)),
           ),
         const SizedBox(height: 4),
         for (final s in kInterpassSources)
@@ -1154,8 +1232,8 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
             padding: const EdgeInsets.only(bottom: 6),
             child: Text(
               '— ${s.label(en: en)}',
-              style:
-                  const TextStyle(fontSize: 11.5, color: kTextMut, height: 1.4),
+              style: TextStyle(
+                  fontSize: 11.5, color: context.calcTextMut, height: 1.4),
             ),
           ),
       ],
@@ -1170,7 +1248,7 @@ class _InterpassWeldPageState extends State<_OwnedInterpassWeldPage> {
             key: const ValueKey('ip-share-text-btn'),
             style: OutlinedButton.styleFrom(
                 minimumSize: const Size(0, kMinTapTarget)),
-            onPressed: _shareText,
+            onPressed: _busy ? null : _shareText,
             icon: const Icon(Icons.ios_share),
             label: Text(context.tr(pl: 'Tekst', en: 'Text')),
           ),
@@ -1209,7 +1287,7 @@ class _StatusCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final a = assessment;
-    final color = interpassStatusColor(a);
+    final color = interpassStatusColor(context, a);
     final blockers = interpassBlockers(a, en: en);
     final superseded = a.supersededOutOfLimits.length;
     final minNote = interpassMinUnsetNote(a, unit, en: en);
@@ -1250,8 +1328,10 @@ class _StatusCard extends StatelessWidget {
                     const SizedBox(height: 6),
                     for (final b in blockers)
                       Text('• $b',
-                          style: const TextStyle(
-                              color: kText, fontSize: 13, height: 1.35)),
+                          style: TextStyle(
+                              color: context.calcText,
+                              fontSize: 13,
+                              height: 1.35)),
                   ],
                   if (superseded > 0) ...[
                     const SizedBox(height: 6),
@@ -1264,8 +1344,10 @@ class _StatusCard extends StatelessWidget {
                               'pomiarem przed tym samym ściegiem: '
                               '$superseded — zostają w protokole.',
                       key: const ValueKey('ip-status-superseded'),
-                      style: const TextStyle(
-                          color: kTextSec, fontSize: 12.5, height: 1.3),
+                      style: TextStyle(
+                          color: context.calcTextSec,
+                          fontSize: 12.5,
+                          height: 1.3),
                     ),
                   ],
                   if (minNote != null) ...[
@@ -1275,8 +1357,8 @@ class _StatusCard extends StatelessWidget {
                       key: const ValueKey('ip-status-nomin'),
                       style: TextStyle(
                           color: a.belowPreheatUnchecked.isEmpty
-                              ? kTextSec
-                              : kWarn,
+                              ? context.calcTextSec
+                              : context.calcWarn,
                           fontSize: 12.5,
                           height: 1.3,
                           fontWeight: a.belowPreheatUnchecked.isEmpty
@@ -1332,12 +1414,12 @@ class _ReadingRow extends StatelessWidget {
     final check = a.checkOf(r);
     final decisive = a.isDecisive(r);
     final base = switch (check) {
-      InterpassCheck.ok => kPass,
-      InterpassCheck.low || InterpassCheck.high => kFail,
-      InterpassCheck.unconfirmed => kWarn,
-      InterpassCheck.noLimit => kTextSec,
+      InterpassCheck.ok => context.calcPass,
+      InterpassCheck.low || InterpassCheck.high => context.calcFail,
+      InterpassCheck.unconfirmed => context.calcWarn,
+      InterpassCheck.noLimit => context.calcTextSec,
     };
-    final color = decisive ? base : kTextMut;
+    final color = decisive ? base : context.calcTextMut;
     final head = [
       '${en ? 'Pass' : 'Ścieg'} ${r.pass}',
       interpassReadingValue(r, unit, en: en),
@@ -1353,7 +1435,7 @@ class _ReadingRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Material(
-        color: kBg,
+        color: context.calcBg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
           side: BorderSide(color: color.withValues(alpha: 0.6)),
@@ -1371,15 +1453,19 @@ class _ReadingRow extends StatelessWidget {
                     Text(head,
                         key: ValueKey('ip-r-head-$index'),
                         style: TextStyle(
-                            color: color == kTextSec ? kText : color,
+                            color: color == context.calcTextSec
+                                ? context.calcText
+                                : color,
                             fontSize: 14,
                             fontWeight: FontWeight.w700,
                             decoration:
                                 decisive ? null : TextDecoration.lineThrough)),
                     const SizedBox(height: 2),
                     Text(sub,
-                        style: const TextStyle(
-                            color: kTextSec, fontSize: 12.5, height: 1.3)),
+                        style: TextStyle(
+                            color: context.calcTextSec,
+                            fontSize: 12.5,
+                            height: 1.3)),
                   ],
                 ),
               ),
@@ -1389,7 +1475,7 @@ class _ReadingRow extends StatelessWidget {
                 constraints: const BoxConstraints(
                     minWidth: kMinTapTarget, minHeight: kMinTapTarget),
                 onPressed: onDelete,
-                icon: const Icon(Icons.delete_outline, color: kTextSec),
+                icon: Icon(Icons.delete_outline, color: context.calcTextSec),
               ),
             ],
           ),
@@ -1421,13 +1507,13 @@ class _PickButton extends StatelessWidget {
         minimumSize: const Size(0, 56),
         alignment: Alignment.centerLeft,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        foregroundColor: kText,
-        side: const BorderSide(color: kBorder),
+        foregroundColor: context.calcText,
+        side: BorderSide(color: context.calcBorder),
       ),
       onPressed: onTap,
       child: Row(
         children: [
-          Icon(icon, size: 20, color: kTextSec),
+          Icon(icon, size: 20, color: context.calcTextSec),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -1435,7 +1521,8 @@ class _PickButton extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(label,
-                    style: const TextStyle(fontSize: 11.5, color: kTextMut)),
+                    style:
+                        TextStyle(fontSize: 11.5, color: context.calcTextMut)),
                 Text(value,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -1517,17 +1604,18 @@ class _JournalPickerState extends State<_JournalPicker> {
                     return ListTile(
                       key: ValueKey('ip-journal-${e.id}'),
                       minVerticalPadding: 10,
-                      leading: const Icon(Icons.adjust, color: kArc),
+                      leading: Icon(Icons.adjust, color: context.calcArc),
                       title: Text(
                           e.weldNo.trim().isEmpty ? '—' : e.weldNo.trim(),
-                          style: const TextStyle(
-                              color: kText, fontWeight: FontWeight.w700)),
+                          style: TextStyle(
+                              color: context.calcText,
+                              fontWeight: FontWeight.w700)),
                       subtitle: sub.isEmpty
                           ? null
                           : Text(sub,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: kTextSec)),
+                              style: TextStyle(color: context.calcTextSec)),
                       onTap: () => Navigator.pop(context, e),
                     );
                   },

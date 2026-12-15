@@ -14,6 +14,10 @@ extension CalculationTheme on BuildContext {
   Color get calcTextMut => _dark?.onSurfaceVariant ?? kTextMut;
   Color get calcBorder => _dark?.outlineVariant ?? kBorder;
   Color get calcBg => _dark?.surface ?? kBg;
+  Color get calcCard => _dark?.surfaceContainerLow ?? kCard;
+  Color get calcPass => _dark == null ? kPass : const Color(0xff92e2b1);
+  Color get calcWarn => _dark == null ? kWarn : const Color(0xffffd18b);
+  Color get calcFail => _dark == null ? kFail : const Color(0xffffa69c);
   Color get calcArc => _dark == null ? kArc : const Color(0xFF8EE6D7);
 }
 

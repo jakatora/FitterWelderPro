@@ -2,6 +2,7 @@
 // podgląd raportu, udostępnienie tekstem / PDF, usunięcie wpisu.
 
 import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/workshop_calculation.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -68,9 +69,9 @@ class _WeatherHistoryViewState extends State<WeatherHistoryView> {
   bool get _en => context.language == AppLanguage.en;
 
   (Color, IconData) _look(WeatherVerdict v) => switch (v) {
-        WeatherVerdict.go => (kPass, Icons.check_circle_outline),
-        WeatherVerdict.conditional => (kWarn, Icons.rule),
-        WeatherVerdict.noGo => (kFail, Icons.block),
+        WeatherVerdict.go => (context.calcPass, Icons.check_circle_outline),
+        WeatherVerdict.conditional => (context.calcWarn, Icons.rule),
+        WeatherVerdict.noGo => (context.calcFail, Icons.block),
       };
 
   String _summary(WeatherCheckRecord r) {
@@ -102,7 +103,7 @@ class _WeatherHistoryViewState extends State<WeatherHistoryView> {
               key: const ValueKey('wx-rec-delete-confirm'),
               onPressed: () => Navigator.of(ctx).pop(true),
               child: Text(context.tr(pl: 'Usuń', en: 'Delete'),
-                  style: const TextStyle(color: kFail)),
+                  style: TextStyle(color: context.calcFail)),
             ),
           ],
         ),
@@ -134,6 +135,8 @@ class _WeatherHistoryViewState extends State<WeatherHistoryView> {
   Future<void> _open(WeatherCheckRecord r) async {
     if (!widget.session.isCurrent) return;
     final en = _en;
+    var busy = false;
+    var failed = false;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -152,52 +155,77 @@ class _WeatherHistoryViewState extends State<WeatherHistoryView> {
               children: [
                 SelectableText(
                   weatherCheckText(r, english: en),
-                  style:
-                      const TextStyle(fontSize: 13, color: kText, height: 1.4),
+                  style: TextStyle(
+                      fontSize: 13, color: context.calcText, height: 1.4),
                 ),
                 const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    OutlinedButton.icon(
-                      key: const ValueKey('wx-rec-share-text'),
-                      onPressed: () {
-                        if (!widget.session.isCurrent) return;
-                        widget.shareText(weatherCheckText(r, english: en),
+                StatefulBuilder(builder: (dialog, update) {
+                  Future<void> share(bool pdf) async {
+                    if (!mounted || busy || !widget.session.isCurrent) return;
+                    update(() {
+                      busy = true;
+                      failed = false;
+                    });
+                    var error = false;
+                    try {
+                      if (pdf) {
+                        await widget.sharePdf(r, en);
+                      } else {
+                        await widget.shareText(weatherCheckText(r, english: en),
                             weatherCheckSubject(english: en));
-                      },
-                      icon: const Icon(Icons.ios_share),
-                      label: Text(context.tr(pl: 'Tekst', en: 'Text')),
-                    ),
-                    OutlinedButton.icon(
-                      key: const ValueKey('wx-rec-share-pdf'),
-                      onPressed: () async {
-                        if (!widget.session.isCurrent) return;
-                        try {
-                          await widget.sharePdf(r, en);
-                        } catch (e) {
-                          debugPrint('[weather] pdf export failed: $e');
-                        }
-                      },
-                      icon: const Icon(Icons.picture_as_pdf_outlined),
-                      label: const Text('PDF'),
-                    ),
-                    TextButton.icon(
-                      key: const ValueKey('wx-rec-delete'),
-                      style: TextButton.styleFrom(
-                          foregroundColor: kFail,
-                          minimumSize: const Size(0, kMinTapTarget)),
-                      onPressed: () {
-                        if (!widget.session.isCurrent) return;
-                        Navigator.of(ctx).pop();
-                        unawaited(_delete(r));
-                      },
-                      icon: const Icon(Icons.delete_outline),
-                      label: Text(context.tr(pl: 'Usuń', en: 'Delete')),
-                    ),
-                  ],
-                ),
+                      }
+                    } catch (_) {
+                      error = true;
+                    }
+                    if (dialog.mounted && mounted && widget.session.isCurrent) {
+                      update(() {
+                        busy = false;
+                        failed = error;
+                      });
+                    }
+                  }
+
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        key: const ValueKey('wx-rec-share-text'),
+                        onPressed: busy ? null : () => share(false),
+                        icon: const Icon(Icons.ios_share),
+                        label: Text(context.tr(pl: 'Tekst', en: 'Text')),
+                      ),
+                      OutlinedButton.icon(
+                        key: const ValueKey('wx-rec-share-pdf'),
+                        onPressed: busy ? null : () => share(true),
+                        icon: const Icon(Icons.picture_as_pdf_outlined),
+                        label: const Text('PDF'),
+                      ),
+                      TextButton.icon(
+                        key: const ValueKey('wx-rec-delete'),
+                        style: TextButton.styleFrom(
+                            foregroundColor: context.calcFail,
+                            minimumSize: const Size(0, kMinTapTarget)),
+                        onPressed: busy
+                            ? null
+                            : () {
+                                if (!widget.session.isCurrent) return;
+                                Navigator.of(ctx).pop();
+                                unawaited(_delete(r));
+                              },
+                        icon: const Icon(Icons.delete_outline),
+                        label: Text(context.tr(pl: 'Usuń', en: 'Delete')),
+                      ),
+                      if (failed)
+                        Text(
+                            context.tr(
+                                pl: 'Nie udało się udostępnić pomiaru. Spróbuj ponownie.',
+                                en: 'Could not share the check. Try again.'),
+                            key: const ValueKey('wx-record-share-error'),
+                            style: TextStyle(color: context.calcFail)),
+                    ],
+                  );
+                }),
               ],
             ),
           ),
@@ -210,66 +238,70 @@ class _WeatherHistoryViewState extends State<WeatherHistoryView> {
   Widget build(BuildContext context) {
     final records = _records;
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(context.tr(pl: 'Historia pomiarów', en: 'Check history')),
       ),
-      body: WorkspaceBody(child: records == null
-          ? const Center(child: CircularProgressIndicator(color: kArc))
-          : ListView(
-              key: const ValueKey('wx-history-list'),
-              padding: EdgeInsets.fromLTRB(
-                  12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
-              children: [
-                if (_skipped != 0)
-                  QuoteNotice(
-                    key: const ValueKey('wx-history-skipped'),
-                    color: kFail,
-                    icon: Icons.report_problem_outlined,
-                    text: _skipped < 0
-                        ? context.tr(
-                            pl: 'Zapis historii jest nieczytelny. Przy '
-                                'następnym zapisie jego kopia trafi pod '
-                                '„${WeatherCheckStore.corruptHistoryKey}”.',
-                            en: 'The saved history is unreadable. On the next '
-                                'save a copy is kept under '
-                                '“${WeatherCheckStore.corruptHistoryKey}”.')
-                        : context.tr(
-                            pl: '$_skipped wpisów pominięto (uszkodzone). '
-                                'Przy następnym zapisie kopia całego zapisu '
-                                'trafi pod „${WeatherCheckStore.corruptHistoryKey}”.',
-                            en: '$_skipped entries skipped (damaged). On the '
-                                'next save a copy of the whole record is kept '
-                                'under “${WeatherCheckStore.corruptHistoryKey}”.'),
-                  ),
-                if (records.length >= WeatherCheckStore.warnRecords)
-                  QuoteNotice(
-                    key: const ValueKey('wx-history-limit'),
-                    text: context.tr(
-                        pl: 'Historia: ${records.length} z '
-                            '${WeatherCheckStore.maxRecords} wpisów. Po '
-                            'przekroczeniu limitu najstarsze są usuwane — '
-                            'udostępnij (PDF/tekst) te, które trzeba zachować.',
-                        en: 'History: ${records.length} of '
-                            '${WeatherCheckStore.maxRecords} entries. Beyond '
-                            'the limit the oldest are removed — share (PDF/'
-                            'text) the ones you must keep.'),
-                  ),
-                if (records.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(
-                      context.tr(
-                          pl: 'Brak zapisanych pomiarów. Zapisz pomiar na '
-                              'ekranie „Warunki do spawania”.',
-                          en: 'No saved checks yet. Save one on the '
-                              '“Welding conditions” screen.'),
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: kTextSec),
-                    ),
-                  ),
-                for (final r in records) _tile(r),
-              ],
-            )),
+      body: WorkspaceBody(
+          child: records == null
+              ? Center(child: CircularProgressIndicator(color: context.calcArc))
+              : ListView(
+                  key: const ValueKey('wx-history-list'),
+                  padding: EdgeInsets.fromLTRB(12, 12, 12,
+                      24 + MediaQuery.viewPaddingOf(context).bottom),
+                  children: [
+                    if (_skipped != 0)
+                      QuoteNotice(
+                        adaptToDark: true,
+                        key: const ValueKey('wx-history-skipped'),
+                        color: context.calcFail,
+                        icon: Icons.report_problem_outlined,
+                        text: _skipped < 0
+                            ? context.tr(
+                                pl: 'Zapis historii jest nieczytelny. Przy '
+                                    'następnym zapisie jego kopia trafi pod '
+                                    '„${WeatherCheckStore.corruptHistoryKey}”.',
+                                en: 'The saved history is unreadable. On the next '
+                                    'save a copy is kept under '
+                                    '“${WeatherCheckStore.corruptHistoryKey}”.')
+                            : context.tr(
+                                pl: '$_skipped wpisów pominięto (uszkodzone). '
+                                    'Przy następnym zapisie kopia całego zapisu '
+                                    'trafi pod „${WeatherCheckStore.corruptHistoryKey}”.',
+                                en: '$_skipped entries skipped (damaged). On the '
+                                    'next save a copy of the whole record is kept '
+                                    'under “${WeatherCheckStore.corruptHistoryKey}”.'),
+                      ),
+                    if (records.length >= WeatherCheckStore.warnRecords)
+                      QuoteNotice(
+                        adaptToDark: true,
+                        key: const ValueKey('wx-history-limit'),
+                        text: context.tr(
+                            pl: 'Historia: ${records.length} z '
+                                '${WeatherCheckStore.maxRecords} wpisów. Po '
+                                'przekroczeniu limitu najstarsze są usuwane — '
+                                'udostępnij (PDF/tekst) te, które trzeba zachować.',
+                            en: 'History: ${records.length} of '
+                                '${WeatherCheckStore.maxRecords} entries. Beyond '
+                                'the limit the oldest are removed — share (PDF/'
+                                'text) the ones you must keep.'),
+                      ),
+                    if (records.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          context.tr(
+                              pl: 'Brak zapisanych pomiarów. Zapisz pomiar na '
+                                  'ekranie „Warunki do spawania”.',
+                              en: 'No saved checks yet. Save one on the '
+                                  '“Welding conditions” screen.'),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: context.calcTextSec),
+                        ),
+                      ),
+                    for (final r in records) _tile(r),
+                  ],
+                )),
     );
   }
 
@@ -285,7 +317,8 @@ class _WeatherHistoryViewState extends State<WeatherHistoryView> {
         title: Text(
           '${weatherStamp(r.takenAt)}'
           '${r.place.isEmpty ? '' : ' · ${r.place}'}',
-          style: const TextStyle(color: kText, fontWeight: FontWeight.w600),
+          style:
+              TextStyle(color: context.calcText, fontWeight: FontWeight.w600),
         ),
         subtitle: Text.rich(
           TextSpan(children: [
@@ -299,11 +332,11 @@ class _WeatherHistoryViewState extends State<WeatherHistoryView> {
                         'werdykt',
                     en: '\nRebuilt with a different rules version — the saved '
                         'verdict governs'),
-                style: const TextStyle(color: kWarn),
+                style: TextStyle(color: context.calcWarn),
               ),
           ]),
           key: mismatch ? ValueKey('wx-record-mismatch-${r.id}') : null,
-          style: const TextStyle(color: kTextSec, height: 1.35),
+          style: TextStyle(color: context.calcTextSec, height: 1.35),
         ),
         isThreeLine: true,
         onTap: () => _open(r),

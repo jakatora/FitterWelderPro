@@ -8,6 +8,7 @@
 // więc ekran go nie przypisuje normie.
 
 import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/workshop_calculation.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -32,7 +33,6 @@ class CoolingTimePage extends StatefulWidget {
 }
 
 class _CoolingTimePageState extends State<CoolingTimePage> {
-
   // Q ≈ 1 kJ/mm, T0 100 °C, blacha 20 mm, ścieg wypełniający czołowej —
   // typowy punkt wyjścia dla S690; okno 5–15 s to tylko przykład.
   final _q = TextEditingController(text: '1,0');
@@ -139,8 +139,8 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
   Widget _caption(String text) => Padding(
         padding: const EdgeInsets.only(top: 6),
         child: Text(text,
-            style:
-                const TextStyle(fontSize: 12, color: kTextMut, height: 1.35)),
+            style: TextStyle(
+                fontSize: 12, color: context.calcTextMut, height: 1.35)),
       );
 
   @override
@@ -183,9 +183,19 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
 
     return Scaffold(
       appBar: workshopAppBar(context,
+          actions: [
+            CalculationReportButton(
+                reportBuilder: r == null ||
+                        checkT85Window(r.t85MinS, r.t85MaxS,
+                                min: wMin, max: wMax) ==
+                            T85Verdict.invalidWindow
+                    ? null
+                    : () => _report(r, wMin, wMax))
+          ],
           title: Text(
               context.tr(pl: 'Czas stygnięcia t8/5', en: 'Cooling time t8/5'))),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         key: const ValueKey('cool-list'),
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -195,7 +205,8 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
           _windowSection(),
           if (r == null)
             QuoteNotice(
-              color: kFail,
+              adaptToDark: true,
+              color: context.calcFail,
               icon: Icons.error_outline,
               text: problems.join('\n'),
             )
@@ -214,6 +225,7 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
 
   Widget _energySection(double? q) {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Energia liniowa Q', en: 'Heat input Q'),
       subtitle: context.tr(
           pl: 'Q wg EN 1011-1 — z k procesu: Q = k·U·I·60/(v·1000). Energia łuku '
@@ -281,6 +293,7 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
 
   Widget _jointSection() {
     return QuoteSection(
+      adaptToDark: true,
       title:
           context.tr(pl: 'Złącze i temperatura', en: 'Joint and temperature'),
       children: [
@@ -299,7 +312,7 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
         ),
         const SizedBox(height: 14),
         Text(context.tr(pl: 'Rodzaj spoiny', en: 'Type of weld'),
-            style: const TextStyle(color: kTextSec, fontSize: 13)),
+            style: TextStyle(color: context.calcTextSec, fontSize: 13)),
         const SizedBox(height: 6),
         Wrap(
           spacing: 6,
@@ -323,6 +336,7 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
 
   Widget _windowSection() {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Okno t8/5', en: 't8/5 window'),
       subtitle: context.tr(
           pl: 'Z WPS albo zaleceń producenta stali. Wystarczy jedna granica.',
@@ -383,10 +397,50 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
       : context.tr(
           pl: 'przepływ 2D (cienka blacha)', en: '2D flow (thin plate)');
 
+  String _boundary(double v) =>
+      v == double.tryParse(v.toStringAsFixed(1)) ? _n(v) : _exact(v);
+
   String _windowText(double? wMin, double? wMax) {
-    if (wMin != null && wMax != null) return '${_n(wMin)}–${_n(wMax)} s';
-    if (wMin != null) return '≥ ${_n(wMin)} s';
-    return '≤ ${_n(wMax!)} s';
+    if (wMin != null && wMax != null) {
+      return '${_boundary(wMin)}–${_boundary(wMax)} s';
+    }
+    if (wMin != null) return '≥ ${_boundary(wMin)} s';
+    return '≤ ${_boundary(wMax!)} s';
+  }
+
+  String _exact(double v) {
+    final s = v.toString().replaceFirst(RegExp(r'\.0$'), '');
+    return _en ? s : s.replaceAll('.', ',');
+  }
+
+  String _report(CoolingTimeResult r, double? min, double? max) {
+    final verdict = checkT85Window(r.t85MinS, r.t85MaxS, min: min, max: max);
+    final status = switch (verdict) {
+      T85Verdict.inWindow => context.tr(pl: 'W oknie', en: 'Within window'),
+      T85Verdict.partly =>
+        context.tr(pl: 'Częściowo poza oknem', en: 'Partly outside'),
+      T85Verdict.tooShort => context.tr(pl: 'Za krótko', en: 'Too short'),
+      T85Verdict.tooLong => context.tr(pl: 'Za długo', en: 'Too long'),
+      _ => context.tr(pl: 'Bez oceny', en: 'No assessment'),
+    };
+    return [
+      context.tr(
+          pl: 'Czas stygnięcia 800–500 °C', en: 'Cooling time 800–500 °C'),
+      't8/5 = ${_tText(r.t85MinS, r.t85MaxS)} s · $status',
+      if (min != null || max != null)
+        context.tr(
+            pl: 'Okno · ${_windowText(min, max)}',
+            en: 'Window · ${_windowText(min, max)}'),
+      '${_shapeLabel(r.shape)} · ${_flowText(r.flow)}',
+      'Q = ${_exact(r.heatInputKjMm)} kJ/mm',
+      if (_fromParams)
+        '${_process.euLabel} · k = ${_n(_process.thermalEfficiency)} · ${_exact(_parse(_u)!)} V · ${_exact(_parse(_i)!)} A · ${_exact(_parse(_v)!)} mm/min',
+      'T0 = ${_exact(r.preheatC)} °C · d = ${_exact(r.thicknessMm)} mm',
+      'd_t = ${_n(r.transitionThicknessMm)} mm',
+      context.tr(
+          pl: 'Szacunek wg EN 1011-2:2001, zał. D. Sprawdź wartości i okno z WPS oraz kartą stali.',
+          en: 'Estimate per EN 1011-2:2001 Annex D. Verify inputs and window against the WPS and steel datasheet.'),
+    ].join('\n');
   }
 
   Widget _resultSection(CoolingTimeResult r, double? wMin, double? wMax) {
@@ -397,9 +451,11 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
         ? '$fName = ${_n(fLo, 2)}'
         : '$fName = ${_n(fLo, 2)}–${_n(fHi, 2)}';
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Wynik', en: 'Result'),
       children: [
         Readout(
+          adaptiveSurface: true,
           key: const ValueKey('cool-result'),
           label: 't8/5',
           value: _tText(r.t85MinS, r.t85MaxS),
@@ -430,8 +486,8 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
 
   Widget _verdictNotice(
       T85Verdict v, CoolingTimeResult r, double? wMin, double? wMax) {
-    final lo = wMin == null ? '—' : _n(wMin);
-    final hi = wMax == null ? '—' : _n(wMax);
+    final lo = wMin == null ? '—' : _boundary(wMin);
+    final hi = wMax == null ? '—' : _boundary(wMax);
     // Przy granicy wynik z 1 miejscem („5,0 s”) wyglądałby jak sprzeczność
     // z werdyktem „poniżej 5,0 s” — w werdykcie 2 miejsca.
     final t2 = (r.t85MaxS - r.t85MinS).abs() < 0.005
@@ -439,7 +495,7 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
         : '${_n(r.t85MinS, 2)}–${_n(r.t85MaxS, 2)}';
     final (Color color, IconData icon, String text) = switch (v) {
       T85Verdict.notSet => (
-          kTextSec,
+          context.calcTextSec,
           Icons.info_outline,
           context.tr(
               pl: 'Wpisz okno t8/5 z WPS lub od producenta stali, żeby '
@@ -448,21 +504,21 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
                   'get a verdict and a hint.'),
         ),
       T85Verdict.invalidWindow => (
-          kFail,
+          context.calcFail,
           Icons.error_outline,
           context.tr(
               pl: 'Okno t8/5: wpisz liczby > 0, min nie większe niż max.',
               en: 't8/5 window: enter numbers > 0, min not above max.'),
         ),
       T85Verdict.inWindow => (
-          kPass,
+          context.calcPass,
           Icons.check_circle_outline,
           context.tr(
               pl: 'W oknie ${_windowText(wMin, wMax)}.',
               en: 'Within the ${_windowText(wMin, wMax)} window.'),
         ),
       T85Verdict.tooShort => (
-          kFail,
+          context.calcFail,
           Icons.ac_unit,
           context.tr(
               pl: 'Za krótko — $t2 s, poniżej $lo s. Stygnie za szybko: '
@@ -471,7 +527,7 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
                   'a hard, brittle HAZ. Raise Q or T0.'),
         ),
       T85Verdict.tooLong => (
-          kFail,
+          context.calcFail,
           Icons.local_fire_department_outlined,
           context.tr(
               pl: 'Za długo — $t2 s, powyżej $hi s. Stygnie za wolno: '
@@ -480,7 +536,7 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
                   'HAZ toughness and strength. Lower Q or T0.'),
         ),
       T85Verdict.partly => (
-          kWarn,
+          context.calcWarn,
           Icons.warning_amber_outlined,
           context.tr(
               pl: 'Częściowo poza oknem ${_windowText(wMin, wMax)}: dla tej '
@@ -495,7 +551,8 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
     };
     return KeyedSubtree(
       key: ValueKey('cool-verdict-${v.name}'),
-      child: QuoteNotice(color: color, icon: icon, text: text),
+      child:
+          QuoteNotice(adaptToDark: true, color: color, icon: icon, text: text),
     );
   }
 
@@ -509,15 +566,16 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
             children: [
               Expanded(
                   child: Text(k,
-                      style: const TextStyle(fontSize: 13.5, color: kTextSec))),
+                      style: TextStyle(
+                          fontSize: 13.5, color: context.calcTextSec))),
               const SizedBox(width: 8),
               Flexible(
                 child: Text(v,
                     textAlign: TextAlign.right,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: kText,
+                        color: context.calcText,
                         fontFeatures: [FontFeature.tabularFigures()])),
               ),
             ],
@@ -527,24 +585,27 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
 
   // ── Podpowiedź odwrotna ────────────────────────────────────────────────
 
-  String _rangeText(List<SolvedRange> ranges, String unit, int decimals,
-      {required double searchMin, required double searchMax}) {
-    String one(SolvedRange s) {
-      if (s.clippedLow && s.clippedHigh) {
-        return context.tr(
-            pl: 'cały sprawdzony zakres ${_n(searchMin, decimals)}–${_n(searchMax, decimals)} $unit',
-            en: 'the whole checked range ${_n(searchMin, decimals)}–${_n(searchMax, decimals)} $unit');
-      }
-      if (s.clippedLow) return '≤ ${_n(s.max, decimals)} $unit';
-      if (s.clippedHigh) {
-        return context.tr(
-            pl: '≥ ${_n(s.min, decimals)} $unit (sprawdzone do ${_n(searchMax, decimals)})',
-            en: '≥ ${_n(s.min, decimals)} $unit (checked up to ${_n(searchMax, decimals)})');
-      }
-      return '${_n(s.min, decimals)}–${_n(s.max, decimals)} $unit';
-    }
+  String _rangeText(List<SolvedRange> ranges, String unit, int decimals) {
+    return ranges
+        .map((s) => _bounded(s.min, s.max, unit, decimals))
+        .join(context.tr(pl: ' albo ', en: ' or '));
+  }
 
-    return ranges.map(one).join(context.tr(pl: ' albo ', en: ' or '));
+  // Round toward the interior. Nearest rounding can put both displayed
+  // endpoints outside the calculated interval. Do not extrapolate past
+  // the finite search domain.
+  String _bounded(double lo, double hi, String unit, int decimals) {
+    for (var precision = decimals; precision <= 6; precision++) {
+      final scale = math.pow(10, precision).toDouble();
+      final a = (lo * scale).ceilToDouble() / scale;
+      final b = (hi * scale).floorToDouble() / scale;
+      if (a > b) continue;
+      if (a == b) return '${_n(a, precision)} $unit';
+      return '${_n(a, precision)}–${_n(b, precision)} $unit';
+    }
+    return context.tr(
+        pl: 'Bardzo wąski zakres. Sprawdź dane w WPS.',
+        en: 'Very narrow range. Check the WPS.');
   }
 
   Widget _inverseSection(CoolingTimeResult r, double? wMin, double? wMax) {
@@ -578,10 +639,7 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
           final vSlow = travelSpeedForHeatInput(
               volts: u, amps: i, efficiency: k, heatInputKjMm: s.max);
           if (vFast == null || vSlow == null) return '';
-          if (s.clippedLow && s.clippedHigh) return '';
-          if (s.clippedLow) return '≥ ${_n(vSlow, 0)} mm/min';
-          if (s.clippedHigh) return '≤ ${_n(vFast, 0)} mm/min';
-          return '${_n(vSlow, 0)}–${_n(vFast, 0)} mm/min';
+          return _bounded(vSlow, vFast, 'mm/min', 0);
         }
 
         speedText = qRanges
@@ -595,19 +653,17 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
         pl: 'brak rozwiązania w sprawdzanym zakresie',
         en: 'no solution in the checked range');
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Jak trafić w okno', en: 'How to hit the window'),
       subtitle: context.tr(
-          pl: 'Każdy wiersz zmienia jeden parametr, pozostałe jak wyżej.',
-          en: 'Each line changes one parameter, the rest as above.'),
+          pl: 'Zakresy modelu dla zmiany jednego parametru. Sprawdź je z WPS.',
+          en: 'Model ranges when changing one input. Check against the WPS.'),
       children: [
         _kv(
           context.tr(
-              pl: 'Energia Q (T0 = ${_n(r.preheatC, 0)} °C)',
-              en: 'Heat input Q (T0 = ${_n(r.preheatC, 0)} °C)'),
-          qRanges.isEmpty
-              ? none
-              : _rangeText(qRanges, 'kJ/mm', 2,
-                  searchMin: kQSearchMinKjMm, searchMax: kQSearchMaxKjMm),
+              pl: 'Energia Q (T0 = ${_exact(r.preheatC)} °C)',
+              en: 'Heat input Q (T0 = ${_exact(r.preheatC)} °C)'),
+          qRanges.isEmpty ? none : _rangeText(qRanges, 'kJ/mm', 2),
         ),
         if (speedText != null && speedText.isNotEmpty)
           _kv(
@@ -620,10 +676,7 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
           context.tr(
               pl: 'Temperatura T0 (Q = ${_n(r.heatInputKjMm, 2)} kJ/mm)',
               en: 'Temperature T0 (Q = ${_n(r.heatInputKjMm, 2)} kJ/mm)'),
-          tRanges.isEmpty
-              ? none
-              : _rangeText(tRanges, '°C', 0,
-                  searchMin: kT0SearchMinC, searchMax: kT0SearchMaxC),
+          tRanges.isEmpty ? none : _rangeText(tRanges, '°C', 0),
         ),
         _caption(context.tr(
             pl: 'T0 nie niżej niż minimum podgrzewania z WPS (zimne pęknięcia, '
@@ -643,11 +696,12 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
         checkT85Window(r.t85MinS, r.t85MaxS, min: wMin, max: wMax) !=
             T85Verdict.invalidWindow;
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 't8/5 w funkcji Q', en: 't8/5 versus Q'),
       subtitle: context.tr(
-          pl: 'T0 = ${_n(r.preheatC, 0)} °C, d = ${_n(r.thicknessMm, 0)} mm. '
+          pl: 'T0 = ${_exact(r.preheatC)} °C, d = ${_exact(r.thicknessMm)} mm. '
               'Pas — okno t8/5, punkt — Twoje Q, kreska — przejście 3D/2D.',
-          en: 'T0 = ${_n(r.preheatC, 0)} °C, d = ${_n(r.thicknessMm, 0)} mm. '
+          en: 'T0 = ${_exact(r.preheatC)} °C, d = ${_exact(r.thicknessMm)} mm. '
               'Band — t8/5 window, dot — your Q, dashed line — 3D/2D switch.'),
       children: [
         CoolingTimeChart(
@@ -667,6 +721,7 @@ class _CoolingTimePageState extends State<CoolingTimePage> {
 
   Widget _disclaimer() {
     return QuoteNotice(
+      adaptToDark: true,
       text: context.tr(
           pl: 'Model uproszczony z EN 1011-2:2001 zał. D — szacunek, nie pomiar. '
               'Wiążą WPS/WPQR i zalecenia producenta stali; wynik nie zastępuje '
@@ -716,6 +771,7 @@ class CoolingTimeChart extends StatelessWidget {
           width: double.infinity,
           child: CustomPaint(
             painter: CoolingTimePainter(
+              dark: Theme.of(context).brightness == Brightness.dark,
               result: result,
               windowMin: windowMin,
               windowMax: windowMax,
@@ -737,6 +793,7 @@ class CoolingTimePainter extends CustomPainter {
     this.windowMax,
     this.decimalComma = true,
     this.textScale = 1,
+    this.dark = false,
   });
 
   final CoolingTimeResult result;
@@ -744,6 +801,7 @@ class CoolingTimePainter extends CustomPainter {
   final double? windowMax;
   final bool decimalComma;
   final double textScale;
+  final bool dark;
 
   /// „Ładna” górna granica osi (1; 2; 2,5; 5 × 10ⁿ) nie mniejsza niż [v].
   static double niceCeil(double v) {
@@ -759,7 +817,7 @@ class CoolingTimePainter extends CustomPainter {
                 : f <= 5
                     ? 5.0
                     : 10.0;
-    return n * e;
+    return (n * e).isFinite ? n * e : v;
   }
 
   /// Krok siatki (1; 2; 5 × 10ⁿ) nie mniejszy niż [v].
@@ -774,16 +832,17 @@ class CoolingTimePainter extends CustomPainter {
             : f <= 5
                 ? 5.0
                 : 10.0;
-    return n * e;
+    return (n * e).isFinite ? n * e : v;
   }
 
   /// Górna granica osi Q [kJ/mm]: co najmniej 2 i 1,6 × bieżące Q.
-  static double qTop(double q) =>
-      niceCeil(math.max(2.0, 1.6 * q)).clamp(0.5, kQSearchMaxKjMm).toDouble();
+  static double qTop(double q) => niceCeil(math.max(2.0, 1.6 * q));
 
   /// Górna granica osi t8/5 [s].
-  static double tTop(double t, double? wMax) =>
-      niceCeil(math.max(10.0, math.max(1.4 * t, 1.5 * (wMax ?? 0))));
+  static double tTop(double t, double? wMax) => niceCeil(math
+      .max(10.0, math.max(1.4 * t, 1.5 * (wMax ?? 0)))
+      .clamp(10.0, double.maxFinite)
+      .toDouble());
 
   CoolingTimeResult? _at(double q) => coolingTime(
       heatInputKjMm: q,
@@ -803,20 +862,21 @@ class CoolingTimePainter extends CustomPainter {
     if (plot.width <= 10 || plot.height <= 10) return;
 
     final xMax = qTop(result.heatInputKjMm);
-    final yMax = tTop(result.t85MaxS, windowMax);
+    final yMax = tTop(result.t85MaxS, windowMax ?? windowMin);
     double x(double q) => plot.left + plot.width * (q / xMax);
     double y(double t) => plot.bottom - plot.height * (t / yMax);
 
     final grid = Paint()
-      ..color = kBorder
+      ..color = (dark ? const Color(0xff464650) : kBorder)
       ..strokeWidth = 1;
     final labelStyle = TextStyle(
-      color: kTextMut,
+      color: (dark ? const Color(0xffd6d6de) : kTextMut),
       fontSize: labelSize,
       fontFamily: kWorkshopFontFamily,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     String fmt(double v) {
+      if (v >= 10000) return v.toStringAsExponential(0).replaceAll('+', '');
       final s = v == v.roundToDouble()
           ? v.toStringAsFixed(0)
           : v.toStringAsFixed(v * 10 == (v * 10).roundToDouble() ? 1 : 2);
@@ -834,17 +894,22 @@ class CoolingTimePainter extends CustomPainter {
         TextAlign.left => anchor.dx,
         _ => anchor.dx - tp.width / 2,
       };
-      tp.paint(canvas, Offset(dx, anchor.dy - tp.height / 2));
+      tp.paint(
+          canvas,
+          Offset(dx.clamp(0.0, math.max(0.0, size.width - tp.width)).toDouble(),
+              anchor.dy - tp.height / 2));
     }
 
     // Siatka.
     final yStep = niceStep(yMax / 4);
-    for (var t = 0.0; t <= yMax + 1e-9; t += yStep) {
+    for (var j = 0; j <= 5 && j * yStep <= yMax + 1e-9; j++) {
+      final t = j * yStep;
       canvas.drawLine(Offset(plot.left, y(t)), Offset(plot.right, y(t)), grid);
       label(fmt(t), Offset(left - 4, y(t)), align: TextAlign.right);
     }
     final xStep = niceStep(xMax / 4);
-    for (var q = 0.0; q <= xMax + 1e-9; q += xStep) {
+    for (var j = 0; j <= 5 && j * xStep <= xMax + 1e-9; j++) {
+      final q = j * xStep;
       canvas.drawLine(Offset(x(q), plot.top), Offset(x(q), plot.bottom), grid);
       label(fmt(q), Offset(x(q), plot.bottom + 4 + labelSize / 2));
     }
@@ -860,9 +925,14 @@ class CoolingTimePainter extends CustomPainter {
     if (windowMin != null || windowMax != null) {
       final band = Rect.fromLTRB(
           plot.left, y(windowMax ?? yMax), plot.right, y(windowMin ?? 0));
-      canvas.drawRect(band, Paint()..color = kPass.withValues(alpha: 0.14));
+      canvas.drawRect(
+          band,
+          Paint()
+            ..color = (dark ? const Color(0xff92e2b1) : kPass)
+                .withValues(alpha: 0.14));
       final edge = Paint()
-        ..color = kPass.withValues(alpha: 0.7)
+        ..color =
+            (dark ? const Color(0xff92e2b1) : kPass).withValues(alpha: 0.7)
         ..strokeWidth = 1;
       if (windowMin != null) {
         canvas.drawLine(Offset(plot.left, y(windowMin!)),
@@ -883,7 +953,7 @@ class CoolingTimePainter extends CustomPainter {
           Offset(x(qStar), plot.top),
           Offset(x(qStar), plot.bottom),
           Paint()
-            ..color = kTextMut
+            ..color = (dark ? const Color(0xffd6d6de) : kTextMut)
             ..strokeWidth = 1);
       label('3D', Offset(x(qStar) - 4, plot.top + labelSize),
           align: TextAlign.right);
@@ -912,21 +982,21 @@ class CoolingTimePainter extends CustomPainter {
       prev = r.flow;
     }
     final line = Paint()
-      ..color = kText
+      ..color = (dark ? const Color(0xffeeeeee) : kText)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2;
     canvas.drawPath(lo, line);
     if (result.shape.hasF2Range) canvas.drawPath(hi, line);
 
     // Bieżący punkt.
-    final dot = Paint()..color = kArc;
+    final dot = Paint()..color = (dark ? const Color(0xff8ee6d7) : kArc);
     final px = x(result.heatInputKjMm);
     if (result.isRange) {
       canvas.drawLine(
           Offset(px, y(result.t85MinS)),
           Offset(px, y(result.t85MaxS)),
           Paint()
-            ..color = kArc
+            ..color = (dark ? const Color(0xff8ee6d7) : kArc)
             ..strokeWidth = 4
             ..strokeCap = StrokeCap.round);
     }
@@ -959,5 +1029,6 @@ class CoolingTimePainter extends CustomPainter {
       old.windowMin != windowMin ||
       old.windowMax != windowMax ||
       old.decimalComma != decimalComma ||
+      old.dark != dark ||
       old.textScale != textScale;
 }

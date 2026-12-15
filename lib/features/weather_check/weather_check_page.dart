@@ -6,6 +6,7 @@
 // spawacz — ekran nie pobiera pogody z internetu.
 
 import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/workshop_calculation.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -88,7 +89,6 @@ class _WeatherCheckBody extends StatefulWidget {
 }
 
 class _WeatherCheckPageState extends State<_WeatherCheckBody> {
-
   final _ambient = TextEditingController();
   final _rh = TextEditingController();
   final _surface = TextEditingController();
@@ -124,6 +124,11 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
   /// zapis nieczytelny.
   int _historySkipped = 0;
   bool _busyPdf = false;
+  bool _busyText = false;
+  bool _saving = false;
+  bool _loading = true;
+  bool _readFailed = false;
+  bool get _busy => _saving || _busyText || _busyPdf;
   final _resultKey = GlobalKey();
 
   @override
@@ -141,6 +146,13 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
   }
 
   Future<void> _load() async {
+    if (!widget.session.isCurrent) return;
+    if (!_loading) {
+      setState(() {
+        _loading = true;
+        _readFailed = false;
+      });
+    }
     var t = WeatherThresholds.defaults;
     var repaired = false;
     var count = 0;
@@ -150,7 +162,13 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
       t = th.thresholds;
       repaired = th.repaired;
     } catch (_) {
-      repaired = true;
+      if (mounted && widget.session.isCurrent) {
+        setState(() {
+          _loading = false;
+          _readFailed = true;
+        });
+      }
+      return;
     }
     try {
       final h = await widget.store.loadHistoryDetailed();
@@ -161,6 +179,7 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
     }
     if (!mounted || !widget.session.isCurrent) return;
     setState(() {
+      _loading = false;
       _thresholds = t;
       _thresholdsRepaired = repaired;
       _historyCount = count;
@@ -282,7 +301,8 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
   // ── Akcje ──────────────────────────────────────────────────────────────
 
   Future<void> _save(WeatherAssessment a) async {
-    if (!widget.session.isCurrent) return;
+    if (!widget.session.isCurrent || _busy) return;
+    setState(() => _saving = true);
     final r = _record(a);
     ({List<WeatherCheckRecord> records, int dropped})? res;
     try {
@@ -291,6 +311,7 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
       debugPrint('[weather] save failed: $e');
     }
     if (!mounted || !widget.session.isCurrent) return;
+    setState(() => _saving = false);
     const max = WeatherCheckStore.maxRecords;
     final String message;
     if (res == null) {
@@ -324,15 +345,32 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
   }
 
   Future<void> _shareText(WeatherAssessment a) async {
-    if (!widget.session.isCurrent) return;
+    if (!widget.session.isCurrent || _busy) return;
     unawaited(Haptic.tap());
     final en = _en;
-    await widget.shareText(weatherCheckText(_record(a), english: en),
-        weatherCheckSubject(english: en));
+    setState(() => _busyText = true);
+    try {
+      await widget.shareText(weatherCheckText(_record(a), english: en),
+          weatherCheckSubject(english: en));
+    } catch (_) {
+      if (mounted && widget.session.isCurrent) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(
+              key: const ValueKey('wx-text-failed'),
+              content: Text(context.tr(
+                  pl: 'Nie udało się udostępnić tekstu. Spróbuj ponownie.',
+                  en: 'Could not share text. Try again.'))));
+      }
+    } finally {
+      if (mounted && widget.session.isCurrent) {
+        setState(() => _busyText = false);
+      }
+    }
   }
 
   Future<void> _sharePdf(WeatherAssessment a) async {
-    if (_busyPdf || !widget.session.isCurrent) return;
+    if (_busy || !widget.session.isCurrent) return;
     final en = _en;
     setState(() => _busyPdf = true);
     try {
@@ -447,14 +485,42 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
 
   @override
   Widget build(BuildContext context) {
+    if (_loading || _readFailed) {
+      return Scaffold(
+          appBar: workshopAppBar(context,
+              title: Text(context.tr(
+                  pl: 'Warunki do spawania', en: 'Welding conditions'))),
+          body: Center(
+              child: _loading
+                  ? const CircularProgressIndicator()
+                  : Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        Text(context.tr(
+                            pl: 'Nie udało się wczytać progów projektu. Bez nich ocena warunków jest wstrzymana.',
+                            en: 'Could not read the project thresholds. Assessment paused until they are loaded.')),
+                        TextButton.icon(
+                            key: const ValueKey('wx-load-retry'),
+                            onPressed: _load,
+                            icon: const Icon(Icons.refresh),
+                            label: Text(context.tr(
+                                pl: 'Ponów odczyt', en: 'Retry loading'))),
+                      ]))));
+    }
     final read = _readInput();
     final a =
         read.input == null ? null : assessWeather(read.input!, _thresholds);
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(
             context.tr(pl: 'Warunki do spawania', en: 'Welding conditions')),
         actions: [
+          CalculationReportButton(
+              session: widget.session,
+              reportBuilder: a == null
+                  ? null
+                  : () => weatherCheckText(_record(a), english: _en)),
           IconButton(
             key: const ValueKey('wx-thresholds'),
             tooltip: context.tr(pl: 'Ustawienia progów', en: 'Thresholds'),
@@ -470,7 +536,7 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
                 en: 'Check history ($_historyCount)'),
             constraints: const BoxConstraints(
                 minWidth: kMinTapTarget, minHeight: kMinTapTarget),
-            onPressed: _openHistory,
+            onPressed: _busy ? null : _openHistory,
             icon: Badge(
               isLabelVisible: _historyCount > 0,
               label: Text('$_historyCount'),
@@ -484,7 +550,8 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
       bottomNavigationBar: _verdictBar(a),
       // Ekran jest krótki — budujemy go całego (nie ListView), żeby
       // „Szczegóły” z paska zawsze miały dokąd przewinąć.
-      body: WorkspaceBody(child: SingleChildScrollView(
+      body: WorkspaceBody(
+          child: SingleChildScrollView(
         key: const ValueKey('wx-list'),
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -493,8 +560,9 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
           children: [
             if (_thresholdsRepaired)
               QuoteNotice(
+                adaptToDark: true,
                 key: const ValueKey('wx-thresholds-repaired'),
-                color: kFail,
+                color: context.calcFail,
                 icon: Icons.report_problem_outlined,
                 text: context.tr(
                     pl: 'Zapisane progi były uszkodzone — nieczytelne wartości '
@@ -508,8 +576,9 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
               ),
             if (_historySkipped != 0)
               QuoteNotice(
+                adaptToDark: true,
                 key: const ValueKey('wx-history-damaged'),
-                color: kFail,
+                color: context.calcFail,
                 icon: Icons.report_problem_outlined,
                 text: _historyDamagedText(_historySkipped),
               ),
@@ -521,8 +590,9 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
             _materialSection(),
             if (a == null)
               QuoteNotice(
+                adaptToDark: true,
                 key: const ValueKey('wx-problems'),
-                color: kTextSec,
+                color: context.calcTextSec,
                 icon: Icons.edit_note,
                 text: read.problems.isEmpty
                     ? context.tr(
@@ -539,6 +609,7 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
               _saveSection(a),
             ],
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('wx-disclaimer'),
               text: weatherDisclaimer(english: _en),
             ),
@@ -575,25 +646,28 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
   Widget _verdictBar(WeatherAssessment? a) {
     final (Color color, IconData icon, String text) = a == null
         ? (
-            kTextSec,
+            context.calcTextSec,
             Icons.edit_note,
             FieldCaption.expandedFor(context)
-                ? context.tr(pl: 'Uzupełnij pomiar', en: 'Complete the measurement')
-                : context.tr(pl: 'Uzupełnij pomiar, żeby zobaczyć werdykt', en: 'Complete the measurement to see the verdict'),
+                ? context.tr(
+                    pl: 'Uzupełnij pomiar', en: 'Complete the measurement')
+                : context.tr(
+                    pl: 'Uzupełnij pomiar, żeby zobaczyć werdykt',
+                    en: 'Complete the measurement to see the verdict'),
           )
         : switch (a.verdict) {
             WeatherVerdict.go => (
-                kPass,
+                context.calcPass,
                 Icons.check_circle_outline,
                 weatherVerdictText(a.verdict, english: _en)
               ),
             WeatherVerdict.conditional => (
-                kWarn,
+                context.calcWarn,
                 Icons.rule,
                 weatherVerdictText(a.verdict, english: _en)
               ),
             WeatherVerdict.noGo => (
-                kFail,
+                context.calcFail,
                 Icons.block,
                 weatherVerdictText(a.verdict, english: _en)
               ),
@@ -601,7 +675,7 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
     final looser = a != null && a.looserThresholds.isNotEmpty;
     return Material(
       key: const ValueKey('wx-bar'),
-      color: kCard,
+      color: context.calcCard,
       shape: Border(top: BorderSide(color: color, width: 2)),
       child: SafeArea(
         top: false,
@@ -626,7 +700,7 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                            color: a == null ? kTextSec : color,
+                            color: a == null ? context.calcTextSec : color,
                             fontSize: 15,
                             fontWeight: FontWeight.w800,
                             height: 1.25),
@@ -639,8 +713,8 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
                           key: const ValueKey('wx-bar-looser'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              color: kFail,
+                          style: TextStyle(
+                              color: context.calcFail,
                               fontSize: 12.5,
                               fontWeight: FontWeight.w700),
                         ),
@@ -652,7 +726,7 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
                 TextButton(
                   key: const ValueKey('wx-bar-details'),
                   style: TextButton.styleFrom(
-                      foregroundColor: kText,
+                      foregroundColor: context.calcText,
                       minimumSize: const Size(kMinTapTarget, kMinTapTarget)),
                   onPressed: _scrollToResult,
                   child: Text(context.tr(pl: 'Szczegóły', en: 'Details')),
@@ -667,8 +741,9 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
   }
 
   Widget _customThresholdsNotice() => QuoteNotice(
+        adaptToDark: true,
         key: const ValueKey('wx-thresholds-custom'),
-        color: kWarn,
+        color: context.calcWarn,
         icon: Icons.tune,
         text: context.tr(
             pl: 'Progi zmienione względem domyślnych (np. wg specyfikacji '
@@ -712,14 +787,14 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
         key: key,
         padding: const EdgeInsets.only(top: 6),
         child: Text(text,
-            style:
-                const TextStyle(fontSize: 12, color: kTextMut, height: 1.35)),
+            style: TextStyle(
+                fontSize: 12, color: context.calcTextMut, height: 1.35)),
       );
 
   Widget _label(String text) => Padding(
         padding: const EdgeInsets.only(top: 12, bottom: 6),
-        child:
-            Text(text, style: const TextStyle(color: kTextSec, fontSize: 13)),
+        child: Text(text,
+            style: TextStyle(color: context.calcTextSec, fontSize: 13)),
       );
 
   Widget _chip({
@@ -743,6 +818,7 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
 
   Widget _measureSection() {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Pomiar', en: 'Measurement'),
       subtitle: context.tr(
           pl: 'Termometr, higrometr; temperatury mogą być ujemne.',
@@ -804,6 +880,7 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
   Widget _windSection() {
     final ms = _windMs;
     return QuoteSection(
+      adaptToDark: true,
       title:
           context.tr(pl: 'Wiatr przy stanowisku', en: 'Wind at the workplace'),
       children: [
@@ -846,7 +923,7 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
             context.tr(
                 pl: 'Bez wiatromierza? Wybierz z objawów (Beaufort)',
                 en: 'No anemometer? Pick from what you see (Beaufort)'),
-            style: const TextStyle(fontSize: 14, color: kText),
+            style: TextStyle(fontSize: 14, color: context.calcText),
           ),
           children: [
             for (final b in kBeaufortScale)
@@ -857,10 +934,11 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
                 selectedColor: kArc,
                 leading: CircleAvatar(
                   radius: 16,
-                  backgroundColor: kBorder,
+                  backgroundColor: context.calcBorder,
                   child: Text('${b.force}',
-                      style: const TextStyle(
-                          color: kText, fontWeight: FontWeight.w700)),
+                      style: TextStyle(
+                          color: context.calcText,
+                          fontWeight: FontWeight.w700)),
                 ),
                 title: Text(_en ? b.signsEn : b.signsPl),
                 subtitle: Text(
@@ -875,6 +953,7 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
 
   Widget _precipSection() {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Opad', en: 'Precipitation'),
       children: [
         Wrap(
@@ -899,6 +978,7 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
 
   Widget _processSection() {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Metoda i osłona', en: 'Process and shelter'),
       children: [
         Wrap(
@@ -952,6 +1032,7 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
 
   Widget _materialSection() {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Materiał', en: 'Material'),
       children: [
         Wrap(
@@ -973,9 +1054,7 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
         const SizedBox(height: 12),
         _field(
           _wps,
-          context.tr(
-              pl: 'Min. podgrzewanie z WPS',
-              en: 'Minimum WPS preheat'),
+          context.tr(pl: 'Min. podgrzewanie z WPS', en: 'Minimum WPS preheat'),
           key: const ValueKey('wx-wps'),
           unit: '°C',
           signed: true,
@@ -994,9 +1073,9 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
   Widget _verdictBanner(WeatherAssessment a) {
     final v = a.verdict;
     final (Color color, IconData icon) = switch (v) {
-      WeatherVerdict.go => (kPass, Icons.check_circle_outline),
-      WeatherVerdict.conditional => (kWarn, Icons.rule),
-      WeatherVerdict.noGo => (kFail, Icons.block),
+      WeatherVerdict.go => (context.calcPass, Icons.check_circle_outline),
+      WeatherVerdict.conditional => (context.calcWarn, Icons.rule),
+      WeatherVerdict.noGo => (context.calcFail, Icons.block),
     };
     final all = a.conditions.isNotEmpty &&
         a.conditions.every((f) => _checked.contains(f.code));
@@ -1042,8 +1121,8 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
                           height: 1.2)),
                   const SizedBox(height: 4),
                   Text(sub,
-                      style: const TextStyle(
-                          fontSize: 13, color: kText, height: 1.35)),
+                      style: TextStyle(
+                          fontSize: 13, color: context.calcText, height: 1.35)),
                 ],
               ),
             ),
@@ -1064,15 +1143,16 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
             children: [
               Expanded(
                   child: Text(k,
-                      style: const TextStyle(fontSize: 13.5, color: kTextSec))),
+                      style: TextStyle(
+                          fontSize: 13.5, color: context.calcTextSec))),
               const SizedBox(width: 8),
               Flexible(
                 child: Text(v,
                     textAlign: TextAlign.right,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: kText,
+                        color: context.calcText,
                         fontFeatures: [FontFeature.tabularFigures()])),
               ),
             ],
@@ -1083,20 +1163,23 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
   Widget _resultSection(WeatherAssessment a) {
     final frost = a.frostPointC;
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Wynik', en: 'Result'),
       children: [
         _verdictBanner(a),
         if (weatherLooserWarning(a.thresholds, english: _en) case final w?)
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('wx-looser-warning'),
-            color: kFail,
+            color: context.calcFail,
             icon: Icons.gpp_maybe_outlined,
             text: w,
           ),
         if (a.surfaceAssumed)
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('wx-surface-assumed'),
-            color: kWarn,
+            color: context.calcWarn,
             icon: Icons.thermostat,
             text: context.tr(
                 pl: 'Założenie: temperatura powierzchni = temperatura '
@@ -1107,6 +1190,7 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
                     'reading.'),
           ),
         Readout(
+          adaptiveSurface: true,
           key: const ValueKey('wx-dew'),
           label: context.tr(pl: 'Punkt rosy', en: 'Dew point'),
           value: _n(a.dewPointC),
@@ -1175,8 +1259,8 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(f.text(_en),
-                      style: const TextStyle(
-                          fontSize: 14, color: kText, height: 1.35)),
+                      style: TextStyle(
+                          fontSize: 14, color: context.calcText, height: 1.35)),
                   if (f.basis.isNotEmpty)
                     _caption(
                         '${context.tr(pl: 'Podstawa', en: 'Basis')}: ${f.basisText(_en)}'),
@@ -1188,10 +1272,11 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
       );
 
   Widget _stopsSection(WeatherAssessment a) => QuoteSection(
+        adaptToDark: true,
         title: context.tr(pl: 'Nie spawać, bo', en: 'Do not weld because'),
         children: [
           for (final f in a.stops)
-            _findingRow(f, Icons.block, kFail,
+            _findingRow(f, Icons.block, context.calcFail,
                 key: ValueKey('wx-stop-${f.code}')),
         ],
       );
@@ -1200,6 +1285,7 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
     final conds = a.conditions;
     final done = conds.where((f) => _checked.contains(f.code)).length;
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Warunki do spełnienia', en: 'Conditions to meet'),
       subtitle: context.tr(
           pl: 'Odhaczone: $done z ${conds.length}',
@@ -1224,18 +1310,19 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
               });
             },
             title: Text(f.text(_en),
-                style:
-                    const TextStyle(fontSize: 14, color: kText, height: 1.35)),
+                style: TextStyle(
+                    fontSize: 14, color: context.calcText, height: 1.35)),
             subtitle: Text(
                 '${context.tr(pl: 'Podstawa', en: 'Basis')}: ${f.basisText(_en)}',
-                style: const TextStyle(
-                    fontSize: 12, color: kTextMut, height: 1.35)),
+                style: TextStyle(
+                    fontSize: 12, color: context.calcTextMut, height: 1.35)),
           ),
       ],
     );
   }
 
   Widget _passedSection(WeatherAssessment a) => QuoteSection(
+        adaptToDark: true,
         title: context.tr(pl: 'Sprawdzone — OK', en: 'Checked — OK'),
         children: [
           if (a.passed.isEmpty)
@@ -1243,24 +1330,26 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
                 context.tr(
                     pl: 'Żaden punkt nie przeszedł bez uwag.',
                     en: 'No item passed without remarks.'),
-                style: const TextStyle(fontSize: 13, color: kTextMut))
+                style: TextStyle(fontSize: 13, color: context.calcTextMut))
           else
             for (final f in a.passed)
-              _findingRow(f, Icons.check_circle_outline, kPass,
+              _findingRow(f, Icons.check_circle_outline, context.calcPass,
                   key: ValueKey('wx-ok-${f.code}')),
         ],
       );
 
   Widget _recommendationsSection(WeatherAssessment a) => QuoteSection(
+        adaptToDark: true,
         title: context.tr(pl: 'Zalecenia', en: 'Recommendations'),
         children: [
           for (final f in a.recommendations)
-            _findingRow(f, Icons.lightbulb_outline, kTextSec,
+            _findingRow(f, Icons.lightbulb_outline, context.calcTextSec,
                 key: ValueKey('wx-rec-${f.code}')),
         ],
       );
 
   Widget _saveSection(WeatherAssessment a) => QuoteSection(
+        adaptToDark: true,
         title: context.tr(pl: 'Zapis i udostępnianie', en: 'Save and share'),
         children: [
           FieldCaption(
@@ -1291,26 +1380,26 @@ class _WeatherCheckPageState extends State<_WeatherCheckBody> {
             children: [
               ElevatedButton.icon(
                 key: const ValueKey('wx-save'),
-                onPressed: () => _save(a),
+                onPressed: _busy ? null : () => _save(a),
                 icon: const Icon(Icons.save_alt),
                 label: Text(
                     context.tr(pl: 'Zapisz w historii', en: 'Save to history')),
               ),
               OutlinedButton.icon(
                 key: const ValueKey('wx-share-text'),
-                onPressed: () => _shareText(a),
+                onPressed: _busy ? null : () => _shareText(a),
                 icon: const Icon(Icons.ios_share),
                 label: Text(context.tr(pl: 'Tekst', en: 'Text')),
               ),
               OutlinedButton.icon(
                 key: const ValueKey('wx-share-pdf'),
-                onPressed: _busyPdf ? null : () => _sharePdf(a),
+                onPressed: _busy ? null : () => _sharePdf(a),
                 icon: _busyPdf
-                    ? const SizedBox(
+                    ? SizedBox(
                         width: 18,
                         height: 18,
                         child: CircularProgressIndicator(
-                            strokeWidth: 2, color: kArc))
+                            strokeWidth: 2, color: context.calcArc))
                     : const Icon(Icons.picture_as_pdf_outlined),
                 label: const Text('PDF'),
               ),

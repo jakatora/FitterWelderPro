@@ -191,6 +191,25 @@ Future<String?> _shareTextOf(WidgetTester tester) async {
 String? _lastShared;
 
 void main() {
+  testWidgets(
+      'zmiana jednostki zachowuje pomiar 400 °F i blokuje błędne 1100 °C',
+      (tester) async {
+    await _pump(tester);
+    await _newWeld(tester);
+    await _enter(tester, 'ip-m-temp', '1100');
+    await _tapKey(tester, 'ip-unit-f');
+    expect(find.byKey(const ValueKey('ip-invalid-unit')), findsOneWidget);
+    expect(_field(tester, 'ip-m-temp'), '1100');
+    await _enter(tester, 'ip-m-temp', '');
+    await _tapKey(tester, 'ip-unit-f');
+    await _enter(tester, 'ip-m-temp', '400');
+    await _tapKey(tester, 'ip-unit-c');
+    expect(_field(tester, 'ip-m-temp'), '204,444');
+    await _tapKey(tester, 'ip-m-add');
+    final r = (await _savedWeld()).readingsChrono.single;
+    expect(r.temp.value, 400);
+    expect(r.temp.unit, InterpassUnit.f);
+  });
   testWidgets('odmowa zapisu jednostki jest widoczna, konwersja działa',
       (tester) async {
     SharedPreferencesStorePlatform.instance = _RefuseUnitDisk();
