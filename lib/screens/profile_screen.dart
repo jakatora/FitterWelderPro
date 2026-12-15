@@ -62,6 +62,8 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   final _backupAnchor = GlobalKey();
+  final _firstAnchor = GlobalKey();
+  final _lastAnchor = GlobalKey();
   final _firstCtrl = TextEditingController();
   final _lastCtrl = TextEditingController();
 
@@ -123,9 +125,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
     });
     if (firstErr != null || lastErr != null) {
       Haptic.error();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final field = (firstErr != null ? _firstAnchor : _lastAnchor).currentContext;
+        if (field != null) {
+          Scrollable.ensureVisible(field, alignment: .2,
+              duration: const Duration(milliseconds: 180));
+        }
+      });
       return;
     }
 
+    FocusScope.of(context).unfocus();
     setState(() => _saving = true);
     final ok = await UserProfileService.instance.save(UserProfile(
       firstName: _firstCtrl.text.trim(),
@@ -145,7 +155,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
     Haptic.saved();
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(context.tr(pl: 'Zapisano.', en: 'Saved.')),
+      content: Text(context.tr(pl: 'Dane zapisane na tym urządzeniu.', en: 'Details saved on this device.')),
     ));
   }
 
@@ -980,8 +990,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final blocked = BlockedUsers.instance.all;
-    final fullName =
-        '${_firstCtrl.text.trim()} ${_lastCtrl.text.trim()}'.trim();
+    final fullName = UserProfileService.instance.current?.fullName ?? '';
 
     return Scaffold(
       appBar: workshopAppBar(context, feedbackId: 'profile',
@@ -1013,63 +1022,88 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 // ważny albo nie ma daty — i znika od razu po „usuń moje
                 // dane", bo słucha strumienia zmian tożsamości.
                 const WpqrChipLive(padding: EdgeInsets.only(top: 16)),
-                const SizedBox(height: 20),
-                _Label(context.tr(pl: 'Dane na tym urządzeniu', en: 'Details on this device')),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _firstCtrl,
-                  textCapitalization: TextCapitalization.words,
-                  textInputAction: TextInputAction.next,
-                  autofillHints: const [AutofillHints.givenName],
-                  maxLength: kNamePartMaxLength,
-                  decoration: InputDecoration(
-                    labelText: context.tr(pl: 'Imię', en: 'First name'),
-                    errorText: _firstError,
-                    counterText: '',
+                const SizedBox(height: 12),
+                Card(
+                  margin: EdgeInsets.zero,
+                  child: ExpansionTile(
+                    key: const ValueKey('local-name-panel'),
+                    shape: const Border(),
+                    collapsedShape: const Border(),
+                    title: Text(context.tr(pl: 'Dane na tym urządzeniu', en: 'Details on this device')),
+                    subtitle: Text(fullName.isEmpty
+                        ? context.tr(pl: 'Imię i nazwisko · opcjonalnie', en: 'Name · optional')
+                        : fullName),
+                    expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                    childrenPadding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+                    children: [
+                      Text(context.tr(
+                        pl: 'Te dane ułatwiają podpisanie kontroli kołnierzy. Zmiana tutaj nie zmienia podpisu na czacie.',
+                        en: 'These details help sign flange inspections. Editing them keeps your chat name unchanged.',
+                      ), style: Theme.of(context).textTheme.bodyMedium),
+                      const SizedBox(height: 14),
+                      TextField(
+                        key: _firstAnchor,
+                        readOnly: _saving,
+                        controller: _firstCtrl,
+                        textCapitalization: TextCapitalization.words,
+                        textInputAction: TextInputAction.next,
+                        autofillHints: const [AutofillHints.givenName],
+                        maxLength: kNamePartMaxLength,
+                        decoration: InputDecoration(
+                          labelText: context.tr(pl: 'Imię', en: 'First name'),
+                          errorText: _firstError,
+                          errorMaxLines: 6,
+                          counterText: '',
+                        ),
+                        onChanged: (_) => setState(() => _firstError = null),
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        key: _lastAnchor,
+                        readOnly: _saving,
+                        onSubmitted: (_) => _save(),
+                        controller: _lastCtrl,
+                        textCapitalization: TextCapitalization.words,
+                        textInputAction: TextInputAction.done,
+                        autofillHints: const [AutofillHints.familyName],
+                        maxLength: kNamePartMaxLength,
+                        decoration: InputDecoration(
+                          labelText: context.tr(pl: 'Nazwisko', en: 'Last name'),
+                          errorText: _lastError,
+                          errorMaxLines: 6,
+                          counterText: '',
+                        ),
+                        onChanged: (_) => setState(() => _lastError = null),
+                      ),
+                      const SizedBox(height: 20),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: kMinTapTarget + 4),
+                        child: FilledButton(
+                          onPressed: _saving ? null : _save,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: colors.primary,
+                            foregroundColor: colors.onPrimary,
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12)),
+                          ),
+                          child: _saving
+                              ? SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2.4, color: colors.onPrimary),
+                                )
+                              : Text(
+                                  context.tr(pl: 'Zapisz', en: 'Save'),
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w800, fontSize: 15),
+                                ),
+                        ),
+                      ),
+                    ],
                   ),
-                  onChanged: (_) => setState(() => _firstError = null),
                 ),
                 const SizedBox(height: 16),
-                TextField(
-                  controller: _lastCtrl,
-                  textCapitalization: TextCapitalization.words,
-                  textInputAction: TextInputAction.done,
-                  autofillHints: const [AutofillHints.familyName],
-                  maxLength: kNamePartMaxLength,
-                  decoration: InputDecoration(
-                    labelText: context.tr(pl: 'Nazwisko', en: 'Last name'),
-                    errorText: _lastError,
-                    counterText: '',
-                  ),
-                  onChanged: (_) => setState(() => _lastError = null),
-                ),
-                const SizedBox(height: 20),
-                SizedBox(
-                  height: kMinTapTarget + 4,
-                  child: FilledButton(
-                    onPressed: _saving ? null : _save,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: colors.primary,
-                      foregroundColor: colors.onPrimary,
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
-                    ),
-                    child: _saving
-                        ? SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(
-                                strokeWidth: 2.4, color: colors.onPrimary),
-                          )
-                        : Text(
-                            context.tr(pl: 'Zapisz', en: 'Save'),
-                            style: const TextStyle(
-                                fontWeight: FontWeight.w800, fontSize: 15),
-                          ),
-                  ),
-                ),
-
-                const SizedBox(height: 32),
                 // Uczciwość zamiast ogólników: dokładnie co widzą inni.
                 _Notice(
                   icon: Icons.visibility_outlined,

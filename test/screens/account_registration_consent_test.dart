@@ -103,4 +103,127 @@ void main() {
       expect(t.takeException(), isNull);
     });
   }
+
+  testWidgets(
+      'Zgoda dotyczy jednej rejestracji, po wylogowaniu brak danych poprzednika',
+      (t) async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    FeedbackConsent.instance.resetForTest();
+    final actions = <String>[];
+    final account = AccountService.forTesting(MockClient((r) async {
+      actions.add(r.url.pathSegments.last);
+      return http.Response(
+          jsonEncode({
+            'token': 'fixture-token',
+            'account': {
+              'id': 'abc',
+              'email': 'fixture@example.com',
+              'displayName': 'Zofia',
+              'role': 'user'
+            }
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+    }));
+    AccountService.instance = account;
+    await account.load();
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(320, 740);
+    t.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(t.view.reset);
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: const MaterialApp(home: AccountScreen(initialRegister: true))));
+    await t.pumpAndSettle();
+    Future<void> tap(Finder f) async {
+      await t.ensureVisible(f);
+      await t.pumpAndSettle();
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+
+    await t.enterText(find.byType(TextFormField).at(0), 'fixture@example.com');
+    await t.enterText(find.byType(TextFormField).at(1), 'fixture-password');
+    await t.enterText(find.byType(TextFormField).at(2), 'Zofia');
+    final create = find.widgetWithText(FilledButton, 'Załóż konto');
+    await tap(create);
+    expect(actions, isEmpty);
+    final policy = find.byType(CheckboxListTile);
+    final notice = find.text('Przeczytaj i zaakceptuj zasady konta.');
+    expect(find.descendant(of: policy, matching: notice), findsOneWidget);
+    expect(t.getBottomLeft(notice).dy, lessThan(740));
+    await tap(policy);
+    expect(notice, findsNothing);
+    await tap(create);
+    expect(find.text('Zalogowano').hitTestable(), findsOneWidget);
+    await tap(find.text('Wyloguj się'));
+    expect(actions, ['register', 'logout']);
+    expect(find.text('Logowanie').hitTestable(), findsOneWidget);
+    expect(find.byType(TextFormField), findsNWidgets(2));
+    await tap(find.text('Utwórz konto'));
+    expect(t.widget<CheckboxListTile>(policy).value, isFalse);
+    for (final field in t.widgetList<TextField>(find.byType(TextField))) {
+      expect(field.controller!.text, isEmpty);
+    }
+    expect(notice, findsNothing);
+  });
+
+  testWidgets(
+      'Zapis profilu po utracie sieci zachowuje zawód, proces i widoczność',
+      (t) async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    FeedbackConsent.instance.resetForTest();
+    final saved = <Map<String, dynamic>>[];
+    final account = AccountService.forTesting(MockClient((r) async {
+      if (r.method == 'PUT') {
+        saved.add(jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>);
+        if (saved.length == 1) throw http.ClientException('offline');
+      }
+      return http.Response(
+          jsonEncode({
+            'token': 'fixture-token',
+            'account': {
+              'id': 'abc',
+              'email': 'abc@example.com',
+              'displayName': 'Test',
+              'role': 'user',
+              if (saved.isNotEmpty) ...saved.last
+            }
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+    }));
+    AccountService.instance = account;
+    await account.signIn('abc@example.com', 'fixture-password');
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: const MaterialApp(home: AccountScreen())));
+    await t.pumpAndSettle();
+    Future<void> tap(Finder f) async {
+      await t.pumpAndSettle();
+      await t.ensureVisible(f);
+      await t.pumpAndSettle();
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+
+    await t.enterText(find.byType(TextFormField).at(1), 'Monter');
+    await tap(find.text('141 · TIG'));
+    await tap(find.byType(SwitchListTile).last);
+    await tap(find.text('Zapisz profil'));
+    expect(find.text('Monter'), findsOneWidget);
+    expect(find.text('Profil zapisany'), findsNothing);
+    expect(find.text('Ponów zapis profilu').hitTestable(), findsOneWidget);
+    await tap(find.text('Ponów zapis profilu'));
+    expect(saved, hasLength(2));
+    expect(saved[0], saved[1]);
+    expect(account.account!['processes'], ['141']);
+    expect(account.account!['publicProfile'], true);
+    expect(account.account!['profession'], 'Monter');
+    expect(find.text('Profil zapisany'), findsOneWidget);
+    expect(find.text('Ponów zapis profilu'), findsNothing);
+  });
 }

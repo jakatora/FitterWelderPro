@@ -3,6 +3,9 @@
 // wysyłkę zdjęć do skanera dało się „cofnąć" tylko przez „Usuń moje dane".
 
 import 'dart:convert';
+import '../support/test_database.dart';
+import '../support/test_account.dart';
+import 'package:cut_list_app/services/account_service.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,6 +27,7 @@ Future<void> _pumpFor(WidgetTester tester, int frames) async {
 }
 
 void main() {
+  useTestDatabase();
   setUp(() {
     SharedPreferences.setMockInitialValues({
       'user_profile_v1':
@@ -52,6 +56,10 @@ void main() {
       child: const MaterialApp(home: ProfileScreen()),
     ));
     await _pumpFor(tester, 6);
+    for (var i = 0; i < 4; i++) {
+      await flushTestDatabase(tester);
+      await tester.pump(const Duration(milliseconds: 50));
+    }
   }
 
   testWidgets('pokazuje obie zgody z datą', (tester) async {
@@ -62,8 +70,8 @@ void main() {
     expect(find.textContaining('24.09.2026'), findsOneWidget);
     expect(find.textContaining('25.09.2026'), findsOneWidget);
     final withdraw = find.byKey(const ValueKey('consent-withdraw-scanner'));
-    expect(tester.getSize(withdraw).height,
-        greaterThanOrEqualTo(kMinTapTarget));
+    expect(
+        tester.getSize(withdraw).height, greaterThanOrEqualTo(kMinTapTarget));
   });
 
   testWidgets('wycofanie zgody skanera — skaner zapyta znowu', (tester) async {
@@ -76,7 +84,8 @@ void main() {
     expect(ScanConsent.isAccepted, isFalse);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString(ScanConsent.prefsKey), isNull);
-    expect(find.byKey(const ValueKey('consent-withdraw-scanner')), findsNothing);
+    expect(
+        find.byKey(const ValueKey('consent-withdraw-scanner')), findsNothing);
     // Zasady zostają nietknięte.
     expect(LegalConsent.instance.isAccepted, isTrue);
   });
@@ -102,5 +111,36 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await _pumpFor(tester, 4);
     expect(LegalConsent.instance.isAccepted, isTrue);
+  });
+
+  testWidgets(
+      'Local name edits never replace the public name and a failed save can be retried',
+      (t) async {
+    await seedSignedInAccount();
+    addTearDown(() async {
+      UserProfileService.debugSaveOverride = null;
+      await seedGuestAccount();
+    });
+    final publicName = AccountService.instance.chatDisplayName!;
+    await openProfile(t);
+    expect(find.byType(TextField), findsNothing);
+    await t.tap(find.byKey(const ValueKey('local-name-panel')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).first, 'Zofia');
+    await t.enterText(find.byType(TextField).last, 'Stal');
+    UserProfileService.debugSaveOverride = (_) async => false;
+    final save = find.widgetWithText(FilledButton, 'Save');
+    await t.tap(save);
+    await t.pumpAndSettle();
+    expect(find.text('Could not save. Please try again.'), findsOneWidget);
+    expect(UserProfileService.instance.current?.fullName, 'Marek Kowalczyk');
+    expect(find.text('Zofia'), findsOneWidget);
+    UserProfileService.debugSaveOverride = null;
+    await t.tap(save);
+    await t.pumpAndSettle();
+    UserProfileService.instance.resetForTest();
+    expect((await UserProfileService.instance.get())?.fullName, 'Zofia Stal');
+    expect(AccountService.instance.chatDisplayName, publicName);
+    expect(find.text('Zofia Stal'), findsOneWidget);
   });
 }

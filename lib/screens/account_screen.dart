@@ -3,6 +3,7 @@ import '../services/legacy_voice_data.dart';
 import '../widgets/workshop_app_bar.dart';
 import '../widgets/workspace_body.dart';
 import '../widgets/form_validation.dart';
+import '../widgets/field_caption.dart';
 import '../utils/validators.dart';
 import '../domain/qualification/weld_process.dart';
 import '../widgets/account_password_dialog.dart';
@@ -30,6 +31,7 @@ class AccountScreen extends StatefulWidget {
 class _AccountScreenState extends State<AccountScreen> {
   Map<String, dynamic>? _profileBaseline;
   bool _savingProfile = false;
+  bool _profileSaveFailed = false;
   bool _profileConflict = false;
   bool _profileSessionFrozen = false;
 
@@ -48,12 +50,15 @@ class _AccountScreenState extends State<AccountScreen> {
   final years = TextEditingController(text: '0');
   final Set<String> processes = {};
   bool acceptedPolicy = false;
+  final _policyAnchor = GlobalKey();
+  bool _missingPolicy = false;
   bool registering = false,
       busy = false,
       publicProfile = false,
       feedbackGranted = false;
   String? error;
   final _errorAnchor = GlobalKey();
+  final _pageScroll = ScrollController();
   int _sessionRevision = 0;
   @override
   void initState() {
@@ -113,9 +118,49 @@ class _AccountScreenState extends State<AccountScreen> {
       }
       _sessionRevision = service.sessionRevision;
       if (changedOwner) {
+        // After a sign-in or logout, show the new identity instead of keeping
+        // the scroll offset of a different (and often much longer) form.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _pageScroll.hasClients) _pageScroll.jumpTo(0);
+        });
         _offerLocalSignOut = false;
+        if (service.account == null) {
+          email.clear();
+          registrationName.clear();
+          registering = false;
+          _attemptedAuth = false;
+          _authForm = GlobalKey<FormState>();
+          acceptedPolicy = false;
+          _missingPolicy = false;
+        }
         password.clear();
         _showPassword = false;
+      }
+    });
+  }
+
+  Future<void> _submitProfile() {
+    FocusScope.of(context).unfocus();
+    return _run(() async {
+      if (name.text.trim().length == 1) {
+        throw AccountException(context.tr(
+            pl: 'Podpis musi mieć co najmniej 2 znaki.',
+            en: 'Use at least 2 characters for your display name.'));
+      }
+      final experience = int.tryParse(years.text);
+      if (experience == null ||
+          experience < 0 ||
+          experience > 80) {
+        throw AccountException(context.tr(
+            pl: 'Podaj doświadczenie od 0 do 80 lat.',
+            en: 'Enter experience from 0 to 80 years.'));
+      }
+      await _saveProfile();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(context.tr(
+                pl: 'Profil zapisany',
+                en: 'Profile saved'))));
       }
     });
   }
@@ -133,6 +178,9 @@ class _AccountScreenState extends State<AccountScreen> {
     try {
       await service.saveProfile(_profileDraft());
       if (mounted) _fill();
+    } catch (_) {
+      _profileSaveFailed = true;
+      rethrow;
     } finally {
       _savingProfile = false;
     }
@@ -185,6 +233,7 @@ class _AccountScreenState extends State<AccountScreen> {
     if (busy || _profileSessionFrozen) return;
     setState(() {
       _offerLocalSignOut = false;
+      _profileSaveFailed = false;
       busy = true;
       error = null;
     });
@@ -213,6 +262,7 @@ class _AccountScreenState extends State<AccountScreen> {
 
   @override
   void dispose() {
+    _pageScroll.dispose();
     service.removeSessionPreparer(_prepareProfileSessionChange);
     service.removeListener(_sessionChanged);
     for (final c in [
@@ -232,16 +282,24 @@ class _AccountScreenState extends State<AccountScreen> {
 
   Future<void> _authenticate() async {
     if (busy) return;
-    setState(() => _attemptedAuth = true);
+    setState(() {
+      error = null;
+      _attemptedAuth = true;
+    });
     if (!validateAndReveal(_authForm.currentState)) return;
     FocusScope.of(context).unfocus();
+    if (registering && !acceptedPolicy) {
+      setState(() => _missingPolicy = true);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final anchor = _policyAnchor.currentContext;
+        if (anchor != null) {
+          Scrollable.ensureVisible(anchor, alignment: .25,
+              duration: const Duration(milliseconds: 180));
+        }
+      });
+      return;
+    }
     await _run(() async {
-      if (registering && !acceptedPolicy) {
-        throw AccountException(context.tr(
-          pl: 'Przeczytaj i zaakceptuj zasady konta.',
-          en: 'Read and accept the account terms.',
-        ));
-      }
       if (registering) {
         await service.register(email.text, password.text, displayName: registrationName.text);
       } else {
@@ -267,34 +325,37 @@ class _AccountScreenState extends State<AccountScreen> {
     bool submit = false,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 16),
-    child: TextFormField(
-      controller: c,
-      obscureText: secret && !_showPassword,
-      readOnly: busy || _profileSessionFrozen,
-      enableSuggestions: !secret && c != email,
-      autocorrect: !secret && c != email,
-      maxLength: max,
-      keyboardType: keyboard,
-      textInputAction: submit ? TextInputAction.done : TextInputAction.next,
-      onFieldSubmitted: submit ? (_) => _authenticate() : null,
-      autofillHints: autofill,
-      validator: validator,
-      inputFormatters: c == years ? numberInputFormatters(decimal: false) : null,
-      decoration: InputDecoration(
-        labelText: context.tr(pl: pl, en: en),
-        helperText: helper,
-        helperMaxLines: 3,
-        errorMaxLines: 4,
-        counterText: '',
-        suffixIcon: secret ? IconButton(
-          tooltip: _showPassword
-              ? context.tr(pl: 'Ukryj hasło', en: 'Hide password')
-              : context.tr(pl: 'Pokaż hasło', en: 'Show password'),
-          icon: Icon(_showPassword ? Icons.visibility_off_outlined : Icons.visibility_outlined),
-          onPressed: () => setState(() => _showPassword = !_showPassword),
-        ) : null,
-      ),
-    ),
+    child: FieldCaption(
+      label: context.tr(pl: pl, en: en),
+      helper: helper,
+      builder: (label, help) => TextFormField(
+        controller: c,
+        obscureText: secret && !_showPassword,
+        readOnly: busy || _profileSessionFrozen,
+        enableSuggestions: !secret && c != email,
+        autocorrect: !secret && c != email,
+        maxLength: max,
+        keyboardType: keyboard,
+        textInputAction: submit ? TextInputAction.done : TextInputAction.next,
+        onFieldSubmitted: submit ? (_) => _authenticate() : null,
+        autofillHints: autofill,
+        validator: validator,
+        inputFormatters: c == years ? numberInputFormatters(decimal: false) : null,
+        decoration: InputDecoration(
+          labelText: label,
+          helperText: help,
+          helperMaxLines: 6,
+          errorMaxLines: 6,
+          counterText: '',
+          suffixIcon: secret ? IconButton(
+            tooltip: _showPassword
+                ? context.tr(pl: 'Ukryj hasło', en: 'Hide password')
+                : context.tr(pl: 'Pokaż hasło', en: 'Show password'),
+            icon: Icon(_showPassword ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+            onPressed: () => setState(() => _showPassword = !_showPassword),
+          ) : null,
+        ),
+    )),
   );
   @override
   Widget build(BuildContext _) {
@@ -310,7 +371,10 @@ class _AccountScreenState extends State<AccountScreen> {
                     : 'Account and profession'))),
         body: WorkspaceBody(maxWidth: 620, child: AbsorbPointer(
             absorbing: busy || _profileSessionFrozen,
-            child: SingleChildScrollView(padding: const EdgeInsets.all(20),
+            child: SingleChildScrollView(
+              controller: _pageScroll,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: const EdgeInsets.all(20),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               if (busy) const LinearProgressIndicator(),
               if (error != null)
@@ -320,6 +384,15 @@ class _AccountScreenState extends State<AccountScreen> {
                     child: Semantics(liveRegion: true, child: Text(error!,
                         style: TextStyle(
                             color: Theme.of(context).colorScheme.error)))),
+              if (error != null && a != null && _profileSaveFailed && !_profileConflict)
+                FilledButton.icon(
+                  onPressed: _submitProfile,
+                  icon: const Icon(Icons.refresh),
+                  label: Text(context.tr(pl: 'Ponów zapis profilu', en: 'Retry saving profile')),
+                ),
+              if (error != null && a != null &&
+                  (_profileConflict || _profileDirty || widget.professionalOnly))
+                _reloadProfileButton(),
               if (_offerLocalSignOut && a != null) ...[
                 Text(context.tr(
                   pl: 'Możesz zakończyć sesję na tym urządzeniu. Serwer zachowa ją do wygaśnięcia.',
@@ -422,8 +495,8 @@ class _AccountScreenState extends State<AccountScreen> {
                       if (registering)
                         field(registrationName, 'Podpis na czacie (opcjonalnie)', 'Chat display name (optional)',
                           helper: context.tr(
-                            pl: 'Wpisz imię i nazwisko lub pseudonim. Jeśli pominiesz to pole, nadamy Ci pseudonim.',
-                            en: 'Enter your name or a nickname. Leave this blank to get a nickname automatically.',
+                            pl: 'Możesz wpisać pseudonim. Jeśli pominiesz to pole, nadamy Ci go automatycznie.',
+                            en: 'Enter a nickname or leave this blank to get one automatically.',
                           ),
                           submit: true,
                           validator: (value) {
@@ -439,14 +512,27 @@ class _AccountScreenState extends State<AccountScreen> {
                 ),
                 if (registering)
                   CheckboxListTile(
+                      key: _policyAnchor,
                       contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      subtitle: _missingPolicy
+                          ? Semantics(
+                              liveRegion: true,
+                              child: Text(context.tr(
+                                pl: 'Przeczytaj i zaakceptuj zasady konta.',
+                                en: 'Read and accept the account terms.',
+                              ), style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                            )
+                          : null,
                       title: Text(context.tr(
                           pl:
                               'Akceptuję regulamin i politykę prywatności konta',
                           en: 'I accept account terms and privacy policy')),
                       value: acceptedPolicy,
-                      onChanged: (v) =>
-                          setState(() => acceptedPolicy = v ?? false)),
+                      onChanged: (v) => setState(() {
+                        acceptedPolicy = v ?? false;
+                        _missingPolicy = !acceptedPolicy && _attemptedAuth;
+                      })),
                 Wrap(children: [
                   TextButton(
                       onPressed: () => Navigator.of(context)
@@ -470,6 +556,7 @@ class _AccountScreenState extends State<AccountScreen> {
                           _attemptedAuth = false;
                           _authForm = GlobalKey<FormState>();
                           acceptedPolicy = false;
+                          _missingPolicy = false;
                           error = null;
                         }),
                     child: Text(registering
@@ -479,8 +566,24 @@ class _AccountScreenState extends State<AccountScreen> {
                         : context.tr(
                             pl: 'Utwórz konto', en: 'Create an account'))),
               ] else ...[
-                if (!widget.professionalOnly && a['email'] is String)
-                  Text(a['email'] as String),
+                if (!widget.professionalOnly && a['email'] is String) ...[
+                  Card(
+                    margin: EdgeInsets.zero,
+                    child: ListTile(
+                      leading: FieldCaption.expandedFor(context)
+                          ? null
+                          : Icon(Icons.check_circle_outline, color: Theme.of(context).colorScheme.primary),
+                      title: Text(context.tr(pl: 'Zalogowano', en: 'Signed in'),
+                          style: Theme.of(context).textTheme.titleMedium),
+                      subtitle: Text(a['email'] as String),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(context.tr(
+                    pl: 'Podpis zobaczą inni na czacie. Dane zawodowe są opcjonalne.',
+                    en: 'Your chat name is public. Professional details are optional.',
+                  ), style: Theme.of(context).textTheme.bodyMedium),
+                ],
                 const SizedBox(height: 20),
                 field(name, 'Podpis na czacie', 'Chat display name',
                     helper: context.tr(pl: 'Zostaw puste, aby otrzymać losowy pseudonim.', en: 'Leave blank to get a random nickname.')),
@@ -504,30 +607,12 @@ class _AccountScreenState extends State<AccountScreen> {
                         pl: 'Pokazuj profil zawodowy na czacie',
                         en: 'Show professional profile in chat')),
                     value: publicProfile,
-                    onChanged: (v) => setState(() => publicProfile = v)),
+                    onChanged: (v) {
+                      FocusScope.of(context).unfocus();
+                      setState(() => publicProfile = v);
+                    }),
                 FilledButton(
-                    onPressed: () => _run(() async {
-                          if (name.text.trim().length == 1) {
-                            throw AccountException(context.tr(
-                                pl: 'Podpis musi mieć co najmniej 2 znaki.',
-                                en: 'Use at least 2 characters for your display name.'));
-                          }
-                          final experience = int.tryParse(years.text);
-                          if (experience == null ||
-                              experience < 0 ||
-                              experience > 80) {
-                            throw AccountException(context.tr(
-                                pl: 'Podaj doświadczenie od 0 do 80 lat.',
-                                en: 'Enter experience from 0 to 80 years.'));
-                          }
-                          await _saveProfile();
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                                content: Text(context.tr(
-                                    pl: 'Profil zapisany',
-                                    en: 'Profile saved'))));
-                          }
-                        }),
+                    onPressed: _submitProfile,
                     child: Text(
                         context.tr(pl: 'Zapisz profil', en: 'Save profile'))),
                 if (!widget.professionalOnly) ...[
@@ -556,19 +641,21 @@ class _AccountScreenState extends State<AccountScreen> {
                       child: Text(
                           context.tr(pl: 'Usuń konto', en: 'Delete account'))),
                 ],
-                if (_profileConflict || widget.professionalOnly)
-                  TextButton(
-                      key: const Key('professional-profile-reload'),
-                      onPressed: () => _run(() async {
-                            await service.refreshProfile();
-                            _fill();
-                          }),
-                      child: Text(context.tr(
-                          pl: 'Wczytaj zapisany profil — porzuć edycję',
-                          en: 'Reload saved profile — discard edits'))),
+                if (widget.professionalOnly && error == null)
+                  _reloadProfileButton(),
               ],
             ])))));
   }
+
+  Widget _reloadProfileButton() => TextButton(
+      key: const Key('professional-profile-reload'),
+      onPressed: () => _run(() async {
+            await service.refreshProfile();
+            _fill();
+          }),
+      child: Text(context.tr(
+          pl: 'Wczytaj zapisany profil — porzuć edycję',
+          en: 'Reload saved profile — discard edits')));
 
   Widget _processChip(BuildContext context, int number) {
     final code = number.toString();
@@ -577,9 +664,12 @@ class _AccountScreenState extends State<AccountScreen> {
     return FilterChip(
       label: Text('$code · $label'),
       selected: processes.contains(code),
-      onSelected: (selected) => setState(() {
-        selected ? processes.add(code) : processes.remove(code);
-      }),
+      onSelected: (selected) {
+        FocusScope.of(context).unfocus();
+        setState(() {
+          selected ? processes.add(code) : processes.remove(code);
+        });
+      },
     );
   }
 

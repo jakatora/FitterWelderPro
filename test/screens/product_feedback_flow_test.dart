@@ -172,4 +172,76 @@ void main() {
         [second]);
     expect(requests, 2);
   });
+
+  testWidgets('Szybkie ponowienie używa tego samego ID po zerwaniu połączenia',
+      (t) async {
+    FeedbackStore.instance.resetForTest();
+    SharedPreferences.setMockInitialValues({});
+    final ids = <String>[];
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(home: ProductFeedbackScreen(sendReport: (id) async {
+          ids.add(id);
+          if (ids.length == 1) throw http.ClientException('offline');
+          await FeedbackStore.instance.markSent([id]);
+          return const UploadOutcome(status: UploadStatus.done, sent: 1);
+        }))));
+    await t.pumpAndSettle();
+    await t.enterText(
+        find.byType(TextFormField), 'Proszę o filtr po materiale.');
+    await t.tap(find.text('Wyślij prywatnie'));
+    await t.pumpAndSettle();
+    expect(find.text('Zgłoszenie przyjęte'), findsNothing);
+    expect(find.text('Ponów teraz').hitTestable(), findsOneWidget);
+    await t.tap(find.text('Ponów teraz'));
+    await t.pumpAndSettle();
+    expect(ids, hasLength(2));
+    expect(ids.first, ids.last);
+    expect(find.text('Zgłoszenie przyjęte'), findsOneWidget);
+    expect(find.text('Ponów teraz'), findsNothing);
+    expect(await FeedbackStore.instance.list(), isEmpty);
+  });
+  testWidgets(
+      'Odrzucone zgłoszenie można poprawić bez utraty oryginału ani powielenia nazwy modułu',
+      (t) async {
+    FeedbackStore.instance.resetForTest();
+    SharedPreferences.setMockInitialValues({});
+    final ids = <String>[];
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(
+            home: ProductFeedbackScreen(
+                module: (id: 'iso_notebook', name: 'Zeszyt ISO'),
+                initialProblem: true,
+                sendReport: (id) async {
+                  ids.add(id);
+                  await FeedbackStore.instance.markBlocked([id]);
+                  return const UploadOutcome(
+                      status: UploadStatus.blocked, blocked: 1);
+                }))));
+    await t.pumpAndSettle();
+    Future<void> tap(Finder f) async {
+      await t.ensureVisible(f);
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+
+    await t.enterText(find.byType(TextFormField), 'Brak kolana.');
+    await tap(find.text('Wyślij prywatnie'));
+    expect(find.byTooltip('Ponów wysyłkę'), findsNothing);
+    expect(find.text('Ponów teraz'), findsNothing);
+    await tap(find.text('Treść odrzucona'));
+    await tap(find.text('Popraw kopię'));
+    expect(t.widget<TextField>(find.byType(TextField)).controller!.text,
+        'Brak kolana.');
+    expect(ids, hasLength(1));
+    await t.enterText(find.byType(TextFormField), 'Brak drugiego kolana.');
+    await tap(find.text('Wyślij prywatnie'));
+    expect(ids, hasLength(2));
+    expect(ids.first, isNot(ids.last));
+    final queue = await FeedbackStore.instance.list();
+    expect(queue.map((e) => e.text),
+        ['[Zeszyt ISO]\nBrak kolana.', '[Zeszyt ISO]\nBrak drugiego kolana.']);
+    expect(queue.every((e) => e.tool == 'home.problem'), isTrue);
+  });
 }
