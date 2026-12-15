@@ -27,6 +27,7 @@ import 'package:cut_list_app/database/segment_dao.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/models/project.dart';
 import 'package:cut_list_app/screens/cut_list_summary_screen.dart';
+import 'package:cut_list_app/screens/fitter_screen.dart';
 
 import '../support/test_database.dart';
 
@@ -122,6 +123,75 @@ void main() {
     expect(find.textContaining('check the stock length'), findsNothing);
     expect(tester.widget<IconButton>(find.byWidgetPredicate((w) => w is IconButton && w.tooltip == 'Export PDF')).onPressed, isNotNull);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('project reflects partial and completed cuts after returning from the saw',
+      (tester) async {
+    const pid = 'return-from-saw';
+    tester.view.physicalSize = const Size(900, 2200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await insertTestProject(pid);
+      for (final seq in [1, 2]) {
+        await SegmentDao().insert(_segRow(pid, seq, 7000));
+      }
+    });
+    await tester.pumpWidget(AppLanguageScope(
+      controller: AppLanguageController(AppLanguage.en),
+      child: const MaterialApp(home: FitterScreen(projectId: pid)),
+    ));
+    final open = find.text('Show cut list');
+    await settle(tester, () => open.evaluate().isNotEmpty);
+    for (final part in [1, 2]) {
+      await tester.tap(open);
+      final tick = find.byKey(ValueKey('cut-tick-$pid-s1-$part'));
+      await settle(tester, () => tick.evaluate().isNotEmpty);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(tick);
+      await tester.tap(tick);
+      await settle(tester, () => find.text('Cut: $part / 4').evaluate().isNotEmpty);
+      await tester.pageBack();
+      final status = find.text(part == 1 ? 'In progress 1/2' : 'Cut 2/2');
+      await settle(tester, () => status.evaluate().isNotEmpty);
+      await tester.pumpAndSettle();
+      expect(status, findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('$pid-s1')), matching: status), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('$pid-s2')), matching: status), findsNothing);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(AppLanguageScope(
+      controller: AppLanguageController(AppLanguage.pl),
+      child: const MaterialApp(home: FitterScreen(projectId: pid)),
+    ));
+    await settle(tester, () => find.text('Ucięto 2/2').evaluate().isNotEmpty);
+    expect(find.text('Ucięto 2/2'), findsOneWidget);
+  });
+
+  testWidgets('stale saw plan reloads pipe dimensions instead of recording a tick',
+      (tester) async {
+    const pid = 'changed-wall';
+    await tester.runAsync(() async {
+      await insertTestProject(pid);
+      await SegmentDao().insert(_segRow(pid, 1, 1200));
+    });
+    await tester.pumpWidget(AppLanguageScope(
+      controller: AppLanguageController(AppLanguage.en),
+      child: const MaterialApp(home: CutListSummaryScreen(projectId: pid)),
+    ));
+    final tick = find.byKey(const ValueKey('cut-tick-$pid-s1-1'));
+    await settle(tester, () => tick.evaluate().isNotEmpty);
+    await tester.ensureVisible(tick);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => SegmentDao().update({'id': '$pid-s1', 'wall_thickness_mm': 4.5}));
+    await tester.tap(tick);
+    final stale = find.textContaining('Cut list changed');
+    await settle(tester, () => stale.evaluate().isNotEmpty);
+    expect(stale, findsOneWidget);
+    expect(find.textContaining('114.3-SS-4.5'), findsOneWidget);
+    expect(await tester.runAsync(() => CutMarkDao().forProject(pid)), isEmpty);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('unreadable marks do not turn completed cuts into pending cuts',

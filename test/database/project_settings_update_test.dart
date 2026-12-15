@@ -14,6 +14,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:cut_list_app/database/db.dart';
 import 'package:cut_list_app/database/project_dao.dart';
 import 'package:cut_list_app/database/cut_mark_dao.dart';
 import 'package:cut_list_app/database/segment_dao.dart';
@@ -86,12 +87,17 @@ void main() {
       await segments.insert(_row(id, 1, startKind: 'logical', startValue: 0,
           endKind: 'logical', endValue: 0, isoRef: 'FACE', iso: 6000, cut: 6000));
       final marks = CutMarkDao();
-      await marks.mark(projectId: id, segmentId: '$id-seg1', part: 1, cutMm: 6000);
       if (legacy) {
+        // Seed an old invalid plan directly. The saw now refuses to write it.
+        await (await AppDatabase.get()).insert('cut_marks', {
+          'project_id': id, 'segment_id': '$id-seg1', 'part': 1,
+          'cut_mm': 6000, 'marked_at': 1,
+        });
         await projects.updateSettings(id, name: 'Repaired', stockLengthMm: 6000, sawKerfMm: 1, gapMm: 0);
         expect((await projects.getById(id))!.stockLengthMm, 6000);
         expect(await marks.forProject(id), isEmpty);
       } else {
+        await marks.mark(projectId: id, segmentId: '$id-seg1', part: 1, cutMm: 6000);
         await expectLater(projects.updateSettings(id, name: 'Do not commit', stockLengthMm: 0.001,
             sawKerfMm: 1, gapMm: 0), throwsA(isA<CutPlanTooLarge>()));
         final saved = (await projects.getById(id))!;

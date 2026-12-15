@@ -178,8 +178,10 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
       }
       var marksAvailable = false;
       try {
-        marks = await _cutMarks.forProject(widget.projectId);
+        if (p != null) marks = await _cutMarks.forPlan(p, segs);
         marksAvailable = true;
+      } on SawPlanChanged {
+        rethrow;
       } catch (e) {
         debugPrint('[CutListSummary] marks failed: $e');
       }
@@ -208,7 +210,10 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
                 ? context.tr(
                     pl: 'Nie można podzielić odcinka na poprawne części. Sprawdź długość sztangi i gap w projekcie.',
                     en: 'The cut cannot be split into usable pieces. Check the stock length and joining gap in the project.')
-                : '$e';
+                : e is SawPlanChanged
+                    ? context.tr(pl: 'Lista cięć się zmieniła. Wczytaj ją ponownie.',
+                        en: 'Cut list changed. Reload the plan.')
+                    : '$e';
       });
     } finally {
       _loadInFlight = false;
@@ -578,6 +583,7 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
     if (p == null || id == null) return;
     final key = CutMarkDao.keyOf(id, piece.part);
     final wasCut = _isCut(piece);
+    final source = SawSource(p, _segments.firstWhere((s) => s.id == id));
     // Optimistic: the box flips under the glove right away.
     setState(() {
       final next = Map<String, double>.from(_marks);
@@ -592,28 +598,28 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
     try {
       await Haptic.tap();
       if (wasCut) {
-        await _cutMarks.unmark(segmentId: id, part: piece.part);
+        await _cutMarks.unmark(segmentId: id, part: piece.part, expected: source);
       } else {
         await _cutMarks.mark(
           projectId: p.id,
           segmentId: id,
           part: piece.part,
           cutMm: piece.sourceLengthMm,
+          expected: source,
         );
       }
     } catch (e) {
       debugPrint('[CutListSummary] cut mark failed: $e');
       if (!mounted) return;
       if (widget.projectId != p.id) return;
-      try {
-        final marks = await _cutMarks.forProject(p.id);
-        if (!mounted || widget.projectId != p.id) return;
-        setState(() => _marks = marks);
-      } catch (_) {
-        if (!mounted || widget.projectId != p.id) return;
-        setState(() => _marksAvailable = false);
-      }
-      _snack(context.tr(pl: 'Nie udało się zapisać odhaczenia.', en: 'Could not save the tick.'), _kRed);
+      // A stale piece may now have a different size or split. Reload the
+      // plan as well, so new ticks cannot appear on the old drawing.
+      await _load();
+      if (!mounted || widget.projectId != p.id) return;
+      _snack(e is SawPlanChanged
+          ? context.tr(pl: 'Lista cięć się zmieniła. Sprawdź wymiary i zaznacz ponownie.',
+              en: 'Cut list changed. Check the dimensions and try again.')
+          : context.tr(pl: 'Nie udało się zapisać odhaczenia.', en: 'Could not save the tick.'), _kRed);
     } finally {
       if (mounted) setState(() => _pendingMarks--);
     }

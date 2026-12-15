@@ -104,6 +104,40 @@ void main() {
     }
   });
 
+  test('project undo rolls back when another account has reused a segment id', () async {
+    await signIn('a');
+    await ProjectDao().insert(_project('pa'));
+    await SegmentDao().insert(_segment('shared-id', 'pa', 1));
+    await CutMarkDao().mark(projectId: 'pa', segmentId: 'shared-id', part: 1, cutMm: 1000);
+    final deleted = await ProjectDao().deleteProjectCascade('pa');
+    await signIn('b');
+    await ProjectDao().insert(_project('pb'));
+    await SegmentDao().insert({..._segment('shared-id', 'pb', 1), 'cut_mm': 900});
+    await CutMarkDao().mark(projectId: 'pb', segmentId: 'shared-id', part: 1, cutMm: 900);
+    await signIn('a');
+    await expectLater(ProjectDao().restore(deleted), throwsStateError);
+    expect(await ProjectDao().listAll(), isEmpty);
+    await signIn('b');
+    expect((await SegmentDao().listForProject('pb')).single.cutMm, 900);
+    expect(await CutMarkDao().forProject('pb'), {'shared-id|1': 900});
+  });
+
+  test('foreign segment cannot replace a tick, undo cannot follow a session', () async {
+    await signIn('a');
+    await ProjectDao().insert(_project('pa'));
+    await SegmentDao().insert(_segment('sa', 'pa', 1));
+    await SegmentDao().insert(_segment('sb', 'pa', 2));
+    await CutMarkDao().mark(projectId: 'pa', segmentId: 'sa', part: 1, cutMm: 1000);
+    final snapshot = (await SegmentDao().deleteWithSnapshot('sb'))!;
+    await signIn('b');
+    await ProjectDao().insert(_project('pb'));
+    await expectLater(CutMarkDao().mark(projectId: 'pb', segmentId: 'sa', part: 1, cutMm: 1000), throwsStateError);
+    await expectLater(SegmentDao().restore(snapshot), throwsA(isA<AccountException>()));
+    await signIn('a');
+    await expectLater(SegmentDao().restore(snapshot), throwsA(isA<AccountException>()));
+    expect(await CutMarkDao().forProject('pa'), {'sa|1': 1000});
+  });
+
   test('projekt i jego dzieci: konto B nie widzi, nie dopisuje, nie zmienia',
       () async {
     await signIn('a');

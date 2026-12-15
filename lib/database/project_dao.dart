@@ -269,13 +269,14 @@ class ProjectDao {
       }
       Future<void> putBack(String table, List<Map<String, Object?>> rows) async {
         for (final row in rows) {
-          // replace, not abort: if something re-used the id in the meantime,
-          // the snapshot is the version the fitter asked to get back.
-          await txn.insert(
-            table,
-            row,
-            conflictAlgorithm: ConflictAlgorithm.replace,
-          );
+          // IDs are shared across local accounts. A restored backup could
+          // have reused a child's ID, so never overwrite on undo.
+          try {
+            await txn.insert(table, row, conflictAlgorithm: ConflictAlgorithm.abort);
+          } on DatabaseException catch (error) {
+            if (!error.isUniqueConstraintError()) rethrow;
+            throw StateError('Konflikt danych. / Record already exists.');
+          }
         }
       }
 
@@ -407,12 +408,14 @@ class ProjectDao {
         final newParts = splitCutLengths(cut,
             stockLengthMm: stockLengthMm, joinGapMm: gapMm);
         final marks = await txn.query('cut_marks',
-            columns: ['part'],
+            columns: ['part', 'cut_mm'],
             where: 'project_id = ? AND segment_id = ?',
             whereArgs: [projectId, seg.id]);
         for (final mark in marks) {
           final index = (mark['part'] as num).toInt() - 1;
-          if (oldParts == null || index < 0 ||
+          if (!CutMarkDao.stillValid((mark['cut_mm'] as num).toDouble(), cut) ||
+              !CutMarkDao.stillValid(seg.cutMm, cut) ||
+              oldParts == null || index < 0 ||
               index >= oldParts.length ||
               index >= newParts.length ||
               !CutMarkDao.stillValid(oldParts[index], newParts[index])) {

@@ -1,8 +1,16 @@
-import 'package:sqflite/sqflite.dart';
-
 import '../models/segment.dart';
+import 'cut_mark_dao.dart';
 import 'local_record_owner.dart';
 import 'owned_table.dart';
+
+/// In-memory only. A deleted piece must not leave live saw ticks behind.
+class DeletedSegment {
+  const DeletedSegment._(this._owner, this._row, this._marks, this._project);
+  final LocalRecordOwner _owner;
+  final Map<String, Object?> _row;
+  final List<Map<String, Object?>> _marks;
+  final Map<String, Object?> _project;
+}
 
 /// Segmenty listy cięć. v34: należą do właściciela projektu — każdy odczyt
 /// i zapis dotyczy wyłącznie projektów bieżącego konta.
@@ -82,13 +90,31 @@ class SegmentDao {
       ..remove('created_at');
     return db.transaction((txn) async {
       owner.requireCurrent();
-      final rows = touchProject ? await txn.query('segments', columns: ['project_id'],
-          where: 'id = ? AND $_owned', whereArgs: [id, owner.key]) : const <Map<String, Object?>>[];
+      final rows = await txn.query('segments',
+          columns: ['project_id', 'diameter_mm', 'wall_thickness_mm', 'cut_mm'],
+          where: 'id = ? AND $_owned', whereArgs: [id, owner.key]);
+      if (rows.isEmpty) return 0;
+      final before = rows.single;
+      final projectId = before['project_id'];
+      bool resized(String key) => values.containsKey(key) &&
+          ((values[key] as num) - (before[key] as num)).abs() > 1e-8;
+      if (resized('diameter_mm') || resized('wall_thickness_mm') ||
+          (values.containsKey('cut_mm') && !CutMarkDao.stillValid(
+              (before['cut_mm'] as num).toDouble(),
+              (values['cut_mm'] as num).toDouble()))) {
+        await txn.delete('cut_marks', where: 'project_id = ? AND segment_id = ?',
+            whereArgs: [projectId, id]);
+      } else if (values.containsKey('cut_mm')) {
+        // Several edits individually below tolerance can still add up.
+        await txn.delete('cut_marks',
+            where: 'project_id = ? AND segment_id = ? AND ABS(cut_mm - ?) > ?',
+            whereArgs: [projectId, id, values['cut_mm'], CutMarkDao.sameCutToleranceMm]);
+      }
       final n = await txn.update('segments', values,
           where: 'id = ? AND $_owned', whereArgs: [id, owner.key]);
       if (touchProject && n > 0) {
         await txn.update('projects', {'updated_at': row['updated_at'] ?? DateTime.now().millisecondsSinceEpoch},
-            where: 'id = ?', whereArgs: [rows.single['project_id']]);
+            where: 'id = ?', whereArgs: [projectId]);
       }
       owner.requireCurrent();
       return n;
@@ -108,44 +134,48 @@ class SegmentDao {
   }
 
   Future<void> deleteById(String segmentId) async {
-    final (owner, db) = await _projects.ownerAndDb();
-    await db.delete('segments',
-        where: 'id = ? AND $_owned', whereArgs: [segmentId, owner.key]);
-    owner.requireCurrent();
+    await deleteWithSnapshot(segmentId);
   }
 
-  /// Deletes a segment and hands back its row, for Undo ([restore]).
-  ///
-  /// Heat numbers and saw ticks of the segment are left alone: they are
-  /// pinned to its id, so Undo brings them back with it, and until then the
-  /// heat screen lists the entries as "no place" instead of losing them.
-  /// Null when the segment was already gone (or is another account's).
-  Future<Map<String, Object?>?> deleteWithSnapshot(String segmentId) async {
+  /// Keep ticks in the undo snapshot, separate from the live project. Heat
+  /// numbers retain their original id for the heat screen's unassigned list.
+  Future<DeletedSegment?> deleteWithSnapshot(String segmentId) async {
     final (owner, db) = await _projects.ownerAndDb();
-    return db.transaction<Map<String, Object?>?>((txn) async {
+    return db.transaction<DeletedSegment?>((txn) async {
       owner.requireCurrent();
       final rows = await txn.query('segments',
-          where: 'id = ? AND $_owned',
-          whereArgs: [segmentId, owner.key],
-          limit: 1);
+          where: 'id = ? AND $_owned', whereArgs: [segmentId, owner.key]);
       if (rows.isEmpty) return null;
+      final projectId = rows.single['project_id'];
+      final project = (await txn.query('projects',
+          columns: ['gap_mm', 'stock_length_mm', 'material_group', 'created_at'],
+          where: 'id = ?', whereArgs: [projectId])).single;
+      const where = 'project_id = ? AND segment_id = ?';
+      final args = [projectId, segmentId];
+      final marks = await txn.query('cut_marks', where: where, whereArgs: args);
+      await txn.delete('cut_marks', where: where, whereArgs: args);
       await txn.delete('segments', where: 'id = ?', whereArgs: [segmentId]);
       owner.requireCurrent();
-      return Map<String, Object?>.from(rows.first);
+      return DeletedSegment._(owner, rows.single, marks, project);
     });
   }
 
-  /// Puts back a segment deleted by [deleteWithSnapshot], with its id (so
-  /// its heat numbers reattach) and, if still free, its number. When a new
-  /// segment has taken the number in the meantime, the restored one goes to
-  /// the end (next free number) rather than failing the Undo. Returns the
-  /// seq_no it got.
-  Future<int> restore(Map<String, Object?> row) async {
+  /// Reuse a free sequence number, never overwrite another segment or
+  /// resurrect a cut from a different account, material or root gap.
+  Future<int> restore(DeletedSegment deleted) async {
     final (owner, db) = await _projects.ownerAndDb();
     return db.transaction<int>((txn) async {
       owner.requireCurrent();
+      deleted._owner.requireCurrent();
+      final row = deleted._row;
       final projectId = row['project_id'] as String;
-      await _projects.requireProject(txn, projectId, owner);
+      final projects = await txn.query('projects',
+          where: 'id = ? AND owner_scope = ?', whereArgs: [projectId, owner.key]);
+      if (projects.isEmpty ||
+          ['gap_mm', 'material_group', 'created_at'].any(
+              (key) => projects.single[key] != deleted._project[key])) {
+        throw StateError('Project changed since segment deletion');
+      }
       final seq = (row['seq_no'] as num).toInt();
       final taken = await txn.query('segments',
           columns: ['id'],
@@ -160,11 +190,12 @@ class SegmentDao {
         );
         useSeq = ((m.first['m'] as num?)?.toInt() ?? 0) + 1;
       }
-      await txn.insert(
-        'segments',
-        {...row, 'seq_no': useSeq},
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+      await txn.insert('segments', {...row, 'seq_no': useSeq});
+      if (projects.single['stock_length_mm'] == deleted._project['stock_length_mm']) {
+        for (final mark in deleted._marks) {
+          await txn.insert('cut_marks', mark);
+        }
+      }
       owner.requireCurrent();
       return useSeq;
     });
@@ -172,9 +203,14 @@ class SegmentDao {
 
   Future<void> deleteAllForProject(String projectId) async {
     final (owner, db) = await _projects.ownerAndDb();
-    await db.delete('segments',
-        where: 'project_id = ? AND $_owned', whereArgs: [projectId, owner.key]);
-    owner.requireCurrent();
+    await db.transaction((txn) async {
+      owner.requireCurrent();
+      for (final table in ['cut_marks', 'segments']) {
+        await txn.delete(table, where: 'project_id = ? AND $_owned',
+            whereArgs: [projectId, owner.key]);
+      }
+      owner.requireCurrent();
+    });
   }
 
   Future<double> sumCutForProject(String projectId, double diameter, double wall) async {

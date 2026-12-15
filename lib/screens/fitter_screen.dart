@@ -4,6 +4,7 @@ import '../widgets/workspace_body.dart';
 import 'package:uuid/uuid.dart';
 
 import '../database/project_dao.dart';
+import '../database/cut_mark_dao.dart';
 import '../database/segment_dao.dart';
 import '../database/component_library_dao.dart';
 import '../i18n/app_language.dart';
@@ -140,6 +141,8 @@ class _FitterScreenState extends State<_FitterBody> {
       ProjectDao(captureOwner: widget.session.captureOwner);
   late final _segmentDao =
       SegmentDao(captureOwner: widget.session.captureOwner);
+  late final _cutMarks = CutMarkDao(captureOwner: widget.session.captureOwner);
+  Map<String, double> _marks = const {};
   final _libDao = ComponentLibraryDao();
 
   Project? _project;
@@ -160,6 +163,16 @@ class _FitterScreenState extends State<_FitterBody> {
     // 40-segment list — on screen.
     final p = await _projectDao.getById(widget.projectId);
     final segs = await _segmentDao.listForProject(widget.projectId);
+    var marks = const <String, double>{};
+    if (p != null && segs.isNotEmpty) {
+      try {
+        marks = await _cutMarks.forPlan(p, segs);
+      } catch (error) {
+        // Missing progress must not prevent a repair of the cut list.
+        debugPrint('[Fitter] saw progress unavailable: $error');
+      }
+    }
+    if (!mounted || !widget.session.isCurrent) return;
     final library = <String, LibraryComponent?>{};
     for (final s in segs) {
       for (final id in [s.startLibraryId, s.endLibraryId]) {
@@ -191,10 +204,39 @@ class _FitterScreenState extends State<_FitterBody> {
     setState(() {
       _project = p;
       _segments = segs;
+      _marks = marks;
       _library = library;
       _route = route;
       _loading = false;
     });
+  }
+
+  Widget? _cutProgress(Project project, Segment segment) {
+    if (_marks.isEmpty) return null;
+    final ({int done, int total, bool complete}) progress;
+    try {
+      progress = SawSource(project, segment).progress(_marks);
+    } on StateError {
+      return null;
+    }
+    if (progress.done == 0) return null;
+    final colors = Theme.of(context).colorScheme;
+    final color = progress.complete ? colors.primary : colors.onSurfaceVariant;
+    final count = '${progress.done}/${progress.total}';
+    return Padding(
+      padding: const EdgeInsets.only(top: 5),
+      child: Row(children: [
+        Icon(progress.complete ? Icons.check_circle_outline : Icons.pie_chart_outline,
+            size: 17, color: color),
+        const SizedBox(width: 5),
+        Flexible(child: Text(
+          progress.complete
+              ? context.tr(pl: 'Ucięto $count', en: 'Cut $count')
+              : context.tr(pl: 'W trakcie $count', en: 'In progress $count'),
+          style: TextStyle(fontWeight: FontWeight.w700, color: color),
+        )),
+      ]),
+    );
   }
 
   /// Swipe-delete with Undo: the row goes at once, and for 6 s the snackbar
@@ -223,9 +265,21 @@ class _FitterScreenState extends State<_FitterBody> {
         action: SnackBarAction(
           label: undo,
           onPressed: () async {
-            await _segmentDao.restore(snapshot);
+            if (!mounted) return;
+            try {
+              await _segmentDao.restore(snapshot);
+            } catch (_) {
+              if (!mounted || !widget.session.isCurrent) return;
+              await _load();
+              if (!mounted || !widget.session.isCurrent) return;
+              messenger.showSnackBar(SnackBar(content: Text(context.tr(
+                pl: 'Nie przywrócono odcinka. Sprawdź bieżący projekt.',
+                en: 'Segment not restored. Check the current project.',
+              ))));
+              return;
+            }
             await _projectDao.touch(s.projectId);
-            await _load();
+            if (mounted) await _load();
           },
         ),
       ));
@@ -544,6 +598,7 @@ class _FitterScreenState extends State<_FitterBody> {
                                       final iso = expression.isEmpty || parseDecimal(expression) == s.isoMm
                                           ? decimalInputText(s.isoMm)
                                           : '$expression = ${decimalInputText(s.isoMm)}';
+                                      final progress = _cutProgress(p, s);
                                       return ListTile(
                                         leading: CircleAvatar(
                                           backgroundColor: Theme.of(context).colorScheme.primaryContainer,
@@ -554,13 +609,19 @@ class _FitterScreenState extends State<_FitterBody> {
                                           '${context.tr(pl: 'Segment', en: 'Seg.')} ${s.seqNo}${s.label == null ? '' : ' · ${s.label}'}  •  Ø${decimalInputText(s.diameterMm)} × t${decimalInputText(s.wallThicknessMm)}',
                                           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                                         ),
-                                        subtitle: Text(
-                                          '${context.tr(pl: 'Początek', en: 'Start')} · $startLbl\n'
-                                          '${context.tr(pl: 'Koniec', en: 'End')} · $endLbl\n'
-                                          'ISO: $iso mm\n'
-                                          'CUT: ${s.cutMm.toStringAsFixed(1)} mm',
-                                          style: const TextStyle(fontSize: 12, height: 1.4),
-                                        ),
+                                        subtitle: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              '${context.tr(pl: 'Początek', en: 'Start')} · $startLbl\n'
+                                              '${context.tr(pl: 'Koniec', en: 'End')} · $endLbl\n'
+                                              'ISO: $iso mm\n'
+                                              'CUT: ${s.cutMm.toStringAsFixed(1)} mm',
+                                              style: const TextStyle(fontSize: 12, height: 1.4),
+                                            ),
+                                            if (progress != null) progress,
+                                        ]),
                                         isThreeLine: true,
                                         // The chevron had always been here but
                                         // led nowhere: the row was inert, so
@@ -592,12 +653,14 @@ class _FitterScreenState extends State<_FitterBody> {
                               label: Text(context.tr(pl: 'Pokaż listę cięć', en: 'Show cut list')),
                               onPressed: _segments.isEmpty
                                   ? null
-                                  : () => Navigator.push(
-                                        context,
+                                  : () async {
+                                      await Navigator.push<void>(context,
                                         MaterialPageRoute(
                                           builder: (_) => CutListSummaryScreen(projectId: p.id),
                                         ),
-                                      ),
+                                      );
+                                      if (mounted && widget.session.isCurrent) await _load();
+                                    },
                             ),
                             FloatingActionButton.extended(
                               onPressed: _addSegment,
