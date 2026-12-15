@@ -21,6 +21,10 @@
 //   2":     A_s = 2,77064 in² = 1787,51 mm² → T = 5259,45 N·m (było 4647 przy 4 zw./cal)
 
 import 'dart:async';
+import '../support/test_account.dart';
+import 'package:cut_list_app/services/account_service.dart';
+import 'package:http/testing.dart';
+import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -54,11 +58,13 @@ Future<void> _pumpScreen(WidgetTester tester) async {
 class _Store extends InMemorySharedPreferencesStore {
   _Store() : super.empty();
   bool fail = false;
+  bool failRead = false;
   Completer<void>? readBarrier;
   Completer<void>? writeBarrier;
   @override
   Future<Map<String, Object>> getAll() async {
     await readBarrier?.future;
+    if (failRead) throw StateError('read unavailable');
     return super.getAll();
   }
 
@@ -71,6 +77,7 @@ class _Store extends InMemorySharedPreferencesStore {
 }
 
 void main() {
+  useGuestAccount();
   Finder key(String id) => find.byKey(ValueKey('torque-$id'));
   Future<void> tap(WidgetTester t, Finder f) async {
     await t.ensureVisible(f);
@@ -161,11 +168,14 @@ void main() {
           'grade': '10.9',
           'lube': 'dry',
           'preload_fraction': fraction,
+          'flange_dn': null,
+          'flange_class': null,
         }),
       });
       await _pumpScreen(t);
       expect(key('retry'), findsOneWidget);
-      expect(find.text('129'), findsOneWidget);
+      expect(key('result'), findsNothing);
+      expect(key('copy'), findsNothing);
       await t.pumpWidget(const SizedBox());
     }
     SharedPreferences.setMockInitialValues(
@@ -217,6 +227,170 @@ void main() {
     expect(copied.last, shared.single);
   });
 
+  testWidgets(
+      'po odmowie zapisu ponowne wejście czyta trwałe dane zamiast pamięci podręcznej',
+      (t) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = _Store();
+    SharedPreferencesStorePlatform.instance = store;
+    await store.setValue('String', 'flutter.bolt_torque.bolt_size', 'M20');
+    await _pumpScreen(t);
+    expect(key('size-M20'), findsOneWidget);
+    store.fail = true;
+    await tap(t, key('mode-inch'));
+    expect(key('retry'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+    await _pumpScreen(t);
+    expect(key('size-M20'), findsOneWidget);
+  });
+
+  testWidgets(
+      'wyszukana śruba nie zastępuje konfiguracji użytkownika po zmianie klasy',
+      (t) async {
+    SharedPreferences.setMockInitialValues({'bolt_torque.bolt_size': 'M24'});
+    await t.pumpWidget(_wrap(const BoltTorqueScreen(initialSize: 'M20')));
+    await t.pumpAndSettle();
+    expect(key('size-M20'), findsOneWidget);
+    await tap(t, key('grade-8.8'));
+    await tap(t, find.text('10.9').last);
+    await t.pumpWidget(const SizedBox());
+    await _pumpScreen(t);
+    expect(key('size-M24'), findsOneWidget);
+  });
+
+  testWidgets(
+      'zmiana konta rozdziela ustawienia śrub i nie dziedziczy wyboru gościa',
+      (t) async {
+    SharedPreferences.setMockInitialValues({'bolt_torque.bolt_size': 'M24'});
+    final guest = AccountService.instance;
+    final client = MockClient((request) async => http.Response(
+        jsonEncode({
+          'token': 'test',
+          'account': {'id': jsonDecode(request.body)['email'], 'role': 'user'},
+        }),
+        200));
+    final service = AccountService.forTesting(client);
+    AccountService.instance = service;
+    addTearDown(() {
+      AccountService.instance = guest;
+      service.dispose();
+      client.close();
+    });
+    Future<void> login(String id) async {
+      await t
+          .runAsync(() => service.signIn('$id@example.test', 'test-password'));
+      await t.pumpAndSettle();
+    }
+
+    await login('a');
+    await _pumpScreen(t);
+    expect(key('size-M16'), findsOneWidget);
+    await tap(t, key('mode-flange'));
+    expect(key('dn-50'), findsOneWidget);
+    await login('b');
+    expect(key('size-M16'), findsOneWidget);
+    await tap(t, key('mode-inch'));
+    await login('a');
+    expect(key('dn-50'), findsOneWidget);
+    expect(
+        (await SharedPreferences.getInstance())
+            .containsKey('bolt_torque.setup_v2'),
+        isFalse);
+  });
+
+  testWidgets('nieznany gwint ze skrótu nie podstawia poprzedniego wyniku',
+      (t) async {
+    SharedPreferences.setMockInitialValues({'bolt_torque.bolt_size': 'M24'});
+    await t.pumpWidget(_wrap(const BoltTorqueScreen(initialSize: 'M99')));
+    await t.pumpAndSettle();
+    expect(key('result'), findsNothing);
+    expect(key('confirm-joint'), findsOneWidget);
+    expect(key('size-M24'), findsNothing);
+  });
+
+  testWidgets(
+      'przyciski zmieniają naprężenie o jeden krok i respektują granice',
+      (t) async {
+    SharedPreferences.setMockInitialValues({});
+    await _pumpScreen(t);
+    for (final percent in [45, 40, 35, 30]) {
+      await tap(t, key('minus'));
+      expect(find.text('$percent %'), findsOneWidget);
+    }
+    expect(t.widget<IconButton>(key('minus')).onPressed, isNull);
+    for (int percent = 35; percent <= 75; percent += 5) {
+      await tap(t, key('plus'));
+      expect(find.text('$percent %'), findsOneWidget);
+    }
+    expect(t.widget<IconButton>(key('plus')).onPressed, isNull);
+    await t.pumpWidget(const SizedBox());
+    await _pumpScreen(t);
+    expect(find.text('75 %'), findsOneWidget);
+  });
+
+  testWidgets('brak miejsca na kopię nie niszczy uszkodzonego zestawu',
+      (t) async {
+    SharedPreferences.setMockInitialValues({
+      'bolt_torque.setup_v2': '{',
+      'bolt_torque.setup_v2_corrupt': 'first',
+      'bolt_torque.setup_v2_corrupt_2': 'second',
+    });
+    await _pumpScreen(t);
+    await tap(t, key('retry'));
+    expect(find.text('Retry'), findsOneWidget);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('bolt_torque.setup_v2'), '{');
+    expect(prefs.getString('bolt_torque.setup_v2_corrupt'), 'first');
+    expect(prefs.getString('bolt_torque.setup_v2_corrupt_2'), 'second');
+  });
+
+  testWidgets('awaria odczytu pozwala ponowić lub policzyć bez nadpisywania',
+      (t) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = _Store();
+    SharedPreferencesStorePlatform.instance = store;
+    await store.setValue('String', 'flutter.bolt_torque.bolt_size', 'M20');
+    await SharedPreferences.getInstance();
+    store.failRead = true;
+    await _pumpScreen(t);
+    expect(key('result'), findsNothing);
+    expect(key('copy'), findsNothing);
+    store.failRead = false;
+    await tap(t, key('reload'));
+    expect(key('size-M20'), findsOneWidget);
+    expect(key('result'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+    store.failRead = true;
+    await _pumpScreen(t);
+    await tap(t, key('preview'));
+    expect(key('result'), findsNothing);
+    await tap(t, key('mode-flange'));
+    await tap(t, key('confirm-joint'));
+    expect(key('result'), findsOneWidget);
+    store.failRead = false;
+    await t.pumpWidget(const SizedBox());
+    await _pumpScreen(t);
+    expect(key('size-M20'), findsOneWidget);
+    expect((await store.getAll()).containsKey('flutter.bolt_torque.setup_v2'),
+        isFalse);
+  });
+
+  testWidgets(
+      'brak kluczy kołnierza nie zamienia uszkodzonej konfiguracji w ręczną',
+      (t) async {
+    SharedPreferences.setMockInitialValues({
+      'bolt_torque.setup_v2': jsonEncode({
+        'bolt_size': '5/8',
+        'grade': 'B7',
+        'lube': 'dry',
+        'preload_fraction': 0.50,
+      })
+    });
+    await _pumpScreen(t);
+    expect(key('result'), findsNothing);
+    expect(key('retry'), findsOneWidget);
+  });
+
   testWidgets('nowa instalacja zaczyna od śruby metrycznej M16',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
@@ -258,7 +432,16 @@ void main() {
       'bolt_torque.bolt_size': '5/8',
     });
     await _pumpScreen(tester);
-    expect(find.text('134'), findsOneWidget);
+    expect(key('size-5/8'), findsOneWidget);
+    expect(key('result'), findsNothing);
+    expect(key('share'), findsNothing);
+    await tap(tester, key('mode-metric'));
+    expect(key('result'), findsNothing);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('bolt_torque.setup_v2'), '{');
+    await tap(tester, key('retry'));
+    expect(key('result'), findsOneWidget);
+    expect(prefs.getString('bolt_torque.setup_v2_corrupt'), '{');
     expect(tester.takeException(), isNull);
   });
 

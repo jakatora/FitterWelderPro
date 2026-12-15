@@ -6,7 +6,8 @@ import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 import '../widgets/workspace_body.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import '../services/owned_prefs.dart';
+import '../widgets/local_record_scope.dart';
 
 import '../domain/bolting/bolt_torque.dart';
 
@@ -29,7 +30,7 @@ import '../utils/clipboard_helper.dart';
 //   Thread series per ASME B16.5 stud bolts: UNC up to 1", 8UN above 1".
 //   Arithmetic lives in lib/domain/bolting/bolt_torque.dart (tested there).
 //
-class BoltTorqueScreen extends StatefulWidget {
+class BoltTorqueScreen extends StatelessWidget {
   const BoltTorqueScreen({super.key, this.initialSize}) : _joint = null;
 
   /// Look up a joint without mixing in (or overwriting) an unrelated setup.
@@ -42,10 +43,27 @@ class BoltTorqueScreen extends StatefulWidget {
   final ({int? dn, int? cls, String? grade})? _joint;
 
   @override
-  State<BoltTorqueScreen> createState() => _BoltTorqueScreenState();
+  Widget build(BuildContext context) => LocalRecordScope(
+        restartOnAccountChange: _joint == null && initialSize == null,
+        builder: (_, session) => _TorqueForm(this, session),
+      );
 }
 
-class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
+class _TorqueForm extends StatefulWidget {
+  const _TorqueForm(this.request, this.session);
+  final BoltTorqueScreen request;
+  final LocalRecordSession session;
+  @override
+  State<_TorqueForm> createState() => _BoltTorqueScreenState();
+}
+
+class _BoltTorqueScreenState extends State<_TorqueForm> {
+  bool _previewOnly = false;
+  bool _readUnavailable = false;
+  bool get _temporary =>
+      _previewOnly ||
+      widget.request._joint != null ||
+      widget.request.initialSize != null;
   // ─── Input state ────────────────────────────────────────────────────────
   String _boltSize = 'M16';
   String _grade = '8.8';
@@ -149,7 +167,7 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
       _stressAreaMm2 = r.stressAreaMm2;
       _threadDesignation = size.threadDesignation;
     });
-    if (persist && widget._joint == null) _savePrefs();
+    if (persist && !_temporary && !_loadFailed) _savePrefs();
   }
 
   // Autosave so a fitter who backs out mid-pick doesn't lose their setup
@@ -173,51 +191,64 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
         'flange_class': _flangeClass,
       });
 
-  Set<String> get _setupFields => const {
-        'bolt_size',
-        'grade',
-        'lube',
-        'preload_fraction',
-        'flange_dn',
-        'flange_class'
-      };
+  static const _setupFields = {
+    'bolt_size',
+    'grade',
+    'lube',
+    'preload_fraction',
+    'flange_dn',
+    'flange_class'
+  };
 
-  Set<String> _restoreSetup(Map<String, Object?> fields) {
-    final rejected = fields.keys.toSet().difference(_setupFields);
+  bool _decodeSetup(Object raw, {bool restore = false}) {
+    if (raw is! String) return false;
+    final Object? fields;
+    try {
+      fields = jsonDecode(raw);
+    } on FormatException {
+      return false;
+    }
+    if (fields is! Map<String, dynamic> ||
+        fields.length != _setupFields.length ||
+        !_setupFields.every(fields.containsKey)) {
+      return false;
+    }
     final size = fields['bolt_size'] is String
         ? torqueBoltSize(fields['bolt_size'] as String)
         : null;
     final grade = fields['grade'],
         lube = fields['lube'],
         frac = fields['preload_fraction'];
-    if (size == null) rejected.add('bolt_size');
+    if (size == null) return false;
     final grades = size is MetricTorqueBolt ? size.grades : kBoltGradeSmysMpa;
-    if (!grades.containsKey(grade)) rejected.add('grade');
-    if (!kBoltNutFactors.containsKey(lube)) rejected.add('lube');
-    if (frac is! num || !_validPreload(frac)) {
-      rejected.add('preload_fraction');
+    if (grade is! String ||
+        !grades.containsKey(grade) ||
+        lube is! String ||
+        !kBoltNutFactors.containsKey(lube) ||
+        frac is! num ||
+        !_validPreload(frac)) {
+      return false;
     }
     final dn = fields['flange_dn'], cls = fields['flange_class'];
     final preset =
         dn is int && cls is int ? FlangeCatalog.lookup(dn, cls) : null;
     if ((dn != null || cls != null) &&
-        (preset == null || preset.boltSize != size?.label)) {
-      rejected.addAll({'flange_dn', 'flange_class'});
+        (preset == null || preset.boltSize != size.label)) {
+      return false;
     }
-    if (rejected.isNotEmpty || !mounted) {
-      return rejected.isEmpty ? fields.keys.toSet() : rejected;
-    }
+    if (!restore) return true;
+    if (!mounted) return false;
     setState(() {
-      _boltSize = size!.label;
-      _grade = grade as String;
-      _lube = lube as String;
-      _preloadFraction = ((frac as num) * 100).round() / 100;
+      _boltSize = size.label;
+      _grade = grade;
+      _lube = lube;
+      _preloadFraction = (frac * 100).round() / 100;
       _flangeDn = preset == null ? null : dn as int;
       _flangeClass = preset == null ? null : cls as int;
       _flangeBoltCount = preset?.boltCount;
     });
     _recalculate(persist: false);
-    return {};
+    return true;
   }
 
   bool _saveFailed = false;
@@ -231,25 +262,20 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
 
   Future<void> _loadPrefs() async {
     bool invalid = false;
+    bool unavailable = false;
     try {
       final pending = _pendingSave;
       if (pending != null) await pending;
-      final prefs = await SharedPreferences.getInstance();
+      if (!mounted || _hasEdited) return;
+      final prefs = await OwnedPrefs.instance(widget.session.captureOwner);
+      await prefs.reload();
+      prefs.owner.requireCurrent();
       if (!mounted || _hasEdited) return;
       final stored = prefs.get(_setupKey);
       if (stored != null) {
+        if (_decodeSetup(stored, restore: true)) return;
+        // A legacy size may help recovery but cannot authorize a report.
         invalid = true;
-        if (stored is String) {
-          try {
-            final data = jsonDecode(stored);
-            if (data is Map<String, dynamic> && _restoreSetup(data).isEmpty) {
-              invalid = false;
-              return;
-            }
-          } on FormatException {
-            // The older per-field preferences may still contain a usable size.
-          }
-        }
       }
       final bolt = prefs.get(_kPrefBoltSize);
       final grade = prefs.get(_kPrefGrade);
@@ -293,13 +319,14 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
       }
       _recalculate(persist: false);
     } catch (e) {
-      invalid = true;
+      unavailable = true;
       debugPrint('bolt torque read: $e');
     } finally {
       if (mounted) {
         setState(() {
           _reading = false;
           _loadFailed = invalid && !_hasEdited;
+          _readUnavailable = unavailable && !_hasEdited;
         });
       }
     }
@@ -312,14 +339,45 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
       v <= 0.75 &&
       (v * 20 - (v * 20).round()).abs() < 1e-8;
 
+  // The preferences plugin updates its cache even when a write is rejected.
+  static Future<void> _writeChecked(
+      OwnedPrefs prefs, String key, String value) async {
+    final ok = await prefs.setString(key, value);
+    await prefs.reload();
+    prefs.owner.requireCurrent();
+    if (!ok || prefs.get(key) != value) {
+      throw StateError('setup write rejected');
+    }
+  }
+
+  static Future<void> _preserve(OwnedPrefs prefs, Object raw) async {
+    final text = raw is String ? raw : jsonEncode(raw);
+    for (final key in const [
+      '${_setupKey}_corrupt',
+      '${_setupKey}_corrupt_2'
+    ]) {
+      final saved = prefs.get(key);
+      if (saved == text) return;
+      if (saved != null) continue;
+      await _writeChecked(prefs, key, text);
+      return;
+    }
+    throw StateError('No free setup backup slot');
+  }
+
   void _savePrefs() {
     _hasEdited = true;
     final snapshot = jsonEncode(_setupSnapshot);
+    final session = widget.session;
     Future<void> write() async {
-      final prefs = await SharedPreferences.getInstance();
-      if (!await prefs.setString(_setupKey, snapshot)) {
-        throw StateError('setup write rejected');
+      final prefs = await OwnedPrefs.instance(session.captureOwner);
+      await prefs.reload();
+      session.requireCurrent();
+      final raw = prefs.get(_setupKey);
+      if (raw != null && !_decodeSetup(raw)) {
+        await _preserve(prefs, raw);
       }
+      await _writeChecked(prefs, _setupKey, snapshot);
     }
 
     final previous = _pendingSave;
@@ -348,7 +406,7 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
   @override
   void initState() {
     super.initState();
-    final joint = widget._joint;
+    final joint = widget.request._joint;
     if (joint != null) {
       final dn = joint.dn, cls = joint.cls;
       if (dn != null && cls != null && FlangeCatalog.lookup(dn, cls) != null) {
@@ -363,10 +421,14 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
       _recalculate(persist: false);
       return;
     }
-    final requested = widget.initialSize;
-    if (requested != null && torqueBoltSize(requested) is MetricTorqueBolt) {
-      // A lookup is temporary. Do not overwrite or mix in an old flange preset.
-      _selectSize(requested);
+    final requested = widget.request.initialSize;
+    if (requested != null) {
+      // Never substitute a previous job for an unsupported search result.
+      if (torqueBoltSize(requested) != null) {
+        _selectSize(requested);
+      } else {
+        _needsConfirmation = true;
+      }
       _recalculate(persist: false);
       return;
     }
@@ -392,8 +454,13 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
   String get _caution => _tr(
       'Wynik orientacyjny dla jednej śruby. Potwierdź moment, smar i kolejność w procedurze złącza.',
       'Estimate per bolt. Confirm torque, lubrication and sequence in the joint procedure.');
-  String get _description => _tr('Śruba $_threadDesignation · $_gradeLabel',
-      'Bolt $_threadDesignation · $_gradeLabel');
+  String _thread(String designation) =>
+      _tr(designation.replaceAll('.', ','), designation);
+
+  String get _description {
+    final thread = _thread(_threadDesignation!);
+    return _tr('Śruba $thread · $_gradeLabel', 'Bolt $thread · $_gradeLabel');
+  }
 
   String _report() => [
         if (_flangeDn != null)
@@ -457,6 +524,27 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
     _recalculate();
   }
 
+  void _setPercent(int value) {
+    if (value == _percent || value < 30 || value > 75) return;
+    _preloadFraction = value / 100;
+    _recalculate();
+  }
+
+  Widget _step(int delta) {
+    final next = _percent + delta;
+    return IconButton(
+      key: ValueKey(delta > 0 ? 'torque-plus' : 'torque-minus'),
+      tooltip: delta > 0
+          ? _tr('Zwiększ o 5 punktów procentowych',
+              'Increase by 5 percentage points')
+          : _tr('Zmniejsz o 5 punktów procentowych',
+              'Decrease by 5 percentage points'),
+      onPressed: next >= 30 && next <= 75 ? () => _setPercent(next) : null,
+      icon: Icon(
+          delta > 0 ? Icons.add_circle_outline : Icons.remove_circle_outline),
+    );
+  }
+
   Widget _section(String label, List<Widget> children) {
     return Card(
         margin: const EdgeInsets.only(bottom: 12),
@@ -475,13 +563,53 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
         ));
   }
 
+  Widget _readRecovery() => SingleChildScrollView(
+        padding: const EdgeInsets.all(14),
+        child: _section(
+            _tr('Nie udało się odczytać ustawień', 'Could not read settings'), [
+          Text(_tr('Ponów odczyt albo sprawdź śrubę bez zapisywania zmian.',
+              'Retry loading or check a bolt without saving changes.')),
+          const SizedBox(height: 14),
+          FilledButton.icon(
+            key: const ValueKey('torque-reload'),
+            onPressed: _reading
+                ? null
+                : () {
+                    setState(() => _reading = true);
+                    _loadPrefs();
+                  },
+            icon: const Icon(Icons.refresh),
+            label: Text(_tr('Ponów odczyt', 'Retry loading')),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            key: const ValueKey('torque-preview'),
+            onPressed: _reading
+                ? null
+                : () => setState(() {
+                      _readUnavailable = false;
+                      _previewOnly = true;
+                      _needsConfirmation = true;
+                    }),
+            child: Text(_tr('Oblicz bez zapisu', 'Use preview')),
+          ),
+        ]),
+      );
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final flange = _flangeDn != null;
+    final compact = _useCompactLabel(context);
+    final bar = workshopAppBar(context,
+        title: Text(_tr('Moment dokręcania', 'Bolt torque')));
+    if (_readUnavailable) {
+      return Scaffold(
+          appBar: bar,
+          body: WorkspaceBody(maxWidth: 800, child: _readRecovery()));
+    }
     return Scaffold(
-      appBar: workshopAppBar(context,
-          title: Text(_tr('Moment dokręcania', 'Bolt torque'))),
+      appBar: bar,
       body: WorkspaceBody(
           maxWidth: 800,
           child: SingleChildScrollView(
@@ -510,6 +638,14 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
                             fontWeight: FontWeight.w600),
                       ),
                     ),
+                  if (_temporary && !_needsConfirmation)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Text(
+                          _tr('Podgląd. Zmiany nie zastąpią zapisanych ustawień.',
+                              'Preview. Changes won’t replace your saved settings.'),
+                          style: TextStyle(color: colors.onSurfaceVariant)),
+                    ),
                   if (_loadFailed || _saveFailed)
                     Material(
                       color: colors.errorContainer,
@@ -518,26 +654,26 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
                           padding: const EdgeInsets.all(10),
                           child: Column(children: [
                             Text(
-                                _saveFailed
+                                _loadFailed
                                     ? _tr(
-                                        'Nie zapisano ustawień. Wynik dotyczy bieżącego wyboru.',
-                                        'Settings were not saved. Result reflects the current selection.')
+                                        'Nie udało się odtworzyć ustawień. Sprawdź śrubę i warunki montażu przed obliczeniem.',
+                                        'Could not restore settings. Check the bolt and assembly conditions before calculating.')
                                     : _tr(
-                                        'Nie odtworzono wszystkich ustawień. Sprawdź śrubę i warunki.',
-                                        'Not all settings were restored. Check the bolt and assembly conditions.'),
+                                        'Nie zapisano ustawień. Wynik dotyczy bieżącego wyboru.',
+                                        'Settings were not saved. Result reflects the current selection.'),
                                 style:
                                     TextStyle(color: colors.onErrorContainer)),
-                            TextButton(
-                                key: const ValueKey('torque-retry'),
-                                onPressed: _savePrefs,
-                                style: TextButton.styleFrom(
-                                    foregroundColor: colors.onErrorContainer),
-                                child: Text(_saveFailed
-                                    ? _tr('Spróbuj ponownie', 'Retry')
-                                    : _tr('Zapisz obecny wybór',
-                                        'Save current setup'))),
+                            if (!_loadFailed)
+                              TextButton(
+                                  key: const ValueKey('torque-retry'),
+                                  onPressed: _savePrefs,
+                                  style: TextButton.styleFrom(
+                                      foregroundColor: colors.onErrorContainer),
+                                  child:
+                                      Text(_tr('Spróbuj ponownie', 'Retry'))),
                           ])),
                     ),
+                  if (_loadFailed || _saveFailed) const SizedBox(height: 12),
                   _section(_tr('Dobór śruby', 'Bolt selection'), [
                     Wrap(spacing: 6, children: [
                       _mode('metric', _tr('Metryczna', 'Metric'), _metric,
@@ -605,7 +741,7 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
                                 s.label
                             ],
                             labelOf: (v) =>
-                                torqueBoltSize(v)!.threadDesignation,
+                                _thread(torqueBoltSize(v)!.threadDesignation),
                             onChanged: (v) {
                               _selectSize(v);
                               _recalculate();
@@ -621,8 +757,9 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
                   _section(_tr('Warunki montażu', 'Assembly conditions'), [
                     _DropdownRow<String>(
                         id: 'lube',
-                        label:
-                            _tr('Smar · K=$_factor', 'Lubricant · K=$_factor'),
+                        label: compact
+                            ? _tr('Smar · K=$_factor', 'Lubricant · K=$_factor')
+                            : _tr('Smar', 'Lubricant'),
                         compactLabel: (v) => _lubeName(v, context),
                         value: _lube,
                         items: kBoltNutFactors.keys.toList(),
@@ -645,18 +782,20 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
                               fontSize: 17,
                               fontWeight: FontWeight.w800)),
                     ]),
-                    Slider(
-                      value: _preloadFraction,
-                      min: 0.30,
-                      max: 0.75,
-                      divisions: 9,
-                      semanticFormatterCallback: (v) =>
-                          '${(v * 100).round()} % SMYS',
-                      onChanged: (v) {
-                        _preloadFraction = (v * 100).round() / 100;
-                        _recalculate();
-                      },
-                    ),
+                    Row(children: [
+                      _step(-5),
+                      Expanded(
+                          child: Slider(
+                        value: _preloadFraction,
+                        min: 0.30,
+                        max: 0.75,
+                        divisions: 9,
+                        semanticFormatterCallback: (v) =>
+                            '${(v * 100).round()} % SMYS',
+                        onChanged: (v) => _setPercent((v * 100).round()),
+                      )),
+                      _step(5),
+                    ]),
                     Text(
                         _tr('$_stress MPa. Udział granicy plastyczności i K są założeniami. Sprawdź ograniczenia uszczelki, kołnierza i śrub.',
                             '$_stress MPa. Yield fraction and K are assumptions. Check the gasket, flange and bolt limits.'),
@@ -671,12 +810,30 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
                       icon: const Icon(Icons.calculate_outlined),
                       onPressed: () =>
                           setState(() => _needsConfirmation = false),
-                      label: Text(_tr('Potwierdzam dane i obliczam',
-                          'Confirm inputs and calculate')),
+                      label: Text(_tr(
+                          'Potwierdzam i obliczam', 'Confirm and calculate')),
                     )
                   else if (_reading && !_hasEdited)
                     Text(_tr('Odczyt ustawień…', 'Loading settings…'))
-                  else if (_torqueNm != null)
+                  else if (_loadFailed) ...[
+                    Text(_tr(
+                        'Sprawdź dane. Potwierdzenie zapisze widoczne ustawienia.',
+                        'Check your inputs. Confirming saves the settings shown.')),
+                    const SizedBox(height: 8),
+                    FilledButton.icon(
+                      key: const ValueKey('torque-retry'),
+                      icon: const Icon(Icons.calculate_outlined),
+                      onPressed: () {
+                        setState(() {
+                          _loadFailed = false;
+                          _saveFailed = false;
+                        });
+                        _savePrefs();
+                      },
+                      label: Text(_tr(
+                          'Potwierdzam i obliczam', 'Confirm and calculate')),
+                    ),
+                  ] else if (_torqueNm != null)
                     _result()
                   else
                     Text(_tr('Sprawdź rozmiar i klasę śruby.',
@@ -726,6 +883,9 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (_flangeDn != null)
+                    Text('ASME B16.5 · DN$_flangeDn · Class\u00a0$_flangeClass',
+                        style: muted),
                   Text(_description,
                       style: TextStyle(
                           color: colors.onSurface,
@@ -752,7 +912,7 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
                       ]),
                   const SizedBox(height: 8),
                   Text(
-                      '${_lubeName(_lube, context)} · K=$_factor · $_percent% SMYS',
+                      '${_lubeName(_lube, context)} · K=$_factor · $_percent%\u00a0SMYS',
                       style: muted),
                   Text(
                       _tr('Siła napięcia wstępnego: ${_number(_preloadKN!, 1)} kN',
@@ -861,6 +1021,10 @@ class _BoltTorqueScreenState extends State<BoltTorqueScreen> {
   }
 }
 
+bool _useCompactLabel(BuildContext context) =>
+    MediaQuery.sizeOf(context).width <
+    MediaQuery.textScalerOf(context).scale(325);
+
 class _DropdownRow<T> extends StatelessWidget {
   const _DropdownRow(
       {required this.id,
@@ -883,9 +1047,7 @@ class _DropdownRow<T> extends StatelessWidget {
         initialValue: value,
         isExpanded: true,
         itemHeight: null,
-        selectedItemBuilder: compactLabel != null &&
-                MediaQuery.sizeOf(context).width <
-                    MediaQuery.textScalerOf(context).scale(325)
+        selectedItemBuilder: compactLabel != null && _useCompactLabel(context)
             ? (_) => [
                   for (final v in items)
                     Align(
