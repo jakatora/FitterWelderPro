@@ -3,7 +3,9 @@ import 'dart:ui';
 import 'pid_info.dart';
 import 'pid_reader.dart';
 
-typedef PidPhotoEnd=({Offset position,PipeTrace last,PipeTrace? component,bool junction});
+enum PidPathBreak { conflict, diameter, route, fluid, missing, review, colour }
+
+typedef PidPhotoEnd=({Offset position,PipeTrace last,PipeTrace? component,bool junction,PidPathBreak? reason});
 typedef _Tip=({int index,bool first,Offset p});
 
 /// Follows the geometry already drawn on a photographed sheet. Separate runs
@@ -43,23 +45,45 @@ class PidPhotoPath {
         }
       }
     }
-    bool compatible(PipeTrace a,PipeTrace b) {
-      final x=a.info,y=b.info;
-      if(x.routeConflict||y.routeConflict || x.dnOrigin=='conflict' || y.dnOrigin=='conflict')return false;
-      if(x.dn.isNotEmpty && y.dn.isNotEmpty && x.dn!=y.dn)return false;
-      if(x.route.isNotEmpty && y.route.isNotEmpty && x.route!=y.route)return false;
-      return a.ink==b.ink || x.route.isNotEmpty && x.route==y.route && !RegExp(r'^L-\d+$').hasMatch(x.route);
+    PidPathBreak? barrier(PipeTrace a, PipeTrace b) {
+      final x = a.info, y = b.info;
+      if (x.routeConflict || y.routeConflict ||
+          x.dnOrigin == 'conflict' || y.dnOrigin == 'conflict') {
+        return PidPathBreak.conflict;
+      }
+      // Never use an unlabelled intermediate stroke as a bridge from one
+      // identified line to another. The result must also hold when starting
+      // on that intermediate stroke, or when walking in reverse.
+      final fields = [
+        (x.pipeFluidCode, y.pipeFluidCode, PidPathBreak.fluid),
+        (x.dn.trim(), y.dn.trim(), PidPathBreak.diameter),
+        (x.route.trim(), y.route.trim(), PidPathBreak.route),
+      ];
+      var missing = false;
+      for (final (left, right, reason) in fields) {
+        if (left == right) continue;
+        if (left.isNotEmpty && right.isNotEmpty) return reason;
+        missing = true;
+      }
+      if (missing) return PidPathBreak.missing;
+      if (x.needsReview != y.needsReview) return PidPathBreak.review;
+      if (a.ink != b.ink && (x.route.isEmpty || x.localRoute || y.localRoute ||
+          x.needsReview || RegExp(r'^L-\d+$').hasMatch(x.route))) {
+        return PidPathBreak.colour;
+      }
+      return null;
     }
     final queue=[start],parents=<PipeTrace,PipeTrace?>{start:null},ends=<PidPhotoEnd>[];
-    void stop(Offset p,PipeTrace t,PipeTrace? device,bool junction){
+    void stop(Offset p,PipeTrace t,PipeTrace? device,bool junction,[PidPathBreak? reason]){
       if(ends.any((e)=>(e.position-p).distance<.6 && e.component==device))return;
-      ends.add((position:p,last:t,component:device,junction:junction));
+      ends.add((position:p,last:t,component:device,junction:junction,reason:reason));
     }
     for(var index=0;index<queue.length;index++){
       final t=queue[index];
       for(final first in [true,false]){
         final p=at(t,first),inward=(at(t,!first)-p)/t.length;
         final matching=<PipeTrace>{};
+        PidPathBreak? deviceBarrier;
         final expected={t.info.from,t.info.to}..remove('');
         for(final bin in near(p)){
           for(final (part,port) in devices[bin]??const <(PipeTrace,Offset)>[]){
@@ -67,7 +91,6 @@ class PidPhotoPath {
             if((p-port).distance>(block?1.35:1.1))continue;
             final i=part.info;
             final id=i.kind==PidKind.nozzle && i.to.isNotEmpty?'${i.to} / ${i.tag}':i.tag;
-            if(i.kind==PidKind.nozzle && t.info.dn.isNotEmpty && i.dn.isNotEmpty && t.info.dn!=i.dn)continue;
             final named=id.isNotEmpty && expected.contains(id) || i.kind==PidKind.evrb && expected.contains('EVRB');
             // The centreline can touch the end of a nearby symbol by chance.
             // Announce its identity only when the record agrees at that point.
@@ -76,10 +99,25 @@ class PidPhotoPath {
                 ((!t.info.needsReview && !i.needsReview) || i.equipmentReference?.opposedPortsOnSymbol==true) &&
                 (p-port).distance<(block?1.35:.6) &&
                 (v.dx*inward.dx+v.dy*inward.dy).abs()>.96;
-            if(checkedAxis || named || i.route.isNotEmpty && i.route==t.info.route && !RegExp(r'^L-\d+$').hasMatch(i.route)){
+            final sameRoute = i.route.isNotEmpty && i.route == t.info.route &&
+                !i.localRoute && !t.info.localRoute &&
+                !RegExp(r'^L-\d+$').hasMatch(i.route);
+            if (!checkedAxis && !named && !sameRoute) continue;
+            if (i.routeConflict || i.dnOrigin == 'conflict' || t.info.routeConflict ||
+                t.info.dnOrigin == 'conflict') {
+              deviceBarrier = PidPathBreak.conflict;
+            } else if (const {PidKind.nozzle, PidKind.valve, PidKind.flange,
+                  PidKind.blindFlange, PidKind.plug}.contains(i.kind) &&
+                t.info.dn.isNotEmpty && i.dn.isNotEmpty && t.info.dn != i.dn) {
+              deviceBarrier ??= PidPathBreak.diameter;
+            } else {
               matching.add(part);
             }
           }
+        }
+        if (deviceBarrier != null) {
+          stop(p, t, null, true, deviceBarrier);
+          continue;
         }
         if(matching.isNotEmpty){
           stop(p,t,matching.length==1?matching.single:null,matching.length>1);
@@ -87,6 +125,7 @@ class PidPhotoPath {
         }
         final options=<PipeTrace>{};
         var touching=0;
+        PidPathBreak? reason;
         for(final bin in near(p)){
           for(final tip in centres[bin]??const <_Tip>[]){
             final other=parts[tip.index];
@@ -96,7 +135,11 @@ class PidPhotoPath {
             // Duplicate strokes going in the same direction cannot continue each other.
             if(dot>.93)continue;
             touching++;
-            if(!compatible(t,other))continue;
+            final blocked = barrier(t, other);
+            if (blocked != null) {
+              reason = blocked;
+              continue;
+            }
             final d=tip.p-p;
             if(dot<-.93 && (d.dx*v.dy-d.dy*v.dx).abs()>.5)continue;
             options.add(other);
@@ -117,7 +160,7 @@ class PidPhotoPath {
           }
         }
         if(options.isEmpty){
-          stop(p,t,null,touching>0);
+          stop(p,t,null,touching>0,reason);
           continue;
         }
         for(final next in options){

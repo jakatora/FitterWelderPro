@@ -1506,8 +1506,10 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     if(!mounted || project?.id!=p.id || !owner.isCurrent)return;
     try {
       if(!identical(before,traces) || !await PidStore.applyReference(p.id,before,next,owner)){
-        if(mounted && project?.id==p.id)notify(tr('Arkusz zmienił się podczas odczytu. Otwórz odczyt ponownie.',
-            'The sheet changed during review. Run the reading again.'));
+        if (mounted && project?.id == p.id) {
+          notify(tr('Arkusz zmienił się podczas odczytu. Otwórz odczyt ponownie.',
+              'The sheet changed during review. Run the reading again.'));
+        }
         return;
       }
     } catch (_) {
@@ -1519,7 +1521,9 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     setState((){
       final start=before.length;
       traces=next;
-      for(final (i,t) in added.indexed)history.add((index:start+i,trace:t,added:true));
+      for (final (i,t) in added.indexed) {
+        history.add((index:start+i,trace:t,added:true));
+      }
       selected=added.first;overlay=true;model=true;routeFilter=null;
     });
     loadingProject=false;
@@ -1548,6 +1552,29 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
             initialSelection: area.isEmpty ? null : area,
             exactLabels: p.origin == 'dexpi',
             savedLabels: saved));
+  }
+
+  Future<void> tracePhotoPipe(PipeTrace part) async {
+    final sheet = drawing;
+    final parts = traces;
+    if (sheet == null || !widget.session.isCurrent || !parts.contains(part) ||
+        part.info.kind != PidKind.pipe || part.length <= 0 ||
+        project?.origin == 'dexpi') {
+      return;
+    }
+    final next = await _showProjectDialog<PipeTrace>(
+      context: context,
+      builder: (_) => PidPhotoPathView(
+        drawing: sheet, initial: part, parts: parts, turns: turns,
+        industry: industry, radius: mesh.radius, bores: mesh.bores, allowModel: false,
+      ),
+    );
+    if (!mounted || !widget.session.isCurrent || next == null ||
+        !identical(sheet, drawing) || !identical(parts, traces) ||
+        !parts.contains(next)) {
+      return;
+    }
+    await inspectPart(next);
   }
 
   Future<void> inspectPart(PipeTrace part, {void Function(String)? onRoute, bool insideFlow = false}) async {
@@ -2392,7 +2419,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
       ),
       if (info.pipeReference case final ref?) ...[
         if (ref.pipingClass.isNotEmpty) (tr('Klasa rurociągu', 'Piping class'), ref.pipingClass),
-        if (ref.fluidCode.isNotEmpty) (tr('Kod medium', 'Fluid code'), ref.fluidCode),
+        if (info.pipeFluidCode.isNotEmpty) (tr('Kod medium', 'Fluid code'), info.pipeFluidCode),
         (tr('Źródło danych', 'Engineering source'), [ref.file, ref.id].join('\n')),
       ],
     ];
@@ -2780,7 +2807,9 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                         upload
                                       ]),
                                   const SizedBox(height: 12),
-                                  PidPhotoReader(key: ValueKey(('photo-reader',project?.id)),drawing:d,notes:project?.notes??const [],parts:traces,onPart:inspectPart,onNote:openDrawingNote,onUnknown:inspectUnmodeled),
+                                  PidPhotoReader(key: ValueKey(('photo-reader',project?.id)),drawing:d,notes:project?.notes??const [],parts:traces,onPart:inspectPart,
+                                      onTrace:busy || project?.origin=='dexpi' ? null : tracePhotoPipe,
+                                      onNote:openDrawingNote,onUnknown:inspectUnmodeled),
                                   ExpansionTile(key:ValueKey(('analysis-views',project?.id)),
                                     title:Text(tr('Edycja i widoki pomocnicze','Editing and reference views')),children:[
                                   Wrap(

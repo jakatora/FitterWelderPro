@@ -85,12 +85,14 @@ class PidPhotoReader extends StatefulWidget {
       required this.notes,
       required this.parts,
       required this.onPart,
+      this.onTrace,
       required this.onNote,
       required this.onUnknown});
   final PidDrawing drawing;
   final List<PidNote> notes;
   final List<PipeTrace> parts;
   final ValueChanged<PipeTrace> onPart;
+  final ValueChanged<PipeTrace>? onTrace;
   final ValueChanged<PidNote> onNote;
   final ValueChanged<Offset> onUnknown;
   @override
@@ -532,6 +534,8 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                           Text('${tr('Linia', 'Line')} · ${p.info.route}'),
                         if (p.info.dn.isNotEmpty && p.info.dnOrigin != 'conflict')
                           Text('DN ${p.info.dn}'),
+                        if (p.info.pipeFluidCode.isNotEmpty)
+                          Text('${tr('Kod medium', 'Fluid code')} · ${p.info.pipeFluidCode} (DEXPI)'),
                         if (p.info.kind == PidKind.pipe && flow?.visible != true)
                           Text(tr('Kierunek przepływu do sprawdzenia na schemacie.',
                               'Check the flow direction on the drawing.')),
@@ -543,6 +547,14 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                       if (p != null && flow != null && flow.visible)
                         Text(
                             '${tr('Kierunek na arkuszu', 'Direction on sheet')} · ${flow.direction(Offset(p.x1, p.y1), Offset(p.x2, p.y2), pl)}'),
+                      if (p != null && widget.onTrace != null &&
+                          p.info.kind == PidKind.pipe && p.length > 0)
+                        FilledButton.tonalIcon(
+                          key: const ValueKey('pid-reader-trace'),
+                          icon: const Icon(Icons.route_outlined),
+                          label: Text(tr('Pokaż przebieg rury', 'Trace pipe')),
+                          onPressed: () => widget.onTrace!(p),
+                        ),
                       Wrap(spacing: 8, children: [
                         if (mark != null)
                           TextButton(
@@ -610,6 +622,8 @@ class _MarkChoice extends StatelessWidget {
       if (orientation != null) orientation
       else if (title.isNotEmpty && title != description) description,
       if (info != null && _searchableDn(info).isNotEmpty) 'DN ${_searchableDn(info)}',
+      if (info != null && info.pipeFluidCode.isNotEmpty)
+        '${polish ? 'Medium' : 'Fluid'} ${info.pipeFluidCode}',
       if (route.isNotEmpty && title != route) route,
       if (info?.needsReview == true) polish ? 'do sprawdzenia' : 'needs review',
     ];

@@ -284,7 +284,9 @@ class PidInfo {
     if (sku == null || kind != PidKind.valve ||
         ![ValveType.unknown, ValveType.butterfly].contains(valveType) ||
         ![ValveDrive.unknown, ValveDrive.wheel].contains(drive) ||
-        dnOrigin == 'conflict' || (dn.isNotEmpty && dn != sku.dn.toString())) return null;
+        dnOrigin == 'conflict' || (dn.isNotEmpty && dn != sku.dn.toString())) {
+      return null;
+    }
     return sku;
   }
 
@@ -295,6 +297,19 @@ class PidInfo {
       odConflict ||
       wallConflict ||
       dnOrigin == 'conflict';
+
+  // The code belongs to a matched engineering record, never to an ink
+  // colour or a guessed expansion of the route name. OCR geometry can still
+  // require review after the printed line has been matched to DEXPI.
+  String get pipeFluidCode {
+    final ref = pipeReference;
+    if (kind != PidKind.pipe || ref == null || ref.id.trim().isEmpty ||
+        ref.file.trim().isEmpty || routeConflict || dnOrigin == 'conflict' ||
+        (source == PidSource.candidate && dnOrigin != 'dexpi')) {
+      return '';
+    }
+    return ref.fluidCode.trim();
+  }
 
   ValveType get displayedValve {
     if (sva != null) return ValveType.angle;

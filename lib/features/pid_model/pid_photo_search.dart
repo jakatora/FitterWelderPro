@@ -12,7 +12,8 @@ bool _searchablePart(PidInfo info) =>
     info.tag.trim().isNotEmpty ||
     _searchableRoute(info).isNotEmpty ||
     info.original.trim().isNotEmpty ||
-    _searchableDn(info).isNotEmpty;
+    _searchableDn(info).isNotEmpty ||
+    info.pipeFluidCode.isNotEmpty;
 
 class _PhotoHit {
   _PhotoHit(this.mark, this.title, this.region, String extra)
@@ -141,7 +142,9 @@ List<_PhotoHit> _photoHits(PidDrawing drawing, List<PidNote> notes,
                 ? route
                 : info.original.trim().isNotEmpty
                     ? info.original.trim()
-                    : '${info.noun(pl)} DN ${_searchableDn(info)}');
+                    : _searchableDn(info).isNotEmpty
+                        ? '${info.noun(pl)} DN ${_searchableDn(info)}'
+                        : info.noun(pl));
     final region = info.evidence ??
         Rect.fromPoints(Offset(p.x1, p.y1), Offset(p.x2, p.y2)).inflate(2);
     if (!region.isFinite || !sheet.overlaps(region)) continue;
@@ -170,6 +173,11 @@ class _PhotoSearchState extends State<_PhotoSearch> {
   static final _size = RegExp(r'\bdn *(\d+)\b');
   static final _number = RegExp(r'^\d+[a-z]?$');
   static final _tag = RegExp(r'^([a-z]{1,5})(?:\d+[a-z]?)?$');
+  late final fluidCodes = {
+    for (final hit in widget.hits)
+      if (hit.mark.part?.info.pipeFluidCode case final code? when code.isNotEmpty)
+        normalizeForSearch(code).replaceAll(' ', ''),
+  };
   late final instruments = {
     for (final entry in widget.guide)
       if (entry.group == 'instrument')
@@ -195,17 +203,30 @@ class _PhotoSearchState extends State<_PhotoSearch> {
     final instrument = prefix != null && instruments.containsKey(prefix);
     final numeric = _number.hasMatch(code);
     final numbered = numeric || (prefix != null && prefix != code);
+    final fluidOnly = remainder.startsWith('medium ') ||
+        remainder.startsWith('fluid ');
+    final fluidQuery = fluidOnly ? words.skip(1).join() : code;
+    // When the user types a known fluid, a nozzle whose route happens
+    // to contain those letters is not a fluid match. Preserve literal tags.
+    final exactFluid = !instrument && !numeric && code.length > 1 &&
+        fluidCodes.contains(code);
+    bool matchesHit(_PhotoHit hit) {
+      if (!sizes.every(hit.hasDn)) return false;
+      final fluid = hit.mark.part?.info.pipeFluidCode ?? '';
+      if (fluidQuery.isNotEmpty && fluid.isNotEmpty &&
+          (fluidOnly || exactFluid) &&
+          normalizeForSearch(fluid).replaceAll(' ', '') == fluidQuery) {
+        return true;
+      }
+      if (fluidOnly) return false;
+      if (exactFluid) return hit.code == code;
+      if (instrument) return hit.hasInstrument(prefix, code);
+      if (numbered) return hit.hasNumber(code, numeric);
+      return hit.code.contains(code) || words.every(hit.words.contains);
+    }
     final found = normalized.isEmpty
         ? widget.hits
-        : widget.hits
-            .where((hit) =>
-                sizes.every(hit.hasDn) &&
-                (instrument
-                    ? hit.hasInstrument(prefix, code)
-                    : numbered
-                        ? hit.hasNumber(code, numeric)
-                        : hit.code.contains(code) || words.every(hit.words.contains)))
-            .toList();
+        : widget.hits.where(matchesHit).toList();
     // Exact tag first, with repeated labels left in their order on the sheet.
     final exact = code.isEmpty
         ? const <_PhotoHit>[]
@@ -242,7 +263,7 @@ class _PhotoSearchState extends State<_PhotoSearch> {
                             onPressed: () => setState(text.clear),
                           ),
                     labelText: context.tr(
-                        pl: 'Znak, opis lub DN', en: 'Tag, name or DN'),
+                        pl: 'Znak, DN lub medium', en: 'Tag, DN or fluid'),
                     hintText: context.tr(
                         pl: 'np. zawór DN15', en: 'e.g. valve DN15')),
                 onChanged: (_) => setState(() {}))),
@@ -319,6 +340,8 @@ class _PhotoSearchState extends State<_PhotoSearch> {
                               if (description != null &&
                                   description != hit.title)
                                 description,
+                              if (info != null && info.pipeFluidCode.isNotEmpty)
+                                '${pl ? 'Medium' : 'Fluid'} ${info.pipeFluidCode}',
                               if (info?.needsReview == true)
                                 context.tr(
                                     pl: 'Do sprawdzenia', en: 'Check on sheet'),
