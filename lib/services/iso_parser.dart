@@ -47,6 +47,8 @@ final double? _mmPerInch = UnitParser.parseToMm('1in');
 /// The optional trailing unit applies to the whole expression, not just to the
 /// last number: `70+6"` is 76 inches (1930.4 mm), not 70 mm + 6 inches.
 double parseIsoExpression(String expr) {
+  // Bound pasted text before the normalizer and the recursive parser.
+  if (expr.length > 512) throw const FormatException('expression too long');
   // The unit suffix has to come off before the strict charset gate below
   // (which knows nothing about letters or quotes), but the value it implies
   // must survive all the way to the return — that is the whole bug this
@@ -71,7 +73,9 @@ double parseIsoExpression(String expr) {
   final p = _Parser(cleaned);
   final v = p.parseExpression();
   if (!p.eof) throw const FormatException('trailing tokens');
-  return split.inches ? _inchesToMm(v) : v;
+  final result = split.inches ? _inchesToMm(v) : v;
+  if (!result.isFinite) throw const FormatException('dimension out of range');
+  return result;
 }
 
 /// Trailing unit suffix, case-insensitive, with optional whitespace before it:

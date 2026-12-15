@@ -52,6 +52,7 @@ import '../utils/haptic.dart';
 import 'cut_list_summary_screen.dart';
 import '../theme/app_theme.dart' show kTextMut;
 import '../widgets/iso_expression_keys.dart';
+import '../widgets/scan_photo_comparison.dart';
 import '../widgets/number_field.dart';
 import '../widgets/project_identity_fields.dart';
 
@@ -178,6 +179,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
   late List<ScanSpoolSummary> _spools;
 
   bool _saving = false;
+  // A corrected warning card can disappear above the visible list. Return
+  // to the actual edited pipe, not to whichever card moved into its place.
+  final _segmentAnchors = <String, GlobalKey>{};
 
   /// Set when a save failed. Kept on screen (not just a SnackBar) because it
   /// carries what the fitter has to do about a half-written project.
@@ -749,18 +753,39 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
       partId = picked.id;
       initial = picked.rawDimension ?? _fmt(picked.dimensionMm);
     }
-    if (!mounted) return;
-    final value = await showOwnerBoundDialog<({double mm, String expr})>(
-      context: context,
-      builder: (ctx) => _DimensionDialog(
-        seqNo: seg.seqNo,
-        label: seg.label,
-        initial: initial,
-      ),
+    if (!mounted || !widget.session.isCurrent) return;
+    final path = widget.imagePath;
+    final source = _scan.segments.where((s) => s.id == partId).firstOrNull;
+    final editor = _DimensionDialog(
+      seqNo: seg.seqNo,
+      label: seg.sourceParts.length > 1 ? '${seg.label} · $partId' : seg.label,
+      initial: initial,
+      imagePath: path,
+      readMm: source?.dimensionMm,
+      endpoints: [
+        for (final start in [true, false])
+          '${start ? _tr("Początek", "Start") : _tr("Koniec", "End")} · '
+          '${_endpointLabel(start ? seg.start : seg.end)}'
+          '${seg.stops == null ? "" : " · ${endpointDeductionText(seg, start: start, polish: !_isEnglish)}"}',
+      ],
     );
-
-    if (value == null) return;
+    final value = path == null
+        ? await showOwnerBoundDialog<({double mm, String expr})>(
+            context: context, builder: (_) => editor)
+        : await Navigator.of(context).push(
+            ownerBoundPageRoute<({double mm, String expr})>(
+                builder: (_) => editor));
+    if (value == null || !mounted || !widget.session.isCurrent) return;
     _setDimension(partId, value.mm, value.expr);
+    if (path != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !widget.session.isCurrent) return;
+        final anchor = _segmentAnchors[seg.sourceId]?.currentContext;
+        if (anchor != null) {
+          Scrollable.ensureVisible(anchor, alignment: 0.06);
+        }
+      });
+    }
   }
 
   Future<void> _editEnd(PlannedSegment seg, {required bool isStart}) async {
@@ -1167,7 +1192,11 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                         minScale: 1,
                         maxScale: 8,
                         child: Image.file(file,
-                            fit: BoxFit.contain, cacheWidth: 2048),
+                            fit: BoxFit.contain, cacheWidth: 2048,
+                            errorBuilder: (_, error, stack) => Center(
+                              child: Text(_tr('Nie udało się otworzyć zdjęcia.',
+                                  'Could not open the photo.')),
+                            )),
                       ),
                     )
                   : Center(
@@ -1563,6 +1592,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
             : _ReviewInk(context).border;
 
     return Container(
+      key: widget.imagePath == null ? null : _segmentAnchors.putIfAbsent(seg.sourceId, () => GlobalKey()),
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -2349,8 +2379,14 @@ class _DimensionDialog extends StatefulWidget {
   /// Wyrażenie do edycji; puste, gdy AI nie odczytało wymiaru.
   final String initial;
 
-  const _DimensionDialog(
-      {required this.seqNo, this.label, required this.initial});
+  final String? imagePath;
+  final double? readMm;
+  final List<String> endpoints;
+
+  const _DimensionDialog({
+    required this.seqNo, this.label, required this.initial, this.imagePath,
+    this.readMm, required this.endpoints,
+  });
 
   @override
   State<_DimensionDialog> createState() => _DimensionDialogState();
@@ -2363,9 +2399,9 @@ class _DimensionDialogState extends State<_DimensionDialog> {
   String? _blad;
 
   @override
-  void initState() {
-    super.initState();
-    _przelicz(widget.initial);
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _przelicz(_ctrl.text, notify: false);
   }
 
   @override
@@ -2378,58 +2414,49 @@ class _DimensionDialogState extends State<_DimensionDialog> {
 
   /// Liczy na każdym znaku, żeby monter widział wynik od razu. Puste pole nie
   /// jest błędem — to po prostu „jeszcze nie podałem wymiaru”.
-  void _przelicz(String tekst) {
+  void _przelicz(String tekst, {bool notify = true}) {
+    _mm = null;
+    _blad = null;
     final t = tekst.trim();
-    if (t.isEmpty) {
-      setState(() {
-        _mm = null;
-        _blad = null;
-      });
-      return;
+    if (t.isNotEmpty) {
+      try {
+        final v = parseIsoExpression(t);
+        if (v > 0) {
+          _mm = v;
+        } else {
+          _blad = _tr('Wymiar musi być większy od zera.',
+              'The dimension must be greater than zero.');
+        }
+      } on FormatException {
+        _blad = _tr('Sprawdź zapis. Przykłady to 3000+525-80 lub 76".',
+            'Check the format. Try 3000+525-80 or 76".');
+      }
     }
-    try {
-      final v = parseIsoExpression(t);
-      setState(() {
-        _mm = v > 0 ? v : null;
-        _blad = v > 0
-            ? null
-            : _tr('Wymiar musi być większy od zera.',
-                'The dimension must be greater than zero.');
-      });
-    } on FormatException {
-      setState(() {
-        _mm = null;
-        _blad = _tr(
-          'Nie rozumiem tego zapisu. Możesz wpisać działanie, np. 3000+525-80, '
-          'albo wymiar w calach, np. 76".',
-          'Cannot read this. You can type an expression like 3000+525-80, '
-          'or an imperial dimension like 76".',
-        );
-      });
-    }
+    if (notify) setState(() {});
+  }
+
+  void _save() {
+    if (_mm == null) return;
+    Haptic.saved();
+    Navigator.pop(context, (mm: _mm!, expr: _ctrl.text.trim()));
   }
 
   @override
   Widget build(BuildContext context) {
     final gotowe = _mm != null;
-    return AlertDialog(
-      backgroundColor: _ReviewInk(context).card,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: _ReviewInk(context).border),
-      ),
-      title: Text(
-        _tr('Wymiar odcinka ${widget.label ?? widget.seqNo}',
-            'Segment ${widget.label ?? widget.seqNo} dimension'),
-        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-      ),
-      content: Column(
+    final title = _tr('Wymiar odcinka ${widget.label ?? widget.seqNo}',
+        'Segment ${widget.label ?? widget.seqNo} dimension');
+    final read = widget.readMm;
+    final changed = gotowe && read != null && read.isFinite &&
+        (read - _mm!).abs() > kDimensionTextToleranceMm;
+    final content = Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           TextField(
             controller: _ctrl,
-            autofocus: true,
+            key: const Key('scan-dimension-value'),
+            autofocus: widget.imagePath == null,
             // Klawiatura MUSI mieć kropkę: podpowiedź pokazuje wymiar dziesiętny,
             // a iOS na zwykłym `number` kropki nie daje (audyt 2026-08-29).
             // Działania (+ − × ( ) ") dokłada pasek przycisków pod polem —
@@ -2442,58 +2469,63 @@ class _DimensionDialogState extends State<_DimensionDialog> {
             decoration: InputDecoration(
               labelText: _tr('Wymiar z rysunku', 'Dimension from the drawing'),
               hintText: '3000+525-80',
-              helperText: _tr(
-                'Przepisz tak, jak stoi na izometrii.',
-                'Type it exactly as printed on the isometric.',
-              ),
-              helperMaxLines: 2,
+              helperText: MediaQuery.viewInsetsOf(context).bottom > 0
+                  ? _tr('Domyślnie mm · " = cale', 'Default mm · " = inches')
+                  : _tr('Bez jednostki przyjmuję mm. Znak " oznacza cale dla całego działania.',
+                      'Defaults to mm. A final " means inches for the entire expression.'),
+              helperMaxLines: 6,
               errorText: _blad,
-              errorMaxLines: 3,
+              errorMaxLines: 6,
             ),
             onChanged: _przelicz,
-            onSubmitted: (_) {
-              if (_mm != null) Navigator.pop(context, (mm: _mm!, expr: _ctrl.text.trim()));
-            },
+            onSubmitted: (_) => FocusScope.of(context).unfocus(),
           ),
           const SizedBox(height: 8),
-          IsoExpressionKeyBar(controller: _ctrl, onChanged: _przelicz),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Icon(Icons.straighten, size: 18, color: _ReviewInk(context).muted),
-              const SizedBox(width: 8),
-              Text(
-                gotowe
-                    ? '${_mm!.toStringAsFixed(1)} mm'
-                    : _tr('— brak wymiaru —', '— no dimension —'),
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                  color: gotowe ? _ReviewInk(context).green : _ReviewInk(context).muted,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ],
+          Row(children: [
+            Icon(Icons.straighten, size: 18, color: _ReviewInk(context).muted),
+            const SizedBox(width: 8),
+            Expanded(child: Text(
+              gotowe ? 'ISO ${_fmt(_mm)} mm' : _tr('Brak wymiaru', 'No dimension'),
+              key: const Key('scan-iso-converted'),
+              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800,
+                  color: gotowe ? _ReviewInk(context).green : _ReviewInk(context).muted),
+            )),
+          ]),
+          if (changed) Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(_tr(
+              'Poprzednio ${_fmt(read)} mm. Sprawdź jednostkę przed zapisem.',
+              'Previously ${_fmt(read)} mm. Check the unit before saving.'),
+              style: TextStyle(color: _ReviewInk(context).amber, fontWeight: FontWeight.w700)),
           ),
-        ],
+          const SizedBox(height: 10),
+          IsoExpressionKeyBar(controller: _ctrl, onChanged: _przelicz),
+          if (widget.imagePath != null)
+            for (final side in widget.endpoints)
+              Padding(padding: const EdgeInsets.only(top: 10), child: Text(side)),
+        ]);
+    final actions = [
+      TextButton(onPressed: () => Navigator.pop(context),
+        child: Text(_tr('Anuluj', 'Cancel'),
+            style: TextStyle(color: _ReviewInk(context).secondary))),
+      FilledButton(
+        key: const Key('scan-save-dimension'),
+        style: FilledButton.styleFrom(backgroundColor: const Color(0xFF09695E), foregroundColor: Colors.white),
+        onPressed: gotowe ? _save : null,
+        child: Text(_tr('Zapisz', 'Save')),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(_tr('Anuluj', 'Cancel'),
-              style: TextStyle(color: _ReviewInk(context).secondary)),
-        ),
-        FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: const Color(0xFF09695E), foregroundColor: Colors.white),
-          onPressed: gotowe
-              ? () {
-                  Haptic.saved();
-                  Navigator.pop(context, (mm: _mm!, expr: _ctrl.text.trim()));
-                }
-              : null,
-          child: Text(_tr('Zapisz', 'Save')),
-        ),
-      ],
+    ];
+    if (widget.imagePath case final path?) {
+      return ScanPhotoComparison(path: path, title: title, fields: content, actions: actions);
+    }
+    return AlertDialog(
+      scrollable: true,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
+      backgroundColor: _ReviewInk(context).card,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: _ReviewInk(context).border)),
+      title: Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+      content: content, actions: actions,
     );
   }
 }

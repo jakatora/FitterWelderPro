@@ -300,6 +300,12 @@ void main() {
   });
 
   group('parseIsoExpression — errors', () {
+    test('rejects overflow and excessively nested pasted expressions', () {
+      expect(() => parseIsoExpression('9' * 310), throwsFormatException);
+      expect(() => parseIsoExpression('${'9' * 307}"'), throwsFormatException);
+      expect(() => parseIsoExpression('${'(' * 300}1${')' * 300}'),
+          throwsFormatException);
+    });
     test('empty', () {
       expect(() => parseIsoExpression(''), throwsFormatException);
     });
