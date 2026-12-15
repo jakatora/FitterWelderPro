@@ -68,6 +68,7 @@ const Map<String, List<String>> _expectedSchema = <String, List<String>>{
     'created_at',
     'updated_at',
     'iso_origin',
+    'iso_fittings',
     // v22: oznaczenie sztuki i spool.
     'label',
     'spool_id',
@@ -979,6 +980,7 @@ void main() {
     final db = await migrateFrom(35, (legacy) async {
       await AppDatabase.createSchema(legacy);
       await legacy.execute('DROP INDEX idx_segments_iso_origin');
+      await legacy.execute('ALTER TABLE segments DROP COLUMN iso_fittings');
       await legacy.execute('ALTER TABLE segments DROP COLUMN iso_origin');
       await legacy.execute('ALTER TABLE iso_drawings DROP COLUMN cut_batch');
       await legacy.insert('iso_drawings', {
@@ -1005,6 +1007,7 @@ void main() {
     await expectShippingSchema(db, from: 35);
     final drawing = (await db.query('iso_drawings')).single;
     expect(drawing['cut_batch'], isNull);
+    expect((await db.query('segments')).map((row) => row['iso_fittings']), [null, null]);
     expect(drawing['json'], '{"format":1,"items":[]}');
     expect((await db.query('segments')).map((row) => row['iso_origin']), [null, null]);
     expect((await db.query('cut_marks')).single['segment_id'], 's2');

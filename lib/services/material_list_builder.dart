@@ -5,6 +5,9 @@ import '../database/project_dao.dart';
 import '../database/segment_dao.dart';
 import '../models/library_component.dart';
 import '../models/material_item.dart';
+import '../models/iso_fitting.dart';
+import '../data/pipe_schedules.dart' show kDensityStainless, kDensityCarbon;
+import '../domain/fitter/fitter_calcs.dart' show pipeMassKgPerM;
 import '../models/project.dart';
 import '../models/segment.dart';
 import 'cut_list_summary.dart';
@@ -116,6 +119,22 @@ class MaterialListBuilder {
 
     final items = <MaterialItem>[...pipeItems(segs, project: project)];
 
+    // A symbol can touch several pipes. Count it once by its sketch
+    // identity, then group identical specifications for the storeroom.
+    final seen = <int>{};
+    final fromSketch = <String, (IsoFitting, int)>{};
+    for (final s in segs) {
+      for (final fitting in s.isoFittings) {
+        if (!seen.add(fitting.index)) continue;
+        final key = fitting.describe(true);
+        fromSketch[key] = (fitting, (fromSketch[key]?.$2 ?? 0) + 1);
+      }
+    }
+    for (final (fitting, qty) in fromSketch.values) {
+      items.add(MaterialItem(category: fitting.category, fitting: fitting,
+          description: fitting.describe(true), quantity: qty));
+    }
+
     // Components
     for (final entry in counts.entries) {
       final key = entry.key;
@@ -185,20 +204,34 @@ class MaterialListBuilder {
       sawKerfMm: project?.sawKerfMm ?? 0,
       joinGapMm: project?.gapMm ?? 0,
     );
-    return [
-      for (final g in summary.groups)
-        MaterialItem(
-          category: 'PIPE',
-          description: 'Pipe Ø${decimalInputText(g.diameterMm)} x '
-              '${decimalInputText(g.wallMm)}',
-          totalLengthMm: g.cutsMm
-              .where((c) => c.isFinite && c > 0)
-              .fold<double>(0, (s, c) => s + c),
-          diameterMm: g.diameterMm,
-          bars: project == null ? null : g.plans.length,
-          stockLengthMm: project?.stockLengthMm,
-        ),
-    ];
+    // Use the same nominal material densities as the pipe schedule.
+    // Unknown groups do not silently become carbon steel.
+    final density = switch (project?.materialGroup) {
+      'SS' => kDensityStainless * 1000,
+      'CS' => kDensityCarbon * 1000,
+      _ => null,
+    };
+    return summary.groups.map((g) {
+      final net = g.plans.isNotEmpty ? g.netPipeMm : g.cutsMm
+          .where((c) => c.isFinite && c > 0)
+          .fold<double>(0, (s, c) => s + c);
+      final kg = density != null && g.wallMm > 0 && g.diameterMm > 2 * g.wallMm
+          ? pipeMassKgPerM(g.diameterMm, g.wallMm, density) * net / 1000
+          : null;
+      return MaterialItem(
+        category: 'PIPE',
+        description: 'Pipe Ø${decimalInputText(g.diameterMm)} x '
+            '${decimalInputText(g.wallMm)}',
+        totalLengthMm: net,
+        netMassKg: kg != null && kg.isFinite && kg > 0 ? kg : null,
+        densityKgM3: density,
+        materialGroup: project?.materialGroup,
+        joiningWelds: g.splitCuts.fold<int>(0, (n, piece) => n + piece.partCount - 1),
+        diameterMm: g.diameterMm,
+        bars: project == null || project.stockLengthMm <= 0 ? null : g.plans.length,
+        stockLengthMm: project?.stockLengthMm,
+      );
+    }).toList();
   }
 
   /// BOM row for a fitting known only by its end kind. [description] is an
@@ -328,7 +361,7 @@ class MaterialListBuilder {
 
     final starts = [
       for (final s in ordered)
-        fittingKeyOf(
+        s.fittingsAt(IsoSide.start).isNotEmpty ? null : fittingKeyOf(
           libraryId: s.startLibraryId,
           kind: s.startKind,
           diameterMm: s.diameterMm,
@@ -337,7 +370,7 @@ class MaterialListBuilder {
     ];
     final ends = [
       for (final s in ordered)
-        fittingKeyOf(
+        s.fittingsAt(IsoSide.end).isNotEmpty ? null : fittingKeyOf(
           libraryId: s.endLibraryId,
           kind: s.endKind,
           diameterMm: s.diameterMm,

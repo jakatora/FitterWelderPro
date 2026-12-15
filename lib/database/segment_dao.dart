@@ -1,4 +1,5 @@
 import '../models/segment.dart';
+import '../models/iso_fitting.dart';
 import 'cut_mark_dao.dart';
 import 'local_record_owner.dart';
 import 'owned_table.dart';
@@ -91,13 +92,26 @@ class SegmentDao {
     return db.transaction((txn) async {
       owner.requireCurrent();
       final rows = await txn.query('segments',
-          columns: ['project_id', 'diameter_mm', 'wall_thickness_mm', 'cut_mm'],
+          columns: ['project_id', 'diameter_mm', 'wall_thickness_mm', 'cut_mm',
+            'iso_fittings', 'start_kind', 'end_kind', 'start_library_id', 'end_library_id',
+            'start_value_mm', 'end_value_mm'],
           where: 'id = ? AND $_owned', whereArgs: [id, owner.key]);
       if (rows.isEmpty) return 0;
       final before = rows.single;
       final projectId = before['project_id'];
       bool resized(String key) => values.containsKey(key) &&
           ((values[key] as num) - (before[key] as num)).abs() > 1e-8;
+      if (before['iso_fittings'] != null) {
+        bool changed(String field) => values.containsKey(field) && values[field] != before[field];
+        final fittings = IsoFitting.decode(before['iso_fittings']);
+        values['iso_fittings'] = IsoFitting.encode(fittings.where((f) {
+          if (resized('diameter_mm')) return false;
+          if (f.side == IsoSide.inside) return true;
+          final end = f.side.name;
+          return !changed('${end}_kind') && !changed('${end}_library_id') &&
+              !changed('${end}_value_mm');
+        }));
+      }
       if (resized('diameter_mm') || resized('wall_thickness_mm') ||
           (values.containsKey('cut_mm') && !CutMarkDao.stillValid(
               (before['cut_mm'] as num).toDouble(),

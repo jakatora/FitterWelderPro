@@ -43,6 +43,7 @@ String bomDescription(MaterialItem item, {required bool english}) {
         ? item.description
         : 'Rura ${item.description.substring(5)}';
   }
+  if (item.fitting != null) return item.fitting!.describe(english);
   final kind = item.endKind;
   if (kind == null) return item.description;
   final axial = kind == 'axial';
@@ -73,7 +74,8 @@ String bomLengthText(MaterialItem item) {
   // Guard against NaN/Infinity propagating from upstream aggregations —
   // on the shop floor "NaN m" is unreadable through gloves and noise.
   if (!mm.isFinite) return '— m';
-  return '${(mm / 1000.0).toStringAsFixed(3)} m';
+  final metres = ((mm * 10).round() / 10000).toStringAsFixed(4);
+  return '${metres.endsWith("0") ? metres.substring(0, metres.length - 1) : metres} m';
 }
 
 /// `2 sztangi × 6000 mm` — what to take from the rack for a PIPE row, from
@@ -82,7 +84,7 @@ String? bomBarsText(MaterialItem item, {required bool english}) {
   final bars = item.bars;
   final stock = item.stockLengthMm;
   if (item.category != 'PIPE' || bars == null || stock == null) return null;
-  final s = stock.toStringAsFixed(0);
+  final s = decimalInputText(stock).replaceFirst(RegExp(r'\.0$'), '');
   if (english) return '${bars == 1 ? '1 bar' : '$bars bars'} × $s mm';
   final mod10 = bars % 10;
   final mod100 = bars % 100;
@@ -110,11 +112,27 @@ String bomQuantityText(MaterialItem item, {required bool english}) {
   return qty == 1 ? '1 pc' : '$qty pcs';
 }
 
+String bomPipeDetails(MaterialItem item, {required bool english, String separator = ' · '}) {
+  final mass = item.netMassKg;
+  final density = item.densityKgM3;
+  final joins = item.joiningWelds;
+  return [
+    if (mass != null && density != null)
+      '${item.materialGroup} · ${english ? "Net pipe" : "Rura netto"} ≈ ${mass.toStringAsFixed(2)} kg '
+      '(${density.toStringAsFixed(0)} kg/m³)',
+    if (joins > 0)
+      '${english ? "Additional joining welds" : "Dodatkowe spoiny łączące"}: $joins',
+  ].join(separator);
+}
+
 /// One BOM line as the storeroom reads it: `KAT - opis - ilość`.
-String bomLine(MaterialItem item, {required bool english}) =>
-    '${bomCategoryLabel(item, english: english)} - '
-    '${bomDescription(item, english: english)} - '
-    '${bomQuantityText(item, english: english)}';
+String bomLine(MaterialItem item, {required bool english}) {
+  final details = bomPipeDetails(item, english: english);
+  return '${bomCategoryLabel(item, english: english)} - '
+      '${bomDescription(item, english: english)} - '
+      '${bomQuantityText(item, english: english)}'
+      '${details.isEmpty ? "" : " · $details"}';
+}
 
 /// The whole BOM as plain text for the clipboard / share sheet.
 ///
@@ -175,9 +193,6 @@ const TextStyle _kTrailingStyle = TextStyle(
 );
 const TextStyle _kMetaStyle = TextStyle(
   fontSize: 12,
-  // P2: dark-theme contrast — black meta text was near-invisible on the dark
-  // BOM background. Use a light muted slate so qty / mm↔in stays readable.
-  color: Color(0xFF41594F),
   fontFeatures: [FontFeature.tabularFigures()],
 );
 
@@ -406,19 +421,6 @@ class _MaterialListScreenState extends State<_MaterialListBody> {
     }
   }
 
-  /// P1-35: dual-units helper. 1 in = 25.4 mm — the imperial figure is what
-  /// a fitter actually reads off a tape measure on a US-spec spool, so we
-  /// always surface it as a secondary value next to the metric.
-  String _fmtLenDual(double mm) {
-    if (!mm.isFinite) return '— m';
-    final m = mm / 1000.0;
-    final inches = mm / 25.4;
-    // For lengths under 10 m show metres with 3 decimals + inches with 1.
-    // For very long lengths the inches column would dominate the trailing
-    // width — keep the same format anyway, tabular figures handle alignment.
-    return '${m.toStringAsFixed(3)} m / ${inches.toStringAsFixed(1)} in';
-  }
-
   @override
   Widget build(BuildContext context) {
     // Labels, descriptions and quantities come from the bom* functions above
@@ -560,11 +562,14 @@ class _MaterialListScreenState extends State<_MaterialListBody> {
                           ? bomLengthText(it)
                           : bomQuantityText(it, english: english);
                       final bars = bomBarsText(it, english: english);
+                      final details = bomPipeDetails(it, english: english, separator: '\n');
                       final trailingDual = isPipe
                           ? [
                               if (bars != null) bars,
-                              _fmtLenDual(it.totalLengthMm ?? 0),
-                            ].join(' · ')
+                              if (details.isNotEmpty) details,
+                              if (it.totalLengthMm?.isFinite == true)
+                                '${english ? "Net length" : "Długość netto"} · ${(it.totalLengthMm! / 25.4).toStringAsFixed(1)} in',
+                            ].join('\n')
                           : null;
                       return _BomRow(
                         catLabel: bomCategoryLabel(it, english: english),
@@ -626,7 +631,16 @@ class _BomRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (chipBg, chipFg) = _chipColors(category);
+    final (chipBg, darkInk) = _chipColors(category);
+    final colors = Theme.of(context).colorScheme;
+    final chipFg = colors.brightness == Brightness.dark ? darkInk : switch (category) {
+      'PIPE' => const Color(0xFF12487C),
+      'ELB90' || 'ELB45' => const Color(0xFF783900),
+      'TEE' => const Color(0xFF125D2B),
+      'VALVE' => const Color(0xFF862323),
+      _ => const Color(0xFF354255),
+    };
+    final meta = _kMetaStyle.copyWith(color: colors.onSurfaceVariant, height: 1.45);
 
     // P1-09: Material+InkWell row with 48dp min-height tap target and haptic
     // on tap so gloved users get a confirmation that the tap landed even when
@@ -643,21 +657,21 @@ class _BomRow extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.symmetric(
                   horizontal: 16, vertical: 10),
-              child: MediaQuery.sizeOf(context).width < 260 * MediaQuery.textScalerOf(context).scale(14) / 14
+              child: MediaQuery.sizeOf(context).width < 412 * MediaQuery.textScalerOf(context).scale(14) / 14
                   ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(catLabel, style: TextStyle(color: chipFg, fontWeight: FontWeight.w700)),
                       Text(description, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 3),
+                      Text(trailingText, style: _kTrailingStyle.copyWith(color: colors.onSurface)),
                       if (qtyText != null || trailingDual != null)
-                        Text(qtyText ?? trailingDual!, style: _kMetaStyle),
-                      const SizedBox(height: 4),
-                      Text(trailingText, style: _kTrailingStyle),
+                        Text(qtyText ?? trailingDual!, style: meta),
                     ])
                   : Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
                   // Fixed-width category chip — keeps descriptions left-aligned
                   // across rows even when the code length differs (PIPE vs
                   // ELB90 vs TEE) so the welder's eye tracks a clean column.
                   Container(
-                    width: 64,
+                    width: 64 * MediaQuery.textScalerOf(context).scale(11) / 11,
                     padding: const EdgeInsets.symmetric(
                         horizontal: 6, vertical: 4),
                     decoration: BoxDecoration(
@@ -692,10 +706,6 @@ class _BomRow extends StatelessWidget {
                       children: [
                         Text(
                           description,
-                          // 3 lines: a fitting known only from a scan carries
-                          // "type unknown — check the drawing" after its size.
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
@@ -710,7 +720,7 @@ class _BomRow extends StatelessWidget {
                             // tabular figures so columns align scroll-to-scroll.
                             qtyText ?? trailingDual ?? '',
                             softWrap: true,
-                            style: _kMetaStyle,
+                            style: meta,
                           ),
                         ],
                       ],
@@ -720,13 +730,10 @@ class _BomRow extends StatelessWidget {
                   // Trailing — primary number, right-aligned, fixed width so
                   // PIPE "12.345 m" and "1.500 m" line up on the decimal.
                   SizedBox(
-                    width: 92,
+                    width: 100 * MediaQuery.textScalerOf(context).scale(14) / 14,
                     child: Text(
                       trailingText,
                       textAlign: TextAlign.end,
-                      maxLines: 1,
-                      overflow: TextOverflow.fade,
-                      softWrap: false,
                       style: _kTrailingStyle,
                     ),
                   ),

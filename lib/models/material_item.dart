@@ -1,4 +1,11 @@
+import 'iso_fitting.dart';
+
 class MaterialItem {
+  final IsoFitting? fitting;
+  final double? netMassKg;
+  final double? densityKgM3;
+  final String? materialGroup;
+  final int joiningWelds;
   final String category; // PIPE, ELB90, etc.
   final String description;
   final int? quantity;
@@ -31,6 +38,11 @@ class MaterialItem {
 
   MaterialItem({
     required this.category,
+    this.fitting,
+    this.netMassKg,
+    this.materialGroup,
+    this.densityKgM3,
+    this.joiningWelds = 0,
     required this.description,
     this.quantity,
     this.totalLengthMm,

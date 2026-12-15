@@ -72,6 +72,7 @@ import '../domain/weld_journal/weld_entry.dart' show WeldJointType;
 import '../models/library_component.dart';
 import '../models/project.dart';
 import '../models/segment.dart';
+import '../models/iso_fitting.dart';
 import 'bar_nesting.dart' show splitCutLengths;
 import 'cut_list_summary.dart' show segmentLabel;
 import 'material_list_builder.dart';
@@ -211,8 +212,17 @@ CutProjectWelds importWeldsFromCutProject(
     }
   }
 
-  void end(Segment s, String kind, String? libraryId, String ref) {
-    switch (_classify(kind, libraryId, p.library)) {
+  void end(Segment s, IsoSide side, String kind, String? libraryId, String ref) {
+    final symbols = s.fittingsAt(side);
+    final symbol = symbols.singleOrNull;
+    final classification = kind == 'logical' || symbols.isEmpty || libraryId != null
+        ? _classify(kind, libraryId, p.library)
+        : switch (symbol?.category) {
+            'FLANGE' => _End.flange,
+            'VALVE' => _End.valve,
+            _ => symbol?.buttFitting == true ? _End.butt : _End.unknownType,
+          };
+    switch (classification) {
       case _End.open:
         break;
       case _End.butt:
@@ -234,7 +244,7 @@ CutProjectWelds importWeldsFromCutProject(
 
   for (final s in ordered) {
     final mark = segmentLabel(s);
-    end(s, s.startKind, s.startLibraryId, '$mark ${options.startTag}');
+    end(s, IsoSide.start, s.startKind, s.startLibraryId, '$mark ${options.startTag}');
     final parts = s.cutMm.isFinite && s.cutMm > 0
         ? splitCutLengths(s.cutMm,
                 stockLengthMm: p.project.stockLengthMm,
@@ -244,7 +254,33 @@ CutProjectWelds importWeldsFromCutProject(
     for (var i = 1; i < parts; i++) {
       welds.add(weld(s, '$mark ($i|${i + 1})', type: WeldJointType.butt));
     }
-    end(s, s.endKind, s.endLibraryId, '$mark ${options.endTag}');
+    end(s, IsoSide.end, s.endKind, s.endLibraryId, '$mark ${options.endTag}');
+  }
+  final ports = <int, (IsoFitting, Segment, int)>{};
+  final inline = <int>{};
+  for (final segment in ordered) {
+    for (final f in segment.isoFittings) {
+      if (f.side == IsoSide.inside) {
+        // A body inside a measured span has no confirmed weld locations.
+        if (inline.add(f.index)) {
+          welds.add(weld(segment, '${segmentLabel(segment)} ${f.category}',
+              skip: ImportSkipReason.fittingType));
+        }
+      } else if (f.buttFitting && segment.fittingsAt(f.side).length == 1) {
+        ports[f.index] = (f, segment, (ports[f.index]?.$3 ?? 0) + 1);
+      }
+    }
+  }
+  for (final (f, segment, connected) in ports.values) {
+    for (var n = connected; n < f.ports; n++) {
+      welds.add(ImportWeld(
+        ref: '${f.category} ${segmentLabel(segment)}',
+        jointType: WeldJointType.butt,
+        odMm: f.tool == 'reducer' ? null : segment.diameterMm,
+        wallMm: segment.wallThicknessMm,
+        skip: ImportSkipReason.openPort,
+      ));
+    }
   }
   welds.addAll(_openPorts(ordered, p.library));
   return CutProjectWelds(

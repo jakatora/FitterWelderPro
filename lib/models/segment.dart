@@ -1,4 +1,8 @@
+import 'iso_fitting.dart';
+
 class Segment {
+  final List<IsoFitting> isoFittings;
+  Iterable<IsoFitting> fittingsAt(IsoSide side) => isoFittings.where((f) => f.side == side);
   final String id;
   final String projectId;
   final int seqNo;
@@ -25,6 +29,7 @@ class Segment {
   final String? spoolId;
 
   Segment({
+    this.isoFittings = const [],
     required this.id,
     required this.projectId,
     required this.seqNo,
@@ -54,6 +59,7 @@ class Segment {
 
   static Segment fromRow(Map<String, Object?> r) {
     return Segment(
+      isoFittings: IsoFitting.decode(r['iso_fittings']),
       id: r['id'] as String,
       projectId: r['project_id'] as String,
       seqNo: (r['seq_no'] as num).toInt(),

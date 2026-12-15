@@ -119,7 +119,7 @@ MaterialListBuilder _builder() => MaterialListBuilder(
     );
 
 const _expectedPl = 'Lista materiałowa (BOM) — Łącznik żółć\n'
-    'RURA - Rura Ø114.3 x 3.6 - 3.000 m netto · 1 sztanga × 6000 mm\n'
+    'RURA - Rura Ø114.3 x 3.6 - 3.000 m netto · 1 sztanga × 6000 mm · SS · Rura netto ≈ 30.05 kg (8000 kg/m³)\n'
     'ELB90 - ELB90 Ø114.3 x 3.6 | A=76.2 - 1 szt.\n'
     'FLANGE - FLANGE Ø114.3 x 3.6 | FACE= 60.0 - 2 szt.\n'
     'TEE - TEE Ø114.3 x 3.6 | A=76.2 - 1 szt.\n';

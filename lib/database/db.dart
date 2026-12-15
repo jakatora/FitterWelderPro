@@ -95,7 +95,8 @@ class AppDatabase {
   // v35: required reading at the gauge, captured with the pressure test.
   // v36: ISO drawings track the most recent explicit CUT import. Older
   // projects stay unlinked rather than guessing from labels or lengths.
-  static const int _dbVersion = 36;
+  // v37: physical ISO fitting identities and specifications per segment.
+  static const int _dbVersion = 37;
 
   /// The schema version [get] opens the database at.
   ///
@@ -572,6 +573,10 @@ CREATE TABLE IF NOT EXISTS projects (
       await _ensureColumn(db, 'segments', 'iso_origin', 'TEXT');
     }
 
+    if (oldVersion < 37) {
+      await _ensureColumn(db, 'segments', 'iso_fittings', 'TEXT');
+    }
+
     // Last, now that every column the indexes reference exists.
     await _createIndexes(db);
   }
@@ -966,6 +971,7 @@ CREATE TABLE IF NOT EXISTS segments (
   updated_at INTEGER NOT NULL,
 ${_columnsDdl(kSegmentIdentityColumns)},
   iso_origin TEXT,
+  iso_fittings TEXT,
   UNIQUE (project_id, seq_no),
   FOREIGN KEY(project_id) REFERENCES projects(id)
 );

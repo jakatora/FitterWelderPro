@@ -3,6 +3,7 @@ import '../database/component_library_dao.dart';
 import '../models/component_heat.dart';
 import '../models/library_component.dart';
 import '../models/segment.dart';
+import '../models/iso_fitting.dart';
 import 'cut_list_summary.dart' show segmentLabel;
 import 'material_list_builder.dart';
 
@@ -85,6 +86,12 @@ List<TracePoint> traceabilityPoints(
   final out = <TracePoint>[];
   bool joined(int i) {
     if (i + 1 >= ordered.length) return false;
+    final left = ordered[i].fittingsAt(IsoSide.end);
+    final right = ordered[i+1].fittingsAt(IsoSide.start);
+    if (left.isNotEmpty || right.isNotEmpty) {
+      return left.length == 1 && right.length == 1 &&
+          left.single.index == right.single.index;
+    }
     final end = _fittingAt(ordered[i], TraceSide.end);
     if (end == null) return false;
     return MaterialListBuilder.isSameFittingAtJoint(
@@ -279,6 +286,8 @@ String tracePlaceLabel(
   final side = p.side == TraceSide.start
       ? (english ? 'start' : 'początek')
       : (english ? 'end' : 'koniec');
+  final fitting = s.fittingsAt(p.side == TraceSide.start ? IsoSide.start : IsoSide.end).singleOrNull;
+  if (fitting != null) return '${fitting.describe(english)} · $side';
   final id = p.libraryId;
   final type = id == null ? null : typeOf(id);
   final String what;

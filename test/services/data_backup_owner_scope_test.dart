@@ -135,7 +135,9 @@ void main() {
     final captured = await LocalRecordOwner.capture();
     const source = IsoCutSource(drawing,['geometry']);
     SketchProjectPlan plan() => planProjectFromSketch(
-      pipes:[Pipe(Offset.zero,const Offset(128,0),Dim('1000'))], components:[]);
+      pipes:[Pipe(Offset.zero,const Offset(128,0),Dim('1304'))],
+      components:[Comp(Offset.zero,'elbow90',dn:100,cteMm:152),
+        Comp(const Offset(128,0),'elbow90',dn:100,cteMm:152)]);
     final original = await createProjectFromSketch(plan(), const SketchProjectSettings(
       name:'ISO', materialGroup:'SS', dn:100, schedule:'40', diameterMm:114.3,
       wallThicknessMm:6.02, stockLengthMm:6000, sawKerfMm:1), source:source);
@@ -156,6 +158,8 @@ void main() {
     expect(linked.pipes[0]!.complete,isTrue);
     final part = (await SegmentDao().listForProject(linked.project.id)).single;
     expect(part.id,isNot(seg.id));
+    expect(part.isoFittings.map((f) => f.category), ['ELB90', 'ELB90']);
+    expect(part.isoFittings.map((f) => f.index).toSet(), hasLength(2));
     await CutMarkDao().unmark(segmentId:part.id,part:1);
     expect((await imported.load(plan,owner:owner))!.pipes[0]!.complete,isFalse);
     await account.signIn('A', 'fixture-password');

@@ -674,6 +674,11 @@ List<SketchComponent> _midPhysicals(
   return out;
 }
 
+/// The same inline bodies for the material list and the CUT deduction.
+List<SketchComponent> sketchMidPhysicals(SketchPipe pipe,
+        Iterable<SketchComponent> components, double tol) =>
+    _midPhysicals(pipe, components, tol, withLength: true);
+
 /// Sum of the body lengths of physical components BETWEEN the two ends of
 /// [pipe] (on its line, not on an end). They add to the dimensioned span no
 /// matter how the ends were measured.

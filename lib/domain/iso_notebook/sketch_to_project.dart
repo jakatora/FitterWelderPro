@@ -29,6 +29,8 @@ library;
 import 'dart:ui' show Offset;
 
 import '../../data/pipe_schedules.dart';
+import '../../models/iso_fitting.dart';
+import '../../models/prefab/end_connection.dart';
 import '../../models/prefab/dim_ref.dart';
 import '../../services/prefab_engine.dart';
 import 'sketch_cut.dart';
@@ -76,6 +78,7 @@ class SketchSegmentEnd {
 
 /// One pipe of the sketch, ready to become a `segments` row.
 class SketchSegmentPlan {
+  final List<IsoFitting> fittings;
   /// 1-based position along the route — the row's `seq_no`.
   final int seqNo;
 
@@ -105,6 +108,7 @@ class SketchSegmentPlan {
   final bool reversed;
 
   const SketchSegmentPlan({
+    this.fittings = const [],
     required this.seqNo,
     required this.sketchPipeNo,
     required this.pipeIndex,
@@ -207,7 +211,25 @@ SketchProjectPlan planProjectFromSketch({
     final seg = result.plan!;
     final dn = sketchInferredDn(pipe, components, tol, pipes: pipes);
     if (dn != null) dnCounts[dn] = (dnCounts[dn] ?? 0) + 1;
+    final inline = sketchMidPhysicals(pipe, components, tol).toSet();
+    final fittings = <IsoFitting>[];
+    for (final (index, comp) in components.indexed) {
+      if (!IsoFitting.labels.containsKey(comp.toolName)) continue;
+      final atA = (pipe.a - comp.pos).distance < tol;
+      final atB = (pipe.b - comp.pos).distance < tol;
+      if (!atA && !atB && !inline.contains(comp)) continue;
+      if (sketchIsOletHeaderEnd(comp, pipe, atA ? pipe.a : pipe.b, pipes, tol)) continue;
+      fittings.add(IsoFitting(
+        index: index,
+        side: !atA && !atB ? IsoSide.inside :
+            (atA != step.reversed ? IsoSide.start : IsoSide.end),
+        tool: comp.toolName, dn: comp.dn, dnOut: comp.dnOut, cte: comp.cteMm,
+        length: comp.physicalLengthMm, connectionA: comp.endA?.code,
+        connectionB: comp.endB?.code,
+      ));
+    }
     segments.add(SketchSegmentPlan(
+      fittings: fittings,
       seqNo: segments.length + 1,
       sketchPipeNo: no,
       pipeIndex: step.index,
@@ -361,6 +383,7 @@ Map<String, Object?> sketchSegmentRow(
       // on the sketch. No spool_id: the notebook only marks a split, it does
       // not number spools.
       'label': seg.label,
+      if (seg.fittings.isNotEmpty) 'iso_fittings': IsoFitting.encode(seg.fittings),
     };
 
 // ─────────────────────────────────────────────────────────────────────────
