@@ -1,5 +1,6 @@
 import '../widgets/account_session_popup.dart';
 import '../widgets/local_record_scope.dart';
+import '../widgets/iso_reference_photo.dart';
 import '../widgets/workshop_app_bar.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -169,11 +170,13 @@ class _IsoScannerBody extends StatefulWidget {
 
 class _IsoScannerScreenState extends State<_IsoScannerBody> {
   late final _scans = IsoScanDao(captureOwner: widget.session.captureOwner);
-  ({String id, String name})? _stored;
+  ({IsoScanRecord row, String name})? _stored;
+  bool _restoring = false;
   bool _renaming = false;
   bool get _readingSaved => _stored != null;
   String? _imagePath;
   final _projectName = TextEditingController();
+  final _pageScroll = ScrollController(keepScrollOffset: false);
 
   /// Readings stored on this phone (newest first) — reopened without a
   /// second, paid scan.
@@ -228,16 +231,17 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     try {
       final name = _projectName.text.trim();
       final id = const Uuid().v4();
-      await _scans.insert(IsoScanRecord(
+      final row = IsoScanRecord(
         id: id,
         name: name.isEmpty ? result.titleBlock.lineNumber : name,
         imagePath: kept,
         envelopeJson: jsonEncode(envelope),
         createdAt: DateTime.now().millisecondsSinceEpoch,
-      ));
+      );
+      await _scans.insert(row);
       if (!mounted || !widget.session.isCurrent) return;
       setState(() {
-        _stored = (id: id, name: name);
+        _stored = (row: row, name: name);
         if (kept != null) _imagePath = kept;
       });
       await _loadSavedScans();
@@ -270,7 +274,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
       _aiStatus = null;
       final storedName = (r.name ?? '').trim();
       _projectName.text = _lineName(storedName.isEmpty ? scan.titleBlock.lineNumber : storedName);
-      _stored = (id: r.id, name: _projectName.text.trim());
+      _stored = (row: r, name: _projectName.text.trim());
       _viewer.value = Matrix4.identity();
     });
   }
@@ -282,22 +286,22 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     final name = typed.isEmpty ? _lineName(_lastScan?.titleBlock.lineNumber) : typed;
     setState(() => _renaming = true);
     try {
-      final saved = await _scans.rename(record.id, name);
-      if (!mounted || !widget.session.isCurrent || _stored?.id != record.id) return;
+      final saved = await _scans.rename(record.row.id, name);
+      if (!mounted || !widget.session.isCurrent || _stored?.row.id != record.row.id) return;
       if (!saved) {
         _toast(_tr('Tego skanu nie ma już w archiwum.', 'This scan is no longer in the archive.'));
         return;
       }
       setState(() {
-        _stored = (id: record.id, name: name);
+        _stored = (row: _stored!.row, name: name);
         if (_projectName.text.trim() == typed && typed != name) _projectName.text = name;
       });
       await _loadSavedScans();
-      if (mounted && widget.session.isCurrent && _stored?.id == record.id) {
+      if (mounted && widget.session.isCurrent && _stored?.row.id == record.row.id) {
         _toast(_tr('Nazwa skanu zapisana.', 'Scan name saved.'));
       }
     } catch (e) {
-      if (mounted && widget.session.isCurrent && _stored?.id == record.id) {
+      if (mounted && widget.session.isCurrent && _stored?.row.id == record.row.id) {
         _toast(_tr('Nie udało się zapisać nazwy. Spróbuj ponownie.',
             'Could not save the name. Try again.'));
       }
@@ -330,8 +334,75 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
   @override
   void dispose() {
     _projectName.dispose();
+    _pageScroll.dispose();
     _viewer.dispose();
     super.dispose();
+  }
+
+  Future<void> _restorePhoto() async {
+    final stored = _stored;
+    final scan = _lastScan;
+    if (_restoring || _aiBusy || stored == null || scan == null) return;
+    bool current() => mounted && widget.session.isCurrent && !_aiBusy &&
+        identical(_lastScan, scan) && identical(_stored?.row, stored.row) &&
+        ModalRoute.of(context)?.isCurrent == true;
+    if (!current()) return;
+    setState(() => _restoring = true);
+    IsoReferencePhoto? candidate;
+    String? pending;
+    var saving = false;
+    try {
+      final result = await FilePicker.platform.pickFiles(type: FileType.image);
+      if (!current() || result == null) return;
+      final path = result.files.single.path;
+      if (path == null) throw const FormatException();
+      final photo = candidate = await IsoReferencePhoto.read(path);
+      if (!mounted || !current()) return;
+      bool failed = false;
+      await precacheImage(photo.preview, context, onError: (_, __) => failed = true);
+      if (failed) throw const FormatException();
+      if (!mounted || !current()) return;
+      final approved = await Navigator.of(context).push(ownerBoundPageRoute<bool>(
+        builder: (_) => ConfirmIsoPhoto(photo: photo, header: scan.titleBlock, name: stored.name),
+      ));
+      if (approved != true || !current()) return;
+      saving = true;
+      final copy = pending = await photo.saveCopy();
+      if (!current()) return;
+      if (!await _scans.restorePhoto(stored.row, copy)) {
+        if (current()) {
+          _toast(_tr('Odczyt zmienił się. Otwórz archiwum ponownie.',
+              'Reading changed. Reopen the archive.'));
+          await _loadSavedScans();
+        }
+        return;
+      }
+      pending = null;
+      if (!mounted || !widget.session.isCurrent || !identical(_lastScan, scan)) return;
+      setState(() {
+        final row = IsoScanRecord.fromRow({...stored.row.toRow(), 'image_path': copy});
+        _stored = (row: row, name: _stored!.name);
+        _imagePath = copy;
+        if (_pageScroll.hasClients) _pageScroll.jumpTo(0);
+        _viewer.value = Matrix4.identity();
+      });
+      await _loadSavedScans();
+    } catch (error) {
+      if (!current()) return;
+      if (saving) {
+        _toast(_tr('Nie udało się zapisać zdjęcia. Sprawdź wolne miejsce.',
+            'Could not save the photo. Check available storage.'));
+      } else if (error is FormatException && error.message == 'size') {
+        _toast(_tr('Wybierz zdjęcie do 25 MB i 64 MP.', 'Choose a photo up to 25 MB and 64 MP.'));
+      } else {
+        _toast(_tr('Nie można otworzyć zdjęcia. Wybierz dostępny plik JPG lub PNG.',
+            'Cannot open this photo. Choose an available JPG or PNG file.'));
+      }
+    } finally {
+      if (pending != null) await deleteUnusedHeatPhoto(pending);
+      if (candidate != null) await candidate.preview.evict();
+      if (mounted) setState(() => _restoring = false);
+    }
   }
 
   Future<void> _pickImage() async {
@@ -964,13 +1035,13 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-      color: _kCard,
+      color: Theme.of(context).colorScheme.surface,
       child: Row(
         children: [
           Icon(
             exhausted ? Icons.hourglass_bottom : Icons.wifi_tethering,
             size: 14,
-            color: exhausted ? _kRed : _kBlue,
+            color: exhausted ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.secondary,
           ),
           const SizedBox(width: 6),
           Expanded(
@@ -987,7 +1058,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                       : _tr('Analiza nowego rysunku wymaga internetu.', 'Analysing a new drawing needs the internet.'),
               style: TextStyle(
                 fontSize: 11.5,
-                color: exhausted ? _kRed : _kSec,
+                color: exhausted ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.onSurfaceVariant,
                 fontWeight: exhausted ? FontWeight.w700 : FontWeight.w400,
               ),
             ),
@@ -1001,7 +1072,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w800,
-                color: exhausted ? _kRed : _kMuted,
+                color: exhausted ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.onSurfaceVariant,
               ),
               textAlign: TextAlign.end,
             )),
@@ -1020,13 +1091,13 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, size: 13, color: _kSec),
+              Icon(icon, size: 13, color: Theme.of(context).colorScheme.onSurfaceVariant),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
                   text,
-                  style: const TextStyle(
-                      fontSize: 11, height: 1.3, color: _kSec),
+                  style: TextStyle(
+                      fontSize: 11, height: 1.3, color: Theme.of(context).colorScheme.onSurfaceVariant),
                 ),
               ),
             ],
@@ -1035,7 +1106,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
-      color: _kCard,
+      color: Theme.of(context).colorScheme.surface,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1080,7 +1151,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                     'lengths are computed on the review screen — with the '
                     'fittings\' take-outs, the root gap and blocks on '
                     'uncertain values.'),
-            style: const TextStyle(fontSize: 13, height: 1.35, color: _kSec),
+            style: TextStyle(fontSize: 13, height: 1.35, color: Theme.of(context).colorScheme.onSurfaceVariant),
           ),
           if (_savedScans.isNotEmpty) ...[
             const SizedBox(height: 14),
@@ -1091,11 +1162,11 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
             const SizedBox(height: 6),
             for (final r in _savedScans.take(3))
               Card(
-                color: _kCard,
+                color: Theme.of(context).colorScheme.surface,
                 margin: const EdgeInsets.only(bottom: 6),
                 child: ListTile(
                   minVerticalPadding: 12,
-                  leading: const Icon(Icons.history, color: _kOrange),
+                  leading: Icon(Icons.history, color: Theme.of(context).colorScheme.primary),
                   title: Text(r.title(context)),
                   subtitle: Text([r.details(context), r.date].where((s) => s.isNotEmpty).join(' · ')),
                   onTap: _aiBusy ? null : () => _reopenScan(r.record),
@@ -1144,7 +1215,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
           _tr(
               'Wymiary ISO z rysunku to NIE są długości cięcia. Sprawdź je w przeglądzie.',
               'ISO dimensions are not cut lengths. Check the cuts in the review.'),
-          style: const TextStyle(fontSize: 12.5, height: 1.35, color: _kSec),
+          style: TextStyle(fontSize: 12.5, height: 1.35, color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
         const SizedBox(height: 8),
         _SectionLabel(
@@ -1158,7 +1229,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
           Text(
             _tr('AI nie odczytała żadnego odcinka rury.',
                 'The AI read no pipe runs.'),
-            style: const TextStyle(color: _kRed, fontSize: 13),
+            style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 13),
           ),
       ],
     );
@@ -1212,22 +1283,37 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
         ),
         body: WorkspaceBody(maxWidth: 1280, child: LayoutBuilder(
             builder: (context, viewport) => SingleChildScrollView(
+                  key: ObjectKey(_lastScan),
+                  controller: _pageScroll,
                   child: Column(
                     children: [
                       // ── Image viewer / pick button ─────────────────────────────────
                       if (_lastScan != null && _imagePath == null)
                         Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                          child: Row(children: [
-                            const Icon(Icons.description_outlined, color: _kBlue, size: 20),
-                            const SizedBox(width: 8),
-                            Expanded(child: Text(_tr('Odczyt bez zdjęcia', 'Reading without a photo'))),
-                            TextButton(onPressed: _pickImage, child: Text(_tr('Nowy skan','New scan'))),
+                          padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                            Text(_tr('Odczyt bez zdjęcia', 'Reading without a photo'),
+                                style: Theme.of(context).textTheme.titleMedium),
+                            if (_readingSaved)
+                              Text(_tr('Dołącz ten sam arkusz bez ponownego skanowania.',
+                                  'Link the same sheet without scanning again.')),
+                            const SizedBox(height: 6),
+                            Wrap(spacing: 8, children: [
+                              if (_readingSaved)
+                                FilledButton.tonalIcon(
+                                  key: const Key('iso-restore-photo'),
+                                  onPressed: _restoring ? null : _restorePhoto,
+                                  icon: const Icon(Icons.add_photo_alternate_outlined),
+                                  label: Text(_tr('Przywróć zdjęcie', 'Restore photo')),
+                                ),
+                              TextButton(onPressed: _restoring ? null : _pickImage,
+                                  child: Text(_tr('Nowy skan','New scan'))),
+                            ]),
                           ]),
                         )
                       else
                       SizedBox(
-                        height: (viewport.maxHeight * .4).clamp(180.0, 500.0),
+                        height: (viewport.maxHeight * .4).clamp(180.0, 500.0) + (_imagePath == null ? 0 : 48),
                         child: Container(
                           color: const Color(0xFFF6F9F7),
                           child: Stack(
@@ -1244,6 +1330,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                                         path: _imagePath!,
                                         viewer: _viewer,
                                         onChange: _pickImage,
+                                        onRestore: _readingSaved ? _restorePhoto : null,
                                         onResetZoom: () =>
                                             _viewer.value = Matrix4.identity(),
                                         tr: _tr,
@@ -1327,7 +1414,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                       // ── Project name ───────────────────────────────────────────────
                       Container(
                         padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-                        color: _kCard,
+                        color: Theme.of(context).colorScheme.surface,
                         child: TextField(
                           controller: _projectName,
                           onChanged: (_) => setState(() {}),
@@ -1414,74 +1501,70 @@ class _ImageViewer extends StatelessWidget {
   final String path;
   final TransformationController viewer;
   final VoidCallback onChange;
+  final VoidCallback? onRestore;
   final VoidCallback onResetZoom;
   final String Function(String, String) tr;
   const _ImageViewer({
     required this.path,
     required this.viewer,
     required this.onChange,
+    required this.onRestore,
     required this.onResetZoom,
     required this.tr,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
+    return Column(
       children: [
-        Positioned.fill(
+        Expanded(
           child: InteractiveViewer(
             transformationController: viewer,
             minScale: 0.5,
             maxScale: 8.0,
             child: Center(
-              child: Image.file(
-                File(path),
+              child: Image(
+                image: ResizeImage(FileImage(File(path)), width: 2048,
+                    height: 2048, policy: ResizeImagePolicy.fit),
                 fit: BoxFit.contain,
-                // Dekoduj do ~2048 px zamiast surowych ~4000 px z aparatu —
-                // duzo mniej pamieci, a zoom (do 8x) nadal ostry. (Play:
-                // "probkowanie w dol bitmap")
-                cacheWidth: 2048,
                 semanticLabel: tr('Zdjęcie izometryku', 'Isometric drawing photo'),
-                errorBuilder: (context, error, stack) => Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.broken_image_outlined, color: _kMuted, size: 36),
-                      const SizedBox(height: 10),
-                      Text(
-                        tr('Nie udało się odczytać tego zdjęcia.',
-                            'This photo could not be opened.'),
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: _kSec),
-                      ),
-                      TextButton(
-                        onPressed: onChange,
-                        child: Text(tr('Wybierz inne zdjęcie', 'Choose another photo')),
-                      ),
-                    ],
-                  ),
+                errorBuilder: (context, error, stack) => SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Text(tr('Nie udało się odczytać tego zdjęcia.',
+                        'This photo could not be opened.'),
+                        textAlign: TextAlign.center, style: const TextStyle(color: _kSec)),
+                    TextButton(
+                      key: const Key('iso-restore-photo'),
+                      style: TextButton.styleFrom(foregroundColor: _kOrange),
+                      onPressed: onRestore ?? onChange,
+                      child: Text(onRestore != null
+                          ? tr('Przywróć zdjęcie', 'Restore photo')
+                          : tr('Wybierz inne zdjęcie', 'Choose another photo')),
+                    ),
+                  ]),
                 ),
               ),
             ),
           ),
         ),
-        Positioned(
-          top: 8,
-          right: 8,
+        Material(
+          color: Theme.of(context).colorScheme.surfaceContainerLow,
           child: Row(
             children: [
-              _IconBtn(
-                icon: Icons.center_focus_strong,
+              IconButton(
+                icon: const Icon(Icons.fit_screen_outlined),
                 tooltip: tr('Resetuj zoom', 'Reset zoom'),
-                onTap: onResetZoom,
+                onPressed: onResetZoom,
               ),
-              const SizedBox(width: 6),
-              _IconBtn(
-                icon: Icons.swap_horiz,
-                tooltip: tr('Zmień zdjęcie', 'Change photo'),
-                onTap: onChange,
-              ),
+              const Spacer(),
+              Flexible(flex: 4, child: TextButton.icon(
+                icon: const Icon(Icons.swap_horiz),
+                onPressed: onChange,
+                label: Text(onRestore != null
+                    ? tr('Nowy skan', 'New scan')
+                    : tr('Zmień zdjęcie', 'Change photo')),
+              )),
             ],
           ),
         ),
@@ -1521,9 +1604,9 @@ class _TitleBlockStrip extends StatelessWidget {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-      decoration: const BoxDecoration(
-        color: _kCard,
-        border: Border(top: BorderSide(color: _kBorder)),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        border: Border(top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant)),
       ),
       child: Wrap(
         spacing: 6,
@@ -1533,13 +1616,13 @@ class _TitleBlockStrip extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
-                color: _kBlue.withValues(alpha: .12),
+                color: Theme.of(context).colorScheme.secondary.withValues(alpha: .12),
                 borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: _kBlue.withValues(alpha: .35)),
+                border: Border.all(color: Theme.of(context).colorScheme.secondary.withValues(alpha: .35)),
               ),
               child: Text.rich(TextSpan(children: [
-                TextSpan(text: '${entry.$1}: ', style: const TextStyle(color: _kSec)),
-                TextSpan(text: entry.$2, style: const TextStyle(color: Color(0xFF203039))),
+                TextSpan(text: '${entry.$1}: ', style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                TextSpan(text: entry.$2, style: TextStyle(color: Theme.of(context).colorScheme.onSurface)),
               ]), style: const TextStyle(fontSize: 12,fontWeight: FontWeight.w700)),
             ),
         ],
@@ -1590,8 +1673,8 @@ class _SectionLabel extends StatelessWidget {
       children: [
         Text(
           text.toUpperCase(),
-          style: const TextStyle(
-              color: _kMuted,
+          style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
               fontSize: 10,
               fontWeight: FontWeight.w800,
               letterSpacing: 1),
@@ -1599,7 +1682,7 @@ class _SectionLabel extends StatelessWidget {
         if (count != null) ...[
           const SizedBox(width: 6),
           Text('($count)',
-              style: const TextStyle(color: _kMuted, fontSize: 11)),
+              style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 11)),
         ],
       ],
     );
@@ -1703,6 +1786,7 @@ class _ReadDimensionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     final raw = segment.rawDimension?.trim();
     final mm = segment.dimensionMm;
     final hasRaw = raw != null && raw.isNotEmpty;
@@ -1713,42 +1797,45 @@ class _ReadDimensionRow extends StatelessWidget {
         !RegExp(r'\bmm\b',caseSensitive:false).hasMatch(raw);
     final shown = hasRaw ? raw : normalized ?? '—';
     final (Color c, String conf) = switch (segment.confidence) {
-      AiConfidence.high => (_kSec, tr('pewny', 'sure')),
-      AiConfidence.medium => (const Color(0xFF80580D), tr('średnio pewny', 'medium')),
-      _ => (_kRed, tr('niepewny', 'unsure')),
+      AiConfidence.high => (colors.onSurfaceVariant, tr('pewny', 'sure')),
+      AiConfidence.medium => (Theme.of(context).brightness == Brightness.dark ? const Color(0xFFFFCE78) : const Color(0xFF80580D), tr('średnio pewny', 'medium')),
+      _ => (colors.error, tr('niepewny', 'unsure')),
     };
+    final compact = MediaQuery.sizeOf(context).width < 380 &&
+        MediaQuery.textScalerOf(context).scale(12) >= 16;
+    final confidence = Text(conf,
+        style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w700));
     return Container(
       margin: const EdgeInsets.only(bottom: 4),
       constraints: const BoxConstraints(minHeight: 44),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: _kCard,
+        color: colors.surface,
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: _kBorder),
+        border: Border.all(color: colors.outlineVariant),
       ),
       child: Row(
         children: [
           Text('$index.',
-              style: const TextStyle(
-                  color: _kBlue, fontSize: 13, fontWeight: FontWeight.w800)),
+              style: TextStyle(
+                  color: colors.secondary, fontSize: 13, fontWeight: FontWeight.w800)),
           const SizedBox(width: 10),
           Text('ISO ',
-              style: const TextStyle(
-                  color: _kSec, fontSize: 12, fontWeight: FontWeight.w700)),
+              style: TextStyle(
+                  color: colors.onSurfaceVariant, fontSize: 12, fontWeight: FontWeight.w700)),
           Expanded(child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 4, children: [
-                Text(shown, style: const TextStyle(color: Color(0xFF203039), fontSize: 15, fontWeight: FontWeight.w800)),
-                if (samePlainMm || (!hasRaw && hasMm)) const Text('mm', style: TextStyle(color: _kSec, fontSize: 13)),
+                Text(shown, style: TextStyle(color: colors.onSurface, fontSize: 15, fontWeight: FontWeight.w800)),
+                if (samePlainMm || (!hasRaw && hasMm)) Text('mm', style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13)),
               ]),
-              if (showConversion) Text('$normalized mm', style: const TextStyle(color: _kSec, fontSize: 13)),
+              if (compact) confidence,
+              if (showConversion) Text('$normalized mm', style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13)),
             ],
           )),
           const SizedBox(width: 6),
-          Text(conf,
-              style: TextStyle(
-                  color: c, fontSize: 12, fontWeight: FontWeight.w700)),
+          if (!compact) confidence,
         ],
       ),
     );
@@ -1798,27 +1885,6 @@ class _WeldRow extends StatelessWidget {
                     fontSize: 10,
                     fontWeight: FontWeight.w800)),
         ],
-      ),
-    );
-  }
-}
-
-class _IconBtn extends StatelessWidget {
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-  const _IconBtn({required this.icon, required this.tooltip, required this.onTap});
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.black.withValues(alpha: 0.55),
-      shape: const CircleBorder(),
-      child: IconButton(
-        icon: Icon(icon, size: 18, color: Colors.white),
-        tooltip: tooltip,
-        onPressed: onTap,
-        constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-        padding: EdgeInsets.zero,
       ),
     );
   }

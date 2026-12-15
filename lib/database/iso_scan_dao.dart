@@ -142,6 +142,27 @@ class IsoScanDao {
     });
   }
 
+  /// Bind only to the exact reading and photo that the fitter reviewed.
+  /// A later restore, import or deletion wins over an open confirmation page.
+  Future<bool> restorePhoto(IsoScanRecord expected, String path) async {
+    final (owner, db) = await _owned.ownerAndDb();
+    final saved = await db.transaction((txn) async {
+      owner.requireCurrent();
+      final previous = expected.imagePath;
+      final photoCheck = previous == null ? 'image_path IS NULL' : 'image_path = ?';
+      final changed = await txn.update(table, {'image_path': path},
+          where: _owned.where('id = ? AND created_at = ? AND envelope_json = ? AND $photoCheck'),
+          whereArgs: [
+            owner.key, expected.id, expected.createdAt, expected.envelopeJson,
+            if (previous != null) previous,
+          ]);
+      owner.requireCurrent();
+      return changed == 1;
+    });
+    if (saved) await deleteUnusedHeatPhoto(expected.imagePath);
+    return saved;
+  }
+
   Future<void> deleteById(String id) async {
     final (owner, db) = await _owned.ownerAndDb();
     final path = await db.transaction((txn) async {

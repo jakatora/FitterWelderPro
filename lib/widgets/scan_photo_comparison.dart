@@ -8,11 +8,14 @@ import 'workshop_app_bar.dart';
 class ScanPhotoComparison extends StatefulWidget {
   const ScanPhotoComparison(
       {super.key,
-      required this.path,
+      this.path,
+      this.preview,
       required this.title,
       required this.fields,
-      required this.actions});
-  final String path;
+      required this.actions})
+      : assert((path == null) != (preview == null));
+  final String? path;
+  final ImageProvider? preview;
   final String title;
   final Widget fields;
   final List<Widget> actions;
@@ -26,8 +29,9 @@ class _ScanPhotoComparisonState extends State<ScanPhotoComparison> {
   bool full = false;
   Size? viewport;
   Size? raster;
-  late final ImageProvider source =
-      ResizeImage.resizeIfNeeded(2048, null, FileImage(File(widget.path)));
+  late final ImageProvider source = widget.preview ??
+      ResizeImage(FileImage(File(widget.path!)),
+          width: 2048, height: 2048, policy: ResizeImagePolicy.fit);
   late final ImageStream stream = source.resolve(ImageConfiguration.empty);
   late final ImageStreamListener measure = ImageStreamListener((info, _) {
     raster = Size(info.image.width.toDouble(), info.image.height.toDouble());
@@ -149,7 +153,10 @@ class _ScanPhotoComparisonState extends State<ScanPhotoComparison> {
                       IconButton(
                           key: const Key('iso-full'),
                           tooltip: full
-                              ? tr('Wróć do wymiaru', 'Back to dimension')
+                              ? (widget.preview == null
+                                  ? tr('Wróć do wymiaru', 'Back to dimension')
+                                  : tr('Wróć do porównania',
+                                      'Back to comparison'))
                               : tr('Pełny ekran', 'Full screen'),
                           onPressed: expand,
                           icon: Icon(
@@ -183,7 +190,9 @@ class _ScanPhotoComparisonState extends State<ScanPhotoComparison> {
             body: SafeArea(child: LayoutBuilder(builder: (context, box) {
               final wide = box.maxWidth >= 720 ||
                   (box.maxWidth >= 510 && box.maxHeight < 350 && !keyboard);
-              final showPhoto = full || box.maxHeight >= (wide ? 160 : 290);
+              final showPhoto = widget.preview != null ||
+                  full ||
+                  box.maxHeight >= (wide ? 160 : 290);
               return Flex(
                   direction: wide ? Axis.horizontal : Axis.vertical,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
