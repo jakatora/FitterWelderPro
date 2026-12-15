@@ -36,6 +36,7 @@
 //                               (projekt bez blokad projektu + ≥1 gotowe cięcie)
 //     expect.gaps[]             DOKŁADNY zbiór otwartych blokad (kody)
 //     expect.warnings[]         ostrzeżenia, które MUSZĄ się pojawić
+//     expect.absentWarnings[]   ostrzeżenia, których NIE może być
 //     expect.segments[]         {id, cutMm|null, proposed?, calc, dn?,
 //                                diameterMm?, label?, blocked?}
 //                               blocked: cięcie czeka (nie zapisze się)
@@ -322,6 +323,12 @@ void main() {
         for (final w in ((expected['warnings'] as List?) ?? const [])) {
           expect(got.plan.has(ScanIssueCode.values.byName(w as String)), isTrue,
               reason: '$where: brak ostrzeżenia $w');
+        }
+        // Explicit 90° LR/SR labels must not trigger the fallback warning.
+        // Case 17 still requires this warning for an unmarked elbow.
+        for (final w in ((expected['absentWarnings'] as List?) ?? const [])) {
+          expect(got.plan.has(ScanIssueCode.values.byName(w as String)), isFalse,
+              reason: '$where: nieuzasadnione ostrzeżenie $w');
         }
         expect(got.gate.canSaveProject, expected['canSave'],
             reason: '$where: canSave');

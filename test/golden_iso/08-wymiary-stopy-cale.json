@@ -90,7 +90,8 @@
       "expect": {
         "canSave": true,
         "gaps": [],
-        "warnings": [
+        "warnings": [],
+        "absentWarnings": [
           "takeoutAssumedLongRadius"
         ],
         "segments": [

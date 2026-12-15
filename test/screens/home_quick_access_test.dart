@@ -359,14 +359,20 @@ void main() {
       await boot(tester);
       await tester.tap(find.widgetWithText(NavigationDestination, 'Profil'));
       await settle(tester);
-      await tester.enterText(find.byType(TextField).first, 'Marek');
+      final panel = key('local-name-panel');
+      await tester.ensureVisible(panel);
+      await tester.tap(panel);
+      await settle(tester);
+      final firstName = find.descendant(
+          of: panel, matching: find.byType(TextField)).first;
+      await tester.enterText(firstName, 'Marek');
       await tester.tap(key('profile-language'));
       await settle(tester);
       await tester.tap(find.text('English').last);
       await settle(tester);
       expect(find.text('Your profile'), findsOneWidget);
       expect(find.widgetWithText(NavigationDestination, 'Tools'), findsOneWidget);
-      expect(tester.widget<TextField>(find.byType(TextField).first).controller!.text, 'Marek');
+      expect(tester.widget<TextField>(firstName).controller!.text, 'Marek');
       expect((await SharedPreferences.getInstance()).getString(AppLanguageController.prefsKey), 'en');
     });
 

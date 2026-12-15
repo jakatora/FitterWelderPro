@@ -110,7 +110,9 @@
         "canSave": true,
         "gaps": [],
         "warnings": [
-          "reducerChangesDiameter",
+          "reducerChangesDiameter"
+        ],
+        "absentWarnings": [
           "takeoutAssumedLongRadius"
         ],
         "segments": [
