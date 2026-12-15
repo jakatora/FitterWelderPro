@@ -18,6 +18,7 @@ import '../utils/decimal_input_text.dart';
 import 'segment_builder_screen.dart';
 import 'material_list_screen.dart';
 import 'cut_list_summary_screen.dart';
+import 'cut_handover_screen.dart';
 import 'project_components_screen.dart';
 import 'heat_photos_screen.dart';
 import 'new_project_screen.dart' show showProjectSettingsDialog, projectSettingsSavedMessage;
@@ -493,6 +494,13 @@ class _FitterScreenState extends State<_FitterBody> {
 
     final projectActions = <(IconData, String, VoidCallback)>[
       if (p != null) ...[
+        (Icons.fact_check_outlined, context.tr(pl: 'Stan prac', en: 'Work summary'),
+          () async {
+            if (!widget.session.isCurrent) return;
+            await Navigator.push(context, ownerBoundPageRoute(
+              builder: (_) => CutHandoverScreen(projectId: p.id)));
+            if (mounted && widget.session.isCurrent) await _load();
+          }),
         (Icons.tune, context.tr(pl: 'Ustawienia projektu', en: 'Project settings'),
           () => _editSettings(p)),
         (Icons.list_alt, context.tr(pl: 'Lista materiałowa', en: 'Material list'),

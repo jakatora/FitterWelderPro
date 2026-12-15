@@ -25,6 +25,7 @@ import '../database/project_dao.dart';
 import '../models/project.dart';
 import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import '../widgets/empty_state.dart';
 import '../widgets/weld_journal/journal_session_view.dart';
 import 'package:uuid/uuid.dart';
@@ -962,6 +963,13 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
 
   /// Settings of the one project the export covers, if it covers one.
   WeldJournalPdfHeader _pdfHeader(List<WeldJournalRecord> records) {
+    final cut = _cut;
+    if (cut != null) {
+      // Identify the CUT source, never apply client/targets from a namesake.
+      return WeldJournalPdfHeader(projectTitle: [
+        'CUT', cut.name, cut.lineNo, cut.identity.isoWithRev(english: true),
+      ].whereType<String>().where((s) => s.trim().isNotEmpty).join(' · '));
+    }
     final keys = records
         .map((r) => WeldJournalProjectSettings.keyFor(r.projectName))
         .toSet();
@@ -1016,6 +1024,30 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
     return (remarks, lines);
   }
 
+  // A weld can be reassigned from the global journal without changing its
+  // name. Refuse an out-of-date project export even if the labels still match.
+  Future<bool> _sameCutJournal(Project cut) async {
+    final current = await ProjectDao().getById(cut.id);
+    if (!mounted || !widget.session.isCurrent || current == null ||
+        cut.name != current.name || cut.identity != current.identity) {
+      return false;
+    }
+    final entries = await _dao.listAll();
+    final linked = {for (final e in entries) if (e.projectId == cut.id) e.id: e};
+    if (linked.length != _entries.length) return false;
+    for (final old in _entries) {
+      final fresh = linked[old.id];
+      if (fresh == null || !mapEquals(old.toRow(), fresh.toRow()) ||
+          old.repairs.length != fresh.repairs.length) {
+        return false;
+      }
+      for (final (i, repair) in old.repairs.indexed) {
+        if (!mapEquals(repair.toRow(), fresh.repairs[i].toRow())) return false;
+      }
+    }
+    return true;
+  }
+
   Future<void> _exportCsv() => _export(pdf: false);
   Future<void> _exportPdf() => _export(pdf: true);
 
@@ -1029,6 +1061,16 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
     final en = AppLanguageController.isEnglish;
     final version = _loadVersion;
     await _runExport(() async {
+      final cut = _cut;
+      if (cut != null && !await _sameCutJournal(cut)) {
+        if (!mounted || !widget.session.isCurrent) return;
+        await _load();
+        if (!mounted || !widget.session.isCurrent || _loadFailed) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_tr(
+          'Zmieniono projekt lub dziennik. Sprawdź wpisy i ponów eksport.',
+          'Project or journal changed. Review the entries and export again.'))));
+        return;
+      }
       final (remarks, history) = await _exportExtras(visible, en: en);
       if (!mounted || !widget.session.isCurrent) return;
       if (_loadVersion != version) {
