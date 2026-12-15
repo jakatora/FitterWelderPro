@@ -7,9 +7,8 @@
 // wejścia (np. > 2000 A) to błąd pola; na granicy przedziału wyższy
 // stopień — poza przepływem gazu wg EN 169, gdzie norma jawnie daje granicę
 // przedziałowi niższemu („q ≤ 70 → 4”, zapis „70 < q ≤ 200 l/h”); poza
-// tabelą — nie zgadujemy w dół (najniższy przedział albo „co najmniej”)
-// i ostrzegamy. „Bezpiecznie”: zacznij od ciemniejszego
-// z obu źródeł i rozjaśniaj, ale nie poniżej minimum OSHA ani EN 169 − 1.
+// tabelą nie pokazujemy wyniku z granicznego przedziału. Udostępnianie
+// wymaga obu odczytów w zakresie.
 // Bez zapisu i bez bazy.
 
 import '../../widgets/workshop_app_bar.dart';
@@ -25,7 +24,6 @@ import '../../theme/app_theme.dart';
 import '../../utils/clipboard_helper.dart';
 import '../../utils/haptic.dart';
 import '../../widgets/number_field.dart';
-import '../../widgets/readout.dart';
 import '../quotes/quote_widgets.dart';
 import '../../widgets/workspace_body.dart';
 
@@ -46,9 +44,15 @@ class ShadePage extends StatefulWidget {
 }
 
 class _ShadePageState extends State<ShadePage> {
-
   final _current = TextEditingController();
-  final _flow = TextEditingController();
+  final _oxygen = TextEditingController();
+  final _acetylene = TextEditingController();
+  TextEditingController get _flow =>
+      _process == ShadeProcess.oxyCutting ? _oxygen : _acetylene;
+
+  ColorScheme? get _dark => Theme.of(context).brightness == Brightness.dark
+      ? Theme.of(context).colorScheme
+      : null;
   final _thickness = TextEditingController();
 
   ShadeProcess _process = ShadeProcess.mma;
@@ -56,7 +60,7 @@ class _ShadePageState extends State<ShadePage> {
 
   @override
   void dispose() {
-    for (final c in [_current, _flow, _thickness]) {
+    for (final c in [_current, _oxygen, _acetylene, _thickness]) {
       c.dispose();
     }
     super.dispose();
@@ -83,7 +87,7 @@ class _ShadePageState extends State<ShadePage> {
   // ── Udostępnianie ──────────────────────────────────────────────────────
 
   Future<void> _share(ShadeAdvice a) async {
-    if (_sharing) return;
+    if (_sharing || a.comparisonShade == null) return;
     setState(() => _sharing = true);
     try {
       final text = shadeShareText(a, en: _en);
@@ -94,10 +98,12 @@ class _ShadePageState extends State<ShadePage> {
               pl: 'Stopień zaciemnienia filtra', en: 'Welding filter shade'));
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(context.tr(
-              pl: 'Nie udało się udostępnić wyniku.',
-              en: 'Could not share the result.'))));
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+            content: Text(context.tr(
+                pl: 'Nie udało się udostępnić wyniku.',
+                en: 'Could not share the result.'))));
     } finally {
       if (mounted) setState(() => _sharing = false);
     }
@@ -116,7 +122,8 @@ class _ShadePageState extends State<ShadePage> {
           title: Text(context.tr(
               pl: 'Filtr przyłbicy: stopień zaciemnienia',
               en: 'Welding filter: shade number'))),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         key: const ValueKey('shade-list'),
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -127,46 +134,53 @@ class _ShadePageState extends State<ShadePage> {
             KeyedSubtree(
               key: const ValueKey('shade-prompt'),
               child: QuoteNotice(
-                color: kTextSec,
+                adaptToDark: true,
+                color: _dark?.onSurfaceVariant ?? kTextSec,
                 icon: Icons.edit_outlined,
                 text: _process.isGas
                     ? context.tr(
-                        pl: 'Podaj przepływ gazu (EN 169) albo grubość '
-                            'materiału (ANSI/OSHA) — wtedy pokażę stopień.',
-                        en: 'Enter the gas flow (EN 169) or the material '
-                            'thickness (ANSI/OSHA) to see the shade.')
+                        pl:
+                            'Wpisz przepływ gazu i grubość materiału, aby porównać obie tabele.',
+                        en:
+                            'Enter the gas flow and material thickness to compare both tables.')
                     : context.tr(
-                        pl: 'Podaj prąd (A) — z ustawień źródła albo z WPS. '
-                            'Bez prądu nie ma stopnia.',
-                        en: 'Enter the current (A) — from the power source '
-                            'or the WPS. No current, no shade.'),
+                        pl: 'Wpisz prąd w amperach z ustawień źródła lub z WPS.',
+                        en: 'Enter the current in amperes from the power source or WPS.'),
               ),
             ),
           if (advice != null) ...[
-            _resultSection(advice),
-            ..._warnings(advice),
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: FilledButton.icon(
-                key: const ValueKey('shade-share'),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(52),
-                  backgroundColor: kArc,
-                  foregroundColor: kOnArc,
-                ),
-                onPressed: _sharing ? null : () => unawaited(_share(advice)),
-                icon: const Icon(Icons.share_outlined),
-                label: Text(
-                    context.tr(pl: 'Udostępnij wynik', en: 'Share the result'),
-                    style: const TextStyle(fontWeight: FontWeight.w800)),
+            if (advice.comparisonShade == null)
+              _resultSection(advice)
+            else
+              CopyOnLongPress(
+                value: shadeShareText(advice, en: _en),
+                child: _resultSection(advice),
               ),
-            ),
+            if (advice.comparisonShade != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: FilledButton.icon(
+                  key: const ValueKey('shade-share'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                    backgroundColor: kArc,
+                    foregroundColor: kOnArc,
+                  ),
+                  onPressed: _sharing ? null : () => unawaited(_share(advice)),
+                  icon: const Icon(Icons.share_outlined),
+                  label: Text(
+                      context.tr(
+                          pl: 'Udostępnij wynik', en: 'Share the result'),
+                      style: const TextStyle(fontWeight: FontWeight.w800)),
+                ),
+              ),
           ],
           _rowSection(advice),
           _notesSection(),
           KeyedSubtree(
             key: const ValueKey('shade-sources'),
             child: QuoteNotice(
+              adaptToDark: true,
               color: kWarn,
               icon: Icons.menu_book_outlined,
               text: context.tr(
@@ -196,11 +210,13 @@ class _ShadePageState extends State<ShadePage> {
       p.contains(ShadeProblem.gasInputMissing);
 
   Widget _caption(String text, {Key? key}) => Padding(
-        key: key,
         padding: const EdgeInsets.only(top: 8),
         child: Text(text,
-            style:
-                const TextStyle(fontSize: 12, color: kTextMut, height: 1.35)),
+            key: key,
+            style: TextStyle(
+                fontSize: 12,
+                color: _dark?.onSurfaceVariant ?? kTextMut,
+                height: 1.35)),
       );
 
   Widget _field(TextEditingController c, String label,
@@ -230,15 +246,33 @@ class _ShadePageState extends State<ShadePage> {
 
   Widget _processSection() {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Proces', en: 'Process'),
       children: [
         Wrap(spacing: 6, runSpacing: 6, children: [
           for (final p in ShadeProcess.values)
-            ChoiceChip(
-              key: ValueKey('shade-proc-${p.name}'),
-              label: Text(p.label(en: _en)),
+            Semantics(
               selected: _process == p,
-              onSelected: (_) => setState(() => _process = p),
+              child: OutlinedButton(
+                key: ValueKey('shade-proc-${p.name}'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(48, 48),
+                  foregroundColor: _process == p
+                      ? _dark?.onPrimaryContainer ?? kOnArc
+                      : _dark?.onSurface ?? kText,
+                  backgroundColor:
+                      _process == p ? _dark?.primaryContainer ?? kArc : null,
+                  side: BorderSide(color: _dark?.outlineVariant ?? kBorder),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      fontSize: 14,
+                      fontWeight:
+                          _process == p ? FontWeight.w700 : FontWeight.w500),
+                ),
+                onPressed: () => setState(() => _process = p),
+                child: Text(p.label(en: _en), textAlign: TextAlign.center),
+              ),
             ),
         ]),
         _caption(_processNote(_process),
@@ -323,6 +357,7 @@ class _ShadePageState extends State<ShadePage> {
       final cutting = _process == ShadeProcess.plasmaCutting ||
           _process == ShadeProcess.arcGouging;
       return QuoteSection(
+        adaptToDark: true,
         title: context.tr(pl: 'Parametry', en: 'Parameters'),
         children: [
           _field(
@@ -342,17 +377,14 @@ class _ShadePageState extends State<ShadePage> {
     }
     final oxy = _process == ShadeProcess.oxyCutting;
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Parametry', en: 'Parameters'),
       children: [
         _field(
           _flow,
           oxy
-              ? context.tr(
-                  pl: 'Przepływ tlenu tnącego (EN 169)',
-                  en: 'Cutting oxygen flow (EN 169)')
-              : context.tr(
-                  pl: 'Przepływ acetylenu (EN 169)',
-                  en: 'Acetylene flow (EN 169)'),
+              ? context.tr(pl: 'Tlen tnący', en: 'Cutting oxygen')
+              : context.tr(pl: 'Acetylen', en: 'Acetylene'),
           key: const ValueKey('shade-flow'),
           unit: 'l/h',
           helper: context.tr(
@@ -364,9 +396,7 @@ class _ShadePageState extends State<ShadePage> {
         const SizedBox(height: 12),
         _field(
           _thickness,
-          context.tr(
-              pl: 'Grubość materiału (ANSI/OSHA)',
-              en: 'Material thickness (ANSI/OSHA)'),
+          context.tr(pl: 'Grubość materiału', en: 'Material thickness'),
           key: const ValueKey('shade-thickness'),
           unit: 'mm',
           error: _fieldError(problems, ShadeProblem.thicknessInvalid,
@@ -381,183 +411,113 @@ class _ShadePageState extends State<ShadePage> {
   Widget _resultSection(ShadeAdvice a) {
     final e = a.en;
     final s = a.ansi;
-    final children = <Widget>[];
-    if (e != null) {
-      children.add(Readout(
-        key: const ValueKey('shade-en'),
-        label: 'EN 169',
-        value: formatShade(e),
-        unit: context.tr(
-            pl: 'stopień · ${formatBand(e, en: _en)}',
-            en: 'shade · ${formatBand(e, en: _en)}'),
-        hot: true,
-      ));
-    } else if (s != null) {
-      children.add(Readout(
-        key: const ValueKey('shade-ansi-main'),
-        label: context.tr(
-            pl: 'ANSI Z49.1 — zalecany', en: 'ANSI Z49.1 — suggested'),
-        value: formatAnsiSuggested(s),
-        unit: context.tr(
-            pl: 'stopień · ${formatBand(s, en: _en)}',
-            en: 'shade · ${formatBand(s, en: _en)}'),
-        hot: true,
-      ));
-      children.add(_caption(context.tr(
-          pl: 'EN 169 dobiera po przepływie gazu — podaj go, żeby porównać.',
-          en: 'EN 169 selects by gas flow — enter it to compare.')));
-    }
-    children.add(const SizedBox(height: 12));
-    if (s != null) {
-      final code = a.process.ansiCode;
-      children.add(_kv(
-          context.tr(
-              pl: 'ANSI Z49.1 — zalecany ($code)',
-              en: 'ANSI Z49.1 — suggested ($code)'),
-          formatAnsiSuggested(s),
-          valueKey: 'shade-ansi-suggested'));
-      children.add(_kv(context.tr(pl: 'OSHA — minimum', en: 'OSHA — minimum'),
-          formatShade(s),
-          valueKey: 'shade-osha-min'));
-      children.add(_kv(
-          context.tr(pl: 'Przedział ANSI/OSHA', en: 'ANSI/OSHA band'),
-          formatBand(s, en: _en),
-          valueKey: 'shade-ansi-band'));
-      if (s.band.suggestedHigh == null) {
-        children.add(_caption(context.tr(
-            pl: 'ANSI nie podaje tu zalecanego stopnia — tylko minimum.',
-            en: 'ANSI gives no suggested shade here — only the minimum.')));
-      }
-    } else {
-      children.add(_caption(context.tr(
-          pl: 'ANSI/OSHA dobiera po grubości materiału — podaj ją, żeby '
-              'porównać.',
-          en: 'ANSI/OSHA selects by material thickness — enter it to '
-              'compare.')));
-    }
-    children.add(const SizedBox(height: 12));
-    final start = a.startShade;
-    final floor = a.floorShade;
-    children.add(KeyedSubtree(
-      key: const ValueKey('shade-safe'),
-      child: QuoteNotice(
-        color: kPass,
-        icon: Icons.shield_outlined,
-        text: start == floor
-            ? context.tr(
-                pl: 'Bezpiecznie: stopień $start — nie jaśniej.',
-                en: 'Safe choice: shade $start — not lighter.')
-            : context.tr(
-                pl: 'Bezpiecznie: zacznij od $start i rozjaśniaj, aż dobrze '
-                    'widzisz jeziorko i krawędzie — nie jaśniej niż $floor '
-                    '(minimum OSHA, EN 169 ±1).',
-                en: 'Safe choice: start at $start and go lighter until you '
-                    'see the pool and edges well — not lighter than $floor '
-                    '(OSHA minimum, EN 169 ±1).'),
-      ),
-    ));
-    return QuoteSection(
-      title: context.tr(pl: 'Stopień zaciemnienia', en: 'Shade number'),
-      // Zasada granicy zależy od tabeli: wykres EN 169 i ANSI — wyższy
-      // stopień; przepływ gazu wg EN 169 — granica w przedziale niższym.
-      subtitle: [
-        context.tr(
-            pl: 'Gdy źródła się różnią — ciemniej.',
-            en: 'When the sources differ — darker.'),
-        shadeBoundaryRule(en169Table(a.process), en: _en),
-        if (a.process.isGas)
-          context.tr(
-              pl: 'Grubość wg ANSI/OSHA: na granicy przedziału — wyższy '
-                  'stopień.',
-              en: 'Thickness per ANSI/OSHA: on a band boundary — the higher '
-                  'shade.'),
-      ].join(' '),
-      children: children,
-    );
-  }
+    final shade = a.comparisonShade;
+    final accent = _dark?.primary ?? kArc;
+    final warning = _dark?.error ?? kFail;
 
-  List<Widget> _warnings(ShadeAdvice a) {
-    final e = a.en;
-    final s = a.ansi;
-    final out = <Widget>[];
-    String what(ShadeLookup l) =>
-        shadeQuantityName(a.process, l.table.unit, en: _en);
-    if (e != null && e.range == ShadeRange.below) {
-      out.add(KeyedSubtree(
-        key: const ValueKey('shade-en-below'),
+    Widget rangeNotice(String source, ShadeLookup lookup, String id) {
+      final below = lookup.range == ShadeRange.below;
+      final range = formatTableRange(lookup.table, en: _en);
+      final value = '${_v(lookup.value)} ${lookup.table.unit.symbol}';
+      return KeyedSubtree(
+        key: ValueKey('shade-$id-${lookup.range.name}'),
         child: QuoteNotice(
-          color: kFail,
+          adaptToDark: true,
+          color: warning,
           icon: Icons.warning_amber_outlined,
-          text: context.tr(
-              pl: '${what(e)} ${_v(e.value)} ${e.table.unit.symbol} — poniżej '
-                  'tabeli EN 169 dla tego procesu '
-                  '(${formatTableRange(e.table, en: false)}). Pokazano stopień '
-                  'z najniższego przedziału: ${e.shade}. Tabela nie podaje '
-                  'jaśniejszego filtra — nie dobieraj go „na oko”.',
-              en: '${what(e)} ${_v(e.value)} ${e.table.unit.symbol} — below '
-                  'the EN 169 table for this process '
-                  '(${formatTableRange(e.table, en: true)}). Shown: the shade '
-                  'of the lowest band, ${e.shade}. The table gives no lighter '
-                  'filter — do not guess one.'),
+          text: _en
+              ? '$source · $value is ${below ? "below" : "above"} the range ($range).'
+              : '$source · $value ${below ? "poniżej" : "powyżej"} zakresu ($range).',
         ),
-      ));
+      );
     }
-    if (e != null && e.range == ShadeRange.above) {
-      out.add(KeyedSubtree(
-        key: const ValueKey('shade-en-above'),
-        child: QuoteNotice(
-          color: kFail,
-          icon: Icons.warning_amber_outlined,
-          text: context.tr(
-              pl: '${what(e)} ${_v(e.value)} ${e.table.unit.symbol} — powyżej '
-                  'tabeli EN 169 dla tego procesu '
-                  '(${formatTableRange(e.table, en: false)}). Co najmniej '
-                  '${e.shade}; jeśli łuk razi — ciemniej. Sprawdź instrukcję '
-                  'przyłbicy.',
-              en: '${what(e)} ${_v(e.value)} ${e.table.unit.symbol} — above '
-                  'the EN 169 table for this process '
-                  '(${formatTableRange(e.table, en: true)}). At least '
-                  '${e.shade}; darker if the arc dazzles. Check the helmet '
-                  'manual.'),
+
+    return QuoteSection(
+      adaptToDark: true,
+      title: context.tr(pl: 'Stopień zaciemnienia', en: 'Shade number'),
+      children: [
+        if (shade != null) ...[
+          Row(children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text('$shade',
+                  key: const ValueKey('shade-comparison'),
+                  style: TextStyle(
+                      color: accent,
+                      fontSize: 32,
+                      fontWeight: FontWeight.w800)),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+                child: Text(
+                    context.tr(
+                        pl: 'Najwyższy stopień w porównaniu',
+                        en: 'Highest shade in comparison'),
+                    style: TextStyle(
+                        color: _dark?.onSurface ?? kText,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700))),
+          ]),
+          const SizedBox(height: 12),
+        ],
+        KeyedSubtree(
+          key: const ValueKey('shade-status'),
+          child: QuoteNotice(
+            adaptToDark: true,
+            color: shade == null ? kWarn : accent,
+            icon: shade == null
+                ? Icons.warning_amber_outlined
+                : Icons.info_outline,
+            text: shadeStatus(a, en: _en),
+          ),
         ),
-      ));
-    }
-    if (s != null && s.range == ShadeRange.above) {
-      out.add(KeyedSubtree(
-        key: const ValueKey('shade-ansi-above'),
-        child: QuoteNotice(
-          color: kFail,
-          icon: Icons.warning_amber_outlined,
-          text: context.tr(
-              pl: '${what(s)} ${_v(s.value)} ${s.table.unit.symbol} — powyżej '
-                  'tabeli ANSI/OSHA (${formatTableRange(s.table, en: false)}). '
-                  'Minimum co najmniej ${s.shade}, zalecany co najmniej '
-                  '${s.band.suggestedHigh ?? s.shade}.',
-              en: '${what(s)} ${_v(s.value)} ${s.table.unit.symbol} — above '
-                  'the ANSI/OSHA table (${formatTableRange(s.table, en: true)}). '
-                  'Minimum at least ${s.shade}, suggested at least '
-                  '${s.band.suggestedHigh ?? s.shade}.'),
-        ),
-      ));
-    }
-    if (a.startShade > kTypicalAutoDarkeningMax) {
-      out.add(KeyedSubtree(
-        key: const ValueKey('shade-over13'),
-        child: QuoteNotice(
-          color: kWarn,
-          icon: Icons.info_outline,
-          text: context.tr(
-              pl: 'Wiele przyłbic samościemniających ma najciemniej 13 '
-                  '(np. 3M Speedglas 9100: 5, 8, 9–13). Stopień '
-                  '${a.startShade} wymaga filtra, który go ma — sprawdź '
-                  'oznaczenie swojego.',
-              en: 'Many auto-darkening helmets go no darker than 13 (e.g. '
-                  '3M Speedglas 9100: 5, 8, 9–13). Shade ${a.startShade} '
-                  'needs a filter that has it — check your marking.'),
-        ),
-      ));
-    }
-    return out;
+        if (shade != null && shade > kTypicalAutoDarkeningMax)
+          KeyedSubtree(
+            key: const ValueKey('shade-over13'),
+            child: QuoteNotice(
+              adaptToDark: true,
+              text: context.tr(
+                pl: 'Sprawdź zakres filtra. Przyłbica ze skalą do 13 nie obejmuje stopnia $shade.',
+                en: 'Check the filter range. A helmet rated up to 13 does not cover shade $shade.',
+              ),
+            ),
+          ),
+        if (e != null && e.range != ShadeRange.within)
+          rangeNotice('EN 169', e, 'en'),
+        if (s != null && s.range != ShadeRange.within)
+          rangeNotice('ANSI/OSHA', s, 'ansi'),
+        if (e != null && e.range == ShadeRange.within) ...[
+          _kv('EN 169:2002', formatShade(e), valueKey: 'shade-en'),
+          _caption(formatBand(e, en: _en),
+              key: const ValueKey('shade-en-band')),
+        ],
+        if (s != null && s.range == ShadeRange.within) ...[
+          if (e?.range == ShadeRange.within) const Divider(height: 24),
+          _kv(
+              context.tr(
+                  pl: 'ANSI Z49.1 · zalecany', en: 'ANSI Z49.1 · suggested'),
+              formatAnsiSuggested(s),
+              valueKey: 'shade-ansi-suggested'),
+          _kv(context.tr(pl: 'Minimum OSHA', en: 'OSHA minimum'),
+              formatShade(s),
+              valueKey: 'shade-osha-min'),
+          _caption('${a.process.ansiCode} · ${formatBand(s, en: _en)}',
+              key: const ValueKey('shade-ansi-band')),
+          if (s.band.suggestedHigh == null)
+            _caption(context.tr(
+                pl: 'W tym zakresie podano tylko minimum.',
+                en: 'Only a minimum is given for this range.')),
+        ],
+        if (s?.range == ShadeRange.within && a.process.isGas)
+          _caption(context.tr(
+              pl: 'Grubość wg ANSI/OSHA: na granicy przedziału przyjmujemy wyższy stopień.',
+              en: 'For ANSI/OSHA thickness limits we use the higher shade at the boundary.')),
+      ],
+    );
   }
 
   /// Cały wiersz EN 169 procesu — do doboru zakresu filtra przy zakupie.
@@ -573,7 +533,9 @@ class _ShadePageState extends State<ShadePage> {
           from: lower,
           range: ShadeRange.within,
           value: lower);
-      final on = current != null && current.band.upTo == b.upTo;
+      final on = a?.comparisonShade != null &&
+          current != null &&
+          current.band.upTo == b.upTo;
       rows.add(Padding(
         padding: const EdgeInsets.symmetric(vertical: 3),
         child: Row(children: [
@@ -583,14 +545,17 @@ class _ShadePageState extends State<ShadePage> {
                 style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w800,
-                    color: on ? kArc : kText,
+                    color:
+                        on ? _dark?.primary ?? kArc : _dark?.onSurface ?? kText,
                     fontFeatures: const [FontFeature.tabularFigures()])),
           ),
           Expanded(
             child: Text(formatBand(l, en: _en),
                 style: TextStyle(
                     fontSize: 13.5,
-                    color: on ? kArc : kTextSec,
+                    color: on
+                        ? _dark?.primary ?? kArc
+                        : _dark?.onSurfaceVariant ?? kTextSec,
                     fontWeight: on ? FontWeight.w700 : FontWeight.w400)),
           ),
         ]),
@@ -600,15 +565,14 @@ class _ShadePageState extends State<ShadePage> {
     return KeyedSubtree(
       key: const ValueKey('shade-row'),
       child: QuoteSection(
+        adaptToDark: true,
         title: context.tr(
             pl: 'Tabela EN 169 — ${_process.label(en: false)}',
             en: 'EN 169 table — ${_process.label(en: true)}'),
         subtitle: [
           context.tr(
-              pl: 'Cały zakres procesu — przy zakupie filtra albo przyłbicy '
-                  'sprawdź, czy ma potrzebne stopnie.',
-              en: 'The whole range of the process — when buying a filter or '
-                  'helmet check that it has the shades you need.'),
+              pl: 'Tabela archiwalna z 2002 r.',
+              en: 'Historical table from 2002.'),
           shadeBoundaryRule(t, en: _en),
         ].join(' '),
         children: rows,
@@ -625,18 +589,23 @@ class _ShadePageState extends State<ShadePage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(title,
-                style: const TextStyle(
-                    fontSize: 14, fontWeight: FontWeight.w800, color: kText)),
+                style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: _dark?.onSurface ?? kText)),
             const SizedBox(height: 4),
             Text(body,
-                style: const TextStyle(
-                    fontSize: 13, color: kTextSec, height: 1.4)),
+                style: TextStyle(
+                    fontSize: 13,
+                    color: _dark?.onSurfaceVariant ?? kTextSec,
+                    height: 1.4)),
           ],
         ),
       );
 
   Widget _notesSection() {
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('shade-notes'),
       title: context.tr(pl: 'Ważne', en: 'Important'),
       children: [
@@ -718,30 +687,22 @@ class _ShadePageState extends State<ShadePage> {
     );
   }
 
-  Widget _kv(String k, String v, {String? valueKey}) => CopyOnLongPress(
-        value: v,
-        label: k,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                  child: Text(k,
-                      style: const TextStyle(fontSize: 13.5, color: kTextSec))),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(v,
-                    key: valueKey == null ? null : ValueKey(valueKey),
-                    textAlign: TextAlign.right,
-                    style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: kText,
-                        fontFeatures: [FontFeature.tabularFigures()])),
-              ),
-            ],
-          ),
-        ),
+  Widget _kv(String k, String v, {required String valueKey}) => Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Row(children: [
+          Expanded(
+              child: Text(k,
+                  style: TextStyle(
+                      fontSize: 14,
+                      color: _dark?.onSurfaceVariant ?? kTextSec))),
+          const SizedBox(width: 8),
+          Text(v,
+              key: ValueKey(valueKey),
+              style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: _dark?.onSurface ?? kText,
+                  fontFeatures: const [FontFeature.tabularFigures()])),
+        ]),
       );
 }

@@ -1,6 +1,6 @@
 // Stopień zaciemnienia filtra: wiersze kontrolne EN 169 i ANSI Z49.1 / OSHA
 // dla każdego procesu, granice przedziałów (na granicy wyższy; tabele gazowe
-// EN — jawnie „q ≤ …”), wartości poza tabelą, bezpieczny wybór, walidacja,
+// EN — jawnie „q ≤ …”), wartości poza tabelą, porównanie, walidacja,
 // tekst do udostępnienia. Wartości i źródła: lib/domain/welding/shade_number.dart.
 
 import 'package:flutter_test/flutter_test.dart';
@@ -272,27 +272,27 @@ void main() {
       expect(
           shadeBoundaryRule(kEn169GasWelding, en: false),
           'Przepływ gazu wg EN 169: granica należy do przedziału niższego '
-          '(q ≤ 70 l/h → 4).');
+          '(q ≤ 70 l/h — 4).');
       expect(shadeBoundaryRule(kEn169OxyCutting, en: false),
-          contains('(q ≤ 2000 l/h → 5)'));
+          contains('(900 ≤ q ≤ 2000 l/h — 5)'));
       expect(shadeBoundaryRule(kEn169GasWelding, en: true),
           contains('belongs to the lower band'));
     });
   });
 
   group('poza tabelą — bez zgadywania w dół', () {
-    test('TIG 5 A: poniżej tabeli → 8 z najniższego przedziału', () {
+    test('TIG 5 A: poniżej tabeli, ukryj graniczny stopień', () {
       final l = _en(ShadeProcess.tig, 5);
       expect(l.range, ShadeRange.below);
       expect(l.shade, 8);
-      expect(formatShade(l), '8');
+      expect(formatShade(l), '—');
     });
 
-    test('TIG 400 A: powyżej tabeli → co najmniej 13', () {
+    test('TIG 400 A: powyżej tabeli, bez ekstrapolacji', () {
       final l = _en(ShadeProcess.tig, 400);
       expect(l.range, ShadeRange.above);
       expect(l.shade, 13);
-      expect(formatShade(l), '≥ 13');
+      expect(formatShade(l), '—');
     });
 
     test('MIG aluminium 100 A → poniżej (od 125 A): 10', () {
@@ -301,34 +301,33 @@ void main() {
       expect(l.shade, 10);
     });
 
-    test('mikroplazma 1 A → 4; 310 A → co najmniej 12', () {
+    test('mikroplazma 1 A i 310 A leżą poza tabelą', () {
       expect(_en(ShadeProcess.plasmaWelding, 1).range, ShadeRange.below);
       expect(_en(ShadeProcess.plasmaWelding, 1).shade, 4);
       expect(_en(ShadeProcess.plasmaWelding, 310).range, ShadeRange.above);
       expect(_en(ShadeProcess.plasmaWelding, 310).shade, 12);
     });
 
-    test(
-        'cięcie plazmowe 40 A: EN poniżej → 9; ANSI 8/9 → stopień 9, '
-        'nie jaśniej', () {
+    test('cięcie plazmowe 40 A: wyłącznie ANSI', () {
       final a = _arc(ShadeProcess.plasmaCutting, 40);
       expect(a.en!.range, ShadeRange.below);
       expect(a.en!.shade, 9);
-      expect(a.startShade, 9);
-      // Poza tabelą EN bez „−1”: nie jaśniej niż 9.
-      expect(a.floorShade, 9);
+      expect(a.ansiSuggestedHigh, 9);
+      expect(a.oshaMinimum, 8);
+      expect(a.comparisonShade, isNull);
       expect(a.outsideTable, isTrue);
     });
 
-    test('MMA 700 A: EN ≥ 14, ANSI ≥ 11 / ≥ 14 → co najmniej 14', () {
+    test('MMA 700 A: obie tabele poza zakresem', () {
       final a = _arc(ShadeProcess.mma, 700);
       expect(a.en!.range, ShadeRange.above);
       expect(a.ansi!.range, ShadeRange.above);
-      expect(formatShade(a.en!), '≥ 14');
-      expect(formatAnsiSuggested(a.ansi!), '≥ 14');
-      expect(formatShade(a.ansi!), '≥ 11');
-      expect(a.startShade, 14);
-      expect(a.floorShade, 14);
+      expect(formatShade(a.en!), '—');
+      expect(formatAnsiSuggested(a.ansi!), '—');
+      expect(formatShade(a.ansi!), '—');
+      expect(a.comparisonShade, isNull);
+      expect(a.oshaMinimum, isNull);
+      expect(a.ansiSuggestedHigh, isNull);
     });
 
     test('ANSI GMAW kończy się na 500 A; CAC-A na 1000 A', () {
@@ -347,8 +346,8 @@ void main() {
           process: ShadeProcess.oxyCutting, gasFlowLh: 10000))!;
       expect(a.en!.range, ShadeRange.within);
       expect(formatShade(a.en!), '8');
-      expect(a.startShade, 8);
-      expect(a.floorShade, 7);
+      expect(a.comparisonShade, isNull);
+      expect(a.oshaMinimum, isNull);
       expect(a.outsideTable, isFalse);
     });
 
@@ -359,77 +358,93 @@ void main() {
     });
   });
 
-  group('bezpieczny wybór: ciemniej z obu, nie poniżej minimum', () {
-    test('MMA 120 A: EN 10, ANSI 8/10 → zacznij od 10, nie jaśniej niż 9', () {
+  group('porównanie obu tabel', () {
+    test('MMA 120 A: EN 10, ANSI 8/10 → 10', () {
       final a = _arc(ShadeProcess.mma, 120);
       expect(a.en!.shade, 10);
       expect(a.oshaMinimum, 8);
       expect(a.ansiSuggestedHigh, 10);
-      expect(a.startShade, 10);
-      expect(a.floorShade, 9);
+      expect(a.comparisonShade, 10);
       expect(a.outsideTable, isFalse);
     });
 
-    test('TIG 100 A: EN 10, ANSI 8/12 → zacznij od 12, nie jaśniej niż 9', () {
+    test('TIG 100 A: EN 10, ANSI 8/12 → 12', () {
       final a = _arc(ShadeProcess.tig, 100);
       expect(a.en!.shade, 10);
-      expect(a.startShade, 12);
-      expect(a.floorShade, 9);
+      expect(a.comparisonShade, 12);
+      expect(a.oshaMinimum, 8);
     });
 
-    test('MAG 200 A: EN 11, ANSI 10/12 → 12, nie jaśniej niż 10', () {
+    test('MAG 200 A: EN 11, ANSI 10/12 → 12', () {
       final a = _arc(ShadeProcess.mag, 200);
-      expect(a.startShade, 12);
-      expect(a.floorShade, 10);
+      expect(a.comparisonShade, 12);
+      expect(a.oshaMinimum, 10);
     });
 
-    test('MMA 40 A: ANSI bez zalecenia (min 7), EN 8 → 8, nie jaśniej niż 7',
-        () {
+    test('MMA 40 A: ANSI bez zalecenia (min 7), EN 8 → 8', () {
       final a = _arc(ShadeProcess.mma, 40);
       expect(formatAnsiSuggested(a.ansi!), '—');
-      expect(a.ansiSuggestedHigh, 7);
-      expect(a.startShade, 8);
-      expect(a.floorShade, 7);
+      expect(a.ansiSuggestedHigh, isNull);
+      expect(a.comparisonShade, 8);
+      expect(a.oshaMinimum, 7);
     });
 
-    test('PAW 10 A: zalecany 6–8 → zacznij od ciemniejszego końca, 8', () {
+    test('PAW 10 A: zalecany 6–8 → 8', () {
       final a = _arc(ShadeProcess.plasmaWelding, 10);
       expect(a.en!.shade, 5);
       expect(formatAnsiSuggested(a.ansi!), '6–8');
-      expect(a.startShade, 8);
-      expect(a.floorShade, 6);
+      expect(a.comparisonShade, 8);
+      expect(a.oshaMinimum, 6);
     });
 
-    test('gaz — tylko grubość 8 mm: ANSI 5/5–6 → 6, nie jaśniej niż 5', () {
+    test('gaz — tylko grubość 8 mm: ANSI 5/5–6 bez porównania', () {
       final a = computeShade(
           const ShadeInput(process: ShadeProcess.gasWelding, thicknessMm: 8))!;
       expect(a.en, isNull);
-      expect(a.startShade, 6);
-      expect(a.floorShade, 5);
+      expect(a.comparisonShade, isNull);
+      expect(a.ansiSuggestedHigh, 6);
+      expect(a.oshaMinimum, 5);
     });
 
     test(
         'gaz — przepływ 150 l/h i grubość 2 mm: EN 5, ANSI 4/4–5 → 5, '
-        'nie jaśniej niż 4', () {
+        'minimum 4', () {
       final a = computeShade(const ShadeInput(
           process: ShadeProcess.gasWelding, gasFlowLh: 150, thicknessMm: 2))!;
       expect(a.en!.shade, 5);
-      expect(a.startShade, 5);
-      expect(a.floorShade, 4);
+      expect(a.comparisonShade, 5);
+      expect(a.oshaMinimum, 4);
     });
 
-    test(
-        'start nigdy nie jaśniejszy niż „nie jaśniej niż” — wszystkie '
-        'procesy, prądy 1–1200 A', () {
+    test('gaz — sam przepływ nie daje minimum ani porównania', () {
+      for (final thickness in [null, 0.0, double.nan, 2001.0]) {
+        final flow = computeShade(ShadeInput(
+            process: ShadeProcess.gasWelding,
+            gasFlowLh: 60,
+            thicknessMm: thickness))!;
+        expect(flow.oshaMinimum, isNull);
+        expect(flow.comparisonShade, isNull);
+        expect(shadeShareText(flow, en: false), contains('grubość'));
+        expect(shadeShareText(flow, en: true), isNot(contains('EN 169: 4')));
+      }
+    });
+    test('wszystkie procesy łukowe 1–1200 A, co 0,5 A', () {
       for (final p in ShadeProcess.values.where((p) => !p.isGas)) {
         for (var i = 1.0; i <= 1200; i += 0.5) {
           final a = _arc(p, i);
-          expect(a.startShade, greaterThanOrEqualTo(a.floorShade),
-              reason: '${p.name} $i A');
-          expect(a.floorShade, greaterThanOrEqualTo(a.oshaMinimum!),
-              reason: '${p.name} $i A');
-          expect(a.startShade, greaterThanOrEqualTo(a.en!.shade),
-              reason: '${p.name} $i A');
+          final reason = '${p.name} $i A';
+          if (a.en!.range != ShadeRange.within ||
+              a.ansi!.range != ShadeRange.within) {
+            expect(a.comparisonShade, isNull, reason: reason);
+          } else {
+            expect(a.comparisonShade, greaterThanOrEqualTo(a.oshaMinimum!),
+                reason: reason);
+            expect(a.comparisonShade, greaterThanOrEqualTo(a.en!.shade),
+                reason: reason);
+            expect(a.comparisonShade,
+                greaterThanOrEqualTo(a.ansiSuggestedHigh ?? 0),
+                reason: reason);
+          }
         }
       }
     });
@@ -481,7 +496,7 @@ void main() {
       const atLimit =
           ShadeInput(process: ShadeProcess.arcGouging, currentA: 2000);
       expect(shadeProblems(atLimit), isEmpty);
-      expect(formatShade(computeShade(atLimit)!.en!), '≥ 15');
+      expect(formatShade(computeShade(atLimit)!.en!), '—');
       expect(kShadeMaxCurrentA, 2000);
 
       const gas = ShadeInput(
@@ -604,22 +619,22 @@ void main() {
       final text = shadeShareText(_arc(ShadeProcess.tig, 100), en: false);
       expect(text, contains('Proces: 141 TIG'));
       expect(text, contains('Prąd: 100 A'));
-      expect(text, contains('EN 169: 10 (70–125 A; ±1 zależnie od warunków)'));
+      expect(text, contains('EN 169: 10 (70–125 A)'));
       expect(
           text,
           contains(
               'ANSI Z49.1 (GTAW): zalecany 12 · minimum OSHA 8 (50–150 A)'));
-      expect(text, contains('zacznij od 12'));
-      expect(text, contains('nie jaśniej niż 9'));
+      expect(text, contains('Najwyższy stopień w porównaniu: 12'));
+      expect(text, isNot(contains('nie jaśniej')));
       expect(text, isNot(contains('poza tabelą')));
     });
 
-    test('EN: poza tabelą — „at least” i ostrzeżenie', () {
+    test('EN: poza tabelą tylko ostrzeżenie', () {
       final text = shadeShareText(_arc(ShadeProcess.tig, 400), en: true);
       expect(text, contains('Current: 400 A'));
-      expect(text, contains('EN 169: ≥ 13'));
-      expect(text, contains('above the table — at least'));
-      expect(text, contains('outside the table'));
+      expect(text, isNot(contains('EN 169:')));
+      expect(text, isNot(contains('Safe choice')));
+      expect(text, contains('Outside the table'));
     });
 
     test('gaz: przepływ i grubość w osobnych liniach', () {

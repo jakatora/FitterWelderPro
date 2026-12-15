@@ -2,9 +2,7 @@
 // Czyste funkcje i tabele, bez Fluttera.
 //
 // Dwa źródła obok siebie — europejskie EN 169 i amerykańskie ANSI Z49.1 /
-// OSHA. Gdy się różnią, ekran pokazuje oba, a „bezpiecznie” bierze CIEMNIEJ:
-// zacznij od wyższego stopnia i rozjaśniaj do dobrej widoczności, ale nie
-// poniżej minimum (zalecenie OSHA 1910.133(a)(5), przypis *).
+// OSHA. Porównujemy tylko dwa odczyty z zakresu tabel. Bez ekstrapolacji.
 //
 // __ŹRÓDŁA__
 //  [EN]   EN 169:2002 „Ochrona indywidualna oczu — Filtry spawalnicze
@@ -56,26 +54,23 @@
 //  • MAG 13 → 14: [D1] na 600 A, [D2] między kreskami 500 i 600 (≈ 550 A).
 //    Przyjęto ciemniej: 14 od 550 A.
 //  • Mikroplazma: oba przedruki kończą pasek 12 między 300 a 350 A —
-//    tabela kończy się tu na 300 A, wyżej komunikat „co najmniej 12”.
+//    tabela kończy się tu na 300 A, wyżej brak wyniku EN.
 //  • MMA, MAG, żłobienie: pasek sięga krawędzi wykresu za kreską 600 A —
-//    zakres do 600 A, wyżej komunikat „co najmniej”.
+//    zakres do 600 A, wyżej brak wyniku EN.
 //  • ANSI GMAW: [OSHA] i FS-3499 do 500 A (UNL: 550) — przyjęto 500.
 //  • ANSI PAC < 300 A: [OSHA]/FS-3499 min 8, zalecany 9. AWS F2.2 (UNL) ma
 //    jaśniejsze stopnie dla małych przecinarek (< 20 A: 4, 20–40: 5,
 //    40–60: 6, 60–80: 8) — pominięte, bo minimum OSHA (8) jest ciemniejsze.
 //  • Cięcie tlenowe EN 169: 900–8000 l/h. DGUV 112-192 dopisuje „do 900 — 4”
 //    i „ponad 8000 — 8”. Ponad 8000 l/h → 8 za DGUV (ciemniej niż „co
-//    najmniej 7”). Poniżej 900 l/h — najbliższy stopień z tabeli EN (5)
-//    z ostrzeżeniem, ciemniej niż 4 z DGUV.
+//    najmniej 7”). Poniżej 900 l/h — brak wyniku EN.
 //
 // __LIMITY WEJŚCIA__ (sensowność, nie tabela): prąd ≤ [kShadeMaxCurrentA],
 // przepływ ≤ [kShadeMaxFlowLh], grubość ≤ [kShadeMaxThicknessMm]. Wyżej —
 // błąd pola zamiast wyniku (np. „1e+308 A”).
 //
-// Poza tabelą: NIE zgadujemy w dół. Za mały prąd → stopień z najniższego
-// przedziału tabeli (dla tak małego prądu tabela nie podaje jaśniejszego),
-// za duży → „co najmniej” stopień z najwyższego przedziału. Oba z
-// ostrzeżeniem.
+// Poza tabelą zachowujemy położenie względem granicy do diagnostyki.
+// Wartość z sąsiedniego przedziału nie jest wynikiem dla tych parametrów.
 
 import 'dart:math' as math;
 
@@ -130,10 +125,10 @@ enum ShadeRange {
   /// Wartość w zakresie tabeli.
   within,
 
-  /// Poniżej tabeli — pokazany stopień z NAJNIŻSZEGO przedziału.
+  /// Poniżej zakresu.
   below,
 
-  /// Powyżej tabeli — pokazany stopień to MINIMUM („co najmniej”).
+  /// Powyżej zakresu.
   above,
 }
 
@@ -595,25 +590,16 @@ class ShadeAdvice {
   /// ANSI Z49.1 / OSHA (null — brak danych, np. pusta grubość).
   final ShadeLookup? ansi;
 
-  /// ANSI: minimum ochronne OSHA.
-  int? get oshaMinimum => ansi?.band.shade;
+  int? get oshaMinimum => ansi?.range == ShadeRange.within ? ansi!.shade : null;
 
-  /// ANSI: zalecany stopień — do (ciemniejszy koniec), a bez zalecenia
-  /// w tabeli — minimum.
   int? get ansiSuggestedHigh =>
-      ansi == null ? null : (ansi!.band.suggestedHigh ?? ansi!.band.shade);
+      ansi?.range == ShadeRange.within ? ansi!.band.suggestedHigh : null;
 
-  /// Od czego zacząć: CIEMNIEJSZY z EN 169 i zalecanego ANSI.
-  int get startShade => math.max(en?.shade ?? 0, ansiSuggestedHigh ?? 0);
-
-  /// Najjaśniej, jak wolno rozjaśnić: nie poniżej minimum OSHA i nie
-  /// poniżej EN 169 − 1 (EN dopuszcza ±1 zależnie od warunków; poza
-  /// tabelą — bez −1).
-  int get floorShade {
-    final e = en;
-    final enFloor =
-        e == null ? 0 : (e.range == ShadeRange.within ? e.shade - 1 : e.shade);
-    return math.max(oshaMinimum ?? 0, enFloor);
+  /// Wyższa z wartości tabelarycznych. Sam odczyt z jednego źródła
+  /// nie wystarcza do porównania. Brak zalecenia ANSI oznacza tylko minimum.
+  int? get comparisonShade {
+    if (outsideTable || en == null || ansi == null) return null;
+    return math.max(en!.shade, ansiSuggestedHigh ?? oshaMinimum!);
   }
 
   /// Któraś wartość leży poza tabelą.
@@ -709,7 +695,9 @@ String shadeBoundaryRule(ShadeTable t, {required bool en}) {
         : 'Na granicy przedziału — wyższy stopień.';
   }
   final b = t.bands.first;
-  final ex = 'q ≤ ${formatShadeValue(b.upTo, en: en)} ${t.unit.symbol} → '
+  final lower = t.from == 0 ? '' : '${formatShadeValue(t.from, en: en)} ≤ ';
+  final ex =
+      '${lower}q ≤ ${formatShadeValue(b.upTo, en: en)} ${t.unit.symbol} — '
       '${b.shade}';
   return en
       ? 'Gas flow per EN 169: a boundary value belongs to the lower band '
@@ -718,17 +706,39 @@ String shadeBoundaryRule(ShadeTable t, {required bool en}) {
           '($ex).';
 }
 
-/// Stopień do pokazania: „11”, a powyżej tabeli „≥ 13”.
+/// Bez ekstrapolacji poza skrajne przedziały.
 String formatShade(ShadeLookup l) =>
-    l.range == ShadeRange.above ? '≥ ${l.shade}' : '${l.shade}';
+    l.range == ShadeRange.within ? '${l.shade}' : '—';
 
-/// Zalecany ANSI do pokazania: „12”, „6–8”, „≥ 14”, a bez zalecenia „—”.
 String formatAnsiSuggested(ShadeLookup l) {
+  if (l.range != ShadeRange.within) return '—';
   final lo = l.band.suggestedLow;
   final hi = l.band.suggestedHigh;
   if (lo == null || hi == null) return '—';
-  final s = lo == hi ? '$lo' : '$lo–$hi';
-  return l.range == ShadeRange.above ? '≥ $s' : s;
+  return lo == hi ? '$lo' : '$lo–$hi';
+}
+
+/// Wspólna informacja na ekranie i w raporcie.
+String shadeStatus(ShadeAdvice a, {required bool en}) {
+  if (a.outsideTable) {
+    return en
+        ? 'Outside the table range. Check the input and the helmet manual. No combined result.'
+        : 'Poza zakresem tabeli. Sprawdź dane i instrukcję przyłbicy. Brak wspólnego wyniku.';
+  }
+  if (a.ansi == null) {
+    return en
+        ? 'Enter a valid thickness in mm to check the OSHA minimum. Flow alone is insufficient.'
+        : 'Podaj poprawną grubość w mm, aby sprawdzić minimum OSHA. Sam przepływ nie wystarcza.';
+  }
+  if (a.en == null) {
+    final oxygen = a.process == ShadeProcess.oxyCutting;
+    return en
+        ? 'Enter a valid ${oxygen ? "cutting oxygen" : "acetylene"} flow in l/h to compare the tables.'
+        : 'Podaj poprawny przepływ ${oxygen ? "tlenu tnącego" : "acetylenu"} w l/h, aby porównać tabele.';
+  }
+  return en
+      ? 'Reference only. Check helmet markings, the manual and workplace requirements.'
+      : 'Porównanie orientacyjne. Sprawdź oznaczenia filtra, instrukcję przyłbicy i wymagania BHP.';
 }
 
 /// Wiele filtrów samościemniających kończy się na 13 (np. 3M Speedglas
@@ -753,37 +763,15 @@ String shadeShareText(ShadeAdvice a, {required bool en}) {
     b.writeln('${shadeQuantityName(a.process, s.table.unit, en: en)}: '
         '${formatShadeValue(s.value, en: en)} ${s.table.unit.symbol}');
   }
-  if (e != null) {
-    final note = switch (e.range) {
-      ShadeRange.within =>
-        t('±1 zależnie od warunków', '±1 depending on conditions'),
-      ShadeRange.below => t('poniżej tabeli — najniższy przedział',
-          'below the table — lowest band'),
-      ShadeRange.above =>
-        t('powyżej tabeli — co najmniej', 'above the table — at least'),
-    };
-    b.writeln('EN 169: ${formatShade(e)} (${formatBand(e, en: en)}; $note)');
-  }
-  if (s != null) {
-    b.writeln('ANSI Z49.1 (${a.process.ansiCode}): '
-        '${t('zalecany', 'suggested')} ${formatAnsiSuggested(s)} · '
-        '${t('minimum OSHA', 'OSHA minimum')} ${formatShade(s)} '
-        '(${formatBand(s, en: en)})');
-  }
-  final start = a.startShade;
-  final floor = a.floorShade;
-  b.writeln(start == floor
-      ? t('Bezpiecznie: stopień $start — nie jaśniej.',
-          'Safe choice: shade $start — not lighter.')
-      : t(
-          'Bezpiecznie: zacznij od $start i rozjaśniaj do dobrej '
-              'widoczności — nie jaśniej niż $floor.',
-          'Safe choice: start at $start and go lighter until you see the '
-              'weld zone well — not lighter than $floor.'));
-  if (a.outsideTable) {
-    b.writeln(t('Uwaga: wartość poza tabelą — sprawdź instrukcję przyłbicy.',
-        'Note: value outside the table — check the helmet manual.'));
-  }
+  b.writeln(shadeStatus(a, en: en));
+  if (a.comparisonShade == null) return b.toString().trimRight();
+  b.writeln(
+      '${t("Najwyższy stopień w porównaniu", "Highest shade in comparison")}: ${a.comparisonShade}');
+  b.writeln('EN 169: ${formatShade(e!)} (${formatBand(e, en: en)})');
+  b.writeln('ANSI Z49.1 (${a.process.ansiCode}): '
+      '${t('zalecany', 'suggested')} ${formatAnsiSuggested(s!)} · '
+      '${t('minimum OSHA', 'OSHA minimum')} ${formatShade(s)} '
+      '(${formatBand(s, en: en)})');
   b.write(t(
       'Źródła: EN 169:2002 (za DGUV), OSHA 29 CFR 1910.133(a)(5), '
           'ANSI Z49.1:2005 (za OSHA FS-3499). Orientacyjnie — decyduje '
