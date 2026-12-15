@@ -2,26 +2,18 @@ import '../widgets/workshop_app_bar.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/tungsten.dart';
 
 import '../i18n/app_language.dart';
-import '../theme/app_theme.dart' show kTextMut;
+import '../theme/app_theme.dart' show kArc, kTextSec, kText, kBorder;
+import '../utils/clipboard_helper.dart';
 import '../utils/haptic.dart';
 import '../widgets/help_button.dart';
 import '../widgets/number_field.dart';
 import '../widgets/workspace_body.dart';
-import '../widgets/field_pair.dart';
 import '../widgets/field_caption.dart';
-
-const _kCard = Color(0xFFFFFFFF);
-const _kBorder = Color(0xFFD8E3DD);
-const _kOrange = Color(0xFF09695E);
-const _kGreen = Color(0xFF256949);
-const _kSec = Color(0xFF41594F);
-const _kMuted = kTextMut; // token motywu (kontrast ≥ 4,5:1)
 
 // SharedPreferences keys (P2-14 persistence)
 const _kPrefOverrides = 'prefs_tungsten_overrides';
@@ -38,10 +30,15 @@ class TungstenOverride {
   final double suggestedDiaMm; // what sizeForCurrent() proposed
   final double usedDiaMm; // what the welder actually picked
   final String reason; // free-text (length-capped)
-  final int amps; // current at decision time
+  final double amps; // current at decision time
   final int ts; // ms since epoch
 
+  final String joint;
+  final String stamp;
+
   const TungstenOverride({
+    this.joint = '',
+    this.stamp = '',
     required this.suggestedDiaMm,
     required this.usedDiaMm,
     required this.reason,
@@ -50,6 +47,8 @@ class TungstenOverride {
   });
 
   Map<String, dynamic> toJson() => {
+        if (joint.isNotEmpty) 'joint': joint,
+        if (stamp.isNotEmpty) 'stamp': stamp,
         'suggested': suggestedDiaMm,
         'used': usedDiaMm,
         'reason': reason,
@@ -58,17 +57,40 @@ class TungstenOverride {
       };
 
   static TungstenOverride? fromJson(Map<String, dynamic> j) {
-    final s = (j['suggested'] as num?)?.toDouble();
-    final u = (j['used'] as num?)?.toDouble();
-    final r = j['reason'] as String?;
-    final a = (j['amps'] as num?)?.toInt();
-    final t = (j['ts'] as num?)?.toInt();
-    if (s == null || u == null || r == null || a == null || t == null) {
-      return null;
+    if (j
+        case {
+          'suggested': num s,
+          'used': num u,
+          'reason': String r,
+          'amps': num a,
+          'ts': int t
+        }) {
+      if (!a.isFinite ||
+          a < 0 ||
+          !s.isFinite ||
+          !u.isFinite ||
+          tungstenExtrasFor(u.toDouble()) == null ||
+          tungstenExtrasFor(s.toDouble()) == null ||
+          r.trim().isEmpty ||
+          r.characters.length > 80) {
+        return null;
+      }
+      return TungstenOverride(
+          suggestedDiaMm: s.toDouble(),
+          usedDiaMm: u.toDouble(),
+          reason: r,
+          amps: a.toDouble(),
+          ts: t,
+          joint: j['joint'] is String ? j['joint'] : '',
+          stamp: j['stamp'] is String ? j['stamp'] : '');
     }
-    return TungstenOverride(
-        suggestedDiaMm: s, usedDiaMm: u, reason: r, amps: a, ts: t);
+    return null;
   }
+}
+
+String _ampsLabel(double amps, bool pl) {
+  final raw = amps.toString().replaceFirst(RegExp(r'\.0$'), '');
+  return pl ? raw.replaceAll('.', ',') : raw;
 }
 
 // Local help content — global kHelp* lives in lib/data/help_entries.dart;
@@ -77,27 +99,28 @@ final _kHelpTungsten = ScreenHelp(
   titlePl: 'Elektroda wolframowa (DC-)',
   titleEn: 'Tungsten electrode (DC-)',
   bodyPl:
-      'Wpisz prąd spawania, aby dobrać średnicę elektrody wolframowej dla DC- TIG '
-      'stali nierdzewnej. Tabela podświetla zalecaną średnicę; pomarańczowa karta '
-      '"POZA ZAKRESEM" oznacza wartość spoza tabeli (sprawdź ustawienia).',
+      'Wpisz prąd TIG DC− dla stali nierdzewnej. Gdy pasują dwie średnice, tabela wskazuje większą. Porównaj z WPS i kartą elektrody.',
   bodyEn:
-      'Enter the welding current to pick the tungsten electrode diameter for DC- TIG '
-      'on stainless steel. The table highlights the recommended diameter; the orange '
-      '"OUT OF RANGE" tile means the value sits outside the table (re-check settings).',
+      'Enter the TIG DC− current for stainless steel. When two diameters match, the table highlights the larger one. Check the WPS and electrode data.',
   stepsPl: [
-    HelpStep('🔢', 'Wpisz prąd spawania (A) dla DC-.'),
-    HelpStep('🟠', 'Tabela podświetli zalecaną średnicę.'),
-    HelpStep('👆', 'Dotknij wiersza aby nadpisać wybór i podać powód.'),
-    HelpStep('📦', 'Przytrzymaj wiersz aby oznaczyć "W magazynie".'),
-    HelpStep(
-        '🪪', 'Opcjonalnie wpisz nr złącza i stempel spawacza (do notatek).'),
+    HelpStep('1',
+        'Dotknij pasującej średnicy, aby dodać notatkę. Przy zmianie średnicy podaj powód.'),
+    HelpStep('2',
+        'Ikona magazynu oznacza dostępność. Nie zmienia wskazania tabeli.'),
+    HelpStep('3',
+        'Ostatnie 20 zapisów pozostaje na tym urządzeniu. Rozwiń historię, aby skopiować notatkę.'),
+    HelpStep('4',
+        'Pasma prądu dla DC− odpowiadają tabeli B2.2 Lincoln Electric SVM178 dla elektrod torowanych. Dysza, przepływ i szlif są odrębnymi przykładami warsztatowymi.'),
   ],
   stepsEn: [
-    HelpStep('🔢', 'Enter the welding current (A) for DC-.'),
-    HelpStep('🟠', 'The table highlights the recommended diameter.'),
-    HelpStep('👆', 'Tap a row to override the pick and add a reason.'),
-    HelpStep('📦', 'Long-press a row to flag it "In stock".'),
-    HelpStep('🪪', 'Optionally enter joint ID and welder stamp (for notes).'),
+    HelpStep('1',
+        'Tap a matching size to make a note. Give a reason when changing the size.'),
+    HelpStep('2',
+        'Mark availability with the stock icon. It does not change the table lookup.'),
+    HelpStep('3',
+        'The last 20 entries stay on this device. Expand history to copy a note.'),
+    HelpStep('4',
+        'The DC− current bands match Lincoln Electric SVM178 Table B2.2 for thoriated electrodes. Cup, flow and grind values are separate workshop examples.'),
   ],
 );
 
@@ -111,17 +134,24 @@ class TungstenScreen extends StatefulWidget {
 }
 
 class _TungstenScreenState extends State<TungstenScreen> {
-
   final _amps = TextEditingController();
-  final _jointId = TextEditingController();
-  final _jointStamp = TextEditingController();
+  bool _ready = false;
+  bool _busy = false;
+  TungstenOverride? _active;
+  bool get _pl => context.language == AppLanguage.pl;
+  ColorScheme get _cs => Theme.of(context).colorScheme;
+  bool get _dark => _cs.brightness == Brightness.dark;
+  Color get _accent => _dark ? _cs.primary : kArc;
+  Color get _muted => _dark ? _cs.onSurfaceVariant : kTextSec;
+  Color get _text => _dark ? _cs.onSurface : kText;
+  Color get _line => _dark ? _cs.outlineVariant : kBorder;
+  Color get _card => _dark ? _cs.surfaceContainerLow : Colors.white;
 
   /// Diameter (mm) of electrodes flagged "in stock / preferred" by this user.
   /// Hydrated from `prefs_tungsten_in_stock` on initState.
   final Set<double> _inStock = <double>{};
 
-  /// Newest-first override history (cap 20). Surfaces last reason inline on
-  /// the matching row so the welder sees recent context next session.
+  /// Last 20 decisions stored on this device.
   final List<TungstenOverride> _overrides = <TungstenOverride>[];
 
   @override
@@ -133,8 +163,6 @@ class _TungstenScreenState extends State<TungstenScreen> {
   @override
   void dispose() {
     _amps.dispose();
-    _jointId.dispose();
-    _jointStamp.dispose();
     super.dispose();
   }
 
@@ -147,7 +175,7 @@ class _TungstenScreenState extends State<TungstenScreen> {
       final loadedStock = <double>{};
       for (final s in stockRaw) {
         final v = double.tryParse(s);
-        if (v != null) loadedStock.add(v);
+        if (v != null && tungstenExtrasFor(v) != null) loadedStock.add(v);
       }
       final loadedOverrides = <TungstenOverride>[];
       if (overridesRaw != null && overridesRaw.isNotEmpty) {
@@ -158,6 +186,7 @@ class _TungstenScreenState extends State<TungstenScreen> {
               if (e is Map) {
                 final ov = TungstenOverride.fromJson(e.cast<String, dynamic>());
                 if (ov != null) loadedOverrides.add(ov);
+                if (loadedOverrides.length == 20) break;
               }
             }
           }
@@ -167,6 +196,7 @@ class _TungstenScreenState extends State<TungstenScreen> {
       }
       if (!mounted) return;
       setState(() {
+        _ready = true;
         _inStock
           ..clear()
           ..addAll(loadedStock);
@@ -179,780 +209,579 @@ class _TungstenScreenState extends State<TungstenScreen> {
     }
   }
 
-  Future<void> _persistInStock() async {
+  Future<bool> _write(Future<bool> Function(SharedPreferences prefs) write,
+      {VoidCallback? retry}) async {
+    if (_busy || !_ready) return false;
+    setState(() => _busy = true);
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList(
-        _kPrefInStock,
-        _inStock.map((d) => d.toString()).toList(growable: false),
-      );
-    } catch (e) {
-      debugPrint('tungsten: inStock persist failed: $e');
+      try {
+        if (await write(prefs)) return true;
+      } catch (_) {
+        // A platform write can fail after updating the in-process cache.
+      }
+      await prefs.reload();
+    } catch (_) {
+      // Keep the last confirmed state if storage is unavailable.
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
-  }
-
-  Future<void> _persistOverrides() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      // Cap to 20 newest entries before serialising.
-      final capped = _overrides.take(20).toList(growable: false);
-      await prefs.setString(
-        _kPrefOverrides,
-        jsonEncode(capped.map((o) => o.toJson()).toList(growable: false)),
-      );
-    } catch (e) {
-      debugPrint('tungsten: overrides persist failed: $e');
+    if (mounted) {
+      _message(context.tr(pl: 'Nie zapisano zmian.', en: 'Changes not saved.'),
+          retry: retry);
     }
+    return false;
   }
 
-  void _clearAll() {
-    setState(() {
-      _amps.clear();
-      _jointId.clear();
-      _jointStamp.clear();
-    });
-  }
-
-  Future<void> _copyRow(TungstenSize s) async {
-    final extras = _extrasFor(s.diaMm);
-    final extraTrail =
-        extras == null ? '' : ' · ${extras.cup} · ${extras.argonFlow}';
-    final text = '${s.diaMm.toStringAsFixed(1)} mm (${s.diaImp}) '
-        '${s.minA}-${s.maxA} A$extraTrail';
-    await Clipboard.setData(ClipboardData(text: text));
-    await Haptic.copied();
-    if (!mounted) return;
+  void _message(String text, {VoidCallback? retry}) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content:
-              Text(context.tr(pl: 'Skopiowano: $text', en: 'Copied: $text')),
-          duration: const Duration(milliseconds: 1200),
-        ),
-      );
+      ..showSnackBar(SnackBar(
+          content: Text(text),
+          action: retry == null
+              ? null
+              : SnackBarAction(
+                  label: context.tr(pl: 'Ponów', en: 'Retry'),
+                  onPressed: retry)));
   }
 
-  /// Toggle "in stock / preferred" flag for the given diameter (long-press).
-  /// Persists immediately to `prefs_tungsten_in_stock`.
   Future<void> _toggleInStock(TungstenSize s) async {
-    await Haptic.tap();
-    if (!mounted) return;
-    final now = !_inStock.contains(s.diaMm);
-    setState(() {
-      if (now) {
-        _inStock.add(s.diaMm);
-      } else {
-        _inStock.remove(s.diaMm);
-      }
-    });
-    await _persistInStock();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            now
-                ? context.tr(
-                    pl: 'Ø ${s.diaMm.toStringAsFixed(1)} mm — w magazynie',
-                    en: 'Ø ${s.diaMm.toStringAsFixed(1)} mm — in stock')
-                : context.tr(
-                    pl: 'Ø ${s.diaMm.toStringAsFixed(1)} mm — usunięto z magazynu',
-                    en: 'Ø ${s.diaMm.toStringAsFixed(1)} mm — removed from stock'),
-          ),
-          duration: const Duration(milliseconds: 1400),
-        ),
-      );
-  }
-
-  /// Open the override dialog (tap on a row). Captures a reason and records
-  /// {suggested, used, reason} as a TungstenOverride.
-  Future<void> _openOverrideDialog(
-      TungstenSize tapped, TungstenSize? suggested) async {
-    await Haptic.tap();
-    if (!mounted) return;
-    final ctrl = TextEditingController();
-    // Suggested reasons (taps fill the field) — kept tight per P2-14 hints.
-    final suggestPl = <String>[
-      'stożek za zimny',
-      'grubsza grań',
-      'cienkościenna rura',
-      'orbital — niski prąd',
-      'tylko ta średnica w magazynie',
-    ];
-    final suggestEn = <String>[
-      'cone too cold',
-      'thicker root',
-      'thin-wall tube',
-      'orbital — low current',
-      'only this size in stock',
-    ];
-    final isPl = context.language == AppLanguage.pl;
-    final chips = isPl ? suggestPl : suggestEn;
-
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (dialogCtx) {
-        return StatefulBuilder(builder: (dCtx, setS) {
-          return AlertDialog(
-            backgroundColor: _kCard,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: const BorderSide(color: _kBorder),
-            ),
-            title: Text(
-              context.tr(
-                  pl: 'Nadpisać wybór? Powód:', en: 'Override pick? Reason:'),
-              style: const TextStyle(
-                  color: Color(0xFF203039),
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700),
-            ),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (suggested != null)
-                    Text(
-                      context.tr(
-                        // Plain lookup in the DC- table (sizeForCurrent),
-                        // not a model — so no "AI" wording.
-                        pl: 'Z tabeli: Ø ${suggested.diaMm.toStringAsFixed(1)} mm — '
-                            'wybierasz Ø ${tapped.diaMm.toStringAsFixed(1)} mm.',
-                        en: 'From table: Ø ${suggested.diaMm.toStringAsFixed(1)} mm — '
-                            'you are picking Ø ${tapped.diaMm.toStringAsFixed(1)} mm.',
-                      ),
-                      style: const TextStyle(
-                          color: _kSec, fontSize: 12, height: 1.4),
-                    )
-                  else
-                    Text(
-                      context.tr(
-                        pl: 'Brak odczytu z tabeli (wpisz prąd, aby zobaczyć średnicę). '
-                            'Wybierasz Ø ${tapped.diaMm.toStringAsFixed(1)} mm.',
-                        en: 'No table pick yet (enter current to see the diameter). '
-                            'You are picking Ø ${tapped.diaMm.toStringAsFixed(1)} mm.',
-                      ),
-                      style: const TextStyle(
-                          color: _kSec, fontSize: 12, height: 1.4),
-                    ),
-                  const SizedBox(height: 12),
-                  FieldCaption(
-                    label: context.tr(pl: 'Powód', en: 'Reason'),
-                    builder: (fieldLabel, _) => TextField(
-                      controller: ctrl,
-                      autofocus: true,
-                      maxLength: 80,
-                      textInputAction: TextInputAction.done,
-                      inputFormatters: [FilteringTextInputFormatter.deny(RegExp(r'[\r\n]'))],
-                      decoration: InputDecoration(
-                        labelText: fieldLabel,
-                        hintText: context.tr(
-                          pl: 'np. stożek za zimny',
-                          en: 'e.g. cone too cold',
-                        ),
-                        isDense: true,
-                        counterText: '',
-                      ),
-                      onChanged: (_) => setS(() {}),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final c in chips)
-                        ActionChip(
-                          label: Text(c,
-                              style:
-                                  const TextStyle(color: _kSec, fontSize: 12)),
-                          backgroundColor: _kCard,
-                          side: const BorderSide(color: _kBorder),
-                          onPressed: () {
-                            ctrl.text = c;
-                            ctrl.selection = TextSelection.fromPosition(
-                                TextPosition(offset: c.length));
-                            setS(() {});
-                          },
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            actionsPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogCtx).pop(false),
-                child: Text(
-                  context.tr(pl: 'Anuluj', en: 'Cancel'),
-                  style: const TextStyle(color: _kSec),
-                ),
-              ),
-              FilledButton(
-                onPressed: ctrl.text.trim().isEmpty
-                    ? null
-                    : () => Navigator.of(dialogCtx).pop(true),
-                style: FilledButton.styleFrom(
-                  backgroundColor: _kOrange,
-                  foregroundColor: Colors.white,
-                  minimumSize: const Size(72, 44),
-                ),
-                child: Text(context.tr(pl: 'Zapisz', en: 'Save')),
-              ),
-            ],
-          );
-        });
-      },
-    );
-
-    ctrl.dispose();
-
-    if (saved != true) return;
-    if (!mounted) return;
-    final reason = ctrl.text.trim();
-    if (reason.isEmpty) return;
-    final ampsParsed = parseDecimal(_amps.text) ?? 0;
-    final record = TungstenOverride(
-      suggestedDiaMm: suggested?.diaMm ?? tapped.diaMm,
-      usedDiaMm: tapped.diaMm,
-      reason: reason,
-      amps: ampsParsed.round(),
-      ts: DateTime.now().millisecondsSinceEpoch,
-    );
-    setState(() {
-      // Newest-first, capped at 20 (persist enforces the same cap).
-      _overrides.insert(0, record);
-      if (_overrides.length > 20) {
-        _overrides.removeRange(20, _overrides.length);
-      }
-    });
-    await _persistOverrides();
-    await Haptic.saved();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(context.tr(
-            pl: 'Zapisano: Ø ${tapped.diaMm.toStringAsFixed(1)} mm — $reason',
-            en: 'Saved: Ø ${tapped.diaMm.toStringAsFixed(1)} mm — $reason',
-          )),
-          duration: const Duration(seconds: 3),
-          action: SnackBarAction(
-            label: context.tr(pl: 'Kopiuj', en: 'Copy'),
-            onPressed: () => _copyRow(tapped),
-          ),
-        ),
-      );
-  }
-
-  /// Most-recent override for the given diameter, or null if none.
-  TungstenOverride? _lastOverrideFor(double diaMm) {
-    for (final o in _overrides) {
-      if (o.usedDiaMm == diaMm) return o;
+    final next = {..._inStock};
+    final now = next.add(s.diaMm);
+    if (!now) next.remove(s.diaMm);
+    if (!await _write((prefs) => prefs.setStringList(
+            _kPrefInStock, next.map((d) => d.toString()).toList())) ||
+        !mounted) {
+      return;
     }
-    return null;
+    setState(() => _inStock
+      ..clear()
+      ..addAll(next));
+    _message(
+        'Ø ${s.diaMm} mm · ${now ? context.tr(pl: "W magazynie", en: "In stock") : context.tr(pl: "Usunięto z magazynu", en: "Removed from stock")}');
+    await Haptic.tap();
+  }
+
+  String _report(TungstenOverride note) {
+    final pl = _pl;
+    final size = kTungstenSizes.firstWhere((s) => s.diaMm == note.usedDiaMm);
+    final extras = _extrasFor(size.diaMm)!;
+    final inBand = tungstenMatches(note.amps).contains(size);
+    return [
+      'TIG DC− · ${_ampsLabel(note.amps, pl)} A',
+      if (note.joint.isNotEmpty) '${pl ? "Złącze" : "Joint"}: ${note.joint}',
+      if (note.stamp.isNotEmpty) '${pl ? "Stempel" : "Stamp"}: ${note.stamp}',
+      '${pl ? "Wybór" : "Selected"}: Ø ${size.diaMm} mm (${size.diaImp}) · ${size.minA}–${size.maxA} A',
+      if (note.suggestedDiaMm != size.diaMm)
+        '${pl ? "Z tabeli" : "From table"}: Ø ${note.suggestedDiaMm} mm',
+      if (note.reason.isNotEmpty) '${pl ? "Notatka" : "Note"}: ${note.reason}',
+      if (inBand)
+        '${pl ? "Dysza" : "Cup"} ${extras.cup} · Ar ${extras.argonFlow} · ${pl ? "Szlif" : "Tip angle"} ${extras.tipAngle}'
+      else
+        context.tr(
+            pl: 'Zapis historyczny poza zakresem tabeli.',
+            en: 'Historical entry outside the table range.'),
+      context.tr(
+          pl: 'Orientacyjnie. Sprawdź WPS i kartę elektrody.',
+          en: 'For reference. Check the WPS and electrode data.'),
+    ].join('\n');
+  }
+
+  Future<void> _record(
+      TungstenSize tapped, TungstenSize suggested, double amps) async {
+    FocusScope.of(context).unfocus();
+    final note = await showDialog<TungstenOverride>(
+      context: context,
+      builder: (_) =>
+          _NoteDialog(tapped: tapped, suggested: suggested, amps: amps),
+    );
+    if (!mounted || note == null) return;
+    await _save(note);
+  }
+
+  Future<void> _save(TungstenOverride note) async {
+    if (!mounted || _busy) return;
+    final next = [note, ..._overrides.take(19)];
+    if (!await _write(
+            (prefs) => prefs.setString(_kPrefOverrides, jsonEncode(next)),
+            retry: () => _save(note)) ||
+        !mounted) {
+      return;
+    }
+    setState(() {
+      _overrides
+        ..clear()
+        ..addAll(next);
+      if (note.amps == parseDecimal(_amps.text)) _active = note;
+    });
+    _message(context.tr(
+        pl: 'Notatka zapisana na urządzeniu.',
+        en: 'Note saved on this device.'));
+    await Haptic.saved();
+  }
+
+  Widget _result(TungstenOverride record, List<TungstenSize> matches) {
+    final size = record.usedDiaMm;
+    final other = matches.where((s) => s.diaMm != size).firstOrNull;
+    final isManual = record.usedDiaMm != record.suggestedDiaMm;
+    return Container(
+        key: const ValueKey('tungsten-result'),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+            color: _accent.withValues(alpha: .09),
+            border: Border.all(color: _accent),
+            borderRadius: BorderRadius.circular(14)),
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                  Text(
+                      isManual
+                          ? context.tr(pl: 'Twój wybór', en: 'Your choice')
+                          : context.tr(
+                              pl: 'Z tabeli DC−', en: 'From the DC− table'),
+                      style: TextStyle(
+                          color: _muted,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13)),
+                  Text('Ø $size mm',
+                      key: const ValueKey('tungsten-dia'),
+                      style: TextStyle(
+                          color: _accent,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 26)),
+                ])),
+            IconButton(
+                key: const ValueKey('tungsten-copy'),
+                tooltip: context.tr(pl: 'Kopiuj wynik', en: 'Copy result'),
+                onPressed: () => copyToClipboard(context, _report(record)),
+                icon: Icon(Icons.copy_rounded, color: _accent)),
+          ]),
+          if (other != null)
+            Text(
+                context.tr(
+                    pl: 'W zakresie jest też Ø ${other.diaMm} mm.',
+                    en: 'Ø ${other.diaMm} mm also matches.'),
+                style: TextStyle(color: _text, fontSize: 14)),
+          if (_inStock.contains(size))
+            Text(context.tr(pl: 'W magazynie', en: 'In stock'),
+                style: TextStyle(color: _accent, fontWeight: FontWeight.w700)),
+          if (_active != null)
+            Text(_summary(record), style: TextStyle(color: _muted)),
+        ]));
+  }
+
+  String _summary(TungstenOverride note) => [
+        if (note.joint.isNotEmpty) note.joint,
+        if (note.stamp.isNotEmpty) note.stamp,
+        note.reason,
+      ].where((v) => v.isNotEmpty).join(' · ');
+
+  Widget _row(TungstenSize s, TungstenSize? suggested, TungstenSize? pick,
+      double? amps) {
+    final extras = _extrasFor(s.diaMm)!;
+    final hit = pick == s;
+    final stocked = _inStock.contains(s.diaMm);
+    final enabled = _ready && !_busy;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: hit
+            ? Color.alphaBlend(_accent.withValues(alpha: .09), _card)
+            : _card,
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side:
+                BorderSide(color: hit ? _accent : _line, width: hit ? 1.5 : 1)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: ValueKey('tungsten-row-${s.diaMm}'),
+          onTap: enabled && suggested != null
+              ? () => _record(s, suggested, amps!)
+              : null,
+          onLongPress: enabled ? () => _toggleInStock(s) : null,
+          child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 5, 8, 11),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(children: [
+                      Expanded(
+                          child: Wrap(
+                              spacing: 8,
+                              runSpacing: 3,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                            if (hit)
+                              Icon(Icons.check_circle,
+                                  color: _accent, size: 18),
+                            Text('Ø ${s.diaMm} mm',
+                                style: TextStyle(
+                                    color: hit ? _accent : _text,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800)),
+                            Text('${s.minA}–${s.maxA} A',
+                                style: TextStyle(
+                                    fontSize: 14,
+                                    color: _text,
+                                    fontWeight: FontWeight.w600)),
+                            Text(s.diaImp,
+                                style: TextStyle(color: _muted, fontSize: 13)),
+                          ])),
+                      IconButton(
+                          key: ValueKey('stock-${s.diaMm}'),
+                          tooltip: stocked
+                              ? context.tr(
+                                  pl: 'Usuń z magazynu',
+                                  en: 'Remove from stock')
+                              : context.tr(
+                                  pl: 'Oznacz w magazynie',
+                                  en: 'Mark in stock'),
+                          isSelected: stocked,
+                          onPressed: enabled ? () => _toggleInStock(s) : null,
+                          color: stocked ? _accent : _muted,
+                          selectedIcon: const Icon(Icons.inventory_2),
+                          icon: const Icon(Icons.inventory_2_outlined)),
+                    ]),
+                    Text(
+                        '${_pl ? "Dysza" : "Cup"} ${extras.cup} · Ar ${extras.argonFlow}',
+                        style: TextStyle(fontSize: 13, color: _muted)),
+                    Text(
+                        '${_pl ? "Kąt szlifu" : "Tip angle"} ${extras.tipAngle}${stocked ? (_pl ? " · W magazynie" : " · In stock") : ""}',
+                        style: TextStyle(
+                            fontSize: 13,
+                            color: stocked ? _accent : _muted,
+                            fontWeight: stocked ? FontWeight.w700 : null)),
+                  ])),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final isPl = context.language == AppLanguage.pl;
+    final isPl = _pl;
     final a = parseDecimal(_amps.text);
-    final pick = (a != null && a > 0) ? sizeForCurrent(a) : null;
-    // Out-of-range = entered current is outside the union of all electrode
-    // bands (below kTungstenSizes.first.minA or above kTungstenSizes.last.maxA).
-    final outOfBand = a != null &&
-        a > 0 &&
-        (a < kTungstenSizes.first.minA || a > kTungstenSizes.last.maxA);
-
-    // P2-14: tip-angle helperText constrained to the currently-picked diameter.
-    final pickDia = pick?.diaMm;
-    final pickExtras = pickDia == null ? null : _extrasFor(pickDia);
-    final ampsHelper = (pickExtras == null || pickDia == null)
+    final invalid =
+        _amps.text.trim().isNotEmpty && (a == null || !a.isFinite || a <= 0);
+    final matches = tungstenMatches(a ?? double.nan);
+    final suggested = matches.lastOrNull;
+    final record = suggested == null
         ? null
-        : context.tr(
-            pl: 'Kąt szlifu dla Ø ${pickDia.toStringAsFixed(1)} mm: '
-                '${pickExtras.tipAngle}',
-            en: 'Tip angle for Ø ${pickDia.toStringAsFixed(1)} mm: '
-                '${pickExtras.tipAngle}',
-          );
-
+        : _active ??
+            TungstenOverride(
+                suggestedDiaMm: suggested.diaMm,
+                usedDiaMm: suggested.diaMm,
+                reason: '',
+                amps: a!,
+                ts: 0);
+    final pick = matches.where((s) => s.diaMm == record?.usedDiaMm).firstOrNull;
+    final bounds = '${kTungstenSizes.first.minA}–${kTungstenSizes.last.maxA} A';
     return Scaffold(
-      appBar: workshopAppBar(context,
-        title: Text(
-            context.tr(pl: 'Elektroda wolframowa', en: 'Tungsten electrode')),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: context.tr(pl: 'Wyczyść', en: 'Clear'),
-            onPressed: _clearAll,
-          ),
-          HelpButton(help: _kHelpTungsten),
-        ],
-      ),
-      body: WorkspaceBody(child: ListView(
-        padding: EdgeInsets.fromLTRB(
-            16, 16, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
-        children: [
-          FieldCaption(
-            label: context.tr(
-              pl: 'Prąd spawania (A, DC-)',
-              en: 'Welding current (A, DC-)',
-            ),
-            helper: ampsHelper,
-            builder: (fieldLabel, fieldHelper) => TextField(
-              controller: _amps,
-              keyboardType: numberKeyboard(),
-              inputFormatters: numberInputFormatters(),
-              decoration: InputDecoration(
-                labelText: fieldLabel,
-                hintText: '90',
-                helperText: fieldHelper,
-                helperMaxLines: 2,
-              ),
-              onChanged: (_) => setState(() {}),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            context.tr(
-              pl: 'Tabela orientacyjna (pasma DC−, typowe) — wiąże WPS i karta producenta elektrod.',
-              en: 'Indicative table (typical DC− bands) — the WPS and the electrode maker\'s data are binding.',
-            ),
-            style: const TextStyle(
-                color: _kSec, fontSize: 12, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 10),
-
-          // ── Optional joint identity (notes only, no backend wire) ─────────
-          FieldPair(
-            left: FieldCaption(
-              label: context.tr(pl: 'Nr złącza (opcj.)', en: 'Joint ID (optional)'),
-              builder: (fieldLabel, _) => TextField(
-                controller: _jointId,
-                textInputAction: TextInputAction.next,
-                decoration: InputDecoration(
-                  labelText: fieldLabel,
-                  hintText: 'W-001',
-                  isDense: true,
-                ),
-                onChanged: (_) => setState(() {}),
-              ),
-            ),
-            right: FieldCaption(
-              label: context.tr(pl: 'Stempel (opcj.)', en: 'Stamp (optional)'),
-              builder: (fieldLabel, _) => TextField(
-                controller: _jointStamp,
-                textCapitalization: TextCapitalization.characters,
-                inputFormatters: [
-                  FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9\-]')),
-                ],
-                decoration: InputDecoration(
-                  labelText: fieldLabel,
-                  hintText: 'JK-12',
-                  isDense: true,
-                ),
-                onChanged: (_) => setState(() {}),
-              ),
-            ),
-          ),
-
-          const SizedBox(height: 14),
-
-          // ── Out-of-band warning tile ──────────────────────────────────────
-          if (outOfBand) ...[
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: _kOrange.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: _kOrange, width: 1.5),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        appBar: workshopAppBar(context,
+            title: Text(context.tr(
+                pl: 'Elektroda wolframowa', en: 'Tungsten electrode')),
+            actions: [
+              IconButton(
+                  icon: const Icon(Icons.refresh),
+                  tooltip: context.tr(pl: 'Wyczyść', en: 'Clear'),
+                  onPressed: () => setState(() {
+                        _amps.clear();
+                        _active = null;
+                      })),
+              HelpButton(help: _kHelpTungsten),
+            ]),
+        body: WorkspaceBody(
+            child: ListView(
+                padding: EdgeInsets.fromLTRB(
+                    16, 16, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
                 children: [
-                  const Icon(Icons.warning_amber_rounded,
-                      color: _kOrange, size: 20),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          context.tr(pl: 'POZA ZAKRESEM', en: 'OUT OF RANGE'),
-                          style: const TextStyle(
-                            color: _kOrange,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 1,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          context.tr(
-                            pl: 'Prąd ${a.toStringAsFixed(0)} A jest poza '
-                                'zakresem tabeli '
-                                '(${kTungstenSizes.first.minA}-'
-                                '${kTungstenSizes.last.maxA} A). '
-                                'Sprawdź wartość i biegunowość.',
-                            en: 'Current ${a.toStringAsFixed(0)} A is outside '
-                                'the table range '
-                                '(${kTungstenSizes.first.minA}-'
-                                '${kTungstenSizes.last.maxA} A). '
-                                'Re-check value and polarity.',
-                          ),
-                          style: const TextStyle(
-                            color: _kSec,
-                            fontSize: 12,
-                            height: 1.4,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-          ],
-
-          // ── Diameter table, highlighting the pick ──────────────────────────
-          Text(
-            context.tr(
-                pl: 'ŚREDNICA WG PRĄDU (DC-)', en: 'DIAMETER BY CURRENT (DC-)'),
-            style: const TextStyle(
-                color: _kMuted,
-                fontSize: 10,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 1),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            context.tr(
-                pl: 'Dotknij wiersza aby nadpisać · przytrzymaj aby oznaczyć w magazynie',
-                en: 'Tap a row to override · long-press to flag in stock'),
-            style: const TextStyle(color: _kMuted, fontSize: 11, height: 1.3),
-          ),
-          const SizedBox(height: 8),
-          ...kTungstenSizes.map((s) {
-            final hit = pick != null && pick.diaMm == s.diaMm;
-            final inStock = _inStock.contains(s.diaMm);
-            final extras = _extrasFor(s.diaMm);
-            final lastOverride = _lastOverrideFor(s.diaMm);
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: () => _openOverrideDialog(s, pick),
-                  onLongPress: () => _toggleInStock(s),
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 48),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: hit ? _kOrange.withValues(alpha: 0.12) : _kCard,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                          color: hit ? _kOrange : _kBorder,
-                          width: hit ? 1.5 : 1),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            if (hit)
-                              const Padding(
-                                padding: EdgeInsets.only(right: 8),
-                                child: Icon(Icons.check_circle,
-                                    color: _kOrange, size: 18),
-                              ),
-                            Text('Ø ${s.diaMm.toStringAsFixed(1)} mm',
-                                style: TextStyle(
-                                    color: hit
-                                        ? _kOrange
-                                        : const Color(0xFF203039),
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w800)),
-                            Text('(${s.diaImp})',
-                                style: const TextStyle(
-                                    color: _kMuted, fontSize: 12)),
-                            if (inStock) ...[
-                              Tooltip(
-                                message: context.tr(
-                                    pl: 'Oznaczone jako w magazynie',
-                                    en: 'Flagged as in stock'),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 6, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: _kGreen.withValues(alpha: 0.14),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(Icons.inventory_2_outlined,
-                                          color: _kGreen, size: 12),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        context.tr(
-                                            pl: 'W MAG.', en: 'IN STOCK'),
-                                        style: const TextStyle(
-                                            color: _kGreen,
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.w800,
-                                            letterSpacing: 0.5),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                            ],
-                            Text('${s.minA}–${s.maxA} A',
-                                style: TextStyle(
-                                    color: hit ? _kOrange : _kSec,
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700)),
-                          ],
-                        ),
-                        if (extras != null) ...[
-                          const SizedBox(height: 6),
-                          // ── recommendedCup + argonFlow on the row card ────
-                          Row(
-                            children: [
-                              const Icon(Icons.adjust,
-                                  color: _kMuted, size: 12),
-                              const SizedBox(width: 4),
-                              Flexible(
-                                child: Text(
-                                  context.tr(
-                                      pl: 'Dysza ${extras.cup}',
-                                      en: 'Cup ${extras.cup}'),
-                                  style: const TextStyle(
-                                      color: _kSec, fontSize: 11, height: 1.3),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              const Icon(Icons.air, color: _kMuted, size: 12),
-                              const SizedBox(width: 4),
-                              Flexible(
-                                child: Text(
-                                  context.tr(
-                                      pl: 'Argon ${extras.argonFlow}',
-                                      en: 'Argon ${extras.argonFlow}'),
-                                  style: const TextStyle(
-                                      color: _kSec, fontSize: 11, height: 1.3),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 2),
-                          Row(
-                            children: [
-                              const Icon(Icons.change_history,
-                                  color: _kMuted, size: 12),
-                              const SizedBox(width: 4),
-                              Flexible(
-                                child: Text(
-                                  context.tr(
-                                      pl: 'Kąt szlifu ${extras.tipAngle}',
-                                      en: 'Tip angle ${extras.tipAngle}'),
-                                  style: const TextStyle(
-                                      color: _kSec, fontSize: 11, height: 1.3),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                        if (lastOverride != null) ...[
-                          const SizedBox(height: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: _kOrange.withValues(alpha: 0.08),
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(
-                                  color: _kOrange.withValues(alpha: 0.35)),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.history,
-                                    color: _kOrange, size: 12),
-                                const SizedBox(width: 4),
-                                Flexible(
-                                  child: Text(
-                                    context.tr(
-                                      pl: 'Ostatnio: ${lastOverride.reason}',
-                                      en: 'Last: ${lastOverride.reason}',
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                        color: _kOrange,
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            );
-          }),
-
-          const SizedBox(height: 16),
-          // ── Grind angle hint ───────────────────────────────────────────────
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: _kCard,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: _kBorder),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(Icons.change_history, color: _kGreen, size: 18),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
+              FieldCaption(
+                  label: context.tr(
+                      pl: 'Prąd spawania (A, DC-)',
+                      en: 'Welding current (A, DC-)'),
+                  builder: (fieldLabel, _) => TextField(
+                        key: const ValueKey('tungsten-amps'),
+                        controller: _amps,
+                        keyboardType: numberKeyboard(),
+                        inputFormatters: numberInputFormatters(),
+                        decoration: InputDecoration(
+                            labelText: fieldLabel,
+                            hintText: bounds,
+                            errorMaxLines: 3,
+                            errorText: invalid
+                                ? context.tr(
+                                    pl: 'Wpisz dodatni prąd w amperach.',
+                                    en: 'Enter a positive current in amperes.')
+                                : null),
+                        onChanged: (_) => setState(() => _active = null),
+                      )),
+              const SizedBox(height: 10),
+              if (record != null)
+                _result(record, matches)
+              else if (a != null && !invalid)
+                Text(
                     context.tr(
-                      pl: 'Kąt szlifu: ostry 20–30° dla niskich prądów i cienkiej '
-                          'rury (skupiony łuk, orbital); tępy 45–60° dla wyższych '
-                          'prądów. Szlifuj wzdłuż osi elektrody, dedykowaną tarczą.',
-                      en: 'Grind angle: sharp 20–30° for low current and thin tube '
-                          '(focused arc, orbital); blunt 45–60° for higher current. '
-                          'Grind along the electrode axis with a dedicated wheel.',
-                    ),
-                    style: const TextStyle(
-                        color: _kSec, fontSize: 12, height: 1.4),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 16),
-          Row(
-            children: [
+                        pl:
+                            '${_ampsLabel(a, true)} A poza zakresem $bounds. Sprawdź prąd i biegunowość.',
+                        en:
+                            '${_ampsLabel(a, false)} A outside $bounds. Check the current and polarity.'),
+                    key: const ValueKey('tungsten-range'),
+                    style: TextStyle(
+                        color: _cs.error, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
               Text(
-                context.tr(pl: 'TYP ELEKTRODY', en: 'ELECTRODE TYPE'),
-                style: const TextStyle(
-                    color: _kMuted,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 1),
-              ),
-              const SizedBox(width: 6),
-              Tooltip(
-                message: context.tr(
-                    pl: 'Kolorowa kropka = pasek na końcówce elektrody '
-                        '(oznaczenie ISO 6848). Sprawdź kolor na swojej '
-                        'elektrodzie aby zidentyfikować typ.',
-                    en: 'Coloured dot = stripe on the electrode tip '
-                        '(ISO 6848 marking). Check the colour on your '
-                        'electrode to identify the type.'),
-                triggerMode: TooltipTriggerMode.tap,
-                showDuration: const Duration(seconds: 6),
-                child: const Icon(Icons.info_outline, color: _kMuted, size: 14),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          ...kTungstenTypes.map((t) => Container(
-                margin: const EdgeInsets.only(bottom: 6),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: _kCard,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                      color: t.bestForSs
-                          ? _kGreen.withValues(alpha: 0.4)
-                          : _kBorder),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Container(
-                          width: 14,
-                          height: 14,
-                          decoration: BoxDecoration(
-                              color: t.colorDot,
-                              shape: BoxShape.circle,
-                              border: Border.all(color: _kBorder)),
-                        ),
-                        Text(
-                            t.isoCode == t.code
-                                ? t.code
-                                : '${t.code} (${t.isoCode})',
-                            style: const TextStyle(
-                                color: Color(0xFF203039),
-                                fontSize: 14,
-                                fontWeight: FontWeight.w800)),
-                        Text(
-                            isPl ? t.namePl : t.nameEn,
-                            style: const TextStyle(color: _kSec, fontSize: 12),
-                        ),
-                        if (t.bestForSs)
-                          Tooltip(
-                            message: context.tr(
-                                pl: 'Zalecana do stali nierdzewnej (DC-)',
-                                en: 'Recommended for stainless steel (DC-)'),
-                            child: Semantics(
-                              label: context.tr(
-                                  pl: 'Zalecana do stali nierdzewnej',
-                                  en: 'Recommended for stainless steel'),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 6, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: _kGreen.withValues(alpha: 0.14),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: const Text('SS',
+                  context.tr(
+                      pl: 'Stal nierdzewna · TIG DC−. Dane orientacyjne. Obowiązują WPS i karta elektrody.',
+                      en: 'Stainless steel · TIG DC−. For reference only, the WPS and the electrode maker’s data are binding.'),
+                  style: TextStyle(fontSize: 13, color: _muted)),
+              if (!_ready)
+                TextButton(
+                    onPressed: _hydrate,
+                    child: Text(context.tr(
+                        pl: 'Wczytaj historię i magazyn',
+                        en: 'Load history and stock'))),
+              if (_overrides.isNotEmpty)
+                ExpansionTile(
+                    key: const ValueKey('tungsten-history'),
+                    tilePadding: EdgeInsets.zero,
+                    title: Text(context.tr(
+                        pl: 'Notatki (${_overrides.length})',
+                        en: 'Notes (${_overrides.length})')),
+                    children: [
+                      for (final entry in _overrides)
+                        ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(
+                                'Ø ${entry.usedDiaMm} mm · ${_ampsLabel(entry.amps, isPl)} A'),
+                            subtitle: Text(_summary(entry)),
+                            trailing: IconButton(
+                                tooltip: context.tr(
+                                    pl: 'Kopiuj notatkę', en: 'Copy note'),
+                                onPressed: () =>
+                                    copyToClipboard(context, _report(entry)),
+                                icon: const Icon(Icons.copy_rounded))),
+                    ]),
+              const SizedBox(height: 14),
+              Text(
+                  context.tr(
+                      pl: 'Średnice i dostępność', en: 'Sizes and stock'),
+                  style: TextStyle(
+                      color: _text, fontSize: 16, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 4),
+              Text(
+                  suggested == null
+                      ? context.tr(
+                          pl:
+                              'Wpisz prąd z tabeli, aby dodać notatkę. Ikoną pudełka oznaczysz zapas.',
+                          en:
+                              'Enter a current in range to add a note. Tap the box to mark stock.')
+                      : context.tr(
+                          pl: 'Dotknij pasującej średnicy, aby dodać notatkę. Ikoną pudełka oznaczysz zapas.',
+                          en: 'Tap a matching size to add a note. Tap the box to mark stock.'),
+                  style: TextStyle(color: _muted, fontSize: 13)),
+              const SizedBox(height: 10),
+              for (final s in kTungstenSizes) _row(s, suggested, pick, a),
+              const SizedBox(height: 10),
+              Text(
+                  context.tr(
+                      pl: 'Typ i kolor elektrody',
+                      en: 'Electrode type and colour'),
+                  style: TextStyle(
+                      color: _text, fontSize: 16, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 8),
+              for (final t in kTungstenTypes)
+                Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                        color: _card,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: _line)),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              runSpacing: 4,
+                              children: [
+                                Container(
+                                    width: 16,
+                                    height: 16,
+                                    decoration: BoxDecoration(
+                                        color: t.colorDot,
+                                        shape: BoxShape.circle,
+                                        border: Border.all(color: _muted))),
+                                Text(
+                                    t.isoCode == t.code
+                                        ? t.code
+                                        : '${t.code} (${t.isoCode})',
                                     style: TextStyle(
-                                        color: _kGreen,
-                                        fontSize: 10,
+                                        color: _text,
+                                        fontSize: 15,
                                         fontWeight: FontWeight.w800)),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(isPl ? t.notePl : t.noteEn,
-                        style: const TextStyle(
-                            color: _kSec,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w500,
-                            height: 1.4)),
-                  ],
-                ),
-              )),
-        ],
-      )),
+                                Text(tungstenTipColor(t, english: !isPl),
+                                    style: TextStyle(color: _muted)),
+                              ]),
+                          const SizedBox(height: 4),
+                          Text(
+                              [
+                                isPl ? t.namePl : t.nameEn,
+                                if (t.bestForSs)
+                                  isPl ? 'Nierdzewna DC−' : 'Stainless DC−'
+                              ].join(' · '),
+                              style: TextStyle(
+                                  color: _accent, fontWeight: FontWeight.w600)),
+                          Text(isPl ? t.notePl : t.noteEn,
+                              style: TextStyle(
+                                  color: _muted, fontSize: 13, height: 1.4)),
+                        ])),
+            ])));
+  }
+}
+
+class _NoteDialog extends StatefulWidget {
+  const _NoteDialog(
+      {required this.tapped, required this.suggested, required this.amps});
+  final TungstenSize tapped, suggested;
+  final double amps;
+  @override
+  State<_NoteDialog> createState() => _NoteDialogState();
+}
+
+class _NoteDialogState extends State<_NoteDialog> {
+  final _reason = TextEditingController();
+  final _joint = TextEditingController();
+  final _stamp = TextEditingController();
+
+  @override
+  void dispose() {
+    _reason.dispose();
+    _joint.dispose();
+    _stamp.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.tapped;
+    final suggested = widget.suggested;
+    final different = s != suggested;
+    final fits = tungstenMatches(widget.amps).contains(s);
+    final pl = context.language == AppLanguage.pl;
+    final current = _ampsLabel(widget.amps, pl);
+    final ready = _reason.text.trim().isNotEmpty;
+    return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
+      scrollable: true,
+      title: Text('Ø ${s.diaMm} mm · $current A',
+          style: Theme.of(context)
+              .textTheme
+              .titleMedium
+              ?.copyWith(fontWeight: FontWeight.w700)),
+      content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (different)
+              Text(context.tr(
+                  pl: 'Z tabeli: Ø ${suggested.diaMm} mm — wybierasz Ø ${s.diaMm} mm.',
+                  en: 'From table: Ø ${suggested.diaMm} mm — you are picking Ø ${s.diaMm} mm.')),
+            if (!fits) ...[
+              const SizedBox(height: 10),
+              Text(
+                  context.tr(
+                      pl:
+                          'Prąd poza pasmem tej średnicy (${s.minA}–${s.maxA} A). Wróć i sprawdź WPS.',
+                      en:
+                          'Current outside this size range (${s.minA}–${s.maxA} A). Go back and check the WPS.'),
+                  key: const ValueKey('tungsten-mismatch'),
+                  style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                      fontWeight: FontWeight.w700)),
+            ] else ...[
+              const SizedBox(height: 12),
+              TextField(
+                  key: const ValueKey('tungsten-reason'),
+                  controller: _reason,
+                  maxLength: 80,
+                  textInputAction: TextInputAction.next,
+                  decoration: InputDecoration(
+                      labelText: different
+                          ? context.tr(pl: 'Powód', en: 'Reason')
+                          : context.tr(pl: 'Notatka', en: 'Note'),
+                      counterText: ''),
+                  onChanged: (_) => setState(() {})),
+              const SizedBox(height: 6),
+              Wrap(spacing: 6, runSpacing: 4, children: [
+                for (final label in [
+                  context.tr(pl: 'Zgodnie z WPS', en: 'Per WPS'),
+                  context.tr(pl: 'Cienka ścianka', en: 'Thin wall'),
+                  context.tr(pl: 'Orbital TIG', en: 'Orbital TIG')
+                ])
+                  OutlinedButton(
+                      onPressed: () => setState(() => _reason.text = label),
+                      child: Text(label, textAlign: TextAlign.center)),
+              ]),
+              const SizedBox(height: 10),
+              FieldCaption(
+                  label: context.tr(
+                      pl: 'Nr złącza (opcj.)', en: 'Joint ID (optional)'),
+                  builder: (label, _) => TextField(
+                      key: const ValueKey('tungsten-joint'),
+                      controller: _joint,
+                      maxLength: 40,
+                      textInputAction: TextInputAction.next,
+                      decoration: InputDecoration(
+                          labelText: label,
+                          counterText: '',
+                          hintText: 'W-001'))),
+              const SizedBox(height: 12),
+              FieldCaption(
+                  label:
+                      context.tr(pl: 'Stempel (opcj.)', en: 'Stamp (optional)'),
+                  builder: (label, _) => TextField(
+                      key: const ValueKey('tungsten-stamp'),
+                      controller: _stamp,
+                      maxLength: 24,
+                      textCapitalization: TextCapitalization.characters,
+                      decoration: InputDecoration(
+                          labelText: label,
+                          counterText: '',
+                          hintText: 'JK-12'))),
+              const SizedBox(height: 10),
+              Text(
+                  context.tr(
+                      pl: 'Ostatnie 20 notatek jest dostępnych na tym urządzeniu.',
+                      en: 'The last 20 notes are available on this device.'),
+                  style: Theme.of(context).textTheme.bodySmall),
+            ],
+          ]),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(fits
+                ? context.tr(pl: 'Anuluj', en: 'Cancel')
+                : context.tr(pl: 'Wróć', en: 'Back'))),
+        if (fits)
+          FilledButton(
+              onPressed: !ready
+                  ? null
+                  : () => Navigator.of(context).pop(TungstenOverride(
+                        suggestedDiaMm: suggested.diaMm,
+                        usedDiaMm: s.diaMm,
+                        reason: _reason.text.trim(),
+                        joint: _joint.text.trim(),
+                        stamp: _stamp.text.trim(),
+                        amps: widget.amps,
+                        ts: DateTime.now().millisecondsSinceEpoch,
+                      )),
+              child: Text(context.tr(pl: 'Zapisz', en: 'Save'))),
+      ],
     );
   }
 }

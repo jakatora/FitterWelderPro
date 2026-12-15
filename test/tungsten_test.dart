@@ -89,4 +89,27 @@ void main() {
       expect(wp.bestForSs, isFalse);
     });
   });
+
+  test('DCEN strict lookup at 0.1 A intervals and exact shared limits', () {
+    for (var i = 0; i <= 5000; i++) {
+      final a = i / 10.0;
+      expect(
+          tungstenMatches(a).map((s) => s.diaMm),
+          [
+            if (i >= 150 && i <= 800) 1.0,
+            if (i >= 700 && i <= 1500) 1.6,
+            if (i >= 1500 && i <= 2500) 2.4,
+            if (i >= 2500 && i <= 4000) 3.2,
+          ],
+          reason: '$a A');
+    }
+    for (final a in [double.nan, double.infinity, -1.0]) {
+      expect(tungstenMatches(a), isEmpty);
+    }
+    expect(tungstenExtrasFor(1.59), isNull);
+    for (final t in kTungstenTypes) {
+      expect(tungstenTypeByCode(t.isoCode), same(t));
+      expect(tungstenTypeByCode(t.code), same(t));
+    }
+  });
 }

@@ -112,10 +112,18 @@ String tungstenTipColor(TungstenType type, {required bool english}) {
 /// Electrode type by ISO 6848 code (e.g. 'WZ8'), or null if not listed.
 TungstenType? tungstenTypeByCode(String code) {
   for (final t in kTungstenTypes) {
-    if (t.code == code) return t;
+    if (t.code == code || t.isoCode == code) return t;
   }
   return null;
 }
+
+/// All matches, including shared limits. No extrapolation for user input.
+/// DCEN current bands match Lincoln Electric SVM178, Table B2.2 (thoriated).
+/// Gas, cup and tip information in this app is a separate workshop reference.
+List<TungstenSize> tungstenMatches(double amps) => [
+  for (final size in kTungstenSizes)
+    if (amps >= size.minA && amps <= size.maxA) size,
+];
 
 /// Returns the electrode whose band covers [amps]. Where two bands overlap
 /// (70–80 A: 1.0 and 1.6 mm) the LARGER electrode wins — the smaller one is
@@ -123,11 +131,8 @@ TungstenType? tungstenTypeByCode(String code) {
 /// at 75 A). Below every band → the smallest, above → the largest.
 TungstenSize? sizeForCurrent(double amps) {
   if (!amps.isFinite) return null;
-  TungstenSize? pick;
-  for (final s in kTungstenSizes) {
-    if (amps >= s.minA && amps <= s.maxA) pick = s;
-  }
-  if (pick != null) return pick;
+  final matches = tungstenMatches(amps);
+  if (matches.isNotEmpty) return matches.last;
   if (amps > kTungstenSizes.last.maxA) return kTungstenSizes.last;
   if (amps < kTungstenSizes.first.minA) return kTungstenSizes.first;
   return null;
@@ -163,5 +168,7 @@ const Map<String, TungstenExtras> kTungstenExtrasByDia = {
   '3.2': TungstenExtras(cup: '#7–#8 (11–13 mm)', argonMinLpm: 12, argonMaxLpm: 15, tipAngle: '45–60°'),
 };
 
-TungstenExtras? tungstenExtrasFor(double diaMm) =>
-    kTungstenExtrasByDia[diaMm.toStringAsFixed(1)];
+TungstenExtras? tungstenExtrasFor(double diaMm) {
+  if (!kTungstenSizes.any((s) => s.diaMm == diaMm)) return null;
+  return kTungstenExtrasByDia[diaMm.toStringAsFixed(1)];
+}
