@@ -203,8 +203,9 @@ void main() {
         onPart: (p) => inspected = p,
         onUnknown: (_) {},
         onNote: (_) {});
-    await t.binding.setSurfaceSize(const Size(415, 820));
-    addTearDown(() => t.binding.setSurfaceSize(null));
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(415, 820);
+    addTearDown(t.view.reset);
     await t.pumpWidget(AppLanguageScope(
         controller: language,
         child: RepaintBoundary(
@@ -276,6 +277,20 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Wyniki · 17'), findsOneWidget);
     await capture('PID-zawory');
+    // A letter in an English alias (e.g. "pipe") is not a printed mark.
+    for (final (query, count) in [('P', 3), ('pi', 2), ('PIC', 4)]) {
+      await t.enterText(find.byType(TextField), query);
+      await t.pumpAndSettle();
+      expect(find.text('Wyniki · $count'), findsOneWidget, reason: query);
+      if (query == 'pi') {
+        expect(find.text('PI 27.04.33'), findsOneWidget);
+        expect(find.text('PI 27.04.37'), findsOneWidget);
+        expect(find.text('PIC 27.04.05'), findsNothing);
+      }
+    }
+    await t.enterText(find.byType(TextField), 'PI 27.04.05');
+    await t.pumpAndSettle();
+    expect(find.byType(ListTile), findsNothing);
     await t.enterText(find.byType(TextField), 'regulator cisnienia');
     await t.pumpAndSettle();
     expect(find.text('Wyniki · 4'), findsOneWidget);
@@ -305,6 +320,26 @@ void main() {
     final local = MatrixUtils.transformPoint(ctrl.value, point * (rect.width / 1024));
     expect((local - rect.size.center(Offset.zero)).distance, lessThan(1));
     await capture('PID-odnaleziony-PIC');
+    // A window resize must keep the actual point under the centre at
+    // the same magnification. This also covers a device orientation change.
+    final previousZoom = ctrl.value.getMaxScaleOnAxis();
+    t.view.physicalSize = const Size(720, 650);
+    await t.pumpAndSettle();
+    final wide = t.getSize(viewer);
+    final afterResize =
+        MatrixUtils.transformPoint(ctrl.value, point * (wide.width / 1024));
+    expect((afterResize - wide.center(Offset.zero)).distance, lessThan(1));
+    expect(ctrl.value.getMaxScaleOnAxis(), closeTo(previousZoom, 1e-6));
+    t.view.physicalSize = const Size(740, 370);
+    await t.pumpAndSettle();
+    final landscape = t.getSize(viewer);
+    expect(landscape.height, lessThan(300));
+    final offset = Offset((landscape.width - landscape.height * 4 / 3) / 2, 0);
+    final resized = MatrixUtils.transformPoint(
+        ctrl.value, offset + point * (landscape.height / 768));
+    expect((resized - landscape.center(Offset.zero)).distance, lessThan(1));
+    t.view.physicalSize = const Size(415, 820);
+    await t.pumpAndSettle();
     await t.tap(find.text('Cały arkusz'));
     await t.pumpAndSettle();
     expect(ctrl.value.getMaxScaleOnAxis(), 1);

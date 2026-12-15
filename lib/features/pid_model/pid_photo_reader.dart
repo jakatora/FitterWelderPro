@@ -106,16 +106,19 @@ class PidPhotoReader extends StatefulWidget {
 class _PidPhotoReaderState extends State<PidPhotoReader> {
   final transform = TransformationController();
   final viewerKey = GlobalKey();
+  Size? _lastViewSize;
   List<GuideEntry> guide = [];
+  late final Future<List<GuideEntry>> _guideLoad;
   PhotoMark? pinned, hover;
   _PhotoSelection? selection;
   Offset? unknown;
   @override
   void initState() {
     super.initState();
-    GuideEntry.load().then((items) {
+    _guideLoad = GuideEntry.load().onError((Object error, StackTrace stack) => <GuideEntry>[]);
+    _guideLoad.then((items) {
       if (mounted) setState(() => guide = items);
-    }, onError: (Object _) {});
+    });
   }
 
   @override
@@ -126,6 +129,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
         !identical(old.notes, widget.notes)) {
       if (!identical(old.drawing.preview, widget.drawing.preview) ||
           old.drawing.width != widget.drawing.width || old.drawing.height != widget.drawing.height) {
+        _lastViewSize = null;
         transform.value = Matrix4.identity();
       }
       pinned = null;
@@ -148,12 +152,21 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
     final session = LocalRecordSession.capture();
     final notes = widget.notes;
     final parts = widget.parts;
+    final entries = await _guideLoad;
+    if (!mounted || !session.isCurrent ||
+        !identical(widget.drawing, drawing) ||
+        !identical(widget.parts, parts) ||
+        !identical(widget.notes, notes)) {
+      return;
+    }
     final hits = _photoHits(drawing, notes, parts,
-        context.language == AppLanguage.pl, guide);
+        context.language == AppLanguage.pl, entries);
     final result = await Navigator.of(context).push<_PhotoSelection>(
       MaterialPageRoute(builder: (_) => LocalRecordScope(
           originSession: session, restartOnAccountChange: false,
-          builder: (context, session) => _PhotoSearch(hits, drawing, selection?.query ?? ''))),
+          builder: (context, session) => _PhotoSearch(
+            hits, drawing, selection?.query ?? '', entries,
+          ))),
     );
     if (!mounted || !session.isCurrent || result == null ||
         !identical(widget.drawing, drawing) || !identical(widget.parts, parts) ||
@@ -184,6 +197,48 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
       viewSize.width / math.max(1, region.width * scale * 2.5),
       viewSize.height / math.max(1, region.height * scale * 2.5),
     ).clamp(minimumZoom, math.max(7.0, minimumZoom)).toDouble();
+    _centerView(viewSize, centre, zoom);
+  }
+
+  // The transform is in logical pixels, while the sheet is fitted inside the
+  // viewer. Map the point under its centre back through the fitted rectangle
+  // before changing size. This preserves manual pans as well as search hits.
+  void _resizeView(Size size) {
+    final old = _lastViewSize;
+    if (size.isEmpty || old == size) return;
+    _lastViewSize = size;
+    final matrix = transform.value;
+    final zoom = matrix.getMaxScaleOnAxis();
+    if (old == null || zoom <= 1) return;
+    final drawing = widget.drawing;
+    final before = drawingRect(old, drawing);
+    final after = drawingRect(size, drawing);
+    if (before.isEmpty || after.isEmpty) return;
+    final centre = transform.toScene(old.center(Offset.zero));
+    final target = after.topLeft +
+        (centre - before.topLeft) * (after.width / before.width);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          _lastViewSize == size &&
+          identical(matrix, transform.value) &&
+          identical(drawing, widget.drawing)) {
+        _centerView(size, target, zoom);
+        // Keep the result arrows above the drawing in reach on a short
+        // landscape screen. Leave other sections alone when scrolled away.
+        final viewer = viewerKey.currentContext;
+        if (viewer != null && selection != null && size.aspectRatio > 2) {
+          final box = viewer.findRenderObject() as RenderBox?;
+          final top = box?.localToGlobal(Offset.zero).dy;
+          if (top != null && top < MediaQuery.sizeOf(context).height &&
+              top + size.height > kToolbarHeight) {
+            Scrollable.ensureVisible(viewer, alignment: 1);
+          }
+        }
+      }
+    });
+  }
+
+  void _centerView(Size viewSize, Offset centre, double zoom) {
     final x = (viewSize.width / 2 - centre.dx * zoom)
         .clamp(viewSize.width * (1 - zoom), 0.0);
     final y = (viewSize.height / 2 - centre.dy * zoom)
@@ -272,8 +327,15 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
           'Point to or tap a mark. Zoom in to separate nearby symbols.')),
       const SizedBox(height: 8),
       LayoutBuilder(builder: (context, constraints) {
+        // Keep the search controls and the selected bubble on the same
+        // landscape phone screen. The source image remains BoxFit.contain.
+        final available = MediaQuery.sizeOf(context).height -
+            MediaQuery.viewPaddingOf(context).vertical -
+            kToolbarHeight -
+            70;
         final size = Size(constraints.maxWidth,
-            (constraints.maxWidth * .75).clamp(220.0, 580.0));
+            (constraints.maxWidth * .75).clamp(220.0, available.clamp(220.0, 580.0)));
+        _resizeView(size);
         final rect = drawingRect(size, d), scale = rect.width / d.width;
         Offset? locate(Offset pos) =>
             rect.contains(pos) ? (pos - rect.topLeft) / scale : null;

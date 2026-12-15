@@ -19,6 +19,22 @@ class _PhotoHit {
   final String title, words, code;
   final Rect region;
 
+  // A printed PI must not match PIC, "pipe" or a word in a translation.
+  // P alone is ambiguous: an equipment tag P-101 is not a bare P field.
+  bool hasInstrument(String prefix, String query) {
+    final instrument = mark.part?.info.instrumentCode?.toLowerCase();
+    final printed = instrument == prefix && !code.startsWith(prefix)
+        ? '$instrument$code'
+        : code;
+    if (printed == query) return true;
+    if (query == 'p') return false;
+    return printed.startsWith(query) &&
+        printed.length > prefix.length &&
+        _digit.hasMatch(printed[prefix.length]);
+  }
+
+  static final _digit = RegExp(r'[0-9]');
+
   bool hasDn(String size) {
     final info = mark.part?.info;
     if (info != null && info.dnOrigin == 'conflict') return false;
@@ -105,7 +121,8 @@ List<_PhotoHit> _photoHits(PidDrawing drawing, List<PidNote> notes,
 }
 
 class _PhotoSearch extends StatefulWidget {
-  const _PhotoSearch(this.hits, this.drawing, this.initialQuery);
+  const _PhotoSearch(this.hits, this.drawing, this.initialQuery, this.guide);
+  final List<GuideEntry> guide;
   final String initialQuery;
   final PidDrawing drawing;
   final List<_PhotoHit> hits;
@@ -116,6 +133,13 @@ class _PhotoSearch extends StatefulWidget {
 class _PhotoSearchState extends State<_PhotoSearch> {
   late final text = TextEditingController(text: widget.initialQuery);
   static final _size = RegExp(r'\bdn *(\d+)\b');
+  static final _tag = RegExp(r'^([a-z]{1,5})(?:\d+[a-z]?)?$');
+  late final instruments = {
+    for (final entry in widget.guide)
+      if (entry.group == 'instrument')
+        for (final symbol in entry.original.split(' / '))
+          symbol.toLowerCase(): entry,
+  };
 
   @override
   void dispose() {
@@ -131,12 +155,16 @@ class _PhotoSearchState extends State<_PhotoSearch> {
     final remainder = normalized.replaceAll(_size, ' ').trim();
     final words = remainder.split(' ');
     final code = remainder.replaceAll(' ', '');
+    final prefix = _tag.firstMatch(code)?[1];
+    final instrument = prefix != null && instruments.containsKey(prefix);
     final found = normalized.isEmpty
         ? widget.hits
         : widget.hits
             .where((hit) =>
                 sizes.every(hit.hasDn) &&
-                (hit.code.contains(code) || words.every(hit.words.contains)))
+                (instrument
+                    ? hit.hasInstrument(prefix, code)
+                    : hit.code.contains(code) || words.every(hit.words.contains)))
             .toList();
     // Exact tag first, with repeated labels left in their order on the sheet.
     final exact = code.isEmpty
@@ -237,7 +265,9 @@ class _PhotoSearchState extends State<_PhotoSearch> {
                           (info == null
                               ? null
                               : [
-                                  info.noun(pl),
+                                  instruments[info.instrumentCode?.toLowerCase()]
+                                          ?.title(pl) ??
+                                      info.noun(pl),
                                   if (_searchableDn(info).isNotEmpty)
                                     'DN ${_searchableDn(info)}',
                                 ].join(' '));
@@ -281,8 +311,9 @@ class _PhotoPager extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final compact = MediaQuery.sizeOf(context).width < 380 ||
-        MediaQuery.textScalerOf(context).scale(14) > 18;
+    final width = MediaQuery.sizeOf(context).width;
+    final compact = width < 380 ||
+        (width < 550 && MediaQuery.textScalerOf(context).scale(14) > 18);
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Material(
