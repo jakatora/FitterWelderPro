@@ -25,6 +25,7 @@ import '../domain/quotes/quote_labels.dart';
 import '../domain/quotes/quote_process.dart';
 import '../domain/quotes/weld_quote.dart';
 import '../domain/quotes/quote_validity.dart';
+import '../utils/decimal_math.dart';
 import 'quote_settings.dart';
 
 final PdfColor _kAccent = PdfColor.fromHex('#F5A623');
@@ -168,6 +169,7 @@ class QuoteExport {
           base: font, bold: bold, italic: font, boldItalic: bold),
     );
     String t(String pl, String eng) => en ? eng : pl;
+    String rate(double value) => formatQuoteInput(value, en: en);
     String qty(double v, {int decimals = 2}) =>
         formatQty(v, decimals: decimals, english: en);
     final c = settings.company;
@@ -332,10 +334,10 @@ class QuoteExport {
           moneyRow(
               t('Koszty bezpośrednie', 'Direct costs'), result.directGrosze),
           moneyRow(
-              '${t('Koszty ogólne', 'Overhead')} ${qty(quote.rates.overheadPct)}%',
+              '${t('Koszty ogólne', 'Overhead')} ${rate(quote.rates.overheadPct)}%',
               result.overheadGrosze),
           moneyRow(
-              '${t('Zysk', 'Profit')} ${qty(quote.rates.marginPct)}%',
+              '${t('Zysk', 'Profit')} ${rate(quote.rates.marginPct)}%',
               result.marginGrosze),
           if (result.passThroughGrosze != 0)
             moneyRow(t('Pozycje bez narzutu', 'Pass-through items'),
@@ -413,7 +415,7 @@ class QuoteExport {
         if (result.marketNetGrosze > 0)
           (
             t('Wg stawki rynkowej DI', 'At market DI rate'),
-            '${formatPln(result.marketNetGrosze, english: en)} (${qty(quote.rates.marketDiRate)} zł/DI)'
+            '${formatPln(result.marketNetGrosze, english: en)} (${rate(quote.rates.marketDiRate)} zł/DI)'
           ),
       ],
     ];
@@ -429,17 +431,23 @@ class QuoteExport {
                 '${t('Materiał', 'Material')}: ${en ? quote.material.labelEn : quote.material.labelPl}'
                 ' · ${t('warunki', 'conditions')}: ${en ? quote.site.labelEn : quote.site.labelPl} (×${qty(quote.site.factor)})'
                 ' · ${t('formowanie grani', 'root purge')}: ${quote.purge ? t('tak', 'yes') : t('nie', 'no')}'
-                ' · ${t('stawki', 'rates')}: ${t('spawacz', 'welder')} ${qty(quote.rates.welderRate)} zł/h, ${t('monter', 'fitter')} ${qty(quote.rates.fitterRate)} zł/h',
+                ' · ${t('stawki', 'rates')}: ${t('spawacz', 'welder')} ${rate(quote.rates.welderRate)} zł/h, ${t('monter', 'fitter')} ${rate(quote.rates.fitterRate)} zł/h',
                 style: st(7.5, color: _kInkMuted),
               ),
+              for (final entry in result.ndtJoints.entries)
+                pw.Text(
+                  'NDT ${entry.key.code} (${rate(quote.rates.ndtOf(entry.key).percent)}%): '
+                  '${entry.value} × ${rate(quote.rates.ndtOf(entry.key).pricePerJoint)} zł',
+                  style: st(7.5, color: _kInkMuted),
+                ),
               for (final p in {
                 for (final r in valid) ...r.scheme.processes,
               })
                 pw.Text(
-                  '${p.label}: ${qty(quote.rates.profileOf(p).depositionKgH)} kg/h, '
-                  '${t('uzysk', 'efficiency')} ${qty(quote.rates.profileOf(p).efficiency * 100, decimals: 0)}%, '
-                  '${t('jarzenie łuku', 'arc duty')} ${qty(quote.rates.profileOf(p).dutyCycle * 100, decimals: 0)}%, '
-                  '${t('spoiwo', 'filler')} ${qty(quote.rates.fillerPriceOf(p))} zł/kg',
+                  '${p.label}: ${rate(quote.rates.profileOf(p).depositionKgH)} kg/h, '
+                  '${t('uzysk', 'efficiency')} ${rate(decimalProduct(quote.rates.profileOf(p).efficiency, 100))}%, '
+                  '${t('jarzenie łuku', 'arc duty')} ${rate(decimalProduct(quote.rates.profileOf(p).dutyCycle, 100))}%, '
+                  '${t('spoiwo', 'filler')} ${rate(quote.rates.fillerPriceOf(p))} zł/kg',
                   style: st(7.5, color: _kInkMuted),
                 ),
             ],

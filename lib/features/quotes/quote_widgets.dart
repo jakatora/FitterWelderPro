@@ -279,55 +279,59 @@ class MoneyRow extends StatelessWidget {
       label: label,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 5),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(label,
-                      style: TextStyle(
-                        fontSize: strong ? 15 : 13.5,
-                        fontWeight: strong ? FontWeight.w700 : FontWeight.w500,
-                        color: strong
-                            ? (adaptToDark ? context.calcText : kText)
-                            : (adaptToDark ? context.calcTextSec : kTextSec),
-                      )),
-                  if (hint != null)
-                    Text(hint!,
-                        style: TextStyle(
-                            fontSize: 11.5,
-                            color: (adaptToDark
-                                ? context.calcTextMut
-                                : kTextMut))),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            // Duża kwota przy wąskim ekranie i większej czcionce nie może
-            // wyjść poza wiersz: do połowy szerokości, w razie potrzeby
-            // pomniejszona (kwoty nie łamiemy w środku liczby).
-            Flexible(
-              fit: alignAmountEnd ? FlexFit.tight : FlexFit.loose,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerRight,
-                child: Text(
-                  value,
+        child: LayoutBuilder(builder: (context, constraints) {
+          final details = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label,
                   style: TextStyle(
-                    fontSize: strong ? 16 : 14,
-                    fontWeight: strong ? FontWeight.w800 : FontWeight.w600,
-                    color: hot
-                        ? (adaptToDark ? context.calcArc : kArc)
-                        : (adaptToDark ? context.calcText : kText),
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
+                    fontSize: strong ? 15 : 13.5,
+                    fontWeight: strong ? FontWeight.w700 : FontWeight.w500,
+                    color: strong
+                        ? (adaptToDark ? context.calcText : kText)
+                        : (adaptToDark ? context.calcTextSec : kTextSec),
+                  )),
+              if (hint != null)
+                Text(hint!,
+                    style: TextStyle(
+                        fontSize: 11.5,
+                        color: (adaptToDark ? context.calcTextMut : kTextMut))),
+            ],
+          );
+          final amount = FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(
+              value,
+              style: TextStyle(
+                fontSize: strong ? 16 : 14,
+                fontWeight: strong ? FontWeight.w800 : FontWeight.w600,
+                color: hot
+                    ? (adaptToDark ? context.calcArc : kArc)
+                    : (adaptToDark ? context.calcText : kText),
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
-          ],
-        ),
+          );
+          if (hint != null &&
+              constraints.maxWidth <
+                  235 * MediaQuery.textScalerOf(context).scale(14) / 14) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [details, const SizedBox(height: 3), amount],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: details),
+              const SizedBox(width: 8),
+              Flexible(
+                  fit: alignAmountEnd ? FlexFit.tight : FlexFit.loose,
+                  child: amount),
+            ],
+          );
+        }),
       ),
     );
   }

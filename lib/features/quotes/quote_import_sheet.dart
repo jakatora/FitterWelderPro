@@ -647,8 +647,8 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
               _jointChoice(
                 key: const ValueKey('import-cut-flanges'),
                 decoration: dec(context.tr(
-                    pl: 'Kołnierze — połączeń z rurą: ${res.flangeEnds}',
-                    en: 'Flanges — pipe joints: ${res.flangeEnds}')),
+                    pl: 'Kołnierze · złącza: ${res.flangeEnds}',
+                    en: 'Flanges · joints: ${res.flangeEnds}')),
                 value: _flanges,
                 labels: {
                   CutEndJoint.unknown: context.tr(
@@ -675,8 +675,8 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
               _jointChoice(
                 key: const ValueKey('import-cut-valves'),
                 decoration: dec(context.tr(
-                    pl: 'Zawory — połączeń z rurą: ${res.valveEnds}',
-                    en: 'Valves — pipe joints: ${res.valveEnds}')),
+                    pl: 'Zawory · złącza: ${res.valveEnds}',
+                    en: 'Valves · joints: ${res.valveEnds}')),
                 value: _valves,
                 labels: {
                   CutEndJoint.unknown: context.tr(
@@ -719,8 +719,15 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
           for (final j in CutEndJoint.values)
             Align(
               alignment: AlignmentDirectional.centerStart,
-              child: Text(labels[j]!,
-                  maxLines: 1, overflow: TextOverflow.ellipsis),
+              child: Text(switch (j) {
+                CutEndJoint.unknown =>
+                  context.tr(pl: 'Do ustalenia', en: 'To check'),
+                CutEndJoint.butt =>
+                  context.tr(pl: 'Doczołowa', en: 'Butt weld'),
+                CutEndJoint.fillet =>
+                  context.tr(pl: 'Pachwinowa', en: 'Fillet weld'),
+                CutEndJoint.none => context.tr(pl: 'Bez spoiny', en: 'No weld'),
+              }),
             ),
         ],
         items: [

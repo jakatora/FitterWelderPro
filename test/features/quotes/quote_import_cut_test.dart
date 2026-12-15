@@ -49,7 +49,12 @@ WeldQuote _quote(QuoteSite site,
 
 Future<void> _clean() async {
   final db = await AppDatabase.get();
-  for (final t in ['weld_quotes', 'segments', 'projects', 'component_library']) {
+  for (final t in [
+    'weld_quotes',
+    'segments',
+    'projects',
+    'component_library'
+  ]) {
     await db.delete(t);
   }
 }
@@ -251,7 +256,8 @@ void main() {
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  test('baza: projekty CUT z odcinkami w kolejności i biblioteką — spoiny '
+  test(
+      'baza: projekty CUT z odcinkami w kolejności i biblioteką — spoiny '
       'liczone z zapisanych tabel', () async {
     await _seed();
     final list = await loadCutProjectsForImport();
@@ -265,7 +271,9 @@ void main() {
     expect(res.flangeEnds, 2);
     expect(res.valveEnds, 0);
     final plan = planQuoteImport(res.welds, defaultPosition: WeldPosition.pa);
-    expect([for (final g in plan.groups) (g.odMm, g.wallMm, g.count)], [
+    expect([
+      for (final g in plan.groups) (g.odMm, g.wallMm, g.count)
+    ], [
       (60.3, 3.91, 1),
       (114.3, 6.02, 6),
     ]);
@@ -274,12 +282,14 @@ void main() {
 
     // Odczyt niczego nie zmienia w projekcie.
     final db = await AppDatabase.get();
-    final after = await db.query('projects', where: 'id = ?', whereArgs: ['p1']);
+    final after =
+        await db.query('projects', where: 'id = ?', whereArgs: ['p1']);
     expect(after.single['updated_at'],
         DateTime(2026, 10, 16, 14, 5).millisecondsSinceEpoch);
   });
 
-  test('baza: uszkodzony wiersz odcinka psuje tylko swój projekt, '
+  test(
+      'baza: uszkodzony wiersz odcinka psuje tylko swój projekt, '
       'nieczytelny wpis biblioteki = usunięty; reszta liczy się jak zwykle',
       () async {
     await _seedBroken();
@@ -288,7 +298,9 @@ void main() {
     await expectLater(ComponentLibraryDao().listAll(), throwsA(anything));
 
     final list = await loadCutProjectsForImport();
-    expect([for (final p in list) (p.project.id, p.readError)], [
+    expect([
+      for (final p in list) (p.project.id, p.readError)
+    ], [
       ('p2', true),
       ('p1', false),
       ('p0', false),
@@ -344,8 +356,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Projekty CUT'), findsOneWidget);
 
-    expect(
-        find.text('16.10.2026 14:05  ·  spoiny: 7  ·  do sprawdzenia: 2'),
+    expect(find.text('16.10.2026 14:05  ·  spoiny: 7  ·  do sprawdzenia: 2'),
         findsOneWidget);
     expect(find.text('01.09.2026 12:00  ·  spoiny: 1'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('import-cut-p1')));
@@ -372,8 +383,7 @@ void main() {
     // nieaktywny.
     expect(find.text('Projekty CUT'), findsOneWidget);
     expect(find.text('Woda chłodząca L-100'), findsOneWidget);
-    expect(
-        find.text('16.10.2026 14:05  ·  spoiny: 7  ·  do sprawdzenia: 2'),
+    expect(find.text('16.10.2026 14:05  ·  spoiny: 7  ·  do sprawdzenia: 2'),
         findsOneWidget);
     expect(find.text('01.10.2026 08:00  ·  brak odcinków'), findsOneWidget);
     expect(
@@ -390,13 +400,14 @@ void main() {
         findsOneWidget);
     expect(find.text('6×'), findsOneWidget);
     expect(find.text('1×'), findsOneWidget);
-    expect(find.textContaining('Do sprawdzenia — kołnierze: 2'),
-        findsOneWidget);
+    expect(
+        find.textContaining('Do sprawdzenia — kołnierze: 2'), findsOneWidget);
     expect(find.textContaining('S01 pocz., S05 kon.'), findsOneWidget);
-    expect(find.byKey(const ValueKey('import-cut-assumptions')),
-        findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('import-cut-assumptions')), findsOneWidget);
     expect(find.textContaining('trójnik to 3 spoiny'), findsOneWidget);
-    expect(find.textContaining('ten licznik może być zawyżony'), findsOneWidget);
+    expect(
+        find.textContaining('ten licznik może być zawyżony'), findsOneWidget);
     // Pozycja z wyceny jako założenie, numery spoin z odcinków.
     expect(find.text('PA / 1G  ·  przyjęta z wyceny (brak w danych)'),
         findsNWidgets(2));
@@ -422,7 +433,9 @@ void main() {
     expect(find.text('Dodano pozycji: 2 (spoin: 8).'), findsOneWidget);
 
     final joints = await _savedJoints(tester);
-    expect([for (final j in joints) (j.kind, j.odMm, j.wallMm, j.count)], [
+    expect([
+      for (final j in joints) (j.kind, j.odMm, j.wallMm, j.count)
+    ], [
       (JointKind.pipeButt, 114.3, 6.02, 6),
       (JointKind.pipeFillet, 114.3, 6.02, 2),
     ]);
@@ -431,6 +444,8 @@ void main() {
     expect(joints.last.throatMm, socketWeldThroatMm(6.02));
     expect(joints.every((j) => j.isValid), isTrue);
     await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.text('Cofnij'), findsNothing);
   });
 
   testWidgets('brak projektów CUT — komunikat zamiast listy, wstecz do źródeł',
@@ -485,7 +500,9 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('import-confirm')));
     await tester.pumpAndSettle();
     final joints = result.single!;
-    expect([for (final j in joints) (j.kind, j.odMm, j.count, j.position)], [
+    expect([
+      for (final j in joints) (j.kind, j.odMm, j.count, j.position)
+    ], [
       (JointKind.pipeButt, 60.3, 1, WeldPosition.pf),
       (JointKind.pipeButt, 114.3, 8, WeldPosition.pf),
     ]);
@@ -497,8 +514,8 @@ void main() {
     await tester.runAsync(_seed);
     final result = <List<QuoteJoint>?>[];
     // Wycena ze stali nierdzewnej, projekt CS → ostrzeżenie o materiale.
-    await _openSheet(tester,
-        _quote(QuoteSite.shop, material: QuoteMaterial.stainless),
+    await _openSheet(
+        tester, _quote(QuoteSite.shop, material: QuoteMaterial.stainless),
         language: AppLanguage.pl,
         result: result,
         size: const Size(320, 640),
@@ -508,7 +525,10 @@ void main() {
     final source = find.byKey(const ValueKey('import-source-cut'));
     // Trzecie źródło jest pod krawędzią wąskiego ekranu.
     await tester.scrollUntilVisible(source, 140,
-        scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first);
+        scrollable: find
+            .descendant(
+                of: find.byType(ListView), matching: find.byType(Scrollable))
+            .first);
     await tester.pumpAndSettle();
     expect(tester.getSize(source).height, greaterThanOrEqualTo(48));
     await tester.tap(source);

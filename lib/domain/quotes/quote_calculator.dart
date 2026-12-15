@@ -26,6 +26,7 @@ library;
 import 'dart:math' as math;
 
 import '../../data/pipe_schedules.dart';
+import '../../utils/decimal_math.dart';
 import '../welder_pipes/purge_estimate.dart';
 import 'quote_process.dart';
 import 'quote_rounding.dart';
@@ -522,7 +523,12 @@ QuoteResult computeQuote(WeldQuote quote) {
     final r = rates.ndtOf(m);
     if (r.percent <= 0 || weldCount == 0) continue;
     // Procent zaokrąglany w górę: 10 % z 12 spoin = 2 badane, nie 1,2.
-    final n = (weldCount * r.percent / 100 - 1e-9).ceil();
+    // No epsilon: even a small positive remainder is one more joint.
+    final (coefficient, scale) = decimalComponents(r.percent);
+    final divisor = BigInt.from(100) * BigInt.from(10).pow(scale);
+    final n = ((BigInt.from(weldCount) * coefficient + divisor - BigInt.one) ~/
+            divisor)
+        .toInt();
     ndtJoints[m] = n;
     ndtCosts[m] = quote.rounding.cost(n.toDouble(), r.pricePerJoint);
   }
@@ -542,9 +548,11 @@ QuoteResult computeQuote(WeldQuote quote) {
     QuoteCostKind.prepLabour: quote.rounding.cost(prepHours, rates.fitterRate),
     QuoteCostKind.filler: fillerCosts.values.fold(0, (s, v) => s + v),
     QuoteCostKind.shieldGas: shieldGas,
-    QuoteCostKind.purgeGas: quote.rounding.cost(purgeL / 1000, rates.purgeGasPrice),
+    QuoteCostKind.purgeGas:
+        quote.rounding.cost(purgeL / 1000, rates.purgeGasPrice),
     QuoteCostKind.flux: quote.rounding.cost(fluxKg, rates.fluxPrice),
-    QuoteCostKind.energy: quote.rounding.cost(energyKWh, rates.electricityPrice),
+    QuoteCostKind.energy:
+        quote.rounding.cost(energyKWh, rates.electricityPrice),
     QuoteCostKind.ndt: ndtCosts.values.fold(0, (s, v) => s + v),
     QuoteCostKind.extras: extrasMarkup,
   };
@@ -596,7 +604,8 @@ String formatPln(int grosze, {bool withUnit = true, bool english = false}) {
     if (i > 0 && (digits.length - i) % 3 == 0) buf.write(' ');
     buf.write(digits[i]);
   }
-  final s = '${neg ? '−' : ''}$buf${english ? '.' : ','}${gr.toString().padLeft(2, '0')}';
+  final s =
+      '${neg ? '−' : ''}$buf${english ? '.' : ','}${gr.toString().padLeft(2, '0')}';
   return withUnit ? '$s zł' : s;
 }
 

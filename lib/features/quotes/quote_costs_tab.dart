@@ -12,9 +12,37 @@ import '../../services/quote_export.dart' show processesUsed;
 import '../../services/quote_settings.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/haptic.dart';
+import '../../utils/decimal_math.dart';
 import 'hourly_rate_page.dart';
 import 'quote_edit_page.dart' show QuoteChanged;
 import 'quote_widgets.dart';
+
+/// Unfinished input belongs to this editor only. The persisted quote always
+/// contains the last valid numbers, never the incomplete text.
+class QuoteCostDrafts {
+  final _errors = <String, ({String raw, String label})>{};
+  bool get hasErrors => _errors.isNotEmpty;
+  String get labels => _errors.values.map((e) => e.label).join(', ');
+
+  // Hidden controls must not leave the user with an unreachable error.
+  void reconcile(WeldQuote previous, WeldQuote next) {
+    if (!hasErrors) return;
+    final used = processesUsed(next);
+    _errors.removeWhere((id, _) {
+      if (id.startsWith('purge')) return !next.purge;
+      if (id == 'argon') {
+        return !used.any((p) => p.gasKind == QuoteGasKind.argon);
+      }
+      if (id == 'mix') return !used.any((p) => p.gasKind == QuoteGasKind.mix);
+      if (id == 'flux') return !used.contains(QuoteProcess.saw);
+      if (id.startsWith('filler-') && previous.material != next.material) {
+        return true;
+      }
+      final process = QuoteProcess.fromCode(id.split('-').last);
+      return process != null && !used.contains(process);
+    });
+  }
+}
 
 class QuoteCostsTab extends StatefulWidget {
   final WeldQuote quote;
@@ -24,6 +52,8 @@ class QuoteCostsTab extends StatefulWidget {
 
   /// Do testów.
   final QuoteSettingsStore store;
+  final QuoteCostDrafts? drafts;
+  final VoidCallback? onDraftChanged;
 
   const QuoteCostsTab({
     super.key,
@@ -31,6 +61,8 @@ class QuoteCostsTab extends StatefulWidget {
     required this.settings,
     required this.onChanged,
     required this.onSettingsChanged,
+    this.drafts,
+    this.onDraftChanged,
     this.store = const QuoteSettingsStore(),
   });
 
@@ -52,7 +84,57 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
 
   void _rates(QuoteRates next) => widget.onChanged(q.copyWith(rates: next));
 
-  Key _k(String id) => ValueKey('cost-$id-$_gen');
+  final _localDrafts = QuoteCostDrafts();
+  QuoteCostDrafts get _drafts => widget.drafts ?? _localDrafts;
+  bool _saving = false;
+
+  @override
+  void didUpdateWidget(QuoteCostsTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.quote.material != q.material) {
+      // Reset the editor even if both materials have the same filler price.
+      _gen++;
+    }
+  }
+
+  Widget _field(
+    String id, {
+    required String label,
+    required double? value,
+    required String unit,
+    required String? Function(double?) validate,
+    required ValueChanged<double?> onChanged,
+    String? helper,
+    bool allowEmpty = false,
+  }) {
+    final suffix = id.split('-').last;
+    final process = QuoteProcess.fromCode(suffix);
+    final fieldName = process != null && !id.startsWith('filler-')
+        ? '$suffix · $label'
+        : label;
+    return QuoteNumberField(
+      key: ValueKey('cost-$id-$_gen'),
+      label: label,
+      value: value,
+      unit: unit,
+      validate: validate,
+      allowEmpty: allowEmpty,
+      helper: helper,
+      preservePrecision: true,
+      invalidDraft: _drafts._errors[id]?.raw,
+      onInvalidDraft: (raw) {
+        setState(() => _drafts._errors[id] = (raw: raw, label: fieldName));
+        widget.onDraftChanged?.call();
+      },
+      onChanged: (v) {
+        if (_drafts._errors.remove(id) != null) {
+          setState(() {});
+          widget.onDraftChanged?.call();
+        }
+        onChanged(v);
+      },
+    );
+  }
 
   String? _nonNegative(double? v) => v != null && v < 0
       ? context.tr(pl: 'Nie może być ujemna', en: 'Cannot be negative')
@@ -60,8 +142,8 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
 
   Widget _money(String id, String label, double value, ValueChanged<double> set,
           {String unit = 'zł'}) =>
-      QuoteNumberField(
-        key: _k(id),
+      _field(
+        id,
         label: label,
         value: value,
         unit: unit,
@@ -76,18 +158,36 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
       ownerBoundPageRoute(builder: (_) => const HourlyRatePage(pickMode: true)),
     );
     if (rate == null || !mounted) return;
+    _drafts._errors.remove('welder');
     setState(() => _gen++);
     _rates(r.copyWith(welderRate: rate));
   }
 
   Future<void> _saveAsMine() async {
+    if (_saving || _drafts.hasErrors) return;
+    setState(() => _saving = true);
     final next = widget.settings
         .copyWith(baseRates: r.copyWith(fillerPrices: const {}))
         .withFillerPrices(q.material, r.fillerPrices);
-    await widget.store.save(next);
+    try {
+      await widget.store.save(next);
+    } catch (error) {
+      debugPrint('[quote] save rates failed: $error');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+            content: Text(context.tr(
+          pl: 'Nie udało się zapisać stawek. Spróbuj ponownie.',
+          en: 'Could not save your rates. Try again.',
+        ))));
+      return;
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+    if (!mounted) return;
     widget.onSettingsChanged(next);
     Haptic.saved();
-    if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
@@ -118,7 +218,8 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
         ],
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !mounted) return;
+    _drafts._errors.clear();
     setState(() => _gen++);
     _rates(widget.settings.ratesFor(q.material));
   }
@@ -154,6 +255,8 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
                 TextButton(
                   key: ValueKey('reset-${p.code}'),
                   onPressed: () {
+                    _drafts._errors.removeWhere((id, _) =>
+                        !id.startsWith('filler-') && id.endsWith('-${p.code}'));
                     setState(() => _gen++);
                     _rates(r.copyWith(profiles: {...r.profiles}..remove(p)));
                   },
@@ -163,8 +266,8 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
           ),
           const SizedBox(height: 6),
           FieldPair(
-            left: QuoteNumberField(
-              key: _k('dep-${p.code}'),
+            left: _field(
+              'dep-${p.code}',
               label:
                   context.tr(pl: 'Wydajność stapiania', en: 'Deposition rate'),
               unit: 'kg/h',
@@ -176,12 +279,11 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
                 }
               },
             ),
-            right: QuoteNumberField(
-              key: _k('eff-${p.code}'),
+            right: _field(
+              'eff-${p.code}',
               label: context.tr(pl: 'Uzysk spoiwa', en: 'Filler efficiency'),
               unit: '%',
-              value: prof.efficiency * 100,
-              decimals: 0,
+              value: decimalProduct(prof.efficiency, 100),
               validate: (v) => range(v, 30, 100),
               onChanged: (v) {
                 if (v != null && v >= 30 && v <= 100) {
@@ -192,12 +294,11 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
           ),
           const SizedBox(height: 10),
           FieldPair(
-            left: QuoteNumberField(
-              key: _k('duty-${p.code}'),
+            left: _field(
+              'duty-${p.code}',
               label: context.tr(pl: 'Jarzenie łuku', en: 'Arc duty'),
               unit: '%',
-              value: prof.dutyCycle * 100,
-              decimals: 0,
+              value: decimalProduct(prof.dutyCycle, 100),
               helper: context.tr(
                   pl: 'Część czasu spawania z łukiem',
                   en: 'Share of welding time with the arc on'),
@@ -209,8 +310,8 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
               },
             ),
             right: p.gasKind == QuoteGasKind.none
-                ? QuoteNumberField(
-                    key: _k('kw-${p.code}'),
+                ? _field(
+                    'kw-${p.code}',
                     label: context.tr(pl: 'Moc łuku', en: 'Arc power'),
                     unit: 'kW',
                     value: prof.arcKw,
@@ -221,8 +322,8 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
                       }
                     },
                   )
-                : QuoteNumberField(
-                    key: _k('gas-${p.code}'),
+                : _field(
+                    'gas-${p.code}',
                     label: context.tr(pl: 'Gaz osłonowy', en: 'Shielding gas'),
                     unit: 'L/min',
                     value: prof.gasLpm,
@@ -236,8 +337,8 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
           ),
           if (p.gasKind != QuoteGasKind.none) ...[
             const SizedBox(height: 10),
-            QuoteNumberField(
-              key: _k('kw-${p.code}'),
+            _field(
+              'kw-${p.code}',
               label: context.tr(pl: 'Moc łuku U·I', en: 'Arc power U·I'),
               unit: 'kW',
               value: prof.arcKw,
@@ -251,8 +352,8 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
           ],
           if (p == QuoteProcess.saw) ...[
             const SizedBox(height: 10),
-            QuoteNumberField(
-              key: _k('flux-${p.code}'),
+            _field(
+              'flux-${p.code}',
               label:
                   context.tr(pl: 'Topnik na kg drutu', en: 'Flux per kg wire'),
               unit: 'kg/kg',
@@ -373,14 +474,13 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
                   unit: 'zł/m³'),
               const SizedBox(height: 10),
               FieldPair(
-                left: QuoteNumberField(
-                  key: _k('purge-len'),
+                left: _field(
+                  'purge-len',
                   label: context.tr(
                       pl: 'Odcinek między przegrodami',
                       en: 'Length between dams'),
                   unit: 'mm',
                   value: r.purgeLengthMm,
-                  decimals: 0,
                   validate: _nonNegative,
                   onChanged: (v) {
                     if (v != null && v >= 0) {
@@ -388,12 +488,11 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
                     }
                   },
                 ),
-                right: QuoteNumberField(
-                  key: _k('purge-ppm'),
+                right: _field(
+                  'purge-ppm',
                   label: context.tr(pl: 'Docelowe O₂', en: 'Target O₂'),
                   unit: 'ppm',
                   value: r.purgeTargetPpm,
-                  decimals: 0,
                   validate: (v) => v != null && v <= 0
                       ? context.tr(pl: 'Więcej niż 0', en: 'Above 0')
                       : null,
@@ -419,8 +518,8 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
                   r.electricityPrice,
                   (v) => _rates(r.copyWith(electricityPrice: v)),
                   unit: 'zł/kWh'),
-              right: QuoteNumberField(
-                key: _k('cyl'),
+              right: _field(
+                'cyl',
                 label: context.tr(pl: 'Gaz w butli', en: 'Gas per cylinder'),
                 unit: 'm³',
                 value: r.cylinderM3,
@@ -445,57 +544,39 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
               en: 'Share of joints tested (rounded up) and price per joint.'),
           children: [
             for (final m in NdtMethod.values) ...[
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    width: 44,
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 12),
-                      child: Text(m.code,
-                          style: TextStyle(
-                              fontWeight: FontWeight.w800,
-                              color: context.calcText)),
-                    ),
-                  ),
-                  Expanded(
-                    child: QuoteNumberField(
-                      key: _k('ndt-pct-${m.code}'),
-                      label: en ? m.labelEn : m.labelPl,
-                      unit: '%',
-                      value: r.ndtOf(m).percent,
-                      decimals: 1,
-                      validate: (v) =>
-                          v != null && (v < 0 || v > 100) ? '0–100' : null,
-                      onChanged: (v) {
-                        if (v != null && v >= 0 && v <= 100) {
-                          _rates(r.copyWith(ndt: {
-                            ...r.ndt,
-                            m: r.ndtOf(m).copyWith(percent: v),
-                          }));
-                        }
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: QuoteNumberField(
-                      key: _k('ndt-price-${m.code}'),
-                      label: context.tr(pl: 'za złącze', en: 'per joint'),
-                      unit: 'zł',
-                      value: r.ndtOf(m).pricePerJoint,
-                      validate: _nonNegative,
-                      onChanged: (v) {
-                        if (v != null && v >= 0) {
-                          _rates(r.copyWith(ndt: {
-                            ...r.ndt,
-                            m: r.ndtOf(m).copyWith(pricePerJoint: v),
-                          }));
-                        }
-                      },
-                    ),
-                  ),
-                ],
+              FieldPair(
+                left: _field(
+                  'ndt-pct-${m.code}',
+                  label: '${m.code} · ${en ? m.labelEn : m.labelPl}',
+                  unit: '%',
+                  value: r.ndtOf(m).percent,
+                  validate: (v) =>
+                      v != null && (v < 0 || v > 100) ? '0–100' : null,
+                  onChanged: (v) {
+                    if (v != null && v >= 0 && v <= 100) {
+                      _rates(r.copyWith(ndt: {
+                        ...r.ndt,
+                        m: r.ndtOf(m).copyWith(percent: v),
+                      }));
+                    }
+                  },
+                ),
+                right: _field(
+                  'ndt-price-${m.code}',
+                  label: context.tr(
+                      pl: '${m.code} za złącze', en: '${m.code} per joint'),
+                  unit: 'zł',
+                  value: r.ndtOf(m).pricePerJoint,
+                  validate: _nonNegative,
+                  onChanged: (v) {
+                    if (v != null && v >= 0) {
+                      _rates(r.copyWith(ndt: {
+                        ...r.ndt,
+                        m: r.ndtOf(m).copyWith(pricePerJoint: v),
+                      }));
+                    }
+                  },
+                ),
               ),
               const SizedBox(height: 10),
             ],
@@ -507,12 +588,11 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
               context.tr(pl: 'Narzut, zysk, VAT', en: 'Overhead, profit, VAT'),
           children: [
             FieldPair(
-              left: QuoteNumberField(
-                key: _k('overhead'),
+              left: _field(
+                'overhead',
                 label: context.tr(pl: 'Koszty ogólne', en: 'Overhead'),
                 unit: '%',
                 value: r.overheadPct,
-                decimals: 1,
                 helper: context.tr(
                     pl: 'Od kosztów bezpośrednich: ZUS, auto, sprzęt, biuro',
                     en: 'On direct costs: insurance, van, equipment, office'),
@@ -524,12 +604,11 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
                   }
                 },
               ),
-              right: QuoteNumberField(
-                key: _k('margin'),
+              right: _field(
+                'margin',
                 label: context.tr(pl: 'Zysk', en: 'Profit'),
                 unit: '%',
                 value: r.marginPct,
-                decimals: 1,
                 helper: context.tr(
                     pl: 'Od kosztów z kosztami ogólnymi',
                     en: 'On costs including overhead'),
@@ -568,17 +647,15 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
               style: TextStyle(fontSize: 11.5, color: context.calcTextMut),
             ),
             const SizedBox(height: 12),
-            QuoteNumberField(
-              key: _k('di-rate'),
+            _field(
+              'di-rate',
               allowEmpty: true,
-              label: context.tr(
-                  pl: 'Rynkowa stawka za cal-średnicę (opcjonalnie)',
-                  en: 'Market rate per dia-inch (optional)'),
+              label: context.tr(pl: 'Stawka za DI', en: 'Rate per DI'),
               unit: 'zł/DI',
               value: r.marketDiRate == 0 ? null : r.marketDiRate,
               helper: context.tr(
-                  pl: 'Do porównania w zakładce Wynik — nie zmienia ceny.',
-                  en: 'For comparison on the Result tab — does not change the price.'),
+                  pl: 'Opcjonalna cena za cal-średnicę do porównania. Nie zmienia wyceny.',
+                  en: 'Optional market rate per diameter-inch for comparison only.'),
               validate: _nonNegative,
               onChanged: (v) {
                 if (v == null || v >= 0) {
@@ -609,31 +686,33 @@ class _QuoteCostsTabState extends State<QuoteCostsTab>
             children: [for (final p in used) _profileEditor(p)],
           ),
         ),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                key: const ValueKey('load-my-rates'),
-                style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(kMinTapTarget)),
-                onPressed: _loadMine,
-                icon: const Icon(Icons.download_outlined),
-                label: Text(context.tr(pl: 'Wczytaj moje', en: 'Load mine')),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: FilledButton.tonalIcon(
-                key: const ValueKey('save-my-rates'),
-                style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(kMinTapTarget)),
-                onPressed: _saveAsMine,
-                icon: const Icon(Icons.bookmark_add_outlined),
-                label: Text(
-                    context.tr(pl: 'Zapamiętaj jako moje', en: 'Save as mine')),
-              ),
-            ),
-          ],
+        if (_drafts.hasErrors)
+          QuoteNotice(
+            adaptToDark: true,
+            icon: Icons.error_outline,
+            color: context.calcFail,
+            text: context.tr(
+                pl: 'Popraw pola · ${_drafts.labels}',
+                en: 'Check fields · ${_drafts.labels}'),
+          ),
+        FieldPair(
+          left: OutlinedButton.icon(
+            key: const ValueKey('load-my-rates'),
+            style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(kMinTapTarget)),
+            onPressed: _saving ? null : _loadMine,
+            icon: const Icon(Icons.download_outlined),
+            label: Text(context.tr(pl: 'Wczytaj moje', en: 'Load mine')),
+          ),
+          right: FilledButton.tonalIcon(
+            key: const ValueKey('save-my-rates'),
+            style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(kMinTapTarget)),
+            onPressed: _saving || _drafts.hasErrors ? null : _saveAsMine,
+            icon: const Icon(Icons.bookmark_add_outlined),
+            label: Text(
+                context.tr(pl: 'Zapamiętaj jako moje', en: 'Save as mine')),
+          ),
         ),
       ],
     );

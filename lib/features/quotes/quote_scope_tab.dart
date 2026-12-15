@@ -68,6 +68,7 @@ class QuoteScopeTab extends StatelessWidget {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
+        persist: false,
         content: Text(context.tr(
             pl: 'Dodano pozycji: ${added.length} (spoin: $welds).',
             en: 'Added items: ${added.length} (welds: $welds).')),
@@ -94,6 +95,7 @@ class QuoteScopeTab extends StatelessWidget {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
+        persist: false,
         content: Text(context.tr(pl: 'Usunięto pozycję.', en: 'Item removed.')),
         action: SnackBarAction(
           label: context.tr(pl: 'Cofnij', en: 'Undo'),
@@ -261,7 +263,8 @@ class QuoteScopeTab extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                        formatPln(quote.rounding.cost(e.quantity, e.unitPrice), english: en),
+                        formatPln(quote.rounding.cost(e.quantity, e.unitPrice),
+                            english: en),
                         style: const TextStyle(fontWeight: FontWeight.w700)),
                     IconButton(
                       tooltip: context.tr(pl: 'Usuń', en: 'Delete'),

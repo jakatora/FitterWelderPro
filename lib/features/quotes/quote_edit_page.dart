@@ -98,6 +98,7 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
   Timer? _saveTimer;
   bool _dirty = false;
   bool _invalidCrew = false;
+  final _costDrafts = QuoteCostDrafts();
   late final _validity = TextEditingController(text: '${_q.validityDays}');
   bool get _invalidValidity =>
       parseQuoteValidity(_validity.text, DateTime.now()) != _q.validityDays;
@@ -137,6 +138,7 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
 
   void _change(WeldQuote q) {
     setState(() {
+      _costDrafts.reconcile(_q, q);
       _q = q;
       _dirty = true;
     });
@@ -238,7 +240,6 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
               ),
               Text(
                 [
-                  if (_q.number.isNotEmpty) _q.number,
                   if (_saveFailed)
                     context.tr(pl: 'nie zapisano!', en: 'not saved!')
                   else if (_saving)
@@ -247,6 +248,8 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
                     context.tr(
                         pl: 'dodaj spoinę, żeby zapisać',
                         en: 'add a weld to save'),
+                  if (_q.number.isNotEmpty && !_saving && !_saveFailed)
+                    _q.number,
                 ].join('  ·  '),
                 style: TextStyle(
                     fontSize: 12,
@@ -299,12 +302,34 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
               onOpenDetails: () => _tabs.animateTo(0),
             ),
             QuoteCostsTab(
+              drafts: _costDrafts,
+              onDraftChanged: () => setState(() {}),
               quote: _q,
               settings: _settings,
               onChanged: _change,
               onSettingsChanged: _settingsChanged,
             ),
-            if (_invalidValidity || _invalidCrew)
+            if (_costDrafts.hasErrors)
+              ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  QuoteNotice(
+                    adaptToDark: true,
+                    color: context.calcFail,
+                    icon: Icons.error_outline,
+                    text: context.tr(
+                      pl: 'Aby obliczyć cenę, popraw pola w zakładce Koszty · ${_costDrafts.labels}',
+                      en: 'To calculate the price, check these fields under Costs · ${_costDrafts.labels}',
+                    ),
+                  ),
+                  FilledButton(
+                    onPressed: () => _tabs.animateTo(2),
+                    child:
+                        Text(context.tr(pl: 'Popraw koszty', en: 'Fix costs')),
+                  ),
+                ],
+              )
+            else if (_invalidValidity || _invalidCrew)
               ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
@@ -341,7 +366,8 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
                 onUpdate: _update,
                 beforeExport: () async {
                   await _saveNow();
-                  if (_invalidValidity ||
+                  if (_costDrafts.hasErrors ||
+                      _invalidValidity ||
                       _invalidCrew ||
                       _saveFailed ||
                       _dirty ||
@@ -354,20 +380,37 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
         )),
         bottomNavigationBar: _tabs.index == 3
             ? null
-            : _TotalBar(result: result, onTap: () => _tabs.animateTo(3)),
+            : _TotalBar(
+                result: _costDrafts.hasErrors ? null : result,
+                onTap: () => _tabs.animateTo(3)),
       ),
     );
   }
 }
 
 class _TotalBar extends StatelessWidget {
-  final QuoteResult result;
+  final QuoteResult? result;
   final VoidCallback onTap;
   const _TotalBar({required this.result, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
+    final result = this.result;
+    if (result == null) {
+      return Material(
+        color: context.calcCard,
+        child: SafeArea(
+            top: false,
+            child: ListTile(
+              key: const ValueKey('quote-total-bar'),
+              onTap: onTap,
+              leading: Icon(Icons.error_outline, color: context.calcFail),
+              title: Text(context.tr(pl: 'Sprawdź koszty', en: 'Check costs')),
+              trailing: const Icon(Icons.chevron_right),
+            )),
+      );
+    }
     return Material(
       color: context.calcCard,
       child: InkWell(

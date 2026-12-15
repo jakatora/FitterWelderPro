@@ -353,6 +353,7 @@ class QuoteSummaryTab extends StatelessWidget {
         ? ''
         : ' · ${(m3 / cyl - 1e-9).ceil()} ${context.tr(pl: 'butl.', en: 'cyl.')}';
 
+    String rate(double value) => formatQuoteInput(value, en: en);
     String qty(double value, {int decimals = 2}) =>
         formatQty(value, decimals: decimals, english: en);
 
@@ -463,15 +464,16 @@ class QuoteSummaryTab extends StatelessWidget {
                   grosze: r.costOf(k),
                   hint: switch (k) {
                     QuoteCostKind.weldLabour =>
-                      '${qty(r.weldHours, decimals: 1)} h × ${qty(quote.rates.welderRate)} zł/h',
+                      '${qty(r.weldHours, decimals: 3)} h · ${rate(quote.rates.welderRate)} zł/h',
                     QuoteCostKind.prepLabour =>
-                      '${qty(r.prepHours, decimals: 1)} h × ${qty(quote.rates.fitterRate)} zł/h',
+                      '${qty(r.prepHours, decimals: 3)} h · ${rate(quote.rates.fitterRate)} zł/h',
                     QuoteCostKind.filler => r.byProcess.entries
                         .map((e) =>
                             '${e.key.code} ${qty(e.value.fillerKg, decimals: 2)} kg')
                         .join(' · '),
                     QuoteCostKind.ndt => r.ndtJoints.entries
-                        .map((e) => '${e.key.code} ${e.value}')
+                        .map((e) =>
+                            '${e.key.code} · ${e.value} × ${rate(quote.rates.ndtOf(e.key).pricePerJoint)} zł')
                         .join(' · '),
                     QuoteCostKind.energy =>
                       '${qty(r.energyKWh, decimals: 1)} kWh',
@@ -491,14 +493,14 @@ class QuoteSummaryTab extends StatelessWidget {
                 alignAmountEnd: true,
                 adaptToDark: true,
                 label:
-                    '${context.tr(pl: 'Koszty ogólne', en: 'Overhead')} ${qty(quote.rates.overheadPct)}%',
+                    '${context.tr(pl: 'Koszty ogólne', en: 'Overhead')} ${rate(quote.rates.overheadPct)}%',
                 grosze: r.overheadGrosze),
             MoneyRow(
                 english: en,
                 alignAmountEnd: true,
                 adaptToDark: true,
                 label:
-                    '${context.tr(pl: 'Zysk', en: 'Profit')} ${qty(quote.rates.marginPct)}%',
+                    '${context.tr(pl: 'Zysk', en: 'Profit')} ${rate(quote.rates.marginPct)}%',
                 grosze: r.marginGrosze),
           ],
         ),
@@ -523,7 +525,8 @@ class QuoteSummaryTab extends StatelessWidget {
                   adaptToDark: true,
                   icon: Icons.calendar_today_outlined,
                   label: context.tr(
-                      pl: 'Szacowany czas realizacji', en: 'Estimated lead time'),
+                      pl: 'Szacowany czas realizacji',
+                      en: 'Estimated lead time'),
                   value: formatQuoteLeadTime(r.workingDays, en: en),
                   sub: context.tr(
                       pl: '${quote.crew} os. × 8 h',
@@ -643,8 +646,8 @@ class QuoteSummaryTab extends StatelessWidget {
                 alignAmountEnd: true,
                 adaptToDark: true,
                 label: context.tr(
-                    pl: 'Wg stawki rynkowej ${qty(quote.rates.marketDiRate)} zł/DI',
-                    en: 'At market rate ${qty(quote.rates.marketDiRate)} zł/DI'),
+                    pl: 'Wg stawki rynkowej ${rate(quote.rates.marketDiRate)} zł/DI',
+                    en: 'At market rate ${rate(quote.rates.marketDiRate)} zł/DI'),
                 grosze: r.marketNetGrosze,
               ),
               Text(

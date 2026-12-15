@@ -270,6 +270,24 @@ void main() {
   });
 
   group('pieniądze (grosze)', () {
+    test('NDT · dodatni ułamek złącza zawsze zaokrąglamy w górę', () {
+      for (final (pct, expected) in [
+        (25.0, 1),
+        (25.000000001, 2),
+        (0.000000001, 1),
+        (100.0, 4)
+      ]) {
+        final r = computeQuote(_quote(
+          joints: [_dn100(count: 4)],
+          rates: QuoteRates(ndt: {
+            NdtMethod.rt: NdtRate(percent: pct, pricePerJoint: 123.45)
+          }),
+        ));
+        expect(r.ndtJoints[NdtMethod.rt], expected, reason: '$pct % z 4');
+        expect(r.ndtCosts[NdtMethod.rt], expected * 12345);
+      }
+    });
+
     test('składniki sumują się dokładnie do netto i brutto', () {
       final rates = QuoteRates.defaultsFor(QuoteMaterial.stainless).copyWith(
         overheadPct: 15,
