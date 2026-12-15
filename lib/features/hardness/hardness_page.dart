@@ -7,6 +7,7 @@
 // seria żyje w pamięci ekranu; zapamiętywany jest tylko ostatni limit.
 
 import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/workshop_calculation.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -34,8 +35,7 @@ class HardnessSavedLimit {
   const HardnessSavedLimit({this.presetId, this.customScale, this.customValue});
 }
 
-/// Ostatni limit w SharedPreferences. Nigdy nie rzuca — przy błędzie ekran
-/// startuje z domyślnym limitem.
+/// Brak preferencji jest odrębny od błędu odczytu limitu projektu.
 class HardnessLimitStore {
   static const String presetKey = 'hardness_limit_preset_v1';
   static const String customKey = 'hardness_limit_custom_v1';
@@ -60,52 +60,51 @@ class HardnessLimitStore {
   }
 
   Future<HardnessSavedLimit?> load() async {
-    try {
-      final prefs = await SharedPreferences.getInstance()
-          .timeout(const Duration(seconds: 2));
-      var presetId = prefs.getString(presetKey);
-      (HardnessScale, String)? custom;
-      final rawCustom = prefs.getString(customKey);
-      if (rawCustom != null) {
-        final parts = rawCustom.split('|');
-        if (parts.length == 2) custom = _custom(parts[0], parts[1]);
-      }
-      final legacy = prefs.getString(legacyKey);
-      if (presetId == null && rawCustom == null && legacy != null) {
+    final prefs = await SharedPreferences.getInstance()
+        .timeout(const Duration(seconds: 2));
+    var presetId = prefs.getString(presetKey);
+    (HardnessScale, String)? custom;
+    final rawCustom = prefs.getString(customKey);
+    if (rawCustom != null) {
+      final parts = rawCustom.split('|');
+      if (parts.length == 2) custom = _custom(parts[0], parts[1]);
+    }
+    // Pierwsza zmiana po aktualizacji zapisuje tylko zmienione pole.
+    // Pozostałe pole nadal może być wyłącznie w starym formacie.
+    if (presetId == null || rawCustom == null) {
+      final legacy = prefs.get(legacyKey);
+      if (presetId == null && rawCustom == null && legacy == null) return null;
+      if (legacy is String) {
         final parts = legacy.split('|');
         if (parts.length == 3) {
-          presetId = parts[0];
-          custom = _custom(parts[1], parts[2]);
+          presetId ??= parts[0];
+          if (rawCustom == null) custom = _custom(parts[1], parts[2]);
         }
       }
-      if (presetId == null && custom == null) return null;
-      return HardnessSavedLimit(
-          presetId: presetId, customScale: custom?.$1, customValue: custom?.$2);
-    } catch (_) {
-      return null;
     }
+    if (presetId == null ||
+        (presetId == kHardnessCustomLimitId
+            ? custom == null
+            : hardnessPresetById(presetId) == null)) {
+      throw const FormatException('hardness limit');
+    }
+    return HardnessSavedLimit(
+        presetId: presetId, customScale: custom?.$1, customValue: custom?.$2);
   }
 
-  Future<void> savePreset(String id) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(presetKey, id);
-    } catch (_) {
-      // Wybór działa w tej sesji.
-    }
+  Future<void> _write(String key, String value) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setString(key, value)) throw StateError('hardness limit');
   }
+
+  Future<void> savePreset(String id) => _write(presetKey, id);
 
   /// Zapisuje własny limit TYLKO, gdy jest prawidłowy — pusty albo błędny
   /// tekst w trakcie pisania nie nadpisuje ostatniego dobrego limitu.
   Future<void> saveCustom(HardnessScale scale, String value) async {
-    final c = _custom(scale.name, value.replaceAll('|', ''));
+    final c = _custom(scale.name, value);
     if (c == null) return;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(customKey, '${c.$1.name}|${c.$2}');
-    } catch (_) {
-      // Wybór działa w tej sesji.
-    }
+    await _write(customKey, '${c.$1.name}|${c.$2}');
   }
 }
 
@@ -144,7 +143,6 @@ class _Row {
 enum _Spot { cap, root, hazA, hazB, base, other }
 
 class _HardnessPageState extends State<HardnessPage> {
-
   static const String _defaultPresetId = 'iso15156_weld';
 
   HardnessMaterial _material = HardnessMaterial.carbonLowAlloy;
@@ -159,6 +157,10 @@ class _HardnessPageState extends State<HardnessPage> {
   /// Monter już zmienił preset / własny limit — zapis odczytany później go
   /// nie nadpisze.
   bool _presetTouched = false;
+  bool _restoring = true;
+  bool _restoreFailed = false;
+  final _failedWrites = <String>{};
+  final _writeVersions = <String, int>{};
   bool _customTouched = false;
 
   final List<_Row> _rows = [];
@@ -170,18 +172,36 @@ class _HardnessPageState extends State<HardnessPage> {
   @override
   void initState() {
     super.initState();
-    // Kontekstu jeszcze nie ma — język z kontrolera (ustawiany przed runApp).
-    _rows.add(_Row(_seq++, AppLanguageController.isEnglish ? 'Cap' : 'Lico',
-        HardnessScale.hv));
     unawaited(_restoreLimit());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_seq == 0) {
+      _rows.add(_Row(_seq++, _spotLabel(_Spot.cap), HardnessScale.hv));
+    }
   }
 
   /// Własny limit odtwarzany ZAWSZE (także gdy wybrany jest preset), preset
   /// osobno — przełączenie na preset i restart nie gubią własnego limitu.
   Future<void> _restoreLimit() async {
-    final saved = await widget.store.load();
-    if (!mounted || saved == null) return;
+    HardnessSavedLimit? result;
+    try {
+      result = await widget.store.load();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _restoring = false;
+        _restoreFailed = !_presetTouched;
+      });
+      return;
+    }
+    if (!mounted) return;
+    final saved = result;
     setState(() {
+      _restoring = false;
+      if (saved == null) return;
       final scale = saved.customScale;
       final value = saved.customValue;
       if (!_customTouched && scale != null && value != null) {
@@ -197,14 +217,34 @@ class _HardnessPageState extends State<HardnessPage> {
     });
   }
 
+  Future<void> _writeLimit(String key, Future<void> Function() save) async {
+    final version = (_writeVersions[key] ?? 0) + 1;
+    _writeVersions[key] = version;
+    try {
+      await save().timeout(const Duration(seconds: 3));
+      if (mounted &&
+          version == _writeVersions[key] &&
+          _failedWrites.contains(key)) {
+        setState(() => _failedWrites.remove(key));
+      }
+    } catch (_) {
+      if (mounted && version == _writeVersions[key]) {
+        setState(() => _failedWrites.add(key));
+      }
+    }
+  }
+
   void _savePreset() {
     _presetTouched = true;
-    unawaited(widget.store.savePreset(_presetId));
+    _restoreFailed = false;
+    unawaited(_writeLimit('preset', () => widget.store.savePreset(_presetId)));
   }
 
   void _saveCustom() {
     _customTouched = true;
-    unawaited(widget.store.saveCustom(_customScale, _customValue.text));
+    if (!_limit.isValid) return;
+    unawaited(_writeLimit('custom',
+        () => widget.store.saveCustom(_customScale, _customValue.text)));
   }
 
   @override
@@ -222,6 +262,9 @@ class _HardnessPageState extends State<HardnessPage> {
   HardnessLimitPreset? get _preset => hardnessPresetById(_presetId);
 
   HardnessLimit get _limit {
+    if (_restoreFailed || (_restoring && !_presetTouched)) {
+      return const HardnessLimit(HardnessScale.hv, double.nan);
+    }
     final p = _preset;
     if (p != null) return p.limit;
     final t = _customValue.text.trim();
@@ -267,10 +310,30 @@ class _HardnessPageState extends State<HardnessPage> {
   }
 
   void _removeRow(_Row r) {
+    final index = _rows.indexOf(r);
+    if (index < 0) return;
+    final value = r.value.text;
+    final label = r.location.text;
+    final scale = r.scale;
     setState(() {
-      _rows.remove(r);
+      _rows.removeAt(index);
       r.dispose();
     });
+    if (value.trim().isEmpty && label.trim().isEmpty) return;
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(context.tr(pl: 'Usunięto pomiar', en: 'Reading removed')),
+        action: SnackBarAction(
+            label: context.tr(pl: 'Cofnij', en: 'Undo'),
+            onPressed: () {
+              if (!mounted) return;
+              setState(() {
+                final restored = _Row(_seq++, label, scale)..value.text = value;
+                _rows.insert(index.clamp(0, _rows.length), restored);
+              });
+            }),
+      ));
   }
 
   // ── Widżety pomocnicze ───────────────────────────────────────────────────
@@ -279,8 +342,8 @@ class _HardnessPageState extends State<HardnessPage> {
         key: key,
         padding: const EdgeInsets.only(top: 6),
         child: Text(text,
-            style:
-                const TextStyle(fontSize: 12, color: kTextMut, height: 1.35)),
+            style: TextStyle(
+                fontSize: 12, color: context.calcTextMut, height: 1.35)),
       );
 
   Widget _kv(String k, String v, {Key? key}) => CopyOnLongPress(
@@ -294,15 +357,16 @@ class _HardnessPageState extends State<HardnessPage> {
             children: [
               Expanded(
                   child: Text(k,
-                      style: const TextStyle(fontSize: 13.5, color: kTextSec))),
+                      style: TextStyle(
+                          fontSize: 13.5, color: context.calcTextSec))),
               const SizedBox(width: 8),
               Flexible(
                 child: Text(v,
                     textAlign: TextAlign.right,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: kText,
+                        color: context.calcText,
                         fontFeatures: [FontFeature.tabularFigures()])),
               ),
             ],
@@ -338,10 +402,17 @@ class _HardnessPageState extends State<HardnessPage> {
     final result = report.result;
     return Scaffold(
       appBar: workshopAppBar(context,
+          actions: [
+            CalculationReportButton(
+                reportBuilder: _canShare(result)
+                    ? () => buildHardnessText(report, en: _en)
+                    : null)
+          ],
           title: Text(context.tr(
               pl: 'Twardość: przelicznik i limity',
               en: 'Hardness: converter and limits'))),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
@@ -360,6 +431,7 @@ class _HardnessPageState extends State<HardnessPage> {
 
   Widget _materialSection() {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Materiał', en: 'Material'),
       children: [
         Wrap(
@@ -382,6 +454,7 @@ class _HardnessPageState extends State<HardnessPage> {
         if (_material == HardnessMaterial.stainless) ...[
           const SizedBox(height: 10),
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('hard-stainless-notice'),
             icon: Icons.block,
             text: context.tr(
@@ -427,6 +500,7 @@ class _HardnessPageState extends State<HardnessPage> {
         v == null || v <= 0 ? null : estimateTensileStrengthMpa(v, _convScale);
 
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Przelicznik', en: 'Converter'),
       subtitle: context.tr(
           pl: 'ISO 18265:2013 tab. A.1 — stale niestopowe i niskostopowe. '
@@ -459,7 +533,8 @@ class _HardnessPageState extends State<HardnessPage> {
         const SizedBox(height: 8),
         if (stainless)
           QuoteNotice(
-            color: kTextSec,
+            adaptToDark: true,
+            color: context.calcTextSec,
             icon: Icons.block,
             text: context.tr(
                 pl: 'Stal nierdzewna / austenityczna — przeliczeń nie '
@@ -525,12 +600,12 @@ class _HardnessPageState extends State<HardnessPage> {
       builder: (ctx) {
         Widget tile(String id, String title, String subtitle) => ListTile(
               key: ValueKey('hard-preset-$id'),
-              selected: id == _presetId,
+              selected: !_restoreFailed && id == _presetId,
               selectedColor: kArc,
               minVerticalPadding: 10,
               title: Text(title),
               subtitle: Text(subtitle,
-                  style: const TextStyle(fontSize: 12, color: kTextMut)),
+                  style: TextStyle(fontSize: 12, color: context.calcTextMut)),
               onTap: () => Navigator.of(ctx).pop(id),
             );
         return ConstrainedBox(
@@ -553,11 +628,11 @@ class _HardnessPageState extends State<HardnessPage> {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
                     child: Text(_standardTitle(std).toUpperCase(),
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w800,
                             letterSpacing: 1.0,
-                            color: kTextSec)),
+                            color: context.calcTextSec)),
                   ),
                   for (final p in kHardnessLimitPresets)
                     if (p.standard == std)
@@ -602,14 +677,30 @@ class _HardnessPageState extends State<HardnessPage> {
     final mismatch = hardnessPresetMismatchReason(p, _material, en: _en);
 
     return QuoteSection(
+      adaptToDark: true,
       title:
           context.tr(pl: 'Limit (wartość maksymalna)', en: 'Limit (maximum)'),
       children: [
+        if (_restoring && !_presetTouched) const LinearProgressIndicator(),
+        if (_restoreFailed)
+          QuoteNotice(
+              adaptToDark: true,
+              key: const ValueKey('hard-restore-error'),
+              text: context.tr(
+                  pl: 'Nie udało się odczytać limitu. Wybierz limit projektu, aby ocenić pomiary.',
+                  en: 'Limit unavailable. Select the project limit to rate readings.')),
+        if (_failedWrites.isNotEmpty)
+          QuoteNotice(
+              adaptToDark: true,
+              key: const ValueKey('hard-save-error'),
+              text: context.tr(
+                  pl: 'Nie udało się zapisać ustawień. Po ponownym otwarciu sprawdź limit.',
+                  en: 'Settings could not be saved. Check the limit when you reopen this tool.')),
         Material(
-          color: kBg,
+          color: context.calcBg,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(10),
-            side: const BorderSide(color: kBorder),
+            side: BorderSide(color: context.calcBorder),
           ),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
@@ -626,37 +717,42 @@ class _HardnessPageState extends State<HardnessPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            p == null
+                            _restoreFailed
                                 ? context.tr(
-                                    pl: 'Własny limit', en: 'Custom limit')
-                                : (_en ? p.titleEn : p.titlePl),
-                            style: const TextStyle(
+                                    pl: 'Wybierz limit', en: 'Select limit')
+                                : p == null
+                                    ? context.tr(
+                                        pl: 'Własny limit', en: 'Custom limit')
+                                    : (_en ? p.titleEn : p.titlePl),
+                            style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w600,
-                                color: kText),
+                                color: context.calcText),
                           ),
                           if (limit.isValid)
                             Text(hardnessLimitText(limit, en: _en),
                                 key: const ValueKey('hard-limit-value-text'),
-                                style: const TextStyle(
+                                style: TextStyle(
                                     fontSize: 16,
                                     fontWeight: FontWeight.w800,
-                                    color: kArc)),
-                          if (p != null)
+                                    color: context.calcArc)),
+                          if (p != null &&
+                              !_restoreFailed &&
+                              !(_restoring && !_presetTouched))
                             Text(_en ? p.sourceEn : p.sourcePl,
-                                style: const TextStyle(
-                                    fontSize: 12, color: kTextMut)),
+                                style: TextStyle(
+                                    fontSize: 12, color: context.calcTextMut)),
                         ],
                       ),
                     ),
-                    const Icon(Icons.expand_more, color: kTextSec),
+                    Icon(Icons.expand_more, color: context.calcTextSec),
                   ],
                 ),
               ),
             ),
           ),
         ),
-        if (note.isNotEmpty) _caption(note),
+        if (!_restoreFailed && note.isNotEmpty) _caption(note),
         if (p == null) ...[
           const SizedBox(height: 12),
           FieldCaption(
@@ -690,8 +786,9 @@ class _HardnessPageState extends State<HardnessPage> {
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('hard-limit-material-mismatch'),
-              color: kWarn,
+              color: context.calcWarn,
               icon: Icons.warning_amber_outlined,
               text: mismatch,
             ),
@@ -703,10 +800,10 @@ class _HardnessPageState extends State<HardnessPage> {
   // ── Pomiary ──────────────────────────────────────────────────────────────
 
   (Color, IconData) _statusLook(ReadingStatus s) => switch (s) {
-        ReadingStatus.ok => (kPass, Icons.check_circle_outline),
-        ReadingStatus.exceeded => (kFail, Icons.cancel_outlined),
-        ReadingStatus.noLimit => (kTextSec, Icons.info_outline),
-        _ => (kWarn, Icons.help_outline),
+        ReadingStatus.ok => (context.calcPass, Icons.check_circle_outline),
+        ReadingStatus.exceeded => (context.calcFail, Icons.cancel_outlined),
+        ReadingStatus.noLimit => (context.calcTextSec, Icons.info_outline),
+        _ => (context.calcWarn, Icons.help_outline),
       };
 
   Widget _rowCard(_Row row, ReadingCheck check, HardnessLimit limit) {
@@ -716,7 +813,7 @@ class _HardnessPageState extends State<HardnessPage> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
-        color: kBg,
+        color: context.calcBg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
           side: BorderSide(color: color.withValues(alpha: 0.45)),
@@ -748,7 +845,7 @@ class _HardnessPageState extends State<HardnessPage> {
                     tooltip:
                         context.tr(pl: 'Usuń pomiar', en: 'Remove reading'),
                     icon: const Icon(Icons.delete_outline),
-                    color: kTextSec,
+                    color: context.calcTextSec,
                     onPressed: () => _removeRow(row),
                   ),
                 ],
@@ -768,7 +865,8 @@ class _HardnessPageState extends State<HardnessPage> {
                       labelText: fieldLabel,
                       suffixText: row.scale.label,
                       errorText: unreadable
-                          ? context.tr(pl: 'Nieczytelna liczba', en: 'Unreadable number')
+                          ? context.tr(
+                              pl: 'Nieczytelna liczba', en: 'Unreadable number')
                           : null,
                       isDense: true,
                       border: const OutlineInputBorder(),
@@ -802,8 +900,10 @@ class _HardnessPageState extends State<HardnessPage> {
                                     ' · ${hardnessCheckDetail(check, limit, en: _en)}'),
                           ]),
                           key: ValueKey('hard-row-${row.id}-detail'),
-                          style: const TextStyle(
-                              fontSize: 13, color: kText, height: 1.35),
+                          style: TextStyle(
+                              fontSize: 13,
+                              color: context.calcText,
+                              height: 1.35),
                         ),
                       ),
                     ],
@@ -819,6 +919,7 @@ class _HardnessPageState extends State<HardnessPage> {
 
   Widget _readingsSection(HardnessSeriesResult result) {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Pomiary', en: 'Readings'),
       subtitle: context.tr(
           pl: 'Każdy pomiar w swojej skali — przeliczenie do skali limitu '
@@ -834,7 +935,7 @@ class _HardnessPageState extends State<HardnessPage> {
               en: 'No readings — add one below.')),
         const SizedBox(height: 4),
         Text(context.tr(pl: 'Dodaj pomiar', en: 'Add reading'),
-            style: const TextStyle(color: kTextSec, fontSize: 13)),
+            style: TextStyle(color: context.calcTextSec, fontSize: 13)),
         const SizedBox(height: 6),
         Wrap(
           spacing: 6,
@@ -855,12 +956,17 @@ class _HardnessPageState extends State<HardnessPage> {
 
   // ── Wynik ────────────────────────────────────────────────────────────────
 
+  bool _canShare(HardnessSeriesResult r) =>
+      r.verdict != SeriesVerdict.empty &&
+      r.verdict != SeriesVerdict.invalidLimit &&
+      !_sharing;
+
   Widget _resultSection(HardnessReport report, HardnessSeriesResult r) {
     final total = r.checks.length;
     final limitText = hardnessLimitText(r.limit, en: _en);
     final (Color color, IconData icon, String detail) = switch (r.verdict) {
       SeriesVerdict.pass => (
-          kPass,
+          context.calcPass,
           Icons.check_circle_outline,
           context.tr(
               pl: 'Wszystkie pomiary ($total) ≤ $limitText.'
@@ -869,14 +975,14 @@ class _HardnessPageState extends State<HardnessPage> {
                   '${r.convertedCount > 0 ? ' Scale converted: ${r.convertedCount} — approximate; near the limit measure in the limit scale.' : ''}'),
         ),
       SeriesVerdict.fail => (
-          kFail,
+          context.calcFail,
           Icons.error_outline,
           context.tr(
               pl: 'Przekroczenia: ${r.exceededCount} z $total ($limitText).',
               en: 'Exceeded: ${r.exceededCount} of $total ($limitText).'),
         ),
       SeriesVerdict.incomplete => (
-          kWarn,
+          context.calcWarn,
           Icons.warning_amber_outlined,
           r.limitNotForMaterial
               ? '${context.tr(pl: 'Powód', en: 'Reason')}: '
@@ -890,32 +996,36 @@ class _HardnessPageState extends State<HardnessPage> {
                       'only when every reading is rated.'),
         ),
       SeriesVerdict.empty => (
-          kTextSec,
+          context.calcTextSec,
           Icons.info_outline,
           context.tr(
               pl: 'Wpisz co najmniej jeden pomiar.',
               en: 'Enter at least one reading.'),
         ),
       SeriesVerdict.invalidLimit => (
-          kFail,
+          context.calcFail,
           Icons.error_outline,
-          context.tr(
-              pl: 'Wpisz limit: liczba > 0 w zakresie skali.',
-              en: 'Enter the limit: a number > 0 within the scale.'),
+          _restoreFailed
+              ? context.tr(
+                  pl: 'Wybierz limit projektu w sekcji powyżej.',
+                  en: 'Select the project limit above.')
+              : context.tr(
+                  pl: 'Wpisz limit: liczba > 0 w zakresie skali.',
+                  en: 'Enter the limit: a number > 0 within the scale.'),
         ),
     };
     final max = hardnessMaxText(r, en: _en);
     final mean = hardnessMeanText(r, en: _en);
-    final canShare = r.verdict != SeriesVerdict.empty &&
-        r.verdict != SeriesVerdict.invalidLimit &&
-        !_sharing;
+    final canShare = _canShare(r);
 
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Wynik', en: 'Result'),
       children: [
         KeyedSubtree(
           key: ValueKey('hard-verdict-${r.verdict.name}'),
           child: QuoteNotice(
+            adaptToDark: true,
             color: color,
             icon: icon,
             text: '${hardnessVerdictTitle(r.verdict, en: _en)}\n$detail',
@@ -923,6 +1033,7 @@ class _HardnessPageState extends State<HardnessPage> {
         ),
         if (max != null) ...[
           Readout(
+            adaptiveSurface: true,
             key: const ValueKey('hard-max'),
             label: context.tr(
                 pl: 'Max w skali limitu', en: 'Max in the limit scale'),
@@ -978,8 +1089,8 @@ class _HardnessPageState extends State<HardnessPage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(context.tr(
-                pl: 'Nie udało się udostępnić: $e',
-                en: 'Sharing failed: $e'))));
+                pl: 'Nie udało się udostępnić. Spróbuj ponownie lub skopiuj wynik z podglądu.',
+                en: 'Could not share. Try again or copy the result from the preview.'))));
       }
     } finally {
       if (mounted) setState(() => _sharing = false);
@@ -990,6 +1101,7 @@ class _HardnessPageState extends State<HardnessPage> {
 
   Widget _disclaimer() {
     return QuoteNotice(
+      adaptToDark: true,
       key: const ValueKey('hard-disclaimer'),
       text: context.tr(
           pl: 'Przeliczenia twardości są PRZYBLIŻONE (ISO 18265 tab. A.1 — '

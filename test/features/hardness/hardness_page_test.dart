@@ -7,6 +7,7 @@
 // → „≈ 248,8 HV” (w dół, bo OK); 22,21 HRC = 250,06 HV → „≈ 250,1 HV”
 // (w górę, bo przekroczony); 250 HV = 22,2 HRC = 238 HB = 99,5 HRB.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -33,6 +34,8 @@ Future<void> _pump(
   WidgetTester tester, {
   AppLanguage lang = AppLanguage.pl,
   _ShareSpy? spy,
+  HardnessLimitStore store = const HardnessLimitStore(),
+  bool settle = true,
   Size size = const Size(900, 2400),
   double textScale = 1.0,
 }) async {
@@ -49,10 +52,10 @@ Future<void> _pump(
             .copyWith(textScaler: TextScaler.linear(textScale)),
         child: child!,
       ),
-      home: HardnessPage(share: s.call),
+      home: HardnessPage(share: s.call, store: store),
     ),
   ));
-  await tester.pumpAndSettle();
+  if (settle) await tester.pumpAndSettle();
 }
 
 Finder _k(String key) => find.byKey(ValueKey(key));
@@ -94,10 +97,8 @@ Future<void> _reading(
   await _tap(tester, 'hard-row-$id-scale-${scale.name}');
 }
 
-String _detail(WidgetTester tester, int id) => tester
-    .widget<Text>(_k('hard-row-$id-detail'))
-    .textSpan!
-    .toPlainText();
+String _detail(WidgetTester tester, int id) =>
+    tester.widget<Text>(_k('hard-row-$id-detail')).textSpan!.toPlainText();
 
 String _location(WidgetTester tester, int id) =>
     tester.widget<TextField>(_k('hard-row-$id-loc')).controller!.text;
@@ -114,7 +115,95 @@ Future<void> _pickPreset(WidgetTester tester, String id) async {
 pw.Font _font(String f) => pw.Font.ttf(
     ByteData.sublistView(File('assets/fonts/$f').readAsBytesSync()));
 
+class _DelayedRead extends HardnessLimitStore {
+  final pending = Completer<HardnessSavedLimit?>();
+  @override
+  Future<HardnessSavedLimit?> load() => pending.future;
+}
+
+class _FailingSave extends HardnessLimitStore {
+  @override
+  Future<void> savePreset(String id) async => throw StateError('write');
+}
+
 void main() {
+  testWidgets('Uszkodzony limit blokuje ocenę i eksport do wyboru operatora',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({
+      HardnessLimitStore.presetKey: 'custom',
+      HardnessLimitStore.customKey: 'hv|2|30'
+    });
+    await _pump(tester, store: _FailingSave());
+    await _reading(tester, 0, '240', HardnessScale.hv);
+    expect(_k('hard-restore-error'), findsOneWidget);
+    expect(_verdict(SeriesVerdict.pass), findsNothing);
+    expect(
+        tester.widget<IconButton>(_k('calculation-report')).onPressed, isNull);
+    await _pickPreset(tester, 'iso15156_weld');
+    expect(_k('hard-restore-error'), findsNothing);
+    expect(_k('hard-save-error'), findsOneWidget);
+    expect(_verdict(SeriesVerdict.pass), findsOneWidget);
+  });
+
+  testWidgets('Cofnięcie usunięcia przywraca miejsce, skalę i ocenę',
+      (tester) async {
+    await _pump(tester, lang: AppLanguage.en);
+    expect(_location(tester, 0), 'Cap');
+    await _reading(tester, 0, '24', HardnessScale.hrc);
+    await _tap(tester, 'hard-row-0-del');
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(_location(tester, 1), 'Cap');
+    expect(tester.widget<TextField>(_k('hard-row-1-value')).controller!.text,
+        '24');
+    expect(
+        tester.widget<ChoiceChip>(_k('hard-row-1-scale-hrc')).selected, isTrue);
+    expect(_verdict(SeriesVerdict.fail), findsOneWidget);
+  });
+
+  testWidgets('Późny odczyt limitu nie wyświetla przejściowego OK',
+      (tester) async {
+    final delayed = _DelayedRead();
+    // Ograniczony pump zastępuje pumpAndSettle do czasu odczytu.
+    await _pump(tester, store: delayed, settle: false);
+    await tester.enterText(_k('hard-row-0-value'), '245');
+    await tester.pump();
+    expect(_verdict(SeriesVerdict.pass), findsNothing);
+    expect(
+        tester.widget<IconButton>(_k('calculation-report')).onPressed, isNull);
+    delayed.pending.complete(const HardnessSavedLimit(
+        presetId: 'custom', customScale: HardnessScale.hv, customValue: '230'));
+    await tester.pumpAndSettle();
+    expect(_verdict(SeriesVerdict.fail), findsOneWidget);
+  });
+
+  test('Zmiana pojedynczego pola po aktualizacji zachowuje drugie pole',
+      () async {
+    const store = HardnessLimitStore();
+    SharedPreferences.setMockInitialValues(
+        {HardnessLimitStore.legacyKey: 'custom|hb|300'});
+    await store.saveCustom(HardnessScale.hv, '219');
+    final changed = await store.load();
+    expect(changed!.presetId, 'custom');
+    expect(changed.customScale, HardnessScale.hv);
+    expect(changed.customValue, '219');
+    SharedPreferences.setMockInitialValues(
+        {HardnessLimitStore.legacyKey: 'custom|hb|300'});
+    await store.savePreset('iso15156_weld');
+    final preset = await store.load();
+    expect(preset!.presetId, 'iso15156_weld');
+    expect(preset.customScale, HardnessScale.hb);
+    expect(preset.customValue, '300');
+  });
+
+  test('Błędny separator nie zmienia limitu', () async {
+    const store = HardnessLimitStore();
+    await store.savePreset('custom');
+    await store.saveCustom(HardnessScale.hv, '225');
+    await store.saveCustom(HardnessScale.hv, '2|30');
+    expect((await store.load())!.customValue, '225');
+  });
+
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   testWidgets('wpisanie pomiaru: przeliczenie HRC → HV i zielony werdykt',
@@ -216,7 +305,8 @@ void main() {
     expect(find.text('max 241 HB'), findsOneWidget);
   });
 
-  testWidgets('własny limit przeżywa preset i restart; pusty tekst go nie kasuje',
+  testWidgets(
+      'własny limit przeżywa preset i restart; pusty tekst go nie kasuje',
       (tester) async {
     Future<void> restart() async {
       await tester.pumpWidget(const SizedBox());
@@ -235,8 +325,7 @@ void main() {
     // Własny limit nadal jest — z wartością i skalą.
     await _pickPreset(tester, kHardnessCustomLimitId);
     expect(find.text('max 300 HB'), findsOneWidget);
-    expect(
-        tester.widget<TextField>(_k('hard-limit-value')).controller!.text,
+    expect(tester.widget<TextField>(_k('hard-limit-value')).controller!.text,
         '300');
     // Wyczyszczenie pola nie nadpisuje zapisu pustym tekstem.
     await _enter(tester, 'hard-limit-value', '');
@@ -255,7 +344,8 @@ void main() {
     expect(find.text('max 300 HB'), findsOneWidget);
   });
 
-  testWidgets('EN ISO 15614-1 gr. 4–5 po OC: 330 HV — 2004 przekroczony, 2017 OK',
+  testWidgets(
+      'EN ISO 15614-1 gr. 4–5 po OC: 330 HV — 2004 przekroczony, 2017 OK',
       (tester) async {
     await _pump(tester);
     await _reading(tester, 0, '330', HardnessScale.hv);
@@ -289,8 +379,10 @@ void main() {
     final (report, _, _) = spy.calls.single;
     final text = buildHardnessText(report, en: false);
     expect(text, contains('BRAK OCENY'));
-    expect(text, contains('Powód: Preset dotyczy stali węglowych/niskostopowych '
-        '— wybierz własny limit ze specyfikacji.'));
+    expect(
+        text,
+        contains('Powód: Preset dotyczy stali węglowych/niskostopowych '
+            '— wybierz własny limit ze specyfikacji.'));
     expect(text, isNot(contains('ZGODNE')));
     final pdf = await buildHardnessPdf(report,
             font: _font('Roboto-Regular.ttf'),
@@ -443,10 +535,11 @@ void main() {
             location: 'Lico — strona północna, spoina W-12',
             value: 22,
             scale: HardnessScale.hrc),
+        HardnessReading(location: 'SWC', value: 15, scale: HardnessScale.hrc),
         HardnessReading(
-            location: 'SWC', value: 15, scale: HardnessScale.hrc),
-        HardnessReading(
-            location: 'Materiał rodzimy', value: null, scale: HardnessScale.hv,
+            location: 'Materiał rodzimy',
+            value: null,
+            scale: HardnessScale.hv,
             blank: true),
       ],
     );

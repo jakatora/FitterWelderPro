@@ -190,6 +190,44 @@ const String _l12 = 'blok 4|l-12';
 const String _l14 = 'blok 4|l-14';
 
 void main() {
+  testWidgets('Filtr niegotowych nie zmienia zakresu zlecenia', (tester) async {
+    NdtOrderReport? captured;
+    await _pump(tester, welds: _welds(), prefs: _saved(NdtPreset.rt10vt100),
+        sharePdf: (r, en) async {
+      captured = r;
+    });
+    await _tap(tester, 'ndt-pending-only');
+    expect(_key('ndt-line-numbers-$_l12'), findsNothing);
+    expect(_key('ndt-line-numbers-$_l14'), findsOneWidget);
+    await _tap(tester, 'ndt-share-pdf');
+    expect(captured!.plan.lines, hasLength(2));
+    expect(captured!.plan.toOrderCount, 2);
+    await _tap(tester, 'ndt-pending-only');
+    expect(_key('ndt-line-numbers-$_l12'), findsOneWidget);
+  });
+
+  testWidgets('Brak udostępniania i schowka nie potwierdza kopiowania',
+      (tester) async {
+    final m = tester.binding.defaultBinaryMessenger;
+    m.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        throw PlatformException(code: 'clipboard');
+      }
+      return null;
+    });
+    addTearDown(
+        () => m.setMockMethodCallHandler(SystemChannels.platform, null));
+    await _pump(tester,
+        welds: _welds(),
+        prefs: _saved(NdtPreset.rt10vt100),
+        shareText: (t, s) async => throw StateError('offline'));
+    await _tap(tester, 'ndt-share-text');
+    expect(find.textContaining('Nie udało się skopiować zlecenia'),
+        findsOneWidget);
+    expect(find.text('Skopiowano zlecenie.'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   useTestDatabase();
 
   testWidgets(
@@ -465,8 +503,7 @@ void main() {
     expect(find.text('• Grupy niekompletne: 3 z 3'), findsOneWidget);
     expect(find.text('nieprzypisane — brak spawacza'), findsOneWidget);
     expect(_key('ndt-issue-u1'), findsOneWidget);
-    expect(find.text('• u1 · L-14 · bez spawacza · BW — bez spawacza'),
-        findsOneWidget);
+    expect(find.text('• u1 · L-14 · BW — bez spawacza'), findsOneWidget);
   });
 
   testWidgets('lista do zlecenia: powtarzalna, „losuj ponownie", zlecone',
@@ -644,6 +681,7 @@ void main() {
     expect(text, contains('Gotowe do próby ciśnieniowej: 1 z 2 linii'));
     expect(subject, 'Zlecenie badań NDT — Blok 4 — 2026-10-17');
     expect(clip, isNull);
+    expect(text, contains(ndtReadinessScope(en: false)));
 
     await _tap(tester, 'ndt-share-pdf');
     expect(pdfEn, isFalse);

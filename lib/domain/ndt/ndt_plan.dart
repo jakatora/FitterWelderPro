@@ -214,8 +214,7 @@ class NdtRule {
     final bp = ndtBpFromPct(pct.toDouble());
     if (bp == null) return null;
     if (joints is! List || joints.isEmpty) return null;
-    if (joints.any(
-        (j) => j is! String || !WeldJointType.values.contains(j))) {
+    if (joints.any((j) => j is! String || !WeldJointType.values.contains(j))) {
       return null;
     }
     if (material != null && material is! String) return null;
@@ -508,8 +507,7 @@ NdtFit ndtRuleFit(NdtRule r, WeldEntry e) {
 
 // ─── Stan spoiny ──────────────────────────────────────────────────────────
 
-bool _statusNok(WeldEntry e) =>
-    e.status.trim().toUpperCase() == WeldStatus.nok;
+bool _statusNok(WeldEntry e) => e.status.trim().toUpperCase() == WeldStatus.nok;
 
 /// Spoina odrzucona i jeszcze nie naprawiona: status NOK albo wynik NOK
 /// którąkolwiek metodą.
@@ -768,20 +766,22 @@ class NdtPlan {
       _byMethod((g) => g.proposal);
 
   /// Zlecone wcześniej, bez wyniku (każda spoina raz na metodę).
-  Map<NdtMethod, List<NdtOrderItem>> get ordered =>
-      _byMethod((g) => g.ordered);
+  Map<NdtMethod, List<NdtOrderItem>> get ordered => _byMethod((g) => g.ordered);
 
-  int get toOrderCount =>
-      toOrder.values.fold(0, (s, list) => s + list.length);
+  int get toOrderCount => toOrder.values.fold(0, (s, list) => s + list.length);
 
   /// Dodatkowe §341.3.4 do wykonania: grupy z liczbą > 0.
-  List<NdtGroup> get progressiveGroups =>
-      [for (final g in groups) if (g.progressive > 0) g];
+  List<NdtGroup> get progressiveGroups => [
+        for (final g in groups)
+          if (g.progressive > 0) g
+      ];
 
   /// Grupy, którym brakuje badań, a nie ma spoin do wybrania (bez grup
   /// „nieprzypisane" — te mają własną blokadę).
-  List<NdtGroup> get shortfalls =>
-      [for (final g in groups) if (g.shortfall > 0 && !g.unassigned) g];
+  List<NdtGroup> get shortfalls => [
+        for (final g in groups)
+          if (g.shortfall > 0 && !g.unassigned) g
+      ];
 
   Map<NdtMethod, List<NdtOrderItem>> _byMethod(
       List<WeldEntry> Function(NdtGroup g) pick) {
@@ -816,8 +816,7 @@ class _Acc {
 
 /// Badanie [n] liczy się do podstawowego % reguły [r]: dodatkowe §341.3.4
 /// nie, chyba że reguła wymaga 100 %.
-bool _base(NdtRule r, WeldNdt n) =>
-    n.scope != NdtScope.progressive || r.isFull;
+bool _base(NdtRule r, WeldNdt n) => n.scope != NdtScope.progressive || r.isFull;
 
 /// Spoina może być wybrana do badania metodą: bez wyniku i bez zakresu.
 /// Sam numer raportu albo data (bez wyniku) nie wykluczają.
@@ -857,8 +856,7 @@ Map<NdtMethod, WeldNdt> _withAssumedScope(
 /// Kopia spoiny dla weld_stats: NOK bez zakresu (bieżące i sprzed napraw)
 /// z przyjętym zakresem.
 WeldEntry _statsView(WeldEntry e, List<NdtRule> rules) {
-  final hasPrev =
-      e.repairs.any((r) => r.prevNdt.values.any(_unscopedReject));
+  final hasPrev = e.repairs.any((r) => r.prevNdt.values.any(_unscopedReject));
   if (!hasPrev && !e.ndt.values.any(_unscopedReject)) return e;
   return e.copyWith(
     ndt: _withAssumedScope(e.ndt, e, rules),
@@ -899,7 +897,10 @@ NdtPlan computeNdtPlan(
     for (final e in entries)
       if (!e.isDeleted && (pk == null || _key(e.projectName) == pk)) e
   ];
-  final valid = [for (final r in rules) if (r.isValid) r];
+  final valid = [
+    for (final r in rules)
+      if (r.isValid) r
+  ];
   final intact = rulesIntact && valid.length == rules.length;
   final statsLive = [for (final e in live) _statsView(e, valid)];
 
@@ -1029,16 +1030,15 @@ NdtPlan computeNdtPlan(
     final proposal = <WeldEntry>[];
     if (toOrder > 0 && !unassigned) {
       final taken = proposed[m] ??= <String>{};
-      proposal.addAll(
-          welds.where((e) => taken.contains(e.id)).take(toOrder));
+      proposal.addAll(welds.where((e) => taken.contains(e.id)).take(toOrder));
       final need = toOrder - proposal.length;
       if (need > 0) {
         final seed = '${a.projectKey}|${a.lineKey ?? any}|'
             '${a.welderKey ?? any}|${m.code}|$round';
         int tier(WeldEntry e) {
           if (ndtOpenDefect(e)) return 2;
-          final other = e.ndt.entries.any((x) =>
-              x.key != NdtMethod.vt && x.key != m && x.value.hasResult);
+          final other = e.ndt.entries.any(
+              (x) => x.key != NdtMethod.vt && x.key != m && x.value.hasResult);
           return other ? 1 : 0;
         }
 
@@ -1110,8 +1110,7 @@ NdtPlan computeNdtPlan(
     final ids = {for (final e in welds) e.id};
     final touching = [
       for (final g in groups)
-        if (_key(g.project) == pKey && g.welds.any((e) => ids.contains(e.id)))
-          g
+        if (_key(g.project) == pKey && g.welds.any((e) => ids.contains(e.id))) g
     ];
 
     var unassigned = 0, noJoint = 0, noMaterial = 0, uncovered = 0;
@@ -1182,9 +1181,8 @@ NdtPlan computeNdtPlan(
       }
     }
     for (final g in touching) {
-      final keys = g.welder != null
-          ? [g.welder!.toLowerCase()]
-          : welderKeys(g.welds);
+      final keys =
+          g.welder != null ? [g.welder!.toLowerCase()] : welderKeys(g.welds);
       for (final w in keys) {
         addProg(g.method, w);
       }
@@ -1311,9 +1309,8 @@ String ndtRuleText(NdtRule r, {required bool en}) => [
           : (en ? 'lot = project' : 'partia = projekt'),
     ].join(' · ');
 
-String ndtLineName(String line, {required bool en}) => line.isEmpty
-    ? (en ? 'no line / ISO' : 'bez linii i ISO')
-    : line;
+String ndtLineName(String line, {required bool en}) =>
+    line.isEmpty ? (en ? 'no line / ISO' : 'bez linii i ISO') : line;
 
 String ndtProjectName(String project, {required bool en}) =>
     project.isEmpty ? (en ? 'no project' : 'bez projektu') : project;
@@ -1343,11 +1340,11 @@ String ndtGroupNumbers(NdtGroup g, {required bool en}) => [
         '${en ? 'additional' : 'dodatkowe'} §341.3.4: ${g.progressive}',
     ].join(' · ');
 
-String ndtGroupStatusText(NdtGroup g, {required bool en}) =>
-    switch (g.status) {
+String ndtGroupStatusText(NdtGroup g, {required bool en}) => switch (g.status) {
       NdtGroupStatus.complete => en ? 'complete' : 'kompletne',
       NdtGroupStatus.missing => [
-          if (g.missing > 0) en ? '${g.missing} missing' : 'brakuje ${g.missing}',
+          if (g.missing > 0)
+            en ? '${g.missing} missing' : 'brakuje ${g.missing}',
           if (g.progressive > 0)
             en
                 ? '${g.progressive} additional (§341.3.4)'
@@ -1359,14 +1356,15 @@ String ndtGroupStatusText(NdtGroup g, {required bool en}) =>
       NdtGroupStatus.repairsOpen => en
           ? 'open repairs (${g.openRepairs})'
           : 'naprawy otwarte (${g.openRepairs})',
-      NdtGroupStatus.unassigned => en
-          ? 'unassigned — no welder'
-          : 'nieprzypisane — brak spawacza',
+      NdtGroupStatus.unassigned =>
+        en ? 'unassigned — no welder' : 'nieprzypisane — brak spawacza',
     };
 
 String ndtVerdictText(NdtLine l, {required bool en}) => l.ready
     ? (en ? 'Ready for the pressure test' : 'Gotowa do próby ciśnieniowej')
-    : (en ? 'Not ready for the pressure test' : 'Niegotowa do próby ciśnieniowej');
+    : (en
+        ? 'Not ready for the pressure test'
+        : 'Niegotowa do próby ciśnieniowej');
 
 /// „12 spoin · grupy kompletne 3/4 · brakuje 1".
 String ndtLineNumbers(NdtLine l, {required bool en}) => [
@@ -1421,14 +1419,16 @@ String ndtBlockerText(NdtBlocker b, NdtLine l, {required bool en}) {
     NdtBlocker.incompleteGroups => en
         ? 'Incomplete groups: $n of ${l.groups.length}'
         : 'Grupy niekompletne: $n z ${l.groups.length}',
-    NdtBlocker.missing => en
-        ? 'Examinations missing: $n'
-        : 'Brakuje badań: $n',
+    NdtBlocker.missing => en ? 'Examinations missing: $n' : 'Brakuje badań: $n',
     NdtBlocker.progressive => en
         ? 'Additional examinations due (B31.3 §341.3.4): $n'
         : 'Dodatkowe badania do wykonania (B31.3 §341.3.4): $n',
   };
 }
+
+String ndtReadinessScope({required bool en}) => en
+    ? 'Only logged NDT results and selected rules are checked. Obtain separate approval for the pressure test.'
+    : 'Ocena obejmuje tylko wyniki NDT w dzienniku i wybrane reguły. Dopuszczenie do próby wymaga osobnego potwierdzenia.';
 
 String ndtIssueText(NdtWeldIssue i, {required bool en}) => switch (i) {
       NdtWeldIssue.noWelder => en ? 'no welder' : 'bez spawacza',
@@ -1443,7 +1443,7 @@ String ndtIssueText(NdtWeldIssue i, {required bool en}) => switch (i) {
 /// „W-3 · L-12 · JK-12 · BW — bez spawacza, poza regułami" (ekran, tekst,
 /// PDF).
 String ndtIssueLine(NdtIssueWeld i, {required bool en}) =>
-    '${ndtWeldLabel(i.weld, en: en)} — '
+    '${ndtWeldLabel(i.weld, en: en, omitMissing: true)} — '
     '${i.issues.map((x) => ndtIssueText(x, en: en)).join(', ')}';
 
 /// Grupa, której brakuje badań, a nie ma spoin do wybrania.
@@ -1487,14 +1487,17 @@ List<String> ndtLineNotes(NdtLine l, {required bool en}) => [
     ];
 
 /// „W-3 · L-12 · ISO-1201 · JK-12/AB-03 · BW".
-String ndtWeldLabel(WeldEntry e, {required bool en}) {
+String ndtWeldLabel(WeldEntry e, {required bool en, bool omitMissing = false}) {
   final line = weldLineKey(e).trim();
   final iso = e.isoDrawing.trim();
   return [
     e.weldNo.trim().isEmpty ? '?' : e.weldNo.trim(),
-    ndtLineName(line, en: en),
+    if (!omitMissing || line.isNotEmpty) ndtLineName(line, en: en),
     if (iso.isNotEmpty && iso.toLowerCase() != line.toLowerCase()) iso,
-    e.stamps.isEmpty ? (en ? 'no welder' : 'bez spawacza') : e.stamps.join('/'),
+    if (!omitMissing || e.stamps.isNotEmpty)
+      e.stamps.isEmpty
+          ? (en ? 'no welder' : 'bez spawacza')
+          : e.stamps.join('/'),
     if (ndtJointOf(e) != null) ndtJointOf(e)!,
   ].join(' · ');
 }
@@ -1635,9 +1638,7 @@ String buildNdtOrderText(NdtOrderReport r, {required bool en}) {
   if (toOrder.isEmpty) {
     b
       ..writeln()
-      ..writeln(en
-          ? 'Nothing new to order.'
-          : 'Nic nowego do zlecenia.');
+      ..writeln(en ? 'Nothing new to order.' : 'Nic nowego do zlecenia.');
   }
 
   final ordered = plan.ordered;
@@ -1676,7 +1677,8 @@ String buildNdtOrderText(NdtOrderReport r, {required bool en}) {
           ? 'Ready for the pressure test: ${plan.readyLines} of '
               '${plan.lines.length} lines'
           : 'Gotowe do próby ciśnieniowej: ${plan.readyLines} z '
-              '${plan.lines.length} linii');
+              '${plan.lines.length} linii')
+      ..writeln(ndtReadinessScope(en: en));
     for (final l in plan.lines) {
       final why = l.ready
           ? ''

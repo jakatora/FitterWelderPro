@@ -128,9 +128,11 @@ class NdtPlanExport {
         );
 
     pw.Widget table(List<String> headers, List<List<String>> rows,
-            {Set<int> rightAligned = const {},
+            {Map<int, pw.TableColumnWidth>? widths,
+            Set<int> rightAligned = const {},
             List<PdfColor?> fills = const []}) =>
         pw.Table(
+          columnWidths: widths,
           border: pw.TableBorder.all(color: _kRule, width: 0.5),
           children: [
             pw.TableRow(
@@ -274,6 +276,8 @@ class NdtPlanExport {
                   '${plan.lines.length} lines'
               : 'Gotowość do próby ciśnieniowej — ${plan.readyLines} z '
                   '${plan.lines.length} linii'),
+          text(ndtReadinessScope(en: en), size: 8, color: _kInkMuted),
+          pw.SizedBox(height: 4),
           table(
             [
               en ? 'Line' : 'Linia',
@@ -294,6 +298,12 @@ class NdtPlanExport {
                   ].join('; '),
                 ]
             ],
+            widths: const {
+              0: pw.FlexColumnWidth(1.0),
+              1: pw.FlexColumnWidth(2),
+              2: pw.FlexColumnWidth(2.4),
+              3: pw.FlexColumnWidth(3.6)
+            },
             fills: [
               for (final l in plan.lines) l.ready ? _kPassFill : _kWarnFill
             ],

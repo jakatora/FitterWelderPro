@@ -6,6 +6,7 @@
 // ferrite_pmi_edit_page.dart.
 
 import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/workshop_calculation.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -256,18 +257,23 @@ class _FerritePmiPageState extends State<_FerritePmiBody> {
     final en = context.language == AppLanguage.en;
     final items = _items;
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(context.tr(pl: 'Ferryt i PMI', en: 'Ferrite and PMI')),
       ),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         key: const ValueKey('fp-list'),
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
           if (items != null && items.length >= FerritePmiStore.warnAt)
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('fp-store-warn'),
-              color: items.length >= FerritePmiStore.maxEntries ? kFail : kWarn,
+              color: items.length >= FerritePmiStore.maxEntries
+                  ? context.calcFail
+                  : context.calcWarn,
               icon: Icons.inventory_2_outlined,
               text: context.tr(
                 pl: 'Historia: ${items.length}/${FerritePmiStore.maxEntries} '
@@ -280,8 +286,9 @@ class _FerritePmiPageState extends State<_FerritePmiBody> {
             ),
           if (_damage != null)
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('fp-load-damaged'),
-              color: kFail,
+              color: context.calcFail,
               icon: Icons.report_gmailerrorred_outlined,
               text: _damage!.readFailed
                   ? context.tr(
@@ -318,10 +325,12 @@ class _FerritePmiPageState extends State<_FerritePmiBody> {
                                   'kept separately: ${_damage!.recoveredProtocols}.'),
             ),
           QuoteNotice(
+            adaptToDark: true,
             icon: Icons.gavel_outlined,
             text: ferritePmiDisclaimer(en: en),
           ),
           QuoteSection(
+            adaptToDark: true,
             title: context.tr(pl: 'Nowy pomiar', en: 'New test'),
             subtitle: context.tr(
               pl: 'Ferryt: odczyty ferrytomierza w wielu miejscach wobec '
@@ -343,6 +352,7 @@ class _FerritePmiPageState extends State<_FerritePmiBody> {
             ],
           ),
           QuoteSection(
+            adaptToDark: true,
             title: context.tr(
                 pl: 'Historia (${items?.length ?? 0})',
                 en: 'History (${items?.length ?? 0})'),
@@ -362,7 +372,7 @@ class _FerritePmiPageState extends State<_FerritePmiBody> {
                           pl: 'Brak zapisanych protokołów.',
                           en: 'No saved records yet.'),
                   key: const ValueKey('fp-empty'),
-                  style: const TextStyle(color: kTextSec, fontSize: 13.5),
+                  style: TextStyle(color: context.calcTextSec, fontSize: 13.5),
                 )
               else
                 for (final (i, p) in items.indexed)
@@ -388,16 +398,19 @@ class _FerritePmiPageState extends State<_FerritePmiBody> {
 
 /// Kolor werdyktu: zielony tylko „w zakresie” / „zgodny”, czerwony tylko
 /// „poza” / „niezgodny”, reszta — ostrzegawczy (nigdy zielony).
-Color ferriteVerdictColor(FerriteVerdict v) => switch (v) {
-      FerriteVerdict.pass => kPass,
-      FerriteVerdict.fail => kFail,
-      FerriteVerdict.none => kWarn,
+Color ferriteVerdictColor(BuildContext context, FerriteVerdict v) =>
+    switch (v) {
+      FerriteVerdict.pass => context.calcPass,
+      FerriteVerdict.fail => context.calcFail,
+      FerriteVerdict.none => context.calcWarn,
     };
 
-Color pmiVerdictColor(PmiVerdict v) => switch (v) {
-      PmiVerdict.conforming || PmiVerdict.conformingNoCarbon => kPass,
-      PmiVerdict.nonConforming => kFail,
-      PmiVerdict.toVerify || PmiVerdict.none => kWarn,
+Color pmiVerdictColor(BuildContext context, PmiVerdict v) => switch (v) {
+      PmiVerdict.conforming ||
+      PmiVerdict.conformingNoCarbon =>
+        context.calcPass,
+      PmiVerdict.nonConforming => context.calcFail,
+      PmiVerdict.toVerify || PmiVerdict.none => context.calcWarn,
     };
 
 class _HistoryTile extends StatelessWidget {
@@ -423,13 +436,13 @@ class _HistoryTile extends StatelessWidget {
     final p = protocol;
     final lines = <(String, Color)>[];
     if (p.incomplete) {
-      lines.add((ferritePmiIncompleteText(p, en: en), kWarn));
+      lines.add((ferritePmiIncompleteText(p, en: en), context.calcWarn));
     }
     if (p.hasFerrite) {
       final v = p.ferriteVerdict;
       lines.add((
         '${en ? 'Ferrite' : 'Ferryt'}: ${ferriteVerdictLabel(v, en: en)}',
-        ferriteVerdictColor(v),
+        ferriteVerdictColor(context, v),
       ));
     }
     for (final item in p.filledPmi) {
@@ -439,21 +452,21 @@ class _HistoryTile extends StatelessWidget {
           : (r.grade?.title ?? 'PMI');
       lines.add((
         'PMI $what: ${pmiVerdictLabel(r.verdict, en: en)}',
-        pmiVerdictColor(r.verdict)
+        pmiVerdictColor(context, r.verdict)
       ));
     }
-    final worst = lines.any((l) => l.$2 == kFail)
-        ? kFail
-        : lines.isNotEmpty && lines.every((l) => l.$2 == kPass)
-            ? kPass
-            : kWarn;
+    final worst = lines.any((l) => l.$2 == context.calcFail)
+        ? context.calcFail
+        : lines.isNotEmpty && lines.every((l) => l.$2 == context.calcPass)
+            ? context.calcPass
+            : context.calcWarn;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
-        color: kBg,
+        color: context.calcBg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
-          side: const BorderSide(color: kBorder),
+          side: BorderSide(color: context.calcBorder),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -466,9 +479,9 @@ class _HistoryTile extends StatelessWidget {
               child: Row(
                 children: [
                   Icon(
-                    worst == kPass
+                    worst == context.calcPass
                         ? Icons.check_circle_outline
-                        : worst == kFail
+                        : worst == context.calcFail
                             ? Icons.cancel_outlined
                             : Icons.help_outline,
                     color: worst,
@@ -482,14 +495,14 @@ class _HistoryTile extends StatelessWidget {
                         Text(title,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                color: kText,
+                            style: TextStyle(
+                                color: context.calcText,
                                 fontSize: 15,
                                 fontWeight: FontWeight.w700)),
                         const SizedBox(height: 2),
                         Text(p.date,
-                            style: const TextStyle(
-                                color: kTextSec, fontSize: 12.5)),
+                            style: TextStyle(
+                                color: context.calcTextSec, fontSize: 12.5)),
                         for (final (j, (text, color)) in lines.indexed)
                           Text(text,
                               key: ValueKey('fp-item-$index-line-$j'),
@@ -505,7 +518,7 @@ class _HistoryTile extends StatelessWidget {
                   PopupMenuButton<_ItemAction>(
                     key: ValueKey('fp-menu-$index'),
                     tooltip: en ? 'More' : 'Więcej',
-                    icon: const Icon(Icons.more_vert, color: kTextSec),
+                    icon: Icon(Icons.more_vert, color: context.calcTextSec),
                     onSelected: onAction,
                     itemBuilder: (_) => [
                       PopupMenuItem(

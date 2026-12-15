@@ -6,6 +6,7 @@
 // Logika werdyktów: lib/domain/ferrite_pmi/ (testy w test/domain/ferrite_pmi).
 
 import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/workshop_calculation.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -221,11 +222,14 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
 
   // ── Widżety pomocnicze ─────────────────────────────────────────────────
 
-  Widget _caption(String text, {Key? key, Color color = kTextMut}) => Padding(
+  Widget _caption(String text, {Key? key, Color? color}) => Padding(
         key: key,
         padding: const EdgeInsets.only(top: 6),
         child: Text(text,
-            style: TextStyle(fontSize: 12, color: color, height: 1.35)),
+            style: TextStyle(
+                fontSize: 12,
+                color: color ?? context.calcTextMut,
+                height: 1.35)),
       );
 
   Widget _chips<T>({
@@ -266,10 +270,10 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
     required List<Widget> children,
   }) =>
       Material(
-        color: kBg,
+        color: context.calcBg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
-          side: const BorderSide(color: kBorder),
+          side: BorderSide(color: context.calcBorder),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -287,7 +291,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
                       children: children,
                     ),
                   ),
-                  const Icon(Icons.expand_more, color: kTextSec),
+                  Icon(Icons.expand_more, color: context.calcTextSec),
                 ],
               ),
             ),
@@ -300,9 +304,14 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(context.tr(pl: 'Ferryt i PMI', en: 'Ferrite and PMI')),
         actions: [
+          CalculationReportButton(
+              session: _session,
+              reportBuilder: () =>
+                  ferritePmiProtocolText(_p, en: _en, now: widget.now())),
           IconButton(
             key: const ValueKey('fp-share-bar'),
             tooltip: context.tr(pl: 'Udostępnij tekst', en: 'Share text'),
@@ -311,7 +320,8 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
           ),
         ],
       ),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         key: const ValueKey('fp-edit-list'),
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -319,6 +329,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
           _header(),
           if (_p.incomplete) ...[
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('fp-incomplete'),
               icon: Icons.warning_amber_outlined,
               text: ferritePmiIncompleteText(_p, en: _en),
@@ -375,6 +386,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
           const SizedBox(height: 12),
           _sourcesSection(),
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('fp-disclaimer'),
             icon: Icons.gavel_outlined,
             text: ferritePmiDisclaimer(en: _en),
@@ -424,6 +436,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
 
   Widget _header() {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Protokół', en: 'Record'),
       children: [
         Row(
@@ -431,7 +444,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
             Expanded(
               child: Text(
                 '${context.tr(pl: 'Data', en: 'Date')}: ${_p.date}',
-                style: const TextStyle(color: kText, fontSize: 14),
+                style: TextStyle(color: context.calcText, fontSize: 14),
               ),
             ),
             TextButton.icon(
@@ -487,6 +500,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
 
   Widget _notesSection() {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Uwagi', en: 'Notes'),
       children: [
         FieldCaption(
@@ -506,6 +520,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
 
   Widget _sourcesSection() {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Źródła i wartości', en: 'Sources and values'),
       children: [
         Theme(
@@ -515,14 +530,16 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
             tilePadding: EdgeInsets.zero,
             minTileHeight: kMinTapTarget,
             title: Text(context.tr(pl: 'Pokaż źródła', en: 'Show sources'),
-                style: const TextStyle(fontSize: 14, color: kText)),
+                style: TextStyle(fontSize: 14, color: context.calcText)),
             children: [
               for (final s in kFerritePmiSources)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Text('• ${s.label(en: _en)}',
-                      style: const TextStyle(
-                          fontSize: 12, color: kTextSec, height: 1.35)),
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: context.calcTextSec,
+                          height: 1.35)),
                 ),
             ],
           ),
@@ -562,7 +579,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
                 minVerticalPadding: 10,
                 title: Text(title),
                 subtitle: Text(subtitle,
-                    style: const TextStyle(fontSize: 12, color: kTextMut)),
+                    style: TextStyle(fontSize: 12, color: context.calcTextMut)),
                 onTap: () => Navigator.of(ctx).pop(id),
               );
           return ConstrainedBox(
@@ -598,11 +615,11 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
                         child: Text(
                             '${_groupTitle(g).toUpperCase()} — '
                             '${context.tr(pl: 'TYPOWE', en: 'TYPICAL')}',
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w800,
                                 letterSpacing: 1.0,
-                                color: kTextSec)),
+                                color: context.calcTextSec)),
                       ),
                       for (final p in kFerritePresets)
                         if (p.group == g)
@@ -634,6 +651,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
 
     return [
       QuoteSection(
+        adaptToDark: true,
         title: context.tr(
             pl: 'Wymagany zakres (specyfikacja)',
             en: 'Required range (specification)'),
@@ -652,24 +670,27 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
                             pl: 'Ze specyfikacji projektu',
                             en: 'From the project specification')
                         : preset.title(en: _en),
-                style: const TextStyle(
-                    fontSize: 14, fontWeight: FontWeight.w600, color: kText),
+                style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: context.calcText),
               ),
               if (req != null && req.isValid)
                 Text(req.text(en: _en),
                     key: const ValueKey('fp-req-text'),
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w800,
-                        color: kArc)),
+                        color: context.calcArc)),
               if (preset != null)
                 Text(preset.source(en: _en),
-                    style: const TextStyle(fontSize: 12, color: kTextMut)),
+                    style: TextStyle(fontSize: 12, color: context.calcTextMut)),
             ],
           ),
           if (preset != null) ...[
             const SizedBox(height: 8),
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('fp-preset-typical'),
               icon: Icons.info_outline,
               text: [
@@ -713,7 +734,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
             ),
             const SizedBox(height: 8),
             Text(context.tr(pl: 'Jednostka wymagania', en: 'Requirement unit'),
-                style: const TextStyle(color: kTextSec, fontSize: 13)),
+                style: TextStyle(color: context.calcTextSec, fontSize: 13)),
             const SizedBox(height: 4),
             _chips<FerriteUnit>(
               values: FerriteUnit.values,
@@ -727,11 +748,12 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
                   ferriteNoVerdictText(FerriteNoVerdict.invalidRequirement,
                       en: _en),
                   key: const ValueKey('fp-req-invalid'),
-                  color: kFail),
+                  color: context.calcFail),
           ],
         ],
       ),
       QuoteSection(
+        adaptToDark: true,
         title: context.tr(
             pl: 'Ferrytomierz i reguła oceny', en: 'Instrument and rule'),
         children: [
@@ -739,7 +761,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
               context.tr(
                   pl: 'Jednostka odczytów (wyświetlacz przyrządu)',
                   en: 'Reading unit (instrument display)'),
-              style: const TextStyle(color: kTextSec, fontSize: 13)),
+              style: TextStyle(color: context.calcTextSec, fontSize: 13)),
           const SizedBox(height: 4),
           _chips<FerriteUnit>(
             values: FerriteUnit.values,
@@ -751,8 +773,9 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
           if (mismatch) ...[
             const SizedBox(height: 8),
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('fp-unit-mismatch'),
-              color: kFail,
+              color: context.calcFail,
               icon: Icons.block,
               text: context.tr(
                   pl: 'BRAK WERDYKTU: odczyty w ${_p.readingUnit.symbol}, '
@@ -771,7 +794,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
               key: const ValueKey('fp-fn-note')),
           const SizedBox(height: 12),
           Text(context.tr(pl: 'Reguła oceny', en: 'Acceptance rule'),
-              style: const TextStyle(color: kTextSec, fontSize: 13)),
+              style: TextStyle(color: context.calcTextSec, fontSize: 13)),
           const SizedBox(height: 4),
           _chips<FerriteRule>(
             values: FerriteRule.values,
@@ -799,14 +822,14 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
               onChanged: (v) => _set((p) => p.copyWith(minCount: v)),
               decoration: _dec(
                 fieldLabel,
-                error:
-                    ferriteEffectiveMinCount(
+                error: ferriteEffectiveMinCount(
                           _count.text,
                           rule: _p.rule,
                           preset: preset,
                         ) ==
                         null
-                    ? ferriteNoVerdictText(FerriteNoVerdict.invalidCount, en: _en)
+                    ? ferriteNoVerdictText(FerriteNoVerdict.invalidCount,
+                        en: _en)
                     : null,
               ),
             ),
@@ -820,7 +843,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
                         'readings per location — the field can only raise '
                         'it.'),
                 key: const ValueKey('fp-preset-min-readings'),
-                color: kWarn),
+                color: context.calcWarn),
           _caption(_p.rule == FerriteRule.average
               ? context.tr(
                   pl: 'Średnia ze wszystkich odczytów miejsca; mniej odczytów '
@@ -836,6 +859,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
         ],
       ),
       QuoteSection(
+        adaptToDark: true,
         title: context.tr(pl: 'Odczyty', en: 'Readings'),
         subtitle: context.tr(
             pl: 'Odczyty porównywane tak, jak wpisano — bez zaokrąglania. '
@@ -850,7 +874,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
                 en: 'No locations — add one below.')),
           const SizedBox(height: 4),
           Text(context.tr(pl: 'Dodaj miejsce', en: 'Add location'),
-              style: const TextStyle(color: kTextSec, fontSize: 13)),
+              style: TextStyle(color: context.calcTextSec, fontSize: 13)),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
@@ -872,12 +896,14 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
         ],
       ),
       QuoteSection(
+        adaptToDark: true,
         title: context.tr(pl: 'Wynik ferrytu', en: 'Ferrite result'),
         children: [
           KeyedSubtree(
             key: ValueKey('fp-ferrite-verdict-${overall.name}'),
             child: QuoteNotice(
-              color: ferriteVerdictColor(overall),
+              adaptToDark: true,
+              color: ferriteVerdictColor(context, overall),
               icon: switch (overall) {
                 FerriteVerdict.pass => Icons.check_circle_outline,
                 FerriteVerdict.fail => Icons.error_outline,
@@ -915,9 +941,8 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
     final t = input.text.trim();
     if (t.isEmpty) return;
     if (parseFerriteReading(t, _p.readingUnit) == null) {
-      setState(() => _siteInputError[site.id] = context.tr(
-          pl: 'Nieczytelna liczba albo poza skalą (0–100 %)',
-          en: 'Unreadable number or off the scale (0–100 %)'));
+      setState(() =>
+          _siteInputError[site.id] = _readingError(context, _p.readingUnit));
       return;
     }
     _siteInputError[site.id] = null;
@@ -928,47 +953,46 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
   Future<void> _readingMenu(FerriteSite site, int j) async {
     if (!_session.isCurrent) return;
     final v = site.readings[j];
-    final del = await showDialog<bool>(
+    final unit = _p.readingUnit;
+    final result = await showDialog<String>(
       context: context,
       builder: (_) => LocalRecordScope(
         originSession: _session,
         restartOnAccountChange: false,
-        builder: (ctx, __) => AlertDialog(
-          title: Text(context.tr(pl: 'Odczyt $v', en: 'Reading $v')),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: Text(context.tr(pl: 'Anuluj', en: 'Cancel')),
-            ),
-            FilledButton(
-              key: const ValueKey('fp-reading-delete'),
-              style: FilledButton.styleFrom(
-                  backgroundColor: kFail, foregroundColor: Colors.white),
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(context.tr(pl: 'Usuń odczyt', en: 'Delete reading')),
-            ),
-          ],
-        ),
+        builder: (ctx, __) => _EditReading(value: v, unit: unit),
       ),
     );
-    if (del != true || !mounted || !_session.isCurrent) return;
+    if (result == null ||
+        result == v ||
+        !mounted ||
+        !_session.isCurrent ||
+        unit != _p.readingUnit) {
+      return;
+    }
     _updateSite(site.id, (s) {
+      if (j >= s.readings.length || s.readings[j] != v) return s;
       final list = [...s.readings];
-      if (j < list.length && list[j] == v) list.removeAt(j);
+      if (result.isEmpty) {
+        list.removeAt(j);
+      } else {
+        list[j] = result;
+      }
       return s.copyWith(readings: list);
     });
   }
 
   Widget _siteCard(int i, FerriteSiteResult r, FerriteRequirement? req) {
     final site = r.site;
-    final color = site.isBlank ? kBorder : ferriteVerdictColor(r.verdict);
+    final color = site.isBlank
+        ? context.calcBorder
+        : ferriteVerdictColor(context, r.verdict);
     final label = _ctl(_siteLabel, site.id, site.label);
     final input = _ctl(_siteInput, site.id, '');
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
         key: ValueKey('fp-site-$i'),
-        color: kBg,
+        color: context.calcBg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
           side: BorderSide(color: color.withValues(alpha: 0.55)),
@@ -983,10 +1007,10 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
                   Expanded(
                     child: Text(
                       '${i + 1}. ${site.location.label(en: _en)}',
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 14.5,
                           fontWeight: FontWeight.w700,
-                          color: kText),
+                          color: context.calcText),
                     ),
                   ),
                   IconButton(
@@ -994,7 +1018,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
                     tooltip:
                         context.tr(pl: 'Usuń miejsce', en: 'Remove location'),
                     icon: const Icon(Icons.delete_outline),
-                    color: kTextSec,
+                    color: context.calcTextSec,
                     onPressed: () => _set((p) => p.copyWith(sites: [
                           for (final s in p.sites)
                             if (s.id != site.id) s,
@@ -1021,7 +1045,8 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
                   builder: (fieldLabel, _) => TextField(
                     key: ValueKey('fp-site-$i-label'),
                     controller: label,
-                    onChanged: (v) => _updateSite(site.id, (s) => s.copyWith(label: v)),
+                    onChanged: (v) =>
+                        _updateSite(site.id, (s) => s.copyWith(label: v)),
                     decoration: _dec(fieldLabel),
                   ),
                 ),
@@ -1088,7 +1113,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
                     key: ValueKey('fp-site-$i-status'),
                     style: TextStyle(
                         fontSize: 13,
-                        color: site.isBlank ? kTextSec : color,
+                        color: site.isBlank ? context.calcTextSec : color,
                         fontWeight: FontWeight.w700,
                         height: 1.35),
                   ),
@@ -1106,10 +1131,12 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
     final v = j < r.values.length ? r.values[j] : null;
     final status = j < r.statuses.length ? r.statuses[j] : null;
     final color = switch (status) {
-      FerriteReadingStatus.inRange => kPass,
-      FerriteReadingStatus.below || FerriteReadingStatus.above => kFail,
-      FerriteReadingStatus.invalid => kWarn,
-      null => kTextSec,
+      FerriteReadingStatus.inRange => context.calcPass,
+      FerriteReadingStatus.below ||
+      FerriteReadingStatus.above =>
+        context.calcFail,
+      FerriteReadingStatus.invalid => context.calcWarn,
+      null => context.calcTextSec,
     };
     final mark = switch (status) {
       FerriteReadingStatus.below => ' ↓',
@@ -1125,6 +1152,8 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
         '${v == null ? raw : ferriteRawText(raw, en: _en)}$mark',
         style: TextStyle(color: color, fontWeight: FontWeight.w700),
       ),
+      tooltip: context.tr(
+          pl: 'Popraw lub usuń odczyt', en: 'Edit or remove reading'),
       onPressed: () => _readingMenu(site, j),
     );
   }
@@ -1170,11 +1199,11 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
                     child: Text(_familyTitle(f).toUpperCase(),
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w800,
                             letterSpacing: 1.0,
-                            color: kTextSec)),
+                            color: context.calcTextSec)),
                   ),
                   for (final g in kPmiGrades)
                     if (g.family == f)
@@ -1186,8 +1215,8 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
                         title: Text(g.title),
                         subtitle: Text(
                             g.specs.map((s) => s.standard).join(' · '),
-                            style:
-                                const TextStyle(fontSize: 12, color: kTextMut)),
+                            style: TextStyle(
+                                fontSize: 12, color: context.calcTextMut)),
                         onTap: () => Navigator.of(ctx).pop(g.id),
                       ),
                 ],
@@ -1204,8 +1233,9 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
   List<Widget> _pmi() {
     return [
       QuoteNotice(
+        adaptToDark: true,
         key: const ValueKey('fp-xrf-carbon'),
-        color: kWarn,
+        color: context.calcWarn,
         icon: Icons.warning_amber_outlined,
         text: pmiCarbonNote(en: _en),
       ),
@@ -1233,13 +1263,14 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
     final near = pmiNearestText(item, en: _en);
     final checks = {for (final c in r.checks) c.element: c};
     return QuoteSection(
+      adaptToDark: true,
       key: ValueKey('fp-pmi-$i'),
       title: '${context.tr(pl: 'Pozycja', en: 'Item')} ${i + 1}',
       trailing: IconButton(
         key: ValueKey('fp-pmi-$i-del'),
         tooltip: context.tr(pl: 'Usuń pozycję', en: 'Remove item'),
         icon: const Icon(Icons.delete_outline),
-        color: kTextSec,
+        color: context.calcTextSec,
         onPressed: () => _set((p) => p.copyWith(pmi: [
               for (final e in p.pmi)
                 if (e.id != item.id) e,
@@ -1273,18 +1304,20 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
                           pl: 'Nieznany gatunek „${item.gradeId}”',
                           en: 'Unknown grade “${item.gradeId}”'))
                   : g.title,
-              style: const TextStyle(
-                  fontSize: 14, fontWeight: FontWeight.w700, color: kText),
+              style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: context.calcText),
             ),
             if (spec != null)
               Text('${spec.designation} — ${spec.standard}',
-                  style: const TextStyle(fontSize: 12, color: kTextMut)),
+                  style: TextStyle(fontSize: 12, color: context.calcTextMut)),
           ],
         ),
         if (g != null && g.specs.length > 1) ...[
           const SizedBox(height: 8),
           Text(context.tr(pl: 'Ocena wg normy', en: 'Judge per standard'),
-              style: const TextStyle(color: kTextSec, fontSize: 13)),
+              style: TextStyle(color: context.calcTextSec, fontSize: 13)),
           const SizedBox(height: 4),
           _chips<String>(
             values: [for (final s in g.specs) s.key],
@@ -1302,7 +1335,7 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
                       'wybierz normę.',
                   en: 'The saved standard variant “${item.specKey}” does not '
                       'exist — pick the standard.'),
-              color: kFail),
+              color: context.calcFail),
         if (g != null && g.note(en: _en).isNotEmpty)
           _caption(g.note(en: _en), key: ValueKey('fp-pmi-$i-note')),
         if (spec != null) _caption(spec.source(en: _en)),
@@ -1313,7 +1346,8 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
         KeyedSubtree(
           key: ValueKey('fp-pmi-$i-verdict-${r.verdict.name}'),
           child: QuoteNotice(
-            color: pmiVerdictColor(r.verdict),
+            adaptToDark: true,
+            color: pmiVerdictColor(context, r.verdict),
             icon: switch (r.verdict) {
               PmiVerdict.conforming ||
               PmiVerdict.conformingNoCarbon =>
@@ -1340,7 +1374,8 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
           ),
         ),
         if (near != null)
-          _caption(near, key: ValueKey('fp-pmi-$i-nearest'), color: kTextSec),
+          _caption(near,
+              key: ValueKey('fp-pmi-$i-nearest'), color: context.calcTextSec),
       ],
     );
   }
@@ -1365,13 +1400,13 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
       }
     }
     final (Color color, String status) = check == null
-        ? (kTextSec, '')
+        ? (context.calcTextSec, '')
         : (
             switch (check.status) {
-              PmiElementStatus.inRange => kPass,
-              PmiElementStatus.outOfRange => kFail,
-              PmiElementStatus.notSpecified => kTextSec,
-              _ => kWarn,
+              PmiElementStatus.inRange => context.calcPass,
+              PmiElementStatus.outOfRange => context.calcFail,
+              PmiElementStatus.notSpecified => context.calcTextSec,
+              _ => context.calcWarn,
             },
             g == null
                 ? pmiElementStatusLabel(check.status, en: _en)
@@ -1387,8 +1422,10 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
             TextSpan(children: [
               TextSpan(
                   text: e.symbol,
-                  style: const TextStyle(
-                      fontWeight: FontWeight.w800, color: kText, fontSize: 14)),
+                  style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: context.calcText,
+                      fontSize: 14)),
               if (key || control)
                 TextSpan(
                     text: key
@@ -1396,14 +1433,14 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
                         : context.tr(
                             pl: '  kontrolny (spoza składu)',
                             en: '  control (not in the grade)'),
-                    style: const TextStyle(
-                        color: kArc,
+                    style: TextStyle(
+                        color: context.calcArc,
                         fontSize: 12,
                         fontWeight: FontWeight.w700)),
               if (ranges.isNotEmpty)
                 TextSpan(
                     text: '\n${ranges.join('\n')}',
-                    style: const TextStyle(fontSize: 12, color: kTextMut)),
+                    style: TextStyle(fontSize: 12, color: context.calcTextMut)),
             ]),
           ),
           const SizedBox(height: 4),
@@ -1439,7 +1476,8 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
                     inputFormatters: numberInputFormatters(),
                     onChanged: (v) => _updatePmi(
                       item.id,
-                      (it) => it.copyWith(uncertainty: {...it.uncertainty, e: v}),
+                      (it) =>
+                          it.copyWith(uncertainty: {...it.uncertainty, e: v}),
                     ),
                     decoration: _dec(fieldLabel),
                   ),
@@ -1462,3 +1500,71 @@ class _FerritePmiEditPageState extends State<FerritePmiEditPage> {
     );
   }
 }
+
+class _EditReading extends StatefulWidget {
+  const _EditReading({required this.value, required this.unit});
+  final String value;
+  final FerriteUnit unit;
+  @override
+  State<_EditReading> createState() => _EditReadingState();
+}
+
+class _EditReadingState extends State<_EditReading> {
+  late String _text = widget.value;
+  @override
+  Widget build(BuildContext context) {
+    final value = _text.trim();
+    final valid = parseFerriteReading(value, widget.unit) != null;
+    return AlertDialog(
+      scrollable: true,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      title: Text(context.tr(
+          pl: 'Odczyt ${widget.value}', en: 'Reading ${widget.value}')),
+      content: TextFormField(
+        key: const ValueKey('fp-reading-edit'),
+        initialValue: widget.value,
+        keyboardType: numberKeyboard(),
+        onChanged: (v) => setState(() => _text = v),
+        onFieldSubmitted: (v) {
+          if (parseFerriteReading(v.trim(), widget.unit) != null) {
+            Navigator.pop(context, v.trim());
+          }
+        },
+        decoration: InputDecoration(
+          labelText: context.tr(pl: 'Popraw odczyt', en: 'Correct reading'),
+          suffixText: widget.unit.symbol,
+          errorMaxLines: 3,
+          errorText: valid ? null : _readingError(context, widget.unit),
+          border: const OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('fp-reading-delete'),
+          style: TextButton.styleFrom(foregroundColor: context.calcFail),
+          onPressed: () => Navigator.pop(context, ''),
+          child: Text(context.tr(pl: 'Usuń odczyt', en: 'Delete reading')),
+        ),
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(context.tr(pl: 'Anuluj', en: 'Cancel'))),
+        FilledButton(
+          key: const ValueKey('fp-reading-save'),
+          onPressed: valid && value != widget.value
+              ? () => Navigator.pop(context, value)
+              : null,
+          child: Text(context.tr(pl: 'Zapisz', en: 'Save')),
+        )
+      ],
+    );
+  }
+}
+
+String _readingError(BuildContext context, FerriteUnit unit) =>
+    unit == FerriteUnit.fn
+        ? context.tr(
+            pl: 'Wpisz liczbę FN większą lub równą 0.',
+            en: 'Enter an FN value of 0 or above.')
+        : context.tr(
+            pl: 'Nieczytelna liczba albo poza skalą (0–100 %)',
+            en: 'Unreadable number or off the scale (0–100 %)');

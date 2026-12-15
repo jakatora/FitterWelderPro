@@ -14,6 +14,7 @@
 // lib/domain/defects/defect_advice.dart.
 
 import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/workshop_calculation.dart';
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -41,7 +42,6 @@ class WeldDefectsPage extends StatefulWidget {
 }
 
 class _WeldDefectsPageState extends State<WeldDefectsPage> {
-
   final _search = TextEditingController();
   final _processKey = GlobalKey();
   final _resultKey = GlobalKey();
@@ -53,6 +53,11 @@ class _WeldDefectsPageState extends State<WeldDefectsPage> {
 
   /// Odhaczone punkty „przed następnym ściegiem” — tylko w pamięci ekranu.
   final Set<String> _checked = {};
+  bool _remaining = false;
+  void _clearChecks() {
+    _checked.clear();
+    _remaining = false;
+  }
 
   @override
   void initState() {
@@ -78,7 +83,7 @@ class _WeldDefectsPageState extends State<WeldDefectsPage> {
     FocusScope.of(context).unfocus();
     setState(() {
       _defectId = d.id;
-      _checked.clear();
+      _clearChecks();
       // Proces zostaje, jeśli wada go dotyczy; jedyny proces wybieramy sami.
       if (_process != null && !d.processes.contains(_process)) {
         _process = null;
@@ -88,7 +93,6 @@ class _WeldDefectsPageState extends State<WeldDefectsPage> {
       }
       _fixMaterial();
     });
-    _search.clear();
     _scrollTo(_processKey);
   }
 
@@ -96,15 +100,15 @@ class _WeldDefectsPageState extends State<WeldDefectsPage> {
     Haptic.tap();
     setState(() {
       _defectId = null;
-      _checked.clear();
+      _clearChecks();
     });
   }
 
   void _pickProcess(DefectProcess p) {
     Haptic.tap();
     setState(() {
+      if (_process != p) _clearChecks();
       _process = p;
-      _checked.clear();
       _fixMaterial();
     });
     _scrollTo(_resultKey);
@@ -188,8 +192,8 @@ class _WeldDefectsPageState extends State<WeldDefectsPage> {
                       ctx.tr(
                           pl: 'Którą pozycję EN ISO 5817 sprawdzić?',
                           en: 'Which EN ISO 5817 item to check?'),
-                      style: const TextStyle(
-                          color: kText,
+                      style: TextStyle(
+                          color: context.calcText,
                           fontSize: 16,
                           fontWeight: FontWeight.w700),
                     ),
@@ -201,16 +205,18 @@ class _WeldDefectsPageState extends State<WeldDefectsPage> {
                       title: Text(
                         '${l.item.no} · '
                         '${en ? l.item.nameEn : l.item.namePl}',
-                        style: const TextStyle(
-                            color: kText, fontWeight: FontWeight.w600),
+                        style: TextStyle(
+                            color: context.calcText,
+                            fontWeight: FontWeight.w600),
                       ),
                       subtitle: Text(
                         'ISO 6520-1: '
                         '${l.refs.map((r) => r.code).join(', ')}',
-                        style: const TextStyle(color: kTextMut, fontSize: 12),
+                        style:
+                            TextStyle(color: context.calcTextMut, fontSize: 12),
                       ),
                       trailing:
-                          const Icon(Icons.chevron_right, color: kTextSec),
+                          Icon(Icons.chevron_right, color: context.calcTextSec),
                       onTap: () => Navigator.of(ctx).pop(l.item.id),
                     ),
                   const SizedBox(height: 8),
@@ -229,7 +235,8 @@ class _WeldDefectsPageState extends State<WeldDefectsPage> {
 
   List<Widget> _iso5817Section(
       BuildContext context, DefectAdvice advice, bool en) {
-    const muted = TextStyle(color: kTextMut, fontSize: 12, height: 1.4);
+    final muted =
+        TextStyle(color: context.calcTextMut, fontSize: 12, height: 1.4);
     final links = advice.iso5817Links;
     final uncovered = advice.iso5817Uncovered;
     if (links.isEmpty) {
@@ -303,13 +310,21 @@ class _WeldDefectsPageState extends State<WeldDefectsPage> {
             material: _material, position: _position);
 
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
+        actions: [
+          if (advice != null)
+            CalculationReportButton(
+                reportBuilder: () =>
+                    buildDefectShareText(advice, en: en, checked: _checked))
+        ],
         title: Text(context.tr(
           pl: 'Wady spoin: przyczyny i naprawa',
           en: 'Weld defects: causes and repair',
         )),
       ),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         key: const ValueKey('defects-list'),
         padding: EdgeInsets.fromLTRB(
             16, 16, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -325,12 +340,13 @@ class _WeldDefectsPageState extends State<WeldDefectsPage> {
                   'check them, how to repair and a list to tick before the '
                   'next run.',
             ),
-            style: const TextStyle(color: kTextSec, fontSize: 13, height: 1.45),
+            style: TextStyle(
+                color: context.calcTextSec, fontSize: 13, height: 1.45),
           ),
           const SizedBox(height: 12),
           _Notice(
             key: const ValueKey('defects-disclaimer'),
-            color: kWarn,
+            color: context.calcWarn,
             icon: Icons.gavel_outlined,
             text: defectDisclaimer(en: en),
           ),
@@ -365,7 +381,7 @@ class _WeldDefectsPageState extends State<WeldDefectsPage> {
                     en: 'Pick the process — the causes and checks depend on '
                         'the welding method.',
                   ),
-                  style: const TextStyle(color: kTextSec, fontSize: 13),
+                  style: TextStyle(color: context.calcTextSec, fontSize: 13),
                 ),
               ),
           ],
@@ -415,7 +431,7 @@ class _WeldDefectsPageState extends State<WeldDefectsPage> {
                 en: 'Record the repair in the Weld journal on the specific '
                     'weld (R1, R2…) — the journal tracks re-examination.',
               ),
-              style: const TextStyle(color: kTextMut, fontSize: 12),
+              style: TextStyle(color: context.calcTextMut, fontSize: 12),
             ),
             const SizedBox(height: 16),
             FilledButton.icon(
@@ -448,10 +464,8 @@ class _WeldDefectsPageState extends State<WeldDefectsPage> {
         textInputAction: TextInputAction.search,
         autocorrect: false,
         decoration: InputDecoration(
-          prefixIcon: const Icon(Icons.search, color: kTextSec),
-          hintText: context.tr(
-              pl: 'Nazwa / nr ISO',
-              en: 'Name / ISO no.'),
+          prefixIcon: Icon(Icons.search, color: context.calcTextSec),
+          hintText: context.tr(pl: 'Nazwa / nr ISO', en: 'Name / ISO no.'),
           suffixIcon: query.isEmpty
               ? null
               : IconButton(
@@ -475,7 +489,7 @@ class _WeldDefectsPageState extends State<WeldDefectsPage> {
                 en: 'No defect for “${query.trim()}”. Try an ISO number '
                     '(e.g. 2011) or another word.',
               ),
-              style: const TextStyle(color: kTextSec, fontSize: 13),
+              style: TextStyle(color: context.calcTextSec, fontSize: 13),
             ),
           )
         else
@@ -488,8 +502,10 @@ class _WeldDefectsPageState extends State<WeldDefectsPage> {
               padding: const EdgeInsets.only(top: 8, bottom: 4),
               child: Text(
                 '${g.digit}xx · ${en ? g.en : g.pl}',
-                style: const TextStyle(
-                    color: kTextMut, fontSize: 12, fontWeight: FontWeight.w700),
+                style: TextStyle(
+                    color: context.calcTextMut,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700),
               ),
             ),
             for (final d in kWeldDefects.where((d) => d.group == g))
@@ -513,7 +529,7 @@ class _WeldDefectsPageState extends State<WeldDefectsPage> {
               selected: _process == p,
               selectedColor: kArc,
               labelStyle: TextStyle(
-                color: _process == p ? kOnArc : kText,
+                color: _process == p ? kOnArc : context.calcText,
                 fontWeight: FontWeight.w700,
               ),
               label: Text(p.label),
@@ -534,7 +550,7 @@ class _WeldDefectsPageState extends State<WeldDefectsPage> {
           en: 'Material: ${allowed.first.en}',
         ),
         key: const ValueKey('defects-material-fixed'),
-        style: const TextStyle(color: kTextSec, fontSize: 13),
+        style: TextStyle(color: context.calcTextSec, fontSize: 13),
       );
     }
     Widget chip(String key, String label, DefectMaterial? m) => ChoiceChip(
@@ -544,15 +560,15 @@ class _WeldDefectsPageState extends State<WeldDefectsPage> {
           selected: _material == m,
           selectedColor: kArc,
           labelStyle: TextStyle(
-            color: _material == m ? kOnArc : kText,
+            color: _material == m ? kOnArc : context.calcText,
             fontWeight: FontWeight.w600,
           ),
           label: Text(label),
           onSelected: (_) {
             Haptic.tap();
             setState(() {
+              if (_material != m) _clearChecks();
               _material = m;
-              _checked.clear();
             });
           },
         );
@@ -572,9 +588,8 @@ class _WeldDefectsPageState extends State<WeldDefectsPage> {
       label: context.tr(pl: 'Pozycja (ISO 6947)', en: 'Position (ISO 6947)'),
       builder: (fieldLabel, _) => DropdownButtonFormField<DefectPosition?>(
         isDense: !FieldCaption.expandedFor(context),
-        itemHeight: FieldCaption.expandedFor(context)
-            ? null
-            : kMinInteractiveDimension,
+        itemHeight:
+            FieldCaption.expandedFor(context) ? null : kMinInteractiveDimension,
         key: const ValueKey('defects-position'),
         initialValue: _position,
         isExpanded: true,
@@ -596,41 +611,75 @@ class _WeldDefectsPageState extends State<WeldDefectsPage> {
         ],
         onChanged: (p) {
           Haptic.tap();
-          setState(() => _position = p);
+          if (p != _position) {
+            setState(() {
+              _position = p;
+              _clearChecks();
+            });
+          }
         },
       ),
     );
   }
 
   Widget _checklist(BuildContext context, DefectAdvice a, bool en) {
+    final done = a.checklist.where((s) => _checked.contains(s.id)).length;
+    final total = a.checklist.length;
     return Card(
       key: const ValueKey('defects-checklist'),
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
       child: Column(
         children: [
+          Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                        context.tr(
+                            pl: 'Sprawdzono $done z $total',
+                            en: 'Checked $done of $total'),
+                        key: const ValueKey('defects-progress'),
+                        style: TextStyle(
+                            color: context.calcText,
+                            fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 8),
+                    LinearProgressIndicator(
+                        value: total == 0 ? 0 : done / total,
+                        color: context.calcArc,
+                        backgroundColor: context.calcBorder),
+                    if (done > 0)
+                      FilterChip(
+                          key: const ValueKey('defects-remaining'),
+                          label: Text(context.tr(
+                              pl: 'Tylko pozostałe', en: 'Remaining only')),
+                          selected: _remaining,
+                          onSelected: (v) => setState(() => _remaining = v)),
+                  ])),
           for (final s in a.checklist)
-            CheckboxListTile(
-              key: ValueKey('defects-check-${s.id}'),
-              value: _checked.contains(s.id),
-              controlAffinity: ListTileControlAffinity.leading,
-              activeColor: kArc,
-              checkColor: kOnArc,
-              title: Text(
-                s.text.of(en: en),
-                style: const TextStyle(color: kText, fontSize: 14),
+            if (!_remaining || !_checked.contains(s.id))
+              CheckboxListTile(
+                key: ValueKey('defects-check-${s.id}'),
+                value: _checked.contains(s.id),
+                controlAffinity: ListTileControlAffinity.leading,
+                activeColor: kArc,
+                checkColor: kOnArc,
+                title: Text(
+                  s.text.of(en: en),
+                  style: TextStyle(color: context.calcText, fontSize: 14),
+                ),
+                onChanged: (v) {
+                  Haptic.tap();
+                  setState(() {
+                    if (v ?? false) {
+                      _checked.add(s.id);
+                    } else {
+                      _checked.remove(s.id);
+                    }
+                  });
+                },
               ),
-              onChanged: (v) {
-                Haptic.tap();
-                setState(() {
-                  if (v ?? false) {
-                    _checked.add(s.id);
-                  } else {
-                    _checked.remove(s.id);
-                  }
-                });
-              },
-            ),
         ],
       ),
     );
@@ -647,8 +696,10 @@ class _SectionTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(
       text,
-      style: const TextStyle(
-          color: kTextSec, fontSize: 13, fontWeight: FontWeight.w700),
+      style: TextStyle(
+          color: context.calcTextSec,
+          fontSize: 13,
+          fontWeight: FontWeight.w700),
     );
   }
 }
@@ -677,8 +728,8 @@ class _Notice extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(text,
-                style:
-                    const TextStyle(color: kText, fontSize: 12, height: 1.45)),
+                style: TextStyle(
+                    color: context.calcText, fontSize: 12, height: 1.45)),
           ),
         ],
       ),
@@ -703,14 +754,16 @@ class _DefectTile extends StatelessWidget {
         onTap: onTap,
         title: Text(
           defect.title.of(en: en),
-          style: const TextStyle(
-              color: kText, fontSize: 15, fontWeight: FontWeight.w600),
+          style: TextStyle(
+              color: context.calcText,
+              fontSize: 15,
+              fontWeight: FontWeight.w600),
         ),
         subtitle: Text(
           'ISO 6520-1: ${defect.codesLabel}',
-          style: const TextStyle(color: kTextMut, fontSize: 12),
+          style: TextStyle(color: context.calcTextMut, fontSize: 12),
         ),
-        trailing: const Icon(Icons.chevron_right, color: kTextSec),
+        trailing: Icon(Icons.chevron_right, color: context.calcTextSec),
       ),
     );
   }
@@ -730,7 +783,7 @@ class _SelectedDefect extends StatelessWidget {
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: kArc, width: 1.5),
+        side: BorderSide(color: context.calcArc, width: 1.5),
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 12, 8, 6),
@@ -740,8 +793,10 @@ class _SelectedDefect extends StatelessWidget {
             Text(
               defect.title.of(en: en),
               key: const ValueKey('defects-selected-title'),
-              style: const TextStyle(
-                  color: kText, fontSize: 17, fontWeight: FontWeight.w800),
+              style: TextStyle(
+                  color: context.calcText,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 6),
             for (final r in defect.refs)
@@ -749,7 +804,7 @@ class _SelectedDefect extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 2),
                 child: Text(
                   '${r.code} · ${en ? r.en : r.pl}',
-                  style: const TextStyle(color: kTextSec, fontSize: 12),
+                  style: TextStyle(color: context.calcTextSec, fontSize: 12),
                 ),
               ),
             const SizedBox(height: 6),
@@ -757,8 +812,8 @@ class _SelectedDefect extends StatelessWidget {
               padding: const EdgeInsets.only(right: 6),
               child: Text(
                 defect.looks.of(en: en),
-                style:
-                    const TextStyle(color: kTextSec, fontSize: 13, height: 1.4),
+                style: TextStyle(
+                    color: context.calcTextSec, fontSize: 13, height: 1.4),
               ),
             ),
             Align(
@@ -766,7 +821,7 @@ class _SelectedDefect extends StatelessWidget {
               child: TextButton.icon(
                 key: const ValueKey('defects-change'),
                 style: TextButton.styleFrom(
-                  foregroundColor: kArc,
+                  foregroundColor: context.calcArc,
                   minimumSize: const Size(kMinTapTarget, kMinTapTarget),
                 ),
                 onPressed: onChange,
@@ -809,7 +864,8 @@ class _CauseCard extends StatelessWidget {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
         side: BorderSide(
-            color: positionHit ? kArc : kBorder, width: positionHit ? 1.5 : 1),
+            color: positionHit ? context.calcArc : context.calcBorder,
+            width: positionHit ? 1.5 : 1),
       ),
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -824,13 +880,13 @@ class _CauseCard extends StatelessWidget {
                   height: 28,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: index == 1 ? kArc : kBorder,
+                    color: index == 1 ? kArc : context.calcBorder,
                     borderRadius: BorderRadius.circular(14),
                   ),
                   child: Text(
                     '$index',
                     style: TextStyle(
-                      color: index == 1 ? kOnArc : kText,
+                      color: index == 1 ? kOnArc : context.calcText,
                       fontSize: 13,
                       fontWeight: FontWeight.w800,
                     ),
@@ -840,8 +896,8 @@ class _CauseCard extends StatelessWidget {
                 Expanded(
                   child: Text(
                     cause.cause.of(en: en),
-                    style: const TextStyle(
-                        color: kText,
+                    style: TextStyle(
+                        color: context.calcText,
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
                         height: 1.3),
@@ -876,8 +932,10 @@ class _CauseCard extends StatelessWidget {
               const SizedBox(height: 6),
               Text(
                 context.tr(pl: 'Źródło: $sources', en: 'Source: $sources'),
-                style: const TextStyle(
-                    color: kTextMut, fontSize: 11, fontStyle: FontStyle.italic),
+                style: TextStyle(
+                    color: context.calcTextMut,
+                    fontSize: 11,
+                    fontStyle: FontStyle.italic),
               ),
             ],
           ],
@@ -898,19 +956,20 @@ class _Labeled extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, size: 16, color: kTextSec),
+        Icon(icon, size: 16, color: context.calcTextSec),
         const SizedBox(width: 6),
         Expanded(
           child: Text.rich(
             TextSpan(children: [
               TextSpan(
                 text: '$label: ',
-                style:
-                    const TextStyle(color: kText, fontWeight: FontWeight.w700),
+                style: TextStyle(
+                    color: context.calcText, fontWeight: FontWeight.w700),
               ),
               TextSpan(text: text),
             ]),
-            style: const TextStyle(color: kTextSec, fontSize: 13, height: 1.4),
+            style: TextStyle(
+                color: context.calcTextSec, fontSize: 13, height: 1.4),
           ),
         ),
       ],
@@ -944,15 +1003,17 @@ class _RepairCard extends StatelessWidget {
                     SizedBox(
                       width: 22,
                       child: Text('${i + 1}.',
-                          style: const TextStyle(
-                              color: kArc,
+                          style: TextStyle(
+                              color: context.calcArc,
                               fontSize: 13,
                               fontWeight: FontWeight.w800)),
                     ),
                     Expanded(
                       child: Text(s.text.of(en: en),
-                          style: const TextStyle(
-                              color: kText, fontSize: 13, height: 1.4)),
+                          style: TextStyle(
+                              color: context.calcText,
+                              fontSize: 13,
+                              height: 1.4)),
                     ),
                   ],
                 ),
@@ -960,7 +1021,7 @@ class _RepairCard extends StatelessWidget {
             const SizedBox(height: 6),
             _Notice(
               key: const ValueKey('defects-cutout'),
-              color: kFail,
+              color: context.calcFail,
               icon: Icons.content_cut,
               text: '${context.tr(pl: 'Do wycięcia', en: 'Cut out')}: '
                   '${d.cutOut.of(en: en)}',
@@ -970,22 +1031,23 @@ class _RepairCard extends StatelessWidget {
               key: const ValueKey('defects-safety'),
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: kWarn.withValues(alpha: 0.08),
+                color: context.calcWarn.withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: kWarn.withValues(alpha: 0.45)),
+                border:
+                    Border.all(color: context.calcWarn.withValues(alpha: 0.45)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.health_and_safety_outlined,
-                          color: kWarn, size: 18),
+                      Icon(Icons.health_and_safety_outlined,
+                          color: context.calcWarn, size: 18),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(context.tr(pl: 'BHP', en: 'Safety'),
-                            style: const TextStyle(
-                                color: kText,
+                            style: TextStyle(
+                                color: context.calcText,
                                 fontSize: 13,
                                 fontWeight: FontWeight.w700)),
                       ),
@@ -996,8 +1058,10 @@ class _RepairCard extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 4),
                       child: Text('• ${s.of(en: en)}',
-                          style: const TextStyle(
-                              color: kText, fontSize: 12, height: 1.4)),
+                          style: TextStyle(
+                              color: context.calcText,
+                              fontSize: 12,
+                              height: 1.4)),
                     ),
                 ],
               ),
@@ -1006,8 +1070,10 @@ class _RepairCard extends StatelessWidget {
               const SizedBox(height: 6),
               Text(
                 context.tr(pl: 'Źródło: $sources', en: 'Source: $sources'),
-                style: const TextStyle(
-                    color: kTextMut, fontSize: 11, fontStyle: FontStyle.italic),
+                style: TextStyle(
+                    color: context.calcTextMut,
+                    fontSize: 11,
+                    fontStyle: FontStyle.italic),
               ),
             ],
           ],
@@ -1038,14 +1104,18 @@ class _SourcesFootnote extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(context.tr(pl: 'Źródła', en: 'Sources'),
-            style: const TextStyle(
-                color: kTextMut, fontSize: 11, fontWeight: FontWeight.w700)),
+            style: TextStyle(
+                color: context.calcTextMut,
+                fontSize: 11,
+                fontWeight: FontWeight.w700)),
         const SizedBox(height: 2),
         for (final s in list)
           Text(
             '${s.short}: ${s.title}',
-            style: const TextStyle(
-                color: kTextMut, fontSize: 11, fontStyle: FontStyle.italic),
+            style: TextStyle(
+                color: context.calcTextMut,
+                fontSize: 11,
+                fontStyle: FontStyle.italic),
           ),
       ],
     );

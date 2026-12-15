@@ -45,8 +45,7 @@ Future<void> _reveal(WidgetTester tester, String k) async {
   final f = _key(k);
   if (f.evaluate().isEmpty) {
     final scrollable = find
-        .descendant(
-            of: _key('defects-list'), matching: find.byType(Scrollable))
+        .descendant(of: _key('defects-list'), matching: find.byType(Scrollable))
         .first;
     tester.state<ScrollableState>(scrollable).position.jumpTo(0);
     await tester.pumpAndSettle();
@@ -88,6 +87,30 @@ List<String> _tileIds(WidgetTester tester) {
 }
 
 void main() {
+  testWidgets(
+      'Lista pokazuje postęp, zmiana procesu zeruje filtr, a kod zostaje',
+      (tester) async {
+    await _pump(tester);
+    await _search(tester, '5011');
+    await _tapKey(tester, 'defects-pick-undercut');
+    await _tapKey(tester, 'defects-process-mag135');
+    final checks =
+        defectAdvice(weldDefectById('undercut')!, DefectProcess.mag135)!
+            .checklist;
+    final first = 'defects-check-${checks.first.id}';
+    await _tapKey(tester, first);
+    await _tapKey(tester, 'defects-remaining');
+    expect(_key(first), findsNothing);
+    expect(find.text('Sprawdzono 1 z ${checks.length}'), findsOneWidget);
+    await _tapKey(tester, 'defects-process-tig141');
+    await _reveal(tester, 'defects-progress');
+    expect(find.textContaining('Sprawdzono 0 z'), findsOneWidget);
+    expect(_key('defects-remaining'), findsNothing);
+    await _tapKey(tester, 'defects-change');
+    expect(tester.widget<TextField>(_key('defects-search')).controller!.text,
+        '5011');
+  });
+
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   testWidgets('start: lista wad w grupach ISO 6520-1, disclaimer, bez wyniku',
@@ -119,8 +142,8 @@ void main() {
     expect(_key('defects-repair'), findsNothing);
 
     await _tapKey(tester, 'defects-process-mag135');
-    final advice = defectAdvice(
-        weldDefectById('undercut')!, DefectProcess.mag135)!;
+    final advice =
+        defectAdvice(weldDefectById('undercut')!, DefectProcess.mag135)!;
     expect(advice.causes, isNotEmpty);
     for (final c in advice.causes) {
       expect(_key('defects-cause-${c.id}'), findsOneWidget, reason: c.id);
@@ -131,8 +154,10 @@ void main() {
     expect(_key('defects-cutout'), findsOneWidget);
     expect(_key('defects-safety'), findsOneWidget);
     expect(_key('defects-checklist'), findsOneWidget);
-    expect(find.text('EN ISO 5817, tablica 1 — poz. 1.7 (5011, 5012), '
-        '1.8 (5013)'), findsOneWidget);
+    expect(
+        find.text('EN ISO 5817, tablica 1 — poz. 1.7 (5011, 5012), '
+            '1.8 (5013)'),
+        findsOneWidget);
     // Wszystkie numery wady mają pozycję VT — bez uwagi o brakach.
     expect(_key('defects-iso5817-uncovered'), findsNothing);
 
@@ -141,23 +166,21 @@ void main() {
     expect(_key('defects-iso5817-sheet'), findsOneWidget);
     expect(_key('defects-iso5817-pick-1.7'), findsOneWidget);
     for (final k in ['defects-iso5817-pick-1.7', 'defects-iso5817-pick-1.8']) {
-      expect(tester.getSize(_key(k)).height,
-          greaterThanOrEqualTo(kMinTapTarget),
+      expect(
+          tester.getSize(_key(k)).height, greaterThanOrEqualTo(kMinTapTarget),
           reason: k);
     }
     await tester.tap(_key('defects-iso5817-pick-1.8'));
     await tester.pumpAndSettle();
     expect(find.byType(Iso5817Page), findsOneWidget);
     expect(find.text('Odbiór spoin ISO 5817'), findsOneWidget);
-    expect(
-        tester.widget<Iso5817Page>(find.byType(Iso5817Page)).initialItemId,
+    expect(tester.widget<Iso5817Page>(find.byType(Iso5817Page)).initialItemId,
         '1.8');
     final picked = find.byKey(const ValueKey('iso5817-item-butt-1.8'));
     await tester.scrollUntilVisible(picked, 300,
         scrollable: find
             .descendant(
-                of: find.byType(Iso5817Page),
-                matching: find.byType(Scrollable))
+                of: find.byType(Iso5817Page), matching: find.byType(Scrollable))
             .first);
     expect(picked, findsOneWidget);
   });
@@ -169,13 +192,12 @@ void main() {
     await _tapKey(tester, 'defects-pick-porosity');
     await _tapKey(tester, 'defects-process-mag135');
     await _reveal(tester, 'defects-iso5817');
-    expect(find.text('EN ISO 5817, tablica 1 — poz. 1.3 (2017)'),
-        findsOneWidget);
+    expect(
+        find.text('EN ISO 5817, tablica 1 — poz. 1.3 (2017)'), findsOneWidget);
     expect(find.text('Poz. 1.3 dotyczy tylko: 2017 Por powierzchniowy.'),
         findsOneWidget);
-    final uncovered = tester
-        .widget<Text>(_key('defects-iso5817-uncovered'))
-        .data!;
+    final uncovered =
+        tester.widget<Text>(_key('defects-iso5817-uncovered')).data!;
     expect(uncovered,
         startsWith('Bez pozycji w aplikacji: 2011, 2012, 2013, 2014, 2016.'));
     expect(
@@ -187,8 +209,7 @@ void main() {
     // Jedna pozycja — bez wyboru, od razu 1.3 (spoina czołowa).
     await _tapKey(tester, 'defects-iso5817');
     expect(_key('defects-iso5817-sheet'), findsNothing);
-    expect(
-        tester.widget<Iso5817Page>(find.byType(Iso5817Page)).initialItemId,
+    expect(tester.widget<Iso5817Page>(find.byType(Iso5817Page)).initialItemId,
         '1.3-butt');
   });
 
@@ -212,8 +233,7 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.tap(last);
     await tester.pumpAndSettle();
-    expect(
-        tester.widget<Iso5817Page>(find.byType(Iso5817Page)).initialItemId,
+    expect(tester.widget<Iso5817Page>(find.byType(Iso5817Page)).initialItemId,
         '1.21');
     expect(tester.takeException(), isNull);
   });
@@ -258,18 +278,17 @@ void main() {
     await _pump(tester);
     await _tapKey(tester, 'defects-pick-porosity');
     await _tapKey(tester, 'defects-process-tig141');
-    final all = defectAdvice(
-        weldDefectById('porosity')!, DefectProcess.tig141)!;
-    final alu = defectAdvice(
-        weldDefectById('porosity')!, DefectProcess.tig141,
+    final all =
+        defectAdvice(weldDefectById('porosity')!, DefectProcess.tig141)!;
+    final alu = defectAdvice(weldDefectById('porosity')!, DefectProcess.tig141,
         material: DefectMaterial.aluminium)!;
     final aluOnly = alu.causes
-        .where((c) => c.materials.length == 1 &&
+        .where((c) =>
+            c.materials.length == 1 &&
             c.materials.contains(DefectMaterial.aluminium))
         .toList();
     expect(aluOnly, isNotEmpty, reason: 'dane: TIG Al ma własną przyczynę');
-    final ss = defectAdvice(
-        weldDefectById('porosity')!, DefectProcess.tig141,
+    final ss = defectAdvice(weldDefectById('porosity')!, DefectProcess.tig141,
         material: DefectMaterial.stainless)!;
     expect(all.causes.length, greaterThan(ss.causes.length));
 
@@ -298,8 +317,10 @@ void main() {
     await _tapKey(tester, 'defects-process-tig141');
     expect(find.text('Causes — check in this order'), findsOneWidget);
     expect(find.text('See the ISO 5817 limit'), findsOneWidget);
-    expect(find.text('EN ISO 5817, Table 1 — item 1.7 (5011, 5012), '
-        '1.8 (5013)'), findsOneWidget);
+    expect(
+        find.text('EN ISO 5817, Table 1 — item 1.7 (5011, 5012), '
+            '1.8 (5013)'),
+        findsOneWidget);
     expect(find.textContaining('Przyczyny'), findsNothing);
     expect(find.textContaining('Sprawdź'), findsNothing);
   });
@@ -342,8 +363,8 @@ void main() {
     }
     await _tapKey(tester, 'defects-pick-undercut');
     await _tapKey(tester, 'defects-process-mma111');
-    final advice = defectAdvice(
-        weldDefectById('undercut')!, DefectProcess.mma111)!;
+    final advice =
+        defectAdvice(weldDefectById('undercut')!, DefectProcess.mma111)!;
     for (final k in [
       'defects-change',
       for (final p in weldDefectById('undercut')!.processes)
@@ -372,8 +393,8 @@ void main() {
     });
     await _tapKey(tester, 'defects-pick-undercut');
     await _tapKey(tester, 'defects-process-mag135');
-    final advice = defectAdvice(
-        weldDefectById('undercut')!, DefectProcess.mag135)!;
+    final advice =
+        defectAdvice(weldDefectById('undercut')!, DefectProcess.mag135)!;
     final first = advice.checklist.first;
     await _tapKey(tester, 'defects-check-${first.id}');
     await _tapKey(tester, 'defects-share');

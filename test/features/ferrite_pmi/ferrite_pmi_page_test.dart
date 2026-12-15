@@ -154,6 +154,35 @@ FerritePmiProtocol _saved(int i) => FerritePmiProtocol(
     );
 
 void main() {
+  testWidgets('Korekta jednego odczytu odrzuca zły format i odświeża zapis',
+      (tester) async {
+    await _pump(tester);
+    await _tapKey(tester, 'fp-new');
+    await _enter(tester, 'fp-req-min', '30');
+    await _enter(tester, 'fp-req-max', '70');
+    await _addReadings(tester, 0, ['28', '31', '45']);
+    await _tapKey(tester, 'fp-site-0-r-0');
+    final edit = find.byKey(const ValueKey('fp-reading-edit'));
+    final save = find.byKey(const ValueKey('fp-reading-save'));
+    await tester.enterText(edit, '1,2,3');
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    await tester.enterText(edit, '30,5');
+    await tester.pumpAndSettle();
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(_has('fp-site-0-verdict-pass'), isTrue);
+    expect(find.text('30,5'), findsOneWidget);
+    expect(_has('fp-site-0-r-2'), isTrue);
+    expect(_has('fp-site-0-r-3'), isFalse);
+    await _back(tester);
+    expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('fp-item-0-line-0')))
+            .data,
+        'Ferryt: W ZAKRESIE');
+  });
+
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   for (final language in AppLanguage.values) {
@@ -526,8 +555,7 @@ void main() {
     await _tapKey(tester, 'fp-new');
     await _enter(tester, 'fp-site-0-input', '1,2,3');
     await _tapKey(tester, 'fp-site-0-add');
-    expect(find.text('Nieczytelna liczba albo poza skalą (0–100 %)'),
-        findsOneWidget);
+    expect(find.text('Wpisz liczbę FN większą lub równą 0.'), findsOneWidget);
     expect(_has('fp-site-0-r-0'), isFalse);
   });
 

@@ -4,6 +4,7 @@
 // reguły trzyma w SharedPreferences, osobno dla każdego projektu.
 
 import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/workshop_calculation.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -116,11 +117,11 @@ class _NdtPlanBody extends StatefulWidget {
 }
 
 class _NdtPlanPageState extends State<_NdtPlanBody> {
-
   /// Nieusunięte wpisy dziennika.
   List<WeldEntry> _all = const [];
   List<String> _projects = const [];
   String _project = '';
+  bool _pendingOnly = false;
   NdtRuleSet _set = const NdtRuleSet();
   bool _rulesIntact = true;
   int _rulesDropped = 0;
@@ -209,6 +210,7 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
       _targets = targets;
       _projects = projects;
       _project = project!;
+      _pendingOnly = false;
       if (rules != null) _applyLoad(rules);
       _loading = false;
     });
@@ -234,6 +236,7 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
     if (p.toLowerCase() == _project.toLowerCase()) return;
     setState(() {
       _project = p;
+      _pendingOnly = false;
       _rulesLoading = true;
     });
     // Powrót do projektu musi zobaczyć jego ostatni zapis, także gdy zmiana
@@ -378,7 +381,7 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: kCard,
+      backgroundColor: context.calcCard,
       builder: (_) => LocalRecordScope(
         restartOnAccountChange: false,
         originSession: widget.session,
@@ -437,20 +440,24 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
     final text = buildNdtOrderText(r, en: en);
     final copied = _tr('Skopiowano zlecenie.', 'Order copied.');
     final messenger = ScaffoldMessenger.of(context);
-    if (kIsWeb) {
-      await Clipboard.setData(ClipboardData(text: text));
-      if (!mounted || !widget.session.isCurrent) return;
-      messenger.showSnackBar(SnackBar(content: Text(copied)));
-      return;
+    if (!kIsWeb) {
+      try {
+        await widget.shareText(text, r.subject(en: en));
+        return;
+      } catch (_) {
+        if (!mounted || !widget.session.isCurrent) return;
+      }
     }
     try {
-      await widget.shareText(text, r.subject(en: en));
-    } catch (e) {
-      debugPrint('[ndt_plan] share text failed: $e');
-      if (!mounted || !widget.session.isCurrent) return;
       await Clipboard.setData(ClipboardData(text: text));
       if (!mounted || !widget.session.isCurrent) return;
       messenger.showSnackBar(SnackBar(content: Text(copied)));
+    } catch (_) {
+      if (!mounted || !widget.session.isCurrent) return;
+      messenger.showSnackBar(SnackBar(
+          content: Text(_tr(
+              'Nie udało się skopiować zlecenia. Otwórz podgląd wyniku.',
+              'Could not copy the order. Open the result preview.'))));
     }
   }
 
@@ -477,9 +484,16 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(_tr('Plan badań NDT', 'NDT plan')),
         actions: [
+          if (!_loading && !_failed && _all.isNotEmpty)
+            CalculationReportButton(
+                session: widget.session,
+                reportBuilder: !_canEdit || _rulesSaving || _rulesSaveFailed
+                    ? null
+                    : () => buildNdtOrderText(_report(_plan()), en: en)),
           const HelpButton(help: kHelpNdtPlan),
           IconButton(
             key: const ValueKey('ndt-journal'),
@@ -489,11 +503,13 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
           ),
         ],
       ),
-      body: WorkspaceBody(maxWidth: 960, child: _loading
-          ? const Center(child: CircularProgressIndicator(color: kArc))
-          : (_failed
-              ? _error()
-              : (_all.isEmpty ? _empty() : _content(_plan(), en)))),
+      body: WorkspaceBody(
+          maxWidth: 960,
+          child: _loading
+              ? Center(child: CircularProgressIndicator(color: context.calcArc))
+              : (_failed
+                  ? _error()
+                  : (_all.isEmpty ? _empty() : _content(_plan(), en)))),
     );
   }
 
@@ -503,7 +519,8 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
           Text(
             _tr('Nie udało się odczytać dziennika spoin.',
                 'Could not read the weld journal.'),
-            style: const TextStyle(color: kFail, fontWeight: FontWeight.w700),
+            style:
+                TextStyle(color: context.calcFail, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 12),
           OutlinedButton.icon(
@@ -524,7 +541,7 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
         key: const ValueKey('ndt-empty'),
         padding: const EdgeInsets.fromLTRB(24, 32, 24, 24),
         children: [
-          const Icon(Icons.rule_outlined, size: 56, color: kTextMut),
+          Icon(Icons.rule_outlined, size: 56, color: context.calcTextMut),
           const SizedBox(height: 12),
           Text(
             _tr('Dziennik spoin jest pusty', 'The weld journal is empty'),
@@ -543,7 +560,7 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
                     'whether a line is ready for the test. Log the welds and '
                     'the results in the journal — nothing is typed twice.'),
             textAlign: TextAlign.center,
-            style: const TextStyle(color: kTextSec, height: 1.45),
+            style: TextStyle(color: context.calcTextSec, height: 1.45),
           ),
           const SizedBox(height: 20),
           FilledButton.icon(
@@ -576,7 +593,8 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
           _issuesSection(plan, en),
         Text(
           ndtDefinitions(en: en).map((d) => '• $d').join('\n'),
-          style: const TextStyle(fontSize: 11.5, color: kTextMut, height: 1.4),
+          style: TextStyle(
+              fontSize: 11.5, color: context.calcTextMut, height: 1.4),
         ),
       ],
     );
@@ -588,6 +606,7 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
     final target = _targets[NdtPlanStore.projectKey(_project)];
     final bp = ndtBpFromPct(target);
     return QuoteSection(
+      adaptToDark: true,
       title: _tr('Projekt', 'Project'),
       children: [
         if (_projects.length > 1)
@@ -618,14 +637,16 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
           Text(
             ndtProjectName(_project, en: en),
             key: const ValueKey('ndt-project-name'),
-            style: const TextStyle(
-                fontSize: 16, fontWeight: FontWeight.w800, color: kText),
+            style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: context.calcText),
           ),
         const SizedBox(height: 6),
         Text(
           _tr('Reguły zapamiętane osobno dla każdego projektu.',
               'Rules are kept separately for each project.'),
-          style: const TextStyle(fontSize: 12, color: kTextMut),
+          style: TextStyle(fontSize: 12, color: context.calcTextMut),
         ),
         if (bp != null)
           Padding(
@@ -639,7 +660,7 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
                       '${ndtPctText(bp, en: true)} — for reference only, the '
                       'plan uses the rules below.'),
               key: const ValueKey('ndt-target'),
-              style: const TextStyle(fontSize: 12, color: kTextSec),
+              style: TextStyle(fontSize: 12, color: context.calcTextSec),
             ),
           ),
       ],
@@ -657,11 +678,13 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
             'rounded up.');
     if (_rulesLoading) {
       return QuoteSection(
+        adaptToDark: true,
         key: const ValueKey('ndt-rules'),
         title: title,
         subtitle: subtitle,
         children: [
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('ndt-rules-loading'),
             text: _tr('Ładowanie reguł wybranego projektu…',
                 'Loading rules for the selected project…'),
@@ -670,20 +693,23 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
       );
     }
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('ndt-rules'),
       title: title,
       subtitle: subtitle,
       children: [
         if (_rulesSaving)
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('ndt-rules-saving'),
             text: _tr('Zapisywanie reguł. Gotowość linii czeka na zapis.',
                 'Saving rules. Line readiness waits for confirmation.'),
           ),
         if (_rulesSaveFailed) ...[
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('ndt-rules-save-failed'),
-            color: kFail,
+            color: context.calcFail,
             icon: Icons.save_outlined,
             text: _tr(
                 'Nie udało się zapisać reguł. Żadna linia nie jest gotowa '
@@ -703,8 +729,9 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
         ],
         if (_readFailed) ...[
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('ndt-rules-read-failed'),
-            color: kFail,
+            color: context.calcFail,
             icon: Icons.report_problem_outlined,
             text: _tr(
                 'Nie udało się odczytać zapisanych reguł tego projektu. Nic '
@@ -726,8 +753,9 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
           const SizedBox(height: 12),
         ] else if (!_rulesIntact) ...[
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('ndt-rules-damaged'),
-            color: kFail,
+            color: context.calcFail,
             icon: Icons.report_problem_outlined,
             text: _tr(
                 'Zapisane reguły były uszkodzone'
@@ -752,8 +780,10 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
           const SizedBox(height: 12),
         ],
         Text(_tr('Preset', 'Preset'),
-            style: const TextStyle(
-                fontSize: 13, fontWeight: FontWeight.w800, color: kText)),
+            style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: context.calcText)),
         const SizedBox(height: 6),
         Wrap(
           spacing: 6,
@@ -773,18 +803,22 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
         Text(
           ndtPresetLabel(s.preset, en: en),
           key: const ValueKey('ndt-preset-name'),
-          style: const TextStyle(
-              fontSize: 13, fontWeight: FontWeight.w700, color: kText),
+          style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: context.calcText),
         ),
         const SizedBox(height: 2),
         Text(
           ndtPresetNote(s.preset, en: en),
           key: const ValueKey('ndt-preset-note'),
-          style: const TextStyle(fontSize: 12, color: kTextSec, height: 1.4),
+          style:
+              TextStyle(fontSize: 12, color: context.calcTextSec, height: 1.4),
         ),
         const SizedBox(height: 12),
         if (s.rules.isEmpty)
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('ndt-no-rules'),
             text: _tr(
                 'Brak reguł — wybierz preset albo dodaj regułę. Bez reguł żadna '
@@ -809,10 +843,10 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
         padding: const EdgeInsets.only(bottom: 8),
         child: Material(
           key: ValueKey('ndt-rule-${r.id}'),
-          color: kBg,
+          color: context.calcBg,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(10),
-            side: const BorderSide(color: kBorder),
+            side: BorderSide(color: context.calcBorder),
           ),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
@@ -823,10 +857,10 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Text(
                       ndtRuleText(r, en: en),
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w600,
-                          color: kText,
+                          color: context.calcText,
                           height: 1.35),
                     ),
                   ),
@@ -852,11 +886,11 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
   // ─── Gotowość linii ────────────────────────────────────────────────────
 
   Widget _linesSection(NdtPlan plan, bool en) => QuoteSection(
+        adaptToDark: true,
         key: const ValueKey('ndt-lines'),
         title: _tr('Gotowość do próby ciśnieniowej', 'Pressure test readiness'),
-        subtitle: _tr(
-            'Linia = pole „Rura / linia" spoiny, a bez niego numer ISO.',
-            'Line = the weld\'s "Pipe / line" field, otherwise the ISO number.'),
+        subtitle: '${ndtReadinessScope(en: en)}\n'
+            '${_tr('Linia = pole „Rura / linia" spoiny, a bez niego numer ISO.', 'Line = the weld\'s "Pipe / line" field, otherwise the ISO number.')}',
         children: [
           Text(
             _tr('Gotowe: ${plan.readyLines} z ${plan.lines.length} linii',
@@ -867,17 +901,31 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
               fontWeight: FontWeight.w800,
               color:
                   plan.lines.isNotEmpty && plan.readyLines == plan.lines.length
-                      ? kPass
-                      : kText,
+                      ? context.calcPass
+                      : context.calcText,
             ),
           ),
           const SizedBox(height: 10),
           if (plan.lines.isEmpty)
             Text(
               _tr('Brak spoin w tym projekcie.', 'No welds in this project.'),
-              style: const TextStyle(color: kTextSec),
+              style: TextStyle(color: context.calcTextSec),
             ),
-          for (final l in plan.lines) _LineCard(line: l, en: en),
+          if (plan.lines.length > 1)
+            FilterChip(
+                key: const ValueKey('ndt-pending-only'),
+                label: Text(_tr(
+                    'Tylko niegotowe (${plan.lines.length - plan.readyLines})',
+                    'Pending lines (${plan.lines.length - plan.readyLines})')),
+                selected: _pendingOnly,
+                onSelected: (v) => setState(() => _pendingOnly = v)),
+          if (plan.lines.length > 1 &&
+              _pendingOnly &&
+              plan.readyLines == plan.lines.length)
+            Text(_tr('Brak niegotowych linii.', 'No pending lines.')),
+          for (final l in plan.lines)
+            if (plan.lines.length <= 1 || !_pendingOnly || !l.ready)
+              _LineCard(line: l, en: en),
         ],
       );
 
@@ -887,15 +935,19 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
     final toOrder = plan.toOrder;
     final ordered = plan.ordered;
     final prog = plan.progressiveGroups;
-    const itemStyle = TextStyle(fontSize: 13, color: kText, height: 1.35);
-    const subStyle = TextStyle(fontSize: 11.5, color: kTextMut);
+    final itemStyle =
+        TextStyle(fontSize: 13, color: context.calcText, height: 1.35);
+    final subStyle = TextStyle(fontSize: 11.5, color: context.calcTextMut);
     Widget head(String t) => Padding(
           padding: const EdgeInsets.only(top: 10, bottom: 4),
           child: Text(t,
-              style: const TextStyle(
-                  fontSize: 13.5, fontWeight: FontWeight.w800, color: kText)),
+              style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                  color: context.calcText)),
         );
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('ndt-order'),
       title: _tr('Zlecenie badań', 'Examination order'),
       subtitle: _tr(
@@ -908,7 +960,7 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
           Text(
             _tr('Nic nowego do zlecenia.', 'Nothing new to order.'),
             key: const ValueKey('ndt-order-none'),
-            style: const TextStyle(fontSize: 13.5, color: kTextSec),
+            style: TextStyle(fontSize: 13.5, color: context.calcTextSec),
           ),
         for (final m in NdtMethod.values)
           if (toOrder[m] != null) ...[
@@ -960,7 +1012,7 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
             Text(
               '• ${ndtGroupTitle(g, en: en)}: ${g.progressive}',
               key: ValueKey('ndt-progressive-${g.key}'),
-              style: const TextStyle(fontSize: 13, color: kWarn),
+              style: TextStyle(fontSize: 13, color: context.calcWarn),
             ),
         ],
         const SizedBox(height: 12),
@@ -1017,6 +1069,7 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
     const shown = 40;
     final list = plan.issues;
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('ndt-issues'),
       title: _tr('Nieprzypisane i brak danych', 'Unassigned and missing data'),
       subtitle: _tr(
@@ -1029,7 +1082,7 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
             child: Text(
               '• ${ndtShortfallText(g, en: en)}',
               key: ValueKey('ndt-shortfall-${g.key}'),
-              style: const TextStyle(fontSize: 13, color: kWarn),
+              style: TextStyle(fontSize: 13, color: context.calcWarn),
             ),
           ),
         for (final i in list.take(shown))
@@ -1038,12 +1091,12 @@ class _NdtPlanPageState extends State<_NdtPlanBody> {
             child: Text(
               '• ${ndtIssueLine(i, en: en)}',
               key: ValueKey('ndt-issue-${i.weld.id}'),
-              style: const TextStyle(fontSize: 13, color: kText),
+              style: TextStyle(fontSize: 13, color: context.calcText),
             ),
           ),
         if (list.length > shown)
           Text('… +${list.length - shown}',
-              style: const TextStyle(fontSize: 12.5, color: kTextSec)),
+              style: TextStyle(fontSize: 12.5, color: context.calcTextSec)),
         const SizedBox(height: 8),
         OutlinedButton.icon(
           key: const ValueKey('ndt-fix-journal'),
@@ -1069,14 +1122,15 @@ class _LineCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = line;
-    final color = l.ready ? kPass : kWarn;
-    const small = TextStyle(fontSize: 12.5, color: kTextSec, height: 1.35);
+    final color = l.ready ? context.calcPass : context.calcWarn;
+    final small =
+        TextStyle(fontSize: 12.5, color: context.calcTextSec, height: 1.35);
     return Container(
       key: ValueKey('ndt-line-${l.key}'),
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: kBg,
+        color: context.calcBg,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: color.withValues(alpha: 0.7)),
       ),
@@ -1085,8 +1139,10 @@ class _LineCard extends StatelessWidget {
         children: [
           Text(
             ndtLineName(l.line, en: en),
-            style: const TextStyle(
-                fontSize: 15, fontWeight: FontWeight.w800, color: kText),
+            style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: context.calcText),
           ),
           const SizedBox(height: 4),
           Row(
@@ -1116,7 +1172,7 @@ class _LineCard extends StatelessWidget {
               child: Text(
                 '• ${ndtBlockerText(b, l, en: en)}',
                 key: ValueKey('ndt-blocker-${l.key}-${b.name}'),
-                style: const TextStyle(fontSize: 12.5, color: kWarn),
+                style: TextStyle(fontSize: 12.5, color: context.calcWarn),
               ),
             ),
           for (final (i, n) in ndtLineNotes(l, en: en).indexed)
@@ -1129,7 +1185,7 @@ class _LineCard extends StatelessWidget {
               ),
             ),
           if (l.groups.isNotEmpty) ...[
-            const Divider(color: kBorder, height: 18),
+            Divider(color: context.calcBorder, height: 18),
             for (final g in l.groups) _GroupRow(group: g, en: en),
           ],
         ],
@@ -1147,11 +1203,11 @@ class _GroupRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final g = group;
     final color = switch (g.status) {
-      NdtGroupStatus.complete => kPass,
-      NdtGroupStatus.missing => kWarn,
-      NdtGroupStatus.awaiting => kWarn,
-      NdtGroupStatus.repairsOpen => kFail,
-      NdtGroupStatus.unassigned => kFail,
+      NdtGroupStatus.complete => context.calcPass,
+      NdtGroupStatus.missing => context.calcWarn,
+      NdtGroupStatus.awaiting => context.calcWarn,
+      NdtGroupStatus.repairsOpen => context.calcFail,
+      NdtGroupStatus.unassigned => context.calcFail,
     };
     return Padding(
       key: ValueKey('ndt-group-${g.key}'),
@@ -1160,10 +1216,12 @@ class _GroupRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(ndtGroupTitle(g, en: en),
-              style: const TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w700, color: kText)),
+              style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: context.calcText)),
           Text(ndtGroupNumbers(g, en: en),
-              style: const TextStyle(fontSize: 12, color: kTextSec)),
+              style: TextStyle(fontSize: 12, color: context.calcTextSec)),
           Text(
             ndtGroupStatusText(g, en: en),
             key: ValueKey('ndt-group-status-${g.key}'),
@@ -1242,8 +1300,10 @@ class _RuleEditorState extends State<_RuleEditor> {
     Widget label(String t) => Padding(
           padding: const EdgeInsets.only(top: 14, bottom: 6),
           child: Text(t,
-              style: const TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w800, color: kText)),
+              style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: context.calcText)),
         );
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
@@ -1258,8 +1318,10 @@ class _RuleEditorState extends State<_RuleEditor> {
               widget.isNew
                   ? tr('Nowa reguła', 'New rule')
                   : tr('Zmień regułę', 'Edit the rule'),
-              style: const TextStyle(
-                  fontSize: 17, fontWeight: FontWeight.w800, color: kText),
+              style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  color: context.calcText),
             ),
             label(tr('Metoda', 'Method')),
             Wrap(
@@ -1316,7 +1378,7 @@ class _RuleEditorState extends State<_RuleEditor> {
                 child: Text(
                   tr('Wybierz co najmniej jeden rodzaj.',
                       'Pick at least one type.'),
-                  style: const TextStyle(fontSize: 12, color: kFail),
+                  style: TextStyle(fontSize: 12, color: context.calcFail),
                 ),
               ),
             Padding(
@@ -1324,7 +1386,7 @@ class _RuleEditorState extends State<_RuleEditor> {
               child: Text(
                 tr('BW doczołowa · FW pachwinowa · SW mufowa · BR odgałęzienie',
                     'BW butt · FW fillet · SW socket · BR branch'),
-                style: const TextStyle(fontSize: 12, color: kTextMut),
+                style: TextStyle(fontSize: 12, color: context.calcTextMut),
               ),
             ),
             const SizedBox(height: 14),
@@ -1349,7 +1411,7 @@ class _RuleEditorState extends State<_RuleEditor> {
               subtitle: Text(
                 tr('Praca każdego spawacza w próbce (B31.3 §341.4.1).',
                     'Each welder\'s work in the sample (B31.3 §341.4.1).'),
-                style: const TextStyle(fontSize: 12, color: kTextMut),
+                style: TextStyle(fontSize: 12, color: context.calcTextMut),
               ),
               value: _perWelder,
               onChanged: (x) => setState(() => _perWelder = x),
@@ -1361,7 +1423,7 @@ class _RuleEditorState extends State<_RuleEditor> {
               subtitle: Text(
                 tr('Wyłączone: partią jest cały projekt.',
                     'Off: the lot is the whole project.'),
-                style: const TextStyle(fontSize: 12, color: kTextMut),
+                style: TextStyle(fontSize: 12, color: context.calcTextMut),
               ),
               value: _perLine,
               onChanged: (x) => setState(() => _perLine = x),
