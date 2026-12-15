@@ -1,3 +1,4 @@
+import '../support/test_account.dart';
 import 'dart:async';
 import 'package:cut_list_app/services/legal_consent.dart';
 // Zgoda na feedback (domyślnie brak) i losowy identyfikator X-Feedback-Id.
@@ -45,6 +46,7 @@ class _DelayedGrantDisk extends InMemorySharedPreferencesStore {
 FeedbackConsent get consent => FeedbackConsent.instance;
 
 void main() {
+  useGuestAccount();
   setUp(seedFeedback);
 
   for (final refuse in [false, true]) {

@@ -3,10 +3,13 @@ import 'package:flutter/material.dart';
 import '../config/app_version.dart';
 import '../features/ideas/idea_board.dart';
 import '../feedback/feedback_signal.dart';
+import '../feedback/private_report_details.dart';
 import '../feedback/feedback_store.dart';
 import '../feedback/feedback_uploader.dart';
 import '../i18n/app_language.dart';
 import '../widgets/workshop_app_bar.dart';
+import '../widgets/local_record_scope.dart';
+import '../widgets/account_session_popup.dart';
 
 class ProductFeedbackTile extends StatelessWidget {
   const ProductFeedbackTile({super.key});
@@ -24,9 +27,13 @@ class ProductFeedbackTile extends StatelessWidget {
       );
 }
 
-class ProductFeedbackScreen extends StatefulWidget {
+class ProductFeedbackScreen extends StatelessWidget {
   const ProductFeedbackScreen(
-      {super.key, this.sendReport, this.module, this.initialProblem = false})
+      {super.key,
+      this.sendReport,
+      this.module,
+      this.initialProblem = false,
+      this.parameters = const []})
       : _copyText = null;
 
   const ProductFeedbackScreen._copy({
@@ -34,7 +41,10 @@ class ProductFeedbackScreen extends StatefulWidget {
     required this.module,
     required this.initialProblem,
     required String text,
-  }) : _copyText = text;
+  })  : _copyText = text,
+        parameters = const [];
+
+  final List<String> parameters;
 
   final String? _copyText;
 
@@ -44,10 +54,23 @@ class ProductFeedbackScreen extends StatefulWidget {
   final Future<UploadOutcome> Function(String id)? sendReport;
 
   @override
-  State<ProductFeedbackScreen> createState() => _ProductFeedbackScreenState();
+  Widget build(BuildContext context) => LocalRecordScope(
+        restartOnAccountChange: false,
+        builder: (_, session) => _PrivateReportForm(this, session),
+      );
 }
 
-class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
+class _PrivateReportForm extends StatefulWidget {
+  const _PrivateReportForm(this.input, this.session);
+  final ProductFeedbackScreen input;
+  final LocalRecordSession session;
+
+  @override
+  State<_PrivateReportForm> createState() => _ProductFeedbackScreenState();
+}
+
+class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
+  bool get _active => mounted && widget.session.isCurrent;
   final _text = TextEditingController();
   bool _confirmingExit = false;
 
@@ -56,7 +79,7 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
     _confirmingExit = true;
     _focus.unfocus();
     try {
-      final discard = await showDialog<bool>(
+      final discard = await showOwnerBoundDialog<bool>(
         context: context,
         builder: (dialog) => AlertDialog(
           scrollable: true,
@@ -81,7 +104,11 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
           ],
         ),
       );
-      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+      if (!mounted ||
+          !widget.session.isCurrent ||
+          ModalRoute.isCurrentOf(context) != true) {
+        return;
+      }
       if (discard == true) {
         Navigator.of(context).pop();
       } else {
@@ -99,11 +126,11 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
   Set<String> _blocked = {};
   int _loadVersion = 0;
   final _field = GlobalKey<FormFieldState<String>>();
-  late bool _problem = widget.initialProblem;
+  late bool _problem = widget.input.initialProblem;
   // Mail delivery depends on home.idea / home.problem. The owner sees the
   // report text, so include the public catalog name in the message itself.
   String get _prefix =>
-      widget.module == null ? '' : '[${widget.module!.name}]\n';
+      widget.input.module == null ? '' : '[${widget.input.module!.name}]\n';
   int get _limit => kFeedbackTextMax - _prefix.length;
   bool _busy = false;
   String? _notice;
@@ -113,26 +140,29 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget._copyText case final String text) {
+    if (widget.input._copyText case final String text) {
       _text.text = text;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _focus.requestFocus();
+        if (_active) _focus.requestFocus();
       });
     }
     _reload();
   }
 
   Future<void> _reload() async {
+    if (!_active) return;
     final version = ++_loadVersion;
     final items = await FeedbackStore.instance.list();
+    if (!_active) return;
     final blocked = await FeedbackStore.instance.blockedIds();
-    if (mounted && version == _loadVersion) {
+    if (_active && version == _loadVersion) {
       setState(() {
         _blocked = blocked;
         _pending = items
             .where((s) =>
                 s.isExplicit &&
-                (widget.module == null || widget.module!.id == s.skill) &&
+                (widget.input.module == null ||
+                    widget.input.module!.id == s.skill) &&
                 (s.tool == 'home.idea' || s.tool == 'home.problem'))
             .toList();
       });
@@ -141,7 +171,7 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
 
   void _showResult() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients || _busy) return;
+      if (!_active || !_scroll.hasClients || _busy) return;
       final anchor = _statusAnchor.currentContext;
       if (anchor != null) {
         Scrollable.ensureVisible(anchor,
@@ -151,7 +181,7 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
         _scroll.jumpTo(0);
         WidgetsBinding.instance.addPostFrameCallback((_) {
           final result = _statusAnchor.currentContext;
-          if (mounted && result != null) {
+          if (_active && result != null) {
             Scrollable.ensureVisible(result, alignment: .55);
           }
         });
@@ -167,8 +197,32 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
     super.dispose();
   }
 
+  Future<void> _details() async {
+    if (!_active || _busy) return;
+    _focus.unfocus();
+    final body = await showOwnerBoundDialog<String>(
+      context: context,
+      builder: (_) => PrivateReportDetails(
+        original: _text.text.trim(),
+        prefix: _prefix,
+        problem: _problem,
+        parameters: widget.input.parameters,
+      ),
+    );
+    if (!mounted || !widget.session.isCurrent || body == null) return;
+    setState(() {
+      _text.value = TextEditingValue(
+          text: body, selection: TextSelection.collapsed(offset: body.length));
+      _notice = _receipt = _retryId = null;
+    });
+    _field.currentState?.validate();
+    if (_field.currentContext case final field?) {
+      if (field.mounted) Scrollable.ensureVisible(field, alignment: .35);
+    }
+  }
+
   Future<void> _send([FeedbackSignal? pending]) async {
-    if (_busy) return;
+    if (!_active || _busy) return;
     if (pending == null && !(_field.currentState?.validate() ?? false)) {
       _focus.requestFocus();
       return;
@@ -178,7 +232,7 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
         FeedbackSignal.create(
             kind: FeedbackKind.explicit,
             text: '$_prefix${_text.text.trim()}',
-            skill: widget.module?.id,
+            skill: widget.input.module?.id,
             tool: _problem ? 'home.problem' : 'home.idea',
             lang: context.language);
     setState(() {
@@ -190,23 +244,25 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
     try {
       if (pending == null) {
         if (!await FeedbackStore.instance.add(signal)) {
-          if (mounted) {
+          if (_active) {
             setState(() => _notice = context.tr(
                 pl: 'Nie udało się zapisać zgłoszenia. Treść pozostała w formularzu.',
                 en: 'Could not save your feedback. Your text is still in the form.'));
           }
           return;
         }
-        if (mounted) _text.clear();
+        if (!_active) return;
+        _text.clear();
       }
-      final send = widget.sendReport ?? FeedbackUploader.instance.sendExplicit;
+      final send =
+          widget.input.sendReport ?? FeedbackUploader.instance.sendExplicit;
       UploadOutcome result;
       try {
         result = await send(signal.id);
       } catch (_) {
         result = const UploadOutcome(status: UploadStatus.serverError);
       }
-      if (!mounted) return;
+      if (!_active) return;
       if (result.sent == 1) {
         setState(() => _receipt = signal.id.substring(0, 8));
       } else if (result.status == UploadStatus.rateLimited) {
@@ -231,7 +287,7 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
       }
     } finally {
       await _reload();
-      if (mounted) {
+      if (_active) {
         setState(() => _busy = false);
         _showResult();
       }
@@ -246,18 +302,18 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
   }
 
   Future<void> _reviewPending(FeedbackSignal item) async {
-    if (_busy) return;
+    if (!_active || _busy) return;
     final id = item.skill;
-    final sameForm = widget.module?.id == id;
+    final sameForm = widget.input.module?.id == id;
     final catalog = context.getInheritedWidgetOfExactType<ToolFeedbackScope>();
-    final moduleLabel = !sameForm && widget.module == null && id != null
+    final moduleLabel = !sameForm && widget.input.module == null && id != null
         ? id == 'tool_search'
             ? context.tr(pl: 'Wyszukiwarka narzędzi', en: 'Tool search')
             : catalog?.label(context, id)
         : null;
     final canCopy = _blocked.contains(item.id) &&
         (moduleLabel != null || (sameForm && _text.text.trim().isEmpty));
-    final action = await showDialog<String>(
+    final action = await showOwnerBoundDialog<String>(
         context: context,
         builder: (dialog) => AlertDialog(
               scrollable: true,
@@ -282,22 +338,24 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
                         pl: 'Usuń z kolejki', en: 'Remove from queue'))),
               ],
             ));
-    if (action == null || !mounted || _busy) return;
+    if (action == null || !mounted || !widget.session.isCurrent || _busy) {
+      return;
+    }
     if (action == 'copy') {
       // Preserve the original and its reference. Only an explicit submission
       // of the corrected copy can create a new report.
       if (!canCopy) return;
       if (id != null && moduleLabel != null) {
         // Leave the home draft and its category untouched underneath.
-        await Navigator.of(context).push(MaterialPageRoute<void>(
+        await Navigator.of(context).push(ownerBoundPageRoute<void>(
           builder: (_) => ProductFeedbackScreen._copy(
             module: (id: id, name: moduleLabel),
             initialProblem: item.tool == 'home.problem',
-            sendReport: widget.sendReport,
+            sendReport: widget.input.sendReport,
             text: _copyBody(item),
           ),
         ));
-        if (mounted) await _reload();
+        if (_active) await _reload();
         return;
       }
       if (!sameForm || _text.text.trim().isNotEmpty) return;
@@ -310,7 +368,7 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
       });
       _scroll.jumpTo(0);
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _focus.requestFocus();
+        if (_active) _focus.requestFocus();
       });
       return;
     }
@@ -318,7 +376,7 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
     setState(() => _busy = true);
     try {
       final removed = await FeedbackStore.instance.remove(item.id);
-      if (!mounted) return;
+      if (!_active) return;
       setState(() {
         _receipt = null;
         _retryId = null;
@@ -330,7 +388,7 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
       });
       await _reload();
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (_active) setState(() => _busy = false);
     }
   }
 
@@ -388,7 +446,7 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
                           final label = Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                if (widget.module case final module?) ...[
+                                if (widget.input.module case final module?) ...[
                                   DecoratedBox(
                                     decoration: BoxDecoration(
                                       color: colors.primaryContainer,
@@ -437,7 +495,7 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
                                           .textTheme
                                           .titleMedium),
                               ]);
-                          if (widget._copyText != null) return label;
+                          if (widget.input._copyText != null) return label;
                           final ideas = OutlinedButton.icon(
                             key: const Key('community-ideas'),
                             onPressed: _busy
@@ -445,7 +503,8 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
                                 : () => Navigator.of(context).push(
                                     MaterialPageRoute(
                                         builder: (_) => IdeaBoard(
-                                            moduleId: widget.module?.id))),
+                                            moduleId:
+                                                widget.input.module?.id))),
                             icon: const Icon(Icons.how_to_vote_outlined),
                             label: Text(tr(
                                 pl: 'Pomysły społeczności',
@@ -550,7 +609,14 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
                               }
                               return null;
                             }),
-                        const SizedBox(height: 8),
+                        TextButton.icon(
+                          key: const Key('report-details'),
+                          onPressed: _busy ? null : _details,
+                          icon: const Icon(Icons.tune),
+                          label: Text(tr(
+                              pl: 'Parametry i podgląd',
+                              en: 'Details and preview')),
+                        ),
                         Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -561,14 +627,14 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
                                   child: Text(
                                       tr(
                                           pl:
-                                              'Tylko do właściciela aplikacji, również e-mailem. Konto nie jest wymagane.',
+                                              'Prywatnie do właściciela, także e-mailem. Bez logowania.',
                                           en:
-                                              'Only the app owner receives this, including by email. No account needed.'),
+                                              'Privately to the owner, also by email. No login needed.'),
                                       style: Theme.of(context)
                                           .textTheme
                                           .bodyMedium)),
                             ]),
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 8),
                         if (_notice != null)
                           Padding(
                             key: _statusAnchor,

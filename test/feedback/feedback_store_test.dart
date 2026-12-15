@@ -1,6 +1,7 @@
 // Lokalna kolejka feedbacku: kolejność, limit 300, jawne nie wypadają,
 // kopia uszkodzonego zapisu, brak wyścigów.
 
+import '../support/test_account.dart';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -39,6 +40,7 @@ class _FailedRemovalDisk extends InMemorySharedPreferencesStore {
 FeedbackStore get store => FeedbackStore.instance;
 
 void main() {
+  useGuestAccount();
   setUp(seedFeedback);
 
   for (final refuse in [false, true]) {

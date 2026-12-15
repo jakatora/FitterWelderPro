@@ -9,16 +9,23 @@ class ToolFeedbackScope extends InheritedWidget {
       {super.key,
       required this.label,
       required this.open,
+      this.openWithParameters,
       required super.child});
   final String? Function(BuildContext, String) label;
   final void Function(BuildContext, String, String) open;
+  final void Function(BuildContext, String, String, List<String>)?
+      openWithParameters;
   @override
   bool updateShouldNotify(ToolFeedbackScope oldWidget) =>
-      label != oldWidget.label || open != oldWidget.open;
+      label != oldWidget.label ||
+      open != oldWidget.open ||
+      openWithParameters != oldWidget.openWithParameters;
 }
 
 IconButton? toolFeedbackButton(BuildContext context,
-    {String? feedbackId, String Function()? activeTool}) {
+    {String? feedbackId,
+    String Function()? activeTool,
+    List<String> Function()? parameters}) {
   final scope = context.dependOnInheritedWidgetOfExactType<ToolFeedbackScope>();
   if (scope == null) return null;
   final route = ModalRoute.settingsOf(context)?.name;
@@ -34,7 +41,13 @@ IconButton? toolFeedbackButton(BuildContext context,
       // Read the tab at tap time. Swiping tabs need not rebuild the toolbar.
       final current = activeTool?.call() ?? id;
       final name = scope.label(context, current);
-      if (name != null) scope.open(context, current, name);
+      if (name == null) return;
+      final extended = scope.openWithParameters;
+      if (extended != null && parameters != null) {
+        extended(context, current, name, List.unmodifiable(parameters()));
+      } else {
+        scope.open(context, current, name);
+      }
     },
   );
 }
@@ -46,6 +59,7 @@ AppBar workshopAppBar(
   BuildContext context, {
   String? feedbackId,
   String Function()? activeTool,
+  List<String> Function()? feedbackParameters,
   Widget? title,
   Widget? leading,
   List<Widget>? actions,
@@ -53,7 +67,9 @@ AppBar workshopAppBar(
   Color? backgroundColor,
 }) {
   final feedback = toolFeedbackButton(context,
-      feedbackId: feedbackId, activeTool: activeTool);
+      feedbackId: feedbackId,
+      activeTool: activeTool,
+      parameters: feedbackParameters);
   if (feedback != null) actions = [...?actions, feedback];
   final media = MediaQuery.of(context);
   final width = media.size.width - media.padding.horizontal;

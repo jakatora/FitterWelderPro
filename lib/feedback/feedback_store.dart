@@ -26,6 +26,9 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../database/local_record_owner.dart';
+import '../services/owned_prefs.dart';
+import '../services/account_service.dart';
 import 'feedback_signal.dart';
 
 /// Liczniki kolejki (do „Moje zgłoszenia” i diagnostyki, nie są wysyłane).
@@ -92,11 +95,22 @@ class FeedbackStore {
 
   Future<T> _guarded<T>(String what, T fallback,
       Future<T> Function(SharedPreferences prefs, _QueueDoc doc) op) {
+    // Bind before waiting on earlier reads or writes. A queued retry must
+    // never start under the next account, even after A -> B -> A.
+    final account = AccountService.instance;
+    final revision = account.sessionRevision;
     return _serial(() async {
       try {
-        final prefs = await SharedPreferences.getInstance();
+        if (!identical(account, AccountService.instance) ||
+            revision != account.sessionRevision) {
+          return fallback;
+        }
+        final prefs = await OwnedPrefs.instance();
         final doc = await _load(prefs);
-        return await op(prefs, doc);
+        prefs.owner.requireCurrent();
+        final result = await op(prefs, doc);
+        prefs.owner.requireCurrent();
+        return result;
       } catch (e) {
         debugPrint('FeedbackStore.$what: ${e.runtimeType}');
         return fallback;
@@ -122,16 +136,22 @@ class FeedbackStore {
   /// podlega obu — dlatego uploader nie miesza ich w jednym żądaniu.
   Future<List<FeedbackSignal>> takePoolBatch({
     required bool explicit,
+    bool diagnosticsOnly = false,
     int max = kFeedbackBatchMax,
   }) =>
-      _take('takePoolBatch', max, explicit);
+      _take('takePoolBatch', max, explicit, diagnosticsOnly: diagnosticsOnly);
 
-  Future<List<FeedbackSignal>> _take(String what, int max, bool? explicit) =>
+  Future<List<FeedbackSignal>> _take(String what, int max, bool? explicit,
+          {bool diagnosticsOnly = false}) =>
       _guarded(what, const <FeedbackSignal>[], (_, doc) async {
         if (max <= 0) return const <FeedbackSignal>[];
         return List.unmodifiable(doc.items
             .where((e) => !doc.blocked.contains(e.id))
             .where((e) => explicit == null || e.isExplicit == explicit)
+            .where((e) =>
+                !diagnosticsOnly ||
+                !e.isExplicit ||
+                (e.tool != 'home.problem' && e.tool != 'home.idea'))
             .take(max));
       });
 
@@ -238,16 +258,29 @@ class FeedbackStore {
       );
 
   /// Usuwa kolejkę, liczniki i kopię uszkodzonego zapisu („Usuń moje dane”).
-  Future<bool> clear() => _serial(() async {
+  Future<bool> clear() async {
+    try {
+      final owner = await LocalRecordOwner.capture();
+      return await clearFor(owner);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Account deletion may finish after another user signs in. Only remove
+  /// keys that belonged to the owner captured before the server request.
+  Future<bool> clearFor(LocalRecordOwner owner) => _serial(() async {
         try {
           final prefs = await SharedPreferences.getInstance();
-          final removedQueue = await prefs.remove(prefsKey);
-          final removedBackup = await prefs.remove(corruptKey);
+          final keys = [
+            for (final k in [prefsKey, corruptKey]) OwnedPrefs.keyFor(k, owner)
+          ];
+          var removed = true;
+          for (final key in keys) {
+            if (!await prefs.remove(key)) removed = false;
+          }
           await prefs.reload();
-          return removedQueue &&
-              removedBackup &&
-              !prefs.containsKey(prefsKey) &&
-              !prefs.containsKey(corruptKey);
+          return removed && !keys.any(prefs.containsKey);
         } catch (e) {
           debugPrint('FeedbackStore.clear: ${e.runtimeType}');
           return false;

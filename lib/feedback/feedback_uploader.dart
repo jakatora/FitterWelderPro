@@ -37,6 +37,8 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../config/backend_config.dart';
+import '../services/account_service.dart';
+import '../database/local_record_owner.dart';
 import 'feedback_consent.dart';
 import 'feedback_signal.dart';
 import 'feedback_store.dart';
@@ -238,6 +240,12 @@ class FeedbackUploader {
   }) async {
     _erasingCount++;
     try {
+      final LocalRecordOwner owner;
+      try {
+        owner = await LocalRecordOwner.capture();
+      } catch (_) {
+        return FeedbackEraseResult.localFailed;
+      }
       await _consent.revoke();
       await waitIdle();
       final String? id;
@@ -256,7 +264,7 @@ class FeedbackUploader {
           serverOk = false;
         }
       }
-      final localOk = await _store.clear();
+      final localOk = await _store.clearFor(owner);
       if (!localOk) return FeedbackEraseResult.localFailed;
       if (!serverOk) return FeedbackEraseResult.serverFailed;
       if (!await _consent.clearAll()) {
@@ -276,7 +284,10 @@ class FeedbackUploader {
       if (!await _consent.isGranted()) {
         return const UploadOutcome(status: UploadStatus.noConsent);
       }
-      if ((await _store.takeBatch(1)).isEmpty) {
+      run.requireCurrent();
+      final first = await _store.takeBatch(1);
+      run.requireCurrent();
+      if (first.isEmpty) {
         return UploadOutcome(
             status: UploadStatus.empty,
             remaining: (await _store.list()).length);
@@ -292,7 +303,7 @@ class FeedbackUploader {
       debugPrint('FeedbackUploader: ${e.runtimeType}');
       run.status = UploadStatus.serverError;
     }
-    return run.outcome((await _store.list()).length);
+    return run.outcome(run.current ? (await _store.list()).length : 0);
   }
 
   Future<UploadOutcome> _sendExplicit(String id, http.Client? client) async {
@@ -302,6 +313,7 @@ class FeedbackUploader {
       for (final s in await _store.list()) {
         if (s.id == id) item = s;
       }
+      run.requireCurrent();
       if (item == null || !item.isExplicit) {
         run.status = UploadStatus.notFound;
       } else if (!item.isValidForUpload) {
@@ -312,6 +324,7 @@ class FeedbackUploader {
         final http.Client c = client ?? http.Client();
         try {
           final stop = await _deliver(c, feedbackId, [item], run);
+          run.requireCurrent();
           run.status = stop ??
               ((await _store.blockedIds()).contains(id)
                   ? UploadStatus.blocked
@@ -324,7 +337,7 @@ class FeedbackUploader {
       debugPrint('FeedbackUploader.sendExplicit: ${e.runtimeType}');
       run.status = UploadStatus.serverError;
     }
-    return run.outcome((await _store.list()).length);
+    return run.outcome(run.current ? (await _store.list()).length : 0);
   }
 
   /// Najpierw pula jawnych, potem automatycznych — osobnymi partiami.
@@ -344,7 +357,10 @@ class FeedbackUploader {
       {required bool explicit}) async {
     while (true) {
       if (!await _consent.isGranted()) return UploadStatus.noConsent;
-      final batch = await _store.takePoolBatch(explicit: explicit);
+      run.requireCurrent();
+      final batch =
+          await _store.takePoolBatch(explicit: explicit, diagnosticsOnly: true);
+      run.requireCurrent();
       if (batch.isEmpty) return null;
 
       final invalid = [
@@ -376,6 +392,7 @@ class FeedbackUploader {
     ];
     final blocked =
         explicitIds.isEmpty ? 0 : await _store.markBlocked(explicitIds);
+    run.requireCurrent();
     final removed = autoIds.isEmpty ? 0 : await _store.markRejected(autoIds);
     run.blocked += blocked;
     run.rejected += removed;
@@ -386,6 +403,7 @@ class FeedbackUploader {
   /// inaczej powód przerwania wysyłki.
   Future<UploadStatus?> _deliver(http.Client c, String feedbackId,
       List<FeedbackSignal> items, _Run run) async {
+    run.requireCurrent();
     if (run.requests >= maxRequests) return UploadStatus.requestLimit;
     run.requests++;
 
@@ -406,6 +424,7 @@ class FeedbackUploader {
       return UploadStatus.offline;
     }
 
+    run.requireCurrent();
     final code = resp.statusCode;
     if (code == 200) {
       final counts = _parseCounts(resp, items.length);
@@ -516,6 +535,15 @@ class _ErrorBody {
 }
 
 class _Run {
+  final _account = AccountService.instance;
+  final _revision = AccountService.instance.sessionRevision;
+  bool get current =>
+      identical(_account, AccountService.instance) &&
+      _revision == _account.sessionRevision;
+  void requireCurrent() {
+    if (!current) throw StateError('Feedback session changed');
+  }
+
   UploadStatus status = UploadStatus.done;
   int requests = 0;
   int sent = 0;

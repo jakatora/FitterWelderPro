@@ -1,6 +1,7 @@
 // Wysyłka feedbacku: bez zgody zero żądań, partie po 20, nagłówek
 // X-Feedback-Id, kody odpowiedzi. Atrapa HTTP — zero prawdziwych połączeń.
 
+import '../support/test_account.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -49,6 +50,7 @@ class _UnpersistedIdDisk extends InMemorySharedPreferencesStore {
 }
 
 void main() {
+  useGuestAccount();
   final requests = <http.Request>[];
   late FeedbackUploader uploader;
 

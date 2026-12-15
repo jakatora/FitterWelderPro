@@ -2,6 +2,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/local_record_owner.dart';
 import '../features/ideas/idea_service.dart';
+import '../feedback/feedback_store.dart';
 import 'legacy_voice_data.dart';
 import 'owned_prefs.dart';
 
@@ -20,6 +21,14 @@ Future<Future<void> Function()> prepareAccountCleanup() async {
   }
 
   return () async {
-    await Future.wait([clearLegacy(), clearIdea()]);
+    await Future.wait([
+      clearLegacy(),
+      clearIdea(),
+      () async {
+        if (!await FeedbackStore.instance.clearFor(owner)) {
+          throw StateError('Could not clear private reports');
+        }
+      }()
+    ]);
   };
 }

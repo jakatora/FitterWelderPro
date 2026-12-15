@@ -1,3 +1,4 @@
+import '../support/test_account.dart';
 import 'dart:convert';
 import 'package:cut_list_app/feedback/feedback_uploader.dart';
 import 'package:cut_list_app/feedback/feedback_store.dart';
@@ -14,6 +15,7 @@ import 'package:cut_list_app/feedback/feedback_signal.dart';
 import 'package:cut_list_app/widgets/workshop_app_bar.dart';
 
 void main() {
+  useGuestAccount();
   for (final home in [true, false]) {
     testWidgets('Rejected module after language switch, home=$home', (t) async {
       FeedbackStore.instance.resetForTest();
@@ -151,7 +153,8 @@ void main() {
     expect(find.text('Zeszyt ISO'), findsOneWidget);
     expect(find.text('Co działa źle?'), findsOneWidget);
     Future<void> tap(Finder f) async {
-      await tester.ensureVisible(f);
+      await Scrollable.ensureVisible(tester.element(f), alignment: .5);
+      await tester.pumpAndSettle();
       await tester.tap(f);
       await tester.pumpAndSettle();
     }

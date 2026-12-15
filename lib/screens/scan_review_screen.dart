@@ -1073,6 +1073,20 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       absorbing: _saving,
       child: Scaffold(
         appBar: workshopAppBar(context, feedbackId: 'iso_scanner',
+          // Give the user a choice of numeric values only. Never pass the
+          // source image, project name, line identifier or OCR text.
+          feedbackParameters: () => [
+            if (_diameterMm case final diameter?)
+              'OD ${_fmt(diameter)} mm',
+            if (_wallThicknessMm case final wall?)
+              '${_tr("Ścianka", "Wall")} ${_fmt(wall)} mm',
+            if (_gapMm case final gap?)
+              '${_tr("Szczelina", "Gap")} ${_fmt(gap)} mm',
+            if (_segments.isNotEmpty)
+              '${_tr("Odcinki gotowe", "Ready runs")} ${_gate.savable.length}/${_segments.length}',
+            if (_gapMm != null && _gate.canSaveProject)
+              '${_tr("Suma CUT", "Total CUT")} ${_totalCutMm.toStringAsFixed(1)} mm',
+          ],
           title: Text(_tr('Sprawdź skan', 'Review scan')),
           bottom: TabBar(
             controller: _tabs,

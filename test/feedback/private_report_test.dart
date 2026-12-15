@@ -1,0 +1,239 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:cut_list_app/feedback/feedback_consent.dart';
+import 'package:cut_list_app/feedback/feedback_signal.dart';
+import 'package:cut_list_app/feedback/feedback_store.dart';
+import 'package:cut_list_app/feedback/feedback_uploader.dart';
+import 'package:cut_list_app/i18n/app_language.dart';
+import 'package:cut_list_app/screens/product_feedback_screen.dart';
+import 'package:cut_list_app/screens/scan_review_screen.dart';
+import 'package:cut_list_app/services/iso_scanner_ai.dart';
+import 'package:cut_list_app/widgets/workshop_app_bar.dart';
+import 'package:cut_list_app/services/account_cleanup.dart';
+import 'package:cut_list_app/services/account_service.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+import '../support/test_account.dart';
+import 'feedback_test_utils.dart';
+
+void main() {
+  useGuestAccount();
+  final store = FeedbackStore.instance;
+  final uploader = FeedbackUploader.instance;
+  late AccountService account;
+  var user = 'A';
+  Future<void> start() async {
+    seedFeedback();
+    user = 'A';
+    account =
+        AccountService.forTesting(MockClient((request) async => http.Response(
+            jsonEncode({
+              'token': 'local-$user',
+              'account': {
+                'id': user,
+                'displayName': 'User $user',
+                'role': 'user'
+              }
+            }),
+            200)));
+    AccountService.instance = account;
+    await account.load();
+  }
+
+  Future<void> login(String id) async {
+    user = id;
+    await account.signIn('$id@example.invalid', 'test-only');
+  }
+
+  FeedbackSignal report(String text) => FeedbackSignal.create(
+      id: uid(9),
+      kind: FeedbackKind.explicit,
+      tool: 'home.problem',
+      text: text);
+
+  test('guest, A and B have separate private reports, even with identical IDs',
+      () async {
+    await start();
+    expect(await store.add(report('Guest')), isTrue);
+    await login('A');
+    expect(await store.list(), isEmpty);
+    await store.add(report('A'));
+    await store.markBlocked([uid(9)]);
+    final erase = await prepareAccountCleanup();
+    await account.signOut();
+    expect((await store.list()).single.text, 'Guest');
+    await login('B');
+    expect(await store.blockedIds(), isEmpty);
+    expect(await store.list(), isEmpty);
+    await store.add(report('B'));
+    await erase();
+    expect((await store.list()).single.text, 'B');
+    await account.signOut();
+    await login('A');
+    expect(await store.list(), isEmpty);
+    await account.signOut();
+    expect((await store.list()).single.text, 'Guest');
+  });
+
+  test('late confirmation cannot remove another account’s report', () async {
+    await start();
+    await login('A');
+    await store.add(report('A'));
+    final started = Completer<void>();
+    final response = Completer<http.Response>();
+    final send = uploader.sendExplicit(uid(9), client: MockClient((_) {
+      started.complete();
+      return response.future;
+    }));
+    await started.future;
+    await account.signOut();
+    await login('B');
+    await store.add(report('B'));
+    response.complete(http.Response('{"accepted":1,"duplicates":0}', 200));
+    expect((await send).sent, 0);
+    expect((await store.list()).single.text, 'B');
+    await account.signOut();
+    await login('A');
+    expect((await store.list()).single.text, 'A');
+  });
+
+  test('legacy diagnostic consent never retries a private report', () async {
+    await start();
+    await FeedbackConsent.instance.grant();
+    await store.add(report('Only on request'));
+    await store.add(sig(2));
+    final requests = <String>[];
+    final result = await uploader.flush(client: MockClient((r) async {
+      requests.add(r.body);
+      return http.Response('{"accepted":1,"duplicates":0}', 200);
+    }));
+    expect(result.sent, 1);
+    expect(requests.single, isNot(contains('Only on request')));
+    expect((await store.list()).single.text, 'Only on request');
+  });
+
+  testWidgets('logout closes the open private report and clears the draft',
+      (t) async {
+    await start();
+    await login('A');
+    await store.add(report('Private queue A'));
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.en),
+        child: const MaterialApp(home: ProductFeedbackScreen())));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextFormField), 'Draft A');
+    await t.pumpAndSettle();
+    final pending = find.text('Private queue A');
+    await t.ensureVisible(pending);
+    await t.pumpAndSettle();
+    await t.tap(pending);
+    await t.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await account.signOut();
+    await t.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('Private queue A'), findsNothing);
+    expect(find.text('Draft A'), findsNothing);
+    expect(find.byType(TextFormField), findsNothing);
+  });
+
+  testWidgets('parameters require selection and confirmation, no project data',
+      (t) async {
+    await start();
+    var submissions = 0;
+    await t.pumpWidget(AppLanguageScope(
+      controller: AppLanguageController(AppLanguage.en),
+      child: MaterialApp(
+          home: ProductFeedbackScreen(
+        module: (id: 'iso_scanner', name: 'ISO scanner'),
+        initialProblem: true,
+        parameters: const ['OD 114.3 mm', 'Gap 2 mm', 'Total CUT 1196.0 mm'],
+        sendReport: (id) async {
+          submissions++;
+          return const UploadOutcome(status: UploadStatus.offline);
+        },
+      )),
+    ));
+    Future<void> tap(Finder f) async {
+      await t.ensureVisible(f);
+      await t.pumpAndSettle();
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+
+    Finder key(String s) => find.byKey(Key(s));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextFormField), 'Check this length.');
+    await t.pumpAndSettle();
+    await tap(key('report-details'));
+    String preview() => t.widget<Text>(key('report-preview')).data!;
+    expect(preview(), '[ISO scanner]\nCheck this length.');
+    await tap(find.text('Gap 2 mm'));
+    await t.enterText(key('report-param-0'), 'DN 100, a@example.com');
+    await t.pumpAndSettle();
+    expect(preview(), contains('DN 100, ***'));
+    expect(preview(), contains('Gap 2 mm'));
+    expect(preview(), isNot(contains('114.3')));
+    await t.enterText(key('report-param-2'), 'x' * 500);
+    await t.pumpAndSettle();
+    expect(t.widget<FilledButton>(key('report-apply')).onPressed, isNull);
+    await t.enterText(key('report-param-2'), '1196 mm');
+    await t.pumpAndSettle();
+    final expected = preview();
+    await tap(key('report-apply'));
+    expect(submissions, 0);
+    expect(await store.list(), isEmpty);
+    await tap(find.text('Send privately'));
+    expect((await store.list()).single.text, expected);
+    expect(submissions, 1);
+    await tap(find.byTooltip('Retry'));
+    expect(submissions, 2);
+    expect((await store.list()).single.text, expected);
+    await tap(find.text(expected));
+    await tap(find.text('Remove from queue'));
+    expect(await store.list(), isEmpty);
+  });
+
+  testWidgets('ISO offers only optional numeric report values, not identifiers',
+      (t) async {
+    await start();
+    List<String>? options;
+    final scan = AiScanResult(
+        sizeNotation: 'DN',
+        titleBlock: AiTitleBlock(
+            lineNumber: 'DN100-PRIVATE-ID',
+            material: 'A312 TP304L',
+            schedule: '10S'),
+        segments: [
+          AiSegment(
+              id: 's1',
+              dimensionMm: 1500,
+              rawDimension: '1500',
+              confidence: AiConfidence.high)
+        ]);
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.en),
+        child: ToolFeedbackScope(
+            label: (_, id) => id == 'iso_scanner' ? 'ISO scanner' : null,
+            open: (_, __, ___) => fail('No details offered'),
+            openWithParameters: (_, id, name, values) => options = values,
+            child: MaterialApp(
+                home: ScanReviewScreen(
+                    scan: scan, suggestedName: 'Private project name')))));
+    await t.pumpAndSettle();
+    expect(options, isNull);
+    await t.tap(find.byKey(const Key('tool-feedback')));
+    expect(options, [
+      'OD 114.3 mm',
+      'Wall 3.05 mm',
+      'Gap 0 mm',
+      'Ready runs 1/1',
+      'Total CUT 1500.0 mm'
+    ]);
+    expect(await store.list(), isEmpty);
+  });
+}

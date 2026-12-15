@@ -7,6 +7,7 @@ import 'l10n/app_localizations.dart';
 import 'screens/product_feedback_screen.dart';
 import 'screens/root_gate.dart';
 import 'widgets/tool_registry.dart';
+import 'widgets/account_session_popup.dart';
 import 'widgets/workshop_app_bar.dart';
 import 'theme/app_theme.dart';
 import 'theme/field_theme.dart';
@@ -25,10 +26,13 @@ String? _feedbackLabel(BuildContext context, String id) {
   return null;
 }
 
-void _openFeedback(BuildContext context, String id, String label) {
-  Navigator.of(context).push(MaterialPageRoute<void>(
+void _openFeedback(BuildContext context, String id, String label,
+    [List<String> parameters = const []]) {
+  Navigator.of(context).push(ownerBoundPageRoute<void>(
     builder: (_) => ProductFeedbackScreen(
-        module: (id: id, name: label), initialProblem: true),
+        module: (id: id, name: label),
+        initialProblem: true,
+        parameters: parameters),
   ));
 }
 
@@ -109,6 +113,7 @@ class _CutListAppState extends State<CutListApp> {
                           child: ToolFeedbackScope(
                             label: _feedbackLabel,
                             open: _openFeedback,
+                            openWithParameters: _openFeedback,
                             child: child ?? const SizedBox.shrink(),
                           ),
                         ),
