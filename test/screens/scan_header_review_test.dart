@@ -76,8 +76,207 @@ AiScanResult headerSample(
       ]);
 }
 
+AiScanResult spoolSample({bool conflict = true, bool skewOnly = false}) {
+  final b = headerSample(three: true);
+  return AiScanResult(
+      schemaVersion: 2,
+      sizeNotation: 'DN',
+      titleBlock: b.titleBlock,
+      components: b.components,
+      spools: [
+        AiSpool(id: 's1', label: 'SP-01'),
+        AiSpool(id: 's2', label: 'SP-02')
+      ],
+      segments: [
+        for (final s in b.segments)
+          AiSegment(
+              id: s.id,
+              fromId: s.fromId,
+              toId: s.toId,
+              confidence: s.confidence,
+              spoolId: s.id == 'B' && conflict ? 's2' : 's1',
+              rawDimension:
+                  s.id == 'B' ? (skewOnly ? null : '550') : s.rawDimension,
+              dimensionMm:
+                  s.id == 'B' ? (skewOnly ? null : 550) : s.dimensionMm,
+              projections: s.id == 'B' ? {'E': 300, 'N': 400} : const {}),
+      ]);
+}
+
 void main() {
   useTestDatabase();
+  test('do not silently assign a header to the first of two printed spools',
+      () {
+    final p = planFromScan(spoolSample());
+    expect(p.segments.single.spoolId, isNull);
+    expect(p.gapsFor('A+B+C').any((g) => g.pl.contains('spool')), isTrue);
+  });
+  test('compare a middle span with its own offset, not the combined pipe', () {
+    final scan = spoolSample(conflict: false);
+    final p = planFromScan(scan);
+    expect(p.canSave, isFalse);
+    final issue = p.gapsFor('A+B+C').single;
+    expect(issue.code, ScanIssueCode.offsetDimensionMismatch);
+    expect(issue.pl, contains('B · '));
+    expect(issue.pl, contains('500'));
+    final corrected = planFromScan(scan.copyWith(segments: [
+      scan.segments.first,
+      scan.segments[1].copyWith(
+          dimensionMm: 500.0, rawDimension: '500', userConfirmed: true),
+      scan.segments.last
+    ]));
+    expect(corrected.gaps, isEmpty);
+    expect(corrected.segments.single.cutMm, 1446);
+  });
+  test('retain the length from the middle offset and both outer elbows', () {
+    final p =
+        planFromScan(spoolSample(conflict: false, skewOnly: true), gapMm: 1.5);
+    expect(p.gaps, isEmpty);
+    final pipe = p.segments.single;
+    expect(pipe.isoExpr, '800+500+450');
+    expect(pipe.isoNote, contains('B · √(300² + 400²) = 500'));
+    expect(pipe.cutMm, 1443, reason: '800 + 500 + 450 - 2 × (152 + 1.5)');
+    expect(pipe.spoolId, 's1');
+  });
+  testWidgets(
+      'verify a spool and skew dimension independently before saving one cut',
+      (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(1000, 2200);
+    addTearDown(t.view.reset);
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(
+            home: ScanReviewScreen(
+                scan: spoolSample(), suggestedName: 'SPOOL-TEST'))));
+    await t.pumpAndSettle();
+    final spool = keyOf('scan-spool-A+B+C');
+    final confirm = keyOf('scan-apply-spool');
+    await hit(t, spool);
+    expect(t.widget<FilledButton>(confirm).onPressed, isNull);
+    await hit(t, keyOf('scan-spool-choice-s1'));
+    await hit(t, find.text('Anuluj'));
+    await hit(t, spool);
+    expect(t.widget<FilledButton>(confirm).onPressed, isNull);
+    await hit(t, keyOf('scan-spool-choice-s2'));
+    await hit(t, confirm);
+    expect(find.text('#SP-02/1'), findsOneWidget);
+    expect(find.text('NIE CIĄĆ'), findsWidgets);
+    final edit = keyOf('scan-iso-A+B+C');
+    await hit(t, edit);
+    expect(find.text('Sprawdź wymiar'), findsOneWidget);
+    await hit(t, keyOf('scan-span-B'));
+    await hit(t, keyOf('scan-use-projection'));
+    expect(find.text('ISO 500 mm'), findsOneWidget);
+    await hit(t, find.text('Anuluj'));
+    expect(find.text('NIE CIĄĆ'), findsWidgets);
+    await hit(t, edit);
+    await hit(t, keyOf('scan-span-B'));
+    expect(find.text('ISO 550 mm'), findsOneWidget);
+    await hit(t, keyOf('scan-use-projection'));
+    await hit(t, keyOf('scan-save-dimension'));
+    expect(find.text('CUT 1446.0 mm'), findsOneWidget);
+    await hit(t, spool);
+    await hit(t, keyOf('scan-spool-choice-s1'));
+    await hit(t, find.text('Anuluj'));
+    expect(find.text('#SP-02/1'), findsOneWidget);
+    await t.runAsync(() async {
+      await t.tap(find.text('Zapisz projekt'));
+    });
+    for (int i = 0; i < 30; i++) {
+      await flushTestDatabase(t);
+      await t.pump(const Duration(milliseconds: 100));
+      if (find.text('Lista cięć').evaluate().isNotEmpty) break;
+    }
+    final row = await t.runAsync(() async {
+      final project = (await ProjectDao().listAll())
+          .singleWhere((p) => p.name == 'SPOOL-TEST');
+      return (await SegmentDao().listForProject(project.id)).single;
+    });
+    expect(row!.isoExpr, '800+500+450');
+    expect(row.spoolId, 'SP-02');
+    expect(row.label, 'SP-02/1');
+    expect(row.cutMm, 1446);
+    for (int i = 0; i < 5; i++) {
+      await flushTestDatabase(t);
+      await t.pump(const Duration(milliseconds: 100));
+    }
+  });
+  test('an unrelated spool cannot unblock a conflicting pipe', () {
+    final p = planFromScan(spoolSample(skewOnly: true),
+        fitter: const ScanFitterInput(segmentSpool: {'A+B+C': 'other'}));
+    expect(p.gaps.single.code, ScanIssueCode.spoolConflict);
+    expect(p.segments.single.spoolId, isNull);
+  });
+  test('incompatible offsets around an outlet cannot form a straight cut', () {
+    final scan = spoolSample(conflict: false, skewOnly: true);
+    for (final same in [false, true]) {
+      final result = planFromScan(scan.copyWith(segments: [
+        AiSegment(
+            id: 'A',
+            fromId: 'O1',
+            toId: 'E1',
+            projections: same ? {'E': 480, 'N': 640} : {'E': 640, 'N': 480},
+            confidence: AiConfidence.high),
+        ...scan.segments.skip(1)
+      ]));
+      expect(result.has(ScanIssueCode.headerDirectionConflict), !same);
+      expect(result.canSave, same);
+    }
+  });
+  test('opposite projected spans separated by an unmarked span still conflict',
+      () {
+    final base = headerSample(three: true);
+    final scan = base.copyWith(segments: [
+      AiSegment(
+          id: 'A',
+          fromId: 'E1',
+          toId: 'O1',
+          projections: {'E': 480, 'N': 640},
+          confidence: AiConfidence.high),
+      base.segments[1],
+      AiSegment(
+          id: 'C',
+          fromId: 'O2',
+          toId: 'E2',
+          projections: {'W': 270, 'S': 360},
+          confidence: AiConfidence.high),
+    ]);
+    final p = planFromScan(scan);
+    expect(p.gaps.single.code, ScanIssueCode.headerDirectionConflict);
+    expect(p.gaps.single.pl, contains('A i C'));
+  });
+  test(
+      'a lone offset leg cannot become the travel, nor replace a bad dimension',
+      () {
+    final base = headerSample();
+    for (final s in [
+      AiSegment(
+          id: 'A',
+          fromId: 'E1',
+          toId: 'O1',
+          projections: {'E': 480},
+          confidence: AiConfidence.high),
+      AiSegment(
+          id: 'A',
+          fromId: 'E1',
+          toId: 'O1',
+          projections: {'E': 480, 'N': 640},
+          dimensionMm: -20,
+          confidence: AiConfidence.high),
+      AiSegment(
+          id: 'A',
+          fromId: 'E1',
+          toId: 'O1',
+          projections: {'E': 480, 'N': 640},
+          rawDimension: '??',
+          confidence: AiConfidence.high),
+    ]) {
+      final p = planFromScan(base.copyWith(segments: [s, base.segments[1]]));
+      expect(p.has(ScanIssueCode.missingDimension), isTrue);
+      expect(p.segments.single.cutMm, isNull);
+    }
+  });
   testWidgets('a queued save cannot switch from guest to another account',
       (t) async {
     final old = AccountService.instance;

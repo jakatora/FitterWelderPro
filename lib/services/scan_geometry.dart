@@ -139,20 +139,28 @@ Vec3? directionVector(Object? direction) {
 Vec3? projectionVector(Map<String, double> projections) {
   if (projections.isEmpty) return null;
   var v = Vec3.zero;
+  final axes = <Vec3>[];
   for (final e in projections.entries) {
     final a = axisVector(e.key);
     if (a == null || !e.value.isFinite) return null;
+    // E, X and W describe the same axis. They cannot be treated as
+    // separate legs of the square root, nor added or cancelled silently.
+    if (axes.any((other) => other.dot(a).abs() == 1)) return null;
+    axes.add(a);
     v = v + a * e.value;
   }
-  return v.length < 1e-9 ? null : v;
+  return !v.length.isFinite || v.length < 1e-9 ? null : v;
 }
 
 /// True length of an offset from its projections, rounded to 0.1 mm — the
 /// resolution a fitter can mark and the builder's parser reads back.
 double? skewLengthMm(Map<String, double> projections) {
+  // A single leg of an offset triangle does not say how long the pipe is.
+  // Leave the axial component available to direction checks only.
   final v = projectionVector(projections);
-  if (v == null) return null;
-  return (v.length * 10).roundToDouble() / 10;
+  if (v == null || v.isAxial) return null;
+  final mm = (v.length * 10).roundToDouble() / 10;
+  return mm.isFinite && mm > 0 ? mm : null;
 }
 
 /// "√(500² + 300² + 400²) = 707.1" — the arithmetic behind [skewLengthMm],

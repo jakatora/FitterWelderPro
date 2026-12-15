@@ -182,6 +182,12 @@ enum ScanIssueCode {
   /// Two readings of the same run's size disagree.
   diameterConflict,
 
+  /// Different piece marks on the same continuous pipe.
+  spoolConflict,
+
+  /// The printed projections do not describe one straight header.
+  headerDirectionConflict,
+
   /// A tee without printed sizes was taken as an equal tee (M = C).
   teeAssumedEqual,
 
@@ -917,6 +923,9 @@ class ScanFitterInput {
   /// merged id `a+b`). Feeds the size propagation like a printed size.
   final Map<String, int> segmentDn;
 
+  /// Only a spool printed on one of the source spans can be selected.
+  final Map<String, String> segmentSpool;
+
   /// Wall of a run, mm, by segment id.
   final Map<String, double> segmentWallMm;
 
@@ -926,6 +935,7 @@ class ScanFitterInput {
 
   const ScanFitterInput({
     this.segmentDn = const {},
+    this.segmentSpool = const {},
     this.segmentWallMm = const {},
     this.takeoutMm = const {},
   });
@@ -1284,15 +1294,66 @@ ScanPlan planFromScan(
         ));
       }
     }
+    final spoolIds = sources.map((s) => s.spoolId).whereType<String>().toSet();
+    String? spoolId = _spoolOf(seg, components);
+    if (spoolIds.length > 1) {
+      final choice = fitter.segmentSpool[segmentId];
+      spoolId = spoolIds.contains(choice) ? choice : null;
+      if (spoolId == null) {
+        gaps.add(ScanIssue(
+          code: ScanIssueCode.spoolConflict, blocking: true, segmentId: segmentId,
+          pl: 'Jedna rura ma różne oznaczenia spoolu. Porównaj je z rysunkiem.',
+          en: 'One pipe has different spool marks. Check them against the drawing.',
+        ));
+      }
+    }
     final lengths = <double>[];
+    final formulas = <String>[];
+    if (sourceIds != null) {
+      final conflict = _headerDirectionConflict(sources);
+      if (conflict != null) {
+        final (a, b) = conflict;
+        gaps.add(ScanIssue(
+          code: ScanIssueCode.headerDirectionConflict,
+          blocking: true,
+          segmentId: segmentId,
+          pl: '$a i $b · Rzuty nie tworzą prostej rury. Sprawdź przebieg na rysunku przed ponownym skanem.',
+          en: '$a and $b · Projections do not form a straight pipe. Check the route on the drawing before rescanning.',
+        ));
+      }
+    }
     for (final source in sources) {
+      final prefix = sourceIds == null ? '' : '${source.id} · ';
       final mm = scanDimensionMm(source);
+      if (source.projections.isNotEmpty) {
+        final formula = scanProjectionFormula(source);
+        if (formula != null && scanUsesProjection(source)) {
+          formulas.add('$prefix$formula');
+          warnings.add(ScanIssue(
+            code: ScanIssueCode.dimensionFromProjections, blocking: false, segmentId: segmentId,
+            pl: '${prefix}Długość offsetu z rzutów: $formula mm.',
+            en: '${prefix}Offset length from its projections: $formula mm.',
+          ));
+        } else if (mm != null && scanProjectionMismatch(source)) {
+          final issue = ScanIssue(
+            code: ScanIssueCode.offsetDimensionMismatch,
+            blocking: !source.userConfirmed,
+            segmentId: segmentId, dimensionLabel: source.rawDimension,
+            pl: formula == null
+                ? '${prefix}Niepełne lub sprzeczne rzuty. Sprawdź długość na rysunku.'
+                : '${prefix}Wymiar ${_mmText(mm)} mm nie zgadza się z rzutami ($formula mm). Sprawdź wymiar ISO.',
+            en: formula == null
+                ? '${prefix}Invalid projections. Check the length on the drawing.'
+                : '${prefix}The length ${_mmText(mm)} mm disagrees with the projections ($formula mm). Check the ISO dimension.',
+          );
+          (issue.blocking ? gaps : warnings).add(issue);
+        }
+      }
       if (mm == null) continue;
       lengths.add(mm);
       if (!scanDimensionMismatch(source)) continue;
       final printed = source.rawDimension!.trim();
       final fromText = _mmFromDrawingText(printed)!;
-      final prefix = sourceIds == null ? '' : '${source.id} · ';
       gaps.add(ScanIssue(
         code: ScanIssueCode.dimensionTextMismatch,
         blocking: true,
@@ -1308,44 +1369,11 @@ ScanPlan planFromScan(
       ));
     }
     final sum = lengths.fold<double>(0, (v, mm) => v + mm);
-    double? isoMm = lengths.length == sources.length && sum.isFinite ? sum : null;
+    final isoMm = lengths.length == sources.length && sum.isFinite ? sum : null;
     final rawDimension = sourceIds == null ? seg.rawDimension?.trim() :
         isoMm == null ? null : lengths.map(isoLengthExpression).join('+');
-
-    // An offset dimensioned only by its projections: its true length is
-    // arithmetic on printed numbers (√ of the squares), shown with the
-    // formula. A printed skew length that disagrees with the projections is
-    // a contradiction on the drawing — the fitter decides which is right.
-    String? isoNote;
-    var isoExpr = rawDimension;
-    final skew = skewLengthMm(seg.projections);
-    if (skew != null) {
-      final formula = skewFormula(seg.projections);
-      if (isoMm == null) {
-        isoMm = skew;
-        isoExpr = null;
-        isoNote = formula;
-        warnings.add(ScanIssue(
-          code: ScanIssueCode.dimensionFromProjections,
-          blocking: false,
-          segmentId: segmentId,
-          pl: 'Długość offsetu z rzutów: $formula mm.',
-          en: 'Offset length from its projections: $formula mm.',
-        ));
-      } else if ((isoMm - skew).abs() > kClosureToleranceMm) {
-        final issue = ScanIssue(
-          code: ScanIssueCode.offsetDimensionMismatch,
-          blocking: !seg.userConfirmed,
-          segmentId: segmentId,
-          dimensionLabel: rawDimension,
-          pl: 'Wymiar skośny ${_mmText(isoMm)} nie zgadza się z rzutami '
-              '($formula mm) — sprawdź na rysunku i potwierdź wymiar.',
-          en: 'The skew dimension ${_mmText(isoMm)} disagrees with its '
-              'projections ($formula mm) — check the drawing and confirm it.',
-        );
-        (issue.blocking ? gaps : warnings).add(issue);
-      }
-    }
+    final isoExpr = sourceIds == null && formulas.isNotEmpty ? null : rawDimension;
+    final isoNote = formulas.isEmpty ? null : formulas.join(' mm • ');
 
     final dimensionLabel = (rawDimension != null && rawDimension.isNotEmpty)
         ? rawDimension
@@ -1567,7 +1595,7 @@ ScanPlan planFromScan(
       diameterMm: geo.od,
       wallThicknessMm: geo.wall,
       dnNote: sizes.note[segmentId],
-      spoolId: _spoolOf(seg, components),
+      spoolId: spoolId,
       partIds: merge.parts[segmentId],
       isoNote: isoNote,
       refSource: refSource,
@@ -1655,11 +1683,52 @@ String _mmText(double v) =>
 /// conversion to whole millimetres, and nothing more.
 const double kDimensionTextToleranceMm = 0.5;
 
+/// Orient each projected span in the same walking order, even when the
+/// scanner reversed a span or skipped the projections on the middle one.
+(String, String)? _headerDirectionConflict(List<AiSegment> parts) {
+  if (parts.length < 2) return null;
+  Vec3? reference;
+  String? first;
+  for (final (i, part) in parts.indexed) {
+    if (scanProjectedMm(part) == null) continue;
+    final neighbour = parts[i == 0 ? 1 : i - 1];
+    final joint = {part.fromId, part.toId}.whereType<String>().where(
+        (id) => id == neighbour.fromId || id == neighbour.toId).firstOrNull;
+    if (joint == null) continue;
+    final v = outwardAt(part, joint);
+    if (v == null) continue;
+    final heading = i == 0 ? -v : v;
+    reference ??= heading;
+    first ??= part.id;
+    if (bendAngleDeg(reference, heading) > kAngleToleranceDeg) {
+      return (first, part.id);
+    }
+  }
+  return null;
+}
+
 /// Validate each printed span before adding it to a continuous header.
 /// A supplied invalid value needs a correction, not a fallback to raw text.
 double? scanDimensionMm(AiSegment part) {
+  if (scanUsesProjection(part)) return scanProjectedMm(part);
   final mm = part.dimensionMm ?? _mmFromDrawingText(part.rawDimension ?? '');
   return mm != null && mm.isFinite && mm > 0 ? mm : null;
+}
+
+bool scanUsesProjection(AiSegment part) =>
+    part.dimensionMm == null && (part.rawDimension?.trim().isEmpty ?? true) &&
+    scanProjectedMm(part) != null;
+
+double? scanProjectedMm(AiSegment part) => skewLengthMm(part.projections);
+
+String? scanProjectionFormula(AiSegment part) =>
+    scanProjectedMm(part) == null ? null : skewFormula(part.projections);
+
+bool scanProjectionMismatch(AiSegment part) {
+  if (part.projections.isEmpty) return false;
+  final skew = scanProjectedMm(part);
+  final mm = scanDimensionMm(part);
+  return skew == null || mm == null || (mm - skew).abs() > kClosureToleranceMm;
 }
 
 bool scanDimensionMismatch(AiSegment part) {

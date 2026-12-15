@@ -173,6 +173,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
 
   /// The fitter's answers the planner itself takes into account.
   final Map<String, int> _segDn = {};
+  final Map<String, String> _segSpool = {};
   final Map<String, double> _segWall = {};
   final Map<String, double> _takeouts = {};
 
@@ -272,6 +273,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       gapMm: _gapMm ?? 0,
       fitter: ScanFitterInput(
         segmentDn: Map.of(_segDn),
+        segmentSpool: Map.of(_segSpool),
         segmentWallMm: Map.of(_segWall),
         takeoutMm: Map.of(_takeouts),
       ),
@@ -760,13 +762,84 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
 
   // ── Editing dialogs ─────────────────────────────────────────────────────
 
+  String _spoolName(String id) =>
+      _scan.spools.where((s) => s.id == id).firstOrNull?.display ?? id;
+
+  Future<void> _editSpool(PlannedSegment seg) async {
+    final marks = <String,List<String>>{};
+    final source = {for (final part in _scan.segments) part.id: part.spoolId};
+    for (final id in seg.sourceParts) {
+      final spool = source[id];
+      if (spool != null) (marks[spool] ??= []).add(id);
+    }
+    if (marks.length < 2) return;
+    final path = widget.imagePath;
+    final title = _tr('Wybierz spool', 'Choose spool');
+    var selected = seg.spoolId;
+    Widget dialog(BuildContext ctx) => StatefulBuilder(builder: (ctx, update) {
+      final ink = _ReviewInk(ctx);
+      final fields = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(_tr(
+            'Sprawdź oznaczenie całej rury. Jeśli rysunek pokazuje osobne rury, anuluj wybór.',
+            'Check the mark for the whole pipe on the drawing. Cancel if the drawing shows separate pipes.')),
+          for (final mark in marks.entries)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Material(
+                clipBehavior: Clip.antiAlias,
+                color: selected == mark.key ? ink.accent.withValues(alpha: .12) : ink.fitting,
+                borderRadius: BorderRadius.circular(12),
+                child: ListTile(
+                  key: ValueKey('scan-spool-choice-${mark.key}'),
+                  selected: selected == mark.key,
+                  selectedColor: ink.accent,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  title: Text(_spoolName(mark.key), style: const TextStyle(fontWeight: FontWeight.w800)),
+                  subtitle: Text(mark.value.length == 1
+                      ? _tr('Odcinek · ${mark.value.single}', 'Span · ${mark.value.single}')
+                      : _tr('Odcinki · ${mark.value.join(", ")}', 'Spans · ${mark.value.join(", ")}')),
+                  trailing: Icon(selected == mark.key ? Icons.radio_button_checked : Icons.radio_button_off),
+                  onTap: () => update(() => selected = mark.key),
+                ),
+              ),
+            ),
+        ],
+      );
+      final actions = [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: Text(_tr('Anuluj', 'Cancel'))),
+        FilledButton(
+          key: const Key('scan-apply-spool'),
+          onPressed: selected == null ? null : () => Navigator.pop(ctx,selected),
+          child: Text(_tr('Potwierdź', 'Confirm')),
+        ),
+      ];
+      if (path != null) return ScanPhotoComparison(path: path, title: title, fields: fields, actions: actions);
+      return AlertDialog(scrollable: true, title: Text(title), content: fields, actions: actions);
+    });
+    final result = path == null
+        ? await showOwnerBoundDialog<String>(context: context, builder: dialog)
+        : await Navigator.of(context).push(ownerBoundPageRoute<String>(builder: dialog));
+    if (result == null || !mounted || !widget.session.isCurrent) return;
+    _apply(() => _segSpool[seg.sourceId] = result);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.session.isCurrent) return;
+      final anchor = _segmentAnchors[seg.sourceId]?.currentContext;
+      if (anchor != null) Scrollable.ensureVisible(anchor, alignment: .06);
+    });
+  }
+
   Widget _headerSpan(BuildContext ctx, AiSegment part, int index, int count) {
     final ink = _ReviewInk(ctx);
     final mm = scanDimensionMm(part);
     final raw = part.rawDimension?.trim() ?? '';
     final mismatch = scanDimensionMismatch(part);
     final uncertain = !part.userConfirmed && part.confidence != AiConfidence.high;
-    final check = mismatch || uncertain || mm == null;
+    final formula = scanProjectionFormula(part);
+    final check = mismatch || uncertain || mm == null ||
+        (!part.userConfirmed && scanProjectionMismatch(part));
     final where = index == 0 ? _tr('Początek', 'Start') :
         index == count - 1 ? _tr('Koniec', 'End') :
         _tr('Między odejściami', 'Between outlets');
@@ -786,6 +859,11 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           title: Text('${part.id} · $where', style: const TextStyle(fontWeight: FontWeight.w700)),
           subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(label, style: TextStyle(color: ink.secondary)),
+            if (formula != null)
+              Text(_tr('Z rzutów · $formula mm', 'From projections · $formula mm')),
+            if (formula == null && part.projections.isNotEmpty)
+              Text(_tr('Sprawdź rzuty na rysunku', 'Check the projections on the drawing')),
+
             if (check || part.userConfirmed)
               Text(check ? _tr('Sprawdź wymiar', 'Check dimension') : _tr('Potwierdzono', 'Confirmed'),
                   style: TextStyle(color: check ? ink.amber : ink.green, fontWeight: FontWeight.w700)),
@@ -823,8 +901,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                 Text(_tr('Jedna rura główna', 'One continuous pipe'),
                     style: Theme.of(ctx).textTheme.titleLarge),
                 const SizedBox(height: 6),
-                Text(_tr('Przy odejściach rura pozostaje w całości. Wybierz wymiar do sprawdzenia.',
-                    'The pipe stays continuous at the outlets. Choose a dimension to check.')),
+                Text(_tr('Wybierz wymiar między punktami na rysunku.',
+                    'Choose a span to check on the drawing.')),
                 const SizedBox(height: 10),
                 for (final (index, part) in parts.indexed)
                   _headerSpan(ctx, part, index, parts.length),
@@ -851,6 +929,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       initial: initial,
       imagePath: path,
       readMm: source?.dimensionMm,
+      projection: source == null ? null : scanProjectionFormula(source),
+      projectedMm: source == null ? null : scanProjectedMm(source),
       endpoints: [
         for (final start in [true, false])
           '${start ? _tr("Początek", "Start") : _tr("Koniec", "End")} · '
@@ -1761,6 +1841,19 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           ),
           const SizedBox(height: 6),
           _sizeLine(seg, sizeMissing: sizeMissing, wallMissing: wallMissing),
+          if (_segSpool.containsKey(seg.sourceId) ||
+              segGaps.any((g) => g.code == ScanIssueCode.spoolConflict))
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: OutlinedButton.icon(
+                key: ValueKey('scan-spool-${seg.sourceId}'),
+                onPressed: () => _editSpool(seg),
+                icon: Icon(seg.spoolId == null ? Icons.warning_amber_rounded : Icons.edit_outlined, size: 18),
+                label: Text(seg.spoolId == null
+                    ? _tr('Wybierz spool', 'Choose spool')
+                    : _tr('Zmień spool', 'Change spool')),
+              ),
+            ),
           const SizedBox(height: 8),
           Row(
             children: [
@@ -1835,7 +1928,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                 _tr('Odniesienie wymiaru odczytane z linii wymiarowej rysunku.',
                     'Dimension reference read off the drawing\'s dimension line.')),
           ],
-          for (final w in segWarnings) ...[
+          for (final w in segWarnings.where((w) => w.code != ScanIssueCode.dimensionFromProjections)) ...[
             const SizedBox(height: 8),
             _noteLine(Icons.warning_amber_rounded, _ReviewInk(context).amber,
                 w.text(polish: !_isEnglish)),
@@ -2528,11 +2621,13 @@ class _DimensionDialog extends StatefulWidget {
 
   final String? imagePath;
   final double? readMm;
+  final String? projection;
+  final double? projectedMm;
   final List<String> endpoints;
 
   const _DimensionDialog({
     required this.seqNo, this.label, required this.initial, this.imagePath,
-    this.readMm, required this.endpoints,
+    this.readMm, required this.endpoints, this.projection, this.projectedMm,
   });
 
   @override
@@ -2639,6 +2734,21 @@ class _DimensionDialogState extends State<_DimensionDialog> {
                   color: gotowe ? _ReviewInk(context).green : _ReviewInk(context).muted),
             )),
           ]),
+          if (widget.projection case final formula?) ...[
+            const SizedBox(height: 8),
+            Text(_tr('Z rzutów · $formula mm', 'From projections · $formula mm'),
+                style: const TextStyle(fontWeight: FontWeight.w700)),
+            if (widget.projectedMm != _mm)
+              OutlinedButton(
+                key: const Key('scan-use-projection'),
+                onPressed: () {
+                  final text = isoLengthExpression(widget.projectedMm!);
+                  _ctrl.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+                  _przelicz(text);
+                },
+                child: Text(_tr('Wstaw wynik z rzutów', 'Use projected length')),
+              ),
+          ],
           if (changed) Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(_tr(
@@ -2660,7 +2770,9 @@ class _DimensionDialogState extends State<_DimensionDialog> {
         key: const Key('scan-save-dimension'),
         style: FilledButton.styleFrom(backgroundColor: const Color(0xFF09695E), foregroundColor: Colors.white),
         onPressed: gotowe ? _save : null,
-        child: Text(_tr('Zapisz', 'Save')),
+        child: Text(widget.projection != null && gotowe
+            ? _tr('Zapisz ${_fmt(_mm)} mm', 'Save ${_fmt(_mm)} mm')
+            : _tr('Zapisz', 'Save')),
       ),
     ];
     if (widget.imagePath case final path?) {

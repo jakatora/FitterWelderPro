@@ -47,6 +47,12 @@ PlannedSegment _byId(ScanPlan p, String id) =>
 
 void main() {
   group('wektory i rzędne', () {
+    test('duplicate or opposing axes are not independent projections', () {
+      for (final second in ['X', 'WEST', '+X']) {
+        expect(skewLengthMm({'E': 300, second: 400}), isNull);
+      }
+      expect(skewLengthMm({'E': 1e200, 'N': 1e200}), isNull);
+    });
     test('osie rysunku i rzuty', () {
       expect(axisVector('E')!.x, 1);
       expect(axisVector('down')!.z, -1);
@@ -107,8 +113,8 @@ void main() {
 
     test('wydrukowana długość sprzeczna z rzutami — blokada tego cięcia', () {
       final plan = planFromScan(rolling(printed: 750));
-      final gap = plan.gaps.singleWhere(
-          (g) => g.code == ScanIssueCode.offsetDimensionMismatch);
+      final gap = plan.gaps
+          .singleWhere((g) => g.code == ScanIssueCode.offsetDimensionMismatch);
       expect(gap.segmentId, 's2');
       expect(gap.pl, contains('707.1'));
       expect(plan.gaps.where((g) => g.segmentId != 's2'), isEmpty);
@@ -134,8 +140,7 @@ void main() {
         ], [
           _c('E1', 'elbow90'),
         ]),
-        fitter: const ScanFitterInput(
-            takeoutMm: {'E1@s1': 64, 'E1@s2': 64}),
+        fitter: const ScanFitterInput(takeoutMm: {'E1@s1': 64, 'E1@s2': 64}),
       );
       expect(fixed.has(ScanIssueCode.elbowAngleMismatch), isFalse);
     });

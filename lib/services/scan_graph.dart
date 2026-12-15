@@ -146,7 +146,8 @@ OletMergeResult mergeOletHeaders(
 ) {
   var list = List<AiSegment>.of(segments);
   final parts = <String, List<String>>{};
-  final reserved = segments.map((s) => s.id).toSet();
+  final spoolById = {for (final s in segments) s.id: s.spoolId};
+  final reserved = spoolById.keys.toSet();
   final ambiguous = <String, List<String>>{};
 
   for (final c in components.values) {
@@ -179,7 +180,7 @@ OletMergeResult mergeOletHeaders(
     // when a points at the olet, reversed otherwise.
     Object? direction;
     final av = segmentVector(a)?.unit;
-    if (av != null && a.projections.isEmpty) {
+    if (av != null) {
       final v = a.toId == c.id ? av : -av;
       direction = {'x': v.x, 'y': v.y, 'z': v.z};
     }
@@ -196,6 +197,7 @@ OletMergeResult mergeOletHeaders(
     for (var n = 2; !reserved.add(id); n++) {
       id = '$base#$n';
     }
+    final spools = ordered.map((id) => spoolById[id]).whereType<String>().toSet();
     // Never concatenate source text. A trailing inch sign would change
     // the unit of the entire sum. The planner converts each original first.
     final x = a.dimensionMm, y = b.dimensionMm;
@@ -212,7 +214,7 @@ OletMergeResult mergeOletHeaders(
       direction: direction,
       refFrom: a.fromId == c.id ? a.refTo : a.refFrom,
       refTo: b.fromId == c.id ? b.refTo : b.refFrom,
-      spoolId: a.spoolId ?? b.spoolId,
+      spoolId: spools.length == 1 ? spools.single : null,
       userConfirmed: a.userConfirmed && b.userConfirmed,
     );
     parts[merged.id] = ordered;
