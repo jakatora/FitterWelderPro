@@ -141,7 +141,7 @@ void main() {
     // Kafla POMOC nie ma — pomoc jest pod ikoną „?" w pasku.
     expect(find.text('Monter'), findsOneWidget); // MONTER
     expect(find.text('Spawacz'), findsOneWidget); // SPAWACZ
-    expect(find.text('Społeczność'), findsOneWidget); // CZAT
+    expect(find.text('Tablica i czat'), findsOneWidget); // CZAT
 
     // Skaner działa w darmowym trybie z dziennym limitem — kafel jest.
     expect(kAiScannerReachable, isTrue);

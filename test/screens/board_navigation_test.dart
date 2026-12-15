@@ -73,8 +73,8 @@ void main() {
     for (final label in [
       'Tablica',
       'Narzędzia',
-      'Ludzie',
-      'Zapisane',
+      'Projekty',
+      'Społeczność',
       'Profil'
     ]) {
       final finder = find.descendant(
@@ -131,7 +131,10 @@ void main() {
     expect(find.widgetWithText(NavigationDestination, 'Narzędzia'),
         findsOneWidget);
     expect(reads, isEmpty);
-    await t.tap(find.widgetWithText(NavigationDestination, 'Zapisane'));
+    await t.tap(find.widgetWithText(NavigationDestination, 'Społeczność'));
+    await t.pumpAndSettle();
+    expect(find.widgetWithText(ChoiceChip, 'Ludzie'), findsOneWidget);
+    await t.tap(find.widgetWithText(ChoiceChip, 'Zapisane'));
     await t.pumpAndSettle();
     expect(find.text('Zapisane wpisy'), findsOneWidget);
     expect(reads, isEmpty);

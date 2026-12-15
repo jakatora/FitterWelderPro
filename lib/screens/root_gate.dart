@@ -2,6 +2,7 @@ import 'dart:async';
 import '../services/community_push.dart';
 import 'community_activity_screen.dart';
 import 'package:flutter/material.dart';
+import '../widgets/work_tab_scope.dart';
 import '../config/feature_flags.dart';
 import '../features/pid_model/pid_model_page.dart';
 import '../i18n/app_language.dart';
@@ -13,6 +14,7 @@ import 'chat_screen.dart';
 import 'home_screen.dart';
 import 'product_feedback_screen.dart';
 import 'profile_screen.dart';
+import 'projects_screen.dart';
 
 class RootGate extends StatefulWidget {
   const RootGate({super.key, this.startupDrawing});
@@ -56,8 +58,9 @@ class _RootGateState extends State<RootGate> {
     AccountService.instance.addListener(_identity);
     pushOpened = CommunityPush.instance.opened.listen(_openActivity);
     pushReceived = CommunityPush.instance.received.listen((activityId) {
-      if (!mounted || !access || AccountService.instance.account == null)
+      if (!mounted || !access || AccountService.instance.account == null) {
         return;
+      }
       final revision = accountRevision;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(
@@ -65,8 +68,9 @@ class _RootGateState extends State<RootGate> {
           action: SnackBarAction(
               label: context.tr(pl: 'Otwórz', en: 'Open'),
               onPressed: () {
-                if (mounted && revision == accountRevision)
+                if (mounted && revision == accountRevision) {
                   _openActivity(activityId);
+                }
               })));
     });
     _readAccess();
@@ -85,8 +89,9 @@ class _RootGateState extends State<RootGate> {
     }
     if (mounted && revision == accountRevision) {
       _syncAccess();
-      if (access || AccountService.instance.account == null)
+      if (access || AccountService.instance.account == null) {
         unawaited(CommunityPush.instance.restore().catchError((_) {}));
+      }
     }
   }
 
@@ -94,7 +99,7 @@ class _RootGateState extends State<RootGate> {
     if (access != hasCommunityAccess) {
       setState(() {
         access = hasCommunityAccess;
-        for (final i in [0, 2, 3]) {
+        for (final i in [0, 3]) {
           stacks[i] = GlobalKey<NavigatorState>();
         }
         accessGeneration++;
@@ -107,11 +112,13 @@ class _RootGateState extends State<RootGate> {
     if (next == accountRevision) return;
     setState(() {
       accountRevision = next;
+      // Drop nested project editors when their owner changes.
+      stacks[2] = GlobalKey<NavigatorState>();
       // An unopened board only holds its welcome screen. Keep it alive so
       // the ongoing sign-in can finish the community consent step.
       if (access || AccountService.instance.account == null) {
         access = false;
-        for (final i in [0, 2, 3]) {
+        for (final i in [0, 3]) {
           stacks[i] = GlobalKey<NavigatorState>();
         }
         accessGeneration++;
@@ -144,14 +151,11 @@ class _RootGateState extends State<RootGate> {
   Widget page(int index) {
     if (index == 1) return const HomeScreen();
     if (index == 4) return const ProfileScreen();
-    final section = switch (index) {
-      2 => BoardSection.people,
-      3 => BoardSection.saved,
-      _ => BoardSection.feed,
-    };
+    if (index == 2) return const ProjectsScreen();
+    if (index == 3) return _CommunityHub(access: access, onAccess: _syncAccess);
     return access
-        ? CommunityBoardScreen(section: section)
-        : _BoardWelcome(section: section, onAccess: _syncAccess);
+        ? const CommunityBoardScreen()
+        : _BoardWelcome(section: BoardSection.feed, onAccess: _syncAccess);
   }
 
   @override
@@ -161,16 +165,15 @@ class _RootGateState extends State<RootGate> {
     final destinations = [
       (Icons.view_stream_outlined, tr(pl: 'Tablica', en: 'Board')),
       (Icons.handyman_outlined, tr(pl: 'Narzędzia', en: 'Tools')),
-      (Icons.people_outline, tr(pl: 'Ludzie', en: 'People')),
-      (Icons.bookmark_border, tr(pl: 'Zapisane', en: 'Saved')),
+      (Icons.folder_outlined, tr(pl: 'Projekty', en: 'Projects')),
+      (Icons.people_outline, tr(pl: 'Społeczność', en: 'Community')),
       (Icons.person_outline, tr(pl: 'Profil', en: 'Profile')),
     ];
     final tabWidth = MediaQuery.sizeOf(context).width / destinations.length;
-    final labelStyle = Theme.of(context)
-            .navigationBarTheme
-            .labelTextStyle
-            ?.resolve({WidgetState.selected}) ??
-        Theme.of(context).textTheme.labelMedium!;
+    final theme = Theme.of(context);
+    final labelStyle = theme.textTheme.labelMedium!.merge(
+      theme.navigationBarTheme.labelTextStyle?.resolve({WidgetState.selected}),
+    );
     var maxLabelScale = 1.5;
     for (final destination in destinations) {
       final painter = TextPainter(
@@ -198,8 +201,9 @@ class _RootGateState extends State<RootGate> {
                     }
                   },
                   child: HeroControllerScope.none(
-                      child: KeyedSubtree(
-                    key: ValueKey(i == 1 || i == 4
+                      child: WorkTabScope(
+                    active: tab == i,
+                    key: ValueKey(i == 1 || i == 2 || i == 4
                         ? 'work-$i'
                         : 'social-$i-$accessGeneration'),
                     child: Navigator(
@@ -245,8 +249,56 @@ class _RootGateState extends State<RootGate> {
   }
 }
 
+class _CommunityHub extends StatefulWidget {
+  const _CommunityHub({required this.access, required this.onAccess});
+  final bool access;
+  final VoidCallback onAccess;
+
+  @override
+  State<_CommunityHub> createState() => _CommunityHubState();
+}
+
+class _CommunityHubState extends State<_CommunityHub> {
+  int index = 0;
+  bool visitedSaved = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tabs = Wrap(
+      spacing: 8,
+      children: [
+        for (final (i, label) in [
+          context.tr(pl: 'Ludzie', en: 'People'),
+          context.tr(pl: 'Zapisane', en: 'Saved'),
+        ].indexed)
+          ChoiceChip(
+            label: Text(label),
+            selected: index == i,
+            showCheckmark: false,
+            onSelected: (_) {
+              FocusManager.instance.primaryFocus?.unfocus();
+              setState(() {
+                index = i;
+                if (i == 1) visitedSaved = true;
+              });
+            },
+          ),
+      ],
+    );
+    Widget section(BoardSection value) => widget.access
+        ? CommunityBoardScreen(section: value, sectionTabs: tabs)
+        : _BoardWelcome(section: value, onAccess: widget.onAccess, sectionTabs: tabs);
+
+    return IndexedStack(index: index, children: [
+      section(BoardSection.people),
+      if (visitedSaved) section(BoardSection.saved),
+    ]);
+  }
+}
+
 class _BoardWelcome extends StatefulWidget {
-  const _BoardWelcome({required this.section, required this.onAccess});
+  const _BoardWelcome({required this.section, required this.onAccess, this.sectionTabs});
+  final Widget? sectionTabs;
   final BoardSection section;
   final VoidCallback onAccess;
   @override
@@ -294,7 +346,9 @@ class _BoardWelcomeState extends State<_BoardWelcome> {
             child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 720),
                 child: ListView(padding: const EdgeInsets.all(16), children: [
-                  Text(title, style: theme.textTheme.headlineMedium),
+                  if (widget.sectionTabs != null) widget.sectionTabs!,
+                  if (widget.sectionTabs == null || widget.section == BoardSection.saved)
+                    Text(title, style: theme.textTheme.headlineMedium),
                   const SizedBox(height: 14),
                   Card(
                       clipBehavior: Clip.antiAlias,

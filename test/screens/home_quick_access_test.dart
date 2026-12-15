@@ -142,7 +142,7 @@ void main() {
       expect(find.byType(FitterMenuScreen), findsOneWidget);
       await back(tester);
 
-      await tester.tap(find.text('Społeczność')); // CZAT
+      await tester.tap(find.text('Tablica i czat')); // CZAT
       await settle(tester);
       expect(find.byType(ConsentScreen), findsOneWidget);
       expect(find.textContaining('Zmieniliśmy zasady'), findsOneWidget);
@@ -154,7 +154,7 @@ void main() {
       seedFreshInstall();
       await boot(tester);
 
-      await tester.tap(find.text('Społeczność')); // CZAT
+      await tester.tap(find.text('Tablica i czat')); // CZAT
       await settle(tester);
       expect(find.byType(AccountScreen), findsOneWidget);
 
@@ -170,7 +170,7 @@ void main() {
         (tester) async {
       seedFreshInstall();
       await boot(tester);
-      await tester.tap(find.text('Społeczność'));
+      await tester.tap(find.text('Tablica i czat'));
       await settle(tester);
       await tester.ensureVisible(find.text('Utwórz konto'));
       await tester.tap(find.text('Utwórz konto'));

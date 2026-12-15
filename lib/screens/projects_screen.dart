@@ -3,6 +3,7 @@ import '../utils/decimal_input_text.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../widgets/work_tab_scope.dart';
 import '../widgets/workspace_body.dart';
 
 import '../i18n/app_language.dart';
@@ -81,6 +82,16 @@ class _ProjectsScreenState extends State<_ProjectsList> {
     _load();
   }
 
+  bool _tabActive = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final active = WorkTabScope.activeOf(context);
+    if (active && !_tabActive) _load();
+    _tabActive = active;
+  }
+
   /// Name, stock length, kerf and gap of an existing project. A changed gap
   /// recomputes every saved CUT of the project (see
   /// [ProjectDao.updateSettings]).
@@ -101,6 +112,7 @@ class _ProjectsScreenState extends State<_ProjectsList> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: workshopAppBar(context,
+        feedbackId: 'cut_list',
         title: Text(context.tr(pl: 'Projekty', en: 'Projects')),
         actions: [
           HelpButton(help: kHelpProjects),
@@ -207,6 +219,9 @@ class _ProjectsScreenState extends State<_ProjectsList> {
     final visible =
         _projects.where((p) => projectMatchesQuery(p, _query)).toList();
     final english = context.language == AppLanguage.en;
+    final compact = MediaQuery.sizeOf(context).width < 380 ||
+        MediaQuery.textScalerOf(context).scale(14) > 18;
+    final accent = Theme.of(context).colorScheme.primary;
     return Column(
       children: [
         Padding(
@@ -219,7 +234,7 @@ class _ProjectsScreenState extends State<_ProjectsList> {
             decoration: InputDecoration(
               isDense: true,
               prefixIcon: const Icon(Icons.search),
-              hintText: context.tr(
+              hintText: compact ? context.tr(pl: 'Szukaj projektu', en: 'Find project') : context.tr(
                 pl: 'Szukaj: nazwa, linia, ISO, klient',
                 en: 'Search: name, line, ISO, client',
               ),
@@ -363,19 +378,20 @@ class _ProjectsScreenState extends State<_ProjectsList> {
                         }));
                       },
                       child: ListTile(
-                        leading: Container(
+                        leading: compact ? null : Container(
                           width: 42, height: 42,
                           decoration: BoxDecoration(
-                            color: const Color(0xFF09695E).withValues(alpha: 0.1),
+                            color: accent.withValues(alpha: 0.1),
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: const Icon(Icons.assignment_outlined, size: 22, color: Color(0xFF09695E)),
+                          child: Icon(Icons.assignment_outlined, size: 22, color: accent),
                         ),
                         title: Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
                         subtitle: Text(
                           [
                             if (ident.isNotEmpty) ident,
-                            'Ø${decimalInputText(p.diameterMm)} | t=${decimalInputText(p.wallThicknessMm)} | ${p.materialGroup} | gap ${decimalInputText(p.gapMm)}',
+                            'Ø${decimalInputText(p.diameterMm)} × t=${decimalInputText(p.wallThicknessMm)} mm',
+                            '${p.materialGroup} · ${english ? "Gap" : "Szczelina"} ${decimalInputText(p.gapMm)} mm',
                           ].join('\n'),
                         ),
                         isThreeLine: ident.isNotEmpty,

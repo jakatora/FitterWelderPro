@@ -4,6 +4,7 @@ import '../utils/decimal_input_text.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../widgets/work_tab_scope.dart';
 
 import '../config/feature_flags.dart';
 import '../database/project_dao.dart';
@@ -111,9 +112,14 @@ class _HomeScreenState extends State<_HomeDashboard> {
   /// profilu — bez dopisywania `.then(_load)` przy każdym wejściu.
   Animation<double>? _coverAnimation;
 
+  bool _tabActive = true;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final active = WorkTabScope.activeOf(context);
+    if (active && !_tabActive) _load();
+    _tabActive = active;
     final cover = ModalRoute.of(context)?.secondaryAnimation;
     if (!identical(cover, _coverAnimation)) {
       _coverAnimation?.removeStatusListener(_onCoverStatus);
@@ -186,7 +192,7 @@ class _HomeScreenState extends State<_HomeDashboard> {
     return Scaffold(
       backgroundColor: kBg,
       appBar: workshopAppBar(context,
-        backgroundColor: kCard,
+        backgroundColor: Theme.of(context).colorScheme.surface,
         title: Text(context.tr(pl:'Narzędzia',en:'Tools')),
         actions: [
           if (MediaQuery.sizeOf(context).width < 360 ||
@@ -494,7 +500,7 @@ class _HomeScreenState extends State<_HomeDashboard> {
       if (kCommunityEnabled)
         _SectionTile(
           icon: Icons.forum_outlined,
-          title: context.tr(pl: 'Społeczność', en: 'Community'),
+          title: context.tr(pl: 'Tablica i czat', en: 'Board and chat'),
           subtitle: context.tr(pl: 'Wpisy, komentarze i czat', en: 'Posts, comments and chat'),
           accent: _kPurple,
           onTap: () => _openBehindGate(const CommunityBoardScreen()),
@@ -610,14 +616,18 @@ class _SearchField extends StatelessWidget {
   Widget build(BuildContext context) {
     return TextField(
       key: const ValueKey('home-tool-search'),
+      cursorColor: kArc,
       controller: controller,
       focusNode: focusNode,
       textInputAction: TextInputAction.search,
       style: const TextStyle(color: kText, fontSize: 15.5),
       decoration: InputDecoration(
+        filled: true,
+        fillColor: kCard,
+        hintStyle: const TextStyle(color: kTextSec),
         hintText: MediaQuery.textScalerOf(context).scale(18) >= 24
             ? context.tr(pl: 'Szukaj', en: 'Search')
-            : context.tr(pl: 'Szukaj narzędzia, np. kolano, spadek', en: 'Find a tool, e.g. elbow, slope'),
+            : context.tr(pl: 'Np. ile waży rura?', en: 'E.g. how much does a pipe weigh?'),
         prefixIcon: const Icon(Icons.search, color: kTextSec),
         suffixIcon: hasText
             ? IconButton(

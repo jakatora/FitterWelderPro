@@ -3,7 +3,8 @@ part of 'chat_screen.dart';
 enum BoardSection { feed, people, saved }
 
 class CommunityBoardScreen extends StatefulWidget {
-  const CommunityBoardScreen({super.key, this.section = BoardSection.feed});
+  const CommunityBoardScreen({super.key, this.section = BoardSection.feed, this.sectionTabs});
+  final Widget? sectionTabs;
   final BoardSection section;
   @override
   State<CommunityBoardScreen> createState() => _CommunityBoardState();
@@ -650,7 +651,9 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                     children: [
-                      Wrap(
+                      if (widget.sectionTabs != null) widget.sectionTabs!,
+                      if (!people || widget.sectionTabs == null)
+                        Wrap(
                           alignment: WrapAlignment.spaceBetween,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           spacing: 12,

@@ -62,6 +62,32 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
   }
 
+  testWidgets('projekty i narzędzia odświeżają tę samą listę po przełączeniu', (t) async {
+    seedFreshInstall();
+    await boot(t);
+    Future<void> go(String label) async {
+      await t.tap(find.widgetWithText(NavigationDestination, label));
+      await settle(t);
+    }
+    await go('Projekty');
+    expect(find.text('Nowy projekt'), findsWidgets);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await t.runAsync(() => ProjectDao().insert(Project(
+      id: 'tab-refresh', name: 'Rurociąg 484', materialGroup: 'SS',
+      diameterMm: 60.3, wallThicknessMm: 2.77, currentDiameterMm: 60.3,
+      stockLengthMm: 6000, sawKerfMm: 2, gapMm: 0,
+      createdAt: now, updatedAt: now,
+    )));
+    await go('Narzędzia');
+    expect(find.text('Rurociąg 484'), findsOneWidget);
+    await search(t, 'DN50');
+    await go('Projekty');
+    expect(find.textContaining('Rurociąg 484'), findsWidgets);
+    await go('Narzędzia');
+    expect(find.text('DN50'), findsWidgets);
+    await t.runAsync(() => ProjectDao().deleteById('tab-refresh'));
+  });
+
   testWidgets(
       'brak wyników pozwala zaproponować narzędzie bez kopiowania zapytania',
       (tester) async {
