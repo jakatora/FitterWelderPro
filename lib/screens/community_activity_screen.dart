@@ -518,7 +518,7 @@ class _SettingsState extends _SessionPage<CommunityNotificationSettings> {
         await CommunityPush.instance.disable();
       }
     } catch (_) {
-      if (mounted && sessionCurrent) {
+      if (mounted && sessionCurrent && !CommunityPush.instance.pendingRemoval) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(context.tr(
                 pl: 'Nie potwierdzono zmiany na tym urządzeniu. Spróbuj ponownie.',
@@ -563,14 +563,40 @@ class _SettingsState extends _SessionPage<CommunityNotificationSettings> {
             maxWidth: 720,
             child: ListView(padding: const EdgeInsets.all(16), children: [
               if (CommunityPush.supported) ...[
-                SwitchListTile(
-                    contentPadding: inset,
-                    secondary: compact ? null : const Icon(Icons.phone_android),
-                    title: Text(tr(
-                        pl: 'Powiadomienia na tym telefonie',
-                        en: 'Notifications on this phone')),
-                    value: CommunityPush.instance.enabled,
-                    onChanged: updatingPush ? null : changePush),
+                ListenableBuilder(
+                    listenable: CommunityPush.instance,
+                    builder: (context, _) {
+                      final push = CommunityPush.instance;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SwitchListTile(
+                              contentPadding: inset,
+                              secondary: compact ? null : const Icon(Icons.phone_android),
+                              title: Text(tr(
+                                  pl: 'Powiadomienia na tym telefonie',
+                                  en: 'Notifications on this phone')),
+                              value: push.enabled,
+                              onChanged: updatingPush || push.pendingRemoval ? null : changePush),
+                          if (updatingPush) const LinearProgressIndicator(),
+                          if (push.pendingRemoval && !updatingPush) ...[
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Text(
+                                tr(pl: 'W aplikacji wyłączone. Połącz się z internetem i ponów próbę, aby wyłączyć je też na telefonie.',
+                                   en: 'Off in the app. Connect and retry to finish turning off phone notifications.'),
+                                style: TextStyle(color: Theme.of(context).colorScheme.onSurface),
+                              ),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () => changePush(false),
+                              icon: const Icon(Icons.refresh),
+                              label: Text(tr(pl: 'Ponów wyłączanie', en: 'Retry turning off')),
+                            ),
+                          ],
+                        ],
+                      );
+                    }),
                 const Divider(),
               ],
               if (settings == null && !failed) const LinearProgressIndicator(),

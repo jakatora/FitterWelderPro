@@ -82,6 +82,7 @@ dependencies:
   firebase_messaging: 15.2.10
 
 dev_dependencies:
+  firebase_core_platform_interface: ^6.0.3
   shared_preferences_platform_interface: ^2.4.2
   flutter_test:
     sdk: flutter

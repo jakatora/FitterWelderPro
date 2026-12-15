@@ -23,7 +23,7 @@ class RootGate extends StatefulWidget {
   State<RootGate> createState() => _RootGateState();
 }
 
-class _RootGateState extends State<RootGate> {
+class _RootGateState extends State<RootGate> with WidgetsBindingObserver {
   int tab = 0;
   final stacks = List.generate(5, (_) => GlobalKey<NavigatorState>());
   final visited = <int>{0};
@@ -48,6 +48,7 @@ class _RootGateState extends State<RootGate> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.startupDrawing != null) {
       tab = 1;
       visited
@@ -128,7 +129,17 @@ class _RootGateState extends State<RootGate> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // OS permissions may have been withdrawn in system settings.
+    if (state == AppLifecycleState.resumed && (access ||
+        AccountService.instance.account == null)) {
+      unawaited(CommunityPush.instance.restore().catchError((_) {}));
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     pushOpened?.cancel();
     pushReceived?.cancel();
     AccountService.instance.removeListener(_identity);
