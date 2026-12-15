@@ -267,6 +267,25 @@ void main() {
       expect(tester.getTopRight(result).dx, lessThanOrEqualTo(320));
     });
 
+    testWidgets('wynik na granicy WPS zachowuje cyfry także po zmianie jednostek', (tester) async {
+      await _pump(tester);
+      await _enter(tester, 'Travel speed', '300');
+      await _enter(tester, 'Max', '0.45');
+      await _enter(tester, 'Min', '0.39');
+      expect(find.textContaining('OUT of WPS range'), findsOneWidget);
+      await _enter(tester, 'Min', '0.3872');
+      for (final (unit, expected) in [('kJ/mm', '0.3872'), ('J/in', '9834.88'), ('kJ/mm', '0.3872')]) {
+        await tester.tap(find.text(unit).first);
+        await tester.pump();
+        expect(find.textContaining('Within WPS range'), findsOneWidget);
+        expect(find.byWidgetPredicate((w) => w is Text && w.data == expected), findsOneWidget);
+      }
+      await _enter(tester, 'Min', '0.1');
+      await _enter(tester, 'Max', '0.388');
+      expect(find.textContaining('Within WPS range'), findsOneWidget);
+      expect(find.text('0.3872'), findsOneWidget);
+    });
+
     testWidgets('granica WPS zachowuje dokładność po zmianie jednostki', (tester) async {
       await _pump(tester);
       await _enter(tester, 'Max', '0.58079');

@@ -1090,6 +1090,21 @@ class _IsoState extends State<_IsoNotebookContent> {
   Offset _viewOffset = Offset.zero;
   _Seg? _locatedPipe;
   double _viewScale = 1.0;
+
+  // Search can hand us a drawing during the keyboard's closing animation.
+  // Retry once at full height, provided the fitter hasn't moved or edited it.
+  VoidCallback? _fitAfterSearch;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.viewInsetsOf(context).bottom != 0) return;
+    final retry = _fitAfterSearch;
+    if (retry == null) return;
+    _fitAfterSearch = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) => retry());
+  }
+
   bool _panMode = false;
 
   /// Convert a raw localPosition (screen coords) to canvas world coords so
@@ -1557,6 +1572,7 @@ class _IsoState extends State<_IsoNotebookContent> {
       _savedSeq = _editSeq;
       _dirty = false;
     });
+    _fitAfterSearch = null;
     final openedId = _drawingId;
     final openedVersion = _version;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1571,6 +1587,17 @@ class _IsoState extends State<_IsoNotebookContent> {
           return;
         }
         _fitDrawing();
+        if (MediaQuery.viewInsetsOf(context).bottom > 0) {
+          final scale = _viewScale;
+          final offset = _viewOffset;
+          _fitAfterSearch = () {
+            if (mounted && _drawingId == openedId && _version == openedVersion &&
+                _viewScale == scale && _viewOffset == offset &&
+                _dragA == null && !_pinching) {
+              _fitDrawing();
+            }
+          };
+        }
       }
     });
     _sketchController._changed();

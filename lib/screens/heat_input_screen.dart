@@ -841,12 +841,11 @@ class _HeatInputScreenState extends State<HeatInputScreen>
     return '${bound(min)} – ${bound(max)} ${_unit.label}';
   }
 
-  /// Gdy zaokrąglenie ukryłoby przekroczenie, pokazujemy wynik z dokładnością granicy.
+  /// Near either WPS limit, keep the same precision on both sides of it.
   String _formatResult(double hi) {
     final rounded = _unit.format(hi);
-    for (final (bound, below) in [(_wpsMinKjMm, true), (_wpsMaxKjMm, false)]) {
-      if (bound != null && (below ? hi < bound : hi > bound) &&
-          rounded == _unit.format(bound)) {
+    for (final bound in [_wpsMinKjMm, _wpsMaxKjMm]) {
+      if (bound != null && rounded == _unit.format(bound)) {
         return _fmtWps(_unit.fromKjPerMm(hi));
       }
     }

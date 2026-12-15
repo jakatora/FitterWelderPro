@@ -116,6 +116,42 @@ void main() {
     await db.delete(IsoDrawingDao.table);
   });
 
+  testWidgets('po zamknięciu klawiatury wyszukiwarki ISO dopasowuje szkic tylko raz', (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(360, 640);
+    addTearDown(t.view.reset);
+    await IsoDrawingDao().upsert(IsoDrawingRecord(
+      id: 'launch', name: 'R3', json: jsonEncode(representativeIsoSketch()),
+      createdAt: 1000, updatedAt: 1000,
+    ));
+    t.view.viewInsets = const FakeViewPadding(bottom: 230);
+    await t.pumpWidget(_launcher(1.5));
+    await t.tap(find.text(_openButton));
+    await t.pumpAndSettle();
+    final c = IsoNotebookController.active!;
+    await c.ready;
+    final small = c.debugVisibleWorld!;
+    t.view.viewInsets = const FakeViewPadding(bottom: 90);
+    await t.pump();
+    t.view.resetViewInsets();
+    await t.pumpAndSettle();
+    final framed = c.debugVisibleWorld!;
+    expect(framed.width, lessThan(small.width * .85));
+    await t.tap(find.byTooltip('Więcej'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Widok'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Pomniejsz'));
+    await t.pumpAndSettle();
+    final manual = c.debugVisibleWorld!;
+    expect(manual.width, greaterThan(framed.width));
+    t.view.viewInsets = const FakeViewPadding(bottom: 230);
+    await t.pumpAndSettle();
+    t.view.resetViewInsets();
+    await t.pumpAndSettle();
+    expect(c.debugVisibleWorld, manual);
+  });
+
   testWidgets('Trzeci odcinek pozostawia miejsce na CUT i ISO przy dolnej krawędzi', (t) async {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = const Size(360, 640);
