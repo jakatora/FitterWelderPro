@@ -1,3 +1,8 @@
+import 'package:cut_list_app/domain/quotes/quote_process.dart';
+import 'package:cut_list_app/domain/quotes/quote_calculator.dart';
+import 'package:cut_list_app/services/iso_sketch_project_writer.dart';
+import 'package:cut_list_app/domain/iso_notebook/sketch_to_project.dart';
+import '../../domain/iso_notebook/sketch_fakes.dart';
 // „Importuj spoiny" → źródło „Projekt CUT", z prawdziwą bazą testową:
 // projekty listy cięć (projects / segments / component_library) → lista
 // z liczbą spoin → podgląd z założeniami i wyborem typu kołnierzy →
@@ -429,6 +434,7 @@ void main() {
     expect(find.textContaining('Dodaj do wyceny (8 spoin)'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('import-confirm')));
+    await _settle(tester);
     await tester.pumpAndSettle();
     expect(find.text('Dodano pozycji: 2 (spoin: 8).'), findsOneWidget);
 
@@ -446,6 +452,152 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
     expect(find.text('Cofnij'), findsNothing);
+  });
+
+  testWidgets(
+      'ponowny import CUT nie dubluje spoin po zapisie i zmianie języka',
+      (tester) async {
+    await tester.runAsync(_seed);
+    await _openEditor(tester, _quote(QuoteSite.shop));
+    await tester.tap(find.byKey(const ValueKey('import-joints')));
+    await tester.pumpAndSettle();
+    Future<void> cut() async {
+      await tester.tap(find.byKey(const ValueKey('import-source-cut')));
+      await _settle(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('import-cut-p1')));
+      await tester.pumpAndSettle();
+    }
+
+    await cut();
+    await tester.tap(find.byKey(const ValueKey('import-confirm')));
+    await _settle(tester);
+    await tester.pumpAndSettle();
+    final added = await _savedJoints(tester);
+    expect(added.fold<int>(0, (n, j) => n + j.count), 7);
+    final quote = _quote(QuoteSite.shop).copyWith(
+        joints: added.map((j) => j.copyWith(label: 'QA', count: 10)).toList());
+    final result = <List<QuoteJoint>?>[];
+    await _openSheet(tester, quote, language: AppLanguage.en, result: result);
+    await cut();
+    expect(find.byKey(const ValueKey('import-confirm')), findsNothing);
+    expect(find.byKey(const ValueKey('cut-already-in-quote')), findsOneWidget);
+    expect(added.every((j) => j.gapMm == 3), isTrue);
+    await tester.tap(find.byKey(const ValueKey('import-cut-flanges')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Weld neck (WN) — butt weld').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Selected: 1 of 1 item (2 of 2 welds)'),
+        findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('import-confirm')));
+    await _settle(tester);
+    await tester.pumpAndSettle();
+    expect(result.single!.single.cutOrigin!.slots, ['1:start', '5:end']);
+    expect(quote.joints.every((j) => j.count == 10 && j.label == 'QA'), isTrue);
+  });
+
+  testWidgets('zmiana CUT podczas podglądu nie zapisuje starej wyceny',
+      (tester) async {
+    await tester.runAsync(_seed);
+    final result = <List<QuoteJoint>?>[];
+    await _openSheet(tester, _quote(QuoteSite.shop),
+        language: AppLanguage.pl, result: result);
+    await tester.tap(find.byKey(const ValueKey('import-source-cut')));
+    await _settle(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('import-cut-p1')));
+    await tester.pumpAndSettle();
+    await tester
+        .runAsync(() => SegmentDao().update({'id': 'p1-s1', 'cut_mm': 7000.0}));
+    await tester.tap(find.byKey(const ValueKey('import-confirm')));
+    await _settle(tester);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Wczytaj dane ponownie'), findsOneWidget);
+    expect(find.byKey(const ValueKey('import-confirm')), findsNothing);
+    expect(result, isEmpty);
+  });
+
+  testWidgets(
+      'ISO 7310 → trzy spoiny, gaz, ponowne otwarcie i tylko nowa spoina po zmianie CUT',
+      (tester) async {
+    final projectId = (await tester.runAsync(() async {
+      await _clean();
+      const a = Offset.zero, b = Offset(160, 0);
+      final plan = planProjectFromSketch(pipes: [
+        Pipe(a, b, Dim('7310'))
+      ], components: [
+        for (final p in [a, b]) Comp(p, 'elbow90', dn: 100, cteMm: 152)
+      ], gapMm: 3);
+      return createProjectFromSketch(
+          plan,
+          const SketchProjectSettings(
+              name: 'ISO Q-27',
+              materialGroup: 'CS',
+              dn: 100,
+              schedule: '40',
+              diameterMm: 114.3,
+              wallThicknessMm: 6.02,
+              stockLengthMm: 6000,
+              sawKerfMm: 1));
+    }))!;
+    Future<void> tap(String k) async {
+      final f = find.byKey(ValueKey(k));
+      if (f.evaluate().isEmpty) {
+        await tester.scrollUntilVisible(f, 150,
+            scrollable: find
+                .descendant(
+                    of: find.byType(ListView),
+                    matching: find.byType(Scrollable))
+                .first);
+      }
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await _settle(tester);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> preview() async {
+      await tap('import-joints');
+      await tap('import-source-cut');
+      await tap('import-cut-$projectId');
+    }
+
+    await _openEditor(tester, _quote(QuoteSite.shop));
+    await preview();
+    await tap('import-confirm');
+    final saved =
+        (await tester.runAsync(() => WeldQuoteDao().listAll()))!.single;
+    final j = saved.joints.single;
+    expect(j.count, 3);
+    expect(j.gapMm, 3);
+    expect(j.cutOrigin!.slots, ['1:start', '1:join1', '1:end']);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+
+    await tester.pumpAndSettle();
+    final res = computeQuote(saved);
+    final tig = res.byProcess[QuoteProcess.tig]!;
+    expect(tig.depositedKg, closeTo(0.10542373624788112, 1e-10));
+    expect(tig.shieldGasL, closeTo(145.48475602207594, 1e-8));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      final s = (await SegmentDao().listForProject(projectId)).single;
+      await SegmentDao().update({'id': s.id, 'cut_mm': 13000.0});
+    });
+    await _openEditor(tester, saved);
+    await _settle(tester);
+    expect(find.byKey(const ValueKey('quote-cut-outdated')), findsOneWidget);
+    await preview();
+    expect(find.byKey(const ValueKey('cut-revision-warning')), findsOneWidget);
+    await tap('cut-reviewed');
+    await tap('import-confirm');
+    final now = (await tester.runAsync(() => WeldQuoteDao().listAll()))!.single;
+    expect(now.joints.map((j) => j.count), [3, 1]);
+    expect(now.joints.last.cutOrigin!.slots, ['1:join2']);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('brak projektów CUT — komunikat zamiast listy, wstecz do źródeł',
@@ -498,6 +650,7 @@ void main() {
         findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('import-confirm')));
+    await _settle(tester);
     await tester.pumpAndSettle();
     final joints = result.single!;
     expect([

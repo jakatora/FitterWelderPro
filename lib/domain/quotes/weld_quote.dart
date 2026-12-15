@@ -189,6 +189,29 @@ String _str(Object? v) => v is String ? v : '';
 /// ręcznej edycji kopii) nie może wywrócić odczytu całej listy wycen.
 String? _strOrNull(Object? v) => v is String ? v : null;
 
+/// Stored with a priced row, independent of its editable label and quantity.
+/// Slots refer to physical ends and joins, not language or grouping choices.
+class CutOrigin {
+  final String projectId;
+  final String revision;
+  final List<String> slots;
+  const CutOrigin(this.projectId, this.revision, this.slots);
+
+  Map<String, Object?> toJson() =>
+      {'project': projectId, 'revision': revision, 'slots': slots};
+
+  static CutOrigin? read(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['project'], hash = raw['revision'], keys = raw['slots'];
+    if (id is! String || id.isEmpty || hash is! String || hash.isEmpty ||
+        keys is! List || keys.isEmpty ||
+        keys.any((k) => k is! String || k.isEmpty)) {
+      return null;
+    }
+    return CutOrigin(id, hash, List<String>.unmodifiable(keys));
+  }
+}
+
 /// Jedna pozycja złącza w wycenie: „12 × spoina doczołowa DN100 Sch40".
 class QuoteJoint {
   final String id;
@@ -235,7 +258,10 @@ class QuoteJoint {
   /// jedną spoinę, min; `null` = automatyczny (patrz kalkulator).
   final double? prepMinutes;
 
+  final CutOrigin? cutOrigin;
+
   const QuoteJoint({
+    this.cutOrigin,
     required this.id,
     required this.kind,
     this.label = '',
@@ -256,6 +282,7 @@ class QuoteJoint {
   });
 
   QuoteJoint copyWith({
+    CutOrigin? Function()? cutOrigin,
     String? id,
     JointKind? kind,
     String? label,
@@ -275,6 +302,7 @@ class QuoteJoint {
     double? Function()? prepMinutes,
   }) =>
       QuoteJoint(
+        cutOrigin: cutOrigin != null ? cutOrigin() : this.cutOrigin,
         id: id ?? this.id,
         kind: kind ?? this.kind,
         label: label ?? this.label,
@@ -343,6 +371,7 @@ class QuoteJoint {
 
   Map<String, Object?> toJson() => {
         'id': id,
+        if (cutOrigin != null) 'cutOrigin': cutOrigin!.toJson(),
         'kind': kind.code,
         'label': label,
         'size': sizeLabel,
@@ -362,6 +391,7 @@ class QuoteJoint {
       };
 
   static QuoteJoint fromJson(Map<String, Object?> j) => QuoteJoint(
+        cutOrigin: CutOrigin.read(j['cutOrigin']),
         id: _str(j['id']),
         kind: JointKind.fromCode(_strOrNull(j['kind'])),
         label: _str(j['label']),

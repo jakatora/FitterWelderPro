@@ -1585,6 +1585,27 @@ Future<void> _refill(
           }
           ownedRow = child;
         }
+        if (entry.key == 'weld_quotes' && projectTree != null &&
+            projectTree.projectMap.isNotEmpty && ownedRow['data_json'] is String) {
+          // Follow the restored CUT project, never a colliding id in another account.
+          try {
+            final payload = jsonDecode(ownedRow['data_json'] as String);
+            if (payload is Map && payload['joints'] is List) {
+              var changed = false;
+              for (final item in payload['joints'] as List) {
+                final origin = item is Map ? item['cutOrigin'] : null;
+                if (origin is! Map) continue;
+                final mapped = projectTree.projectMap[origin['project']];
+                if (mapped == null) continue;
+                origin['project'] = mapped;
+                changed = true;
+              }
+              if (changed) ownedRow['data_json'] = jsonEncode(payload);
+            }
+          } on FormatException {
+            // Preserve a legacy unreadable row without rewriting its payload.
+          }
+        }
         final parentOfChild = childParent[entry.key];
         if (parentOfChild != null) {
           final state = parentStates[parentOfChild]!;

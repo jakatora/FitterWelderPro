@@ -67,7 +67,10 @@ class ImportWeld {
   /// zwykła spoina.
   final ImportSkipReason? skip;
 
+  final String? cutSlot;
+
   const ImportWeld({
+    this.cutSlot,
     this.ref = '',
     this.jointType = '',
     this.odMm,
@@ -201,7 +204,10 @@ class QuoteImportGroup {
   /// Numery spoin ze źródła, w kolejności źródła.
   final List<String> refs;
 
+  final List<String> cutSlots;
+
   const QuoteImportGroup({
+    this.cutSlots = const [],
     required this.key,
     required this.kind,
     required this.odMm,
@@ -305,6 +311,7 @@ class _GroupBuilder {
   final String key;
   int count = 0, shop = 0, field = 0, kindAssumed = 0, positionAssumed = 0;
   final List<String> refs = [];
+  final List<String> cutSlots = [];
 
   _GroupBuilder(this.key, this.kind, this.od, this.wall, this.throat,
       this.header, this.position);
@@ -356,6 +363,7 @@ QuoteImportPlan planQuoteImport(
     final g = groups[key] ??=
         _GroupBuilder(key, kind, od, wall, throat, header, position);
     g.count++;
+    if (w.cutSlot != null) g.cutSlots.add(w.cutSlot!);
     if (w.location == ImportLocation.shop) g.shop++;
     if (w.location == ImportLocation.field) g.field++;
     if (assumed) g.kindAssumed++;
@@ -393,6 +401,7 @@ QuoteImportPlan planQuoteImport(
           kindAssumedCount: g.kindAssumed,
           positionAssumedCount: g.positionAssumed,
           refs: List.unmodifiable(g.refs),
+          cutSlots: List.unmodifiable(g.cutSlots),
         ),
     ],
     skipped: List.unmodifiable(skipped),
@@ -411,6 +420,7 @@ List<QuoteJoint> quoteJointsFromImport(
   Map<String, WeldPosition> positions = const {},
   String label = '',
   required String Function() newId,
+  ({String project, String revision, double gap})? cut,
 }) {
   var l = label.trim();
   if (l.length > kImportLabelMaxLength) {
@@ -419,7 +429,11 @@ List<QuoteJoint> quoteJointsFromImport(
   return [
     for (final g in plan.groups)
       if (selected.contains(g.key))
-        g.toJoint(id: newId(), label: l, position: positions[g.key]),
+        g.toJoint(id: newId(), label: l, position: positions[g.key]).copyWith(
+          cutOrigin: () => cut == null || g.cutSlots.isEmpty ? null :
+              CutOrigin(cut.project, cut.revision, g.cutSlots),
+          gapMm: g.kind == JointKind.pipeButt ? cut?.gap : null,
+        ),
   ];
 }
 

@@ -1,4 +1,8 @@
 import 'package:cut_list_app/database/iso_drawing_dao.dart';
+import 'package:cut_list_app/database/weld_quote_dao.dart';
+import 'package:cut_list_app/domain/quotes/weld_quote.dart';
+import 'package:cut_list_app/domain/quotes/weld_geometry.dart';
+import 'package:cut_list_app/services/cut_quote_import.dart';
 import 'package:cut_list_app/database/local_record_owner.dart';
 import 'package:cut_list_app/domain/iso_notebook/sketch_to_project.dart';
 import 'package:cut_list_app/services/iso_cut_progress.dart';
@@ -443,6 +447,13 @@ void main() {
         };
     await ProjectDao().insert(project('pa'));
     await SegmentDao().insert(segment('sa', 'pa'));
+    final source = (await loadCutProjectsForImport()).single;
+    final hash = cutQuoteRevision(source);
+    await WeldQuoteDao().save(WeldQuote(
+      id: 'qa-link',createdAt: 1,updatedAt: 1,
+      joints: [QuoteJoint(id: 'j1', kind: JointKind.pipeButt,
+        odMm: 114.3,wallMm: 6.02,cutOrigin: CutOrigin('pa',hash,['1:end']))],
+    ));
     await ComponentHeatDao().add(
         projectId: 'pa', segmentId: 'sa', side: TraceSide.end, heatNo: 'H-A');
     await CutMarkDao()
@@ -468,6 +479,12 @@ void main() {
     expect(copy.id, isNot('pa'), reason: 'id A nie może przejąć projektu A');
     final seg = (await SegmentDao().listForProject(copy.id)).single;
     expect(seg.id, isNot('sa'));
+    final restoredQuote = (await WeldQuoteDao().listAll()).single;
+    expect(restoredQuote.joints.single.cutOrigin!.projectId,copy.id);
+    final restoredCut = (await loadCutProjectsForImport()).single;
+    final review = CutQuoteReview(restoredCut,restoredQuote);
+    expect(review.changed,isFalse);
+    expect(review.used,{'1:end'});
     final lib = (await ComponentLibraryDao().listAll()).single;
     expect(lib.id, isNot('el-a'));
     expect(seg.endLibraryId, lib.id,

@@ -16,6 +16,7 @@ import 'package:uuid/uuid.dart';
 import '../../database/iso_scan_dao.dart';
 import '../../database/weld_journal_dao.dart';
 import '../../domain/quotes/quote_import.dart';
+import '../../domain/quotes/quote_calculator.dart' show formatQuoteInput;
 import '../../domain/quotes/quote_labels.dart';
 import '../../domain/quotes/weld_geometry.dart';
 import '../../domain/quotes/weld_quote.dart';
@@ -63,8 +64,9 @@ class _CutItem {
   final int weldCount;
   final int checkCount;
   final bool broken;
+  final CutQuoteReview? review;
   const _CutItem(this.data, this.weldCount, this.checkCount,
-      {this.broken = false});
+      {this.broken = false, this.review});
 }
 
 /// Wartość listy pakietów „wszystkie" (null w liście rozwijanej bywa
@@ -115,6 +117,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
   List<_CutItem> _cutProjects = const [];
   _CutItem? _cut;
   CutProjectWelds? _cutWelds;
+  bool _checkedRevision = false;
   CutEndJoint _flanges = CutEndJoint.unknown;
   CutEndJoint _valves = CutEndJoint.unknown;
 
@@ -289,9 +292,13 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
   _CutItem _cutItem(CutImportProject p) {
     if (p.readError) return _CutItem(p, 0, 0, broken: true);
     try {
-      final plan = planQuoteImport(importWeldsFromCutProject(p).welds,
+      if (!p.project.gapMm.isFinite || p.project.gapMm < 0 || p.project.gapMm > 50) {
+        return _CutItem(p, 0, 0, broken:true);
+      }
+      final review = CutQuoteReview(p,widget.quote);
+      final plan = planQuoteImport(review.remaining(importWeldsFromCutProject(p)),
           defaultPosition: _defaultPosition, stainless: _cutStainless(p));
-      return _CutItem(p, plan.weldCount, plan.skippedCount);
+      return _CutItem(p, plan.weldCount, plan.skippedCount, review:review);
     } catch (_) {
       // Dane, których nie da się policzyć — na liście, ale nie do otwarcia.
       return _CutItem(p, 0, 0, broken: true);
@@ -302,6 +309,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     if (item.broken) return;
     setState(() {
       _cut = item;
+      _checkedRevision = false;
       _flanges = CutEndJoint.unknown;
       _valves = CutEndJoint.unknown;
       _stage = _Stage.preview;
@@ -324,7 +332,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
       ),
     );
     _cutWelds = res;
-    final plan = planQuoteImport(res.welds,
+    final plan = planQuoteImport(item.review!.remaining(res),
         defaultPosition: _defaultPosition, stainless: _cutStainless(item.data));
     final label = cutImportLabel(item.data.project, english: _en);
     _setPlan(
@@ -383,10 +391,40 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     });
   }
 
-  void _confirm() {
+  Future<void> _confirm() async {
     final plan = _plan;
-    if (plan == null) return;
+    if (plan == null || _loading) return;
+    final item = _cut;
+    if (item != null) {
+      if (item.review!.changed && !_checkedRevision) return;
+      final generation = ++_loadGeneration;
+      setState(() => _loading = true);
+      try {
+        final latest = await (widget.loadCutProjects ?? loadCutProjectsForImport)();
+        if (!mounted || generation != _loadGeneration) return;
+        final fresh = latest.where((p) => p.project.id == item.data.project.id).singleOrNull;
+        if (fresh == null || fresh.readError || cutQuoteRevision(fresh) != item.review!.revision) {
+          throw StateError('CUT changed');
+        }
+      } catch (_) {
+        if (!mounted || generation != _loadGeneration) return;
+        setState(() {
+          _loading = false;
+          _stage = _Stage.cut;
+          _cut = null;
+          _cutWelds = null;
+          _plan = null;
+          _error = context.tr(
+            pl: 'Projekt CUT zmienił się lub jest niedostępny. Wczytaj dane ponownie i sprawdź spoiny.',
+            en: 'The CUT project changed or is unavailable. Reload it and review the welds.',
+          );
+        });
+        return;
+      }
+    }
     final joints = quoteJointsFromImport(
+      cut: item == null ? null : (project:item.data.project.id,
+          revision:item.review!.revision, gap:item.data.project.gapMm),
       plan,
       selected: _selected,
       positions: _positions,
@@ -571,6 +609,10 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
       subtitle: Text(
         [
           _date(p.updatedAt),
+          if(item.review?.changed == true)
+            context.tr(pl:'zmiana w CUT', en:'CUT changed')
+          else if(item.review?.used.isNotEmpty == true)
+            context.tr(pl:'część lub całość w wycenie', en:'already in quote in part or in full'),
           if (item.broken)
             context.tr(
                 pl: 'uszkodzone dane odcinków — nie do importu',
@@ -619,6 +661,42 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
               fontSize: 13),
         ),
       ),
+      if (item.review!.changed)
+        QuoteNotice(
+          adaptToDark: true,
+          key: const ValueKey('cut-revision-warning'),
+          icon: Icons.warning_amber,
+          text: context.tr(
+            pl: 'Projekt CUT zmienił się. Sprawdź wcześniejsze pozycje, wymiary i liczbę spoin. Zachowano Twoje zmiany.',
+            en: 'The CUT project changed. Check existing items, dimensions and weld counts. Your edits were kept.',
+          ),
+        ),
+      if (item.review!.used.isNotEmpty)
+        QuoteNotice(
+          adaptToDark: true,
+          key: const ValueKey('cut-already-in-quote'),
+          icon: Icons.playlist_add_check,
+          text: context.tr(
+            pl: 'W wycenie są już spoiny z tego projektu (${item.review!.used.length}). Możesz dodać tylko pozostałe.',
+            en: 'Welds already linked to this quote: ${item.review!.used.length}. Only remaining welds can be added.',
+          ),
+        ),
+      if (item.review!.changed && (_plan?.groups.isNotEmpty ?? false))
+        CheckboxListTile(
+          key: const ValueKey('cut-reviewed'),
+          contentPadding: EdgeInsets.zero,
+          title: Text(context.tr(pl:'Sprawdzono poprzednie pozycje', en:'I checked the existing items')),
+          value: _checkedRevision,
+          onChanged: (v) => setState(() => _checkedRevision = v == true),
+        ),
+      if (_plan?.groups.any((g) => g.kind == JointKind.pipeButt) ?? false)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Text(context.tr(
+            pl: 'Szczelina spoin doczołowych z CUT: ${formatQuoteInput(p.gapMm, en: false)} mm',
+            en: 'Butt weld root gap from CUT: ${formatQuoteInput(p.gapMm, en: true)} mm',
+          )),
+        ),
       if (mismatch)
         QuoteNotice(
           adaptToDark: true,
@@ -1015,7 +1093,9 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
                 fontSize: 13),
           ),
         ),
-      if (plan.isEmpty)
+      if (plan.isEmpty && (_cut?.review?.used.isNotEmpty ?? false))
+        Text(context.tr(pl: 'Brak nowych spoin przy tym wyborze.', en: 'No new welds for this selection.'))
+      else if (plan.isEmpty)
         QuoteNotice(
           adaptToDark: true,
           text: context.tr(
@@ -1028,10 +1108,10 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
           child: Text(
             context.tr(
                 pl: 'Zaznaczone: ${selectedGroups.length} z ${plan.groups.length} '
-                    'pozycji ($selectedWelds z ${plan.weldCount} spoin). Etykieta '
+                    'pozycji ($selectedWelds z ${plan.weldCount} ${plan.weldCount == 1 ? 'spoiny' : 'spoin'}). Etykieta '
                     'pozycji: „$_label”.',
                 en: 'Selected: ${selectedGroups.length} of ${plan.groups.length} '
-                    'items ($selectedWelds of ${plan.weldCount} welds). Item '
+                    '${plan.groups.length == 1 ? 'item' : 'items'} ($selectedWelds of ${plan.weldCount} ${plan.weldCount == 1 ? 'weld' : 'welds'}). Item '
                     'label: "$_label".'),
             key: const ValueKey('import-summary'),
             style: TextStyle(
@@ -1122,20 +1202,10 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
             key: const ValueKey('import-check-open-ports'),
             icon: Icons.help_outline,
             text: context.tr(
-                pl: 'Do sprawdzenia — wolne końce kształtek: '
-                    '${openPorts.length}. Kształtka ma tam spoinę, ale po '
-                    'drugiej stronie nie ma odcinka rury w projekcie (spoina '
-                    'kształtka–kształtka albo poza projektem) — dodaj ją '
-                    'ręcznie, jeśli wchodzi. Dwie kształtki spawane wprost do '
-                    'siebie to jedna spoina, a dwa wolne końce — licznik może '
-                    'być zawyżony. Kształtki: ${_countedList(openPorts)}.',
-                en: 'To check — free fitting ends: ${openPorts.length}. The '
-                    'fitting has a weld there, but no pipe piece on the other '
-                    'side in the project (fitting-to-fitting or outside the '
-                    'project) — add it by hand if it is part of the job. Two '
-                    'fittings welded straight together are one weld but two '
-                    'free ends — the count may be too high. Fittings: '
-                    '${_countedList(openPorts)}.'),
+                pl: 'Wolne końce kształtek (${openPorts.length}): ${_countedList(openPorts)}. '
+                    'Pominięto je w wycenie. Sprawdź na rysunku, czy trzeba dodać spoinę.',
+                en: 'Free fitting ends (${openPorts.length}): ${_countedList(openPorts)}. '
+                    'Excluded from the quote. Check the drawing for missing welds.'),
           ),
         for (final g in plan.groups)
           _GroupTile(
@@ -1184,9 +1254,16 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     ].join(', ');
   }
 
+  String _weldCount(int n) {
+    if (_en) return n == 1 ? '1 weld' : '$n welds';
+    if (n == 1) return '1 spoina';
+    final few = n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14);
+    return few ? '$n spoiny' : '$n spoin';
+  }
+
   Widget? _bottomBar() {
     final plan = _plan;
-    if (plan == null ||
+    if (_loading || plan == null ||
         plan.groups.isEmpty ||
         (_stage != _Stage.preview && _stage != _Stage.journal)) {
       return null;
@@ -1209,12 +1286,14 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
               backgroundColor: kArc,
               foregroundColor: kOnArc,
             ),
-            onPressed: welds > 0 ? _confirm : null,
+            onPressed: !_loading && welds > 0 &&
+                    (_cut?.review?.changed != true || _checkedRevision)
+                ? _confirm : null,
             icon: const Icon(Icons.playlist_add_check),
             label: Text(
               context.tr(
-                  pl: 'Dodaj do wyceny ($welds spoin)',
-                  en: 'Add to quote ($welds welds)'),
+                  pl: 'Dodaj do wyceny (${_weldCount(welds)})',
+                  en: 'Add to quote (${_weldCount(welds)})'),
               style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
             ),
           ),

@@ -64,6 +64,10 @@
 /// jest traktowany jak usunięty (reguły 2 i 4 — nic nie jest zgadywane).
 library;
 
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
+import '../domain/quotes/weld_quote.dart';
+
 import '../database/component_library_dao.dart';
 import '../database/project_dao.dart';
 import '../database/segment_dao.dart';
@@ -110,6 +114,83 @@ class CutImportProject {
     this.library = const {},
     this.readError = false,
   });
+}
+
+/// Portable across a backup that remaps primary keys. Do not include
+/// translated labels, the current quote's assumptions or saw ticks.
+String cutQuoteRevision(CutImportProject data) {
+  final p = data.project;
+  final segments = [...data.segments]
+    ..sort((a, b) => a.seqNo.compareTo(b.seqNo));
+  Object? component(String? id) {
+    if (id == null) return null;
+    final c = data.library[id];
+    if (c == null) return 'missing';
+    return [
+      c.type,
+      c.materialGroup,
+      c.diameterMm,
+      c.diameterOutMm,
+      c.wallThicknessMm,
+      c.axisMm,
+      c.lengthMm,
+      c.measurementMode
+    ];
+  }
+
+  final bytes = utf8.encode(jsonEncode([
+    1,
+    p.createdAt,
+    p.name,
+    p.materialGroup,
+    p.identity.toRow(),
+    p.gapMm,
+    p.stockLengthMm,
+    for (final s in segments)
+      [
+        s.seqNo,
+        s.createdAt,
+        s.label,
+        s.spoolId,
+        s.diameterMm,
+        s.wallThicknessMm,
+        s.isoRef,
+        s.isoMm,
+        s.cutMm,
+        s.startKind,
+        s.startValueMm,
+        component(s.startLibraryId),
+        s.endKind,
+        s.endValueMm,
+        component(s.endLibraryId),
+        IsoFitting.encode(s.isoFittings),
+      ],
+  ]));
+  return sha256.convert(bytes).toString();
+}
+
+/// Filter physical slots before grouping. A newly selected flange can
+/// join a butt-weld group that was already partially imported earlier.
+class CutQuoteReview {
+  final String revision;
+  final Set<String> used;
+  final bool changed;
+  CutQuoteReview._(this.revision, this.used, this.changed);
+  factory CutQuoteReview(CutImportProject data, WeldQuote quote) {
+    final revision = cutQuoteRevision(data);
+    final used = <String>{};
+    var changed = false;
+    for (final joint in quote.joints) {
+      final source = joint.cutOrigin;
+      if (source == null || source.projectId != data.project.id) continue;
+      used.addAll(source.slots);
+      if (source.revision != revision) changed = true;
+    }
+    return CutQuoteReview._(revision, used, changed);
+  }
+
+  Iterable<ImportWeld> remaining(CutProjectWelds all) =>
+      all.welds.where((w) => w.cutSlot == null || !used.contains(w.cutSlot));
 }
 
 /// Decyzje montera i słowa numeracji spoin („S03 pocz.", „S03 kon.").
@@ -189,62 +270,67 @@ CutProjectWelds importWeldsFromCutProject(
   var valveEnds = 0;
 
   ImportWeld weld(Segment s, String ref,
-          {String type = '', ImportSkipReason? skip}) =>
+          {String? slot, String type = '', ImportSkipReason? skip}) =>
       ImportWeld(
         ref: ref,
+        cutSlot: slot == null ? null : '${s.seqNo}:$slot',
         jointType: type,
         odMm: s.diameterMm,
         wallMm: s.wallThicknessMm,
         skip: skip,
       );
 
-  void chosen(Segment s, String ref, CutEndJoint choice, String filletCode,
-      ImportSkipReason unknown) {
+  void chosen(Segment s, String ref, String slot, CutEndJoint choice,
+      String filletCode, ImportSkipReason unknown) {
     switch (choice) {
       case CutEndJoint.unknown:
-        welds.add(weld(s, ref, skip: unknown));
+        welds.add(weld(s, ref, slot: slot, skip: unknown));
       case CutEndJoint.butt:
-        welds.add(weld(s, ref, type: WeldJointType.butt));
+        welds.add(weld(s, ref, slot: slot, type: WeldJointType.butt));
       case CutEndJoint.fillet:
-        welds.add(weld(s, ref, type: filletCode));
+        welds.add(weld(s, ref, slot: slot, type: filletCode));
       case CutEndJoint.none:
         break;
     }
   }
 
-  void end(Segment s, IsoSide side, String kind, String? libraryId, String ref) {
+  void end(
+      Segment s, IsoSide side, String kind, String? libraryId, String ref) {
     final symbols = s.fittingsAt(side);
     final symbol = symbols.singleOrNull;
-    final classification = kind == 'logical' || symbols.isEmpty || libraryId != null
-        ? _classify(kind, libraryId, p.library)
-        : switch (symbol?.category) {
-            'FLANGE' => _End.flange,
-            'VALVE' => _End.valve,
-            _ => symbol?.buttFitting == true ? _End.butt : _End.unknownType,
-          };
+    final classification =
+        kind == 'logical' || symbols.isEmpty || libraryId != null
+            ? _classify(kind, libraryId, p.library)
+            : switch (symbol?.category) {
+                'FLANGE' => _End.flange,
+                'VALVE' => _End.valve,
+                _ => symbol?.buttFitting == true ? _End.butt : _End.unknownType,
+              };
     switch (classification) {
       case _End.open:
         break;
       case _End.butt:
-        welds.add(weld(s, ref, type: WeldJointType.butt));
+        welds.add(weld(s, ref, slot: side.name, type: WeldJointType.butt));
       case _End.unmarked:
-        welds.add(weld(s, ref));
+        welds.add(weld(s, ref, slot: side.name));
       case _End.flange:
         flangeEnds++;
-        chosen(s, ref, options.flanges, WeldJointType.fillet,
+        chosen(s, ref, side.name, options.flanges, WeldJointType.fillet,
             ImportSkipReason.flangeType);
       case _End.valve:
         valveEnds++;
-        chosen(s, ref, options.valves, WeldJointType.socket,
+        chosen(s, ref, side.name, options.valves, WeldJointType.socket,
             ImportSkipReason.valveEnds);
       case _End.unknownType:
-        welds.add(weld(s, ref, skip: ImportSkipReason.fittingType));
+        welds.add(
+            weld(s, ref, slot: side.name, skip: ImportSkipReason.fittingType));
     }
   }
 
   for (final s in ordered) {
     final mark = segmentLabel(s);
-    end(s, IsoSide.start, s.startKind, s.startLibraryId, '$mark ${options.startTag}');
+    end(s, IsoSide.start, s.startKind, s.startLibraryId,
+        '$mark ${options.startTag}');
     final parts = s.cutMm.isFinite && s.cutMm > 0
         ? splitCutLengths(s.cutMm,
                 stockLengthMm: p.project.stockLengthMm,
@@ -252,7 +338,8 @@ CutProjectWelds importWeldsFromCutProject(
             .length
         : 1;
     for (var i = 1; i < parts; i++) {
-      welds.add(weld(s, '$mark ($i|${i + 1})', type: WeldJointType.butt));
+      welds.add(weld(s, '$mark ($i|${i + 1})',
+          slot: 'join$i', type: WeldJointType.butt));
     }
     end(s, IsoSide.end, s.endKind, s.endLibraryId, '$mark ${options.endTag}');
   }
@@ -371,12 +458,14 @@ Future<List<CutImportProject>> loadCutProjectsForImport({
   ProjectDao? projects,
   SegmentDao? segments,
   ComponentLibraryDao? library,
+  Set<String>? projectIds,
 }) async {
   final segmentDao = segments ?? SegmentDao();
   final libraryDao = library ?? ComponentLibraryDao();
   final list = await (projects ?? ProjectDao()).listAll();
   final read = <({Project project, List<Segment>? segments})>[];
   for (final p in list) {
+    if (projectIds != null && !projectIds.contains(p.id)) continue;
     List<Segment>? segs;
     try {
       segs = await segmentDao.listForProject(p.id);

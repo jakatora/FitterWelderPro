@@ -186,7 +186,7 @@ void main() {
     await tester.tap(find.descendant(
         of: find.byKey(socketKey), matching: find.byType(Checkbox)));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Dodaj do wyceny (3 spoin)'), findsOneWidget);
+    expect(find.textContaining('Dodaj do wyceny (3 spoiny)'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('import-confirm')));
     await tester.pumpAndSettle();
