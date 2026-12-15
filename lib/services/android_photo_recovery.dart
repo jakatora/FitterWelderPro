@@ -15,6 +15,7 @@ class AndroidPhotoRecovery {
     Future<T> Function() open, {
     LocalRecordOwner? owner,
     String? projectId,
+    String? isoDrawing,
   }) async {
     if (!_android) return open();
     if (_busy) throw StateError('A photo picker is already open');
@@ -22,8 +23,11 @@ class AndroidPhotoRecovery {
     try {
       final prefs = await SharedPreferences.getInstance();
       owner?.requireCurrent();
-      if (projectId != null && owner != null) {
-        if (!await prefs.setStringList(_key, [owner.key, projectId])) {
+      if (owner != null && (projectId != null || isoDrawing != null)) {
+        final destination = isoDrawing != null
+            ? [owner.key, 'iso', isoDrawing]
+            : [owner.key, projectId!];
+        if (!await prefs.setStringList(_key, destination)) {
           throw StateError('Could not remember the photo destination');
         }
       } else if (prefs.containsKey(_key) && !await prefs.remove(_key)) {
@@ -44,13 +48,25 @@ class AndroidPhotoRecovery {
     LocalRecordOwner owner,
     String projectId,
     Future<String?> Function() retrieve,
+  ) => _recover(owner, [owner.key, projectId], retrieve);
+
+  static Future<String?> recoverIsoPhoto(
+    LocalRecordOwner owner,
+    String drawing,
+    Future<String?> Function() retrieve,
+  ) => _recover(owner, [owner.key, 'iso', drawing], retrieve);
+
+  static Future<String?> _recover(
+    LocalRecordOwner owner,
+    List<String> destination,
+    Future<String?> Function() retrieve,
   ) async {
     if (!_android || _busy) return null;
     _busy = true;
     try {
       final prefs = await SharedPreferences.getInstance();
       owner.requireCurrent();
-      if (!listEquals(prefs.getStringList(_key), [owner.key, projectId])) {
+      if (!listEquals(prefs.getStringList(_key), destination)) {
         return null;
       }
       final path = await retrieve();

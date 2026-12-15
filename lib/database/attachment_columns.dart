@@ -12,4 +12,5 @@ const Map<String, String> kPhotoPathColumns = {
   // v24: zdjęcie izometryku przy zapisanym odczycie skanera — kopia
   // w <documents>/heat_photos, jak wyżej.
   'iso_scans': 'image_path',
+  'iso_drawings': 'site_photo_path',
 };

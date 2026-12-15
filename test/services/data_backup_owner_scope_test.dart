@@ -131,6 +131,54 @@ void main() {
     return f.path;
   }
 
+  test('site photo follows only its drawing across save, backup and replacement', () async {
+    AccountService.instance = account;
+    await account.signIn('A', 'fixture-password');
+    const drawing = IsoDrawingRecord(id: 'site', name: 'R1', json: '{}', createdAt: 1, updatedAt: 1);
+    final owner = await LocalRecordOwner.capture();
+    final a = IsoDrawingDao(owner: () async => owner);
+    await a.upsert(drawing);
+    final original = await photo('site-A.jpg');
+    await a.setSitePhoto(drawing, original);
+    await a.upsert(drawing);
+    await a.deleteById('site', onlyWithoutPhoto: true);
+    final saved = (await a.getById('site'))!;
+    expect(saved.sitePhotoPath, original);
+    expect((await a.listAll()).single.hasSitePhoto, isTrue);
+    expect(saved.json, '{}');
+    await expectLater(a.setSitePhoto(drawing, null), throwsStateError);
+    await account.signIn('B', 'fixture-password');
+    await expectLater(a.setSitePhoto(saved, null), throwsA(isA<AccountException>()));
+    final b = IsoDrawingDao();
+    expect(await b.getById('site'), isNull);
+    await b.upsert(const IsoDrawingRecord(id: 'b', name: 'B', json: '{}', createdAt: 1, updatedAt: 1));
+    await b.setSitePhoto((await b.latest())!, await photo('site-B.jpg'));
+    await expectLater(b.setSitePhoto(saved, null), throwsStateError);
+    await account.signIn('A', 'fixture-password');
+    final archive = await (await DataBackup.createBackupFile(now: DateTime(2026,12,15,12)))
+        .copy(p.join(sandbox.path,'site.zip'));
+    final names = readZipDirectory(BytesZipSource(await archive.readAsBytes()))
+        .map((entry) => zipEntryBaseName(entry.name));
+    expect(names, contains('site-A.jpg'));
+    expect(names, isNot(contains('site-B.jpg')));
+    await account.signIn('B', 'fixture-password');
+    await DataBackup.restore(archive.path);
+    final copy = (await b.latest())!;
+    expect(copy.id, isNot('site'));
+    expect(await File(copy.sitePhotoPath!).readAsString(), 'PHOTO-site-A.jpg');
+    final next = await photo('replaced.png');
+    await b.setSitePhoto(copy, next);
+    expect(await File(original).exists(), isTrue);
+    await b.deleteById(copy.id);
+    expect(await File(next).exists(), isFalse);
+    await expectLater(b.setSitePhoto(copy, next), throwsStateError);
+    await account.signIn('A', 'fixture-password');
+    expect((await b.getById('site'))!.sitePhotoPath, original);
+    await b.setSitePhoto(saved, null);
+    expect((await b.listAll()).single.hasSitePhoto, isFalse);
+    expect(await File(original).exists(), isFalse);
+  });
+
   test('ISO batch survives remapped drawing, project and pipe IDs without sharing ticks', () async {
     AccountService.instance = account;
     await account.signIn('A', 'fixture-password');

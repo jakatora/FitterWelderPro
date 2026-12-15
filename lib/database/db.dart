@@ -96,7 +96,8 @@ class AppDatabase {
   // v36: ISO drawings track the most recent explicit CUT import. Older
   // projects stay unlinked rather than guessing from labels or lengths.
   // v37: physical ISO fitting identities and specifications per segment.
-  static const int _dbVersion = 37;
+  // v38: private site photo on a drawing, separate from the exported sketch.
+  static const int _dbVersion = 38;
 
   /// The schema version [get] opens the database at.
   ///
@@ -165,6 +166,7 @@ class AppDatabase {
           "TEXT NOT NULL DEFAULT 'guest'");
       await _ensureColumn(connection, 'iso_drawings', 'owner_scope',
           "TEXT NOT NULL DEFAULT 'guest'");
+      await _ensureColumn(connection, 'iso_drawings', 'site_photo_path', 'TEXT');
       await connection.transaction((txn) => _ensureJournalOwners(txn));
       await _ensureColumn(connection, 'welder_certificates', 'owner_scope',
           "TEXT NOT NULL DEFAULT 'guest'");
@@ -575,6 +577,10 @@ CREATE TABLE IF NOT EXISTS projects (
 
     if (oldVersion < 37) {
       await _ensureColumn(db, 'segments', 'iso_fittings', 'TEXT');
+    }
+
+    if (oldVersion < 38) {
+      await _ensureColumn(db, 'iso_drawings', 'site_photo_path', 'TEXT');
     }
 
     // Last, now that every column the indexes reference exists.
@@ -1218,6 +1224,7 @@ CREATE TABLE IF NOT EXISTS hydrotest_records (
 CREATE TABLE IF NOT EXISTS iso_drawings (
   id TEXT PRIMARY KEY,
   cut_batch TEXT,
+  site_photo_path TEXT,
   owner_scope TEXT NOT NULL DEFAULT 'guest',
   name TEXT NOT NULL DEFAULT '',
   json TEXT NOT NULL,

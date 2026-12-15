@@ -1,5 +1,6 @@
 
 import '../services/account_service.dart';
+import 'iso_site_photo.dart';
 import '../database/local_record_owner.dart';
 import '../database/project_dao.dart';
 import '../services/iso_cut_progress.dart';
@@ -1025,6 +1026,8 @@ class _IsoState extends State<_IsoNotebookContent> {
   bool _drawingStored = false;
   IsoDrawingRecord? _savedDrawing;
   bool _hasCutBatch = false;
+  bool _hasSitePhoto = false;
+  bool _openingSite = false;
   IsoPipeProgress? _locatedProgress;
 
   @override
@@ -1584,6 +1587,7 @@ class _IsoState extends State<_IsoNotebookContent> {
         ..addAll(sketch.lastDnByTool);
       _savedDrawing = forked ? null : record;
       _hasCutBatch = !forked && record.hasCutBatch;
+      _hasSitePhoto = !forked && record.sitePhotoPath != null;
       _locatedProgress = null;
       if (forked) {
         _drawingId = const Uuid().v4();
@@ -1639,14 +1643,14 @@ class _IsoState extends State<_IsoNotebookContent> {
       ));
   }
 
-  bool get _sheetIsBlank => _items.isEmpty && _projectName.isEmpty && _gapMm == 0;
+  bool get _sheetIsBlank => !_hasSitePhoto && _items.isEmpty && _projectName.isEmpty && _gapMm == 0;
 
   /// A stored sketch the fitter emptied and never named is not worth
   /// keeping once they move on to another one.
   Future<void> _dropCurrentIfBlank() async {
     if (!_drawingStored || !_sheetIsBlank) return;
     try {
-      await _drawingDao.deleteById(_drawingId);
+      await _drawingDao.deleteById(_drawingId, onlyWithoutPhoto: true);
     } catch (e) {
       debugPrint('ISO notebook: dropping blank sketch failed: $e');
     }
@@ -1670,6 +1674,7 @@ class _IsoState extends State<_IsoNotebookContent> {
       _drawingStored = persist;
       _savedDrawing = null;
       _hasCutBatch = false;
+      _hasSitePhoto = false;
       _locatedProgress = null;
       _lastEditedAt = null;
       _version++;
@@ -6859,6 +6864,15 @@ class _IsoState extends State<_IsoNotebookContent> {
             ),
           ]),
         ),
+        PopupMenuItem<String>(
+          value: 'site',
+          key: const ValueKey('iso-site-photo'),
+          child: Row(children: [
+            Icon(_hasSitePhoto ? Icons.photo_outlined : Icons.add_a_photo_outlined, size: 20),
+            const SizedBox(width: 8),
+            Flexible(child: Text(_tr('Zdjęcie miejsca', 'Site photo'))),
+          ]),
+        ),
         const PopupMenuDivider(),
         PopupMenuItem<String>(
           value: 'new',
@@ -6878,8 +6892,47 @@ class _IsoState extends State<_IsoNotebookContent> {
         ),
       ];
 
+  Future<void> _openSitePhoto() async {
+    if (_openingSite || _sessionFrozen) return;
+    _openingSite = true;
+    final id = _drawingId;
+    bool current() => mounted && !_sessionFrozen && _drawingId == id;
+    try {
+      final owner = await _drawingOwner;
+      if (!current() || !owner.isCurrent) return;
+      _sketchController._finishNow();
+      if (!_drawingStored) {
+        // Persist an empty destination before Android can kill the process
+        // in the camera. The result belongs to this drawing only.
+        _drawingStored = true;
+        _markEdited();
+      }
+      if (!await _flushSave() || !current() || !owner.isCurrent) return;
+      final seen = await _drawingDao.getById(id);
+      if (!current() || !owner.isCurrent || !mounted) return;
+      if (seen == null) throw StateError('Drawing unavailable');
+      final attached = await showOwnerBoundBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        builder: (_) => IsoSitePhoto(drawing: seen, owner: owner),
+      );
+      if (!current() || !owner.isCurrent || attached == null) return;
+      setState(() => _hasSitePhoto = attached);
+      _snack(attached
+          ? _tr('Zapisano zdjęcie miejsca.', 'Site photo saved.')
+          : _tr('Usunięto zdjęcie ze szkicu.', 'Photo removed from sketch.'));
+    } catch (_) {
+      if (current()) _snack(_tr('Nie udało się otworzyć zdjęcia.', 'Could not open the photo.'));
+    } finally {
+      _openingSite = false;
+    }
+  }
+
   void _onSketchMenu(String key) {
     switch (key) {
+      case 'site':
+        unawaited(_openSitePhoto());
+        break;
       case 'new':
         unawaited(_newSketch());
         break;

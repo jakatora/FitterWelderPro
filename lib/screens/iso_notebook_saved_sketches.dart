@@ -44,11 +44,13 @@ class _SavedSketchesSheetState extends State<_SavedSketchesSheet> {
     final ok = await showOwnerBoundDialog<bool>(
       context: context,
       builder: (dctx) => AlertDialog(
+        scrollable: true,
         title: Text(tr('Usunąć szkic?', 'Delete sketch?')),
-        content: Text(tr(
-          'Szkic „$label” zostanie usunięty z telefonu. Tego nie da się cofnąć.',
-          'Sketch “$label” will be deleted from the phone. This cannot be undone.',
-        )),
+        content: Text(e.hasSitePhoto
+            ? tr('Usuniesz szkic „$label” i dołączone zdjęcie miejsca. Tego nie da się cofnąć.',
+                'This deletes “$label” and its attached site photo. This cannot be undone.')
+            : tr('Szkic „$label” zostanie usunięty z telefonu. Tego nie da się cofnąć.',
+                'Sketch “$label” will be deleted from the phone. This cannot be undone.')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dctx, false),
@@ -131,9 +133,11 @@ class _SavedSketchesSheetState extends State<_SavedSketchesSheet> {
                         e.name.isEmpty ? tr('Bez nazwy', 'Untitled') : e.name,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      subtitle: Text(current
-                          ? tr('$when · otwarty teraz', '$when · open now')
-                          : when),
+                      subtitle: Text([
+                        when,
+                        if (current) tr('otwarty teraz', 'open now'),
+                        if (e.hasSitePhoto) tr('zdjęcie miejsca', 'site photo'),
+                      ].join(' · ')),
                       trailing: IconButton(
                         tooltip: tr('Usuń szkic', 'Delete sketch'),
                         icon: Icon(Icons.delete_outline, color: cs.error),

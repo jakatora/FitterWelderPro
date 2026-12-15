@@ -331,6 +331,7 @@ const Map<String, List<String>> _expectedSchema = <String, List<String>>{
   // ISO notebook autosave: the sketch used to live only in RAM.
   'iso_drawings': <String>[
     'cut_batch',
+    'site_photo_path',
     'id',
     'name',
     'json',
@@ -975,6 +976,22 @@ void main() {
   }
 
   // ── Schema completeness from each historical starting point ─────────────
+
+  test('v37 keeps sketches and cut links without attaching a photo', () async {
+    final db = await migrateFrom(37, (legacy) async {
+      await AppDatabase.createSchema(legacy);
+      await legacy.execute('ALTER TABLE iso_drawings DROP COLUMN site_photo_path');
+      await legacy.insert('iso_drawings', {
+        'id': 'd', 'json': '{}', 'created_at': 10, 'updated_at': 12, 'cut_batch': 'b'
+      });
+    });
+    addTearDown(db.close);
+    await expectShippingSchema(db, from: 37);
+    final row = (await db.query('iso_drawings')).single;
+    expect(row['site_photo_path'], isNull);
+    expect(row['cut_batch'], 'b');
+    expect(row['json'], '{}');
+  });
 
   test('v35 CUT and sketches survive v36 without guessing equal pieces', () async {
     final db = await migrateFrom(35, (legacy) async {

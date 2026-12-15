@@ -14,6 +14,7 @@ library;
 
 import 'package:sqflite/sqflite.dart';
 
+import '../services/heat_photo_storage.dart';
 import 'db.dart';
 import 'local_record_owner.dart';
 
@@ -25,6 +26,9 @@ class IsoDrawingRecord {
 
   /// Only the CUT import transaction writes this, never the autosave.
   final bool hasCutBatch;
+
+  /// Managed separately, never replaced by sketch autosaves.
+  final String? sitePhotoPath;
 
   /// `millisecondsSinceEpoch` of the first save.
   final int createdAt;
@@ -38,6 +42,7 @@ class IsoDrawingRecord {
     required this.name,
     required this.json,
     this.hasCutBatch = false,
+    this.sitePhotoPath,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -55,6 +60,7 @@ class IsoDrawingRecord {
         name: (r['name'] as String?) ?? '',
         json: (r['json'] as String?) ?? '',
         hasCutBatch: r['cut_batch'] != null,
+        sitePhotoPath: r['site_photo_path'] as String?,
         createdAt: (r['created_at'] as num?)?.toInt() ?? 0,
         updatedAt: (r['updated_at'] as num?)?.toInt() ?? 0,
       );
@@ -69,12 +75,14 @@ class IsoDrawingSummary {
   /// Size of the stored JSON in characters — lets the list tell an empty
   /// sheet from a real drawing without parsing either.
   final int jsonLength;
+  final bool hasSitePhoto;
 
   const IsoDrawingSummary({
     required this.id,
     required this.name,
     required this.updatedAt,
     required this.jsonLength,
+    this.hasSitePhoto = false,
   });
 }
 
@@ -116,7 +124,8 @@ class IsoDrawingDao {
     final db = await AppDatabase.get();
     owner.requireCurrent();
     final rows = await db.rawQuery(
-      'SELECT id, name, updated_at, LENGTH(json) AS json_length '
+      'SELECT id, name, updated_at, LENGTH(json) AS json_length, '
+      'site_photo_path IS NOT NULL AS has_photo '
       'FROM $table WHERE owner_scope = ? ORDER BY updated_at DESC, created_at DESC',
       [owner.key],
     );
@@ -127,6 +136,7 @@ class IsoDrawingDao {
               name: (r['name'] as String?) ?? '',
               updatedAt: (r['updated_at'] as num?)?.toInt() ?? 0,
               jsonLength: (r['json_length'] as num?)?.toInt() ?? 0,
+              hasSitePhoto: r['has_photo'] == 1,
             ))
         .toList();
   }
@@ -158,16 +168,45 @@ class IsoDrawingDao {
     owner.requireCurrent();
   }
 
-  Future<void> deleteById(String id) async {
+  /// Compare with the attachment the user actually saw. A delayed picker
+  /// must not replace a newer photo or recreate a deleted drawing.
+  Future<void> setSitePhoto(IsoDrawingRecord seen, String? next) async {
     final owner = await _owner();
     final db = await AppDatabase.get();
     owner.requireCurrent();
     await db.transaction((txn) async {
       owner.requireCurrent();
+      final changed = await txn.update(
+        table,
+        {'site_photo_path': next, 'updated_at': DateTime.now().millisecondsSinceEpoch},
+        where: 'id = ? AND owner_scope = ? AND created_at = ? AND '
+            '${seen.sitePhotoPath == null ? "site_photo_path IS NULL" : "site_photo_path = ?"}',
+        whereArgs: [seen.id, owner.key, seen.createdAt, if (seen.sitePhotoPath != null) seen.sitePhotoPath],
+      );
+      if (changed != 1) throw StateError('The drawing or its photo changed');
+      owner.requireCurrent();
+    });
+    await deleteUnusedHeatPhoto(seen.sitePhotoPath);
+    owner.requireCurrent();
+  }
+
+  Future<void> deleteById(String id, {bool onlyWithoutPhoto = false}) async {
+    final owner = await _owner();
+    final db = await AppDatabase.get();
+    owner.requireCurrent();
+    final path = await db.transaction((txn) async {
+      owner.requireCurrent();
+      final rows = await txn.query(table, columns: ['site_photo_path'],
+          where: 'id = ? AND owner_scope = ?', whereArgs: [id, owner.key]);
+      if (rows.isEmpty) return null;
+      final photo = rows.single['site_photo_path'] as String?;
+      if (onlyWithoutPhoto && photo != null) return null;
       await txn.delete(table,
           where: 'id = ? AND owner_scope = ?', whereArgs: [id, owner.key]);
       owner.requireCurrent();
+      return photo;
     });
+    await deleteUnusedHeatPhoto(path);
     owner.requireCurrent();
   }
 }

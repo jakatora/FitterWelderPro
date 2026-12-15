@@ -2287,7 +2287,13 @@ class DataBackup {
             if (path is! String) continue;
             final base = zipEntryBaseName(path);
             final name = destinations[base];
-            if (name != null && name != base) row[entry.value] = name;
+            // Never let an incoming sketch point at a local file that was
+            // not included in its archive (e.g. another account's photo).
+            if (entry.key == 'iso_drawings' && name == null) {
+              row[entry.value] = null;
+            } else if (name != null && name != base) {
+              row[entry.value] = name;
+            }
           }
         }
       }
