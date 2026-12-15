@@ -1,5 +1,7 @@
 import '../widgets/workshop_app_bar.dart';
 import '../widgets/field_mode_sheet.dart';
+import '../widgets/local_record_scope.dart';
+import '../widgets/slope_draft_notice.dart';
 
 import 'package:flutter/material.dart';
 import '../widgets/workspace_body.dart';
@@ -37,6 +39,11 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
   bool _downward = true;
   PipeSlopeResult? _lastCalculation;
   ({String text, bool calculated})? _previousSlope;
+
+  void _onInput() {
+    setState(_editInput);
+    _saveDraft();
+  }
 
   void _editInput() {
     _previousSlope = null;
@@ -130,6 +137,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
     _angleController.text = _measurement(result.angleDeg, 3);
     _mmPerMController.text = _measurement(result.mmPerM, 1);
     _lastCalculation = result;
+    _saveDraft();
     FocusScope.of(context).unfocus();
 
     setState(() {});
@@ -224,33 +232,70 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
   @override
   void initState() {
     super.initState();
-    _recorder = CalculationRecorder(() => _lastCalculation == null
-        ? null
-        : CalculationRecord.create('pipe_slope', {
-            'mode': _mode,
-            'length': _mode == 'rise_to_length' ? '' : _lengthController.text,
-            'rise': _mode == 'length_to_rise' ? '' : _riseController.text,
-            'slope': _mode == 'slope_from_lr' ? '' : _slopeController.text,
-            'start': _elevationStart.text,
-            'down': _downward ? '1' : '0',
-          }));
+    _recorder = CalculationRecorder(_historyRecord);
     final f = widget.history;
-    if (f == null) return;
+    if (f == null) {
+      if (widget.initialSlope == null) _draft = SlopeDraftController(_session);
+      return;
+    }
+    _fill(f);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _session.isCurrent) _calculate();
+    });
+  }
+
+  final _session = LocalRecordSession.capture();
+  SlopeDraftController? _draft;
+  bool _restored = false;
+  bool _started = false;
+
+  Map<String, String> _inputs() => {
+    'mode': _mode,
+    'length': _mode == 'rise_to_length' ? '' : _lengthController.text,
+    'rise': _mode == 'length_to_rise' ? '' : _riseController.text,
+    'slope': _mode == 'slope_from_lr' ? '' : _slopeController.text,
+    'start': _elevationStart.text,
+    'down': _downward ? '1' : '0',
+  };
+
+  CalculationRecord? _historyRecord() => _lastCalculation == null
+      ? null
+      : CalculationRecord.create('pipe_slope', _inputs());
+
+  void _saveDraft() {
+    if (_draft == null) return;
+    final data = _inputs();
+    final empty = ['length', 'rise', 'slope', 'start']
+        .every((k) => data[k]!.trim().isEmpty);
+    if (empty && !_started && !_restored) return;
+    _started = true;
+    _draft!.update(empty || _historyRecord() != null ? null : data);
+  }
+
+  void _restore(Map<String, String> fields) {
+    if (!mounted || !_session.isCurrent) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _fill(fields);
+      _editInput();
+      _restored = true;
+    });
+  }
+
+  void _fill(Map<String, String> f) {
     _mode = f['mode']!;
     _lengthController.text = f['length']!;
     _riseController.text = f['rise']!;
     _slopeController.text = f['slope']!;
     _elevationStart.text = f['start']!;
     _downward = f['down'] == '1';
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _calculate();
-    });
   }
 
   late final CalculationRecorder _recorder;
 
   @override
   void dispose() {
+    _draft?.dispose();
     _recorder.dispose();
     for (final c in [
       _lengthController,
@@ -266,7 +311,13 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LocalRecordScope(
+    originSession: _session,
+    restartOnAccountChange: false,
+    builder: (context, _) => _buildCalculator(context),
+  );
+
+  Widget _buildCalculator(BuildContext context) {
     return Scaffold(
       appBar: workshopAppBar(context,
         title: Text(context.tr(pl: 'Spadek rury', en: 'Pipe slope')),
@@ -281,6 +332,8 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (_draft case final draft?)
+              SlopeDraftNotice(controller: draft, onRestore: _restore),
             _sectionLabel(
                 context.tr(pl: 'TRYB OBLICZEŃ', en: 'CALCULATION MODE')),
             const SizedBox(height: 8),
@@ -305,7 +358,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
             if (_mode != 'slope_from_lr') ...[
               TextField(
                 controller: _slopeController,
-                onChanged: (_) => setState(_editInput),
+                onChanged: (_) => _onInput(),
                 autocorrect: false,
                 enableSuggestions: false,
                 decoration: InputDecoration(
@@ -422,6 +475,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
       _mode = mode;
       _clearComputed();
     });
+    _saveDraft();
   }
 
   Widget _modeSelector() {
@@ -508,6 +562,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
     });
     final source = _mode == 'length_to_rise' ? _lengthController : _riseController;
     if (source.text.trim().isNotEmpty) _calculate();
+    _saveDraft();
   }
 
   void _undoPreset() {
@@ -518,6 +573,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
       _editInput();
     });
     if (previous.calculated) _calculate();
+    _saveDraft();
   }
 
   Widget _slopePresets() {
@@ -614,7 +670,9 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
     final display = value == null ? null : context.tr(pl: value.replaceAll('.', ','), en: value);
     final theme = Theme.of(context);
     return ExpansionTile(
-      initiallyExpanded: widget.history?['start']?.isNotEmpty == true,
+      key: ValueKey(_restored),
+      initiallyExpanded: widget.history?['start']?.isNotEmpty == true ||
+          (_restored && (_elevationStart.text.isNotEmpty || !_downward)),
       tilePadding: const EdgeInsets.symmetric(horizontal: 6),
       childrenPadding: const EdgeInsets.fromLTRB(6, 10, 6, 12),
       leading: const Icon(Icons.height),
@@ -629,7 +687,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
             inputFormatters: numberInputFormatters(signed: true),
             decoration: InputDecoration(labelText: label, suffixText: 'm',
                 border: const OutlineInputBorder()),
-            onChanged: (_) => setState(() {}),
+            onChanged: (_) { setState(() {}); _saveDraft(); },
           ),
         ),
         const SizedBox(height: 10),
@@ -641,7 +699,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
               label: Text(falling ? context.tr(pl: 'W dół', en: 'Downhill')
                   : context.tr(pl: 'W górę', en: 'Uphill')),
               selected: _downward == falling,
-              onSelected: (_) => setState(() => _downward = falling),
+              onSelected: (_) { setState(() => _downward = falling); _saveDraft(); },
             ),
         ])),
         const SizedBox(height: 6),
@@ -679,7 +737,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
     return TextField(
       controller: ctrl,
       readOnly: readOnly,
-      onChanged: (_) => setState(_editInput),
+      onChanged: (_) => _onInput(),
       keyboardType: numberKeyboard(),
       inputFormatters: numberInputFormatters(),
       decoration: InputDecoration(

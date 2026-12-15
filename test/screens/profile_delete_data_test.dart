@@ -158,6 +158,8 @@ void main() {
     const feedback = '0123456789abcdef0123456789abcdef';
     await prefs.setString(FeedbackConsent.installIdKey, feedback);
     await prefs.setString(FeedbackStore.corruptKey, 'old diagnostic text');
+    await prefs.setString('slope_draft_v1.guest', 'guest form');
+    await prefs.setString('slope_draft_v1.account:other', 'private');
     await FeedbackConsent.instance.grant();
     backend((_) async => _json(200, {
       'ok': true, 'deleted': {'feedback_reports': 3}, 'premium_retained': false,
@@ -167,6 +169,8 @@ void main() {
     expect(requests.single.headers['X-Feedback-Id'], feedback);
     expect(requests.single.headers[kDeviceIdHeader], _deviceId);
     expect(_inDialog('Diagnostic reports: 3'), findsOneWidget);
+    expect(prefs.containsKey('slope_draft_v1.guest'), isFalse);
+    expect(prefs.getString('slope_draft_v1.account:other'), 'private');
     await prefs.reload();
     expect(prefs.containsKey(FeedbackConsent.installIdKey), isFalse);
     expect(prefs.containsKey(FeedbackStore.corruptKey), isFalse);

@@ -2,6 +2,7 @@ import '../widgets/app_language_button.dart';
 import '../widgets/trade_avatar.dart';
 import '../services/board_bookmarks.dart';
 import '../services/board_post_draft.dart';
+import '../services/slope_draft.dart';
 import '../widgets/workshop_app_bar.dart';
 import '../widgets/field_mode_sheet.dart';
 import 'dart:async';
@@ -458,8 +459,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
             _DialogSection(
               title: context.tr(pl: 'Na tym urządzeniu', en: 'On this device'),
               body: context.tr(
-                pl: 'Usuniemy imię i nazwisko, zgody czatu i skanera, dawną historię i pamięć asystenta, blokady i zgłoszenia, tożsamość spawacza (stempel i e-mail) oraz rejestr uprawnień (certyfikaty, zdjęcia i przypomnienia).',
-                en: 'We will clear your name, rules and scanner consents, earlier assistant history and memory, block and report lists, welder identity (stamp and email) and welder qualification register (certificates, photos, reminders).',
+                pl: 'Usuniemy imię i nazwisko, zgody czatu i skanera, szkice wpisu i spadku rury, dawną historię i pamięć asystenta, blokady i zgłoszenia, tożsamość spawacza (stempel i e-mail) oraz rejestr uprawnień (certyfikaty, zdjęcia i przypomnienia).',
+                en: 'We will clear your name, rules and scanner consents, post and pipe slope drafts, earlier assistant history and memory, block and report lists, welder identity (stamp and email) and welder qualification register (certificates, photos, reminders).',
               ),
             ),
             _DialogSection(
@@ -810,7 +811,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
     bool bookmarksCleared = false;
     try { await BoardBookmarks.clear(owner); bookmarksCleared = true; } catch (_) {}
     bool draftCleared = false;
-    try { await BoardPostDraft.clear(owner); draftCleared = true; } catch (_) {}
+    try {
+      await BoardPostDraft.clear(owner);
+      await SlopeDraft.clear(owner);
+      draftCleared = true;
+    } catch (_) {}
     final profileCleared = await UserProfileService.instance.clear();
     final legalCleared = await LegalConsent.instance.clear();
     // Zgoda na wysyłkę zdjęć do skanera to osobna zgoda — bez tego skaner po
