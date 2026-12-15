@@ -78,6 +78,7 @@ class PidWorkLog {
       i.dn,
       i.dnOrigin,
       i.pipeFluidCode,
+      if (i.pipeFluidCode.isNotEmpty) i.fluidSource(false),
       i.needsReview,
       i.noun(true),
       i.noun(false),

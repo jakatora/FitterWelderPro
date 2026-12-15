@@ -6,6 +6,7 @@ import 'pid_pipe_flow_mark.dart';
 import 'pid_photo_ports.dart';
 import 'pid_legend_index.dart';
 import 'pid_valve_confirmation.dart';
+import 'pid_pipe_verification.dart';
 import 'pid_guide.dart';
 import 'pid_photo_reader.dart';
 import 'pid_work_log.dart';
@@ -1473,43 +1474,68 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
             paddingTop:0,alignment:Alignment.center));
 
   Future<void> confirmValve(PipeTrace part, LegendValveChoice choice, Rect crop) async {
-    final sheet = project, owner = projectOwner, before = traces;
-    final index = before.indexOf(part);
-    if (sheet == null || owner == null || !owner.isCurrent || index < 0 ||
-        part.info.kind != PidKind.valve || choice.type == ValveType.unknown) {
+    if (part.info.kind != PidKind.valve || choice.type == ValveType.unknown) return;
+    await confirmPhotoPart(part, (save) => PidValveConfirmation(
+        info: part.info, choice: choice,
+        symbol: sourceCrop(crop, height: 98, paddingTop: 0, alignment: Alignment.center),
+        save: save));
+  }
+
+  Future<void> verifyPipe(PipeTrace part) async {
+    final photo = drawing, sheet = project, owner = projectOwner;
+    if (photo == null || sheet == null || owner == null ||
+        !part.info.canVerifyPipe || part.length <= 0 || sheet.origin == 'dexpi') {
       return;
     }
+    (Uint8List, int)? legend;
+    try {
+      final stored = await PidStore.photo(sheet.id, null, owner);
+      if (stored != null) legend = (stored.$1, stored.$2);
+    } catch (_) {
+      // The drawing can still be checked when a separate legend is unavailable.
+    }
+    if (!mounted || !owner.isCurrent || project?.id != sheet.id ||
+        !identical(photo, drawing)) {
+      return;
+    }
+    await confirmPhotoPart(part, (save) => PidPipeVerification(
+        part: part, drawing: photo, turns: turns, legend: legend, save: save),
+        legend: legend);
+  }
+
+  Future<void> confirmPhotoPart(PipeTrace part,
+      Widget Function(Future<bool> Function(PidInfo) save) buildForm,
+      {(Uint8List, int)? legend}) async {
+    final sheet = project, owner = projectOwner, before = traces;
+    final index = before.indexOf(part);
+    if (sheet == null || owner == null || !owner.isCurrent || index < 0) return;
     bool current() => mounted && owner.isCurrent && project?.id == sheet.id &&
         identical(traces, before);
+    Future<bool> save(PidInfo updated) async {
+      final next = part.withInfo(updated);
+      final after = [...before]..[index] = next;
+      await writes;
+      if (!current() ||
+          !await PidStore.applyReference(sheet.id, before, after, owner, legend:legend)) {
+        return false;
+      }
+      if (!current()) return false;
+      loadingProject = true;
+      try {
+        setState(() {
+          traces = after;
+          selected = next;
+          history.clear();
+        });
+      } finally {
+        loadingProject = false;
+      }
+      return true;
+    }
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: _inSession((_) => PidValveConfirmation(
-        info: part.info,
-        choice: choice,
-        symbol: sourceCrop(crop, height: 98, paddingTop: 0, alignment: Alignment.center),
-        save: (updated) async {
-          final next = part.withInfo(updated);
-          final after = [...before]..[index] = next;
-          await writes;
-          if (!current() ||
-              !await PidStore.applyReference(sheet.id, before, after, owner)) {
-            return false;
-          }
-          if (!current()) return false;
-          loadingProject = true;
-          try {
-            setState(() {
-              traces = after;
-              selected = next;
-              history.clear();
-            });
-          } finally {
-            loadingProject = false;
-          }
-          return true;
-        },
-      )),
+      builder: _inSession((_) => buildForm(save)),
     );
   }
 
@@ -2426,6 +2452,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
       );
 
   Widget pipeParameters(PidInfo info) {
+    final pl = context.language == AppLanguage.pl;
     final conflict = tr('Sprzeczne odczyty', 'Conflicting readings');
     String number(double v) {
       final n =
@@ -2476,6 +2503,8 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
         tr('Grubość ścianki', 'Wall thickness'),
         metric(info.wallMm, info.wallConflict, info.wallOrigin)
       ),
+      if (info.pipeFluidCode.isNotEmpty && info.pipeReference == null)
+        (tr('Kod medium', 'Fluid code'), '${info.pipeFluidCode} (${info.fluidSource(pl)})'),
       if (info.pipeReference case final ref?) ...[
         if (ref.pipingClass.isNotEmpty) (tr('Klasa rurociągu', 'Piping class'), ref.pipingClass),
         if (info.pipeFluidCode.isNotEmpty) (tr('Kod medium', 'Fluid code'), info.pipeFluidCode),
@@ -2870,6 +2899,8 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                       work:projectOwner == null || project == null ? null :
                                           PidWorkLog(project!.id, projectOwner!),
                                       onTrace:busy || project?.origin=='dexpi' ? null : tracePhotoPipe,
+                                      onVerifyPipe: busy || projectOwner == null || project == null ||
+                                          project?.origin == 'dexpi' ? null : verifyPipe,
                                       onNote:openDrawingNote,onUnknown:inspectUnmodeled),
                                   ExpansionTile(key:ValueKey(('analysis-views',project?.id)),
                                     title:Text(tr('Edycja i widoki pomocnicze','Editing and reference views')),children:[

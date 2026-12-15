@@ -249,6 +249,7 @@ class PidInfo {
       this.odOrigin = '',
       this.wallOrigin = '',
       this.pipeReference,
+      this.userFluid = '',
       this.flowMark,
       this.evrbTags=const [],
       this.equipmentReference,
@@ -303,11 +304,19 @@ class PidInfo {
       wallConflict ||
       dnOrigin == 'conflict';
 
-  // The code belongs to a matched engineering record, never to an ink
-  // colour or a guessed expansion of the route name. OCR geometry can still
-  // require review after the printed line has been matched to DEXPI.
+  // The code must come from the matched record or from an explicit
+  // check of this exact section. Never infer it from colour or a line ID.
+  final String userFluid;
+  bool get canVerifyPipe => kind == PidKind.pipe && pipeReference == null &&
+      source != PidSource.engineering && dnOrigin != 'dexpi';
+
   String get pipeFluidCode {
     final ref = pipeReference;
+    if (canVerifyPipe && source == PidSource.edited && dnOrigin == 'manual' &&
+        !routeConflict && !localRoute && route.trim().isNotEmpty &&
+        RegExp(r'^[1-9]\d{0,3}$').hasMatch(dn)) {
+      return userFluid.trim();
+    }
     if (kind != PidKind.pipe || ref == null || ref.id.trim().isEmpty ||
         ref.file.trim().isEmpty || routeConflict || dnOrigin == 'conflict' ||
         (source == PidSource.candidate && dnOrigin != 'dexpi')) {
@@ -315,6 +324,9 @@ class PidInfo {
     }
     return ref.fluidCode.trim();
   }
+
+  String fluidSource(bool pl) => pipeReference != null ? 'DEXPI'
+      : pl ? 'wpis użytkownika' : 'user entry';
 
   ValveType get displayedValve {
     if (sva != null) return ValveType.angle;
@@ -460,6 +472,8 @@ class PidInfo {
         if (drawingReference != null) 'drawingReference': drawingReference!.json(),
         if (equipmentReference != null) 'equipmentReference': equipmentReference!.json(),
         if (pipeReference != null) 'pipeReference': pipeReference!.toJson(),
+        if (pipeReference == null && pipeFluidCode.isNotEmpty)
+          'userFluid': {'route':route, 'dn':dn, 'code':pipeFluidCode},
         'from': from,
         'to': to,
         'original': original,
@@ -494,6 +508,11 @@ class PidInfo {
         equipmentReference: m['equipmentReference'] == null
             ? null
             : PidEquipmentReference.read(m['equipmentReference']),
+        userFluid: switch (m['userFluid']) {
+          {'route': String line, 'dn': String size, 'code': String code}
+              when line == m['route'] && size == m['dn'] && code.length <= 40 => code,
+          _ => '',
+        },
         pipeReference:
             m['pipeReference'] == null ? null : PidPipeReference.read(m['pipeReference']),
         controlMark: m['controlMark'] == true,

@@ -91,6 +91,7 @@ class PidPhotoReader extends StatefulWidget {
       required this.parts,
       required this.onPart,
       this.onTrace,
+      this.onVerifyPipe,
       this.work,
       required this.onNote,
       required this.onUnknown});
@@ -98,7 +99,7 @@ class PidPhotoReader extends StatefulWidget {
   final List<PidNote> notes;
   final List<PipeTrace> parts;
   final ValueChanged<PipeTrace> onPart;
-  final ValueChanged<PipeTrace>? onTrace;
+  final ValueChanged<PipeTrace>? onTrace, onVerifyPipe;
   final PidWorkLog? work;
   final ValueChanged<PidNote> onNote;
   final ValueChanged<Offset> onUnknown;
@@ -678,7 +679,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                         if (p.info.dn.isNotEmpty && p.info.dnOrigin != 'conflict')
                           Text('DN ${p.info.dn}'),
                         if (p.info.pipeFluidCode.isNotEmpty)
-                          Text('${tr('Kod medium', 'Fluid code')} · ${p.info.pipeFluidCode} (DEXPI)'),
+                          Text('${tr('Kod medium', 'Fluid code')} · ${p.info.pipeFluidCode} (${p.info.fluidSource(pl)})'),
                         if (p.info.kind == PidKind.pipe && flow?.visible != true)
                           Text(tr('Kierunek przepływu do sprawdzenia na schemacie.',
                               'Check the flow direction on the drawing.')),
@@ -703,6 +704,14 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                           icon: const Icon(Icons.route_outlined),
                           label: Text(tr('Pokaż przebieg rury', 'Trace pipe')),
                           onPressed: () => widget.onTrace!(p),
+                        ),
+                      if (p != null && p.info.canVerifyPipe && p.length > 0 &&
+                          widget.onVerifyPipe != null)
+                        OutlinedButton.icon(
+                          key: const ValueKey('pid-reader-verify'),
+                          icon: const Icon(Icons.fact_check_outlined),
+                          label: Text(tr('Sprawdź dane rury', 'Check pipe details')),
+                          onPressed: () => widget.onVerifyPipe!(p),
                         ),
                       if (mark != null && workKey != null && workEntries != null && !workError)
                         _WorkButton(work, () => editWork(workKey, _workTitle(mark, pl))),

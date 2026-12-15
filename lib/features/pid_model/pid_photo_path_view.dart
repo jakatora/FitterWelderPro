@@ -182,7 +182,7 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
         child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Text(title,style:Theme.of(context).textTheme.titleLarge),
       if (info.pipeFluidCode.isNotEmpty)
-        Text('${tr('Kod medium', 'Fluid code')} · ${info.pipeFluidCode} (DEXPI)'),
+        Text('${tr('Kod medium', 'Fluid code')} · ${info.pipeFluidCode} (${info.fluidSource(pl)})'),
       if (marks == 0)
         Text(tr('Kierunek do sprawdzenia na rysunku.', 'Check the direction on the drawing.')),
       const SizedBox(height:4),

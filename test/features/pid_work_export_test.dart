@@ -5,6 +5,7 @@ import 'package:cut_list_app/features/pid_model/pid_work_export.dart';
 import 'package:image/image.dart' as img;
 import 'dart:convert';
 import 'package:cut_list_app/features/pid_model/pid_info.dart';
+import 'package:cut_list_app/features/pid_model/pid_pipe_verification.dart';
 import 'package:cut_list_app/features/pid_model/pid_reader.dart';
 import 'dart:io';
 import 'package:cut_list_app/database/local_record_owner.dart';
@@ -136,6 +137,47 @@ void main() {
     await tap(t, key('list'));
     await tap(t, key('export'));
   }
+
+  testWidgets(
+      'a verified line keeps its work item and reports the manual fluid source',
+      (t) async {
+    const pipe =
+        PipeTrace(30, 95, 155, 95, TraceInk.red, PidInfo(route: 'A-10'));
+    final id = PidWorkLog.partKey(pipe);
+    final original = [left, right, pipe];
+    expect(
+        await PidStore.applyReference('work', drawing.traces, original, owner),
+        isTrue);
+    await log.write(id, 'A-10', PidWorkState.started, 'private test',
+        expected: null);
+    final checked =
+        pipe.withInfo(verifyPhotoPipe(pipe.info, 'A-10', '32', 'R717')!);
+    expect(PidWorkLog.partKey(checked), id);
+    expect(
+        await PidStore.applyReference(
+            'work', original, [left, right, checked], owner),
+        isTrue);
+    await choose(t);
+    await tap(t, row(id));
+    await tap(t, next);
+    expect(find.textContaining('R717 (wpis użytkownika)'), findsOneWidget);
+    expect(find.textContaining('private test'), findsNothing);
+    final file = File('${folder.path}/manual.csv');
+    picker.answer = () async => file.path;
+    await t.runAsync(() async {
+      await t.tap(next);
+    });
+    for (var i = 0; i < 50 && !file.existsSync(); i++) {
+      await t.runAsync(
+          () async => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pump(const Duration(milliseconds: 50));
+    }
+    await t.pumpAndSettle();
+    final csv = file.readAsStringSync();
+    expect(csv, contains('R717 (wpis użytkownika)'));
+    expect(csv, isNot(contains('DEXPI')));
+    expect(csv, isNot(contains('private test')));
+  });
 
   test('quoted UTF8 headers, formula-like text, delimiters and note omission',
       () {

@@ -60,7 +60,9 @@ class _WorkExportState extends State<_WorkExportView> {
           : title,
       place: '$zone · X\u00a0$x% · Y\u00a0$y%',
       status: entry.state.label(widget.pl),
-      fluid: info?.pipeFluidCode ?? '',
+      fluid: info == null || info.pipeFluidCode.isEmpty ? '' :
+          info.pipeReference != null ? info.pipeFluidCode :
+          '${info.pipeFluidCode} (${info.fluidSource(widget.pl)})',
       note: includeNotes.contains(entry.anchor) ? entry.memo : '',
     );
   }

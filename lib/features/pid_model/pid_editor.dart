@@ -226,6 +226,7 @@ class _PidEditorState extends State<PidEditor> {
                         flowMark: kind==PidKind.pipe?widget.info.flowMark:null,
                         evrbTags:kind==PidKind.evrb?widget.info.evrbTags:const [],
                         pipeReference: sameReference ? widget.info.pipeReference : null,
+                        userFluid: sameReference ? widget.info.userFluid : '',
                         odConflict: kind == PidKind.pipe && s[6].isEmpty && widget.info.odConflict,
                         wallConflict:
                             kind == PidKind.pipe && s[7].isEmpty && widget.info.wallConflict,

@@ -334,7 +334,8 @@ class PidStore {
   }
 
   static Future<bool> applyReference(
-      String id, List<PipeTrace> before, List<PipeTrace> after, LocalRecordOwner owner) async {
+      String id, List<PipeTrace> before, List<PipeTrace> after, LocalRecordOwner owner,
+      {(Uint8List, int)? legend}) async {
     await _edits[(owner.key, id)];
     final store = await db(owner);
     String encode(List<PipeTrace> parts) => jsonEncode(parts.map((t) => t.toJson()).toList());
@@ -346,10 +347,19 @@ class PidStore {
           .map(PipeTrace.read)
           .toList();
       if (encode(current) != encode(before)) return false;
+      if (legend != null) {
+        final saved = (await tx.query('detail_photos', columns: ['image', 'turns'],
+            where: 'drawing=? AND anchor=?', whereArgs: [id, _legendAnchor])).singleOrNull;
+        if (saved == null || saved['turns'] != legend.$2 ||
+            !listEquals(saved['image'] as Uint8List, legend.$1)) {
+          return false;
+        }
+      }
       owner.requireCurrent();
       await tx.update(
           'drawings', {'parts': encode(after), 'updated': DateTime.now().millisecondsSinceEpoch},
           where: 'id=?', whereArgs: [id]);
+      owner.requireCurrent();
       return true;
     });
   }
