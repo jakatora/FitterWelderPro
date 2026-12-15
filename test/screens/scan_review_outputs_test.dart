@@ -135,6 +135,77 @@ void main() {
     expect(find.textContaining('nie dzieli trasy na spoole'), findsOneWidget);
   });
 
+  testWidgets('return from welds to the omitted cut, correct and save both',
+      (t) async {
+    final name = 'ISO-partial-check-${DateTime.now().microsecondsSinceEpoch}';
+    await _pump(t, ScanReviewScreen(scan: _scan(s2: AiConfidence.low), suggestedName: name));
+    await t.tap(find.text('Spoiny (2)'));
+    await _settle(t);
+    await t.tap(_button('Zapisz projekt'));
+    await _settle(t);
+    await t.binding.handlePopRoute();
+    await _settle(t);
+    expect(find.text('W-001'), findsOneWidget);
+    await t.tap(_button('Zapisz projekt'));
+    await _settle(t);
+    await t.tap(find.byKey(const Key('scan-check-excluded')));
+    await _settle(t);
+    expect(find.text('Poza listą cięć (1)'), findsOneWidget);
+    expect(find.text('ISO 1500'), findsNothing);
+    expect(find.text('Suma CUT: 1348.0 mm'), findsOneWidget);
+    expect(find.text('Szkic · CUT 748.0 mm'), findsOneWidget);
+    await t.tap(find.text('Spoole'));
+    await t.pumpAndSettle();
+    expect(find.text('Suma CUT (1 z 2) · 1348.0 mm'), findsOneWidget);
+    expect(find.textContaining('NIE CIĄĆ · do sprawdzenia'), findsOneWidget);
+    expect(find.textContaining('748.0 mm'), findsNothing);
+    await t.tap(find.text('Cięcia (2)'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('ISO 900'));
+    await _settle(t);
+    await t.enterText(find.descendant(
+        of: find.byType(AlertDialog), matching: find.byType(TextField)), '1000');
+    await t.pump();
+    await t.tap(_button('Zapisz'));
+    await _settle(t);
+    expect(find.text('Poza listą cięć (1)'), findsNothing);
+    expect(find.text('ISO 1500'), findsOneWidget);
+    expect(find.text('Suma CUT: 2196.0 mm'), findsOneWidget);
+    await t.tap(find.text('Spoole'));
+    await t.pumpAndSettle();
+    expect(find.text('Suma CUT (2 z 2) · 2196.0 mm'), findsOneWidget);
+    expect(find.textContaining('NIE CIĄĆ'), findsNothing);
+    await _tapAsync(t, _button('Zapisz projekt'));
+    final cuts = await t.runAsync(() async {
+      final project = (await ProjectDao().listAll()).singleWhere((p) => p.name == name);
+      return SegmentDao().listForProject(project.id);
+    });
+    expect(cuts!.map((s) => s.cutMm), [1348, 848]);
+    await _drainCutList(t);
+  });
+
+  testWidgets('a blocked cut stays outside both spool totals', (t) async {
+    final sample = _scan();
+    final scan = AiScanResult(
+      sizeNotation: 'DN', titleBlock: sample.titleBlock,
+      components: sample.components,
+      spools: [AiSpool(id: 'A'), AiSpool(id: 'B')],
+      segments: [
+        AiSegment(id: 's1', dimensionMm: 1500, toId: 'c1',
+            confidence: AiConfidence.high, spoolId: 'A'),
+        AiSegment(id: 's2', dimensionMm: 900, fromId: 'c1',
+            confidence: AiConfidence.low, spoolId: 'B'),
+      ],
+    );
+    await _pump(t, ScanReviewScreen(scan: scan));
+    await t.tap(find.text('Spoole'));
+    await t.pumpAndSettle();
+    expect(find.text('Suma CUT (1 z 1) · 1348.0 mm'), findsOneWidget);
+    expect(find.text('Suma CUT (0 z 1) · 0.0 mm'), findsOneWidget);
+    expect(find.textContaining('NIE CIĄĆ · do sprawdzenia'), findsOneWidget);
+    expect(find.textContaining('748.0 mm'), findsNothing);
+  });
+
   testWidgets('niepewne cięcie nie blokuje reszty: zapis 1 z 2 po potwierdzeniu',
       (tester) async {
     final name = 'SKAN-PART-${DateTime.now().microsecondsSinceEpoch}';
@@ -147,14 +218,10 @@ void main() {
 
     await tester.tap(_button('Zapisz projekt'));
     await _settle(tester);
-    expect(find.text('Zapisać projekt?'), findsOneWidget);
-    expect(find.textContaining('NIE zapiszę'), findsOneWidget);
+    expect(find.text('Niepełna lista cięć'), findsOneWidget);
+    expect(find.textContaining('Pominę #'), findsOneWidget);
 
-    await _tapAsync(
-        tester,
-        find.descendant(
-            of: find.byType(AlertDialog),
-            matching: find.widgetWithText(FilledButton, 'Zapisz')));
+    await _tapAsync(tester, _button('Zapisz tylko 1 z 2'));
 
     final saved = await tester.runAsync(() async {
       for (var i = 0; i < 60; i++) {

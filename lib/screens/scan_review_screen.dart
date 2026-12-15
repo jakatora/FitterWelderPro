@@ -134,7 +134,13 @@ class _ScanReviewBody extends StatefulWidget {
   State<_ScanReviewBody> createState() => _ScanReviewScreenState();
 }
 
-class _ScanReviewScreenState extends State<_ScanReviewBody> {
+enum _CutView { all, pending, excluded }
+
+class _ScanReviewScreenState extends State<_ScanReviewBody>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabs;
+  final _cutsScroll = ScrollController(keepScrollOffset: false);
+  _CutView _view = _CutView.all;
   /// Working copy of the scan. Every correction the fitter makes is written
   /// back here and the plan is rebuilt from it, so one code path (the
   /// planner) decides what a corrected drawing means.
@@ -192,6 +198,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
   @override
   void initState() {
     super.initState();
+    _tabs = TabController(length: 4, vsync: this);
     // Every segment gets an id up front: the planner falls back to a
     // positional id for an unnamed one, and a positional id cannot be
     // matched back onto the scan once the route has been reordered — a
@@ -229,6 +236,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
 
   @override
   void dispose() {
+    _tabs.dispose();
+    _cutsScroll.dispose();
     _nameCtrl.dispose();
     _diaCtrl.dispose();
     _wallCtrl.dispose();
@@ -289,9 +298,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
           _wallThicknessMm != null &&
           _materialGroup != null,
     );
-    if (_reviewOnly && !_segments.any((s) => _gate.gapsFor(s.sourceId).isNotEmpty ||
-        _plan.warningsFor(s.sourceId).isNotEmpty)) {
-      _reviewOnly = false;
+    if ((_view == _CutView.excluded && _gate.blocked.isEmpty) ||
+        (_view == _CutView.pending && !_segments.any(_needsReview))) {
+      _view = _CutView.all;
     }
     _welds = buildWeldMap(_scan, _segments);
     _bom = compareBom(_scan, _segments);
@@ -529,7 +538,16 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
       final ok = await _confirmSave(savable, blocked, journal);
       if (!mounted || !session.isCurrent) return;
       if (ok != true) {
-        setState(() => _saving = false);
+        setState(() {
+          _saving = false;
+          // Only the explicit review action jumps to the omitted cuts.
+          // Dismissing the dialog leaves the current tab and scroll intact.
+          if (ok == false && blocked.isNotEmpty) _view = _CutView.excluded;
+        });
+        if (ok == false && blocked.isNotEmpty) {
+          if (_cutsScroll.hasClients) _cutsScroll.jumpTo(0);
+          _tabs.animateTo(0);
+        }
         return;
       }
     }
@@ -656,7 +674,11 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: _ReviewInk(context).card,
-        title: Text(_tr('Zapisać projekt?', 'Save the project?')),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        constraints: const BoxConstraints(maxWidth: 480),
+        title: Text(blocked.isEmpty
+            ? _tr('Zapisać projekt?', 'Save the project?')
+            : _tr('Niepełna lista cięć', 'Incomplete cut list')),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -672,12 +694,10 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
                 const SizedBox(height: 8),
                 Text(
                   _tr(
-                    'NIE zapiszę (czekają na Twoją decyzję): '
-                        '${blocked.map((s) => s.label).join(', ')}. Dopisz je '
-                        'później w projekcie albo wróć i uzupełnij.',
-                    'NOT saving (waiting for your decision): '
-                        '${blocked.map((s) => s.label).join(', ')}. Add them '
-                        'in the project later or go back and complete them.',
+                    'Pominę ${blocked.map((s) => "#${s.label}").join(", ")}. '
+                        'Po zapisie trzeba je będzie dopisać ręcznie.',
+                    'Skipping ${blocked.map((s) => "#${s.label}").join(", ")}. '
+                        'After saving, you’ll need to add these cuts manually.',
                   ),
                   style: TextStyle(color: _ReviewInk(context).amber),
                 ),
@@ -697,14 +717,31 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
           ),
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(_tr('Wróć', 'Back')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(_tr('Zapisz', 'Save')),
-          ),
+          if (blocked.isNotEmpty) ...[
+            TextButton(
+              key: const Key('scan-save-ready'),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(_tr(
+                'Zapisz tylko ${savable.length} z ${_segments.length}',
+                'Save only ${savable.length} of ${_segments.length}',
+              )),
+            ),
+            FilledButton(
+              key: const Key('scan-check-excluded'),
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(_tr('Sprawdź pominięte', 'Review skipped cuts'),
+                  textAlign: TextAlign.center),
+            ),
+          ] else ...[
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(_tr('Wróć', 'Back')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(_tr('Zapisz', 'Save')),
+            ),
+          ],
         ],
       ),
     );
@@ -1032,12 +1069,13 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
 
   @override
   Widget build(BuildContext context) {
-    return DefaultTabController(
-      length: 4,
+    return AbsorbPointer(
+      absorbing: _saving,
       child: Scaffold(
         appBar: workshopAppBar(context, feedbackId: 'iso_scanner',
           title: Text(_tr('Sprawdź skan', 'Review scan')),
           bottom: TabBar(
+            controller: _tabs,
             isScrollable: true,
             tabAlignment: TabAlignment.start,
             tabs: [
@@ -1051,6 +1089,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
           ),
         ),
         body: WorkspaceBody(maxWidth: 880, child: TabBarView(
+          controller: _tabs,
           children: [
             _cutsTab(),
             _weldsTab(),
@@ -1063,7 +1102,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
     );
   }
 
-  bool _reviewOnly = false;
+  bool _needsReview(PlannedSegment s) =>
+      _gate.gapsFor(s.sourceId).isNotEmpty ||
+      _plan.warningsFor(s.sourceId).isNotEmpty;
 
   Widget _cutsTab() {
     // Segment-scoped warnings live on their own card, in colour, next to the
@@ -1082,19 +1123,32 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
             .any((w) => w.code == ScanIssueCode.mediumConfidence))
           s,
     ];
-    final pending = [
-      for (final s in _segments)
-        if (_gate.gapsFor(s.sourceId).isNotEmpty ||
-            _plan.warningsFor(s.sourceId).isNotEmpty) s,
-    ];
+    if (_requiresRescan) {
+      return ListView(
+        controller: _cutsScroll,
+        padding: const EdgeInsets.all(12),
+        children: [
+          _gapsCard(),
+          if (widget.imagePath != null) _drawingPanel(widget.imagePath!),
+          if (warnings.isNotEmpty) _warningsCard(warnings),
+        ],
+      );
+    }
+    final pending = _segments.where(_needsReview).toList();
     // Only the view changes. The full review gate still controls the project,
     // CUT total, welds and the confirmation before saving.
-    final filtered = _reviewOnly && pending.isNotEmpty;
-    final visible = filtered ? pending : _segments;
+    final filtered = _view != _CutView.all;
+    final excluded = _view == _CutView.excluded;
+    final visible = switch (_view) {
+      _CutView.all => _segments,
+      _CutView.pending => pending,
+      _CutView.excluded => _gate.blocked,
+    };
     return ListView(
+      controller: _cutsScroll,
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 20),
       children: [
-        if (widget.imagePath != null) _drawingPanel(widget.imagePath!),
+        if (!excluded && widget.imagePath != null) _drawingPanel(widget.imagePath!),
         if (_saveError != null) _errorBanner(_saveError!),
         if (_gate.projectGaps.isNotEmpty) _gapsCard(),
         if (pending.isNotEmpty && _segments.length > 1)
@@ -1102,7 +1156,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
             padding: const EdgeInsets.only(bottom: 10),
             child: OutlinedButton.icon(
               key: const ValueKey('scan-focus-review'),
-              onPressed: () => setState(() => _reviewOnly = !filtered),
+              onPressed: () => setState(() => _view = filtered ? _CutView.all : _CutView.pending),
               icon: Icon(filtered ? Icons.list_alt : Icons.filter_alt_outlined),
               label: Text(filtered
                   ? _tr('Pokaż wszystkie (${_segments.length})', 'Show all (${_segments.length})')
@@ -1110,7 +1164,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
             ),
           ),
         if (!filtered && _gate.blocked.isNotEmpty) _blockedCutsCard(),
-        if (warnings.isNotEmpty) _warningsCard(warnings),
+        if (!excluded && warnings.isNotEmpty) _warningsCard(warnings),
         if (!filtered && glance.isNotEmpty)
           _issueCard(
             color: _ReviewInk(context).amber,
@@ -1132,7 +1186,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
           child: Text(
-            filtered
+            excluded
+                ? _tr('Poza listą cięć (${visible.length})', 'Excluded cuts (${visible.length})')
+                : filtered
                 ? _tr('Do sprawdzenia: ${visible.length} z ${_segments.length}. Filtr nie zmienia zapisu projektu.',
                     'Reviewing ${visible.length} of ${_segments.length}. The filter does not change what gets saved.')
                 : _tr('Odcinki (${_segments.length})', 'Segments (${_segments.length})'),
@@ -1141,7 +1197,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
           ),
         ),
         for (final seg in visible) _segmentCard(seg),
-        if (_segments.isEmpty)
+        if (excluded && widget.imagePath != null) _drawingPanel(widget.imagePath!),
+        if (_segments.isEmpty && _gate.projectGaps.isEmpty)
           Padding(
             padding: const EdgeInsets.all(16),
             child: Text(
@@ -1270,13 +1327,18 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
   }
 
   /// What blocks the whole project (header, a failed scan).
+  bool get _requiresRescan => _gate.projectGaps.any((gap) =>
+      gap.code == ScanIssueCode.ambiguousScanIds || gap.code == ScanIssueCode.scanFailed);
+
   Widget _gapsCard() {
     final gaps = _gate.projectGaps;
     return _issueCard(
       color: _ReviewInk(context).red,
       icon: Icons.block,
-      title: _tr('Bez tego nie zapiszę projektu (${gaps.length})',
-          'Blocking the save (${gaps.length})'),
+      title: _requiresRescan
+          ? _tr('Powtórz skan', 'Rescan the drawing')
+          : _tr('Bez tego nie zapiszę projektu (${gaps.length})',
+              'Blocking the save (${gaps.length})'),
       lines: [for (final g in gaps) g.text(polish: !_isEnglish)],
       textColor: _ReviewInk(context).red,
     );
@@ -1285,7 +1347,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
   /// Cuts that stay out of the save until answered — each named with why.
   Widget _blockedCutsCard() {
     final lines = <String>[];
-    for (final seg in _gate.blocked) {
+    for (final seg in _gate.blocked.take(3)) {
       final gaps = _gate.gapsFor(seg.sourceId);
       for (final g in gaps) {
         lines.add('${_tr('Odcinek', 'Segment')} ${seg.label}: '
@@ -1301,7 +1363,12 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
         'These cuts wait for a decision (${_gate.blocked.length}) — the rest '
             'saves without them',
       ),
-      lines: lines,
+      lines: [
+        ...lines,
+        if (_gate.blocked.length > 3)
+          _tr('Pozostałe odcinki (${_gate.blocked.length - 3}) znajdziesz w filtrze „Tylko do sprawdzenia”.',
+              'Use “Only cuts to review” for the remaining ${_gate.blocked.length - 3}.'),
+      ],
       textColor: _ReviewInk(context).red,
     );
   }
@@ -1613,15 +1680,15 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
               if (seg.startsNewRun)
                 _tag(_tr('NOWY CIĄG', 'NEW RUN'), _ReviewInk(context).amber),
               if (seg.isBranch) _tag(_tr('ROZGAŁĘZIENIE', 'BRANCH'), _ReviewInk(context).amber),
-              if (blocked) _tag(_tr('NIE ZAPISZĘ', 'NOT SAVED'), _ReviewInk(context).red),
+              if (blocked) _tag(_tr('NIE CIĄĆ', 'DO NOT CUT'), _ReviewInk(context).red),
               Text(
                 seg.cutMm == null
                     ? _tr('CUT — brak', 'CUT — none')
-                    : 'CUT ${seg.cutMm!.toStringAsFixed(1)} mm',
+                    : '${blocked ? _tr("Szkic · ", "Est. · ") : ""}CUT ${seg.cutMm!.toStringAsFixed(1)} mm',
                 style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w900,
-                  color: seg.cutMm == null ? _ReviewInk(context).red : _ReviewInk(context).accent,
+                  color: blocked || seg.cutMm == null ? _ReviewInk(context).red : _ReviewInk(context).accent,
                 ),
               ),
             ],
@@ -2061,6 +2128,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
   // ── Spools tab ──────────────────────────────────────────────────────────
 
   Widget _spoolsTab() {
+    final included = _gate.savable.map((seg) => seg.sourceId).toSet();
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 20),
       children: [
@@ -2074,12 +2142,15 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
               style: TextStyle(fontSize: 12.5, color: _ReviewInk(context).secondary),
             ),
           ),
-        for (final s in _spools) _spoolCard(s),
+        for (final s in _spools) _spoolCard(s, included),
       ],
     );
   }
 
-  Widget _spoolCard(ScanSpoolSummary s) {
+  Widget _spoolCard(ScanSpoolSummary s, Set<String> included) {
+    // A plausible number may still be blocked. Use exactly the CUT save set.
+    final cuts = s.segments.where((seg) => included.contains(seg.sourceId)).toList();
+    final total = cuts.fold<double>(0, (sum, seg) => sum + seg.cutMm!).toStringAsFixed(1);
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
@@ -2098,23 +2169,26 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
           const SizedBox(height: 4),
           Text(
             _tr(
-              '${s.segments.length} cięć · ${_fmt(s.knownCutMm)} mm'
-                  '${s.missingCuts == 0 ? '' : ' (+${s.missingCuts} bez CUT)'}'
-                  ' · spoin ${s.welds.length} (montażowych ${s.fieldWelds})',
-              '${s.segments.length} cuts · ${_fmt(s.knownCutMm)} mm'
-                  '${s.missingCuts == 0 ? '' : ' (+${s.missingCuts} no CUT)'}'
-                  ' · welds ${s.welds.length} (field ${s.fieldWelds})',
+              'Suma CUT (${cuts.length} z ${s.segments.length}) · $total mm',
+              'Total CUT (${cuts.length} of ${s.segments.length}) · $total mm',
+            ),
+            style: TextStyle(fontWeight: FontWeight.w700, color: _ReviewInk(context).accent),
+          ),
+          Text(
+            _tr(
+              'Spoiny na rysunku: ${s.welds.length} (montażowe: ${s.fieldWelds})',
+              'Welds on drawing: ${s.welds.length} (field: ${s.fieldWelds})',
             ),
             style: TextStyle(fontSize: 12, color: _ReviewInk(context).muted),
           ),
           const SizedBox(height: 6),
           for (final seg in s.segments)
-            Text(
-              '• ${seg.label}: ${seg.cutMm == null ? _tr('CUT — brak', 'CUT — none') : 'CUT ${seg.cutMm!.toStringAsFixed(1)} mm'}'
-              '${seg.dn == null ? '' : ' · DN${seg.dn}'}',
-              style: TextStyle(
-                  fontSize: 12.5, color: seg.cutMm == null ? _ReviewInk(context).red : null),
-            ),
+            if (included.contains(seg.sourceId))
+              Text('• ${seg.label}: CUT ${seg.cutMm!.toStringAsFixed(1)} mm${seg.dn == null ? "" : " · DN${seg.dn}"}',
+                  style: const TextStyle(fontSize: 12.5))
+            else
+              Text('• ${seg.label}: ${_tr("NIE CIĄĆ · do sprawdzenia", "DO NOT CUT · needs review")}',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: _ReviewInk(context).red)),
           if (s.welds.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 4),
@@ -2133,7 +2207,10 @@ class _ScanReviewScreenState extends State<_ScanReviewBody> {
     final blockedCuts = _gate.blocked.length;
     final String status;
     final Color statusColor;
-    if (projectBlocked > 0) {
+    if (_requiresRescan) {
+      status = _tr('Potrzebny nowy skan', 'New scan required');
+      statusColor = _ReviewInk(context).red;
+    } else if (projectBlocked > 0) {
       status = _tr('Uzupełnij $projectBlocked ${_gapWord(projectBlocked)}',
           'Fix $projectBlocked blocking item(s)');
       statusColor = _ReviewInk(context).red;

@@ -107,6 +107,9 @@ enum ScanIssueCode {
   /// The backend returned an error / "not an isometric".
   scanFailed,
 
+  /// An answer or a weld cannot be attributed to just one drawing item.
+  ambiguousScanIds,
+
   /// Nothing left to plan after auxiliary lines were dropped.
   noUsableSegments,
 
@@ -962,13 +965,32 @@ ScanPlan planFromScan(
     callerWallThicknessMm: wallThicknessMm,
   );
 
-  if (scan.isError) {
-    gaps.add(const ScanIssue(
-      code: ScanIssueCode.scanFailed,
-      blocking: true,
-      pl: 'Skan nie powiódł się — powtórz zdjęcie rysunku.',
-      en: 'The scan failed — retake the photo of the drawing.',
-    ));
+  // Edits, tee branches and weld links target IDs, not list positions.
+  // Never guess which of two identically keyed records a link belongs to.
+  bool duplicates(Iterable<String> ids) {
+    final seen = <String>{};
+    return ids.any((id) => id.isNotEmpty && !seen.add(id));
+  }
+  final duplicateRun = duplicates(scan.segments.map((seg) => seg.id));
+  final duplicateFitting = duplicates(scan.components.map((part) => part.id));
+  if (scan.isError || duplicateRun || duplicateFitting) {
+    gaps.add(!scan.isError
+        ? ScanIssue(
+            code: ScanIssueCode.ambiguousScanIds,
+            blocking: true,
+            pl: duplicateRun
+                ? 'Numer odcinka powtarza się w odczycie. Zeskanuj ponownie jeden arkusz, aby rozróżnić odcinki.'
+                : 'Numer elementu powtarza się w odczycie. Zeskanuj ponownie jeden arkusz, aby sprawdzić połączenia.',
+            en: duplicateRun
+                ? 'The scan repeats a segment ID. Rescan one sheet to distinguish the segments.'
+                : 'The scan repeats a component ID. Rescan one sheet to verify the connections.',
+          )
+        : const ScanIssue(
+            code: ScanIssueCode.scanFailed,
+            blocking: true,
+            pl: 'Skan nie powiódł się — powtórz zdjęcie rysunku.',
+            en: 'The scan failed — retake the photo of the drawing.',
+          ));
     return ScanPlan(
       project: draft,
       segments: const [],

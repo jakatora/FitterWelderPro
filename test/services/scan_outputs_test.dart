@@ -76,6 +76,29 @@ ScanReviewGate _gate(ScanPlan plan) => evaluateReview(
     );
 
 void main() {
+  test('duplicate segment or fitting IDs cannot overwrite dimensions or ends', () {
+    final first = _seg('s1', null, 'elbow', 1500);
+    final second = _seg('s2', 'elbow', null, 900);
+    final elbow = AiComponent(id: 'elbow', type: 'elbow90', label: 'ELBOW 90 LR');
+    for (final duplicateRun in [true, false]) {
+      final scan = AiScanResult(
+        sizeNotation: 'DN',
+        titleBlock: _tb(),
+        components: [elbow, if (!duplicateRun) elbow],
+        segments: [first, duplicateRun ? second.copyWith(id: 's1') : second],
+      );
+      final plan = planFromScan(scanWithSegmentIds(scan));
+      expect(plan.segments, isEmpty);
+      expect(plan.gaps.single.pl, contains('powtarza'));
+      expect(plan.gaps.single.blocking, isTrue);
+    }
+    final unnamed = AiScanResult(
+      sizeNotation: 'DN', titleBlock: _tb(), components: [elbow],
+      segments: [first.copyWith(id: ''), second.copyWith(id: '')],
+    );
+    expect(planFromScan(scanWithSegmentIds(unnamed)).segments.length, 2);
+  });
+
   group('blokada tylko swojego cięcia', () {
     test('niepewny wymiar blokuje jedno cięcie, reszta się zapisuje', () {
       final plan = planFromScan(_route(s3conf: AiConfidence.low));
