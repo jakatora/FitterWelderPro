@@ -6,13 +6,14 @@ import 'package:flutter/material.dart';
 
 import '../../domain/grinding/grinding_check.dart';
 import '../../i18n/app_language.dart';
-import '../../theme/app_theme.dart';
+import '../../widgets/workshop_calculation.dart';
 
-Color grindingVerdictColor(GrindingVerdict v) => switch (v) {
-      GrindingVerdict.stop => kFail,
-      GrindingVerdict.noVerdict => kTextSec,
-      GrindingVerdict.caution => kWarn,
-      GrindingVerdict.ok => kPass,
+Color grindingVerdictColor(BuildContext context, GrindingVerdict v) =>
+    switch (v) {
+      GrindingVerdict.stop => context.calcFail,
+      GrindingVerdict.noVerdict => context.calcTextSec,
+      GrindingVerdict.caution => context.calcWarn,
+      GrindingVerdict.ok => context.calcPass,
     };
 
 IconData _verdictIcon(GrindingVerdict v) => switch (v) {
@@ -22,11 +23,11 @@ IconData _verdictIcon(GrindingVerdict v) => switch (v) {
       GrindingVerdict.ok => Icons.verified_outlined,
     };
 
-Color findingLevelColor(FindingLevel l) => switch (l) {
-      FindingLevel.stop => kFail,
-      FindingLevel.missing => kTextSec,
-      FindingLevel.warn => kWarn,
-      FindingLevel.ok => kPass,
+Color findingLevelColor(BuildContext context, FindingLevel l) => switch (l) {
+      FindingLevel.stop => context.calcFail,
+      FindingLevel.missing => context.calcTextSec,
+      FindingLevel.warn => context.calcWarn,
+      FindingLevel.ok => context.calcPass,
     };
 
 IconData findingLevelIcon(FindingLevel l) => switch (l) {
@@ -62,7 +63,7 @@ class GrindingVerdictBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
     final v = evaluation.verdict;
-    final color = grindingVerdictColor(v);
+    final color = grindingVerdictColor(context, v);
     final stops = evaluation.count(FindingLevel.stop);
     final missing = evaluation.count(FindingLevel.missing);
     final warns = evaluation.count(FindingLevel.warn);
@@ -98,7 +99,7 @@ class GrindingVerdictBanner extends StatelessWidget {
                       en: 'STOP: $stops · missing data: $missing · '
                           'warnings: $warns'),
                   key: const ValueKey('gr-verdict-counts'),
-                  style: const TextStyle(fontSize: 12.5, color: kTextSec),
+                  style: TextStyle(fontSize: 12.5, color: context.calcTextSec),
                 ),
                 const SizedBox(height: 2),
                 Text(
@@ -112,7 +113,11 @@ class GrindingVerdictBanner extends StatelessWidget {
                   key: const ValueKey('gr-verdict-checklist'),
                   style: TextStyle(
                       fontSize: 12.5,
-                      color: listDone ? kPass : kWarn,
+                      color: v == GrindingVerdict.stop
+                          ? context.calcFail
+                          : listDone && v == GrindingVerdict.ok
+                              ? context.calcPass
+                              : context.calcWarn,
                       fontWeight: FontWeight.w600),
                 ),
               ],
@@ -133,7 +138,7 @@ class GrindingFindingTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
-    final color = findingLevelColor(finding.level);
+    final color = findingLevelColor(context, finding.level);
     final source = finding.sourceLabel(en: en);
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -160,7 +165,9 @@ class GrindingFindingTile extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 13.5,
                     height: 1.35,
-                    color: finding.level == FindingLevel.stop ? kFail : kText,
+                    color: finding.level == FindingLevel.stop
+                        ? context.calcFail
+                        : context.calcText,
                     fontWeight: finding.level == FindingLevel.stop
                         ? FontWeight.w700
                         : FontWeight.w500,
@@ -170,8 +177,10 @@ class GrindingFindingTile extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
                     child: Text(source,
-                        style: const TextStyle(
-                            fontSize: 11.5, color: kTextMut, height: 1.3)),
+                        style: TextStyle(
+                            fontSize: 11.5,
+                            color: context.calcTextMut,
+                            height: 1.3)),
                   ),
               ],
             ),
@@ -206,8 +215,10 @@ class YesNoChips extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(question,
-              style: const TextStyle(
-                  fontSize: 13.5, color: kText, fontWeight: FontWeight.w600)),
+              style: TextStyle(
+                  fontSize: 13.5,
+                  color: context.calcText,
+                  fontWeight: FontWeight.w600)),
           const SizedBox(height: 4),
           Wrap(
             spacing: 8,
@@ -228,7 +239,7 @@ class YesNoChips extends StatelessWidget {
               ),
               if (value == null)
                 Text(context.tr(pl: 'nie wiem', en: 'not known'),
-                    style: const TextStyle(fontSize: 12, color: kTextMut)),
+                    style: TextStyle(fontSize: 12, color: context.calcTextMut)),
             ],
           ),
         ],

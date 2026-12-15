@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme/app_theme.dart';
+import '../../widgets/workshop_calculation.dart';
 
 /// Krótka etykieta sekcji (wygaszona, rozstrzelona). Bez zamiany na wielkie
 /// litery: w etykietach są oznaczenia wymiarów (a, z, n × l), a „A” to nie
@@ -17,10 +18,10 @@ class SectionLabel extends StatelessWidget {
         padding: const EdgeInsets.only(top: 18, bottom: 8),
         child: Text(
           text,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w700,
-            color: kTextMut,
+            color: context.calcTextMut,
             letterSpacing: 0.4,
           ),
         ),
@@ -62,9 +63,9 @@ class SymbolCard extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
       decoration: BoxDecoration(
-        color: kCard,
+        color: context.calcCard,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: kBorder),
+        border: Border.all(color: context.calcBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -88,17 +89,19 @@ class SymbolCard extends StatelessWidget {
             ),
           if (drawings.isNotEmpty) const SizedBox(height: 10),
           Text(title,
-              style: const TextStyle(
-                  color: kText, fontSize: 15, fontWeight: FontWeight.w700)),
+              style: TextStyle(
+                  color: context.calcText,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700)),
           if (subtitle != null) ...[
             const SizedBox(height: 2),
             Text(subtitle!,
-                style: const TextStyle(color: kTextMut, fontSize: 12)),
+                style: TextStyle(color: context.calcTextMut, fontSize: 12)),
           ],
           const SizedBox(height: 6),
           Text(body,
-              style:
-                  const TextStyle(color: kTextSec, fontSize: 13, height: 1.45)),
+              style: TextStyle(
+                  color: context.calcTextSec, fontSize: 13, height: 1.45)),
         ],
       ),
     );
@@ -115,7 +118,8 @@ class IntroText extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: Text(text,
-            style: const TextStyle(color: kTextSec, fontSize: 13, height: 1.5)),
+            style: TextStyle(
+                color: context.calcTextSec, fontSize: 13, height: 1.5)),
       );
 }
 
@@ -131,12 +135,13 @@ class SourceNote extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Icon(Icons.menu_book_outlined, color: kTextMut, size: 16),
+            Icon(Icons.menu_book_outlined,
+                color: context.calcTextMut, size: 16),
             const SizedBox(width: 8),
             Expanded(
               child: Text(text,
-                  style: const TextStyle(
-                      color: kTextMut,
+                  style: TextStyle(
+                      color: context.calcTextMut,
                       fontSize: 11.5,
                       fontStyle: FontStyle.italic,
                       height: 1.4)),

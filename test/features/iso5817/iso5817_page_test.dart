@@ -51,9 +51,8 @@ Future<void> _reveal(WidgetTester tester, Finder f) async {
     await tester.scrollUntilVisible(
       f,
       300,
-      scrollable: find
-          .descendant(of: list, matching: find.byType(Scrollable))
-          .first,
+      scrollable:
+          find.descendant(of: list, matching: find.byType(Scrollable)).first,
     );
   }
   await tester.ensureVisible(f);
@@ -74,6 +73,25 @@ Future<void> _tap(WidgetTester tester, Finder f) async {
 }
 
 void main() {
+  testWidgets('zmiana rodzaju spoiny kasuje pomiar tej samej niezgodności',
+      (tester) async {
+    _phone(tester);
+    await tester.pumpWidget(_app(const Iso5817Page()));
+    await tester.pumpAndSettle();
+    await _enter(tester, 'iso5817-t', '10');
+    await _enter(tester, 'iso5817-measured', '0,4');
+    expect(await _verdict(tester), contains('Mieści się w C'));
+    await _tap(tester, find.text('Pachwinowa'));
+    expect(await _verdict(tester), 'Wpisz zmierzoną wartość');
+    expect(
+        tester
+            .widget<IconButton>(
+                find.byKey(const ValueKey('calculation-report')))
+            .onPressed,
+        isNull);
+    await _enter(tester, 'iso5817-measured', '0,8');
+    expect(await _verdict(tester), contains('Przekracza C'));
+  });
   testWidgets('wpisanie t i pomiaru zmienia werdykt (podtopienie 1.7)',
       (tester) async {
     _phone(tester);
@@ -97,7 +115,8 @@ void main() {
     expect(_headlineWidget(tester).style!.color, kWarn);
 
     await _enter(tester, 'iso5817-measured', '1,2');
-    expect(await _verdict(tester), 'Niedopuszczalne — przekracza też D (limit 1 mm)');
+    expect(await _verdict(tester),
+        'Niedopuszczalne — przekracza też D (limit 1 mm)');
     expect(_headlineWidget(tester).style!.color, kFail);
 
     // t ≤ 3 mm: inna kolumna tablicy 1 (C krótkie 0,1·t, D krótkie 0,2·t).
@@ -115,7 +134,8 @@ void main() {
 
     // Niezgodność długa — C i D dopuszczają tylko krótkie.
     await _tap(tester, find.byKey(const ValueKey('iso5817-short')));
-    expect(await _verdict(tester),
+    expect(
+        await _verdict(tester),
         'Niedopuszczalne — niezgodność długa, a limity dotyczą tylko '
         'krótkich');
 
@@ -160,11 +180,13 @@ void main() {
     final lines = sharedText!.split('\n');
     expect(lines, contains('Data: 2026-10-17'));
     expect(lines, contains('Spoina pachwinowa · t = 8 mm · a = 5 mm'));
-    expect(lines,
+    expect(
+        lines,
         contains('Niezgodność: 1.21 Za duża grubość spoiny pachwinowej '
             '(ISO 6520-1: 5214)'));
     expect(lines, contains('Pomiar: h = 3 mm'));
-    expect(lines,
+    expect(
+        lines,
         contains('Wynik: Przekracza C (limit 2 mm), mieści się w D '
             '(bez limitu)'));
     expect(sharedText, contains('EN ISO 5817:2014'));
@@ -214,8 +236,8 @@ void main() {
     expect(item('butt', '1.7'), findsOneWidget);
 
     // Pozycja tylko dla spoin czołowych.
-    await tester.pumpWidget(_app(const Iso5817Page(
-        key: ValueKey('p-1.14'), initialItemId: '1.14')));
+    await tester.pumpWidget(_app(
+        const Iso5817Page(key: ValueKey('p-1.14'), initialItemId: '1.14')));
     await tester.pumpAndSettle();
     await _reveal(tester, item('butt', '1.14'));
     expect(item('butt', '1.14'), findsOneWidget);
@@ -238,18 +260,17 @@ void main() {
     expect(find.text('Zmierzony kąt α (°)'), findsOneWidget);
 
     // Nieznany identyfikator — start jak bez parametru.
-    await tester.pumpWidget(_app(const Iso5817Page(
-        key: ValueKey('p-x'), initialItemId: 'x.99')));
+    await tester.pumpWidget(
+        _app(const Iso5817Page(key: ValueKey('p-x'), initialItemId: 'x.99')));
     await tester.pumpAndSettle();
     await _reveal(tester, item('butt', '1.7'));
     expect(item('butt', '1.7'), findsOneWidget);
   });
 
-  testWidgets('EN i skala tekstu 1,3 renderują się bez błędów',
-      (tester) async {
+  testWidgets('EN i skala tekstu 1,3 renderują się bez błędów', (tester) async {
     _phone(tester);
-    await tester.pumpWidget(_app(const Iso5817Page(),
-        language: AppLanguage.en, textScale: 1.3));
+    await tester.pumpWidget(
+        _app(const Iso5817Page(), language: AppLanguage.en, textScale: 1.3));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('Weld acceptance ISO 5817'), findsOneWidget);

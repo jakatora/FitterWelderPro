@@ -20,6 +20,7 @@ import '../../services/electrode_log_export.dart';
 import '../../services/electrode_reminders.dart';
 import '../../services/qualification_reminders.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/workshop_calculation.dart';
 import '../../utils/haptic.dart';
 import '../../widgets/local_record_scope.dart';
 import '../../widgets/number_field.dart';
@@ -34,12 +35,12 @@ typedef ElectrodeShareText = Future<void> Function(String text);
 typedef ElectrodeSharePdf = Future<void> Function(
     List<ElectrodeBatch> batches, LogRange range, DateTime now);
 
-Color electrodeStateColor(ExposureState s) => switch (s) {
-      ExposureState.ok => kPass,
-      ExposureState.endingSoon => kWarn,
-      ExposureState.exceeded => kFail,
-      ExposureState.inOven => kArc,
-      ExposureState.consumed || ExposureState.scrapped => kTextMut,
+Color electrodeStateColor(BuildContext context, ExposureState s) => switch (s) {
+      ExposureState.ok => context.calcPass,
+      ExposureState.endingSoon => context.calcWarn,
+      ExposureState.exceeded => context.calcFail,
+      ExposureState.inOven => context.calcArc,
+      ExposureState.consumed || ExposureState.scrapped => context.calcTextMut,
     };
 
 ButtonStyle _gloveStyle(Color color) => OutlinedButton.styleFrom(
@@ -334,8 +335,24 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody> {
     };
   }
 
-  Future<void> _toOven(ElectrodeBatch b) async =>
-      await _replace(b.returnToOven(widget.now()));
+  // Przycisk może być jeszcze widoczny między upływem limitu i odświeżeniem karty.
+  bool _expired(ElectrodeBatch b, DateTime now) {
+    if (!b.exceededAt(now)) return false;
+    setState(() {});
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+          content: Text(context.tr(
+              pl: 'Właśnie upłynął limit partii. Sprawdź aktualny status.',
+              en: 'The batch just exceeded its limit. Check its current status.'))));
+    return true;
+  }
+
+  Future<void> _toOven(ElectrodeBatch b) async {
+    final now = widget.now();
+    if (_expired(b, now)) return;
+    await _replace(b.returnToOven(now));
+  }
 
   Future<void> _outAgain(ElectrodeBatch b) async {
     final next = b.takeOutAgain(widget.now());
@@ -388,7 +405,7 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody> {
                 key: const ValueKey('electrode-redry-anyway'),
                 onPressed: () => Navigator.of(ctx).pop(true),
                 child: Text(ctx.tr(pl: 'Zapisz mimo to', en: 'Record anyway'),
-                    style: const TextStyle(color: kFail)),
+                    style: TextStyle(color: context.calcFail)),
               ),
             ],
           ),
@@ -399,13 +416,16 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody> {
     await _replace(b.redried(widget.now()));
   }
 
-  Future<void> _close(ElectrodeBatch b, BatchClosure how) async =>
-      await _replace(
-        b.close(widget.now(), how),
-        undoText: how == BatchClosure.consumed
-            ? context.tr(pl: 'Partia zużyta.', en: 'Batch used up.')
-            : context.tr(pl: 'Partia na złom.', en: 'Batch scrapped.'),
-      );
+  Future<void> _close(ElectrodeBatch b, BatchClosure how) async {
+    final now = widget.now();
+    if (how == BatchClosure.consumed && _expired(b, now)) return;
+    await _replace(
+      b.close(now, how),
+      undoText: how == BatchClosure.consumed
+          ? context.tr(pl: 'Partia zużyta.', en: 'Batch used up.')
+          : context.tr(pl: 'Partia na złom.', en: 'Batch scrapped.'),
+    );
+  }
 
   Future<void> _delete(ElectrodeBatch b) async {
     if (!widget.session.isCurrent) return;
@@ -474,6 +494,10 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody> {
     }
   }
 
+  String _report(List<ElectrodeBatch> entries, DateTime now) =>
+      buildElectrodeLogText(entries,
+          now: now, range: _range, en: _en, filtered: _tokens.isNotEmpty);
+
   Future<void> _share({required bool pdf}) async {
     if (!widget.session.isCurrent) return;
     final now = widget.now();
@@ -482,14 +506,16 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody> {
       if (pdf) {
         await (widget.sharePdf ??
             (l, r, n) => ElectrodeLogExport.sharePdf(l,
-                now: n, range: r, mayShare: () => widget.session.isCurrent))(
+                now: n,
+                range: r,
+                filtered: _tokens.isNotEmpty,
+                mayShare: () => widget.session.isCurrent))(
           list,
           _range,
           now,
         );
       } else {
-        final text =
-            buildElectrodeLogText(list, now: now, range: _range, en: _en);
+        final text = _report(list, now);
         await (widget.shareText ??
             (t) => ElectrodeLogExport.shareText(t, en: _en))(text);
       }
@@ -506,7 +532,8 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody> {
     final now = widget.now();
     final active = sortActive(_batches, now);
     final compactTabs = MediaQuery.sizeOf(context).width /
-        MediaQuery.textScalerOf(context).scale(14) < 23;
+            MediaQuery.textScalerOf(context).scale(14) <
+        23;
     return DefaultTabController(
       length: 2,
       child: Builder(builder: (tabContext) {
@@ -517,15 +544,19 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody> {
                 pl: 'Elektrody zasadowe', en: 'Low-hydrogen electrodes')),
             bottom: TabBar(
               labelPadding: const EdgeInsets.symmetric(horizontal: 6),
-              indicatorColor: kArc,
-              labelColor: kArc,
-              unselectedLabelColor: kTextSec,
+              indicatorColor: context.calcArc,
+              labelColor: context.calcArc,
+              unselectedLabelColor: context.calcTextSec,
               tabs: [
                 Tab(
                   key: const ValueKey('electrode-tab-active'),
                   text: context.tr(
-                      pl: compactTabs ? 'Partie (${active.length})' : 'Na stanowisku (${active.length})',
-                      en: compactTabs ? 'Batches (${active.length})' : 'At the station (${active.length})'),
+                      pl: compactTabs
+                          ? 'Partie (${active.length})'
+                          : 'Na stanowisku (${active.length})',
+                      en: compactTabs
+                          ? 'Batches (${active.length})'
+                          : 'At the station (${active.length})'),
                 ),
                 Tab(
                   key: const ValueKey('electrode-tab-log'),
@@ -561,7 +592,8 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody> {
                           )))),
           body: WorkspaceBody(
               child: _loading
-                  ? const Center(child: CircularProgressIndicator(color: kArc))
+                  ? Center(
+                      child: CircularProgressIndicator(color: context.calcArc))
                   : _loadFailed
                       ? Center(
                           child: SingleChildScrollView(
@@ -610,7 +642,8 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody> {
                 'oven — hydrogen in the weld means cold cracking. The timer '
                 'tracks the AWS D1.1 or manufacturer limit.',
           ),
-          style: const TextStyle(fontSize: 12.5, color: kTextSec, height: 1.4),
+          style: TextStyle(
+              fontSize: 12.5, color: context.calcTextSec, height: 1.4),
         ),
         const SizedBox(height: 8),
         if (_reminders.supported) ...[
@@ -620,7 +653,7 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody> {
               key: const ValueKey('electrode-reminders'),
               contentPadding: EdgeInsets.zero,
               value: _remindersOn,
-              activeThumbColor: kArc,
+              activeThumbColor: context.calcArc,
               onChanged: (v) => unawaited(_toggleReminders(v)),
               title: Text(context.tr(
                   pl: 'Przypomnienia przed końcem limitu i w chwili końca',
@@ -636,7 +669,8 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody> {
                 en: 'Your phone may deliver notifications late. '
                     'Check the end time and time remaining on the batch card.'),
             key: const ValueKey('electrode-reminder-note'),
-            style: const TextStyle(fontSize: 12, color: kTextMut, height: 1.35),
+            style: TextStyle(
+                fontSize: 12, color: context.calcTextMut, height: 1.35),
           ),
           if (upcoming > kElectrodeReminderSlots)
             Padding(
@@ -653,7 +687,7 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody> {
                 context.tr(
                     pl: 'Przypomnienia działają na telefonie (Android/iOS).',
                     en: 'Reminders work on the phone (Android/iOS).'),
-                style: const TextStyle(fontSize: 12, color: kTextMut)),
+                style: TextStyle(fontSize: 12, color: context.calcTextMut)),
           ),
         const SizedBox(height: 8),
         if (active.isEmpty)
@@ -669,7 +703,7 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody> {
                       'vacuum pack.'),
               key: const ValueKey('electrode-empty'),
               textAlign: TextAlign.center,
-              style: const TextStyle(color: kTextSec),
+              style: TextStyle(color: context.calcTextSec),
             ),
           ),
         for (final b in active)
@@ -695,6 +729,7 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody> {
     String fam(ElectrodeFamily f, String pl, String en) =>
         '• ${context.tr(pl: pl, en: en)}: ${f.redry(en: _en)}';
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Zasady w skrócie', en: 'Rules in short'),
       children: [
         Text(
@@ -744,7 +779,8 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody> {
                     'with “R” up to 9 h. The WPS or manufacturer may be '
                     'stricter — the batch limit is editable.'),
           ].join('\n'),
-          style: const TextStyle(fontSize: 12.5, color: kText, height: 1.45),
+          style:
+              TextStyle(fontSize: 12.5, color: context.calcText, height: 1.45),
         ),
       ],
     );
@@ -842,9 +878,17 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody> {
           spacing: 8,
           runSpacing: 8,
           children: [
+            CalculationReportButton(
+                session: widget.session,
+                reportBuilder: list.isEmpty
+                    ? null
+                    : () {
+                        final current = widget.now();
+                        return _report(_logEntries(current), current);
+                      }),
             OutlinedButton.icon(
               key: const ValueKey('electrode-share-text'),
-              style: _gloveStyle(kText),
+              style: _gloveStyle(context.calcText),
               onPressed: list.isEmpty && _tokens.isNotEmpty
                   ? null
                   : () => unawaited(_share(pdf: false)),
@@ -853,7 +897,7 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody> {
             ),
             OutlinedButton.icon(
               key: const ValueKey('electrode-share-pdf'),
-              style: _gloveStyle(kText),
+              style: _gloveStyle(context.calcText),
               onPressed: list.isEmpty && _tokens.isNotEmpty
                   ? null
                   : () => unawaited(_share(pdf: true)),
@@ -876,7 +920,7 @@ class _ElectrodeExposurePageState extends State<_ElectrodeExposureBody> {
                       : 'No matching batches in this period.'),
               key: const ValueKey('electrode-log-empty'),
               textAlign: TextAlign.center,
-              style: const TextStyle(color: kTextSec),
+              style: TextStyle(color: context.calcTextSec),
             ),
           ),
         for (final b in list) _LogCard(batch: b, now: now),
@@ -918,16 +962,20 @@ class _BatchCard extends StatelessWidget {
     final b = batch;
     final en = context.language == AppLanguage.en;
     final state = b.stateAt(now);
-    final color = electrodeStateColor(state);
+    final color = electrodeStateColor(context, state);
     final left = b.remainingAt(now);
     // Bez `!` — zapis z niespójnym stanem (naprawiany w fromJson) i tak nie
     // może wywalić ekranu.
     final ovenSince = b.ovenSince ?? now;
     final start = b.exposureStart ?? b.takenOutAt;
     final end = b.deadline ?? start.add(b.limit - b.priorExposure);
+    final compact = MediaQuery.sizeOf(context).width <
+        MediaQuery.textScalerOf(context).scale(24) * 12;
     final headline = switch (state) {
       ExposureState.exceeded => context.tr(
-          pl: 'PRZEKROCZONO o ${formatSpan(left)}',
+          pl: compact
+              ? 'Po limicie · ${formatSpan(left)}'
+              : 'PRZEKROCZONO o ${formatSpan(left)}',
           en: 'OVER by ${formatSpan(left)}'),
       ExposureState.inOven => context.tr(
           pl: 'W piecyku od ${electrodeClockLabel(ovenSince)}',
@@ -957,13 +1005,13 @@ class _BatchCard extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Material(
-        color: kCard,
+        color: context.calcCard,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
           side: BorderSide(
               color: state == ExposureState.exceeded
-                  ? kFail.withValues(alpha: 0.7)
-                  : kBorder),
+                  ? context.calcFail.withValues(alpha: 0.7)
+                  : context.calcBorder),
         ),
         clipBehavior: Clip.antiAlias,
         child: Padding(
@@ -992,8 +1040,8 @@ class _BatchCard extends StatelessWidget {
                                 pl: 'suszenia ${b.redryCount}/${b.maxRedries}',
                                 en: 're-dries ${b.redryCount}/${b.maxRedries}'),
                           ].join(' · '),
-                          style:
-                              const TextStyle(fontSize: 12.5, color: kTextSec),
+                          style: TextStyle(
+                              fontSize: 12.5, color: context.calcTextSec),
                         ),
                       ],
                     ),
@@ -1047,8 +1095,8 @@ class _BatchCard extends StatelessWidget {
                           color: color),
                     ),
                     Text(detail,
-                        style:
-                            const TextStyle(fontSize: 12.5, color: kTextSec)),
+                        style: TextStyle(
+                            fontSize: 12.5, color: context.calcTextSec)),
                     const SizedBox(height: 8),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(4),
@@ -1056,7 +1104,7 @@ class _BatchCard extends StatelessWidget {
                         value: b.usedFraction(now),
                         minHeight: 8,
                         color: color,
-                        backgroundColor: kBorder,
+                        backgroundColor: context.calcBorder,
                       ),
                     ),
                     const SizedBox(height: 6),
@@ -1071,8 +1119,9 @@ class _BatchCard extends StatelessWidget {
                     if (state == ExposureState.exceeded) ...[
                       const SizedBox(height: 8),
                       QuoteNotice(
+                        adaptToDark: true,
                         key: ValueKey('electrode-exceeded-${b.id}'),
-                        color: kFail,
+                        color: context.calcFail,
                         icon: Icons.warning_amber_rounded,
                         text: b.redryLimitReached
                             ? context.tr(
@@ -1114,14 +1163,17 @@ class _BatchCard extends StatelessWidget {
                                     '${kOvenResetHold.inHours} h in the oven '
                                     '(${formatSpan(reset)} to go). Taken out '
                                     'earlier — the clock continues.'),
-                        style: const TextStyle(
-                            fontSize: 12, color: kTextMut, height: 1.35),
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: context.calcTextMut,
+                            height: 1.35),
                       ),
                     ],
                     if (b.redryLimitExceeded) ...[
                       const SizedBox(height: 8),
                       QuoteNotice(
-                        color: kFail,
+                        adaptToDark: true,
+                        color: context.calcFail,
                         text: context.tr(
                             pl: 'Suszone więcej razy niż dopuszczalne '
                                 '(${b.redryCount}/${b.maxRedries}).',
@@ -1156,20 +1208,32 @@ class _BatchCard extends StatelessWidget {
           icon: Icon(icon, size: 20),
           label: Text(label),
         );
-    final oven = btn('oven', Icons.inventory_2_outlined,
-        context.tr(pl: 'Do piecyka', en: 'Back to oven'), kArc, onOven);
+    final oven = btn(
+        'oven',
+        Icons.inventory_2_outlined,
+        context.tr(pl: 'Do piecyka', en: 'Back to oven'),
+        context.calcArc,
+        onOven);
     final again = btn(
         'out-again',
         Icons.outbox_outlined,
         context.tr(pl: 'Wyjąłem ponownie', en: 'Took out again'),
-        kPass,
+        context.calcPass,
         onOutAgain);
-    final redry = btn('redry', Icons.local_fire_department_outlined,
-        context.tr(pl: 'Ponownie wysuszone', en: 'Re-dried'), kWarn, onRedry);
-    final used = btn('used', Icons.check_circle_outline,
-        context.tr(pl: 'Zużyte', en: 'Used up'), kTextSec, onConsumed);
+    final redry = btn(
+        'redry',
+        Icons.local_fire_department_outlined,
+        context.tr(pl: 'Ponownie wysuszone', en: 'Re-dried'),
+        context.calcWarn,
+        onRedry);
+    final used = btn(
+        'used',
+        Icons.check_circle_outline,
+        context.tr(pl: 'Zużyte', en: 'Used up'),
+        context.calcTextSec,
+        onConsumed);
     final scrap = btn('scrap', Icons.delete_outline,
-        context.tr(pl: 'Złom', en: 'Scrap'), kFail, onScrap);
+        context.tr(pl: 'Złom', en: 'Scrap'), context.calcFail, onScrap);
     return switch (state) {
       ExposureState.ok || ExposureState.endingSoon => [oven, used, scrap],
       ExposureState.inOven => [again, used],
@@ -1198,10 +1262,10 @@ class _LogCard extends StatelessWidget {
       key: ValueKey('electrode-log-${b.id}'),
       padding: const EdgeInsets.only(bottom: 12),
       child: Material(
-        color: kCard,
+        color: context.calcCard,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
-          side: const BorderSide(color: kBorder),
+          side: BorderSide(color: context.calcBorder),
         ),
         child: Padding(
           padding: const EdgeInsets.all(14),
@@ -1214,13 +1278,13 @@ class _LogCard extends StatelessWidget {
                   style: const TextStyle(
                       fontWeight: FontWeight.w800, fontSize: 15)),
               Text(b.electrode.desc(en: en),
-                  style: const TextStyle(fontSize: 12, color: kTextMut)),
+                  style: TextStyle(fontSize: 12, color: context.calcTextMut)),
               const SizedBox(height: 4),
               Text(electrodeStatusLine(b, now, en: en),
                   style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
-                      color: electrodeStateColor(state))),
+                      color: electrodeStateColor(context, state))),
               const SizedBox(height: 8),
               for (final e in b.events)
                 Padding(
@@ -1240,8 +1304,10 @@ class _LogCard extends StatelessWidget {
                         child: Text(
                           '${_sameDay(e.at, now) ? '' : '${formatYmd(e.at)} · '}'
                           '${electrodeEventLabel(e, b, en: en)}',
-                          style: const TextStyle(
-                              fontSize: 13, color: kText, height: 1.3),
+                          style: TextStyle(
+                              fontSize: 13,
+                              color: context.calcText,
+                              height: 1.3),
                         ),
                       ),
                     ],
@@ -1305,7 +1371,8 @@ class _LimitUnitButton extends StatelessWidget {
         onSelected: (unit) {
           onChanged(unit);
           focusNode.requestFocus();
-          controller.selection = TextSelection(baseOffset: 0, extentOffset: controller.text.length);
+          controller.selection = TextSelection(
+              baseOffset: 0, extentOffset: controller.text.length);
         },
         itemBuilder: (_) => [
           PopupMenuItem(
@@ -1390,7 +1457,7 @@ class _LimitDialogState extends State<_LimitDialog> {
                       en: 'The batch is over its limit — the limit can only '
                           'be lowered. Re-dry or scrap.'),
                   key: const ValueKey('electrode-limit-locked'),
-                  style: const TextStyle(fontSize: 12.5, color: kFail),
+                  style: TextStyle(fontSize: 12.5, color: context.calcFail),
                 ),
               ),
             TextField(
@@ -1635,6 +1702,7 @@ class _TakeOutPageState extends State<_TakeOutPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             QuoteSection(
+              adaptToDark: true,
               title: context.tr(pl: 'Klasyfikacja', en: 'Classification'),
               children: [
                 Wrap(
@@ -1655,10 +1723,12 @@ class _TakeOutPageState extends State<_TakeOutPage> {
                 const SizedBox(height: 8),
                 Text(_class.desc(en: _en),
                     key: const ValueKey('electrode-class-desc'),
-                    style: const TextStyle(fontSize: 12.5, color: kTextSec)),
+                    style:
+                        TextStyle(fontSize: 12.5, color: context.calcTextSec)),
               ],
             ),
             QuoteSection(
+              adaptToDark: true,
               title: context.tr(pl: 'Skąd', en: 'Source'),
               children: [
                 Wrap(
@@ -1709,12 +1779,14 @@ class _TakeOutPageState extends State<_TakeOutPage> {
                                   'pack. Vacuum-packed E7018 is usually H4R — pick '
                                   '“E7018 H4R / H8R” (9 h).'),
                       key: const ValueKey('electrode-pack-note'),
-                      style: const TextStyle(fontSize: 12, color: kTextMut),
+                      style:
+                          TextStyle(fontSize: 12, color: context.calcTextMut),
                     ),
                   ),
               ],
             ),
             QuoteSection(
+              adaptToDark: true,
               title: context.tr(pl: 'Partia', en: 'Batch'),
               children: [
                 Wrap(
@@ -1775,14 +1847,17 @@ class _TakeOutPageState extends State<_TakeOutPage> {
               ],
             ),
             QuoteSection(
+              adaptToDark: true,
               title: context.tr(pl: 'Godzina wyjęcia', en: 'Time taken out'),
               children: [
                 Text(
                   '${sameDay ? context.tr(pl: 'dziś', en: 'today') : formatYmd(_at)} '
                   '${electrodeClockLabel(_at)}',
                   key: const ValueKey('electrode-time'),
-                  style: const TextStyle(
-                      fontSize: 22, fontWeight: FontWeight.w900, color: kText),
+                  style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                      color: context.calcText),
                 ),
                 const SizedBox(height: 8),
                 Wrap(
@@ -1791,25 +1866,25 @@ class _TakeOutPageState extends State<_TakeOutPage> {
                   children: [
                     OutlinedButton(
                       key: const ValueKey('electrode-time-now'),
-                      style: _gloveStyle(kText),
+                      style: _gloveStyle(context.calcText),
                       onPressed: () => _shift(0),
                       child: Text(context.tr(pl: 'Teraz', en: 'Now')),
                     ),
                     OutlinedButton(
                       key: const ValueKey('electrode-time-15'),
-                      style: _gloveStyle(kText),
+                      style: _gloveStyle(context.calcText),
                       onPressed: () => _shift(15),
                       child: const Text('−15 min'),
                     ),
                     OutlinedButton(
                       key: const ValueKey('electrode-time-30'),
-                      style: _gloveStyle(kText),
+                      style: _gloveStyle(context.calcText),
                       onPressed: () => _shift(30),
                       child: const Text('−30 min'),
                     ),
                     OutlinedButton.icon(
                       key: const ValueKey('electrode-time-pick'),
-                      style: _gloveStyle(kArc),
+                      style: _gloveStyle(context.calcArc),
                       onPressed: () => unawaited(_pickTime()),
                       icon: const Icon(Icons.schedule, size: 20),
                       label: Text(
@@ -1820,6 +1895,7 @@ class _TakeOutPageState extends State<_TakeOutPage> {
               ],
             ),
             QuoteSection(
+              adaptToDark: true,
               title: context.tr(pl: 'Limit', en: 'Limit'),
               subtitle: fam.perManufacturer
                   ? context.tr(
@@ -1851,8 +1927,8 @@ class _TakeOutPageState extends State<_TakeOutPage> {
                         pl: 'Czas na powietrzu', en: 'Atmospheric exposure'),
                     suffixIcon: _LimitUnitButton(
                         inMinutes: _inMinutes,
-                    controller: _limit,
-                    focusNode: _timeFocus,
+                        controller: _limit,
+                        focusNode: _timeFocus,
                         onChanged: (value) {
                           if (value == _inMinutes) return;
                           setState(() {

@@ -11,6 +11,7 @@ import '../../domain/weld_symbols/weld_symbol.dart';
 import '../../domain/weld_symbols/weld_symbol_description.dart';
 import '../../i18n/app_language.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/workshop_calculation.dart';
 import '../../utils/clipboard_helper.dart';
 import '../../widgets/number_field.dart';
 import 'weld_symbol_painter.dart';
@@ -25,7 +26,11 @@ class WeldSymbolBuilderView extends StatefulWidget {
   State<WeldSymbolBuilderView> createState() => _WeldSymbolBuilderViewState();
 }
 
-class _WeldSymbolBuilderViewState extends State<WeldSymbolBuilderView> {
+class _WeldSymbolBuilderViewState extends State<WeldSymbolBuilderView>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   static const _initial = WeldSymbolSpec(size: 5);
 
   WeldSymbolSpec _spec = _initial;
@@ -66,6 +71,7 @@ class _WeldSymbolBuilderViewState extends State<WeldSymbolBuilderView> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final en = context.language == AppLanguage.en;
     final reading = describeWeldSymbol(_spec, en: en);
     return LayoutBuilder(builder: (context, box) {
@@ -74,13 +80,17 @@ class _WeldSymbolBuilderViewState extends State<WeldSymbolBuilderView> {
       final bottomPad = 24 + MediaQuery.viewPaddingOf(context).bottom;
       // Wysoki ekran: podgląd przypięty u góry, pola przewijają się pod nim —
       // każdą zmianę widać od razu. Niski (poziomo): wszystko w jednej liście.
-      if (box.maxHeight >= 640) {
+      final scale = MediaQuery.textScalerOf(context).scale(17) / 17;
+      final pin = box.maxHeight >= 640 && scale <= 1.35 && box.maxWidth >= 350;
+      if (pin) {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-              child: preview,
+              child: ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: box.maxHeight * 0.65),
+                  child: SingleChildScrollView(child: preview)),
             ),
             const Divider(height: 1),
             Expanded(
@@ -119,12 +129,13 @@ class _WeldSymbolBuilderViewState extends State<WeldSymbolBuilderView> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(Icons.warning_amber_rounded, color: kWarn, size: 18),
+                Icon(Icons.warning_amber_rounded,
+                    color: context.calcWarn, size: 18),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(w,
-                      style: const TextStyle(
-                          color: kWarn, fontSize: 13, height: 1.4)),
+                      style: TextStyle(
+                          color: context.calcWarn, fontSize: 13, height: 1.4)),
                 ),
               ],
             ),
@@ -141,15 +152,18 @@ class _WeldSymbolBuilderViewState extends State<WeldSymbolBuilderView> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Padding(
-                  padding: EdgeInsets.only(top: 6),
-                  child: Icon(Icons.circle, size: 6, color: kTextMut),
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child:
+                      Icon(Icons.circle, size: 6, color: context.calcTextMut),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(n,
-                      style: const TextStyle(
-                          color: kTextSec, fontSize: 13, height: 1.45)),
+                      style: TextStyle(
+                          color: context.calcTextSec,
+                          fontSize: 13,
+                          height: 1.45)),
                 ),
               ],
             ),
@@ -189,7 +203,8 @@ class _WeldSymbolBuilderViewState extends State<WeldSymbolBuilderView> {
             en: 'A — solid and dashed line (EN ISO). B — solid line only, as '
                 'on AWS drawings.',
           ),
-          style: const TextStyle(color: kTextMut, fontSize: 12, height: 1.4),
+          style:
+              TextStyle(color: context.calcTextMut, fontSize: 12, height: 1.4),
         ),
       ),
       SectionLabel(
@@ -204,7 +219,10 @@ class _WeldSymbolBuilderViewState extends State<WeldSymbolBuilderView> {
               avatar: SizedBox(
                 width: 22,
                 height: 22,
-                child: CustomPaint(painter: GlyphOnLinePainter(k)),
+                child: DecoratedBox(
+                    decoration: BoxDecoration(
+                        color: kCard, borderRadius: BorderRadius.circular(5)),
+                    child: CustomPaint(painter: GlyphOnLinePainter(k))),
               ),
               label: Text(weldKindChip(k, en: en)),
               selected: s.kind == k,
@@ -258,8 +276,8 @@ class _WeldSymbolBuilderViewState extends State<WeldSymbolBuilderView> {
       FieldCaption(
         label: isFillet
             ? (s.filletSize == FilletSize.throat
-                  ? context.tr(pl: 'a (mm)', en: 'a (mm)')
-                  : context.tr(pl: 'z (mm)', en: 'z (mm)'))
+                ? context.tr(pl: 'a (mm)', en: 'a (mm)')
+                : context.tr(pl: 'z (mm)', en: 'z (mm)'))
             : context.tr(
                 pl: 'Głębokość wtopienia s (mm)',
                 en: 'Penetration depth s (mm)',
@@ -268,8 +286,7 @@ class _WeldSymbolBuilderViewState extends State<WeldSymbolBuilderView> {
             ? null
             : context.tr(
                 pl: 'Puste, gdy przed symbolem nie ma liczby — pełny przetop.',
-                en:
-                    'Empty when there is no number before the symbol — '
+                en: 'Empty when there is no number before the symbol — '
                     'full penetration.',
               ),
         builder: (fieldLabel, fieldHelper) => TextField(
@@ -333,7 +350,8 @@ class _WeldSymbolBuilderViewState extends State<WeldSymbolBuilderView> {
                   ),
                   onChanged: (v) {
                     final n = int.tryParse(v.trim());
-                    _set(s.copyWith(count: () => n != null && n > 0 ? n : null));
+                    _set(
+                        s.copyWith(count: () => n != null && n > 0 ? n : null));
                   },
                 ),
               ),
@@ -348,7 +366,8 @@ class _WeldSymbolBuilderViewState extends State<WeldSymbolBuilderView> {
                   keyboardType: numberKeyboard(),
                   inputFormatters: numberInputFormatters(),
                   decoration: InputDecoration(labelText: fieldLabel),
-                  onChanged: (v) => _set(s.copyWith(elementLength: () => _positive(v))),
+                  onChanged: (v) =>
+                      _set(s.copyWith(elementLength: () => _positive(v))),
                 ),
               ),
             ),
@@ -460,7 +479,8 @@ class _WeldSymbolBuilderViewState extends State<WeldSymbolBuilderView> {
             key: const ValueKey('ws-reference'),
             controller: _reference,
             keyboardType: TextInputType.text,
-            decoration: InputDecoration(labelText: fieldLabel, hintText: 'WPS-01'),
+            decoration:
+                InputDecoration(labelText: fieldLabel, hintText: 'WPS-01'),
             onChanged: (v) => _set(s.copyWith(reference: v)),
           ),
         ),
@@ -489,49 +509,64 @@ class _Preview extends StatelessWidget {
   final WeldSymbolReading reading;
   final bool en;
 
+  String _report() => [
+        reading.sentence,
+        for (final warning in reading.warnings)
+          en ? 'Warning · $warning' : 'Uwaga · $warning',
+        '',
+        ...reading.notes,
+      ].join('\n');
+
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
       decoration: BoxDecoration(
-        color: kCard,
+        color: context.calcCard,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: kBorder),
+        border: Border.all(color: context.calcBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SizedBox(
             height: 200,
-            child: CustomPaint(
-              key: const ValueKey('ws-drawing'),
-              painter: WeldSymbolPainter(spec: spec, en: en),
-            ),
+            child: DecoratedBox(
+                decoration: BoxDecoration(
+                    color: kCard, borderRadius: BorderRadius.circular(8)),
+                child: CustomPaint(
+                  key: const ValueKey('ws-drawing'),
+                  painter: WeldSymbolPainter(spec: spec, en: en),
+                )),
           ),
           const SizedBox(height: 6),
-          CopyOnLongPress(
-            value: reading.sentence,
-            label: context.tr(pl: 'Odczyt', en: 'Reading'),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-              child: Text(
-                reading.sentence,
-                key: const ValueKey('ws-sentence'),
-                style: const TextStyle(
-                  color: kArc,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                  height: 1.35,
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(
+                child: CopyOnLongPress(
+              value: _report(),
+              label: context.tr(pl: 'Odczyt', en: 'Reading'),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+                child: Text(
+                  reading.sentence,
+                  key: const ValueKey('ws-sentence'),
+                  style: TextStyle(
+                    color: context.calcArc,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    height: 1.35,
+                  ),
                 ),
               ),
-            ),
-          ),
+            )),
+            CalculationReportButton(reportBuilder: _report),
+          ]),
           const SizedBox(height: 6),
           Container(
             height: 2,
             decoration: BoxDecoration(
               gradient: LinearGradient(
-                colors: [kArc, kArc.withValues(alpha: 0)],
+                colors: [context.calcArc, context.calcArc.withValues(alpha: 0)],
               ),
             ),
           ),

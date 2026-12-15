@@ -9,6 +9,7 @@ import '../../domain/weld_symbols/weld_symbol_catalog.dart';
 import '../../domain/weld_symbols/weld_symbol_description.dart';
 import '../../i18n/app_language.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/workshop_calculation.dart';
 import '../../widgets/number_field.dart';
 import '../../widgets/readout.dart';
 import 'dimension_painters.dart';
@@ -331,14 +332,15 @@ class ReferenceLineView extends StatelessWidget {
           margin: const EdgeInsets.only(top: 4, bottom: 8),
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: kWarn.withValues(alpha: 0.08),
+            color: context.calcWarn.withValues(alpha: 0.08),
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: kWarn.withValues(alpha: 0.35)),
+            border: Border.all(color: context.calcWarn.withValues(alpha: 0.35)),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Icon(Icons.warning_amber_rounded, color: kWarn, size: 18),
+              Icon(Icons.warning_amber_rounded,
+                  color: context.calcWarn, size: 18),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -352,8 +354,8 @@ class ReferenceLineView extends StatelessWidget {
                         'in system B (other side). First check whether the '
                         'drawing has a dashed line.',
                   ),
-                  style: const TextStyle(
-                      color: kTextSec, fontSize: 12.5, height: 1.45),
+                  style: TextStyle(
+                      color: context.calcTextSec, fontSize: 12.5, height: 1.45),
                 ),
               ),
             ],
@@ -377,7 +379,11 @@ class DimensionsView extends StatefulWidget {
   State<DimensionsView> createState() => _DimensionsViewState();
 }
 
-class _DimensionsViewState extends State<DimensionsView> {
+class _DimensionsViewState extends State<DimensionsView>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   FilletSize _from = FilletSize.throat;
   final _input = TextEditingController(text: '5');
 
@@ -389,6 +395,7 @@ class _DimensionsViewState extends State<DimensionsView> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final en = context.language == AppLanguage.en;
     final v = parseDecimal(_input.text);
     final result = v == null
@@ -465,11 +472,11 @@ class _DimensionsViewState extends State<DimensionsView> {
         ),
         const SizedBox(height: 14),
         Readout(
+          adaptiveSurface: true,
           key: const ValueKey('ws-conv-result'),
           label: _from == FilletSize.throat
-              ? context.tr(pl: 'Długość boku z', en: 'Leg length z')
-              : context.tr(
-                  pl: 'Grubość obliczeniowa a', en: 'Throat thickness a'),
+              ? context.tr(pl: 'Długość boku', en: 'Leg length')
+              : context.tr(pl: 'Grubość obliczeniowa', en: 'Throat thickness'),
           value: result == null
               ? '—'
               : '$resultLetter ${formatWeldMmPrecise(result, en: en)}',
@@ -488,7 +495,8 @@ class _DimensionsViewState extends State<DimensionsView> {
                 'The size on the drawing governs — do not swap a for z without '
                 'the designer\'s approval.',
           ),
-          style: const TextStyle(color: kTextMut, fontSize: 12, height: 1.4),
+          style:
+              TextStyle(color: context.calcTextMut, fontSize: 12, height: 1.4),
         ),
         SectionLabel(context.tr(
             pl: 'Spoina czołowa: głębokość wtopienia',
@@ -539,7 +547,7 @@ class _DimensionsViewState extends State<DimensionsView> {
             decoration: BoxDecoration(
               color: kBg,
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: kBorder),
+              border: Border.all(color: context.calcBorder),
             ),
             child: const CustomPaint(
               painter: IntermittentPainter(count: 3, length: 50, gap: 100),
@@ -565,7 +573,7 @@ class _DimensionsViewState extends State<DimensionsView> {
             decoration: BoxDecoration(
               color: kBg,
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: kBorder),
+              border: Border.all(color: context.calcBorder),
             ),
             child: const CustomPaint(
               painter: IntermittentPainter(

@@ -19,6 +19,7 @@ import '../../domain/iso5817/iso5817_limits.dart';
 import '../../domain/iso5817/iso5817_table.dart';
 import '../../i18n/app_language.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/workshop_calculation.dart';
 import '../../utils/clipboard_helper.dart';
 import '../../utils/haptic.dart';
 import '../../widgets/number_field.dart';
@@ -48,7 +49,6 @@ class Iso5817Page extends StatefulWidget {
 }
 
 class _Iso5817PageState extends State<Iso5817Page> {
-
   Iso5817Level _level = Iso5817Level.c;
   Iso5817WeldKind _kind = Iso5817WeldKind.butt;
   String _itemId = '1.7';
@@ -111,6 +111,7 @@ class _Iso5817PageState extends State<Iso5817Page> {
   }
 
   void _setKind(Iso5817WeldKind kind) {
+    if (kind == _kind) return;
     Haptic.tap();
     final current = iso5817ItemById(_itemId);
     var itemId = _itemId;
@@ -125,8 +126,11 @@ class _Iso5817PageState extends State<Iso5817Page> {
       _kind = kind;
       _itemId = itemId;
     });
-    // Pomiar dotyczył innej niezgodności — werdykt nie może go użyć.
-    if (itemId != current?.id) _measured.clear();
+    // Nawet przy tej samej pozycji normy zmieniła się badana spoina.
+    _measured.clear();
+    _b.clear();
+    _bRoot.clear();
+    _a.clear();
   }
 
   void _selectItem(String id, {bool scroll = false}) {
@@ -145,15 +149,16 @@ class _Iso5817PageState extends State<Iso5817Page> {
     }
   }
 
+  String _report(Iso5817Assessment a) => buildIso5817Report(
+        assessment: a,
+        kind: _kind,
+        input: _input,
+        en: context.language == AppLanguage.en,
+        date: (widget.clock ?? DateTime.now)(),
+      );
+
   Future<void> _share(Iso5817Assessment a) async {
-    final en = context.language == AppLanguage.en;
-    final text = buildIso5817Report(
-      assessment: a,
-      kind: _kind,
-      input: _input,
-      en: en,
-      date: (widget.clock ?? DateTime.now)(),
-    );
+    final text = _report(a);
     final subject = context.tr(
       pl: 'Odbiór spoiny ISO 5817 — ${a.item.no}',
       en: 'Weld acceptance ISO 5817 — ${a.item.no}',
@@ -196,11 +201,19 @@ class _Iso5817PageState extends State<Iso5817Page> {
     final range = iso5817Range(t);
 
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
+        actions: [
+          CalculationReportButton(
+              reportBuilder: assessment.outcome == Iso5817Outcome.incomplete
+                  ? null
+                  : () => _report(assessment))
+        ],
         title: Text(context.tr(
             pl: 'Odbiór spoin ISO 5817', en: 'Weld acceptance ISO 5817')),
       ),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         padding: EdgeInsets.fromLTRB(
             16, 16, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
@@ -215,7 +228,8 @@ class _Iso5817PageState extends State<Iso5817Page> {
                   'size of surface imperfections (VT) per EN ISO 5817:2014, '
                   'Table 1, and checks your measurement.',
             ),
-            style: const TextStyle(color: kTextSec, fontSize: 13, height: 1.45),
+            style: TextStyle(
+                color: context.calcTextSec, fontSize: 13, height: 1.45),
           ),
           const SizedBox(height: 12),
           const _DisclaimerBox(),
@@ -265,7 +279,7 @@ class _Iso5817PageState extends State<Iso5817Page> {
             ),
           if (outOfScope)
             _Notice(
-              color: kFail,
+              color: context.calcFail,
               icon: Icons.block,
               text: context.tr(
                 pl: 't < 0,5 mm — EN ISO 5817 nie obejmuje tej grubości.',
@@ -283,7 +297,7 @@ class _Iso5817PageState extends State<Iso5817Page> {
                     : context.tr(
                         pl: 'Zakres tablicy 1: t > 3 mm',
                         en: 'Table 1 range: t > 3 mm'),
-                style: const TextStyle(color: kTextMut, fontSize: 12),
+                style: TextStyle(color: context.calcTextMut, fontSize: 12),
               ),
             ),
           const SizedBox(height: 18),
@@ -316,7 +330,7 @@ class _Iso5817PageState extends State<Iso5817Page> {
                   pl: 'Ocena obecności — wybranie pozycji oznacza, że niezgodność stwierdzono.',
                   en: 'Presence check — choosing this item means the imperfection was found.',
                 ),
-                style: const TextStyle(color: kTextSec, fontSize: 12),
+                style: TextStyle(color: context.calcTextSec, fontSize: 12),
               ),
             ),
           if (assessment.anyShortOnly &&
@@ -325,18 +339,18 @@ class _Iso5817PageState extends State<Iso5817Page> {
           const SizedBox(height: 6),
           _RequiredReadout(assessment: assessment, input: input, en: en),
           const SizedBox(height: 14),
-            _VerdictBox(assessment: assessment, en: en),
+          _VerdictBox(assessment: assessment, en: en),
           const SizedBox(height: 12),
-            OutlinedButton.icon(
-              key: const ValueKey('iso5817-share'),
-              onPressed: assessment.outcome == Iso5817Outcome.incomplete
-                  ? null
-                  : () => _share(assessment),
-              icon: const Icon(Icons.share_outlined),
-              label: Text(context.tr(
-                  pl: 'Udostępnij wynik do protokołu',
-                  en: 'Share the result for the report')),
-            ),
+          OutlinedButton.icon(
+            key: const ValueKey('iso5817-share'),
+            onPressed: assessment.outcome == Iso5817Outcome.incomplete
+                ? null
+                : () => _share(assessment),
+            icon: const Icon(Icons.share_outlined),
+            label: Text(context.tr(
+                pl: 'Udostępnij wynik do protokołu',
+                en: 'Share the result for the report')),
+          ),
           const SizedBox(height: 24),
           _SectionTitle(context.tr(
             pl: 'Dopuszczalne wartości — poziom ${_level.letter}',
@@ -352,7 +366,8 @@ class _Iso5817PageState extends State<Iso5817Page> {
                   'length ≤ 25 mm per 100 mm of weld (weld < 100 mm: '
                   '≤ 25 % of its length).',
             ),
-            style: const TextStyle(color: kTextMut, fontSize: 12, height: 1.4),
+            style: TextStyle(
+                color: context.calcTextMut, fontSize: 12, height: 1.4),
           ),
           const SizedBox(height: 8),
           for (final i in iso5817ItemsFor(_kind))
@@ -377,8 +392,10 @@ class _Iso5817PageState extends State<Iso5817Page> {
                   'to 0.01 mm. Internal imperfections (RT/UT) and the fatigue '
                   'requirements of Annex C are not assessed here.',
             ),
-            style: const TextStyle(
-                color: kTextMut, fontSize: 11, fontStyle: FontStyle.italic),
+            style: TextStyle(
+                color: context.calcTextMut,
+                fontSize: 11,
+                fontStyle: FontStyle.italic),
           ),
         ],
       )),
@@ -391,7 +408,7 @@ class _Iso5817PageState extends State<Iso5817Page> {
         Expanded(
           child: Text(
             context.tr(pl: 'Poziom jakości', en: 'Quality level'),
-            style: const TextStyle(color: kText, fontSize: 14),
+            style: TextStyle(color: context.calcText, fontSize: 14),
           ),
         ),
         SegmentedButton<Iso5817Level>(
@@ -449,9 +466,8 @@ class _Iso5817PageState extends State<Iso5817Page> {
       label: context.tr(pl: 'Niezgodność', en: 'Imperfection'),
       builder: (fieldLabel, _) => DropdownButtonFormField<String>(
         isDense: !FieldCaption.expandedFor(context),
-        itemHeight: FieldCaption.expandedFor(context)
-            ? null
-            : kMinInteractiveDimension,
+        itemHeight:
+            FieldCaption.expandedFor(context) ? null : kMinInteractiveDimension,
         // Klucz zależny od wyboru: zmiana z listy kart / rodzaju spoiny
         // przebudowuje pole z nową wartością.
         key: ValueKey('iso5817-item-${_kind.name}-${item.id}'),
@@ -489,7 +505,7 @@ class _Iso5817PageState extends State<Iso5817Page> {
       },
       title: Text(
         context.tr(pl: 'Niezgodność krótka', en: 'Short imperfection'),
-        style: const TextStyle(color: kText, fontSize: 14),
+        style: TextStyle(color: context.calcText, fontSize: 14),
       ),
       subtitle: Text(
         context.tr(
@@ -498,7 +514,7 @@ class _Iso5817PageState extends State<Iso5817Page> {
           en: 'Total length ≤ 25 mm per 100 mm of weld (weld < 100 mm: '
               '≤ 25 % of length). Switch off for a long / continuous one.',
         ),
-        style: const TextStyle(color: kTextSec, fontSize: 12),
+        style: TextStyle(color: context.calcTextSec, fontSize: 12),
       ),
     );
   }
@@ -540,8 +556,10 @@ class _SectionTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(
       text,
-      style: const TextStyle(
-          color: kTextSec, fontSize: 13, fontWeight: FontWeight.w700),
+      style: TextStyle(
+          color: context.calcTextSec,
+          fontSize: 13,
+          fontWeight: FontWeight.w700),
     );
   }
 }
@@ -569,8 +587,8 @@ class _Notice extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(text,
-                style: const TextStyle(
-                    color: kTextSec, fontSize: 12, height: 1.4)),
+                style: TextStyle(
+                    color: context.calcTextSec, fontSize: 12, height: 1.4)),
           ),
         ],
       ),
@@ -588,19 +606,20 @@ class _DisclaimerBox extends StatelessWidget {
       key: const ValueKey('iso5817-disclaimer'),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: kWarn.withValues(alpha: 0.08),
+        color: context.calcWarn.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: kWarn.withValues(alpha: 0.45)),
+        border: Border.all(color: context.calcWarn.withValues(alpha: 0.45)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.gavel_outlined, color: kWarn, size: 18),
+          Icon(Icons.gavel_outlined, color: context.calcWarn, size: 18),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               iso5817Disclaimer(en: en),
-              style: const TextStyle(color: kText, fontSize: 12, height: 1.45),
+              style: TextStyle(
+                  color: context.calcText, fontSize: 12, height: 1.45),
             ),
           ),
         ],
@@ -637,6 +656,7 @@ class _RequiredReadout extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Readout(
+          adaptiveSurface: true,
           key: const ValueKey('iso5817-limit'),
           label: context.tr(
             pl: 'Limit ${item.no} — poziom ${a.required.letter}',
@@ -650,7 +670,8 @@ class _RequiredReadout extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             calc.isEmpty ? ruleText : '$ruleText\n$calc',
-            style: const TextStyle(color: kTextSec, fontSize: 12, height: 1.4),
+            style: TextStyle(
+                color: context.calcTextSec, fontSize: 12, height: 1.4),
           ),
         ],
       ],
@@ -658,12 +679,12 @@ class _RequiredReadout extends StatelessWidget {
   }
 }
 
-Color _outcomeColor(Iso5817Outcome o) => switch (o) {
-      Iso5817Outcome.pass => kPass,
-      Iso5817Outcome.below => kWarn,
-      Iso5817Outcome.fail => kFail,
-      Iso5817Outcome.conditional => kWarn,
-      Iso5817Outcome.incomplete => kTextSec,
+Color _outcomeColor(BuildContext context, Iso5817Outcome o) => switch (o) {
+      Iso5817Outcome.pass => context.calcPass,
+      Iso5817Outcome.below => context.calcWarn,
+      Iso5817Outcome.fail => context.calcFail,
+      Iso5817Outcome.conditional => context.calcWarn,
+      Iso5817Outcome.incomplete => context.calcTextSec,
     };
 
 IconData _outcomeIcon(Iso5817Outcome o) => switch (o) {
@@ -682,7 +703,7 @@ class _VerdictBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final a = assessment;
-    final color = _outcomeColor(a.outcome);
+    final color = _outcomeColor(context, a.outcome);
     final headline = iso5817Headline(a, en: en);
     final subline = iso5817Subline(a, en: en);
     final item = a.item;
@@ -706,7 +727,7 @@ class _VerdictBox extends StatelessWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: CopyOnLongPress(
-                  value: headline,
+                  value: 'EN ISO 5817:2014 · ${item.no} · $headline',
                   label: context.tr(pl: 'Wynik', en: 'Result'),
                   child: Text(
                     headline,
@@ -725,7 +746,7 @@ class _VerdictBox extends StatelessWidget {
             const SizedBox(height: 6),
             Text(subline,
                 key: const ValueKey('iso5817-subline'),
-                style: const TextStyle(color: kText, fontSize: 13)),
+                style: TextStyle(color: context.calcText, fontSize: 13)),
           ],
           const SizedBox(height: 10),
           Wrap(
@@ -744,19 +765,29 @@ class _VerdictBox extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Text(
+              context.tr(
+                  pl: 'Wg EN ISO 5817:2014 · sprawdź wydanie w projekcie',
+                  en: 'Per EN ISO 5817:2014 · check the project edition'),
+              style: TextStyle(
+                  color: context.calcTextSec,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12)),
+          const SizedBox(height: 4),
+          Text(
             '${item.no} · ${en ? item.nameEn : item.namePl} · '
             'ISO 6520-1: ${item.codes.join(', ')}',
-            style: const TextStyle(color: kTextSec, fontSize: 12),
+            style: TextStyle(color: context.calcTextSec, fontSize: 12),
           ),
           if (remark.isNotEmpty) ...[
             const SizedBox(height: 4),
-            Text(remark, style: const TextStyle(color: kTextMut, fontSize: 12)),
+            Text(remark,
+                style: TextStyle(color: context.calcTextMut, fontSize: 12)),
           ],
           if (note2023.isNotEmpty) ...[
             const SizedBox(height: 4),
             Text(note2023,
-                style: const TextStyle(
-                    color: kTextMut,
+                style: TextStyle(
+                    color: context.calcTextMut,
                     fontSize: 12,
                     fontStyle: FontStyle.italic)),
           ],
@@ -783,9 +814,9 @@ class _LevelChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = switch (meets) {
-      true => kPass,
-      false => kFail,
-      null => kTextMut,
+      true => context.calcPass,
+      false => context.calcFail,
+      null => context.calcTextMut,
     };
     final icon = switch (meets) {
       true => Icons.check,
@@ -795,10 +826,11 @@ class _LevelChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: kCard,
+        color: context.calcCard,
         borderRadius: BorderRadius.circular(8),
         border: Border.all(
-            color: required ? kText : kBorder, width: required ? 1.5 : 1),
+            color: required ? context.calcText : context.calcBorder,
+            width: required ? 1.5 : 1),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -808,7 +840,7 @@ class _LevelChip extends StatelessWidget {
           Text(
             '${level.letter} ${iso5817LimitValueText(limit, en: en)}',
             style: TextStyle(
-              color: required ? kText : kTextSec,
+              color: required ? context.calcText : context.calcTextSec,
               fontSize: 13,
               fontWeight: required ? FontWeight.w700 : FontWeight.w500,
               fontFeatures: const [FontFeature.tabularFigures()],
@@ -847,11 +879,12 @@ class _ItemCard extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
-        color: kCard,
+        color: context.calcCard,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
           side: BorderSide(
-              color: selected ? kArc : kBorder, width: selected ? 1.5 : 1),
+              color: selected ? context.calcArc : context.calcBorder,
+              width: selected ? 1.5 : 1),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -865,23 +898,23 @@ class _ItemCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(item.no,
-                        style: const TextStyle(
-                            color: kTextSec,
+                        style: TextStyle(
+                            color: context.calcTextSec,
                             fontSize: 13,
                             fontWeight: FontWeight.w800)),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(en ? item.nameEn : item.namePl,
-                          style: const TextStyle(
-                              color: kText,
+                          style: TextStyle(
+                              color: context.calcText,
                               fontSize: 14,
                               fontWeight: FontWeight.w700)),
                     ),
                     const SizedBox(width: 8),
                     Text(
                       iso5817LimitValueText(req, en: en),
-                      style: const TextStyle(
-                        color: kText,
+                      style: TextStyle(
+                        color: context.calcText,
                         fontSize: 14,
                         fontWeight: FontWeight.w800,
                         fontFeatures: [FontFeature.tabularFigures()],
@@ -891,7 +924,7 @@ class _ItemCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text('ISO 6520-1: ${item.codes.join(', ')}',
-                    style: const TextStyle(color: kTextMut, fontSize: 12)),
+                    style: TextStyle(color: context.calcTextMut, fontSize: 12)),
                 const SizedBox(height: 6),
                 Wrap(
                   spacing: 12,
@@ -901,7 +934,9 @@ class _ItemCard extends StatelessWidget {
                       Text(
                         '${l.letter} ${iso5817LimitValueText(limits[l]!, en: en)}',
                         style: TextStyle(
-                          color: l == level ? kText : kTextSec,
+                          color: l == level
+                              ? context.calcText
+                              : context.calcTextSec,
                           fontSize: 12,
                           fontWeight:
                               l == level ? FontWeight.w700 : FontWeight.w400,
@@ -913,13 +948,14 @@ class _ItemCard extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     iso5817RuleText(rule, en: en, symbol: item.symbol),
-                    style: const TextStyle(color: kTextSec, fontSize: 12),
+                    style: TextStyle(color: context.calcTextSec, fontSize: 12),
                   ),
                 ],
                 if (remark.isNotEmpty) ...[
                   const SizedBox(height: 2),
                   Text(remark,
-                      style: const TextStyle(color: kTextMut, fontSize: 12)),
+                      style:
+                          TextStyle(color: context.calcTextMut, fontSize: 12)),
                 ],
               ],
             ),

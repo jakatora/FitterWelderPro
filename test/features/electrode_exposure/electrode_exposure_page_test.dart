@@ -202,6 +202,24 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  for (final action in ['oven', 'used']) {
+    testWidgets('przekroczony limit przed odświeżeniem karty blokuje $action',
+        (tester) async {
+      await seed([_seed('a')]);
+      clock.now = at(10, 59);
+      await pump(tester, logical: const Size(540, 1400));
+      clock.now = at(11, 1);
+      await tapKey(tester, 'electrode-$action-a');
+      expect(_state('a', ExposureState.exceeded), findsOneWidget);
+      final saved = (await const ElectrodeBatchStore().load()).single;
+      expect(saved.isExposed, isTrue);
+      expect(saved.events, hasLength(1));
+      await tapKey(tester, 'electrode-scrap-a');
+      expect(
+          (await const ElectrodeBatchStore().load()).single.isClosed, isTrue);
+    });
+  }
+
   testWidgets('dodanie partii → odliczanie na żywo i zapis', (tester) async {
     await pump(tester);
     expect(find.byKey(const ValueKey('electrode-empty')), findsOneWidget);
@@ -310,12 +328,17 @@ void main() {
     expect(tester.widget<TextField>(limit).controller!.text, '240');
     final field = tester.widget<TextField>(limit);
     expect(field.focusNode!.hasPrimaryFocus, isTrue);
-    expect(field.controller!.selection, const TextSelection(baseOffset: 0, extentOffset: 3));
+    expect(field.controller!.selection,
+        const TextSelection(baseOffset: 0, extentOffset: 3));
     // The operator types straight after choosing minutes.
     tester.testTextInput.enterText('45');
     await tester.pump();
     expect(field.controller!.text, '45');
-    expect(tester.widget<TextField>(find.byKey(const ValueKey('electrode-location'))).controller!.text,
+    expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('electrode-location')))
+            .controller!
+            .text,
         'Łódź, hala B');
     await tester.tap(find.byTooltip('Jednostka czasu'));
     await tester.pumpAndSettle();
@@ -340,6 +363,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Do raportu: 1'), findsOneWidget);
     await tapKey(tester, 'electrode-share-text');
+    expect(report, contains('Dziennik filtrowany'));
     expect(report, contains('LOT MK-17/AB'));
     expect(report, isNot(contains('40 szt.')));
     await tester.enterText(q, 'niewydana');
@@ -549,13 +573,16 @@ void main() {
     expect(card('stara'), findsNothing);
 
     await tapKey(tester, 'electrode-range-all');
-    final log = find.descendant(
-        of: find.byKey(const ValueKey('electrode-log-list')),
-        matching: find.byType(Scrollable)).first;
+    final log = find
+        .descendant(
+            of: find.byKey(const ValueKey('electrode-log-list')),
+            matching: find.byType(Scrollable))
+        .first;
     await tester.scrollUntilVisible(card('stara'), 180, scrollable: log);
     expect(card('stara'), findsOneWidget);
-    await tester.scrollUntilVisible(find.byKey(const ValueKey('electrode-share-text')),
-        -180, scrollable: log);
+    await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('electrode-share-text')), -180,
+        scrollable: log);
 
     await tapKey(tester, 'electrode-share-text');
     expect(sharedText, contains('DZIENNIK ELEKTROD ZASADOWYCH'));
@@ -866,11 +893,14 @@ void main() {
     expect(prefs.getString(kElectrodeBatchesCorruptPrefsKey), raw);
   });
 
-  testWidgets('17 aktywnych terminów pokazuje faktyczny zasięg alarmów', (tester) async {
-    await seed([for (var i = 0; i < 17; i++) _seed('partia-$i')], remindersOn: true);
+  testWidgets('17 aktywnych terminów pokazuje faktyczny zasięg alarmów',
+      (tester) async {
+    await seed([for (var i = 0; i < 17; i++) _seed('partia-$i')],
+        remindersOn: true);
     clock.now = at(7, 5);
     await pump(tester);
-    expect(find.textContaining('Alarmy końca obejmują 16 najbliższych'), findsOneWidget);
+    expect(find.textContaining('Alarmy końca obejmują 16 najbliższych'),
+        findsOneWidget);
     expect(platform.scheduled.last, hasLength(16));
   });
 

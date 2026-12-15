@@ -22,12 +22,14 @@ import '../../domain/grinding/grinding_checklist.dart';
 import '../../i18n/app_language.dart';
 import '../../services/owned_prefs.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/workshop_calculation.dart';
 import '../../widgets/local_record_scope.dart';
 import '../flange_check/flange_check_widgets.dart' show ChoiceRow;
 import '../quotes/quote_widgets.dart'
     show FieldPair, QuoteNotice, QuoteNumberField, QuoteSection;
 import 'grinding_store.dart';
 import 'grinding_widgets.dart';
+import '../../widgets/inspection_filter.dart';
 import '../../widgets/workspace_body.dart';
 import '../../widgets/field_caption.dart';
 
@@ -79,7 +81,7 @@ class _GrindingBody extends StatefulWidget {
 }
 
 class _GrindingPageState extends State<_GrindingBody>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   SpeedStripe? _referenceStripe;
   final _checkScroll = ScrollController();
 
@@ -112,6 +114,21 @@ class _GrindingPageState extends State<_GrindingBody>
 
   // Lista kontrolna (tylko na czas ekranu).
   final Set<String> _checked = {};
+  bool _onlyPending = false;
+
+  // Każde potwierdzenie dotyczy konkretnego zestawu i pracy.
+  void _changeSetup(VoidCallback change) {
+    final hadChecks = _checked.isNotEmpty;
+    setState(() {
+      change();
+      _checked.clear();
+    });
+    if (hadChecks) {
+      _snack(context.tr(
+          pl: 'Zmieniono zestaw lub pracę. Sprawdź listę ponownie.',
+          en: 'Setup or job changed. Check the list again.'));
+    }
+  }
 
   // Moje szlifierki.
   List<GrinderProfile> _grinders = const [];
@@ -136,11 +153,23 @@ class _GrindingPageState extends State<_GrindingBody>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_loadGrinders());
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Po powrocie do aplikacji data ważności tarczy może już być inna.
+    if (state == AppLifecycleState.resumed &&
+        mounted &&
+        widget.session.isCurrent) {
+      setState(() {});
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _tabs.dispose();
     _checkScroll.dispose();
     _expiry.dispose();
@@ -211,7 +240,7 @@ class _GrindingPageState extends State<_GrindingBody>
     // Pole z fokusem nie przyjmuje wartości z zewnątrz (QuoteNumberField) —
     // zdejmujemy fokus, zanim wczytamy szlifierkę.
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() {
+    _changeSetup(() {
       _grinderRpm = g.maxRpm;
       _grinderD = g.diameterMm;
       _thread = g.thread;
@@ -352,8 +381,14 @@ class _GrindingPageState extends State<_GrindingBody>
 
   @override
   Widget build(BuildContext context) {
+    final evaluation = evaluateGrinding(_input, now: widget.now());
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
+        actions: [
+          CalculationReportButton(
+              session: widget.session, reportBuilder: _report)
+        ],
         title: Text(
             context.tr(pl: 'Tarcze i szlifierki', en: 'Discs and grinders')),
         // Stałe zakładki (po 1/3 szerokości) z krótkimi etykietami, a gdyby
@@ -370,11 +405,12 @@ class _GrindingPageState extends State<_GrindingBody>
           ],
         ),
       ),
-      body: WorkspaceBody(child: TabBarView(
+      body: WorkspaceBody(
+          child: TabBarView(
         controller: _tabs,
         children: [
-          _checkTab(),
-          _checklistTab(),
+          _checkTab(evaluation),
+          _checklistTab(evaluation),
           _sourcesTab(),
         ],
       )),
@@ -392,10 +428,7 @@ class _GrindingPageState extends State<_GrindingBody>
   EdgeInsets get _listPadding => EdgeInsets.fromLTRB(
       12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom);
 
-  Widget _checkTab() {
-    final en = _en;
-    final eval = evaluateGrinding(_input, now: widget.now());
-    final status = evaluateChecklist(_checked);
+  List<GrindingFinding> _ordered(GrindingEvaluation eval) {
     // Najgorsze na górze; w obrębie poziomu kolejność z oceny (sort Darta
     // nie gwarantuje stabilności — stąd indeks jako drugi klucz).
     final order = {
@@ -405,6 +438,50 @@ class _GrindingPageState extends State<_GrindingBody>
         final byLevel = a.level.index.compareTo(b.level.index);
         return byLevel != 0 ? byLevel : order[a]!.compareTo(order[b]!);
       });
+    return sorted;
+  }
+
+  String _report() {
+    final en = _en;
+    final now = widget.now();
+    final result = evaluateGrinding(_input, now: now);
+    final loaded = _loaded;
+    final status = evaluateChecklist(_checked);
+    return [
+      context.tr(pl: 'Tarcze i szlifierki', en: 'Discs and grinders'),
+      result.verdict.label(en: en),
+      '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}',
+      if (loaded != null &&
+          loaded.maxRpm == _grinderRpm &&
+          loaded.diameterMm == _grinderD &&
+          loaded.thread == _thread)
+        loaded.name,
+      if (_type != null) _type!.label(en: en),
+      if (_op != null) _op!.label(en: en),
+      if (result.allowedRpm != null)
+        context.tr(
+            pl: 'Limit tarczy ${fmtRpm(result.allowedRpm!, en: false)} obr./min',
+            en: 'Disc limit ${fmtRpm(result.allowedRpm!, en: true)} rpm'),
+      '',
+      for (final f in _ordered(result))
+        '${findingLevelLabel(f.level, en: en)} · ${f.text(en: en)}',
+      '',
+      context.tr(
+          pl: 'Przed pracą · potwierdzono ${status.checked}/${status.total}',
+          en: 'Before work · checked ${status.checked}/${status.total}'),
+      for (final c in kGrindingChecks)
+        '${_checked.contains(c.id) ? "[x]" : "[ ]"} ${c.label(en: en)}',
+      '',
+      context.tr(
+          pl: 'Lista nie zastępuje instrukcji producenta. Brak danych nie oznacza zgodności.',
+          en: 'Follow the manufacturer’s instructions. Missing data does not mean a match.'),
+    ].join('\n');
+  }
+
+  Widget _checkTab(GrindingEvaluation eval) {
+    final en = _en;
+    final status = evaluateChecklist(_checked);
+    final sorted = _ordered(eval);
     return ListView(
       key: const ValueKey('gr-check-list'),
       controller: _checkScroll,
@@ -429,6 +506,7 @@ class _GrindingPageState extends State<_GrindingBody>
                                 en: 'Close stripe reference'))),
                       ]))),
         QuoteNotice(
+          adaptToDark: true,
           icon: Icons.gavel_outlined,
           text: context.tr(
             pl: 'Pomoc w sprawdzeniu, nie zastępuje instrukcji. Decyduje '
@@ -448,6 +526,7 @@ class _GrindingPageState extends State<_GrindingBody>
         _discSection(en),
         _jobSection(en),
         QuoteSection(
+          adaptToDark: true,
           title: context.tr(pl: 'Wynik sprawdzenia', en: 'Check result'),
           children: [
             if (eval.allowedRpm != null)
@@ -490,7 +569,7 @@ class _GrindingPageState extends State<_GrindingBody>
         children: [
           Expanded(
             child: Text(label,
-                style: const TextStyle(fontSize: 13, color: kTextSec)),
+                style: TextStyle(fontSize: 13, color: context.calcTextSec)),
           ),
           const SizedBox(width: 8),
           Flexible(
@@ -498,10 +577,10 @@ class _GrindingPageState extends State<_GrindingBody>
               value,
               key: ValueKey(key),
               textAlign: TextAlign.right,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w800,
-                color: kArc,
+                color: context.calcArc,
                 fontFeatures: [FontFeature.tabularFigures()],
               ),
             ),
@@ -517,6 +596,7 @@ class _GrindingPageState extends State<_GrindingBody>
 
   Widget _grinderSection(bool en) {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Szlifierka', en: 'Grinder'),
       subtitle: context.tr(
           pl: 'Z tabliczki znamionowej i instrukcji.',
@@ -524,8 +604,9 @@ class _GrindingPageState extends State<_GrindingBody>
       children: [
         if (_grindersDamaged)
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('gr-grinders-damaged'),
-            color: kFail,
+            color: context.calcFail,
             icon: Icons.report_gmailerrorred_outlined,
             text: context.tr(
               pl: 'Zapis „Moje szlifierki” był uszkodzony — wczytano '
@@ -538,6 +619,7 @@ class _GrindingPageState extends State<_GrindingBody>
           ),
         if (_grindersUnavailable) ...[
           QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('gr-grinders-unavailable'),
             icon: Icons.sd_card_alert_outlined,
             text: context.tr(
@@ -563,8 +645,10 @@ class _GrindingPageState extends State<_GrindingBody>
         ],
         if (_grinders.isNotEmpty) ...[
           Text(context.tr(pl: 'Moje szlifierki', en: 'My grinders'),
-              style: const TextStyle(
-                  fontSize: 13, color: kTextSec, fontWeight: FontWeight.w700)),
+              style: TextStyle(
+                  fontSize: 13,
+                  color: context.calcTextSec,
+                  fontWeight: FontWeight.w700)),
           for (final g in _grinders) _grinderTile(g, en),
           const SizedBox(height: 8),
         ],
@@ -587,7 +671,7 @@ class _GrindingPageState extends State<_GrindingBody>
                     en: 'Range ${fmtRpm(kMinRpm, en: true)}–'
                         '${fmtRpm(kMaxRpm, en: true)}')
                 : null,
-            onChanged: (v) => setState(() => _grinderRpm = _toInt(v)),
+            onChanged: (v) => _changeSetup(() => _grinderRpm = _toInt(v)),
           ),
           right: QuoteNumberField(
             key: const ValueKey('gr-grinder-d'),
@@ -600,12 +684,12 @@ class _GrindingPageState extends State<_GrindingBody>
             decimals: 1,
             allowEmpty: true,
             validate: _diameterError,
-            onChanged: (v) => setState(() => _grinderD = v),
+            onChanged: (v) => _changeSetup(() => _grinderD = v),
           ),
         ),
         const SizedBox(height: 10),
         Text(context.tr(pl: 'Gwint wrzeciona', en: 'Spindle thread'),
-            style: const TextStyle(fontSize: 13, color: kTextSec)),
+            style: TextStyle(fontSize: 13, color: context.calcTextSec)),
         Wrap(
           spacing: 8,
           runSpacing: 4,
@@ -615,7 +699,7 @@ class _GrindingPageState extends State<_GrindingBody>
                 key: ValueKey('gr-thread-${t.name}'),
                 label: _chipLabel(t.label),
                 selected: _thread == t,
-                onSelected: (s) => setState(() => _thread = s ? t : null),
+                onSelected: (s) => _changeSetup(() => _thread = s ? t : null),
               ),
           ],
         ),
@@ -645,8 +729,7 @@ class _GrindingPageState extends State<_GrindingBody>
           icon: const Icon(Icons.bookmark_add_outlined),
           label: Text(
             _loaded == null
-                ? context.tr(
-                    pl: 'Zapisz szlifierkę', en: 'Save grinder')
+                ? context.tr(pl: 'Zapisz szlifierkę', en: 'Save grinder')
                 : context.tr(
                     pl: 'Zapisz jako nową szlifierkę',
                     en: 'Save as a new grinder'),
@@ -681,16 +764,16 @@ class _GrindingPageState extends State<_GrindingBody>
       contentPadding: EdgeInsets.zero,
       minTileHeight: kMinTapTarget,
       selected: selected,
-      selectedColor: kArc,
+      selectedColor: context.calcArc,
       leading: Icon(
           selected ? Icons.check_circle_outline : Icons.handyman_outlined,
-          color: selected ? kArc : kTextSec),
+          color: selected ? context.calcArc : context.calcTextSec),
       title: Text(g.name,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
       subtitle:
-          Text(sub, style: const TextStyle(fontSize: 12, color: kTextMut)),
+          Text(sub, style: TextStyle(fontSize: 12, color: context.calcTextMut)),
       onTap: () => _useGrinder(g),
       trailing: IconButton(
         key: ValueKey('gr-grinder-del-${g.id}'),
@@ -708,19 +791,21 @@ class _GrindingPageState extends State<_GrindingBody>
     final expiryParsed = parseExpiry(expiryText);
     final stripe = _stripe;
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Tarcza', en: 'Disc'),
       subtitle: context.tr(
           pl: 'Z etykiety i metalowego pierścienia tarczy.',
           en: 'From the disc label and the metal ring.'),
       children: [
         Text(context.tr(pl: 'Typ', en: 'Type'),
-            style: const TextStyle(fontSize: 13, color: kTextSec)),
+            style: TextStyle(fontSize: 13, color: context.calcTextSec)),
         for (final t in DiscType.values)
           ChoiceRow(
+            color: context.calcArc,
             key: ValueKey('gr-type-${t.name}'),
             selected: _type == t,
             label: t.label(en: en),
-            onTap: () => setState(() {
+            onTap: () => _changeSetup(() {
               final next = _type == t ? null : t;
               // Szczotka ↔ tarcza: pytanie o oznaczenie zmienia treść
               // („drut nierdzewny” / „INOX”) — stara odpowiedź nie przechodzi.
@@ -739,7 +824,7 @@ class _GrindingPageState extends State<_GrindingBody>
           decimals: 1,
           allowEmpty: true,
           validate: _diameterError,
-          onChanged: (v) => setState(() => _discD = v),
+          onChanged: (v) => _changeSetup(() => _discD = v),
         ),
         const SizedBox(height: 10),
         FieldPair(
@@ -758,7 +843,7 @@ class _GrindingPageState extends State<_GrindingBody>
                     en: 'Range ${fmtNum(kMinSpeedMs, en: true)}–'
                         '${fmtNum(kMaxSpeedMs, en: true)} m/s')
                 : null,
-            onChanged: (v) => setState(() => _discV = v),
+            onChanged: (v) => _changeSetup(() => _discV = v),
           ),
           right: QuoteNumberField(
             key: const ValueKey('gr-disc-n'),
@@ -780,7 +865,7 @@ class _GrindingPageState extends State<_GrindingBody>
                     en: 'Range ${fmtRpm(kMinRpm, en: true)}–'
                         '${fmtRpm(kMaxRpm, en: true)}')
                 : null,
-            onChanged: (v) => setState(() => _discN = _toInt(v)),
+            onChanged: (v) => _changeSetup(() => _discN = _toInt(v)),
           ),
         ),
         const SizedBox(height: 10),
@@ -788,7 +873,7 @@ class _GrindingPageState extends State<_GrindingBody>
             context.tr(
                 pl: 'Pasek barwny (podpowiedź — decyduje nadruk)',
                 en: 'Colour stripe (a hint — the print decides)'),
-            style: const TextStyle(fontSize: 13, color: kTextSec)),
+            style: TextStyle(fontSize: 13, color: context.calcTextSec)),
         Wrap(
           spacing: 8,
           runSpacing: 4,
@@ -800,7 +885,8 @@ class _GrindingPageState extends State<_GrindingBody>
                 label: _chipLabel('${fmtNum(s.speedMs, en: en)} m/s'),
                 tooltip: s.colour(en: en),
                 selected: stripe == s,
-                onSelected: (sel) => setState(() => _stripe = sel ? s : null),
+                onSelected: (sel) =>
+                    _changeSetup(() => _stripe = sel ? s : null),
               ),
           ],
         ),
@@ -820,12 +906,13 @@ class _GrindingPageState extends State<_GrindingBody>
                     '(EN 12413 Annex D, informative). The colour code is not '
                     'mandatory — enter the printed speed for the check.'),
             key: const ValueKey('gr-stripe-note'),
-            style: const TextStyle(fontSize: 12, color: kTextMut, height: 1.35),
+            style: TextStyle(
+                fontSize: 12, color: context.calcTextMut, height: 1.35),
           ),
         ],
         const SizedBox(height: 10),
         Text(context.tr(pl: 'Mocowanie', en: 'Mounting'),
-            style: const TextStyle(fontSize: 13, color: kTextSec)),
+            style: TextStyle(fontSize: 13, color: context.calcTextSec)),
         Wrap(
           spacing: 8,
           runSpacing: 4,
@@ -837,7 +924,7 @@ class _GrindingPageState extends State<_GrindingBody>
                 selected: _mount == m,
                 // Inny otwór = inne pytanie: stare „pasuje” nie przechodzi
                 // na nowe mocowanie.
-                onSelected: (s) => setState(() {
+                onSelected: (s) => _changeSetup(() {
                   _mount = s ? m : null;
                   _boreFits = null;
                 }),
@@ -854,7 +941,7 @@ class _GrindingPageState extends State<_GrindingBody>
                 en: 'Does the disc bore (${_mount!.labelEn} mm) fit the '
                     'grinder flange?'),
             value: _boreFits,
-            onChanged: (v) => setState(() => _boreFits = v),
+            onChanged: (v) => _changeSetup(() => _boreFits = v),
           ),
         ],
         const SizedBox(height: 12),
@@ -862,13 +949,12 @@ class _GrindingPageState extends State<_GrindingBody>
         // poprawnie wyglądającą datę („1/2027”). Nieczytelny wpis zostaje
         // i daje brak werdyktu.
         FieldCaption(
-          label: context.tr(pl: 'Data ważności (MM/RRRR)', en: 'Expiry (MM/YYYY)'),
+          label:
+              context.tr(pl: 'Data ważności (MM/RRRR)', en: 'Expiry (MM/YYYY)'),
           helper: context.tr(
-            pl:
-                'Z pierścienia, np. V 07/2027. Wymagana dla 41, 42, 27. '
+            pl: 'Z pierścienia, np. V 07/2027. Wymagana dla 41, 42, 27. '
                 'Przyjęto: ważna do końca miesiąca przed nadrukiem.',
-            en:
-                'From the ring, e.g. V 07/2027. Required for 41, 42, 27. '
+            en: 'From the ring, e.g. V 07/2027. Required for 41, 42, 27. '
                 'Taken as: valid until the end of the month before it.',
           ),
           builder: (fieldLabel, fieldHelper) => TextField(
@@ -877,17 +963,18 @@ class _GrindingPageState extends State<_GrindingBody>
             enabled: !_noExpiry,
             keyboardType: TextInputType.datetime,
             inputFormatters: [LengthLimitingTextInputFormatter(12)],
-            onChanged: (_) => setState(() {}),
+            onChanged: (_) => _changeSetup(() {}),
             decoration: InputDecoration(
               labelText: fieldLabel,
               helperText: fieldHelper,
               helperMaxLines: 4,
-              errorText: !_noExpiry && expiryText.isNotEmpty && expiryParsed == null
-                  ? context.tr(
-                      pl: 'Nie rozpoznano daty — wpisz MM/RRRR',
-                      en: 'Date not recognised — enter MM/YYYY',
-                    )
-                  : null,
+              errorText:
+                  !_noExpiry && expiryText.isNotEmpty && expiryParsed == null
+                      ? context.tr(
+                          pl: 'Nie rozpoznano daty — wpisz MM/RRRR',
+                          en: 'Date not recognised — enter MM/YYYY',
+                        )
+                      : null,
               isDense: true,
               border: const OutlineInputBorder(),
             ),
@@ -898,7 +985,7 @@ class _GrindingPageState extends State<_GrindingBody>
           contentPadding: EdgeInsets.zero,
           controlAffinity: ListTileControlAffinity.leading,
           value: _noExpiry,
-          onChanged: (v) => setState(() => _noExpiry = v ?? false),
+          onChanged: (v) => _changeSetup(() => _noExpiry = v ?? false),
           title: Text(
             context.tr(
                 pl: 'Na tarczy nie ma daty ważności',
@@ -918,14 +1005,16 @@ class _GrindingPageState extends State<_GrindingBody>
     final showGuard = _op == GrindingOperation.cutting &&
         (_type == null || _type!.isCutOff || _type == DiscType.t27);
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Praca', en: 'Job'),
       children: [
         for (final o in GrindingOperation.values)
           ChoiceRow(
+            color: context.calcArc,
             key: ValueKey('gr-op-${o.name}'),
             selected: _op == o,
             label: o.label(en: en),
-            onTap: () => setState(() => _op = _op == o ? null : o),
+            onTap: () => _changeSetup(() => _op = _op == o ? null : o),
           ),
         if (showGuard) ...[
           const SizedBox(height: 6),
@@ -937,12 +1026,12 @@ class _GrindingPageState extends State<_GrindingBody>
                 en: 'Cutting guard (closed) or grinding guard with the cutting '
                     'cover fitted?'),
             value: _guard,
-            onChanged: (v) => setState(() => _guard = v),
+            onChanged: (v) => _changeSetup(() => _guard = v),
           ),
         ],
         const SizedBox(height: 8),
         Text(context.tr(pl: 'Materiał', en: 'Material'),
-            style: const TextStyle(fontSize: 13, color: kTextSec)),
+            style: TextStyle(fontSize: 13, color: context.calcTextSec)),
         Wrap(
           spacing: 8,
           runSpacing: 4,
@@ -954,7 +1043,7 @@ class _GrindingPageState extends State<_GrindingBody>
                 selected: _material == w,
                 // Nierdzewka ↔ aluminium: inne pytania („INOX” / „do
                 // aluminium”) — odpowiedzi od nowa.
-                onSelected: (s) => setState(() {
+                onSelected: (s) => _changeSetup(() {
                   final next = s ? w : null;
                   if (next != _material) {
                     _marked = null;
@@ -981,7 +1070,7 @@ class _GrindingPageState extends State<_GrindingBody>
                     pl: 'Narzędzie do aluminium / metali nieżelaznych?',
                     en: 'Tool made for aluminium / non-ferrous metals?'),
             value: _marked,
-            onChanged: (v) => setState(() => _marked = v),
+            onChanged: (v) => _changeSetup(() => _marked = v),
           ),
           YesNoChips(
             keyPrefix: 'gr-carbon',
@@ -989,7 +1078,7 @@ class _GrindingPageState extends State<_GrindingBody>
                 pl: 'Narzędzie używane wcześniej na stali węglowej?',
                 en: 'Tool used before on carbon steel?'),
             value: _usedOnCarbon,
-            onChanged: (v) => setState(() => _usedOnCarbon = v),
+            onChanged: (v) => _changeSetup(() => _usedOnCarbon = v),
           ),
           Text(
             m == WorkMaterial.stainless
@@ -1008,7 +1097,8 @@ class _GrindingPageState extends State<_GrindingBody>
                     en: 'Keep separate discs and brushes for aluminium — not '
                         'the ones used on steel.'),
             key: const ValueKey('gr-material-note'),
-            style: const TextStyle(fontSize: 12, color: kTextMut, height: 1.35),
+            style: TextStyle(
+                fontSize: 12, color: context.calcTextMut, height: 1.35),
           ),
         ],
       ],
@@ -1017,10 +1107,33 @@ class _GrindingPageState extends State<_GrindingBody>
 
   // ── Lista kontrolna ──
 
-  Widget _checklistTab() {
+  Widget _checklistTab(GrindingEvaluation evaluation) {
+    final verdict = evaluation.verdict;
     final en = _en;
     final status = evaluateChecklist(_checked);
-    final color = status.complete ? kPass : kWarn;
+    final blocked = verdict == GrindingVerdict.stop;
+    final color = blocked
+        ? context.calcFail
+        : status.complete && verdict == GrindingVerdict.ok
+            ? context.calcPass
+            : context.calcWarn;
+    final count = '${status.checked}/${status.total}';
+    final progress = status.complete
+        ? context.tr(
+            pl: 'Lista sprawdzona · $count', en: 'Checklist complete · $count')
+        : context.tr(
+            pl: 'Niekompletna: $count — niezaznaczony punkt to nie „OK”',
+            en: 'Incomplete: $count — an unticked item is not “OK”');
+    final message = blocked
+        ? [
+            verdict.label(en: en),
+            for (final reason in evaluation.findings)
+              if (reason.level == FindingLevel.stop) reason.text(en: en),
+            progress
+          ].join('\n')
+        : status.complete
+            ? '$progress\n${verdict.label(en: en)}'
+            : progress;
     return ListView(
       key: const ValueKey('gr-list-list'),
       padding: _listPadding,
@@ -1034,21 +1147,14 @@ class _GrindingPageState extends State<_GrindingBody>
             border: Border.all(color: color.withValues(alpha: 0.6), width: 1.5),
           ),
           child: Text(
-            status.complete
-                ? context.tr(
-                    pl: 'Gotowe: ${status.checked}/${status.total}',
-                    en: 'Ready: ${status.checked}/${status.total}')
-                : context.tr(
-                    pl: 'Niekompletna: ${status.checked}/${status.total} — '
-                        'niezaznaczony punkt to nie „OK”',
-                    en: 'Incomplete: ${status.checked}/${status.total} — an '
-                        'unticked item is not “OK”'),
+            message,
             key: const ValueKey('gr-checklist-status'),
             style: TextStyle(
                 color: color, fontSize: 15, fontWeight: FontWeight.w800),
           ),
         ),
         QuoteSection(
+          adaptToDark: true,
           title: context.tr(pl: 'Przed włączeniem', en: 'Before switching on'),
           trailing: TextButton(
             key: const ValueKey('gr-checklist-clear'),
@@ -1058,27 +1164,36 @@ class _GrindingPageState extends State<_GrindingBody>
             child: Text(context.tr(pl: 'Wyczyść', en: 'Clear')),
           ),
           children: [
+            InspectionFilter(
+                key: const ValueKey('gr-filter'),
+                total: status.total,
+                pending: status.total - status.checked,
+                selected: _onlyPending,
+                onChanged: (value) => setState(() => _onlyPending = value)),
             for (final c in kGrindingChecks)
-              CheckboxListTile(
-                key: ValueKey('gr-check-${c.id}'),
-                contentPadding: EdgeInsets.zero,
-                controlAffinity: ListTileControlAffinity.leading,
-                value: _checked.contains(c.id),
-                onChanged: (v) => setState(() {
-                  if (v == true) {
-                    _checked.add(c.id);
-                  } else {
-                    _checked.remove(c.id);
-                  }
-                }),
-                title: Text(c.label(en: en),
-                    style: const TextStyle(fontSize: 13.5, height: 1.35)),
-                subtitle: c.sourceLabel(en: en) == null
-                    ? null
-                    : Text(c.sourceLabel(en: en)!,
-                        style: const TextStyle(
-                            fontSize: 11.5, color: kTextMut, height: 1.3)),
-              ),
+              if (!_onlyPending || !_checked.contains(c.id))
+                CheckboxListTile(
+                  key: ValueKey('gr-check-${c.id}'),
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: _checked.contains(c.id),
+                  onChanged: (v) => setState(() {
+                    if (v == true) {
+                      _checked.add(c.id);
+                    } else {
+                      _checked.remove(c.id);
+                    }
+                  }),
+                  title: Text(c.label(en: en),
+                      style: const TextStyle(fontSize: 13.5, height: 1.35)),
+                  subtitle: c.sourceLabel(en: en) == null
+                      ? null
+                      : Text(c.sourceLabel(en: en)!,
+                          style: TextStyle(
+                              fontSize: 11.5,
+                              color: context.calcTextMut,
+                              height: 1.3)),
+                ),
           ],
         ),
       ],
@@ -1092,19 +1207,22 @@ class _GrindingPageState extends State<_GrindingBody>
     Widget item(GrindingSource s) => Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: Text(s.label(en: en),
-              style: const TextStyle(fontSize: 13, height: 1.4, color: kText)),
+              style: TextStyle(
+                  fontSize: 13, height: 1.4, color: context.calcText)),
         );
     return ListView(
       key: const ValueKey('gr-sources-list'),
       padding: _listPadding,
       children: [
         QuoteSection(
+          adaptToDark: true,
           title: context.tr(
               pl: 'Źródła i wartości odniesienia',
               en: 'Sources and reference values'),
           children: [for (final s in kGrindingSources) item(s)],
         ),
         QuoteSection(
+          adaptToDark: true,
           title: context.tr(pl: 'Przyjęte w aplikacji', en: 'App rules'),
           subtitle: context.tr(
               pl: 'Tego źródła nie rozstrzygają — przyjęto wariant '

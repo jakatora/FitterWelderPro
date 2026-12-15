@@ -72,6 +72,23 @@ Future<void> _openTab(WidgetTester tester, String label) async {
 }
 
 void main() {
+  testWidgets('powrót ze ściągi zachowuje stronę i wymiary odczytu',
+      (tester) async {
+    _phone(tester);
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+    await _tap(tester, 'ws-side-other');
+    await _type(tester, 'ws-size', '8');
+    final result = _sentence(tester);
+    expect(result, contains('a8 po stronie przeciwnej'));
+    await _openTab(tester, 'Symbole');
+    await _openTab(tester, 'Czytnik');
+    expect(_sentence(tester), result);
+    await tester.tap(find.byKey(const ValueKey('calculation-report')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(result), findsWidgets);
+    expect(find.byKey(const ValueKey('calculation-copy')), findsOneWidget);
+  });
   testWidgets('czytnik: domyślnie pachwina a5 po stronie strzałki',
       (tester) async {
     _phone(tester);

@@ -103,6 +103,7 @@ String buildElectrodeLogText(
   required DateTime now,
   required LogRange range,
   required bool en,
+  bool filtered = false,
 }) {
   final b = StringBuffer()
     ..writeln(en
@@ -111,6 +112,11 @@ String buildElectrodeLogText(
     ..writeln(en
         ? 'Range: ${_rangeLabel(range, en: true)} · batches: ${batches.length}'
         : 'Zakres: ${_rangeLabel(range, en: false)} · partie: ${batches.length}');
+  if (filtered) {
+    b.writeln(en
+        ? 'Filtered log · matching batches only'
+        : 'Dziennik filtrowany · tylko pasujące partie');
+  }
   if (batches.isEmpty) {
     b
       ..writeln()
@@ -172,6 +178,7 @@ class ElectrodeLogExport {
     required DateTime now,
     required LogRange range,
     bool Function()? mayShare,
+    bool filtered = false,
   }) async {
     if (mayShare != null && !mayShare()) return;
     final doc = buildPdf(
@@ -180,6 +187,7 @@ class ElectrodeLogExport {
           pw.Font.ttf(await rootBundle.load('assets/fonts/Roboto-Regular.ttf')),
       bold: pw.Font.ttf(await rootBundle.load('assets/fonts/Roboto-Bold.ttf')),
       generatedAt: now,
+      filtered: filtered,
       range: range,
     );
     if (mayShare != null && !mayShare()) return;
@@ -209,6 +217,7 @@ class ElectrodeLogExport {
     required pw.Font bold,
     required DateTime generatedAt,
     required LogRange range,
+    bool filtered = false,
   }) {
     final doc = pw.Document(
         theme: pw.ThemeData.withFont(
@@ -263,6 +272,11 @@ class ElectrodeLogExport {
             '${_rangeLabel(range, en: true)} · partie / batches: '
             '${batches.length} · przekroczone / exceeded: $exceeded',
             style: pw.TextStyle(fontSize: 9, color: _kInk)),
+        if (filtered)
+          pw.Text(
+              'Dziennik filtrowany · tylko pasujące partie / Filtered log · matching batches only',
+              style: pw.TextStyle(
+                  fontSize: 9, color: _kInk, fontWeight: pw.FontWeight.bold)),
         pw.SizedBox(height: 8),
         if (batches.isEmpty)
           pw.Text('Brak partii. / No batches.',

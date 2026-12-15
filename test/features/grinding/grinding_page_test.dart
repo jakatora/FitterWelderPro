@@ -145,6 +145,25 @@ Future<void> _saveAs(WidgetTester tester, String name,
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+  testWidgets('zmiana obrotów wymaga ponownego potwierdzenia listy',
+      (tester) async {
+    await _pump(tester);
+    await _fillOk(tester);
+    await _tap(tester, 'gr-tab-list');
+    final key = 'gr-check-${kGrindingChecks.first.id}';
+    await _tap(tester, key);
+    await tester.tap(find.descendant(
+        of: find.byKey(const ValueKey('gr-filter')),
+        matching: find.byType(FilterChip)));
+    await tester.pumpAndSettle();
+    expect(find.byKey(ValueKey(key)), findsNothing);
+    await _tap(tester, 'gr-tab-check');
+    await _enter(tester, 'gr-grinder-rpm', '14500');
+    expect(await _verdict(tester), _verdictStop);
+    await _tap(tester, 'gr-tab-list');
+    expect(tester.widget<CheckboxListTile>(await _show(tester, key)).value,
+        isFalse);
+  });
 
   testWidgets('domyślnie PL: bez danych — brak werdyktu, nie OK',
       (tester) async {
@@ -443,7 +462,8 @@ void main() {
     expect(await _verdict(tester), _verdictOk);
   });
 
-  testWidgets('lista kontrolna: niezaznaczone ≠ OK, wszystkie → gotowe',
+  testWidgets(
+      'lista kontrolna: kompletna lista nie zastępuje werdyktu zgodności',
       (tester) async {
     await _pump(tester);
     await tester.tap(find.byKey(const ValueKey('gr-tab-list')));
@@ -462,8 +482,9 @@ void main() {
     await _show(tester, 'gr-checklist-status');
     expect(
         status(),
-        'Gotowe: ${kGrindingChecks.length}/'
-        '${kGrindingChecks.length}');
+        contains(
+            'Lista sprawdzona · ${kGrindingChecks.length}/${kGrindingChecks.length}'));
+    expect(status(), contains(_verdictNone));
 
     await tester.tap(find.byKey(const ValueKey('gr-tab-check')));
     await tester.pumpAndSettle();
@@ -479,6 +500,19 @@ void main() {
     expect(status(), startsWith('Niekompletna: 0/'));
   });
 
+  testWidgets('przekroczone obroty nadal blokują pełną listę', (tester) async {
+    await _pump(tester);
+    await _fillOk(tester, rpm: '14500');
+    await _tap(tester, 'gr-tab-list');
+    for (final c in kGrindingChecks) {
+      await _tap(tester, 'gr-check-${c.id}');
+    }
+    final heading = await _show(tester, 'gr-checklist-status');
+    expect(tester.widget<Text>(heading).data, startsWith(_verdictStop));
+    expect(tester.widget<Text>(heading).data, contains('12${kNbsp}223'));
+    await _tap(tester, 'calculation-report');
+    expect(find.textContaining(_verdictStop), findsWidgets);
+  });
   testWidgets('wersja EN', (tester) async {
     await _pump(tester, language: AppLanguage.en);
     expect(find.text('Discs and grinders'), findsOneWidget);
