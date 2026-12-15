@@ -9,11 +9,13 @@ import 'pid_guide.dart';
 import 'pid_info.dart';
 import 'pid_project.dart';
 import 'pid_work_log.dart';
+import 'pid_work_export.dart';
 import 'pid_reader.dart';
 import 'pid_viewport.dart' show drawingRect;
 
 part 'pid_photo_search.dart';
 part 'pid_work_ui.dart';
+part 'pid_work_export_view.dart';
 
 typedef PhotoMark = ({PidNote? note, PipeTrace? part});
 
@@ -153,7 +155,22 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
     final pl = context.language == AppLanguage.pl;
     final selected = await showOwnerBoundBottomSheet<PidWorkEntry>(
       context:context, isScrollControlled:true,
-      builder:(_) => _WorkList(entries.values, targets, pl),
+      builder:(ctx) => _WorkList(entries.values, targets, pl, (items) async {
+        final source=targets;
+        final result=await Navigator.of(ctx).push<_ExportResult>(
+          ownerBoundPageRoute<_ExportResult>(fullscreenDialog:true,
+            builder:(_)=>_WorkExportView(items,source,log,pl,
+                ()=> mounted && identical(targets,source) &&
+                  widget.work?.sheet==log.sheet && log.owner.isCurrent)));
+        if (!mounted || !ctx.mounted || !log.owner.isCurrent || result==null) return;
+        Navigator.pop(ctx);
+        if(result == _ExportResult.refresh){
+          await readWork();
+        }else{
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content:Text(tr('Zapisano wykaz prac w CSV.', 'Work log saved as CSV.'))));
+        }
+      }),
     );
     if (!mounted || selected == null || !log.owner.isCurrent ||
         widget.work?.sheet != log.sheet) {

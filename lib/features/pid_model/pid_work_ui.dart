@@ -91,7 +91,8 @@ class _WorkButton extends StatelessWidget {
 }
 
 class _WorkList extends StatelessWidget {
-  const _WorkList(this.entries, this.targets, this.pl);
+  const _WorkList(this.entries, this.targets, this.pl, this.export);
+  final ValueChanged<List<PidWorkEntry>> export;
   final Iterable<PidWorkEntry> entries;
   final _WorkTargets targets;
   final bool pl;
@@ -120,6 +121,12 @@ class _WorkList extends StatelessWidget {
                     Expanded(
                         child: Text(pl ? 'Moje prace' : 'My work',
                             style: Theme.of(context).textTheme.titleLarge)),
+                    TextButton.icon(
+                      key:const ValueKey('pid-work-export'),
+                      onPressed:()=>export(sorted),
+                      icon:const Icon(Icons.file_download_outlined),
+                      label:const Text('CSV'),
+                    ),
                     const CloseButton()
                   ])),
               Flexible(

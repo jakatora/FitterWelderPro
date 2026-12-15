@@ -1,0 +1,298 @@
+import 'dart:async';
+import 'dart:typed_data';
+import 'package:file_picker/file_picker.dart';
+import 'package:cut_list_app/features/pid_model/pid_work_export.dart';
+import 'package:image/image.dart' as img;
+import 'dart:convert';
+import 'package:cut_list_app/features/pid_model/pid_info.dart';
+import 'package:cut_list_app/features/pid_model/pid_reader.dart';
+import 'dart:io';
+import 'package:cut_list_app/database/local_record_owner.dart';
+import 'package:cut_list_app/features/pid_model/pid_model_page.dart';
+import 'package:cut_list_app/features/pid_model/pid_photo_reader.dart';
+import 'package:cut_list_app/features/pid_model/pid_project.dart';
+import 'package:cut_list_app/i18n/app_language.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:cut_list_app/services/account_service.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+import 'package:cut_list_app/features/pid_model/pid_work_log.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory folder;
+  late String oldPath;
+  late Database guestDatabase;
+  late LocalRecordOwner owner;
+  late PidWorkLog log;
+  late PidDrawing drawing;
+  const left = PipeTrace(20, 50, 45, 50, TraceInk.symbol,
+      PidInfo(kind: PidKind.valve, tag: 'V-27', source: PidSource.reviewed));
+  const right = PipeTrace(170, 50, 195, 50, TraceInk.symbol,
+      PidInfo(kind: PidKind.valve, tag: 'V-27', source: PidSource.reviewed));
+  final leftId = PidWorkLog.partKey(left), rightId = PidWorkLog.partKey(right);
+  late _Picker picker;
+  setUp(() async {
+    picker = _Picker();
+    FilePicker.platform = picker;
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final previous = AccountService.instance;
+    final client = MockClient((_) async => http.Response(
+        jsonEncode({
+          'token': 'fixture',
+          'account': {'id': 'other-account'}
+        }),
+        200));
+    final guest = AccountService.forTesting(client);
+    AccountService.instance = guest;
+    await guest.load();
+    addTearDown(() {
+      AccountService.instance = previous;
+      guest.dispose();
+      client.close();
+    });
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfiNoIsolate;
+    oldPath = await databaseFactory.getDatabasesPath();
+    folder = Directory.systemTemp.createTempSync('pid-log-test-');
+    await databaseFactory.setDatabasesPath(folder.path);
+
+    guestDatabase = await PidStore.db();
+    final bytes = img.encodePng(img.Image(width: 300, height: 225));
+
+    owner = await LocalRecordOwner.capture();
+    drawing = PidDrawing(300, 225, bytes, [left, right]);
+    await PidStore.put(
+        PidProject('work', 'Arkusz próbny', drawing, [], 'photo'), owner);
+    log = PidWorkLog('work', owner);
+    await log.write(
+        leftId, 'old tag', PidWorkState.done, 'Tylko do użytku własnego',
+        expected: null);
+    await log.write(rightId, 'old tag', PidWorkState.started, 'Zostawić osłonę',
+        expected: null);
+    addTearDown(() async {
+      await guestDatabase.close();
+      await databaseFactory.setDatabasesPath(oldPath);
+      folder.deleteSync(recursive: true);
+    });
+  });
+  Future<void> tap(WidgetTester t, Finder f) async {
+    await t.ensureVisible(f);
+    await t.pumpAndSettle();
+    await t.tap(f);
+    await t.pumpAndSettle();
+  }
+
+  Finder key(String id) => find.byKey(ValueKey('pid-work-$id'));
+  Future<void> open(WidgetTester t) async {
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: const MaterialApp(home: PidModelPage())));
+    await t.pumpAndSettle();
+    await tap(t, find.text('Arkusz próbny'));
+    expect(find.byType(PidPhotoReader), findsOneWidget);
+  }
+
+  test('printed labels verify separately and match only their location',
+      () async {
+    final a = PidNote('P', const Rect.fromLTWH(20, 30, 10, 10));
+    final b = PidNote('P', const Rect.fromLTWH(120, 30, 10, 10));
+    final drawingId = 'printed';
+    await PidStore.put(
+        PidProject(drawingId, 'other', drawing, [a, b], 'photo'), owner);
+    final notes = PidWorkLog(drawingId, owner);
+    final id = PidWorkLog.labelKey(a);
+    final saved =
+        await notes.write(id, 'P', PidWorkState.done, 'hello', expected: null);
+    final expected = {id: (revision: saved!.revision, signature: 'P')};
+    await notes.checkExport(expected, 300, 225);
+    await expectLater(
+        notes.checkExport(expected, 225, 300), throwsA(isA<PidWorkConflict>()));
+    await guestDatabase.update(
+        'drawings',
+        {
+          'notes': jsonEncode([b.json()])
+        },
+        where: 'id=?',
+        whereArgs: [drawingId]);
+    await expectLater(
+        notes.checkExport(expected, 300, 225), throwsA(isA<PidWorkConflict>()));
+  });
+
+  final next = find.byKey(const ValueKey('pid-export-next'));
+  Finder row(String id) => find.byKey(ValueKey(('pid-export-row', id)));
+  Finder note(String id) => find.byKey(ValueKey(('pid-export-note', id)));
+  Future<void> choose(WidgetTester t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(580, 1060);
+    addTearDown(t.view.reset);
+    await open(t);
+    await tap(t, key('list'));
+    await tap(t, key('export'));
+  }
+
+  test('quoted UTF8 headers, formula-like text, delimiters and note omission',
+      () {
+    const sample = (
+      title: '\t=1+1',
+      place: 'north, west',
+      status: 'Done',
+      fluid: 'WKA',
+      note: ''
+    );
+    final bytes = pidWorkCsv([sample], polish: false);
+    expect(bytes.take(3), [239, 187, 191]);
+    expect(utf8.decode(bytes),
+        '"Item","Position on sheet","Work status","Fluid code"\r\n"\'=1+1","north, west","Done","WKA"\r\n');
+    final withNotes = pidWorkCsv([
+      (
+        title: 'Rura "B"; DN 25',
+        place: 'góra',
+        status: 'W toku',
+        fluid: '',
+        note: ' \n@TEST\r\nłódź'
+      )
+    ], polish: true);
+    expect(utf8.decode(withNotes),
+        contains('"Rura ""B""; DN 25";"góra";"W toku";"";"\'@TEST łódź"'));
+    expect(() => pidWorkCsv([], polish: false), throwsFormatException);
+  });
+
+  test(
+      'save in a temporary folder, then reject changed geometry after selecting a path',
+      () async {
+    final entries = await log.read();
+    final expected = {
+      leftId: (
+        revision: entries[leftId]!.revision,
+        signature: PidWorkLog.partSignature(left)
+      )
+    };
+    const data = [
+      (title: 'V-27', place: 'X 10% Y 22%', status: 'Done', fluid: '', note: '')
+    ];
+    final file = File('${folder.path}/report.csv');
+    Future<bool> save() => savePidWorkCsv(data,
+        polish: false,
+        current: () => owner.isCurrent,
+        verify: () => log.checkExport(expected, 300, 225));
+    picker.answer = () async => file.path;
+    expect(await save(), isTrue);
+    expect(file.readAsBytesSync(), pidWorkCsv(data, polish: false));
+    expect(picker.name, startsWith('PID_work_'));
+    expect(picker.name, isNot(contains('Arkusz')));
+    await file.writeAsString('existing data');
+    picker.answer = () async {
+      await PidStore.edit('work', [right], owner);
+      return file.path;
+    };
+    await expectLater(save(), throwsA(isA<PidWorkConflict>()));
+    expect(file.readAsStringSync(), 'existing data');
+    expect(folder.listSync().where((e) => e.path.endsWith('.tmp')), isEmpty);
+  });
+
+  testWidgets(
+      'explicit selection and notes, back, deselect and cancel, then retry after failure',
+      (t) async {
+    await choose(t);
+    expect(t.widget<FilledButton>(next).onPressed, isNull);
+    await tap(t, row(rightId));
+    expect(t.widget<CheckboxListTile>(note(rightId)).value, isFalse);
+    await tap(t, next);
+    expect(find.text('Podgląd CSV'), findsOneWidget);
+    expect(find.text('Zostawić osłonę'), findsNothing);
+    expect(find.text('Tylko do użytku własnego'), findsNothing);
+    expect(find.textContaining('X\u00a060,8%'), findsOneWidget);
+    expect(find.textContaining('X\u00a010,8%'), findsNothing);
+    await tap(t, find.byTooltip('Wróć'));
+    await tap(t, note(rightId));
+    await tap(t, row(rightId));
+    await tap(t, find.text('Zaznacz wszystko'));
+    expect(t.widget<CheckboxListTile>(note(rightId)).value, isFalse);
+    await tap(t, note(rightId));
+    await tap(t, next);
+    expect(find.text('Zostawić osłonę'), findsOneWidget);
+    expect(find.text('Tylko do użytku własnego'), findsNothing);
+    await tap(t, next);
+    expect(picker.calls, 1);
+    expect(find.text('Podgląd CSV'), findsOneWidget);
+    picker.answer = () async => throw const FileSystemException();
+    await tap(t, next);
+    expect(find.textContaining('Nie udało się zapisać CSV'), findsOneWidget);
+    expect(picker.calls, 2);
+  });
+
+  testWidgets('a newer note cannot silently replace the preview', (t) async {
+    await choose(t);
+    await tap(t, row(rightId));
+    await tap(t, note(rightId));
+    await tap(t, next);
+    final old = (await log.read())[rightId]!;
+    await log.write(rightId, 'V-27', PidWorkState.done, 'Nowa prywatna treść',
+        expected: old.revision);
+    await tap(t, next);
+    expect(picker.calls, 0);
+    expect(find.textContaining('Dane się zmieniły'), findsOneWidget);
+    expect(find.textContaining('Nowa prywatna treść'), findsNothing);
+    await tap(t, next);
+    expect(find.text('Podgląd CSV'), findsNothing);
+    expect(find.text('Moje prace · 2/2'), findsOneWidget);
+  });
+
+  testWidgets('a detached mark is not included by select all', (t) async {
+    await PidStore.edit('work', [right], owner);
+    await choose(t);
+    expect(t.widget<CheckboxListTile>(row(leftId)).onChanged, isNull);
+    await tap(t, find.text('Zaznacz wszystko'));
+    await tap(t, next);
+    expect(find.textContaining('Pozycje · 1'), findsOneWidget);
+    expect(find.textContaining('X\u00a060,8%'), findsOneWidget);
+    expect(find.textContaining('X\u00a010,8%'), findsNothing);
+  });
+  testWidgets(
+      'changing account while the system picker is open suppresses file delivery',
+      (t) async {
+    final pending = Completer<String?>();
+    picker.answer = () => pending.future;
+    final path = '${folder.path}/blocked.csv';
+    await choose(t);
+    await tap(t, row(leftId));
+    await tap(t, note(leftId));
+    await tap(t, next);
+    await tap(t, next);
+    expect(picker.calls, 1);
+    await t.runAsync(
+        () => AccountService.instance.signIn('other', 'fixture-password'));
+    await t.pumpAndSettle();
+    pending.complete(path);
+    await t.pumpAndSettle();
+    expect(find.textContaining('Tylko do użytku własnego'), findsNothing);
+    expect(find.text('Podgląd CSV'), findsNothing);
+    expect(File(path).existsSync(), isFalse);
+  });
+}
+
+class _Picker extends FilePicker {
+  int calls = 0;
+  String? name;
+  Future<String?> Function() answer = () async => null;
+  @override
+  Future<String?> saveFile(
+      {String? dialogTitle,
+      String? fileName,
+      String? initialDirectory,
+      FileType type = FileType.any,
+      List<String>? allowedExtensions,
+      Uint8List? bytes,
+      bool lockParentWindow = false}) {
+    calls++;
+    name = fileName;
+    return answer();
+  }
+}

@@ -65,6 +65,76 @@ class PidWorkLog {
     return entries;
   }
 
+  // Compare only drawing data used in the preview. Do not fetch a new
+  // memo to replace the one the user has reviewed and approved.
+  static String partSignature(PipeTrace part) {
+    final i = part.info;
+    return jsonEncode([
+      i.kind.name,
+      i.tag,
+      i.route,
+      i.localRoute,
+      i.routeConflict,
+      i.dn,
+      i.dnOrigin,
+      i.pipeFluidCode,
+      i.needsReview,
+      i.noun(true),
+      i.noun(false),
+      if (i.evidence case final box?)
+        [box.left, box.top, box.right, box.bottom],
+    ]);
+  }
+
+  Future<void> checkExport(
+      Map<String, ({int revision, String signature})> expected,
+      int width,
+      int height) async {
+    owner.requireCurrent();
+    if (expected.isEmpty) throw const PidWorkConflict();
+    final db = await PidStore.db(owner);
+    await db.transaction((tx) async {
+      final rows = await tx.query('drawings',
+          columns: ['parts', 'notes', 'w', 'h'],
+          where: 'id=?',
+          whereArgs: [sheet]);
+      final drawing = rows.singleOrNull;
+      if (drawing == null || drawing['w'] != width || drawing['h'] != height) {
+        throw const PidWorkConflict();
+      }
+      final revisions = await tx.query('field_work',
+          columns: ['anchor', 'revision'],
+          where: 'drawing=?',
+          whereArgs: [sheet]);
+      final versions = {
+        for (final row in revisions) row['anchor']: row['revision']
+      };
+      final found = <String, String>{};
+      for (final raw
+          in (jsonDecode(drawing['parts'] as String) as List).cast<Map>()) {
+        final part = PipeTrace.read(raw);
+        final key = partKey(part);
+        if (!expected.containsKey(key)) continue;
+        if (found.containsKey(key)) throw const PidWorkConflict();
+        found[key] = partSignature(part);
+      }
+      for (final raw
+          in (jsonDecode(drawing['notes'] as String) as List).cast<Map>()) {
+        final note = PidNote.read(raw);
+        final key = labelKey(note);
+        if (expected.containsKey(key)) found[key] = note.text.trim();
+      }
+      for (final item in expected.entries) {
+        if (versions[item.key] != item.value.revision ||
+            found[item.key] != item.value.signature) {
+          throw const PidWorkConflict();
+        }
+      }
+      owner.requireCurrent();
+    });
+    owner.requireCurrent();
+  }
+
   /// A stale editor must not overwrite a newer entry, recreate a removed
   /// entry or leave an orphan after the sheet was deleted.
   Future<PidWorkEntry?> write(
