@@ -76,9 +76,10 @@ class _EditorState extends State<_Editor> {
     _currency = data?.currency ?? 'EUR';
     for (int i = 0; i < 2; i++) {
       final o = i == 0 ? data?.a : data?.b;
+      _alternateHours[i] = '';
       _mode[i] = o?.basis ?? PayBasis.hourly;
       for (final f in F.values) {
-        _fields[i][f]!.text = o?[f] ?? '';
+        _fields[i][f]!.text = o != null && o.active.contains(f) ? o[f] : '';
       }
       _expanded[i] = o != null && WorkOffer.extras.any((f) => o[f].isNotEmpty);
       _validate[i] = false;
@@ -170,6 +171,108 @@ class _EditorState extends State<_Editor> {
         if (_scroll.hasClients) _scroll.jumpTo(0);
       }
     }
+  }
+
+  bool _dialogOpen = false;
+  final _alternateHours = ['', ''];
+
+  Future<void> _exit() async {
+    if (_busy || !_active || !_dirty || _dialogOpen) return;
+    FocusScope.of(context).unfocus();
+    _dialogOpen = true;
+    final canSave = !_readFailed &&
+        !_damaged &&
+        !_conflict &&
+        pair.a.total != null &&
+        pair.b.total != null;
+    try {
+      final result = await showDialog<String>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+                  scrollable: true,
+                  insetPadding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+                  title: Text(tr('Niezapisane zmiany', 'Unsaved changes')),
+                  content: Text(_saved
+                      ? tr(
+                          'Jeśli wyjdziesz bez zapisu, zachowasz poprzednie porównanie.',
+                          'Leaving without saving keeps the previous comparison.')
+                      : tr('Jeśli wyjdziesz bez zapisu, stracisz wpisane dane.',
+                          'Leaving without saving discards your entries.')),
+                  actions: [
+                    TextButton(
+                        key: const Key('offer-stay'),
+                        onPressed: () => Navigator.pop(ctx),
+                        child: Text(tr('Wróć', 'Keep editing'))),
+                    TextButton(
+                        key: const Key('offer-discard'),
+                        onPressed: () => Navigator.pop(ctx, 'discard'),
+                        child: Text(tr('Porzuć zmiany', 'Discard edits'))),
+                    if (canSave)
+                      FilledButton(
+                          key: const Key('offer-save-exit'),
+                          onPressed: () => Navigator.pop(ctx, 'save'),
+                          child: Text(tr('Zapisz i wyjdź', 'Save and exit'))),
+                  ]));
+      if (!_active || result == null) return;
+      if (result == 'save') {
+        await _storePair(pair);
+        if (!_active || _dirty) return;
+      }
+      if (mounted &&
+          ModalRoute.of(context)?.isCurrent == true &&
+          Navigator.canPop(context)) {
+        Navigator.pop(context);
+      }
+    } finally {
+      _dialogOpen = false;
+    }
+  }
+
+  Future<void> _changeCurrency(String? next) async {
+    if (next == null || next == _currency || !_active || _busy || _dialogOpen) {
+      return;
+    }
+    const amounts = [
+      F.rate,
+      F.extraRate,
+      F.diRate,
+      F.weldRate,
+      F.allowance,
+      F.lodging,
+      F.travel,
+      F.other
+    ];
+    if (_fields.any(
+        (fields) => amounts.any((f) => fields[f]!.text.trim().isNotEmpty))) {
+      _dialogOpen = true;
+      try {
+        final confirmed = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+                    scrollable: true,
+                    insetPadding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 20),
+                    title: Text(tr('Zmienić walutę?', 'Change currency?')),
+                    content: Text(tr(
+                        'Kwoty w obu ofertach pozostaną takie same. Zmienisz tylko oznaczenie z $_currency na $next.',
+                        'Amounts in both offers will stay the same. Only the currency label changes from $_currency to $next.')),
+                    actions: [
+                      TextButton(
+                          key: const Key('offer-currency-cancel'),
+                          onPressed: () => Navigator.pop(ctx, false),
+                          child: Text(tr('Anuluj', 'Cancel'))),
+                      FilledButton(
+                          key: const Key('offer-currency-confirm'),
+                          onPressed: () => Navigator.pop(ctx, true),
+                          child: Text(tr('Zmień na $next', 'Use $next'))),
+                    ]));
+        if (!_active || confirmed != true) return;
+      } finally {
+        _dialogOpen = false;
+      }
+    }
+    _edit(() => _currency = next);
   }
 
   void _edit([VoidCallback? change]) {
@@ -285,11 +388,15 @@ class _EditorState extends State<_Editor> {
                       ? theme.colorScheme.onPrimaryContainer
                       : theme.colorScheme.onSurface)),
           const SizedBox(height: 4),
-          Text(number,
-              style: theme.textTheme.titleLarge?.copyWith(
-                  color: main
-                      ? theme.colorScheme.onPrimaryContainer
-                      : theme.colorScheme.onSurface)),
+          FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: AlignmentDirectional.centerStart,
+              child: Text(number,
+                  maxLines: 1,
+                  style: theme.textTheme.titleLarge?.copyWith(
+                      color: main
+                          ? theme.colorScheme.onPrimaryContainer
+                          : theme.colorScheme.onSurface))),
         ]));
   }
 
@@ -305,7 +412,9 @@ class _EditorState extends State<_Editor> {
             ChoiceChip(
                 label: Text(periodName(p, _en)),
                 selected: _period == p,
-                onSelected: (_) => _edit(() => _period = p)),
+                onSelected: (_) {
+                  if (_period != p) _edit(() => _period = p);
+                }),
         ]),
         Row(children: [
           Expanded(child: Text(tr('Waluta obu ofert', 'Currency for both'))),
@@ -316,9 +425,7 @@ class _EditorState extends State<_Editor> {
                 for (final v in offerCurrencies)
                   DropdownMenuItem(value: v, child: Text(v))
               ],
-              onChanged: (v) {
-                if (v != null) _edit(() => _currency = v);
-              }),
+              onChanged: _changeCurrency),
         ]),
         Text(tr(
             'Wpisz kwoty za taki sam okres, w jednej walucie. Zmiana waluty nie przelicza stawek.',
@@ -337,7 +444,10 @@ class _EditorState extends State<_Editor> {
                 FocusScope.of(context).unfocus();
                 _edit(() {
                   if (m == PayBasis.hourly || o.basis == PayBasis.hourly) {
-                    _fields[i][F.hours]!.clear();
+                    final hours = _fields[i][F.hours]!;
+                    final previous = hours.text;
+                    hours.text = _alternateHours[i];
+                    _alternateHours[i] = previous;
                   }
                   _mode[i] = m;
                   _validate[i] = false;
@@ -503,107 +613,121 @@ class _EditorState extends State<_Editor> {
       tr('Oferta B', 'Offer B'),
       tr('Wynik', 'Result')
     ];
-    return Scaffold(
-        appBar: workshopAppBar(context,
-            feedbackId: 'work_offers',
-            title: Text(tr('Oferty pracy', 'Job offers'))),
-        body: SafeArea(
-            child: WorkspaceBody(
-                maxWidth: 680,
-                child: AbsorbPointer(
-                    absorbing: _busy,
-                    child: SingleChildScrollView(
-                        controller: _scroll,
-                        keyboardDismissBehavior:
-                            ScrollViewKeyboardDismissBehavior.onDrag,
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              if (_busy) const LinearProgressIndicator(),
-                              if (!_busy || _store != null) ...[
-                                Wrap(spacing: 8, runSpacing: 6, children: [
-                                  for (int i = 0; i < 3; i++)
-                                    ChoiceChip(
-                                        key: ValueKey('offer-tab-$i'),
-                                        labelPadding:
-                                            const EdgeInsets.symmetric(
-                                                horizontal: 3),
-                                        label: Text(entries[i]),
-                                        selected: _tab == i,
-                                        showCheckmark: false,
-                                        onSelected: (_) => _go(i)),
-                                ]),
-                                if (_readFailed || _conflict || _damaged) ...[
-                                  const SizedBox(height: 10),
-                                  Text(
-                                      _damaged
-                                          ? tr(
-                                              'Zapis jest uszkodzony. Nie nadpiszemy go. Możesz go usunąć poniżej.',
-                                              'The saved pair is damaged. It will not be overwritten. You can delete it below.')
-                                          : _conflict
+    return PopScope<Object?>(
+        canPop: !_dirty,
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped) _exit();
+        },
+        child: Scaffold(
+            appBar: workshopAppBar(context,
+                feedbackId: 'work_offers',
+                title: Text(tr('Oferty pracy', 'Job offers'))),
+            body: SafeArea(
+                child: WorkspaceBody(
+                    maxWidth: 680,
+                    child: AbsorbPointer(
+                        absorbing: _busy,
+                        child: SingleChildScrollView(
+                            controller: _scroll,
+                            keyboardDismissBehavior:
+                                ScrollViewKeyboardDismissBehavior.onDrag,
+                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  if (_busy) const LinearProgressIndicator(),
+                                  if (!_busy || _store != null) ...[
+                                    Wrap(spacing: 8, runSpacing: 6, children: [
+                                      for (int i = 0; i < 3; i++)
+                                        ChoiceChip(
+                                            key: ValueKey('offer-tab-$i'),
+                                            labelPadding:
+                                                const EdgeInsets.symmetric(
+                                                    horizontal: 3),
+                                            label: Text(entries[i]),
+                                            selected: _tab == i,
+                                            showCheckmark: false,
+                                            onSelected: (_) => _go(i)),
+                                    ]),
+                                    if (_readFailed ||
+                                        _conflict ||
+                                        _damaged) ...[
+                                      const SizedBox(height: 10),
+                                      Text(
+                                          _damaged
                                               ? tr(
-                                                  'Zapis zmienił się w innym oknie. Przed wczytaniem możesz wyeksportować swoje dane.',
-                                                  'Another window changed the saved comparison. Export your edits before reloading.')
-                                              : tr(
-                                                  'Nie udało się odczytać zapisu. Porównanie działa bez zapisu.',
-                                                  'Could not read the saved pair. You can still compare without saving.'),
-                                      style: TextStyle(
-                                          color: theme.colorScheme.error)),
-                                  if (!_damaged)
-                                    OutlinedButton(
-                                        onPressed: () {
-                                          setState(() => _busy = true);
-                                          _load();
-                                        },
-                                        child: Text(_dirty
-                                            ? tr('Wczytaj i porzuć zmiany',
-                                                'Reload and discard edits')
-                                            : tr('Ponów odczyt',
-                                                'Retry loading'))),
-                                ],
-                                if (_notice != null)
-                                  Padding(
-                                      padding: const EdgeInsets.only(top: 10),
-                                      child: Semantics(
-                                          liveRegion: true,
-                                          child: Text(_notice!,
-                                              style:
-                                                  theme.textTheme.titleSmall))),
-                                if (_tab == 2) _results(pair) else _form(_tab),
-                                if (_saved || _dirty || _damaged) ...[
-                                  const SizedBox(height: 10),
-                                  if (!_confirm)
-                                    TextButton(
-                                        key: const Key('offer-clear'),
-                                        onPressed: () =>
-                                            setState(() => _confirm = true),
-                                        child: Text(tr('Wyczyść porównanie',
-                                            'Clear comparison')))
-                                  else ...[
-                                    Text(tr(
-                                        'Usunąć oba formularze i lokalny zapis tej pary?',
-                                        'Clear both forms and this saved comparison?')),
-                                    Wrap(spacing: 12, children: [
-                                      OutlinedButton(
-                                          key: const Key('offer-keep'),
-                                          onPressed: () =>
-                                              setState(() => _confirm = false),
-                                          child: Text(tr('Zachowaj', 'Keep'))),
-                                      TextButton(
-                                          key: const Key('offer-delete'),
-                                          onPressed: () {
-                                            if (_saved || _damaged) {
-                                              _storePair(null);
-                                            } else {
-                                              setState(() => _replace(null));
-                                            }
-                                          },
-                                          child: Text(tr('Usuń', 'Delete'))),
-                                    ])
+                                                  'Zapis jest uszkodzony. Nie nadpiszemy go. Możesz go usunąć poniżej.',
+                                                  'The saved pair is damaged. It will not be overwritten. You can delete it below.')
+                                              : _conflict
+                                                  ? tr(
+                                                      'Zapis zmienił się w innym oknie. Przed wczytaniem możesz wyeksportować swoje dane.',
+                                                      'Another window changed the saved comparison. Export your edits before reloading.')
+                                                  : tr(
+                                                      'Nie udało się odczytać zapisu. Porównanie działa bez zapisu.',
+                                                      'Could not read the saved pair. You can still compare without saving.'),
+                                          style: TextStyle(
+                                              color: theme.colorScheme.error)),
+                                      if (!_damaged)
+                                        OutlinedButton(
+                                            onPressed: () {
+                                              setState(() => _busy = true);
+                                              _load();
+                                            },
+                                            child: Text(_dirty
+                                                ? tr('Wczytaj i porzuć zmiany',
+                                                    'Reload and discard edits')
+                                                : tr('Ponów odczyt',
+                                                    'Retry loading'))),
+                                    ],
+                                    if (_notice != null)
+                                      Padding(
+                                          padding:
+                                              const EdgeInsets.only(top: 10),
+                                          child: Semantics(
+                                              liveRegion: true,
+                                              child: Text(_notice!,
+                                                  style: theme
+                                                      .textTheme.titleSmall))),
+                                    if (_tab == 2)
+                                      _results(pair)
+                                    else
+                                      _form(_tab),
+                                    if (_saved || _dirty || _damaged) ...[
+                                      const SizedBox(height: 10),
+                                      if (!_confirm)
+                                        TextButton(
+                                            key: const Key('offer-clear'),
+                                            onPressed: () =>
+                                                setState(() => _confirm = true),
+                                            child: Text(tr('Wyczyść porównanie',
+                                                'Clear comparison')))
+                                      else ...[
+                                        Text(tr(
+                                            'Usunąć oba formularze i lokalny zapis tej pary?',
+                                            'Clear both forms and this saved comparison?')),
+                                        Wrap(spacing: 12, children: [
+                                          OutlinedButton(
+                                              key: const Key('offer-keep'),
+                                              onPressed: () => setState(
+                                                  () => _confirm = false),
+                                              child:
+                                                  Text(tr('Zachowaj', 'Keep'))),
+                                          TextButton(
+                                              key: const Key('offer-delete'),
+                                              onPressed: () {
+                                                if (_saved || _damaged) {
+                                                  _storePair(null);
+                                                } else {
+                                                  setState(
+                                                      () => _replace(null));
+                                                }
+                                              },
+                                              child:
+                                                  Text(tr('Usuń', 'Delete'))),
+                                        ])
+                                      ]
+                                    ]
                                   ]
-                                ]
-                              ]
-                            ]))))));
+                                ])))))));
   }
 }

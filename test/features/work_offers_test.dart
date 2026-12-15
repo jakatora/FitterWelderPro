@@ -227,4 +227,122 @@ void main() {
         t.widget<TextField>(key('offer-0-country')).controller!.text, isEmpty);
     expect(find.textContaining('Belgia'), findsNothing);
   });
+  test('large DI balances and profile erasure are isolated', () async {
+    final top = WorkOffer(basis: PayBasis.di, values: const {
+      F.diRate: '999999.99',
+      F.diCount: '100000',
+      F.hours: '0.01'
+    });
+    expect(top.total!.balance, 9999999900000);
+    expect(top.total!.hourly, 999999990000000);
+    expect(
+        WorkOffer(
+            basis: PayBasis.di,
+            values: {...top.values, F.diCount: '100000.01'}).total,
+        isNull);
+    await prepare(initial: {OfferStore.key: pair.encode()});
+    final guest = await OwnedPrefs.instance();
+    await seedSignedInAccount();
+    final own = await OwnedPrefs.instance();
+    final current = OfferStore(own);
+    await current.write(pair);
+    await expectLater(
+        OfferStore.clear(guest.owner), throwsA(isA<AccountException>()));
+    expect((await current.load())?.encode(), pair.encode());
+    await OfferStore.clear(own.owner);
+    expect(await current.load(), isNull);
+    expect(guest.getString(OfferStore.key), pair.encode());
+  });
+
+  testWidgets(
+      'separate hours by pay scheme, change currency deliberately and persist DI',
+      (t) async {
+    await prepare(initial: {OfferStore.key: pair.encode()});
+    await show(t);
+    await tap(t, key('offer-tab-0'));
+    Future<void> change() async {
+      await tap(t, key('offer-currency'));
+      await t.tap(find.text('PLN').last);
+      await t.pumpAndSettle();
+    }
+
+    await change();
+    await t.tap(key('offer-currency-cancel'));
+    await t.pumpAndSettle();
+    expect(
+        t.widget<DropdownButton<String>>(key('offer-currency')).value, 'EUR');
+    await change();
+    await t.tap(key('offer-currency-confirm'));
+    await t.pumpAndSettle();
+    expect(
+        t.widget<DropdownButton<String>>(key('offer-currency')).value, 'PLN');
+    await tap(t, key('basis-0-di'));
+    final di = WorkOffer(
+        basis: PayBasis.di,
+        values: const {F.diRate: '35,00', F.diCount: '160,5', F.hours: '140'});
+    await fill(t, 0, [F.hours, F.diCount, F.diRate], di);
+    await tap(t, key('basis-0-hourly'));
+    expect(t.widget<TextField>(key('offer-0-hours')).controller!.text, '160');
+    await tap(t, key('basis-0-di'));
+    expect(t.widget<TextField>(key('offer-0-hours')).controller!.text, '140');
+    await tap(t, key('offer-tab-2'));
+    expect(find.textContaining('+531,50 PLN'), findsOneWidget);
+    await tap(t, key('offer-save'));
+    await tap(t, key('offer-tab-0'));
+    await tap(t, key('basis-0-hourly'));
+    expect(t.widget<TextField>(key('offer-0-rate')).controller!.text, isEmpty);
+    await show(t);
+    expect(find.textContaining('+531,50 PLN'), findsOneWidget);
+    await tap(t, key('offer-tab-0'));
+    expect(find.text('160,5'), findsOneWidget);
+  });
+
+  testWidgets(
+      'back protects partial input, discard preserves disk, save-and-close persists',
+      (t) async {
+    await prepare(initial: {OfferStore.key: pair.encode()});
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(
+            theme: buildAppTheme(),
+            home: Builder(
+                builder: (context) => Scaffold(
+                    body: TextButton(
+                        onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(builder: (_) => page())),
+                        child: const Text('open')))))));
+    await t.pumpAndSettle();
+    Future<void> back() async {
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+    }
+
+    Future<void> open() async {
+      await t.tap(find.text('open'));
+      await t.pumpAndSettle();
+      await tap(t, key('offer-tab-0'));
+    }
+
+    await open();
+    await t.enterText(key('offer-0-hours'), '');
+    await t.pumpAndSettle();
+    await back();
+    expect(key('offer-save-exit'), findsNothing);
+    await t.tap(key('offer-stay'));
+    await t.pumpAndSettle();
+    expect(t.widget<TextField>(key('offer-0-hours')).controller!.text, isEmpty);
+    await back();
+    await t.tap(key('offer-discard'));
+    await t.pumpAndSettle();
+    await open();
+    expect(find.text('160'), findsOneWidget);
+    await t.enterText(key('offer-0-hours'), '170');
+    await t.pumpAndSettle();
+    await back();
+    await t.tap(key('offer-save-exit'));
+    await t.pumpAndSettle();
+    expect(find.text('open'), findsOneWidget);
+    await open();
+    expect(find.text('170'), findsOneWidget);
+  });
 }

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:share_plus/share_plus.dart';
+import '../database/local_record_owner.dart';
 import '../domain/work_offers.dart';
 import 'owned_prefs.dart';
 import 'share_workshop_file.dart';
@@ -27,6 +28,23 @@ class OfferStore {
     _tail = current;
     return result;
   }
+
+  /// Profile erasure also removes malformed comparisons. Serialize with saves.
+  static Future<void> clear(LocalRecordOwner owner) => _queue(() async {
+        owner.requireCurrent();
+        final scoped = await OwnedPrefs.instance(() async => owner);
+        await scoped.reload();
+        owner.requireCurrent();
+        if (!scoped.containsKey(key)) return;
+        if (!await scoped.remove(key)) {
+          throw StateError('Could not clear comparison');
+        }
+        await scoped.reload();
+        owner.requireCurrent();
+        if (scoped.containsKey(key)) {
+          throw StateError('Comparison still present');
+        }
+      });
 
   Future<OfferPair?> load() => _queue(() async {
         await prefs.reload();

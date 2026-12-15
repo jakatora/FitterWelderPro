@@ -17,6 +17,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../widgets/workspace_body.dart';
 import '../services/legacy_voice_data.dart';
 import '../database/local_record_owner.dart';
+import '../services/work_offer_store.dart';
 import '../config/app_links.dart';
 import '../i18n/app_language.dart';
 import '../legal/legal_texts.dart';
@@ -459,8 +460,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
             _DialogSection(
               title: context.tr(pl: 'Na tym urządzeniu', en: 'On this device'),
               body: context.tr(
-                pl: 'Usuniemy imię i nazwisko, zgody czatu i skanera, szkice wpisu i spadku rury, dawną historię i pamięć asystenta, blokady i zgłoszenia, tożsamość spawacza (stempel i e-mail) oraz rejestr uprawnień (certyfikaty, zdjęcia i przypomnienia).',
-                en: 'We will clear your name, rules and scanner consents, post and pipe slope drafts, earlier assistant history and memory, block and report lists, welder identity (stamp and email) and welder qualification register (certificates, photos, reminders).',
+                pl: 'Usuniemy imię i nazwisko, zgody czatu i skanera, szkice wpisu i spadku rury, zapisane porównanie ofert pracy, dawną historię i pamięć asystenta, blokady i zgłoszenia, tożsamość spawacza (stempel i e-mail) oraz rejestr uprawnień (certyfikaty, zdjęcia i przypomnienia).',
+                en: 'We will clear your name, rules and scanner consents, post and pipe slope drafts, the saved job comparison, earlier assistant history and memory, block and report lists, welder identity (stamp and email) and welder qualification register (certificates, photos, reminders).',
               ),
             ),
             _DialogSection(
@@ -814,6 +815,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     try {
       await BoardPostDraft.clear(owner);
       await SlopeDraft.clear(owner);
+      await OfferStore.clear(owner);
       draftCleared = true;
     } catch (_) {}
     final profileCleared = await UserProfileService.instance.clear();
