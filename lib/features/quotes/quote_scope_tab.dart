@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../domain/quotes/quote_calculator.dart';
 import '../../domain/quotes/quote_labels.dart';
+import '../../domain/quotes/quote_rounding.dart';
 import '../../domain/quotes/weld_quote.dart';
 import '../../i18n/app_language.dart';
 import '../../theme/app_theme.dart';
@@ -19,7 +20,7 @@ import 'quote_widgets.dart';
 
 class QuoteScopeTab extends StatelessWidget {
   final WeldQuote quote;
-  final QuoteResult result;
+  final QuoteResult? result;
   final QuoteChanged onChanged;
 
   /// Zmiana liczona od AKTUALNEJ wyceny — dla akcji, które wracają po
@@ -114,7 +115,8 @@ class QuoteScopeTab extends StatelessWidget {
   Future<void> _editExtra(BuildContext context, [QuoteExtra? e]) async {
     final saved = await showOwnerBoundDialog<QuoteExtra>(
       context: context,
-      builder: (_) => _ExtraDialog(extra: e),
+      builder: (_) =>
+          _ExtraDialog(extra: e, quote: quote, checkTotal: result != null),
     );
     if (saved == null) return;
     onUpdate((cur) {
@@ -135,6 +137,9 @@ class QuoteScopeTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
+    final joints = result?.joints ??
+        [for (final j in quote.joints) computeJoint(quote, j)];
+    final invalid = joints.where((j) => !j.isValid).length;
     return ListView(
       padding: EdgeInsets.fromLTRB(
           16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -154,7 +159,7 @@ class QuoteScopeTab extends StatelessWidget {
                   child: Text(
                     [
                       en ? quote.material.labelEn : quote.material.labelPl,
-                      if (result.joints.any((r) => r.scheme != quote.scheme))
+                      if (joints.any((r) => r.scheme != quote.scheme))
                         context.tr(
                             pl: 'Domyślnie ${quote.scheme.label}',
                             en: 'Default ${quote.scheme.label}')
@@ -177,14 +182,14 @@ class QuoteScopeTab extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
-        if (result.invalidJointCount > 0)
+        if (invalid > 0)
           QuoteNotice(
             adaptToDark: true,
             color: context.calcFail,
             icon: Icons.error_outline,
             text: context.tr(
-                pl: 'Pozycje z błędem (${result.invalidJointCount}) nie są liczone — popraw je.',
-                en: 'Items with errors (${result.invalidJointCount}) are not counted — fix them.'),
+                pl: 'Pozycje z błędem ($invalid) nie są liczone — popraw je.',
+                en: 'Items with errors ($invalid) are not counted — fix them.'),
           ),
         if (quote.joints.isEmpty)
           Padding(
@@ -206,7 +211,7 @@ class QuoteScopeTab extends StatelessWidget {
             key: ValueKey('joint-${j.id}'),
             index: i,
             joint: j,
-            result: result.joints.length > i ? result.joints[i] : null,
+            result: joints.length > i ? joints[i] : null,
             onEdit: () => _editJoint(context, j),
             onDuplicate: () => _duplicate(j),
             onDelete: () => _removeJoint(context, j),
@@ -233,8 +238,8 @@ class QuoteScopeTab extends StatelessWidget {
           onPressed: () => _import(context),
           icon: const Icon(Icons.move_to_inbox_outlined),
           label: Text(context.tr(
-              pl: 'Importuj spoiny (skan ISO, dziennik)',
-              en: 'Import welds (ISO scan, journal)')),
+              pl: 'Importuj spoiny (ISO, CUT, dziennik)',
+              en: 'Import welds (ISO, CUT, journal)')),
         ),
         const SizedBox(height: 20),
         QuoteSection(
@@ -254,24 +259,34 @@ class QuoteScopeTab extends StatelessWidget {
                 title: Text(e.description.trim().isEmpty
                     ? context.tr(pl: '(bez opisu)', en: '(no description)')
                     : e.description),
-                subtitle: Text(
-                  '${formatQuoteInput(e.quantity, en: en)} ${e.unit} × ${formatQuoteInput(e.unitPrice, en: en, minDecimals: 2)} zł'
-                  '${e.withMarkup ? '' : context.tr(pl: '  ·  bez narzutu', en: '  ·  no markup')}',
-                  style: TextStyle(fontSize: 12, color: context.calcTextMut),
-                ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                        formatPln(quote.rounding.cost(e.quantity, e.unitPrice),
-                            english: en),
-                        style: const TextStyle(fontWeight: FontWeight.w700)),
-                    IconButton(
-                      tooltip: context.tr(pl: 'Usuń', en: 'Delete'),
-                      icon: const Icon(Icons.close, size: 20),
-                      onPressed: () => _removeExtra(e),
+                      '${formatQuoteInput(e.quantity, en: en)} ${e.unit} × ${formatQuoteInput(e.unitPrice, en: en, minDecimals: 2)} zł'
+                      '${e.withMarkup ? '' : context.tr(pl: '  ·  bez narzutu', en: '  ·  no markup')}',
+                      style:
+                          TextStyle(fontSize: 12, color: context.calcTextMut),
                     ),
+                    if (_extraCost(quote, e) case final amount?)
+                      FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(formatPln(amount, english: en),
+                              style: TextStyle(
+                                  color: context.calcText,
+                                  fontWeight: FontWeight.w700)))
+                    else
+                      Text(
+                          context.tr(
+                              pl: 'Kwota poza zakresem',
+                              en: 'Amount out of range'),
+                          style: TextStyle(color: context.calcFail)),
                   ],
+                ),
+                trailing: IconButton(
+                  tooltip: context.tr(pl: 'Usuń', en: 'Delete'),
+                  icon: const Icon(Icons.close, size: 20),
+                  onPressed: () => _removeExtra(e),
                 ),
               ),
             OutlinedButton.icon(
@@ -416,9 +431,20 @@ class _JointCard extends StatelessWidget {
   }
 }
 
+int? _extraCost(WeldQuote quote, QuoteExtra extra) {
+  try {
+    return quote.rounding.cost(extra.quantity, extra.unitPrice, checked: true);
+  } on QuoteAmountOverflow {
+    return null;
+  }
+}
+
 class _ExtraDialog extends StatefulWidget {
   final QuoteExtra? extra;
-  const _ExtraDialog({this.extra});
+  final WeldQuote quote;
+  final bool checkTotal;
+  const _ExtraDialog(
+      {this.extra, required this.quote, required this.checkTotal});
 
   @override
   State<_ExtraDialog> createState() => _ExtraDialogState();
@@ -448,82 +474,140 @@ class _ExtraDialogState extends State<_ExtraDialog> {
   double? get _qtyV => parseDecimal(_qty.text);
   double? get _priceV => parseDecimal(_price.text);
 
-  bool get _ok =>
-      _desc.text.trim().isNotEmpty && (_qtyV ?? -1) >= 0 && _priceV != null;
+  // With a damaged legacy quote, allow correcting one item at a time.
+  late final _otherItemsFit = tryComputeQuote(widget.quote.copyWith(extras: [
+        for (final other in widget.quote.extras)
+          if (other.id != _e.id) other,
+      ])) !=
+      null;
+
+  (double?, double?, bool)? _lastInput;
+  bool _lastOverflow = false;
+  bool get _invalidAmount {
+    final input = (_qtyV, _priceV, _markup);
+    if (_lastInput != input) {
+      _lastOverflow = _overflow;
+      _lastInput = input;
+    }
+    return _lastOverflow;
+  }
+
+  bool get _overflow {
+    if (_qtyV == null || _priceV == null) return false;
+    final next =
+        _e.copyWith(quantity: _qtyV, unitPrice: _priceV, withMarkup: _markup);
+    final quote = widget.quote;
+    if (_extraCost(quote, next) == null) return true;
+    if (!widget.checkTotal && !_otherItemsFit) {
+      return tryComputeQuote(
+              quote.copyWith(joints: const [], extras: [next])) ==
+          null;
+    }
+    return tryComputeQuote(quote.copyWith(extras: [
+          for (final other in quote.extras)
+            if (other.id != next.id) other,
+          next,
+        ])) ==
+        null;
+  }
 
   @override
   Widget build(BuildContext context) {
+    final overflow = _invalidAmount;
+    final canSave = !overflow &&
+        _desc.text.trim().isNotEmpty &&
+        (_qtyV ?? -1) >= 0 &&
+        _priceV != null;
     InputDecoration dec(String l, {String? suffix}) => InputDecoration(
         labelText: l,
-        suffixText: suffix,
+        suffixText: suffix == null ? null : ' $suffix',
         isDense: true,
         border: const OutlineInputBorder());
     return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      scrollable: true,
+      titleTextStyle: Theme.of(context)
+          .textTheme
+          .titleLarge
+          ?.copyWith(fontSize: 19, fontWeight: FontWeight.w700),
       title: Text(widget.extra == null
           ? context.tr(pl: 'Pozycja dodatkowa', en: 'Additional item')
           : context.tr(pl: 'Edycja pozycji', en: 'Edit item')),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              key: const ValueKey('extra-desc'),
-              controller: _desc,
-              autofocus: widget.extra == null,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: dec(context.tr(pl: 'Opis', en: 'Description')),
-              onChanged: (_) => setState(() {}),
-            ),
-            const SizedBox(height: 10),
-            Row(children: [
-              Expanded(
-                child: TextField(
-                  key: const ValueKey('extra-qty'),
-                  controller: _qty,
-                  keyboardType: numberKeyboard(),
-                  inputFormatters: numberInputFormatters(),
-                  decoration: dec(context.tr(pl: 'Ilość', en: 'Qty')),
-                  onChanged: (_) => setState(() {}),
-                ),
-              ),
-              const SizedBox(width: 8),
-              SizedBox(
-                width: 90,
-                child: TextField(
-                  controller: _unit,
-                  decoration: dec(context.tr(pl: 'Jedn.', en: 'Unit')),
-                ),
-              ),
-            ]),
-            const SizedBox(height: 10),
-            TextField(
-              key: const ValueKey('extra-price'),
-              controller: _price,
-              keyboardType: numberKeyboard(),
-              inputFormatters: numberInputFormatters(),
-              decoration: dec(
-                  context.tr(pl: 'Cena jedn. netto', en: 'Unit price net'),
-                  suffix: 'zł'),
-              onChanged: (_) => setState(() {}),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              value: _markup,
-              onChanged: (v) => setState(() => _markup = v),
-              title: Text(context.tr(
-                  pl: 'Doliczaj narzut i zysk',
-                  en: 'Apply overhead and profit')),
-              subtitle: Text(
-                context.tr(
-                    pl: 'Wyłącz dla kosztów przenoszonych 1:1 (np. opłaty, '
-                        'które klient zwraca bez marży).',
-                    en: 'Turn off for pass-through costs (e.g. fees the client '
-                        'refunds without margin).'),
-                style: TextStyle(fontSize: 12, color: context.calcTextMut),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            key: const ValueKey('extra-desc'),
+            controller: _desc,
+            autofocus: widget.extra == null,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: dec(context.tr(pl: 'Opis', en: 'Description')),
+            onChanged: (_) => setState(() {}),
+          ),
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(
+              child: TextField(
+                key: const ValueKey('extra-qty'),
+                controller: _qty,
+                minLines: 1,
+                maxLines: 2,
+                textInputAction: TextInputAction.done,
+                keyboardType: numberKeyboard(),
+                inputFormatters: numberInputFormatters(),
+                decoration: dec(context.tr(pl: 'Ilość', en: 'Qty')),
+                onChanged: (_) => setState(() {}),
               ),
             ),
-          ],
-        ),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 90,
+              child: TextField(
+                controller: _unit,
+                decoration: dec(context.tr(pl: 'Jedn.', en: 'Unit')),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 10),
+          TextField(
+            key: const ValueKey('extra-price'),
+            controller: _price,
+            minLines: 1,
+            maxLines: 2,
+            textInputAction: TextInputAction.done,
+            keyboardType: numberKeyboard(),
+            inputFormatters: numberInputFormatters(),
+            decoration: dec(
+                context.tr(pl: 'Cena jedn. netto', en: 'Unit price net'),
+                suffix: 'zł'),
+            onChanged: (_) => setState(() {}),
+          ),
+          if (overflow)
+            Padding(
+              padding: const EdgeInsets.only(top: 20),
+              child: Text(
+                  context.tr(
+                      pl: 'Kwota poza zakresem. Sprawdź ilość i cenę.',
+                      en: 'Amount out of range. Check quantity and price.'),
+                  style: TextStyle(
+                      color: context.calcFail, fontWeight: FontWeight.w600)),
+            ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _markup,
+            onChanged: (v) => setState(() => _markup = v),
+            title: Text(context.tr(
+                pl: 'Doliczaj narzut i zysk', en: 'Apply overhead and profit')),
+            subtitle: Text(
+              context.tr(
+                  pl: 'Wyłącz dla kosztów przenoszonych 1:1 (np. opłaty, '
+                      'które klient zwraca bez marży).',
+                  en: 'Turn off for pass-through costs (e.g. fees the client '
+                      'refunds without margin).'),
+              style: TextStyle(fontSize: 12, color: context.calcTextMut),
+            ),
+          ),
+        ],
       ),
       actions: [
         TextButton(
@@ -532,7 +616,7 @@ class _ExtraDialogState extends State<_ExtraDialog> {
         ),
         FilledButton(
           key: const ValueKey('extra-save'),
-          onPressed: _ok
+          onPressed: canSave
               ? () => Navigator.pop(
                     context,
                     _e.copyWith(

@@ -52,7 +52,7 @@ class _QuoteList extends StatefulWidget {
   State<_QuoteList> createState() => _QuoteListPageState();
 }
 
-typedef _QuoteTotals = ({int netGrosze, int weldCount});
+typedef _QuoteTotals = ({int? netGrosze, int weldCount});
 
 class _QuoteListPageState extends State<_QuoteList> {
   void _onStoreChanged() {
@@ -97,9 +97,9 @@ class _QuoteListPageState extends State<_QuoteList> {
       if (!mounted || revision != _loadRevision) return;
       final totals = <String, _QuoteTotals>{};
       for (final quote in quotes) {
-        final cost = computeQuote(quote);
+        final cost = tryComputeQuote(quote);
         totals[quote.id] =
-            (netGrosze: cost.netGrosze, weldCount: cost.weldCount);
+            (netGrosze: cost?.netGrosze, weldCount: cost?.weldCount ?? 0);
       }
       setState(() {
         _settings = settings;
@@ -228,6 +228,7 @@ class _QuoteListPageState extends State<_QuoteList> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
+        persist: false,
         content: Text(context.tr(
             pl: 'Wycena przeniesiona do kosza.',
             en: 'Quote moved to the bin.')),
@@ -278,9 +279,13 @@ class _QuoteListPageState extends State<_QuoteList> {
     final counted = filtering
         ? visible
         : visible.where((q) => q.status == QuoteStatus.accepted);
-    final net =
-        counted.fold<int>(0, (sum, q) => sum + _totals[q.id]!.netGrosze);
-    final amount = formatPln(net, english: en);
+    final amounts = counted.map((q) => _totals[q.id]!.netGrosze);
+    final incomplete = amounts.contains(null);
+    final totalColor = incomplete ? context.calcFail : context.calcPass;
+    final net = amounts
+        .whereType<int>()
+        .fold<BigInt>(BigInt.zero, (sum, v) => sum + BigInt.from(v));
+    final amount = formatPlnTotal(net, english: en);
     return Scaffold(
       appBar: workshopAppBar(
         context,
@@ -451,31 +456,38 @@ class _QuoteListPageState extends State<_QuoteList> {
                           margin: const EdgeInsets.only(bottom: 12),
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: context.calcPass.withValues(alpha: 0.08),
+                            color: totalColor.withValues(alpha: 0.08),
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
-                                color:
-                                    context.calcPass.withValues(alpha: 0.35)),
+                                color: totalColor.withValues(alpha: 0.35)),
                           ),
                           child: Row(
                             children: [
                               Icon(
-                                  filtering
-                                      ? Icons.filter_alt_outlined
-                                      : Icons.handshake_outlined,
-                                  color: context.calcPass),
+                                  incomplete
+                                      ? Icons.error_outline
+                                      : filtering
+                                          ? Icons.filter_alt_outlined
+                                          : Icons.handshake_outlined,
+                                  color: totalColor),
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
-                                  filtering
+                                  incomplete
                                       ? context.tr(
                                           pl:
-                                              'Wyświetlono ${visible.length} z ${_all.length} · $amount netto',
+                                              'Suma niedostępna. Sprawdź kwoty wycen.',
                                           en:
-                                              'Showing ${visible.length} of ${_all.length} · $amount net')
-                                      : context.tr(
-                                          pl: 'Przyjęte: ${counted.length} · $amount netto',
-                                          en: 'Accepted: ${counted.length} · $amount net'),
+                                              'Total unavailable. Check quote amounts.')
+                                      : filtering
+                                          ? context.tr(
+                                              pl:
+                                                  'Wyświetlono ${visible.length} z ${_all.length} · $amount netto',
+                                              en:
+                                                  'Showing ${visible.length} of ${_all.length} · $amount net')
+                                          : context.tr(
+                                              pl: 'Przyjęte: ${counted.length} · $amount netto',
+                                              en: 'Accepted: ${counted.length} · $amount net'),
                                   key: const ValueKey('quote-subtotal'),
                                   style: const TextStyle(
                                       fontWeight: FontWeight.w700),
@@ -617,12 +629,18 @@ class _QuoteCard extends StatelessWidget {
                                 fontSize: 13, color: context.calcTextSec)),
                       const SizedBox(height: 6),
                       Text(
-                        '${formatPln(r.netGrosze, english: en)} ${context.tr(pl: 'netto', en: 'net')}'
-                        '  ·  ${r.weldCount} ${context.tr(pl: 'spoin', en: 'welds')}'
-                        '  ·  $date',
+                        r.netGrosze == null
+                            ? context.tr(
+                                pl: 'Sprawdź kwotę · $date',
+                                en: 'Check amount · $date')
+                            : '${formatPln(r.netGrosze!, english: en)} ${context.tr(pl: 'netto', en: 'net')}'
+                                '  ·  ${r.weldCount} ${context.tr(pl: 'spoin', en: 'welds')}'
+                                '  ·  $date',
                         style: TextStyle(
                           fontSize: 13,
-                          color: context.calcText,
+                          color: r.netGrosze == null
+                              ? context.calcFail
+                              : context.calcText,
                           fontWeight: FontWeight.w600,
                           fontFeatures: [FontFeature.tabularFigures()],
                         ),

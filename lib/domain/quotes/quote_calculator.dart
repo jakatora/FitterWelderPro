@@ -478,6 +478,16 @@ JointResult computeJoint(WeldQuote quote, QuoteJoint j) {
   );
 }
 
+/// The editor can still show the source data for an old invalid quote.
+/// Persistence and export deliberately use computeQuote, which fails closed.
+QuoteResult? tryComputeQuote(WeldQuote quote) {
+  try {
+    return computeQuote(quote);
+  } on QuoteAmountOverflow {
+    return null;
+  }
+}
+
 /// Liczy całą wycenę.
 QuoteResult computeQuote(WeldQuote quote) {
   final rates = quote.rates;
@@ -501,10 +511,15 @@ QuoteResult computeQuote(WeldQuote quote) {
     weldCount += r.joint.count;
   }
 
+  int cost(double quantity, double price) =>
+      quote.rounding.cost(quantity, price, checked: true);
+  int percent(int cents, double pct) =>
+      quote.rounding.percent(cents, pct, checked: true);
+
   // ── Koszty bezpośrednie, grosze ──────────────────────────────────────────
   final fillerCosts = <QuoteProcess, int>{
     for (final e in byProcess.entries)
-      e.key: quote.rounding.cost(e.value.fillerKg, rates.fillerPriceOf(e.key)),
+      e.key: cost(e.value.fillerKg, rates.fillerPriceOf(e.key)),
   };
   var shieldGas = 0;
   for (final kind in QuoteGasKind.values) {
@@ -512,7 +527,7 @@ QuoteResult computeQuote(WeldQuote quote) {
     final m3 = byProcess.entries
         .where((e) => e.key.gasKind == kind)
         .fold(0.0, (s, e) => s + e.value.shieldGasL / 1000);
-    shieldGas += quote.rounding.cost(m3, rates.shieldGasPrice(kind));
+    shieldGas = addQuoteCents(shieldGas, cost(m3, rates.shieldGasPrice(kind)));
   }
   final energyKWh = byProcess.values.fold(0.0, (s, u) => s + u.energyKWh);
   final fluxKg = byProcess.values.fold(0.0, (s, u) => s + u.fluxKg);
@@ -530,38 +545,37 @@ QuoteResult computeQuote(WeldQuote quote) {
             divisor)
         .toInt();
     ndtJoints[m] = n;
-    ndtCosts[m] = quote.rounding.cost(n.toDouble(), r.pricePerJoint);
+    ndtCosts[m] = cost(n.toDouble(), r.pricePerJoint);
   }
 
   var extrasMarkup = 0, passThrough = 0;
   for (final e in quote.extras) {
-    final g = quote.rounding.cost(e.quantity, e.unitPrice);
+    final g = cost(e.quantity, e.unitPrice);
     if (e.withMarkup) {
-      extrasMarkup += g;
+      extrasMarkup = addQuoteCents(extrasMarkup, g);
     } else {
-      passThrough += g;
+      passThrough = addQuoteCents(passThrough, g);
     }
   }
 
   final costs = <QuoteCostKind, int>{
-    QuoteCostKind.weldLabour: quote.rounding.cost(weldHours, rates.welderRate),
-    QuoteCostKind.prepLabour: quote.rounding.cost(prepHours, rates.fitterRate),
-    QuoteCostKind.filler: fillerCosts.values.fold(0, (s, v) => s + v),
+    QuoteCostKind.weldLabour: cost(weldHours, rates.welderRate),
+    QuoteCostKind.prepLabour: cost(prepHours, rates.fitterRate),
+    QuoteCostKind.filler: fillerCosts.values.fold<int>(0, addQuoteCents),
     QuoteCostKind.shieldGas: shieldGas,
-    QuoteCostKind.purgeGas:
-        quote.rounding.cost(purgeL / 1000, rates.purgeGasPrice),
-    QuoteCostKind.flux: quote.rounding.cost(fluxKg, rates.fluxPrice),
-    QuoteCostKind.energy:
-        quote.rounding.cost(energyKWh, rates.electricityPrice),
-    QuoteCostKind.ndt: ndtCosts.values.fold(0, (s, v) => s + v),
+    QuoteCostKind.purgeGas: cost(purgeL / 1000, rates.purgeGasPrice),
+    QuoteCostKind.flux: cost(fluxKg, rates.fluxPrice),
+    QuoteCostKind.energy: cost(energyKWh, rates.electricityPrice),
+    QuoteCostKind.ndt: ndtCosts.values.fold<int>(0, addQuoteCents),
     QuoteCostKind.extras: extrasMarkup,
   };
 
-  final direct = costs.values.fold(0, (s, v) => s + v);
-  final overhead = quote.rounding.percent(direct, rates.overheadPct);
-  final margin = quote.rounding.percent(direct + overhead, rates.marginPct);
-  final net = direct + overhead + margin + passThrough;
-  final vat = quote.rounding.percent(net, rates.vat.rate * 100);
+  final direct = costs.values.fold<int>(0, addQuoteCents);
+  final overhead = percent(direct, rates.overheadPct);
+  final subtotal = addQuoteCents(direct, overhead);
+  final margin = percent(subtotal, rates.marginPct);
+  final net = addQuoteCents(addQuoteCents(subtotal, margin), passThrough);
+  final vat = percent(net, rates.vat.rate * 100);
 
   return QuoteResult(
     joints: joints,
@@ -583,21 +597,25 @@ QuoteResult computeQuote(WeldQuote quote) {
     passThroughGrosze: passThrough,
     netGrosze: net,
     vatGrosze: vat,
-    grossGrosze: net + vat,
-    marketNetGrosze: rates.marketDiRate > 0 && di > 0
-        ? quote.rounding.cost(di, rates.marketDiRate)
-        : 0,
+    grossGrosze: addQuoteCents(net, vat),
+    marketNetGrosze:
+        rates.marketDiRate > 0 && di > 0 ? cost(di, rates.marketDiRate) : 0,
     crew: quote.crew,
   );
 }
 
 /// Kwota w groszach jako „12 345,67 zł" (spacja nierozdzielająca między
 /// tysiącami, przecinek dziesiętny — zapis polski).
-String formatPln(int grosze, {bool withUnit = true, bool english = false}) {
-  final neg = grosze < 0;
+String formatPln(int grosze, {bool withUnit = true, bool english = false}) =>
+    formatPlnTotal(BigInt.from(grosze), withUnit: withUnit, english: english);
+
+/// A group of valid quotes may exceed the integer range of a single quote.
+String formatPlnTotal(BigInt grosze,
+    {bool withUnit = true, bool english = false}) {
+  final neg = grosze.isNegative;
   final abs = grosze.abs();
-  final zl = abs ~/ 100;
-  final gr = abs % 100;
+  final zl = abs ~/ BigInt.from(100);
+  final gr = abs % BigInt.from(100);
   final digits = zl.toString();
   final buf = StringBuffer();
   for (var i = 0; i < digits.length; i++) {

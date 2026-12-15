@@ -98,8 +98,8 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
         TextEditingController(text: _input(_j.wallMm > 0 ? _j.wallMm : null));
     _throat = TextEditingController(
         text: _input(_j.throatMm > 0 ? _j.throatMm : null));
-    _length = TextEditingController(
-        text: _input(_j.lengthM > 0 ? _j.lengthM : null));
+    _length =
+        TextEditingController(text: _input(_j.lengthM > 0 ? _j.lengthM : null));
     _count = TextEditingController(text: '${_j.count}');
     _angle = TextEditingController(text: _input(_j.angleDeg));
     _rootFace = TextEditingController(text: _input(_j.rootFaceMm));
@@ -286,7 +286,7 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
           labelText: label,
           suffixText: unit,
           helperText: helper,
-          helperMaxLines: 3,
+          helperMaxLines: 6,
           isDense: true,
           border: const OutlineInputBorder(),
         ),
@@ -680,7 +680,18 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
           key: const ValueKey('scheme'),
           initialValue: _j.scheme?.code ?? '',
           isExpanded: true,
+          itemHeight: null,
+          selectedItemBuilder: (_) => [
+            for (final scheme in [widget.quote.scheme, ...kCommonSchemes])
+              Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(scheme.label)),
+          ],
           decoration: InputDecoration(
+            helperText: _j.scheme == null
+                ? context.tr(pl: 'Metoda z wyceny', en: 'From the quote')
+                : null,
+            helperMaxLines: 2,
             labelText: context.tr(pl: 'Metoda spawania', en: 'Welding method'),
             isDense: true,
             border: const OutlineInputBorder(),
@@ -709,13 +720,11 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
         const SizedBox(height: 12),
         _numField(
           _prep,
-          context.tr(pl: 'Przygotowanie 1 spoiny', en: 'Prep per weld'),
+          context.tr(pl: 'Przygotowanie', en: 'Prep per weld'),
           unit: 'min',
           helper: context.tr(
-              pl: 'Fazowanie, ustawienie, sczepianie. Puste = automatycznie: '
-                  '${numText(auto, decimals: 0)} min',
-              en: 'Bevelling, fit-up, tacking. Empty = automatic: '
-                  '${numText(auto, decimals: 0)} min'),
+              pl: 'Na spoinę z fazowaniem i sczepianiem. Domyślnie ${numText(auto, decimals: 0)} min.',
+              en: 'Per weld including fit-up, bevels and tacks. Default ${numText(auto, decimals: 0)} min.'),
           onChanged: (v) => _update(_j.copyWith(prepMinutes: () => v)),
         ),
         const SizedBox(height: 12),
@@ -724,8 +733,7 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
           controller: _label,
           maxLength: 80,
           decoration: InputDecoration(
-            labelText: context.tr(
-                pl: 'Opis (opcjonalnie)', en: 'Description (optional)'),
+            labelText: context.tr(pl: 'Opis (opcja)', en: 'Note (optional)'),
             hintText: context.tr(
                 pl: 'Np. kolektor, prefabrykacja', en: 'E.g. header, prefab'),
             isDense: true,
@@ -736,7 +744,7 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
     );
   }
 
-  Widget _preview(bool en) {
+  Widget _preview(bool en, QuoteResult? alone) {
     final problems = _j.problems;
     if (problems.isNotEmpty) {
       return QuoteNotice(
@@ -748,12 +756,16 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
     }
     final q = widget.quote;
     final r = computeJoint(q, _j);
-    // Koszt pozycji z narzutem i zyskiem, bez NDT i pozycji dodatkowych.
-    final alone = computeQuote(q.copyWith(
-      joints: [_j],
-      extras: const [],
-      rates: q.rates.copyWith(ndt: const {}),
-    ));
+    if (alone == null) {
+      return QuoteNotice(
+        adaptToDark: true,
+        color: context.calcFail,
+        icon: Icons.error_outline,
+        text: context.tr(
+            pl: 'Kwota poza zakresem. Sprawdź wymiary, liczbę spoin i stawki.',
+            en: 'Amount out of range. Check dimensions, weld count and rates.'),
+      );
+    }
     final n = _j.count;
     return QuoteSection(
       adaptToDark: true,
@@ -810,6 +822,15 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
     final editing = widget.joint != null;
+    // Koszt pozycji z narzutem i zyskiem, bez NDT i pozycji dodatkowych.
+    final alone = !_j.isValid
+        ? null
+        : tryComputeQuote(widget.quote.copyWith(
+            joints: [_j],
+            extras: const [],
+            rates: widget.quote.rates.copyWith(ndt: const {}),
+          ));
+
     return Scaffold(
       appBar: workshopAppBar(
         context,
@@ -831,7 +852,7 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
           _groove(en),
           _countAndPosition(en),
           _processAndPrep(en),
-          _preview(en),
+          _preview(en, alone),
           const SizedBox(height: 4),
           FilledButton.icon(
             key: const ValueKey('save-joint'),
@@ -840,7 +861,7 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
               backgroundColor: kArc,
               foregroundColor: kOnArc,
             ),
-            onPressed: _j.isValid ? _save : null,
+            onPressed: alone != null ? _save : null,
             icon: const Icon(Icons.check),
             label: Text(
               editing

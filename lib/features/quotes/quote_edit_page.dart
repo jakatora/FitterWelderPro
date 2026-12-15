@@ -190,11 +190,15 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
       builder: (d) => AlertDialog(
         title: Text(context.tr(
             pl: 'Wycena nie została zapisana', en: 'The quote was not saved')),
-        content: Text(context.tr(
-            pl: 'Zapis do pamięci telefonu się nie udał. Wyjście teraz '
-                'oznacza utratę ostatnich zmian.',
-            en: 'Saving to the phone failed. Leaving now loses the latest '
-                'changes.')),
+        content: Text(tryComputeQuote(_q) == null
+            ? context.tr(
+                pl: 'Kwota poza zakresem. Wróć i popraw wycenę lub wyjdź bez zapisywania zmian.',
+                en: 'Amount out of range. Go back to correct the quote or leave without saving changes.')
+            : context.tr(
+                pl: 'Zapis do pamięci telefonu się nie udał. Wyjście teraz '
+                    'oznacza utratę ostatnich zmian.',
+                en: 'Saving to the phone failed. Leaving now loses the latest '
+                    'changes.')),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(d, false),
@@ -216,7 +220,7 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
   @override
   Widget build(BuildContext context) {
     final snapshot = _q;
-    final result = computeQuote(snapshot);
+    final result = tryComputeQuote(snapshot);
     final scrollTabs = MediaQuery.sizeOf(context).width <
         360 * MediaQuery.textScalerOf(context).scale(14) / 14;
     return PopScope(
@@ -329,6 +333,32 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
                   ),
                 ],
               )
+            else if (result == null)
+              ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  QuoteNotice(
+                    adaptToDark: true,
+                    color: context.calcFail,
+                    icon: Icons.error_outline,
+                    text: context.tr(
+                      pl: 'Kwota poza zakresem. Sprawdź ilości i ceny, w tym pozycje dodatkowe. Do czasu poprawy zapis i eksport są niedostępne.',
+                      en: 'Amount out of range. Check quantities and prices, including additional items. Correct the quote to save or export.',
+                    ),
+                  ),
+                  FilledButton(
+                    onPressed: () => _tabs.animateTo(1),
+                    child: Text(
+                        context.tr(pl: 'Sprawdź pozycje', en: 'Check items')),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    onPressed: () => _tabs.animateTo(2),
+                    child: Text(
+                        context.tr(pl: 'Sprawdź stawki', en: 'Check rates')),
+                  ),
+                ],
+              )
             else if (_invalidValidity || _invalidCrew)
               ListView(
                 padding: const EdgeInsets.all(16),
@@ -381,6 +411,7 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
         bottomNavigationBar: _tabs.index == 3
             ? null
             : _TotalBar(
+                outOfRange: result == null,
                 result: _costDrafts.hasErrors ? null : result,
                 onTap: () => _tabs.animateTo(3)),
       ),
@@ -391,7 +422,9 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
 class _TotalBar extends StatelessWidget {
   final QuoteResult? result;
   final VoidCallback onTap;
-  const _TotalBar({required this.result, required this.onTap});
+  final bool outOfRange;
+  const _TotalBar(
+      {required this.result, required this.onTap, required this.outOfRange});
 
   @override
   Widget build(BuildContext context) {
@@ -406,7 +439,9 @@ class _TotalBar extends StatelessWidget {
               key: const ValueKey('quote-total-bar'),
               onTap: onTap,
               leading: Icon(Icons.error_outline, color: context.calcFail),
-              title: Text(context.tr(pl: 'Sprawdź koszty', en: 'Check costs')),
+              title: Text(outOfRange
+                  ? context.tr(pl: 'Sprawdź kwotę', en: 'Check amount')
+                  : context.tr(pl: 'Sprawdź koszty', en: 'Check costs')),
               trailing: const Icon(Icons.chevron_right),
             )),
       );
