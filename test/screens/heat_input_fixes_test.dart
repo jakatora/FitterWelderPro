@@ -298,7 +298,14 @@ void main() {
       // ASME B36.10M DN200 Sch 80: 12,70 mm.
       expect(tester.widget<TextField>(_field('Thickness')).controller!.text,
           '12.7');
-      expect(find.textContaining('t = 13 mm'), findsOneWidget);
+      expect(find.textContaining('t = 12.7 mm'), findsOneWidget);
+      await _enter(tester, 'Thickness', '10.5');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('DN200 · Sch 80'), findsNothing);
+      expect(tester.widget<TextField>(_field('Thickness')).controller!.text, '10.5');
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.containsKey('heat_input_pipe_dn'), isFalse);
+      expect(prefs.containsKey('heat_input_pipe_sch'), isFalse);
     });
 
     testWidgets('wybór gatunku nie wpisuje „typowego” zakresu jako WPS',
@@ -440,5 +447,62 @@ void main() {
       expect(tester.widget<TextField>(_field(eta)).controller!.text, isEmpty);
       expect(find.textContaining('Arc efficiency SMAW: 80%'), findsOneWidget);
     });
+  });
+
+  testWidgets('po błędzie udostępnia bieżące dane i werdykt WPS', (tester) async {
+    await _pump(tester);
+    final traces = <String>[];
+    await tester.pumpWidget(AppLanguageScope(
+      controller: AppLanguageController(AppLanguage.en),
+      child: MaterialApp(home: HeatInputScreen(shareText: (trace, subject) async {
+        traces.add(trace);
+        if (traces.length == 1) throw StateError('offline');
+      })),
+    ));
+    await tester.pumpAndSettle();
+    await _enter(tester, 'Max', '0.60');
+    await tester.tap(find.byTooltip('Share result'));
+    await tester.pumpAndSettle();
+    expect(traces.single, contains('Within WPS range'));
+    await _enter(tester, 'Current', '200');
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(traces, hasLength(2));
+    expect(traces.last, contains('1.06 kJ/mm'));
+    expect(traces.last, contains('200 A'));
+    expect(traces.last, contains('OUT of WPS range'));
+    expect(traces.last, isNot(contains('0.58 kJ/mm')));
+  });
+
+  testWidgets('dokładna η i granice dotyczą bieżącego procesu', (tester) async {
+    await _pump(tester);
+    const eta = 'η from WPS (optional)';
+    await _enter(tester, eta, '0.815');
+    await _enter(tester, 'Max', '0.60');
+    expect(find.textContaining('η from WPS: 0.815'), findsOneWidget);
+    await tester.tap(find.text('GTAW'));
+    await tester.pumpAndSettle();
+    for (final label in [eta, 'Max']) {
+      expect(tester.widget<TextField>(_field(label)).controller!.text, isEmpty);
+    }
+    expect(find.textContaining('Enter the WPS range'), findsOneWidget);
+  });
+
+  testWidgets('zła chemia albo zerowa grubość nie dają oceny CE', (tester) async {
+    await _pump(tester);
+    await tester.tap(find.widgetWithText(Tab, 'Preheat / CE'));
+    await tester.pumpAndSettle();
+    final warning = find.byKey(const ValueKey('heat-chem-error'));
+    for (final c in ['',',','-0.1','100']) {
+      await _enter(tester, 'C', c);
+      expect(warning, findsOneWidget, reason: c);
+      expect(find.text('Carbon Equivalent (CE)'), findsNothing);
+    }
+    await _enter(tester, 'C', '0.20');
+    expect(warning, findsNothing);
+    expect(find.text('Carbon Equivalent (CE)'), findsOneWidget);
+    await _enter(tester, 'Thickness', '0');
+    expect(warning, findsOneWidget);
+    expect(find.text('Carbon Equivalent (CE)'), findsNothing);
   });
 }

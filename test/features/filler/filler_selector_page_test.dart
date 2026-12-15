@@ -2,6 +2,7 @@
 // zakładka rozcieńczenia, wersja EN i wąski telefon przy dużej czcionce.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -111,8 +112,7 @@ void main() {
         findsOneWidget);
   });
 
-  testWidgets('P91 + P91 → B9 / CrMo91 i PWHT w ostrzeżeniach',
-      (tester) async {
+  testWidgets('P91 + P91 → B9 / CrMo91 i PWHT w ostrzeżeniach', (tester) async {
     await _pump(tester);
     await _pickMaterial(tester, 'a', 'p91');
     await _pickMaterial(tester, 'b', 'p91');
@@ -123,8 +123,8 @@ void main() {
 
     // FCAW do P91 — aplikacja nie podaje, odsyła do WPS.
     await _process(tester, 'fcaw');
-    expect(find.byKey(const ValueKey('filler-process-missing')),
-        findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('filler-process-missing')), findsOneWidget);
     expect(find.byKey(const ValueKey('filler-result')), findsNothing);
   });
 
@@ -145,7 +145,8 @@ void main() {
 
     expect(find.text('ER4043'), findsOneWidget);
     expect(find.text('ER5356'), findsOneWidget);
-    expect(find.textContaining('Mniejsza skłonność do pęknięć'), findsOneWidget);
+    expect(
+        find.textContaining('Mniejsza skłonność do pęknięć'), findsOneWidget);
   });
 
   testWidgets('EN: same screen in English', (tester) async {
@@ -208,8 +209,8 @@ void main() {
     final results = find.byKey(const ValueKey('dilution-results'));
     // Spoiwo: 24,8 / 14,4; stopiwo: 20,2475 → 20,2 i 12,4725 → 12,5.
     for (final v in ['24,8', '14,4', '20,2', '12,5']) {
-      expect(find.descendant(of: results, matching: find.text(v)),
-          findsOneWidget,
+      expect(
+          find.descendant(of: results, matching: find.text(v)), findsOneWidget,
           reason: v);
     }
     expect(find.textContaining('nie rysuje granic obszarów'), findsOneWidget);
@@ -225,7 +226,8 @@ void main() {
     await tester.enterText(d, '130');
     await tester.pumpAndSettle();
     expect(find.text('0–100'), findsOneWidget);
-    expect(find.textContaining('Stopiwo: wpisz Cr i Ni'), findsOneWidget);
+    expect(find.textContaining('Wpisz rozcieńczenie od 0 do 100%'),
+        findsOneWidget);
   });
 
   testWidgets('wąski telefon, czcionka 1,3 — bez przepełnień w obu zakładkach',
@@ -250,5 +252,84 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     }
+  });
+
+  group('Skład i udziały', () {
+    Finder field(String name) => find.byKey(ValueKey('dilution-$name'));
+
+    Future<void> put(WidgetTester tester, String name, String value) async {
+      await tester.enterText(field(name), value);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> start(WidgetTester tester) async {
+      await _pump(tester);
+      await tester.tap(find.text('Rozcieńczenie'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+        'kopiuje A do pustego B, udział i dokładne Cr_eq / Ni_eq do schowka',
+        (tester) async {
+      await start(tester);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      String? text;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          text = call.arguments['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(() =>
+          messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      await put(tester, 'a-c', '0,1');
+      await put(tester, 'a-cr', '18');
+      await put(tester, 'a-ni', '8');
+      await tester.tap(field('same'));
+      await tester.pumpAndSettle();
+      expect(field('same'), findsNothing);
+      expect(tester.widget<TextField>(field('b-c')).controller!.text, '0,1');
+      await put(tester, 'a-c', '0,105');
+      await put(tester, 'filler-cr', '23');
+      await put(tester, 'filler-ni', '13');
+      await put(tester, 'percent', '30');
+      await tester.tap(field('copy'));
+      await tester.pumpAndSettle();
+      expect(text, contains('A 15% · B 15% · Spoiwo 70%'));
+      expect(text, contains('Stopiwo · Cr_eq 21,5 · Ni_eq 12,4225'));
+    });
+
+    testWidgets('D=0 wymaga tylko spoiwa, D=100 i s=100 tylko A',
+        (tester) async {
+      await start(tester);
+      await put(tester, 'filler-cr', '23');
+      await put(tester, 'filler-ni', '13');
+      await put(tester, 'percent', '0');
+      expect(find.text('A 0% · B 0% · Spoiwo 100%'), findsOneWidget);
+      await put(tester, 'filler-cr', '');
+      await put(tester, 'filler-ni', '');
+      await put(tester, 'percent', '100');
+      await put(tester, 'share-a', '100');
+      await put(tester, 'a-cr', '0');
+      await put(tester, 'a-ni', '0');
+      expect(find.text('A 100% · B 0% · Spoiwo 0%'), findsOneWidget);
+      expect(field('copy'), findsOneWidget);
+    });
+
+    testWidgets('nie liczy z uszkodzonej wartości ani z sumy > 100%',
+        (tester) async {
+      await start(tester);
+      await put(tester, 'filler-cr', '23');
+      await put(tester, 'filler-ni', '13');
+      await put(tester, 'percent', '0');
+      await put(tester, 'filler-c', ',');
+      expect(field('copy'), findsNothing);
+      expect(find.textContaining('Popraw Spoiwo (C)'), findsOneWidget);
+      await put(tester, 'filler-c', '65');
+      expect(field('copy'), findsNothing);
+      expect(find.textContaining('przekracza 100%'), findsOneWidget);
+      await put(tester, 'filler-c', '');
+      expect(field('copy'), findsOneWidget);
+    });
   });
 }

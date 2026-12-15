@@ -46,22 +46,29 @@ import '../widgets/field_caption.dart';
 // sprawności procesu), Seferian [C] z grubością, typowa max temperatura
 // międzyściegowa i ostrzeżenie CE ≥ 0.45.
 
-const _kBg = Color(0xFFF6F9F7);
-const _kCard = Color(0xFFFFFFFF);
-const _kBorder = Color(0xFFD8E3DD);
-const _kAccent = Color(0xFF9D3030);
-const _kTextSec = Color(0xFF41594F);
-const _kTextMut = kTextMut; // token motywu (kontrast ≥ 4,5:1)
-const _kGold = Color(0xFF75561A);
-const _kGreen = Color(0xFF256949);
-const _kOrange = Color(0xFF09695E);
+extension _HeatColors on BuildContext {
+  ColorScheme? get _dark =>
+      Theme.of(this).brightness == Brightness.dark ? Theme.of(this).colorScheme : null;
+  Color get _kBg => _dark?.surface ?? const Color(0xFFF6F9F7);
+  Color get _kCard => _dark?.surfaceContainerLow ?? const Color(0xFFFFFFFF);
+  Color get _kBorder => _dark?.outlineVariant ?? const Color(0xFFD8E3DD);
+  Color get _kAccent => _dark?.error ?? const Color(0xFF9D3030);
+  Color get _kText => _dark?.onSurface ?? const Color(0xFF203039);
+  Color get _kTextSec => _dark?.onSurfaceVariant ?? const Color(0xFF41594F);
+  Color get _kTextMut => _dark?.onSurfaceVariant ?? kTextMut;
+  Color get _kGold => _dark == null ? const Color(0xFF75561A) : const Color(0xFFFFD18B);
+  Color get _kGreen => _dark == null ? const Color(0xFF256949) : const Color(0xFF89DCB1);
+  Color get _kOrange => _dark == null ? const Color(0xFF09695E) : const Color(0xFFFFB484);
+}
 
 class HeatInputScreen extends StatefulWidget {
   /// Source of the "Wybierz WPS" list; `null` = the WPS library
   /// (`WpsDao().listAll()`). Tests pass a list in memory.
   final WpsLoader? wpsLoader;
 
-  const HeatInputScreen({super.key, this.wpsLoader});
+  final Future<void> Function(String text, String subject)? shareText;
+
+  const HeatInputScreen({super.key, this.wpsLoader, this.shareText});
 
   @override
   State<HeatInputScreen> createState() => _HeatInputScreenState();
@@ -115,11 +122,19 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   late final AccountService _account;
   late int _accountRevision;
 
+  bool _sharing = false;
+  int _pipeRevision = 0;
+
   void _onAccountChanged() {
     final next = _account.sessionRevision;
     if (next == _accountRevision) return;
     _accountRevision = next;
-    if (mounted) setState(_clearWpsRange);
+    if (mounted) {
+      setState(() {
+        _clearWpsRange();
+        _etaCtrl.clear();
+      });
+    }
   }
 
   void _clearWpsRange() {
@@ -135,6 +150,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
     final hadRange = _wpsMinCtrl.text.isNotEmpty || _wpsMaxCtrl.text.isNotEmpty;
     setState(() {
       _clearWpsRange();
+      _etaCtrl.clear();
       _standard = next;
     });
     if (hadRange) {
@@ -231,9 +247,11 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   // P2-05: restore the last DN/SCH the welder picked so they don't re-tap
   // through 18 sizes every shift.
   Future<void> _restorePipeSize() async {
+    final revision = _pipeRevision;
     try {
       final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
+      if (revision != _pipeRevision) return;
       final dn = prefs.getInt(_kPrefsDn);
       final sch = prefs.getString(_kPrefsSch);
       if (dn == null || sch == null) return;
@@ -273,6 +291,9 @@ class _HeatInputScreenState extends State<HeatInputScreen>
     if (wall == null) return;
     final od = row.od;
     final prevThickness = _thicknessCtrl.text;
+    final previousDn = _selectedDn;
+    final previousSch = _selectedSch;
+    final revision = ++_pipeRevision;
     final wallText = _fmtWall(wall);
     setState(() {
       _selectedDn = dn;
@@ -285,7 +306,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
     });
     if (persist) {
       _persistPipeSize(dn, sch);
-      if (prevThickness != wallText) {
+      if (prevThickness != wallText || previousDn != dn || previousSch != sch) {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(SnackBar(
@@ -297,7 +318,13 @@ class _HeatInputScreenState extends State<HeatInputScreen>
             action: SnackBarAction(
               label: context.tr(pl: 'Cofnij', en: 'Undo'),
               onPressed: () {
-                if (!mounted) return;
+                if (!mounted || revision != _pipeRevision) return;
+                if (previousDn != null && previousSch != null) {
+                  _applyPipeSize(dn: previousDn, sch: previousSch, persist:false);
+                  _persistPipeSize(previousDn, previousSch);
+                } else {
+                  _clearPipeSize();
+                }
                 setState(() => _thicknessCtrl.text = prevThickness);
               },
             ),
@@ -315,7 +342,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   Future<void> _openPipeSizePicker() async {
     final picked = await showModalBottomSheet<({int dn, String sch})>(
       context: context,
-      backgroundColor: _kCard,
+      backgroundColor: context._kCard,
       isScrollControlled: true,
       showDragHandle: true,
       shape: const RoundedRectangleBorder(
@@ -332,23 +359,31 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   }
 
   void _clearPipeSize() {
+    _pipeRevision++;
     setState(() {
       _selectedDn = null;
       _selectedSch = null;
       _hintOdMm = null;
       _hintWallMm = null;
     });
-    // Best-effort wipe of the persisted pick.
-    SharedPreferences.getInstance().then((p) {
-      p.remove(_kPrefsDn);
-      p.remove(_kPrefsSch);
-    }).catchError((e) {
+    _forgetPipe();
+  }
+
+  Future<void> _forgetPipe() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_kPrefsDn);
+      await prefs.remove(_kPrefsSch);
+    } catch (e) {
       debugPrint('[heat_input] clear pipe size failed: $e');
-    });
+    }
   }
 
   /// Wyczyść — wipes all inputs + chip back to factory defaults. P1-04.
   void _resetAll() {
+    _pipeRevision++;
+    _forgetPipe();
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
     setState(() {
       _voltsCtrl.text = '22';
       _ampsCtrl.text = '110';
@@ -408,6 +443,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
       final max = _wpsMaxKjMm = w.heatInputMaxKjMm;
       _wpsMinCtrl.text = min == null ? '' : _fmtWps(min * _unit.factor);
       _wpsMaxCtrl.text = max == null ? '' : _fmtWps(max * _unit.factor);
+      _etaCtrl.clear();
       _standard = w.heatInputMethod;
       _wpsSource = w;
     });
@@ -526,7 +562,32 @@ class _HeatInputScreenState extends State<HeatInputScreen>
         cu: _parse(_cuCtrl),
       );
 
-  _PreheatView _preheatView() {
+  List<(String, TextEditingController)> get _chemistryFields => [
+    ('C', _cCtrl), ('Mn', _mnCtrl), ('Cr', _crCtrl), ('Mo', _moCtrl),
+    ('V', _vCtrl), ('Ni', _niCtrl), ('Cu', _cuCtrl),
+  ];
+
+  String? get _chemistryError {
+    final t=_parseOptional(_thicknessCtrl);
+    if(t==null || !t.isFinite || t<=0) {
+      return context.tr(pl:'Podaj grubość większą od 0 mm.',en:'Enter a thickness greater than 0 mm.');
+    }
+    var total=0.0;
+    for (final (label, field) in _chemistryFields) {
+      final value=_parseOptional(field);
+      if(value==null || !value.isFinite || value<0 || value>100){
+        return context.tr(pl:'Uzupełnij $label w zakresie 0–100%. Wpisz 0, jeśli pierwiastek nie występuje.',en:'Enter $label from 0 to 100%. Enter 0 if absent.');
+      }
+      total+=value;
+    }
+    if(total>100+1e-9) {
+      return context.tr(pl:'Suma składników przekracza 100%.',en:'Composition exceeds 100% in total.');
+    }
+    return null;
+  }
+
+  _PreheatView? _preheatView() {
+    if(_chemistryError!=null) return null;
     final ce = _ce;
     final t = _parse(_thicknessCtrl);
     final stainless = isStainlessComposition(cr: _parse(_crCtrl));
@@ -676,9 +737,9 @@ class _HeatInputScreenState extends State<HeatInputScreen>
     return DefaultTabController(
       length: 2,
       child: Scaffold(
-        backgroundColor: _kBg,
+        backgroundColor: context._kBg,
         appBar: workshopAppBar(context,
-          backgroundColor: _kCard,
+          backgroundColor: context._kCard,
           // Ta sama nazwa co kafel w menu SPAWACZ. Bez znaczka „PRO" —
           // narzędzie jest darmowe, a płatne rzeczy są ukryte całkowicie.
           title: Text(
@@ -693,7 +754,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
               tooltip: context.tr(pl: 'Udostępnij wynik', en: 'Share result'),
               icon: const Icon(Icons.ios_share),
               constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              onPressed: () => _shareTrace(hi, preheat),
+              onPressed: _sharing || (hi == null && preheat == null) ? null : _shareTrace,
             ),
             // P1-04: Wyczyść — resets all controllers + clears material chip.
             IconButton(
@@ -708,12 +769,18 @@ class _HeatInputScreenState extends State<HeatInputScreen>
           ],
           bottom: TabBar(
             controller: _tabs,
-            isScrollable: compactTabs,
-            tabAlignment: compactTabs ? TabAlignment.start : TabAlignment.fill,
-            indicatorColor: _kAccent,
+            labelPadding: compactTabs ? const EdgeInsets.symmetric(horizontal: 4) : null,
+            textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.4),
+            indicatorColor: context._kAccent,
             tabs: [
-              Tab(text: context.tr(pl: 'Energia liniowa', en: 'Heat input')),
-              Tab(text: context.tr(pl: 'Podgrzewanie / CE', en: 'Preheat / CE')),
+              for (final name in [
+                context.tr(pl: 'Energia liniowa', en: 'Heat input'),
+                context.tr(pl: 'Podgrzewanie / CE', en: 'Preheat / CE'),
+              ])
+                if (compactTabs)
+                  Tab(height: 60, child: Text(name, textAlign: TextAlign.center, maxLines: 2, style: const TextStyle(fontSize: 13)))
+                else
+                  Tab(text: name),
             ],
           ),
         ),
@@ -730,6 +797,11 @@ class _HeatInputScreenState extends State<HeatInputScreen>
 
   /// Which η the result used — process η (EN 1011-1), η typed from the WPS,
   /// or none (ASME IX). Never prints NaN for a mistyped η.
+  String get _etaLabel {
+    final rounded = _eta.toStringAsFixed(2);
+    return _eta == double.tryParse(rounded) ? rounded : _fmtWps(_eta);
+  }
+
   String _efficiencyNote(bool asme) {
     if (asme) {
       return context.tr(
@@ -744,7 +816,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
       );
     }
     if (_etaOverride != null) {
-      final k = _eta.toStringAsFixed(2);
+      final k = _etaLabel;
       final p = _processEta.toStringAsFixed(2);
       return context.tr(
         pl: 'η z WPS: $k (EN 1011-1 dla $_process: $p)',
@@ -799,7 +871,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
       );
 
   // ─── Tab 1: Heat input ──────────────────────────────────────────────────
-  Widget _heatInputTab(
+  ({String text, Color color, IconData icon, String? documentNote}) _rangeNote(
       double? hi, double? wpsMin, double? wpsMax, WpsRangeVerdict verdict) {
     // The WPS range is a hard boundary: in range = green, outside = red.
     // No verdict (neutral colour) until the welder enters the range.
@@ -818,35 +890,35 @@ class _HeatInputScreenState extends State<HeatInputScreen>
     };
     switch (verdict) {
       case WpsRangeVerdict.notSet when hi == null:
-        okColour = _kTextMut;
+        okColour = context._kTextMut;
         icon = Icons.block;
         verdictText = context.tr(
           pl: 'Brak wyniku — popraw dane (η z WPS 0–1, prędkość > 0).',
           en: 'No result — fix the inputs (η from WPS 0–1, travel speed > 0).',
         );
       case WpsRangeVerdict.notSet:
-        okColour = _kOrange;
+        okColour = context._kOrange;
         icon = Icons.info_outline;
         verdictText = context.tr(
           pl: 'Wpisz zakres z WPS, aby porównać (min i/lub max).',
           en: 'Enter the WPS range to compare (min and/or max).',
         );
       case WpsRangeVerdict.invalidRange:
-        okColour = _kGold;
+        okColour = context._kGold;
         icon = Icons.help_outline;
         verdictText = context.tr(
           pl: 'Sprawdź zakres WPS — wpisz poprawne granice, min ≤ max i max > 0.',
           en: 'Check the WPS range — enter valid limits with min ≤ max and max > 0.',
         );
       case WpsRangeVerdict.inRange when documentNote != null:
-        okColour = _kGold;
+        okColour = context._kGold;
         icon = Icons.info_outline;
         verdictText = context.tr(
           pl: 'Energia w granicach dokumentu ($range). $documentNote',
           en: 'Energy is within the document limits ($range). $documentNote',
         );
       case WpsRangeVerdict.inRange:
-        okColour = _kGreen;
+        okColour = context._kGreen;
         icon = Icons.check_circle_outline;
         verdictText = context.tr(
           pl: 'W zakresie WPS ($range)',
@@ -854,7 +926,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
         );
       case WpsRangeVerdict.belowMin:
       case WpsRangeVerdict.aboveMax:
-        okColour = _kAccent;
+        okColour = context._kAccent;
         icon = Icons.warning_amber_outlined;
         final above = verdict == WpsRangeVerdict.aboveMax;
         final limit = above ? wpsMax! : wpsMin!;
@@ -866,6 +938,12 @@ class _HeatInputScreenState extends State<HeatInputScreen>
           en: 'OUT of WPS range ($range) — adjust parameters$comparison',
         );
     }
+    return (text:verdictText,color:okColour,icon:icon,documentNote:documentNote);
+  }
+
+  Widget _heatInputTab(
+      double? hi, double? wpsMin, double? wpsMax, WpsRangeVerdict verdict) {
+    final (:icon, :documentNote, text:verdictText, color:okColour)=_rangeNote(hi,wpsMin,wpsMax,verdict);
     final asme = _standard == HeatInputStandard.asmeIx;
     return ListView(
       padding: const EdgeInsets.all(12),
@@ -886,6 +964,12 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                     _applyDefaultParams(v);
                   }
                   _etaCtrl.clear();
+                  if (_wpsMinKjMm != null || _wpsMaxKjMm != null) {
+                    _clearWpsRange();
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.tr(
+                      pl: 'Zmieniono proces. Sprawdź zakres nowej WPS.',
+                      en: 'Process changed. Check the new WPS limits.'))));
+                  }
                   _process = v;
                 }),
               ),
@@ -896,6 +980,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                       ctrl: _voltsCtrl,
                       suffix: 'V',
                       rejectNegative: true,
+                      rejectZero: true,
                       onChanged: () => setState(() {}),
                     ),
                 right: _NumField(
@@ -903,6 +988,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                       ctrl: _ampsCtrl,
                       suffix: 'A',
                       rejectNegative: true,
+                      rejectZero: true,
                       onChanged: () => setState(() {}),
                     ),
               ),
@@ -922,7 +1008,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                   pl: 'Albo z pomiaru: długość ściegu i czas jarzenia łuku',
                   en: 'Or from a measurement: bead length and arc time',
                 ),
-                style: const TextStyle(fontSize: 11, color: _kTextSec),
+                style: TextStyle(fontSize: 11, color: context._kTextSec),
               ),
               const SizedBox(height: 6),
               FieldPair(
@@ -932,6 +1018,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                       ctrl: _beadLenCtrl,
                       suffix: 'mm',
                       rejectNegative: true,
+                      rejectZero: true,
                       onChanged: () => setState(() {}),
                     ),
                 right: _NumField(
@@ -939,6 +1026,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                       ctrl: _arcTimeCtrl,
                       suffix: 's',
                       rejectNegative: true,
+                      rejectZero: true,
                       onChanged: () => setState(() {}),
                     ),
               ),
@@ -999,8 +1087,8 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                         pl: 'EN 1011-1 / EN ISO 15614-1: Q = η × U × I × 60 / (v × 1000) [kJ/mm] (η wg procesu).',
                         en: 'EN 1011-1 / EN ISO 15614-1: Q = η × U × I × 60 / (v × 1000) [kJ/mm] (η by process).',
                       ),
-                style: const TextStyle(
-                    fontSize: 11, color: _kTextSec, height: 1.4),
+                style: TextStyle(
+                    fontSize: 11, color: context._kTextSec, height: 1.4),
               ),
               // η z WPS — tylko EN 1011-1 (ASME IX liczy bez η).
               if (!asme) ...[
@@ -1066,6 +1154,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                       ctrl: _wpsMaxCtrl,
                       suffix: _unit.label,
                       rejectNegative: true,
+                      rejectZero: true,
                       onChanged: () => setState(() {
                         _wpsMaxKjMm = _readWpsBound(_wpsMaxCtrl);
                         _wpsSource = null;
@@ -1091,14 +1180,14 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                       pl: 'Zakres i norma liczenia z ${_wpsSource!.displayName}.',
                       en: 'Range and standard from ${_wpsSource!.displayName}.',
                     ),
-                    style: const TextStyle(
-                        fontSize: 11, color: _kTextSec, height: 1.4),
+                    style: TextStyle(
+                        fontSize: 11, color: context._kTextSec, height: 1.4),
                   ),
                 ),
               if (documentNote != null && verdict != WpsRangeVerdict.inRange)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
-                  child: Text(documentNote, style: const TextStyle(color: _kTextSec)),
+                  child: Text(documentNote, style: TextStyle(color: context._kTextSec)),
                 ),
             ],
           ),
@@ -1136,7 +1225,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: _kTextSec,
+                      color: context._kTextSec,
                       letterSpacing: 0.8,
                     ),
                   ),
@@ -1167,9 +1256,9 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                   ),
                   Text(
                     _unit.label,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 16,
-                      color: _kTextSec,
+                      color: context._kTextSec,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -1180,7 +1269,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                 verdictText,
                 style: TextStyle(
                   color:
-                      verdict == WpsRangeVerdict.notSet ? _kTextSec : okColour,
+                      verdict == WpsRangeVerdict.notSet ? context._kTextSec : okColour,
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
                 ),
@@ -1189,15 +1278,15 @@ class _HeatInputScreenState extends State<HeatInputScreen>
               Text(
                 _efficiencyNote(asme),
                 style: TextStyle(
-                  color: !asme && !_etaOverrideValid ? _kAccent : _kTextMut,
+                  color: !asme && !_etaOverrideValid ? context._kAccent : context._kTextMut,
                   fontSize: 11,
                 ),
               ),
               const SizedBox(height: 4),
               Text(
                 _disclaimer,
-                style: const TextStyle(
-                    color: _kTextMut,
+                style: TextStyle(
+                    color: context._kTextMut,
                     fontSize: 11,
                     fontStyle: FontStyle.italic),
               ),
@@ -1208,7 +1297,14 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                     : () {
                         copyToClipboard(
                           context,
-                          '${_formatResult(hi)} ${_unit.label} ($_process, ${asme ? 'ASME IX' : 'EN 1011-1'})',
+                          [
+                            '${_formatResult(hi)} ${_unit.label} ($_process, ${asme ? 'ASME IX' : 'EN 1011-1'})',
+                            '${_voltsCtrl.text} V · ${_ampsCtrl.text} A · ${_travelCtrl.text} mm/min',
+                            _efficiencyNote(asme),
+                            verdictText,
+                            if(documentNote!=null && verdict!=WpsRangeVerdict.inRange) documentNote,
+                            _disclaimer,
+                          ].join('\n'),
                           label: 'HI',
                         );
                       },
@@ -1242,10 +1338,10 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   }
 
   // ─── Tab 2: Preheat / CE ────────────────────────────────────────────────
-  Widget _preheatTab(_PreheatView p) {
+  Widget _preheatTab(_PreheatView? p) {
     final isPl = context.language == AppLanguage.pl;
-    final severity = p.ceMethods ? _bandColor(p.rule.band) : _kTextSec;
-    final tLabel = p.thicknessMm > 0 ? p.thicknessMm.toStringAsFixed(0) : '—';
+    final severity = p != null && p.ceMethods ? _bandColor(p.rule.band) : context._kTextSec;
+    final tLabel = p != null ? _fmtWps(p.thicknessMm) : '—';
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
@@ -1259,8 +1355,8 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                   pl: 'Wybierz gatunek — chemia uzupełni się sama (typowa, nie z atestu).',
                   en: 'Pick a grade — chemistry auto-fills (typical, not from the MTR).',
                 ),
-                style: const TextStyle(
-                    fontSize: 11, color: _kTextMut, height: 1.4),
+                style: TextStyle(
+                    fontSize: 11, color: context._kTextMut, height: 1.4),
               ),
               const SizedBox(height: 8),
               Wrap(
@@ -1294,18 +1390,14 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                     ),
                 ],
               ),
-              // P2-05: DN/SCH picker sits BELOW the material chip strip.
-              // heat_input has no OD/wall input fields, so the resolved
-              // values are surfaced as a read-only hint chip; this still
-              // gives the welder a sanity check for HI / preheat decisions
-              // (thicker wall → more conservative preheat).
+              // Picking DN / SCH fills the thickness used in preheat calculations.
               const SizedBox(height: 10),
               Row(
                 children: [
                   Expanded(
                     child: OutlinedButton.icon(
                       onPressed: _openPipeSizePicker,
-                      icon: const Text('📋', style: TextStyle(fontSize: 14)),
+                      icon: const Icon(Icons.straighten_outlined, size: 20),
                       label: Text(
                         _selectedDn == null
                             ? context.tr(
@@ -1319,8 +1411,8 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                         style: const TextStyle(fontSize: 12),
                       ),
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: _kTextSec,
-                        side: BorderSide(color: _kBorder),
+                        foregroundColor: context._kTextSec,
+                        side: BorderSide(color: context._kBorder),
                         minimumSize: const Size(0, 48),
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         shape: RoundedRectangleBorder(
@@ -1337,7 +1429,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                         en: 'Clear pipe size',
                       ),
                       icon: const Icon(Icons.close, size: 18),
-                      color: _kTextMut,
+                      color: context._kTextMut,
                       constraints:
                           const BoxConstraints(minWidth: 48, minHeight: 48),
                       onPressed: _clearPipeSize,
@@ -1351,13 +1443,13 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                   padding:
                       const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   decoration: BoxDecoration(
-                    color: _kBg,
+                    color: context._kBg,
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: _kBorder.withValues(alpha: 0.8)),
+                    border: Border.all(color: context._kBorder.withValues(alpha: 0.8)),
                   ),
                   child: Row(
                     children: [
-                      Icon(Icons.info_outline, size: 14, color: _kTextMut),
+                      Icon(Icons.info_outline, size: 14, color: context._kTextMut),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -1369,9 +1461,9 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                                 'wall ${_hintWallMm!.toStringAsFixed(2)} mm '
                                 '(ASME B36.10/19)',
                           ),
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 11,
-                            color: _kTextSec,
+                            color: context._kTextSec,
                             height: 1.4,
                           ),
                         ),
@@ -1386,9 +1478,9 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                   padding:
                       const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   decoration: BoxDecoration(
-                    color: _kOrange.withValues(alpha: 0.10),
+                    color: context._kOrange.withValues(alpha: 0.10),
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: _kOrange.withValues(alpha: 0.3)),
+                    border: Border.all(color: context._kOrange.withValues(alpha: 0.3)),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1398,7 +1490,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
-                          color: _kOrange,
+                          color: context._kOrange,
                         ),
                       ),
                       const SizedBox(height: 3),
@@ -1407,9 +1499,9 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                           pl: 'Praktyka WPS (orientacyjnie): ${_material!.practicePl}',
                           en: 'WPS practice (indicative): ${_material!.practiceEn}',
                         ),
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 11,
-                          color: _kTextSec,
+                          color: context._kTextSec,
                           height: 1.4,
                         ),
                       ),
@@ -1419,9 +1511,9 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                           pl: 'Typowe okno HI w WPS: ${_material!.hiMin.toStringAsFixed(1)}–${_material!.hiMax.toStringAsFixed(1)} kJ/mm (informacyjnie — porównuj z własnym WPS).',
                           en: 'Typical WPS HI window: ${_material!.hiMin.toStringAsFixed(1)}–${_material!.hiMax.toStringAsFixed(1)} kJ/mm (for reference — compare with your own WPS).',
                         ),
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 10,
-                          color: _kTextMut,
+                          color: context._kTextMut,
                           height: 1.4,
                         ),
                       ),
@@ -1430,9 +1522,9 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                         const SizedBox(height: 3),
                         Text(
                           isPl ? _material!.notesPl : _material!.notesEn,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 10,
-                            color: _kTextMut,
+                            color: context._kTextMut,
                             fontStyle: FontStyle.italic,
                             height: 1.4,
                           ),
@@ -1446,7 +1538,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Icon(Icons.bolt_outlined, size: 14, color: _kGold),
+                            Icon(Icons.bolt_outlined, size: 14, color: context._kGold),
                             const SizedBox(width: 4),
                             Expanded(
                               child: Text(
@@ -1454,9 +1546,9 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                                   pl: 'Stosuj materiały dodatkowe niskowodorowe właściwe dla gatunku (wg WPS) — P-No ${_material!.pNo}.',
                                   en: 'Use low-hydrogen consumables matching the grade (per WPS) — P-No ${_material!.pNo}.',
                                 ),
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 10,
-                                  color: _kGold,
+                                  color: context._kGold,
                                   fontWeight: FontWeight.w700,
                                   height: 1.4,
                                 ),
@@ -1478,74 +1570,51 @@ class _HeatInputScreenState extends State<HeatInputScreen>
               context.tr(pl: 'Skład chemiczny (% wt)', en: 'Chemistry (% wt)'),
           child: Column(
             children: [
-              Row(
-                children: [
-                  Expanded(
+              LayoutBuilder(builder: (context, constraints) {
+                final w = constraints.maxWidth;
+                final scale = MediaQuery.textScalerOf(context).scale(1);
+                final columns = w >= 280 * scale ? 3 : w >= 150 * scale ? 2 : 1;
+                final width = (w - (columns - 1) * 8) / columns;
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 10,
+                  children: [
+                    for (final (label, ctrl) in _chemistryFields)
+                      SizedBox(
+                        width: width,
+                        child: _NumField(
+                          label: label,
+                          ctrl: ctrl,
+                          rejectNegative: true,
+                          maxValue: 100,
+                          onChanged: () => setState(() {}),
+                        ),
+                      ),
+                    SizedBox(
+                      width: columns == 3 ? 2 * width + 8 : width,
                       child: _NumField(
-                          label: 'C',
-                          ctrl: _cCtrl,
-                          onChanged: () => setState(() {}))),
-                  const SizedBox(width: 8),
-                  Expanded(
-                      child: _NumField(
-                          label: 'Mn',
-                          ctrl: _mnCtrl,
-                          onChanged: () => setState(() {}))),
-                  const SizedBox(width: 8),
-                  Expanded(
-                      child: _NumField(
-                          label: 'Cr',
-                          ctrl: _crCtrl,
-                          onChanged: () => setState(() {}))),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                      child: _NumField(
-                          label: 'Mo',
-                          ctrl: _moCtrl,
-                          onChanged: () => setState(() {}))),
-                  const SizedBox(width: 8),
-                  Expanded(
-                      child: _NumField(
-                          label: 'V',
-                          ctrl: _vCtrl,
-                          onChanged: () => setState(() {}))),
-                  const SizedBox(width: 8),
-                  Expanded(
-                      child: _NumField(
-                          label: 'Ni',
-                          ctrl: _niCtrl,
-                          onChanged: () => setState(() {}))),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                      child: _NumField(
-                          label: 'Cu',
-                          ctrl: _cuCtrl,
-                          onChanged: () => setState(() {}))),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    flex: 2,
-                    child: _NumField(
-                      label: context.tr(pl: 'Grubość', en: 'Thickness'),
-                      ctrl: _thicknessCtrl,
-                      suffix: 'mm',
-                      rejectNegative: true,
-                      onChanged: () => setState(() {}),
+                        label: context.tr(pl: 'Grubość', en: 'Thickness'),
+                        ctrl: _thicknessCtrl,
+                        suffix: 'mm',
+                        rejectNegative: true,
+                        rejectZero: true,
+                        onChanged: () {
+                          if (_selectedDn != null) {
+                            _clearPipeSize();
+                          } else {
+                            _pipeRevision++;
+                            setState(() {});
+                          }
+                        },
+                      ),
                     ),
-                  ),
-                ],
-              ),
+                  ],
+                );
+              }),
               const SizedBox(height: 8),
               Text(
                 'CE_IIW = C + Mn/6 + (Cr+Mo+V)/5 + (Ni+Cu)/15',
-                style: const TextStyle(color: _kTextMut, fontSize: 11),
+                style: TextStyle(color: context._kTextMut, fontSize: 11),
               ),
             ],
           ),
@@ -1553,6 +1622,9 @@ class _HeatInputScreenState extends State<HeatInputScreen>
 
         const SizedBox(height: 14),
 
+        if (p == null)
+          _InfoCard(key:const ValueKey('heat-chem-error'),icon:Icons.warning_amber_outlined,text:_chemistryError!)
+        else ...[
         // CE Result + Preheat methods
         Container(
           padding: const EdgeInsets.all(16),
@@ -1581,10 +1653,10 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                     context.tr(
                         pl: 'Równoważnik węgla (CE)',
                         en: 'Carbon Equivalent (CE)'),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: _kTextSec,
+                      color: context._kTextSec,
                       letterSpacing: 0.8,
                     ),
                   )),
@@ -1602,14 +1674,15 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                     ),
                     triggerMode: TooltipTriggerMode.tap,
                     showDuration: const Duration(seconds: 8),
-                    textStyle: const TextStyle(
-                        fontSize: 11, color: Colors.white, height: 1.4),
+                    textStyle: TextStyle(
+                        fontSize: 11, color: Theme.of(context).colorScheme.onInverseSurface, height: 1.4),
+                    decoration: BoxDecoration(color: Theme.of(context).colorScheme.inverseSurface, borderRadius: BorderRadius.circular(8)),
                     padding: const EdgeInsets.all(10),
                     margin: const EdgeInsets.symmetric(horizontal: 16),
                     child: Icon(
                       Icons.info_outline,
                       size: 14,
-                      color: _kTextMut,
+                      color: context._kTextMut,
                     ),
                   ),
                 ],
@@ -1631,8 +1704,8 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                         'matter; overheating → sensitisation → intergranular '
                         'corrosion), martensitic — per WPS.',
                   ),
-                  style: const TextStyle(
-                      color: _kTextSec, fontSize: 12, height: 1.4),
+                  style: TextStyle(
+                      color: context._kTextSec, fontSize: 12, height: 1.4),
                 )
               else if (p.crMo)
                 Text(
@@ -1656,8 +1729,8 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                               'for it. Pick the grade from the list to see the code minimum; '
                               'the WPS governs.',
                         ),
-                  style: const TextStyle(
-                      color: _kTextSec, fontSize: 12, height: 1.4),
+                  style: TextStyle(
+                      color: context._kTextSec, fontSize: 12, height: 1.4),
                 )
               else
                 Text(
@@ -1678,26 +1751,26 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                     en: '⚠ CE ≥ 0.45 — high risk of cold cracking. '
                         'Preheat per WPS is a must.',
                   ),
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 11,
-                    color: _kAccent,
+                    color: context._kAccent,
                     fontWeight: FontWeight.w700,
                     height: 1.4,
                   ),
                 ),
               ],
               const SizedBox(height: 8),
-              const Divider(color: _kBorder),
+              Divider(color: context._kBorder),
               const SizedBox(height: 4),
               Text(
                 context.tr(
                   pl: 'Podgrzewanie — metody (t = $tLabel mm)',
                   en: 'Preheat — methods (t = $tLabel mm)',
                 ),
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  color: _kTextSec,
+                  color: context._kTextSec,
                   letterSpacing: 0.8,
                 ),
               ),
@@ -1860,14 +1933,14 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                       'calculated above; method A (CE, nomograms) — read from the standard. Use the WPS temperature; '
                       'never below the code minimum.',
                 ),
-                style: const TextStyle(
-                    color: _kTextSec, fontSize: 11, height: 1.45),
+                style: TextStyle(
+                    color: context._kTextSec, fontSize: 11, height: 1.45),
               ),
               const SizedBox(height: 6),
               Text(
                 _disclaimer,
-                style: const TextStyle(
-                    color: _kTextMut,
+                style: TextStyle(
+                    color: context._kTextMut,
                     fontSize: 11,
                     fontStyle: FontStyle.italic),
               ),
@@ -1892,26 +1965,26 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                     note: context.tr(
                         pl: 'Cienka ścianka brak / ≥25 mm (~1") = 50 °C',
                         en: 'Thin: none / ≥25 mm (~1"): 50 °C'),
-                    color: _kGreen),
+                    color: context._kGreen),
                 _CeRow(
                     range: '0.35-0.45',
                     preheat: '100-150 °C',
                     note: context.tr(
                         pl: 'Niskie podgrzewanie', en: 'Low preheat'),
-                    color: _kGold),
+                    color: context._kGold),
                 _CeRow(
                     range: '0.45-0.55',
                     preheat: '150-200 °C',
                     note: context.tr(
                         pl: '+ elektrody niskowodorowe',
                         en: '+ low-H electrodes'),
-                    color: _kOrange),
+                    color: context._kOrange),
                 _CeRow(
                     range: 'CE >0.55',
                     preheat: '200-300 °C',
                     note:
                         context.tr(pl: '+ rozważ PWHT', en: '+ consider PWHT'),
-                    color: _kAccent),
+                    color: context._kAccent),
               ],
             ),
           ),
@@ -1929,6 +2002,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                 'P22 200–250 °C, PWHT 690–720 °C; P91 200–250 °C, PWHT 750–770 °C.',
           ),
         ),
+        ],
       ],
     );
   }
@@ -1937,15 +2011,15 @@ class _HeatInputScreenState extends State<HeatInputScreen>
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: _kCard,
+        backgroundColor: context._kCard,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: _kBorder),
+          side: BorderSide(color: context._kBorder),
         ),
         title: Text(
           context.tr(pl: 'Skąd ten wynik?', en: 'Where does this come from?'),
-          style: const TextStyle(
-              color: Color(0xFF203039),
+          style: TextStyle(
+              color: context._kText,
               fontSize: 15,
               fontWeight: FontWeight.w800),
         ),
@@ -1959,8 +2033,8 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                   pl: 'EN 1011-1 / EN ISO 15614-1 (z η):',
                   en: 'EN 1011-1 / EN ISO 15614-1 (with η):',
                 ),
-                style: const TextStyle(
-                    color: _kTextSec,
+                style: TextStyle(
+                    color: context._kTextSec,
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 0.6),
@@ -1968,8 +2042,8 @@ class _HeatInputScreenState extends State<HeatInputScreen>
               const SizedBox(height: 6),
               Text(
                 'Q [kJ/mm] = η × V × I × 60 / (s × 1000)',
-                style: const TextStyle(
-                    color: Color(0xFF203039),
+                style: TextStyle(
+                    color: context._kText,
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
                     height: 1.5),
@@ -1980,8 +2054,8 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                   pl: 'ASME IX QW-409.1 (bez η):',
                   en: 'ASME IX QW-409.1 (no η):',
                 ),
-                style: const TextStyle(
-                    color: _kTextSec,
+                style: TextStyle(
+                    color: context._kTextSec,
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 0.6),
@@ -1989,8 +2063,8 @@ class _HeatInputScreenState extends State<HeatInputScreen>
               const SizedBox(height: 6),
               Text(
                 'HI [kJ/mm] = V × I × 60 / (s × 1000)',
-                style: const TextStyle(
-                    color: Color(0xFF203039),
+                style: TextStyle(
+                    color: context._kText,
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
                     height: 1.5),
@@ -2001,16 +2075,16 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                   pl: 'V — napięcie [V]\nI — prąd [A]\ns — prędkość spawania [mm/min]\nη — sprawność cieplna procesu (EN 1011-1 tab. 1)',
                   en: 'V — voltage [V]\nI — current [A]\ns — travel speed [mm/min]\nη — process thermal efficiency (EN 1011-1 Table 1)',
                 ),
-                style: const TextStyle(
-                    color: _kTextSec, fontSize: 12, height: 1.5),
+                style: TextStyle(
+                    color: context._kTextSec, fontSize: 12, height: 1.5),
               ),
               const SizedBox(height: 10),
               Text(
                 context.tr(
                     pl: 'Sprawność η (EN 1011-1):',
                     en: 'Efficiency η (EN 1011-1):'),
-                style: const TextStyle(
-                    color: _kTextSec,
+                style: TextStyle(
+                    color: context._kTextSec,
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 0.6),
@@ -2018,8 +2092,8 @@ class _HeatInputScreenState extends State<HeatInputScreen>
               const SizedBox(height: 4),
               Text(
                 'SAW (121) = 1.0\nSMAW / MMA (111) = 0.8\nGMAW (131/135) = 0.8\nFCAW-G / FCAW-S (136/137, 114) = 0.8\nGTAW / TIG (141) = 0.6',
-                style: const TextStyle(
-                    color: Color(0xFF203039), fontSize: 12, height: 1.5),
+                style: TextStyle(
+                    color: context._kText, fontSize: 12, height: 1.5),
               ),
               const SizedBox(height: 10),
               Text(
@@ -2027,8 +2101,8 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                   pl: 'Za wysokie HI = gruboziarnista HAZ, niska udarność. Za niskie HI = szybkie chłodzenie, pęknięcia wodorowe.',
                   en: 'Too high HI = coarse-grain HAZ, low toughness. Too low HI = fast cooling, hydrogen cracks.',
                 ),
-                style: const TextStyle(
-                    color: _kTextMut,
+                style: TextStyle(
+                    color: context._kTextMut,
                     fontSize: 11,
                     fontStyle: FontStyle.italic,
                     height: 1.4),
@@ -2039,7 +2113,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            style: TextButton.styleFrom(foregroundColor: _kAccent),
+            style: TextButton.styleFrom(foregroundColor: context._kAccent),
             child: Text(context.tr(pl: 'OK', en: 'OK')),
           ),
         ],
@@ -2050,7 +2124,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   // P1-26: build the trace combining HI + CE + Preheat + material.
   // Welder pastes this into a WhatsApp message to the inspector — no need to
   // re-type any number.
-  String _buildTraceString(double? hi, _PreheatView p) {
+  String _buildTraceString(double? hi, _PreheatView? p) {
     final mat =
         _material?.key ?? context.tr(pl: 'własny skład', en: 'custom chem.');
     final std = _standard == HeatInputStandard.asmeIx
@@ -2058,8 +2132,12 @@ class _HeatInputScreenState extends State<HeatInputScreen>
         : !_etaOverrideValid
             ? 'EN 1011-1 · η —'
             : _etaOverride != null
-                ? 'EN 1011-1 · η ${_eta.toStringAsFixed(2)} (WPS)'
+                ? 'EN 1011-1 · η $_etaLabel (WPS)'
                 : 'EN 1011-1 · η ${_eta.toStringAsFixed(2)}';
+    final verdict = hi == null
+        ? WpsRangeVerdict.notSet
+        : checkWpsRange(hi, min: _wpsMinKjMm, max: _wpsMaxKjMm);
+    final note = _rangeNote(hi, _wpsMinKjMm, _wpsMaxKjMm, verdict);
     final lines = <String>[
       hi == null
           ? context.tr(
@@ -2068,6 +2146,17 @@ class _HeatInputScreenState extends State<HeatInputScreen>
           : 'Heat input: ${_formatResult(hi)} ${_unit.label} ($_process · $std)',
       if (hi != null)
         '${_voltsCtrl.text.trim()} V · ${_ampsCtrl.text.trim()} A · ${_travelCtrl.text.trim()} mm/min',
+      if(hi!=null) ...[
+        note.text,
+        if (note.documentNote != null && verdict != WpsRangeVerdict.inRange)
+          note.documentNote!,
+        if(_wpsSource!=null) 'WPS · ${_wpsSource!.displayName}',
+      ],
+      if(p==null)
+        context.tr(pl:'CE i podgrzewanie pominięte. ${_chemistryError!}',en:'CE and preheat omitted. ${_chemistryError!}')
+      else ...[
+      '${context.tr(pl:"Grubość",en:"Thickness")} ${_fmtWps(p.thicknessMm)} mm',
+      'C ${_cCtrl.text} · Mn ${_mnCtrl.text} · Cr ${_crCtrl.text} · Mo ${_moCtrl.text} · V ${_vCtrl.text} · Ni ${_niCtrl.text} · Cu ${_cuCtrl.text} (%)',
       p.stainless
           ? context.tr(
               pl: 'CE: nie dotyczy (stal nierdzewna) · Materiał: $mat',
@@ -2100,23 +2189,30 @@ class _HeatInputScreenState extends State<HeatInputScreen>
           en: 'CE rule: ${p.rule.preheatC.toStringAsFixed(0)} °C — ${_ruleNote(p.rule)}',
         ),
       ],
+      ],
       _disclaimer,
     ];
     return lines.join('\n');
   }
 
-  Future<void> _shareTrace(double? hi, _PreheatView p) async {
+  Future<void> _shareTrace() async {
+    if(!mounted || _sharing) return;
+    final revision=_accountRevision;
+    final hi=_heatInputKjPerMm;
+    final preheat=_preheatView();
+    if(hi==null && preheat==null) return;
+    setState(()=>_sharing=true);
     try {
-      await Share.share(
-        _buildTraceString(hi, p),
-        subject: context.tr(
-          pl: 'Heat input i CE — wynik',
-          en: 'Heat input and CE — result',
-        ),
-      );
+      final text=_buildTraceString(hi,preheat);
+      final subject=context.tr(pl:'Energia liniowa i CE — wynik',en:'Heat input and CE — result');
+      if(widget.shareText!=null){
+        await widget.shareText!(text,subject);
+      }else{
+        await Share.share(text,subject:subject);
+      }
     } catch (e) {
       debugPrint('heat_input share failed: $e');
-      if (!mounted) return;
+      if (!mounted || revision!=_accountRevision) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -2127,23 +2223,25 @@ class _HeatInputScreenState extends State<HeatInputScreen>
             )),
             action: SnackBarAction(
               label: context.tr(pl: 'Ponów', en: 'Retry'),
-              onPressed: () => _shareTrace(hi, p),
+              onPressed: () { if(mounted && revision==_accountRevision) _shareTrace(); },
             ),
           ),
         );
+    } finally {
+      if(mounted) setState(()=>_sharing=false);
     }
   }
 
   Color _bandColor(CeBand b) {
     switch (b) {
       case CeBand.low:
-        return _kGreen;
+        return context._kGreen;
       case CeBand.medium:
-        return _kGold;
+        return context._kGold;
       case CeBand.high:
-        return _kOrange;
+        return context._kOrange;
       case CeBand.critical:
-        return _kAccent;
+        return context._kAccent;
     }
   }
 }
@@ -2220,17 +2318,17 @@ class _MethodRow extends StatelessWidget {
               children: [
                 Text(
                   label,
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 12,
-                      color: Color(0xFF203039),
+                      color: context._kText,
                       fontWeight: FontWeight.w700,
                       height: 1.3),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   hint,
-                  style: const TextStyle(
-                      fontSize: 10.5, color: _kTextMut, height: 1.35),
+                  style: TextStyle(
+                      fontSize: 10.5, color: context._kTextMut, height: 1.35),
                 ),
               ],
             ),
@@ -2244,7 +2342,7 @@ class _MethodRow extends StatelessWidget {
               style: TextStyle(
                 fontSize: 20,
                 fontWeight: FontWeight.w900,
-                color: valueColor ?? const Color(0xFF203039),
+                color: valueColor ?? context._kText,
               ),
             ),
           ),
@@ -2267,19 +2365,19 @@ class _SectionCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: _kCard,
+        color: context._kCard,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _kBorder),
+        border: Border.all(color: context._kBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             title.toUpperCase(),
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w800,
-              color: _kTextMut,
+              color: context._kTextMut,
               letterSpacing: 1.2,
             ),
           ),
@@ -2362,6 +2460,7 @@ class _NumField extends StatelessWidget {
       label: label,
       helper: helper,
       builder: (fieldLabel, fieldHelper) => TextField(
+        key: ValueKey('heat-field-$label'),
         controller: ctrl,
         // No minus key on the pad (nothing here is negative), but a field that
         // FLAGS a negative (rejectNegative) lets a pasted '-' through, so the
@@ -2369,23 +2468,27 @@ class _NumField extends StatelessWidget {
         keyboardType: numberKeyboard(),
         inputFormatters: numberInputFormatters(signed: rejectNegative),
         onChanged: (_) => onChanged(),
-        style: const TextStyle(color: Color(0xFF203039)),
+        style: TextStyle(color: context._kText),
         decoration: InputDecoration(
           labelText: fieldLabel,
-          labelStyle: const TextStyle(color: _kTextSec, fontSize: 12),
+          labelStyle: TextStyle(color: context._kTextSec, fontSize: 12),
           suffixText: suffix,
-          suffixStyle: const TextStyle(color: _kTextMut, fontSize: 11),
+          suffixStyle: TextStyle(color: context._kTextMut, fontSize: 11),
           filled: true,
-          fillColor: _kBg,
+          fillColor: context._kBg,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 12,
             vertical: 12,
           ),
           helperText: fieldHelper,
           helperMaxLines: 3,
-          helperStyle: const TextStyle(color: _kTextMut, fontSize: 10.5),
+          helperStyle: TextStyle(color: context._kTextMut, fontSize: 10.5),
           errorText: !hasError
               ? null
+              : maxValue == 100
+              ? '0–100%'
+              : _negative && !rejectZero
+              ? context.tr(pl: 'Wpisz ≥ 0', en: 'Enter ≥ 0')
               : _negative || _zero
               ? context.tr(pl: 'Wartość musi być > 0', en: 'Value must be > 0')
               : _tooHigh
@@ -2398,15 +2501,15 @@ class _NumField extends StatelessWidget {
           errorMaxLines: 2,
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide(color: _kBorder),
+            borderSide: BorderSide(color: context._kBorder),
           ),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide(color: _kBorder),
+            borderSide: BorderSide(color: context._kBorder),
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide(color: _kAccent, width: 1.2),
+            borderSide: BorderSide(color: context._kAccent, width: 1.2),
           ),
         ),
       ),
@@ -2459,10 +2562,10 @@ class _ProcessSelector extends StatelessWidget {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 decoration: BoxDecoration(
-                  color: active ? _kAccent.withValues(alpha: 0.18) : _kBg,
+                  color: active ? context._kAccent.withValues(alpha: 0.18) : context._kBg,
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
-                    color: active ? _kAccent : _kBorder,
+                    color: active ? context._kAccent : context._kBorder,
                     width: active ? 1.5 : 1,
                   ),
                 ),
@@ -2474,7 +2577,7 @@ class _ProcessSelector extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: active ? FontWeight.w800 : FontWeight.w500,
-                        color: active ? _kAccent : _kTextSec,
+                        color: active ? context._kAccent : context._kTextSec,
                       ),
                     ),
                   ),
@@ -2524,9 +2627,9 @@ class _CeRow extends StatelessWidget {
             width: 80,
             child: Text(
               preheat,
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 12,
-                  color: Color(0xFF203039),
+                  color: context._kText,
                   fontWeight: FontWeight.w700),
             ),
           ),
@@ -2534,7 +2637,7 @@ class _CeRow extends StatelessWidget {
             child: Text(
               note,
               style:
-                  const TextStyle(fontSize: 11, color: _kTextMut, height: 1.4),
+                  TextStyle(fontSize: 11, color: context._kTextMut, height: 1.4),
             ),
           ),
         ],
@@ -2546,27 +2649,27 @@ class _CeRow extends StatelessWidget {
 class _InfoCard extends StatelessWidget {
   final IconData icon;
   final String text;
-  const _InfoCard({required this.icon, required this.text});
+  const _InfoCard({super.key,required this.icon, required this.text});
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: _kCard,
+        color: context._kCard,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: _kBorder),
+        border: Border.all(color: context._kBorder),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: _kAccent, size: 16),
+          Icon(icon, color: context._kAccent, size: 16),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               text,
               style:
-                  const TextStyle(fontSize: 11, color: _kTextSec, height: 1.5),
+                  TextStyle(fontSize: 11, color: context._kTextSec, height: 1.5),
             ),
           ),
         ],
@@ -2604,7 +2707,9 @@ class _DnSchPickerSheetState extends State<_DnSchPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final maxH = MediaQuery.sizeOf(context).height * 0.72;
+    final size = MediaQuery.sizeOf(context);
+    final maxH = size.height * (size.height < 500 ? 0.94 : 0.80);
+    final compact = size.width < 440 * MediaQuery.textScalerOf(context).scale(1);
     return SafeArea(
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxH),
@@ -2619,8 +2724,8 @@ class _DnSchPickerSheetState extends State<_DnSchPickerSheet> {
                   pl: 'Wybierz rozmiar rury (DN / SCH)',
                   en: 'Pick pipe size (DN / SCH)',
                 ),
-                style: const TextStyle(
-                  color: Color(0xFF203039),
+                style: TextStyle(
+                  color: context._kText,
                   fontSize: 15,
                   fontWeight: FontWeight.w800,
                 ),
@@ -2631,15 +2736,15 @@ class _DnSchPickerSheetState extends State<_DnSchPickerSheet> {
                   pl: 'ASME B36.10M (CS / alloy) + B36.19M (stainless).',
                   en: 'ASME B36.10M (CS / alloy) + B36.19M (stainless).',
                 ),
-                style: const TextStyle(
-                  color: _kTextMut,
+                style: TextStyle(
+                  color: context._kTextMut,
                   fontSize: 11,
                   height: 1.4,
                 ),
               ),
               const SizedBox(height: 10),
               SizedBox(
-                height: 44,
+                height: 52,
                 child: ListView(
                   scrollDirection: Axis.horizontal,
                   children: [
@@ -2659,16 +2764,16 @@ class _DnSchPickerSheetState extends State<_DnSchPickerSheet> {
                 ),
               ),
               const SizedBox(height: 8),
-              const Divider(color: _kBorder, height: 1),
+              Divider(color: context._kBorder, height: 1),
               Expanded(
                 child: ListView.separated(
                   itemCount: kPipeWalls.length,
                   separatorBuilder: (_, __) =>
-                      const Divider(color: _kBorder, height: 1),
+                      Divider(color: context._kBorder, height: 1),
                   itemBuilder: (ctx, i) {
                     final row = kPipeWalls[i];
                     final wall = row.walls[_sch];
-                    final selected = widget.initialDn == row.dn;
+                    final selected = widget.initialDn == row.dn && widget.initialSch == _sch;
                     return InkWell(
                       onTap: wall == null
                           ? null
@@ -2680,60 +2785,44 @@ class _DnSchPickerSheetState extends State<_DnSchPickerSheet> {
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 4, vertical: 10),
-                          child: Row(
+                          child: Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 12,
+                            runSpacing: 4,
                             children: [
-                              SizedBox(
-                                width: 72,
-                                child: Text(
-                                  'DN${row.dn}',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w800,
-                                    color: selected
-                                        ? _kOrange
-                                        : const Color(0xFF203039),
-                                  ),
+                              Text(
+                                'DN${row.dn}',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                  color: selected ? context._kOrange : context._kText,
                                 ),
                               ),
-                              SizedBox(
-                                width: 60,
-                                child: Text(
-                                  '${row.nps}"',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: _kTextMut,
-                                  ),
-                                ),
-                              ),
-                              Expanded(
-                                child: Text(
-                                  context.tr(
-                                    pl: 'OD ${row.od.toStringAsFixed(2)} mm',
-                                    en: 'OD ${row.od.toStringAsFixed(2)} mm',
-                                  ),
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: _kTextSec,
-                                  ),
-                                ),
+                              Text(
+                                'NPS ${row.nps}"',
+                                style: TextStyle(fontSize: 12, color: context._kTextMut),
                               ),
                               SizedBox(
-                                width: 96,
-                                child: Text(
-                                  wall == null
-                                      ? '—'
-                                      : context.tr(
-                                          pl: 't ${wall.toStringAsFixed(2)} mm',
-                                          en: 't ${wall.toStringAsFixed(2)} mm',
-                                        ),
-                                  textAlign: TextAlign.right,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: wall == null
-                                        ? _kTextMut
-                                        : const Color(0xFF203039),
-                                  ),
+                                width: compact ? double.infinity : null,
+                                child: Wrap(
+                                  alignment: WrapAlignment.spaceBetween,
+                                  spacing: 12,
+                                  runSpacing: 4,
+                                  children: [
+                                    Text(
+                                      'OD ${row.od.toStringAsFixed(2)} mm',
+                                      style: TextStyle(fontSize: 12, color: context._kTextSec),
+                                    ),
+                                    Text(
+                                      wall == null ? 't —' : 't ${wall.toStringAsFixed(2)} mm',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: wall == null ? context._kTextMut : context._kText,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],
