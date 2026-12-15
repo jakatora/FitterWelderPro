@@ -107,9 +107,16 @@ class SegmentDao {
           changed('${end}_value_mm');
       // Keep the original certificate and photo for manual verification.
       // A replacement at the same end must not inherit its predecessor's heat.
+      bool changedSplit = false;
+      if (resized('cut_mm')) {
+        final stock = (await txn.query('projects',columns:['stock_length_mm'],
+            where:'id = ?',whereArgs:[projectId])).single['stock_length_mm'] as num;
+        changedSplit = (before['cut_mm'] as num)>stock || (values['cut_mm'] as num)>stock;
+      }
       final detached = [
         if (replaced('start')) 'START',
-        if (resized('diameter_mm') || resized('wall_thickness_mm')) 'PIPE',
+        if (resized('diameter_mm') || resized('wall_thickness_mm') ||
+            changedSplit) 'PIPE',
         if (replaced('end')) 'END',
       ];
       if (detached.isNotEmpty) {

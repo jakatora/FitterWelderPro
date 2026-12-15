@@ -435,6 +435,24 @@ class ProjectDao {
                 whereArgs: [projectId, seg.id, index + 1]);
           }
         }
+        // A heat record belongs to a physical pipe piece. Keep a matching
+        // part (e.g. the 6000 mm first bar) but retire changed assignments,
+        // even if the original split returns in a later revision.
+        final certificates = await txn.query('component_heats',
+            columns: ['id','pipe_part','piece_mm'],
+            where: 'project_id = ? AND segment_id = ? AND side = ?',
+            whereArgs: [projectId,seg.id,'PIPE']);
+        for(final heat in certificates){
+          final part=heat['pipe_part'] as int?;
+          final valid=part==null
+            ? oldParts?.length==1 && newParts.length==1
+            : newParts.length>1 && part>0 && part<=newParts.length &&
+              newParts[part-1]==heat['piece_mm'];
+          if(valid)continue;
+          await txn.update('component_heats',{
+            'segment_id':null,'side':null,'component_key':"unassigned:${heat['id']}"
+          },where:'id = ? AND project_id = ?',whereArgs:[heat['id'],projectId]);
+        }
         if (!gapChanged) continue;
         // A row saved consistently moves by exactly (old − new gap) × welds.
         // Anything else means its stored cut did not follow its own columns

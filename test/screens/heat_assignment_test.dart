@@ -82,6 +82,12 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byKey(ValueKey('assign-$heatId')), findsOneWidget);
     Future<void> tap(Finder f) async {
+      // A split pipe now has one row per physical piece. Scroll the
+      // lazy picker to build a tee beyond its first viewport.
+      if (f.evaluate().isEmpty) {
+        await t.scrollUntilVisible(f, 140, scrollable: find.descendant(
+            of: find.byType(BottomSheet), matching: find.byType(Scrollable)).first);
+      }
       await t.ensureVisible(f);
       await t.pumpAndSettle();
       await t.tap(f);

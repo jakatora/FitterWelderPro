@@ -94,6 +94,8 @@ const Map<String, List<String>> _expectedSchema = <String, List<String>>{
     // v23: przypięcie do stabilnego id segmentu.
     'segment_id',
     'side',
+    'pipe_part',
+    'piece_mm',
   ],
   // v23: odhaczone ucięte kawałki listy cięć.
   'cut_marks': <String>[
@@ -976,6 +978,29 @@ void main() {
   }
 
   // ── Schema completeness from each historical starting point ─────────────
+
+  test('v38 keeps heat certificates without inventing a piece number', () async {
+    final db = await migrateFrom(38, (legacy) async {
+      await AppDatabase.createSchema(legacy);
+      await legacy.execute('ALTER TABLE component_heats DROP COLUMN pipe_part');
+      await legacy.execute('ALTER TABLE component_heats DROP COLUMN piece_mm');
+      await legacy.insert('projects', {
+        'id':'p', 'diameter_mm':114.3, 'wall_thickness_mm':6.02,
+        'current_diameter_mm':114.3, 'created_at':1, 'updated_at':1
+      });
+      await legacy.insert('component_heats', {
+        'id':'h', 'project_id':'p','segment_id':'s','side':'PIPE',
+        'component_key':'s_PIPE','heat_no':'H-22','created_at':1
+      });
+    });
+    addTearDown(db.close);
+    await expectShippingSchema(db, from:38);
+    final row=(await db.query('component_heats')).single;
+    expect(row['pipe_part'],isNull);
+    expect(row['piece_mm'],isNull);
+    expect(row['heat_no'],'H-22');
+    expect(row['segment_id'],'s');
+  });
 
   test('v37 keeps sketches and cut links without attaching a photo', () async {
     final db = await migrateFrom(37, (legacy) async {

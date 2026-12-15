@@ -171,9 +171,11 @@ void main() {
     // 7000 mm needs two pieces on 6 m bars. A tick at 1199 does not cover 1200.
     expect((view.cut, view.pieces), (1, 3));
     expect(view.outstandingCuts, ['S01 · 1/2', 'S02 · 0/1']);
-    expect(view.places, 2);
-    expect(view.missingHeats.single.segmentsLabel, 'S02');
-    expect(view.unplaced, 1);
+    // A legacy whole-pipe entry on two bars is held for reassignment.
+    expect(view.places, 3);
+    expect(view.missingHeats.map((p) => p.segmentsLabel),
+        ['S01 · 1/2', 'S01 · 2/2', 'S02']);
+    expect(view.unplaced, 2);
     expect(view.welds.map((w) => w.weldNo), ['W01', 'W02', 'W03']);
     expect(view.ok, 1);
     expect(view.failedTests, ['W01 · RT']);
@@ -237,9 +239,10 @@ void main() {
       'created_at': 1
     });
     final review = await load();
-    expect(review.places, 3);
+    expect(review.places, 4);
     expect(review.untracked.map((e) => e.$2.index), [2, 3, 4]);
-    expect(review.missingHeats.single.segmentsLabel, 'S02');
+    expect(review.missingHeats.map((p) => p.segmentsLabel),
+        ['S01 · 1/2', 'S01 · 2/2', 'S02']);
     expect(review.report(true), contains('Untracked ISO fittings 3'));
     expect(review.sections(false)[1].details.last, contains('Kołnierz DN100'));
   });

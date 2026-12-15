@@ -25,7 +25,7 @@ class CutHandover {
             '${segmentLabel(segment)} · ${progress.done}/${progress.total}');
       }
     }
-    final points = traceabilityPoints(segments,
+    final points = traceabilityPoints(segments,project:project,
         portsOf: (key) => key.libraryId == null
             ? 2
             : MaterialListBuilder.portsForType(_types[key.libraryId]));

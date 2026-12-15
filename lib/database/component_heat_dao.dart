@@ -1,6 +1,7 @@
 import 'package:uuid/uuid.dart';
 import 'package:sqflite/sqflite.dart' show DatabaseExecutor;
 import '../models/segment.dart';
+import '../services/bar_nesting.dart' show splitCutLengths;
 import '../models/iso_fitting.dart';
 
 import '../models/component_heat.dart';
@@ -23,8 +24,13 @@ class ComponentHeatDao {
 
   // The dialog may have been open while the segment was replaced. Compare
   // its physical definition in the same transaction that writes the heat.
-  static Future<bool> _validPlace(DatabaseExecutor txn, String projectId,
-      String segmentId, TraceSide side, Segment? expected) async {
+  static Future<bool> _validPlace(
+      DatabaseExecutor txn,
+      String projectId,
+      String segmentId,
+      TraceSide side,
+      Segment? expected,
+      HeatPiece? piece) async {
     final rows = await txn.query('segments',
         where: 'id = ? AND project_id = ?', whereArgs: [segmentId, projectId]);
     if (rows.isEmpty) {
@@ -42,7 +48,22 @@ class ComponentHeatDao {
             s.label != expected.label)) {
       return false;
     }
-    if (side == TraceSide.pipe) return true;
+    if (side == TraceSide.pipe) {
+      final project = (await txn.query('projects',
+              columns: ['stock_length_mm', 'gap_mm'],
+              where: 'id = ?',
+              whereArgs: [projectId]))
+          .single;
+      final parts = splitCutLengths(s.cutMm,
+          stockLengthMm: (project['stock_length_mm'] as num).toDouble(),
+          joinGapMm: (project['gap_mm'] as num).toDouble());
+      if (parts.length == 1) return piece == null;
+      return piece != null &&
+          piece.part > 0 &&
+          piece.part <= parts.length &&
+          parts[piece.part - 1] == piece.lengthMm;
+    }
+    if (piece != null) return false;
     final start = side == TraceSide.start;
     final end = start ? IsoSide.start : IsoSide.end;
     final symbols = s.fittingsAt(end);
@@ -71,6 +92,7 @@ class ComponentHeatDao {
     required TraceSide side,
     required String heatNo,
     Segment? expectedSegment,
+    HeatPiece? piece,
     String? imagePath,
     String? note,
   }) async {
@@ -82,7 +104,7 @@ class ComponentHeatDao {
       owner.requireCurrent();
       await _projects.requireProject(txn, projectId, owner);
       if (!await _validPlace(
-          txn, projectId, segmentId, side, expectedSegment)) {
+          txn, projectId, segmentId, side, expectedSegment, piece)) {
         throw StateError('Heat location no longer valid');
       }
       owner.requireCurrent();
@@ -96,6 +118,8 @@ class ComponentHeatDao {
         'created_at': DateTime.now().millisecondsSinceEpoch,
         'segment_id': segmentId,
         'side': side.code,
+        'pipe_part': piece?.part,
+        'piece_mm': piece?.lengthMm,
       });
       owner.requireCurrent();
     });
@@ -124,6 +148,7 @@ class ComponentHeatDao {
       {required String segmentId,
       required TraceSide side,
       Segment? expectedSegment,
+      HeatPiece? piece,
       ComponentHeat? expected}) async {
     final (owner, db) = await _projects.ownerAndDb();
     return db.transaction((txn) async {
@@ -140,6 +165,7 @@ class ComponentHeatDao {
               h.heatNo != expected.heatNo ||
               h.segmentId != expected.segmentId ||
               h.side != expected.side ||
+              h.piece != expected.piece ||
               h.createdAt != expected.createdAt ||
               h.note != expected.note ||
               h.imagePath != expected.imagePath)) {
@@ -147,11 +173,12 @@ class ComponentHeatDao {
       }
       if (h.segmentId != null &&
           h.side != null &&
-          await _validPlace(txn, h.projectId, h.segmentId!, h.side!, null)) {
+          await _validPlace(
+              txn, h.projectId, h.segmentId!, h.side!, null, h.piece)) {
         return 0;
       }
       if (!await _validPlace(
-          txn, h.projectId, segmentId, side, expectedSegment)) {
+          txn, h.projectId, segmentId, side, expectedSegment, piece)) {
         return 0;
       }
       owner.requireCurrent();
@@ -160,6 +187,8 @@ class ComponentHeatDao {
           {
             'segment_id': segmentId,
             'side': side.code,
+            'pipe_part': piece?.part,
+            'piece_mm': piece?.lengthMm,
             'component_key': '${segmentId}_${side.code}'
           },
           where: 'id = ? AND project_id = ? AND $_owned',

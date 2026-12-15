@@ -1,4 +1,7 @@
 import '../database/component_heat_dao.dart';
+import '../database/project_dao.dart';
+import '../models/project.dart';
+import 'bar_nesting.dart' show splitCutLengths;
 import '../database/component_library_dao.dart';
 import '../models/component_heat.dart';
 import '../models/library_component.dart';
@@ -18,9 +21,13 @@ class TracePoint {
     required this.segment,
     required this.side,
     this.shared = const [],
+    this.piece,
+    this.pieceCount = 1,
   });
 
   final Segment segment;
+  final HeatPiece? piece;
+  final int pieceCount;
   final TraceSide side;
 
   /// Other ends touching this physical fitting. A tee may have two
@@ -43,7 +50,9 @@ class TracePoint {
           .fittingsAt(side == TraceSide.start ? IsoSide.start : IsoSide.end)
           .singleOrNull;
 
-  String get key => '${segment.id}|${side.code}';
+  String get key => piece == null
+      ? '${segment.id}|${side.code}'
+      : '${segment.id}|${side.code}|${piece!.part}';
 
   String? get libraryId => switch (side) {
         TraceSide.start => segment.startLibraryId,
@@ -60,6 +69,9 @@ class TracePoint {
 
   /// `S03`, `S03 → S04` for a fitting shared by two segments.
   String get segmentsLabel {
+    if (piece case final part?) {
+      return '${segmentLabel(segment)} · ${part.part}/$pieceCount';
+    }
     if (shared.isNotEmpty && symbol != null) {
       return locations.map((l) => segmentLabel(l.$1)).join(' / ');
     }
@@ -99,6 +111,7 @@ FittingKey? _fittingAt(Segment s, TraceSide side) => switch (side) {
 List<TracePoint> traceabilityPoints(
   List<Segment> segments, {
   int Function(FittingKey key)? portsOf,
+  Project? project,
 }) {
   final ordered = [...segments]..sort((a, b) => a.seqNo.compareTo(b.seqNo));
   final out = <TracePoint>[];
@@ -160,7 +173,19 @@ List<TracePoint> traceabilityPoints(
 
   for (var i = 0; i < ordered.length; i++) {
     addEnd(i, TraceSide.start);
-    out.add(TracePoint(segment: ordered[i], side: TraceSide.pipe));
+    final s = ordered[i];
+    final parts = project == null
+        ? [s.cutMm]
+        : splitCutLengths(s.cutMm,
+            stockLengthMm: project.stockLengthMm, joinGapMm: project.gapMm);
+    for (final (index, length) in parts.indexed) {
+      out.add(TracePoint(
+          segment: s,
+          side: TraceSide.pipe,
+          pieceCount: parts.length,
+          piece:
+              parts.length == 1 ? null : (part: index + 1, lengthMm: length)));
+    }
     addEnd(i, TraceSide.end);
   }
   return out;
@@ -176,29 +201,31 @@ class HeatIndex {
         _unplaced.add(h);
         continue;
       }
-      _byPlace.putIfAbsent('$id|${side.code}', () => []).add(h);
+      _byPlace.putIfAbsent((id, side, h.piece), () => []).add(h);
     }
   }
 
-  final _byPlace = <String, List<ComponentHeat>>{};
+  final _byPlace = <(String, TraceSide, HeatPiece?), List<ComponentHeat>>{};
   final _unplaced = <ComponentHeat>[];
 
-  List<ComponentHeat> at(String segmentId, TraceSide side) =>
-      _byPlace['$segmentId|${side.code}'] ?? const [];
+  List<ComponentHeat> at(String segmentId, TraceSide side,
+          {HeatPiece? piece}) =>
+      _byPlace[(segmentId, side, piece)] ?? const [];
 
   /// A certificate may have been entered from any leg, including
   /// the branch of a tee. Show each stored entry once.
   List<ComponentHeat> forPoint(TracePoint p) => [
-        for (final (segment, side) in p.locations) ...at(segment.id, side),
+        for (final (segment, side) in p.locations)
+          ...at(segment.id, side, piece: p.piece),
       ];
 
   /// Entries that match no place of [points]: rows migrated from a deleted
   /// segment (no segment id), or a place that no longer exists (the segment
   /// was deleted, its end turned into an open end). Shown, never dropped.
   List<ComponentHeat> unplaced(List<TracePoint> points) {
-    final shown = <String>{
+    final shown = <(String, TraceSide, HeatPiece?)>{
       for (final p in points)
-        for (final (s, side) in p.locations) '${s.id}|${side.code}',
+        for (final (s, side) in p.locations) (s.id, side, p.piece),
     };
     return [
       ..._unplaced,
@@ -217,14 +244,22 @@ class SegmentHeats {
   const SegmentHeats({
     this.start = const [],
     this.pipe = const [],
+    this.parts = const {},
     this.end = const [],
   });
 
   final List<String> start;
   final List<String> pipe;
+  final Map<HeatPiece, List<String>> parts;
+  List<String> forPiece(int part, int total, double lengthMm) =>
+      total == 1 ? pipe : parts[(part: part, lengthMm: lengthMm)] ?? const [];
   final List<String> end;
 
-  bool get isEmpty => start.isEmpty && pipe.isEmpty && end.isEmpty;
+  bool get isEmpty =>
+      start.isEmpty &&
+      pipe.isEmpty &&
+      end.isEmpty &&
+      parts.values.every((v) => v.isEmpty);
 }
 
 /// Segment id → [SegmentHeats], for the CSV / PDF of the cut list.
@@ -234,11 +269,16 @@ Map<String, SegmentHeats> segmentHeats(
 ) {
   final start = <String, List<String>>{};
   final pipe = <String, List<String>>{};
+  final parts = <String, Map<HeatPiece, List<String>>>{};
   final end = <String, List<String>>{};
   List<String> nums(TracePoint p) =>
-      [for (final h in index.forPoint(p)) h.heatNo];
+      [for (final h in index.forPoint(p)) if (h.heatNo.trim().isNotEmpty) h.heatNo];
   for (final p in points) {
     final numbers = nums(p);
+    if (p.piece case final part?) {
+      (parts[p.segment.id] ??= {})[part] = numbers;
+      continue;
+    }
     for (final (s, side) in p.locations) {
       final map = switch (side) {
         TraceSide.start => start,
@@ -248,12 +288,13 @@ Map<String, SegmentHeats> segmentHeats(
       map[s.id] = numbers;
     }
   }
-  final ids = {...start.keys, ...pipe.keys, ...end.keys};
+  final ids = {...start.keys, ...pipe.keys, ...parts.keys, ...end.keys};
   return {
     for (final id in ids)
       id: SegmentHeats(
         start: start[id] ?? const [],
         pipe: pipe[id] ?? const [],
+        parts: parts[id] ?? const {},
         end: end[id] ?? const [],
       ),
   };
@@ -290,7 +331,7 @@ List<HeatReportRow> heatReportRows(
 }) {
   final rows = <HeatReportRow>[];
   for (final p in points) {
-    final heats = index.forPoint(p);
+    final heats = index.forPoint(p).where((h) => h.heatNo.trim().isNotEmpty);
     if (heats.isEmpty) continue;
     rows.add(HeatReportRow(
       segments: p.segmentsLabel,
@@ -299,6 +340,7 @@ List<HeatReportRow> heatReportRows(
     ));
   }
   for (final h in index.unplaced(points)) {
+    if (h.heatNo.trim().isEmpty) continue;
     rows.add(HeatReportRow(
       segments: '—',
       place: english
@@ -321,9 +363,13 @@ String tracePlaceLabel(
   final s = p.segment;
   final d = 'Ø${s.diameterMm.toStringAsFixed(1)}';
   if (p.side == TraceSide.pipe) {
-    return english
-        ? 'Pipe $d × ${s.wallThicknessMm.toStringAsFixed(2)}'
-        : 'Rura $d × ${s.wallThicknessMm.toStringAsFixed(2)}';
+    final name = english ? 'Pipe' : 'Rura';
+    final size = '$name $d × ${s.wallThicknessMm.toStringAsFixed(2)}';
+    final item = p.piece;
+    if (item == null) return size;
+    final mm =
+        item.lengthMm.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+    return '$size · $mm mm';
   }
   final side = p.side == TraceSide.start
       ? (english ? 'start' : 'początek')
@@ -389,8 +435,11 @@ Future<HeatTrace> loadHeatTrace(
       }
     }
   }
+  final project = await ProjectDao().getById(projectId);
+  if (project == null) throw StateError('Heat project unavailable');
   final points = traceabilityPoints(
     segments,
+    project: project,
     portsOf: (key) => key.libraryId == null
         ? 2
         : MaterialListBuilder.portsForType(lib[key.libraryId]?.type),

@@ -97,7 +97,8 @@ class _ProjectComponentsScreenState extends State<_ProjectComponentsBody> {
       context: context,
       builder: (_) => LocalRecordScope(
         originSession: session, restartOnAccountChange: false,
-        builder: (_, __) => _HeatEntryDialog(session: session),
+        builder: (_, __) => _HeatEntryDialog(session: session,
+          piece: point.piece==null?null:point.segmentsLabel),
       ),
     );
     if (result == null || !mounted || !session.isCurrent) return;
@@ -122,7 +123,7 @@ class _ProjectComponentsScreenState extends State<_ProjectComponentsBody> {
     try {
       await _heatDao.add(
         projectId: p.id, segmentId: point.segment.id, side: point.side,
-        expectedSegment: point.segment,
+        expectedSegment: point.segment, piece:point.piece,
         heatNo: result.heatNo, imagePath: storedPath, note: result.note,
       );
     } catch (error) {
@@ -233,7 +234,7 @@ class _ProjectComponentsScreenState extends State<_ProjectComponentsBody> {
     if (accepted != true || !mounted || !session.isCurrent) return;
     try {
       final count = await _heatDao.reassign(heat.id, segmentId: target.segment.id,
-          side: target.side, expectedSegment: target.segment, expected: heat);
+          side: target.side, piece:target.piece, expectedSegment: target.segment, expected: heat);
       if (count == 0 && mounted && session.isCurrent) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.tr(
           pl: 'Dane zmieniły się. Sprawdź element i wybierz ponownie.',
@@ -302,6 +303,11 @@ class _ProjectComponentsScreenState extends State<_ProjectComponentsBody> {
                   : ListView(
                       padding: EdgeInsets.fromLTRB(12, 12, 12, 12 + MediaQuery.viewPaddingOf(context).bottom),
                       children: [
+                        if (trace.points.any((point)=>point.piece!=null))
+                          Padding(padding:const EdgeInsets.fromLTRB(6,0,6,12),
+                            child:Text(context.tr(
+                              pl:'Rura podzielona na części. Wpisz wytop każdej sztuki według listy cięć.',
+                              en:'Split pipe. Enter the heat for each piece shown on the cut list.'))),
                         if (unassigned.isNotEmpty)
                           Card(
                             margin: const EdgeInsets.only(bottom: 12),
@@ -312,8 +318,8 @@ class _ProjectComponentsScreenState extends State<_ProjectComponentsBody> {
                                 Text(context.tr(pl: 'Do sprawdzenia', en: 'Needs review'),
                                     style: Theme.of(context).textTheme.titleMedium),
                                 Text(context.tr(
-                                  pl: 'Element zmieniono lub usunięto. Sprawdź atest przed przypisaniem wytopu.',
-                                  en: 'Component changed or removed. Check the certificate before assigning the heat.',
+                                  pl: 'Sprawdź atest. Po zmianie elementu lub podziale rury wybierz właściwą część.',
+                                  en: 'Check the certificate. If a component changed or a pipe was split, choose the correct piece.',
                                 )),
                                 for (final h in unassigned)
                                   Padding(
@@ -384,7 +390,7 @@ class _PlaceTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const SizedBox(height: 4),
-                  Text(title,
+                  Text(title.replaceAll(' mm', '\u00a0mm'),
                       style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
                   const SizedBox(height: 6),
                   if (heats.isEmpty)
@@ -442,7 +448,9 @@ class _HeatChip extends StatelessWidget {
               size: 18, color: colors.primary),
           const SizedBox(width: 6),
           Flexible(child: Text(
-            heat.note == null ? heat.heatNo : '${heat.heatNo} · ${heat.note}',
+            heat.heatNo.trim().isEmpty
+                ? context.tr(pl:'Uzupełnij numer',en:'Enter heat number')
+                : heat.note == null ? heat.heatNo : '${heat.heatNo} · ${heat.note}',
             textAlign: TextAlign.start,
             style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
           )),
@@ -469,7 +477,8 @@ class _HeatDialogResult {
 /// Add ([existing] null: number, note, optional photo) or correct / delete
 /// one heat entry. Pops a [_HeatDialogResult] or null (cancel).
 class _HeatEntryDialog extends StatefulWidget {
-  const _HeatEntryDialog({this.existing, required this.session});
+  const _HeatEntryDialog({this.existing, this.piece, required this.session});
+  final String? piece;
   final LocalRecordSession session;
 
   final ComponentHeat? existing;
@@ -542,7 +551,8 @@ class _HeatEntryDialogState extends State<_HeatEntryDialog> {
     return AlertDialog(
       title: Text(_editing
           ? context.tr(pl: 'Numer wytopu', en: 'Heat number')
-          : context.tr(pl: 'Dodaj numer wytopu', en: 'Add HEAT (optional photo)')),
+          : widget.piece==null ? context.tr(pl: 'Dodaj numer wytopu', en: 'Add HEAT (optional photo)')
+          : context.tr(pl: 'Wytop · ${widget.piece}', en: 'Heat · ${widget.piece}')),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,

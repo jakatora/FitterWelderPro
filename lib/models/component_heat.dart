@@ -22,7 +22,10 @@ enum TraceSide {
   }
 }
 
+typedef HeatPiece = ({int part, double lengthMm});
+
 class ComponentHeat {
+  final HeatPiece? piece;
   final String id;
   final String projectId;
 
@@ -52,6 +55,7 @@ class ComponentHeat {
     required this.createdAt,
     this.segmentId,
     this.side,
+    this.piece,
   });
 
   static ComponentHeat fromMap(Map<String, Object?> m) => ComponentHeat(
@@ -64,5 +68,11 @@ class ComponentHeat {
         createdAt: (m['created_at'] as num).toInt(),
         segmentId: m['segment_id'] as String?,
         side: TraceSide.fromCode(m['side'] as String?),
+        piece: m['pipe_part'] == null && m['piece_mm'] == null
+            ? null
+            : (
+                part: (m['pipe_part'] as num?)?.toInt() ?? 0,
+                lengthMm: (m['piece_mm'] as num?)?.toDouble() ?? 0.0
+              ),
       );
 }

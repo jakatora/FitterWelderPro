@@ -141,7 +141,7 @@ String buildCutListCsv({
           csvQuote(note),
           _csvText(markByTag[piece.label] ?? ''),
           piece.part == 1 ? _csvText(h.start.join(', ')) : '',
-          _csvText(h.pipe.join(', ')),
+          _csvText(h.forPiece(piece.part,piece.partCount,piece.lengthMm).join(', ')),
           piece.part == piece.partCount ? _csvText(h.end.join(', ')) : '',
         ].join(';'));
       }

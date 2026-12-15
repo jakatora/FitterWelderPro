@@ -97,7 +97,8 @@ class AppDatabase {
   // projects stay unlinked rather than guessing from labels or lengths.
   // v37: physical ISO fitting identities and specifications per segment.
   // v38: private site photo on a drawing, separate from the exported sketch.
-  static const int _dbVersion = 38;
+  // v39: split-pipe heat records follow an identified saw piece.
+  static const int _dbVersion = 39;
 
   /// The schema version [get] opens the database at.
   ///
@@ -583,6 +584,12 @@ CREATE TABLE IF NOT EXISTS projects (
       await _ensureColumn(db, 'iso_drawings', 'site_photo_path', 'TEXT');
     }
 
+    if (oldVersion < 39) {
+      // Never infer that a legacy segment heat applied to every bar.
+      await _ensureColumn(db, 'component_heats', 'pipe_part', 'INTEGER');
+      await _ensureColumn(db, 'component_heats', 'piece_mm', 'REAL');
+    }
+
     // Last, now that every column the indexes reference exists.
     await _createIndexes(db);
   }
@@ -1003,6 +1010,8 @@ CREATE TABLE IF NOT EXISTS component_heats (
   image_path TEXT,
   note TEXT,
   created_at INTEGER NOT NULL,
+  pipe_part INTEGER,
+  piece_mm REAL,
 ${_columnsDdl(kComponentHeatV23Columns)},
   FOREIGN KEY(project_id) REFERENCES projects(id)
 );

@@ -143,7 +143,9 @@ void main() {
           projectId: id,
           segmentId: rows.single.id,
           side: side,
+          piece:side==TraceSide.pipe?(part:1,lengthMm:6000.0):null,
           heatNo: 'H-${side.code}');
+
     }
     final trace = await loadHeatTrace(id, rows);
     final csv = buildCutListCsv(
@@ -156,11 +158,11 @@ void main() {
         heats: trace.bySegment);
     expect(csv.split('H-START'), hasLength(2));
     expect(csv.split('H-END'), hasLength(2));
-    expect(csv.split('H-PIPE'), hasLength(3));
+    expect(csv.split('H-PIPE'), hasLength(2));
     expect(csv.split('\n').singleWhere((s) => s.contains('H-START')),
         endsWith(';H-START;H-PIPE;'));
     expect(csv.split('\n').singleWhere((s) => s.contains('H-END')),
-        endsWith(';;H-PIPE;H-END'));
+        endsWith(';;;H-END'));
   });
 
   test('replacing a fitting keeps its photo unassigned, never on a new end',

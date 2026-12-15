@@ -825,21 +825,21 @@ final kHelpProjectComponents = ScreenHelp(
       'The project\'s heat numbers: separately for each segment\'s pipe and for each fitting (a fitting joining two segments is one row). They go into the cut-list PDF and CSV and the copied material list.',
   stepsPl: [
     HelpStep('➕',
-        'Przycisk + przy wierszu dodaje numer wytopu (można kilka, np. rura z dwóch sztang).'),
+        'Jeśli rura jest z kilku sztang, dotknij + przy każdej części. Sprawdź numer części i długość z listą cięć.'),
     HelpStep('📷',
         'W oknie „Dodaj HEAT” zrób zdjęcie etykiety lub atestu (Aparat) albo wybierz z Galerii.'),
     HelpStep('✏️', 'Dotknij numeru, aby go poprawić albo usunąć.'),
     HelpStep('📌',
-        'Numer jest przypięty do segmentu, nie do jego numeru — po usunięciu segmentu wpis ląduje w sekcji „Bez miejsca”.'),
+        'Po zmianie podziału sprawdź wpisy w sekcji „Do sprawdzenia”. Przypisz je ponownie według atestów.'),
   ],
   stepsEn: [
     HelpStep('➕',
-        'The + button on a row adds a heat number (several are fine, e.g. a pipe cut from two bars).'),
+        'For a pipe cut from multiple bars, tap + for each piece. Check its number and length against the cut list.'),
     HelpStep('📷',
         'In the “Add HEAT” window take a photo of the label or certificate (Camera) or pick one from the Gallery.'),
     HelpStep('✏️', 'Tap a number to correct or delete it.'),
     HelpStep('📌',
-        'A number is pinned to the segment, not to its number — after the segment is deleted the entry moves to “No place”.'),
+        'When the split changes, check “Needs review”. Use the certificates to reassign the entries.'),
   ],
 );
 

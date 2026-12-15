@@ -105,7 +105,7 @@ Future<String?> showHeatPhotoSourceSheet(BuildContext context,
   return pickHeatPhoto(context, source, owner: owner, projectId: projectId);
 }
 
-/// Przyciski źródeł w jednym rzędzie (np. w oknie „Dodaj HEAT”).
+/// Przyciski źródeł zdjęcia (np. w oknie „Dodaj HEAT”).
 class HeatPhotoSourceButtons extends StatelessWidget {
   const HeatPhotoSourceButtons({super.key, required this.onPicked});
 
@@ -115,26 +115,28 @@ class HeatPhotoSourceButtons extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final sources = currentHeatPhotoSources();
-    return Row(
+    // Dialogs also measure intrinsic widths. Let buttons wrap without a
+    // LayoutBuilder, and never crop a scaled label at a fixed height.
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      alignment: WrapAlignment.center,
       children: [
-        for (var i = 0; i < sources.length; i++) ...[
-          if (i > 0) const SizedBox(width: 8),
-          Expanded(
-            child: SizedBox(
-              height: kHeatPhotoButtonHeight,
-              child: OutlinedButton.icon(
-                key: ValueKey('heat-photo-source-${sources[i].name}'),
-                icon: Icon(heatPhotoSourceIcon(sources[i]), size: 26),
-                label: Text(heatPhotoSourceLabel(context, sources[i]),
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                onPressed: () async {
-                  final path = await pickHeatPhoto(context, sources[i]);
-                  if (path != null) onPicked(path);
-                },
-              ),
+        for (final source in sources)
+          OutlinedButton.icon(
+            key: ValueKey('heat-photo-source-${source.name}'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(118, kHeatPhotoButtonHeight),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             ),
+            icon: Icon(heatPhotoSourceIcon(source), size: 26),
+            label: Text(heatPhotoSourceLabel(context, source),
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            onPressed: () async {
+              final path = await pickHeatPhoto(context, source);
+              if (path != null && context.mounted) onPicked(path);
+            },
           ),
-        ],
       ],
     );
   }
