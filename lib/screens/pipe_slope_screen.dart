@@ -32,6 +32,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
   final _lengthController = TextEditingController();
   late final _slopeController = TextEditingController(text: widget.initialSlope);
   final _riseController = TextEditingController();
+  final _slopeFocus = FocusNode();
 
   final _angleController = TextEditingController();
   final _mmPerMController = TextEditingController();
@@ -39,6 +40,27 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
   bool _downward = true;
   PipeSlopeResult? _lastCalculation;
   ({String text, bool calculated})? _previousSlope;
+
+  // Some phone decimal pads have no colon. Preserve the entered digits
+  // and start the denominator without switching to a text keyboard.
+  void _beginRatio() {
+    final raw = _slopeController.text.trim();
+    if (raw.contains(RegExp('[:%]'))) return;
+    if (raw.isNotEmpty && (parseDecimal(raw) ?? 0) <= 0) {
+      _showError(context.tr(
+        pl: 'Wpisz dodatnią liczbę przed dwukropkiem.',
+        en: 'Enter a positive number before the colon.',
+      ));
+      return;
+    }
+    final value = raw.isEmpty ? '1:' : '$raw:';
+    _slopeController.value = TextEditingValue(
+      text: value,
+      selection: TextSelection.collapsed(offset: value.length),
+    );
+    _onInput();
+    _slopeFocus.requestFocus();
+  }
 
   void _onInput() {
     setState(_editInput);
@@ -295,6 +317,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
 
   @override
   void dispose() {
+    _slopeFocus.dispose();
     _draft?.dispose();
     _recorder.dispose();
     for (final c in [
@@ -358,15 +381,47 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
             if (_mode != 'slope_from_lr') ...[
               TextField(
                 controller: _slopeController,
+                focusNode: _slopeFocus,
+                keyboardType: numberKeyboard(),
+                inputFormatters: [
+                  CharsetInputFormatter(RegExp(r'[0-9.,:%\s]')),
+                ],
+                textInputAction: _mode == 'rise_to_length'
+                    ? TextInputAction.next
+                    : TextInputAction.done,
                 onChanged: (_) => _onInput(),
                 autocorrect: false,
                 enableSuggestions: false,
                 decoration: InputDecoration(
                   labelText: context.tr(pl: 'Nachylenie', en: 'Slope'),
-                  suffixText: _slopeController.text.contains(RegExp(r'[:%]')) ? null : '%',
+                  suffixText: _slopeController.text.contains(RegExp('[:%]')) ? null : '%',
+                  suffixIcon: _slopeController.text.contains(RegExp('[:%]'))
+                      ? null
+                      : Padding(
+                          padding: const EdgeInsets.fromLTRB(4, 4, 8, 4),
+                          child: IconButton(
+                            key: const ValueKey('slope-colon'),
+                            style: IconButton.styleFrom(
+                              backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+                              minimumSize: const Size(48, 48),
+                            ),
+                            tooltip: context.tr(
+                              pl: 'Wstaw dwukropek do proporcji',
+                              en: 'Insert a ratio separator',
+                            ),
+                            icon: Text(
+                              _slopeController.text.trim().isEmpty ? '1:…' : ':',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: Theme.of(context).colorScheme.onPrimaryContainer,
+                              ),
+                            ),
+                            onPressed: _beginRatio,
+                          ),
+                        ),
                   helperText: context.tr(
-                    pl: 'Wpisz procent (np. 1,25) lub spadek z rysunku (1:150).',
-                    en: 'Enter a percentage (e.g. 1.25) or a drawing ratio (1:150).',
+                    pl: 'Wpisz procent (1,25) lub użyj dwukropka do proporcji (1:150).',
+                    en: 'Enter a percent (1.25) or use the colon for a ratio (1:150).',
                   ),
                   helperMaxLines: 3,
                   border: const OutlineInputBorder(),
