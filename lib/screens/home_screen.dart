@@ -1,4 +1,5 @@
 import '../widgets/app_language_button.dart';
+import '../widgets/recent_calculations.dart';
 import '../widgets/workshop_app_bar.dart';
 import '../utils/decimal_input_text.dart';
 import 'dart:async';
@@ -375,6 +376,8 @@ class _HomeScreenState extends State<_HomeDashboard> {
           ),
         ),
       ],
+
+      const RecentCalculations(),
 
       // ── OSTATNIO UŻYWANE ────────────────────────────────────────────────
       if (recent.isNotEmpty) ...[

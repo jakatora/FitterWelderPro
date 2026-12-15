@@ -47,6 +47,7 @@ import '../features/quotes/hourly_rate_page.dart';
 import '../features/quotes/quote_list_page.dart';
 import '../features/wps/wps_library_page.dart';
 import '../i18n/app_language.dart';
+import '../services/calculation_history.dart';
 import '../legal/legal_texts.dart';
 import '../screens/bolt_torque_screen.dart';
 import '../screens/chat_screen.dart';
@@ -2805,7 +2806,10 @@ List<ToolSpec> resolveTools(Iterable<String> ids, {int? limit}) {
 /// wysyła dane na serwer — najpierw przepuszcza przez bramkę imienia i zasad.
 Future<void> openTool(BuildContext context, ToolSpec tool,
     {Map<String, Object?> fields = const {},
+    CalculationRecord? calculation,
     bool replace = false}) async {
+  if (calculation != null && tool.id != calculation.tool) return;
+  final origin = calculation == null ? null : LocalRecordSession.capture();
   if (tool.needsAccount) {
     final ok = await ensureCommunityAccess(context);
     if (!ok || !context.mounted) return;
@@ -2818,8 +2822,17 @@ Future<void> openTool(BuildContext context, ToolSpec tool,
     // Dane narzędzi należą do konta: po zmianie konta ekran startuje od nowa
     // i czyta zapisy nowego właściciela (nie zapisze cudzego formularza).
     builder: (context) => LocalRecordScope(
-      restartOnAccountChange: tool.id != 'saddle_template' || fields.isEmpty,
+      originSession: origin,
+      restartOnAccountChange:
+          origin == null && (tool.id != 'saddle_template' || fields.isEmpty),
       builder: (context, _) => switch (tool.id) {
+        'pipe_slope' when calculation != null =>
+          PipeSlopeScreen(history: calculation.fields),
+        'pipe_weight' || 'elbow_cut' when calculation != null =>
+          FitterToolsScreen(
+            initialTab: tool.id == 'pipe_weight' ? 5 : 1,
+            history: calculation.fields,
+          ),
         'saddle_template' when fields['header_od'] is String &&
             fields['branch_od'] is String =>
           SaddleTemplateScreen(

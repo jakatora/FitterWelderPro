@@ -5,6 +5,7 @@ import '../widgets/workspace_body.dart';
 
 import '../domain/fitter/pipe_slope.dart';
 import '../i18n/app_language.dart';
+import '../services/calculation_history.dart';
 import '../utils/clipboard_helper.dart';
 import '../widgets/help_button.dart';
 import '../widgets/calculation_guide.dart';
@@ -12,7 +13,8 @@ import '../widgets/number_field.dart';
 import '../widgets/field_caption.dart';
 
 class PipeSlopeScreen extends StatefulWidget {
-  const PipeSlopeScreen({super.key, this.initialSlope});
+  const PipeSlopeScreen({super.key, this.initialSlope, this.history});
+  final Map<String, String>? history;
   final String? initialSlope;
 
   @override
@@ -213,7 +215,36 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    _recorder = CalculationRecorder(() => _lastCalculation == null
+        ? null
+        : CalculationRecord.create('pipe_slope', {
+            'mode': _mode,
+            'length': _mode == 'rise_to_length' ? '' : _lengthController.text,
+            'rise': _mode == 'length_to_rise' ? '' : _riseController.text,
+            'slope': _mode == 'slope_from_lr' ? '' : _slopeController.text,
+            'start': _elevationStart.text,
+            'down': _downward ? '1' : '0',
+          }));
+    final f = widget.history;
+    if (f == null) return;
+    _mode = f['mode']!;
+    _lengthController.text = f['length']!;
+    _riseController.text = f['rise']!;
+    _slopeController.text = f['slope']!;
+    _elevationStart.text = f['start']!;
+    _downward = f['down'] == '1';
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _calculate();
+    });
+  }
+
+  late final CalculationRecorder _recorder;
+
+  @override
   void dispose() {
+    _recorder.dispose();
     for (final c in [
       _lengthController,
       _slopeController,
@@ -545,6 +576,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
     final display = value == null ? null : context.tr(pl: value.replaceAll('.', ','), en: value);
     final theme = Theme.of(context);
     return ExpansionTile(
+      initiallyExpanded: widget.history?['start']?.isNotEmpty == true,
       tilePadding: const EdgeInsets.symmetric(horizontal: 6),
       childrenPadding: const EdgeInsets.fromLTRB(6, 10, 6, 12),
       leading: const Icon(Icons.height),

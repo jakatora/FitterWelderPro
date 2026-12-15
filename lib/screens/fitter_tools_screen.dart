@@ -11,6 +11,7 @@ import '../data/nps_dn_od_r.dart';
 import '../domain/fitter/fitter_calcs.dart';
 import '../domain/fitter/pipe_weight.dart';
 import '../i18n/app_language.dart';
+import '../services/calculation_history.dart';
 import '../services/takeout_catalog.dart';
 import '../utils/clipboard_helper.dart';
 import '../utils/decimal_input_text.dart';
@@ -32,7 +33,9 @@ const _kSubtle = kTextSec; // tekst pomocniczy
 class FitterToolsScreen extends StatefulWidget {
   final int initialTab;
   final String? initialElbowAngle;
-  const FitterToolsScreen({super.key, this.initialTab = 0, this.initialElbowAngle});
+  final Map<String, String>? history;
+  const FitterToolsScreen(
+      {super.key, this.initialTab = 0, this.initialElbowAngle, this.history});
 
   @override
   State<FitterToolsScreen> createState() => _FitterToolsScreenState();
@@ -201,11 +204,13 @@ class _FitterToolsScreenState extends State<FitterToolsScreen>
         children: [
           for (final (index, child) in <Widget>[
             _SlopeTab(key: _keys[0]),
-            _ElbowTab(key: _keys[1], initialAngle: widget.initialElbowAngle),
+            _ElbowTab(key: _keys[1], initialAngle: widget.initialElbowAngle,
+                history: widget.initialTab == 1 ? widget.history : null),
             _ElbowRotateTab(key: _keys[2]),
             _InsertTab(key: _keys[3]),
             _ReducerTab(key: _keys[4]),
-            _PipeWeightTab(key: _keys[5]),
+            _PipeWeightTab(key: _keys[5],
+                history: widget.initialTab == 5 ? widget.history : null),
             _BevelTab(key: _keys[6]),
             _ThermalExpansionTab(key: _keys[7]),
           ].indexed)
@@ -528,7 +533,8 @@ class _SlopeTabState extends State<_SlopeTab>
 
 class _ElbowTab extends StatefulWidget {
   final String? initialAngle;
-  const _ElbowTab({super.key, this.initialAngle});
+  final Map<String, String>? history;
+  const _ElbowTab({super.key, this.initialAngle, this.history});
 
   @override
   State<_ElbowTab> createState() => _ElbowTabState();
@@ -584,8 +590,33 @@ class _ElbowTabState extends State<_ElbowTab>
 
   String _tr(String pl, String en) => context.tr(pl: pl, en: en);
 
+  late final CalculationRecorder _recorder;
+
+  @override
+  void initState() {
+    super.initState();
+    _recorder = CalculationRecorder(() => _lCut == null || _sCut == null
+        ? null
+        : CalculationRecord.create('elbow_cut', {
+            'long': _longTotal.text,
+            'short': _shortTotal.text,
+            'angle': _targetAngle.text,
+            'base': _base,
+          }));
+    final f = widget.history;
+    if (f == null) return;
+    _base = f['base']!;
+    _longTotal.text = f['long']!;
+    _shortTotal.text = f['short']!;
+    _targetAngle.text = f['angle']!;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _calc();
+    });
+  }
+
   @override
   void dispose() {
+    _recorder.dispose();
     _longTotal.dispose();
     _shortTotal.dispose();
     _targetAngle.dispose();
@@ -1725,7 +1756,8 @@ class _ReducerTabState extends State<_ReducerTab>
 // TAB 6: CIĘŻAR RURY
 // ══════════════════════════════════════════════════════════════════════════
 class _PipeWeightTab extends StatefulWidget {
-  const _PipeWeightTab({super.key});
+  final Map<String, String>? history;
+  const _PipeWeightTab({super.key, this.history});
   @override
   State<_PipeWeightTab> createState() => _PipeWeightTabState();
 }
@@ -1763,8 +1795,35 @@ class _PipeWeightTabState extends State<_PipeWeightTab>
   String? _error;
 
   String _tr(String pl, String en) => context.tr(pl: pl, en: en);
+  late final CalculationRecorder _recorder;
+
+  @override
+  void initState() {
+    super.initState();
+    _recorder = CalculationRecorder(() => _kgm == null
+        ? null
+        : CalculationRecord.create('pipe_weight', {
+            'od': _od.text,
+            'wall': _t.text,
+            'length': _l.text,
+            'qty': _qty.text,
+            'material': _mat.name,
+          }));
+    final f = widget.history;
+    if (f == null) return;
+    _od.text = f['od']!;
+    _t.text = f['wall']!;
+    _l.text = f['length']!;
+    _qty.text = f['qty']!;
+    _mat = PipeMaterial.values.byName(f['material']!);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _calc();
+    });
+  }
+
   @override
   void dispose() {
+    _recorder.dispose();
     for (final c in [_od, _t, _l, _qty]) {
       c.dispose();
     }
