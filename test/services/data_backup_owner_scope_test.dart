@@ -193,6 +193,9 @@ void main() {
     final original = await createProjectFromSketch(plan(), const SketchProjectSettings(
       name:'ISO', materialGroup:'SS', dn:100, schedule:'40', diameterMm:114.3,
       wallThicknessMm:6.02, stockLengthMm:6000, sawKerfMm:1), source:source);
+    await WeldJournalDao().insert(WeldEntry.fromRow({
+      'id': 'w-iso', 'project_name': 'ISO', 'project_id': original, 'weld_no': 'Q12',
+    }));
     final seg = (await SegmentDao().listForProject(original)).single;
     await CutMarkDao().mark(projectId:original,segmentId:seg.id,part:1,cutMm:1000);
     final archive = await (await DataBackup.createBackupFile(now: DateTime(2026,12,15,12)))
@@ -207,6 +210,7 @@ void main() {
     final imported = IsoCutSource(copy,['geometry']);
     final linked = (await imported.load(plan,owner:owner))!;
     expect(linked.project.id,isNot(original));
+    expect((await WeldJournalDao().listAll()).single.projectId, linked.project.id);
     expect(linked.pipes[0]!.complete,isTrue);
     final part = (await SegmentDao().listForProject(linked.project.id)).single;
     expect(part.id,isNot(seg.id));
@@ -215,6 +219,7 @@ void main() {
     await CutMarkDao().unmark(segmentId:part.id,part:1);
     expect((await imported.load(plan,owner:owner))!.pipes[0]!.complete,isFalse);
     await account.signIn('A', 'fixture-password');
+    expect((await WeldJournalDao().listAll()).single.projectId, original);
     expect((await source.load(plan,owner:await LocalRecordOwner.capture()))!.pipes[0]!.complete,isTrue);
   });
 

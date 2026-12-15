@@ -81,6 +81,7 @@ Future<WeldEditorResult?> showWeldEditor(
   required List<String> journalProjects,
   required String stamp,
   bool diameterOnly = false,
+  bool lockProject = false,
   WeldJournalDao? dao,
   WeldComplianceCheck? check,
   CouponDao? coupons,
@@ -101,6 +102,7 @@ Future<WeldEditorResult?> showWeldEditor(
         final editor = WeldEditorSheet(
           initial: initial,
           diameterOnly: diameterOnly,
+          lockProject: lockProject,
           isNew: isNew,
           journal: journal,
           journalProjects: journalProjects,
@@ -121,6 +123,7 @@ class WeldEditorSheet extends StatefulWidget {
   final WeldEntry initial;
   final bool isNew;
   final bool diameterOnly;
+  final bool lockProject;
   final List<WeldEntry> journal;
   final List<String> journalProjects;
   final String stamp;
@@ -138,6 +141,7 @@ class WeldEditorSheet extends StatefulWidget {
     required this.initial,
     required this.isNew,
     this.diameterOnly = false,
+    this.lockProject = false,
     required this.journal,
     required this.journalProjects,
     required this.stamp,
@@ -790,6 +794,7 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
       context,
       journalProjects: widget.journalProjects,
       current: _proj.text.trim(),
+      currentId: _projectId,
     );
     if (picked == null || !mounted) return;
     setState(() {
@@ -1100,11 +1105,14 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
                 WjRow([
                   TextField(
                     controller: _proj,
+                    readOnly: widget.lockProject,
                     textInputAction: TextInputAction.next,
                     // A hand-typed name is not a project of the app any more.
                     onChanged: (_) => _projectId = null,
                     decoration: _dec('Projekt', 'Project',
-                        suffix: IconButton(
+                        suffix: widget.lockProject
+                            ? const Icon(Icons.lock_outline, size: 20)
+                            : IconButton(
                           icon:
                               const Icon(Icons.folder_open_outlined, size: 20),
                           tooltip: context.tr(

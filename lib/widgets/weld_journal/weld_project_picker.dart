@@ -30,6 +30,7 @@ Future<WeldProjectPick?> showWeldProjectPicker(
   BuildContext context, {
   required List<String> journalProjects,
   required String current,
+  String? currentId,
 }) =>
     showJournalModalBottomSheet<WeldProjectPick>(
       context: context,
@@ -40,16 +41,19 @@ Future<WeldProjectPick?> showWeldProjectPicker(
       builder: (_) => _ProjectPickerSheet(
         journalProjects: journalProjects,
         current: current,
+        currentId: currentId,
       ),
     );
 
 class _ProjectPickerSheet extends StatefulWidget {
   final List<String> journalProjects;
   final String current;
+  final String? currentId;
 
   const _ProjectPickerSheet({
     required this.journalProjects,
     required this.current,
+    required this.currentId,
   });
 
   @override
@@ -57,7 +61,7 @@ class _ProjectPickerSheet extends StatefulWidget {
 }
 
 class _ProjectPickerSheetState extends State<_ProjectPickerSheet> {
-  List<({String name, String id})> _appProjects = const [];
+  List<({String name, String id, String label})> _appProjects = const [];
   bool _loading = true;
 
   @override
@@ -74,7 +78,17 @@ class _ProjectPickerSheetState extends State<_ProjectPickerSheet> {
         _appProjects = [
           for (final p in projects)
             if ((p.name ?? '').trim().isNotEmpty)
-              (name: p.name!.trim(), id: p.id),
+              (
+                name: p.name!.trim(),
+                id: p.id,
+                label: [
+                  'CUT',
+                  p.lineNo,
+                  p.identity
+                      .isoWithRev(english: AppLanguageController.isEnglish),
+                  '#${p.id.split('-').first}',
+                ].whereType<String>().join(' · ')
+              ),
         ];
         _loading = false;
       });
@@ -87,16 +101,12 @@ class _ProjectPickerSheetState extends State<_ProjectPickerSheet> {
     }
   }
 
-  /// Merged list, de-duplicated case-insensitively and sorted by name. App
-  /// projects are added first so they win a duplicate — and bring their id.
-  List<({String name, String? id})> get _entries {
-    final seen = <String>{};
-    final out = <({String name, String? id})>[];
-    for (final p in _appProjects) {
-      if (seen.add(p.name.toLowerCase())) out.add((name: p.name, id: p.id));
-    }
+  /// A typed name cannot identify one of two CUT projects sharing that name.
+  List<({String name, String? id, String label})> get _entries {
+    final seen = _appProjects.map((p) => p.name.toLowerCase()).toSet();
+    final out = <({String name, String? id, String label})>[..._appProjects];
     for (final n in widget.journalProjects) {
-      if (seen.add(n.toLowerCase())) out.add((name: n, id: null));
+      if (seen.add(n.toLowerCase())) out.add((name: n, id: null, label: ''));
     }
     out.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     return out;
@@ -122,11 +132,8 @@ class _ProjectPickerSheetState extends State<_ProjectPickerSheet> {
             const SizedBox(height: 4),
             Text(
               context.tr(
-                pl: 'Projekty z aplikacji i nazwy już użyte w dzienniku. Nazwę '
-                    'spoza listy nadal wpiszesz ręcznie w polu "Projekt".',
-                en: 'Projects from the app plus names already used in the '
-                    'journal. A name that is not here can still be typed into '
-                    'the "Project" field by hand.',
+                pl: 'Wybierz projekt CUT, aby przypisać spoinę. Ręcznie wpisana nazwa pozostaje tylko w dzienniku.',
+                en: 'Select a CUT project to link the weld. Typed names stay in the journal only.',
               ),
               style:
                   const TextStyle(color: kTextMut, fontSize: 12, height: 1.35),
@@ -152,7 +159,8 @@ class _ProjectPickerSheetState extends State<_ProjectPickerSheet> {
                 ),
               )
             else
-              ConstrainedBox(
+              Flexible(
+                  child: ConstrainedBox(
                 constraints: BoxConstraints(
                     maxHeight: MediaQuery.sizeOf(context).height * 0.5),
                 child: ListView.separated(
@@ -161,7 +169,7 @@ class _ProjectPickerSheetState extends State<_ProjectPickerSheet> {
                   separatorBuilder: (_, __) => const SizedBox(height: 6),
                   itemBuilder: (_, i) {
                     final it = entries[i];
-                    final selected =
+                    final selected = it.id == widget.currentId &&
                         it.name.toLowerCase() == widget.current.toLowerCase();
                     return InkWell(
                       onTap: () => Navigator.pop(
@@ -206,9 +214,7 @@ class _ProjectPickerSheetState extends State<_ProjectPickerSheet> {
                                   ),
                                   Text(
                                     it.id != null
-                                        ? context.tr(
-                                            pl: 'projekt w aplikacji',
-                                            en: 'project in the app')
+                                        ? it.label
                                         : context.tr(
                                             pl: 'użyty w dzienniku',
                                             en: 'used in the journal'),
@@ -226,7 +232,7 @@ class _ProjectPickerSheetState extends State<_ProjectPickerSheet> {
                     );
                   },
                 ),
-              ),
+              )),
             const SizedBox(height: 12),
             TextButton(
               onPressed: () => Navigator.pop(context),

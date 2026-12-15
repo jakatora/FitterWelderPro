@@ -4,6 +4,8 @@ import '../widgets/workspace_body.dart';
 import 'package:uuid/uuid.dart';
 
 import '../database/project_dao.dart';
+import '../widgets/account_session_popup.dart';
+import 'weld_journal_screen.dart' show WeldJournalScreen;
 import '../database/cut_mark_dao.dart';
 import '../database/segment_dao.dart';
 import '../database/component_library_dao.dart';
@@ -497,6 +499,9 @@ class _FitterScreenState extends State<_FitterBody> {
           () => Navigator.push(context, MaterialPageRoute(builder: (_) => MaterialListScreen(projectId: p.id)))),
         (Icons.inventory_2_outlined, context.tr(pl: 'Numery wytopów (heat)', en: 'Heat numbers'),
           () => Navigator.push(context, MaterialPageRoute(builder: (_) => ProjectComponentsScreen(projectId: p.id)))),
+        (Icons.assignment_outlined, context.tr(pl: 'Dziennik spoin', en: 'Weld journal'),
+          () => Navigator.push(context, ownerBoundPageRoute(
+            builder: (_) => WeldJournalScreen(cutProjectId: p.id)))),
         (Icons.photo_camera_outlined, context.tr(pl: 'Zdjęcia certyfikatów / heat', en: 'Heat / certificate photos'),
           () => Navigator.push(context, MaterialPageRoute(builder: (_) => HeatPhotosScreen(projectId: p.id)))),
       ],

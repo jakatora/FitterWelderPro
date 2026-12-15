@@ -109,11 +109,21 @@ class WeldJournalDao with _JournalOwnerAccess {
   Future<WeldEntry?> getById(String id) =>
       _ownedRead((db, owner) => _read(db, id, owner));
 
+  // A project may be removed or replaced while its editor is open.
+  Future<void> _checkCutLink(DatabaseExecutor txn, LocalRecordOwner owner,
+      String? id) async {
+    if (id == null) return;
+    final match = await txn.query('projects', columns: ['id'],
+        where: 'id = ? AND owner_scope = ?', whereArgs: [id, owner.key]);
+    if (match.isEmpty) throw StateError('CUT project unavailable');
+  }
+
   /// [warning] — the WPS / qualification warning the welder saved over
   /// (`WeldCompliance.historyText`); logged as `CHECK` in the same
   /// transaction.
   Future<void> insert(WeldEntry e, {String by = '', String? warning}) async {
     await _ownedTransaction((txn, owner) async {
+      await _checkCutLink(txn, owner, e.projectId);
       await txn.insert(table, {...e.toRow(), 'owner_scope': owner.key});
       await _log(txn, owner, e.id, by, WeldHistoryAction.create,
           newValue: e.weldNo);
@@ -202,9 +212,16 @@ class WeldJournalDao with _JournalOwnerAccess {
       if (before == null) {
         throw StateError('weld ${e.id} does not exist');
       }
+      if (before.projectId != e.projectId) await _checkCutLink(txn, owner, e.projectId);
       // The delete marker is not the editor's to change.
       final after = e.copyWith(deletedAt: before.deletedAt);
       final changes = diffWeldEntries(before, after);
+      // The visible fields may be identical when linking a historical weld
+      // or switching between two CUT projects that have the same title.
+      if (before.projectId != after.projectId) {
+        String ref(String? id) => id == null ? '' : '#${id.split('-').first}';
+        changes.add(WeldChange('CUT', ref(before.projectId), ref(after.projectId)));
+      }
       if (changes.isEmpty) return const <WeldChange>[];
       await txn.update(table, after.toRow(),
           where: 'id = ? AND owner_scope = ?', whereArgs: [e.id, owner.key]);

@@ -21,6 +21,8 @@
 //   * the PDF carries the QC remarks ("saved despite warnings") and the
 //     change history as an appendix;
 //   * a banner asks for the welder stamp when none is set (after a restore).
+import '../database/project_dao.dart';
+import '../models/project.dart';
 import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 import '../widgets/empty_state.dart';
@@ -76,15 +78,28 @@ String _localizedNum(String raw) => AppLanguageController.isEnglish
     : raw.replaceAll('.', ',');
 
 class WeldJournalScreen extends StatelessWidget {
-  const WeldJournalScreen({super.key, this.initialFilter = const WeldJournalFilter()});
+  const WeldJournalScreen({super.key, this.cutProjectId, this.initialFilter = const WeldJournalFilter()});
   final WeldJournalFilter initialFilter;
+  final String? cutProjectId;
   @override
   Widget build(BuildContext context) => JournalAccountView(
-      builder: (context, session) => _JournalScreen(session: session, initialFilter: initialFilter));
+      builder: (context, session) {
+        final page = _JournalScreen(
+          key: ValueKey(cutProjectId),
+          cutProjectId: cutProjectId,
+          session: session,
+          initialFilter: initialFilter,
+        );
+        // Like the weld card, counters and chips use ink on paper.
+        return Theme.of(context).brightness == Brightness.dark
+            ? Theme(data: buildAppTheme(), child: page)
+            : page;
+      });
 }
 
 class _JournalScreen extends StatefulWidget {
-  const _JournalScreen({required this.session, required this.initialFilter});
+  const _JournalScreen({super.key, this.cutProjectId, required this.session, required this.initialFilter});
+  final String? cutProjectId;
   final WeldJournalFilter initialFilter;
   final JournalViewSession session;
   @override
@@ -93,6 +108,7 @@ class _JournalScreen extends StatefulWidget {
 
 class _WeldJournalScreenState extends State<_JournalScreen> {
   static const _uuid = Uuid();
+  Project? _cut;
   late final _dao = WeldJournalDao(owner: widget.session.captureOwner);
   late final _settingsDao =
       WeldJournalSettingsDao(owner: widget.session.captureOwner);
@@ -164,10 +180,15 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
         debugPrint('[weld_journal] coupon log load failed: $e');
         return null;
       });
-      final all = await _dao.listAll();
+      final id = widget.cutProjectId;
+      final cut = id == null ? null : await ProjectDao().getById(id);
+      if (id != null && cut == null) throw StateError('CUT project unavailable');
+      final entries = await _dao.listAll();
+      final all = id == null ? entries : entries.where((e) => e.projectId == id).toList();
       var settings = const <String, WeldJournalProjectSettings>{};
       try {
-        settings = await _settingsDao.listAll();
+        // Global journal settings are keyed by name, not by project ID.
+        if (id == null) settings = await _settingsDao.listAll();
       } catch (e) {
         debugPrint('[weld_journal] settings load failed: $e');
       }
@@ -179,6 +200,7 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
       if ((!mounted || !widget.session.isCurrent)) return;
       if (version != _loadVersion) return;
       setState(() {
+        _cut = cut;
         _entries = all;
         _settings = settings;
         _compliance = compliance;
@@ -361,7 +383,7 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
               _ => null,
             },
             itemBuilder: (_) => [
-              PopupMenuItem(
+              if (_cut == null) PopupMenuItem(
                   value: 'progress',
                   child: Text(_tr('Postęp robót (DI, spawacze, prognoza)',
                       'Work progress (DI, welders, forecast)'))),
@@ -369,7 +391,7 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
                   value: 'new',
                   enabled: !_loading && !_loadFailed,
                   child: Text(_tr('Nowa spoina (pusta)', 'New weld (blank)'))),
-              PopupMenuItem(
+              if (_cut == null) PopupMenuItem(
                   value: 'settings',
                   child: Text(_tr('Ustawienia projektu (PDF, cel RT/UT)',
                       'Project settings (PDF, RT/UT target)'))),
@@ -393,6 +415,26 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
                         SliverToBoxAdapter(child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                    if (_cut case final cut?)
+                      Container(
+                        key: const ValueKey('journal-cut-scope'),
+                        margin: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.secondaryContainer,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text([
+                          'CUT', _cutName(cut),
+                          if (cut.name != null && cut.lineNo != null) cut.lineNo!,
+                          if (cut.identity.isoWithRev(english: AppLanguageController.isEnglish) case final iso?)
+                            iso,
+                          _tr('Tylko przypisane spoiny', 'Linked welds only'),
+                        ].join(' · '), style: TextStyle(
+                          color: Theme.of(context).colorScheme.onSecondaryContainer,
+                          fontWeight: FontWeight.w600,
+                        )),
+                      ),
                     if (_entries.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
@@ -638,33 +680,31 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
     }
   }
 
-  String? _projectIdFor(String projectName) {
-    final key = projectName.trim().toLowerCase();
-    if (key.isEmpty) return null;
-    for (final e in _entries.reversed) {
-      if (e.projectId != null && e.projectName.trim().toLowerCase() == key) {
-        return e.projectId;
-      }
-    }
-    return null;
-  }
+  String _cutName(Project cut) => (cut.name ?? '').trim().isNotEmpty
+      ? cut.name!.trim()
+      : cut.lineNo ?? cut.isoNo ?? 'CUT';
 
   /// A blank form keeps the job and numbering only. Copying process,
   /// WPS or material is reserved for the explicit "Next after" action.
   Future<void> _newWeld() async {
     if (!widget.session.isCurrent) return;
-    final project = _filter.project.isNotEmpty
+    final cut = _cut;
+    final project = cut != null ? _cutName(cut) : _filter.project.isNotEmpty
         ? _filter.project
         : await loadLastWeldProject();
     if ((!mounted || !widget.session.isCurrent)) return;
     final e = newWeldFromDefaults(
-      const WeldEntryDefaults(),
+      WeldEntryDefaults(
+        pipeName: cut?.lineNo ?? '',
+        isoDrawing: cut?.isoNo ?? '',
+        isoRev: cut?.isoRev ?? '',
+      ),
       id: _uuid.v4(),
       weldNo: suggestNextWeldNo(_entries, projectName: project),
       date: isoDate(DateTime.now()),
       stamp: _stamp,
       projectName: project,
-      projectId: _projectIdFor(project),
+      projectId: cut?.id,
     );
     await _openEditor(e, isNew: true);
   }
@@ -696,6 +736,7 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
     final result = await showWeldEditor(
       context,
       initial: e,
+      lockProject: _cut != null,
       isNew: isNew,
       journal: _entries,
       journalProjects: _journalProjects,

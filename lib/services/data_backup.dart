@@ -1633,6 +1633,17 @@ Future<void> _refill(
           ownedRow['owner_scope'] = weldParamsOwner;
           if (entry.key == 'weld_journal') {
             ownedRow['id'] = journalIdMap[ownedRow['id']] ?? ownedRow['id'];
+            final cut = ownedRow['project_id'];
+            if (cut != null && projectTree != null) {
+              final mapped = projectTree.projectMap[cut];
+              if (mapped != null) {
+                ownedRow['project_id'] = mapped;
+              } else if (projectTree.foreignProjects.contains(cut) ||
+                  projectTree.droppedProjects.contains(cut)) {
+                // Keep the weld and its historical name, never a foreign link.
+                ownedRow['project_id'] = null;
+              }
+            }
           } else if (parentStates.containsKey(entry.key)) {
             ownedRow['id'] = parentStates[entry.key]!.idMap[ownedRow['id']] ??
                 ownedRow['id'];
