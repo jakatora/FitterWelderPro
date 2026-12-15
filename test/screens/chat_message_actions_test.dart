@@ -4,6 +4,8 @@
 // WCAG AA (4,5:1). Atrapa HTTP — zero prawdziwych połączeń.
 
 import 'dart:convert';
+import 'package:flutter/services.dart';
+import 'package:cut_list_app/services/account_service.dart';
 import '../support/test_account.dart';
 
 import 'package:flutter/material.dart';
@@ -247,9 +249,58 @@ void main() {
       expect(labels.length, greaterThanOrEqualTo(2));
       for (final label in labels) {
         expect(_contrast(label.style!.color!, background),
-            greaterThanOrEqualTo(4.5), reason: label.data);
+            greaterThanOrEqualTo(4.5),
+            reason: label.data);
       }
     }
     await close(tester);
+  });
+
+  testWidgets('kopiowanie samego tekstu obu stron bez zmiany szkicu',
+      (t) async {
+    final copies = <String>[];
+    final messenger = t.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copies.add(call.arguments['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await openRoom(t);
+    await t.enterText(find.byType(TextField), 'Mój szkic');
+    await t.tap(find.byTooltip('Message actions: Zbigniew Hałas'));
+    await pumpFor(t, 5);
+    await t.tap(find.text('Copy text'));
+    await pumpFor(t, 5);
+    await t.longPress(find.text('Ja mam'));
+    await pumpFor(t, 5);
+    expect(find.text('Report message'), findsNothing);
+    expect(find.text('Block author'), findsNothing);
+    await t.tap(find.text('Copy text'));
+    await pumpFor(t, 5);
+    expect(copies, ['Kto ma P91?', 'Ja mam']);
+    expect(find.text('Mój szkic'), findsOneWidget);
+    expect(t.getBottomLeft(find.text('Text copied')).dy,
+        lessThan(t.getTopLeft(find.byType(TextField)).dy));
+    await pumpFor(t, 17);
+    expect(find.text('Text copied'), findsNothing);
+    await close(t);
+  });
+  testWidgets('zgłoszenie w otwartym oknie nie wychodzi po zmianie sesji',
+      (t) async {
+    await seedSignedInAccount();
+    await openRoom(t);
+    await t.tap(find.byTooltip('Message actions: Zbigniew Hałas'));
+    await pumpFor(t, 5);
+    await t.tap(find.text('Report message'));
+    await pumpFor(t, 5);
+    await AccountService.instance.forgetSession();
+    await pumpFor(t, 5);
+    await t.tap(find.widgetWithText(ElevatedButton, 'Report'));
+    await pumpFor(t, 5);
+    expect(requests.where((r) => r.url.path.endsWith('/report')), isEmpty);
+    await close(t);
   });
 }

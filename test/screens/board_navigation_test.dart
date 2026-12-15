@@ -85,28 +85,43 @@ void main() {
       expect(boxes.map((box) => box.top).toSet(), hasLength(1), reason: label);
     }
   });
-  testWidgets('systemowe Wstecz chroni wpis wewnątrz zakładki, szkic przeżywa ponowne otwarcie', (t) async {
+  testWidgets(
+      'systemowe Wstecz chroni wpis wewnątrz zakładki, szkic przeżywa ponowne otwarcie',
+      (t) async {
     await seedSignedInAccount();
     await LegalConsent.instance.accept();
-    await t.pumpWidget(app(const RootGate())); await t.pumpAndSettle();
-    await t.tap(find.text('Dodaj wpis')); await t.pumpAndSettle();
+    await t.pumpWidget(app(const RootGate()));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Dodaj wpis'));
+    await t.pumpAndSettle();
     final editor = find.widgetWithText(TextField, 'Treść wpisu');
     await t.enterText(editor, 'TIG 141 · rura 2 mm. Jak ustawić szczelinę?');
-    await t.binding.handlePopRoute(); await t.pumpAndSettle();
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
     expect(find.text('Zamknąć wpis?'), findsOneWidget);
-    await t.tap(find.text('Zachowaj szkic')); await t.pumpAndSettle();
+    await t.tap(find.text('Zachowaj szkic'));
+    await t.pumpAndSettle();
     final owner = await LocalRecordOwner.capture();
     final draft = await BoardPostDraft.read(owner);
     expect(draft!.text, contains('TIG 141'));
     final requestsBefore = reads.length;
-    await t.pumpWidget(const SizedBox()); await t.pump();
-    await t.pumpWidget(app(const RootGate())); await t.pumpAndSettle();
-    await t.tap(find.text('Dodaj wpis')); await t.pumpAndSettle();
+    await t.pumpWidget(const SizedBox());
+    await t.pump();
+    await t.pumpWidget(app(const RootGate()));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Dodaj wpis'));
+    await t.pumpAndSettle();
     expect(t.widget<TextField>(editor).controller!.text, draft.text);
-    await t.tap(find.byTooltip('Usuń szkic')); await t.pumpAndSettle();
-    await t.tap(find.text('Usuń szkic')); await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Usuń szkic'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Usuń szkic'));
+    await t.pumpAndSettle();
     expect(await BoardPostDraft.read(owner), isNull);
-    expect(reads.skip(requestsBefore).where((url) => url.path.contains('photo-posts')), isEmpty);
+    expect(
+        reads
+            .skip(requestsBefore)
+            .where((url) => url.path.contains('photo-posts')),
+        isEmpty);
   });
 
   testWidgets('Narzędzia dostępne z dołu bez zgody na społeczność', (t) async {
@@ -121,7 +136,9 @@ void main() {
     expect(find.text('Zapisane wpisy'), findsOneWidget);
     expect(reads, isEmpty);
   });
-  testWidgets('prywatny formularz otwiera się z tablicy obok publicznych wpisów', (t) async {
+  testWidgets(
+      'prywatny formularz otwiera się z tablicy obok publicznych wpisów',
+      (t) async {
     await t.pumpWidget(app(const CommunityBoardScreen()));
     await t.pumpAndSettle();
     expect(find.text('Przykładowy wpis o kołnierzu'), findsOneWidget);
@@ -323,5 +340,97 @@ void main() {
     expect(find.text('Zaproś do kontaktów'), findsNothing);
     expect(find.text('Obserwuj'), findsOneWidget);
     expect(accepted, isTrue);
+  });
+
+  testWidgets(
+      'Zapisane filtruje po autorze i treści bez znaków PL, także na kolejnych stronach',
+      (t) async {
+    final owner = await LocalRecordOwner.capture();
+    for (var i = 1; i <= 13; i++) {
+      await BoardBookmarks.toggle(owner, i);
+    }
+    var offline = true;
+    final requests = <int>[];
+    ApiClient.instance.debugSetClient(MockClient((r) async {
+      final id = int.parse(r.url.queryParameters['before_id']!) - 1;
+      requests.add(id);
+      if (id == 1 && offline) return http.Response('{}', 503);
+      return http.Response.bytes(
+          utf8.encode(jsonEncode({
+            'messages': [
+              {
+                ...post,
+                'id': id,
+                'text': id == 1 ? 'TIG 141 · kołnierz DN 80' : 'Rura $id',
+                'nickname': 'Łukasz Mazur'
+              }
+            ]
+          })),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+    }));
+    await t.pumpWidget(
+        app(const CommunityBoardScreen(section: BoardSection.saved)));
+    await t.pumpAndSettle();
+    expect(requests, hasLength(12));
+    await t.tap(find.byTooltip('Usuń z zapisanych').first);
+    await t.pumpAndSettle();
+    expect(requests, hasLength(12));
+    expect(find.text('Rura 13'), findsNothing);
+    await t.enterText(find.byType(TextField), 'kolnierz lukasz tig141');
+    await t.pumpAndSettle();
+    expect(find.text('Brak pasujących wpisów.'), findsOneWidget);
+    expect(find.text('Brak zapisanych wpisów'), findsNothing);
+    await t.tap(find.text('Przeszukaj starsze wpisy'));
+    await t.pumpAndSettle();
+    expect(find.text('Nie udało się pobrać starszych wpisów.'), findsOneWidget);
+    offline = false;
+    await t.tap(find.text('Ponów pobieranie'));
+    await t.pumpAndSettle();
+    expect(requests.where((id) => id != 1), hasLength(12));
+    expect(find.text('TIG 141 · kołnierz DN 80'), findsOneWidget);
+    final beforeRemoving = requests.length;
+    offline = true;
+    await t.tap(find.byTooltip('Usuń z zapisanych'));
+    await t.pumpAndSettle();
+    expect(find.text('TIG 141 · kołnierz DN 80'), findsNothing);
+    expect(requests, hasLength(beforeRemoving));
+    expect(await BoardBookmarks.read(owner), isNot(contains(1)));
+    await t.tap(find.byTooltip('Wyczyść wyszukiwanie'));
+    await t.pumpAndSettle();
+    expect(find.text('Rura 12'), findsOneWidget);
+    await t.enterText(find.byType(TextField), 'Анна');
+    await t.pump();
+    expect(find.text('Brak pasujących wpisów.'), findsOneWidget);
+  });
+  testWidgets('Ludzie wyszukują nazwisko z metodą w dowolnej kolejności',
+      (t) async {
+    await t.pumpWidget(
+        app(const CommunityBoardScreen(section: BoardSection.people)));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), 'Tig Mazur');
+    await t.pump();
+    expect(find.text('Anna Mazur'), findsOneWidget);
+    await t.enterText(find.byType(TextField), 'Tig Jan');
+    await t.pump();
+    expect(find.text('Anna Mazur'), findsNothing);
+    await t.tap(find.byTooltip('Wyczyść wyszukiwanie'));
+    await t.pump();
+    expect(find.text('Anna Mazur'), findsOneWidget);
+  });
+  testWidgets('Tablica ostrzega, gdy blokada pozostaje tylko w sesji',
+      (t) async {
+    await (await SharedPreferences.getInstance())
+        .setString('blocked_authors_v1', '{broken');
+    await t.pumpWidget(app(const CommunityBoardScreen()));
+    await t.pumpAndSettle();
+    await t.tap(find.byType(PopupMenuButton<String>));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Zablokuj autora'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Potwierdź'));
+    await t.pumpAndSettle();
+    expect(find.text('Anna Mazur'), findsNothing);
+    expect(find.textContaining('Działa tylko w tej sesji.'), findsOneWidget);
   });
 }

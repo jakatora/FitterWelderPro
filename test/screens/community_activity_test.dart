@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:cut_list_app/services/account_service.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/screens/community_activity_screen.dart';
 import 'package:cut_list_app/services/api_client.dart';
@@ -32,8 +33,9 @@ void main() {
       BlockedUsers.instance.resetForTest();
       ReportedMessages.instance.resetForTest();
       await seedSignedInAccount();
-      if (scenario == 'zablokowane')
+      if (scenario == 'zablokowane') {
         await BlockedUsers.instance.block('a2', 'Jan');
+      }
       if (scenario == 'zgłoszone') await ReportedMessages.instance.add(91);
       final opened = <int>[], read = <int>[], cursors = <String?>[];
       Map<String, dynamic> item(int id, int post) => {
@@ -74,9 +76,10 @@ void main() {
       final visible = scenario == 'starsze' || scenario == 'bieżące';
       expect(opened, visible ? [91] : isEmpty);
       expect(read, visible ? [42] : isEmpty);
-      if (!visible)
+      if (!visible) {
         expect(find.text('To powiadomienie jest już niedostępne.'),
             findsOneWidget);
+      }
     });
   }
 
@@ -305,5 +308,87 @@ void main() {
     await t.tap(find.text('Wszystkie'));
     await t.pumpAndSettle();
     expect(find.textContaining('Starszy komentuje'), findsOneWidget);
+  });
+
+  testWidgets('Ukryte powiadomienia i błąd strony nie oznaczają końca listy',
+      (t) async {
+    SharedPreferences.setMockInitialValues({});
+    BlockedUsers.instance.resetForTest();
+    ReportedMessages.instance.resetForTest();
+    await seedSignedInAccount();
+    await BlockedUsers.instance.block('a9', 'Adam');
+    var offline = true;
+    final cursors = <String?>[];
+    ApiClient.instance.debugSetClient(MockClient((r) async {
+      final cursor = r.url.queryParameters['before'];
+      cursors.add(cursor);
+      if (cursor == '8' && offline) return http.Response('{}', 503);
+      final id = cursor == null ? 9 : int.parse(cursor) - 1;
+      return http.Response(
+          jsonEncode({
+            'items': [
+              {
+                'id': id,
+                'kind': 'like',
+                'name': 'Autor$id',
+                'author_id': 'a$id',
+                'post_id': 48,
+                'created_at':
+                    DateTime(2026, 12, 15, 7, 5).millisecondsSinceEpoch,
+                'seen': false
+              }
+            ],
+            if (id > 7) 'next': id,
+          }),
+          200);
+    }));
+    addTearDown(() => ApiClient.instance.debugSetClient(null));
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(
+            home: CommunityActivityScreen(openPost: (_) async {}))));
+    await t.pumpAndSettle();
+    expect(find.text('Brak powiadomień'), findsNothing);
+    expect(find.textContaining('Autor9'), findsNothing);
+    await t.tap(find.text('Starsze powiadomienia'));
+    await t.pumpAndSettle();
+    expect(find.text('15.12.2026 · 07:05'), findsOneWidget);
+    await t.tap(find.text('Starsze powiadomienia'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Autor8'), findsOneWidget);
+    offline = false;
+    await t.tap(find.text('Ponów pobieranie'));
+    await t.pumpAndSettle();
+    // The client retries transient GET failures once before showing the button.
+    expect(cursors, [null, '9', '8', '8', '8']);
+    expect(find.textContaining('Autor7'), findsOneWidget);
+    expect(find.textContaining('Autor8'), findsOneWidget);
+    await AccountService.instance.forgetSession();
+    await t.pumpAndSettle();
+    expect(find.textContaining('Autor8'), findsNothing);
+    expect(find.textContaining('Sesja się zmieniła'), findsOneWidget);
+  });
+  testWidgets(
+      'Odmowa zapisu preferencji nie zmienia przełącznika, wylogowanie usuwa ustawienia',
+      (t) async {
+    SharedPreferences.setMockInitialValues({});
+    await seedSignedInAccount();
+    ApiClient.instance.debugSetClient(MockClient((r) async => r.method == 'POST'
+        ? http.Response('{}', 503)
+        : http.Response('{"settings":{"like":true}}', 200)));
+    addTearDown(() => ApiClient.instance.debugSetClient(null));
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: const MaterialApp(home: CommunityNotificationSettings())));
+    await t.pumpAndSettle();
+    final tile = find.widgetWithText(SwitchListTile, 'Polubienia moich wpisów');
+    await t.tap(tile);
+    await t.pumpAndSettle();
+    expect(t.widget<SwitchListTile>(tile).value, isTrue);
+    expect(find.textContaining('Nie zapisano ustawienia'), findsOneWidget);
+    await AccountService.instance.forgetSession();
+    await t.pumpAndSettle();
+    expect(tile, findsNothing);
+    expect(find.textContaining('Sesja się zmieniła'), findsOneWidget);
   });
 }

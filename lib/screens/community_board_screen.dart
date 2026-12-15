@@ -15,7 +15,52 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
   List<ChatMessage> _posts = [];
   int? _cursor;
   List<int> _saved = [];
-  String _query = '';
+  final _search = TextEditingController();
+  String get _query => _search.text.trim();
+  bool _failedOlder = false;
+
+  bool _matches(String text) {
+    if (_query.isEmpty) return true;
+    final folded = foldSearchText(text);
+    final compact = folded.replaceAll(' ', '');
+    final original = text.toLowerCase();
+    return _query.toLowerCase().split(RegExp(r'\s+')).every((word) {
+      if (original.contains(word)) return true;
+      final term = foldSearchText(word);
+      if (term.isEmpty ||
+          RegExp(r'[^a-z0-9ąćęłńóśźż./,×°Øø-]').hasMatch(word)) {
+        return false;
+      }
+      return folded.contains(term) ||
+          (RegExp(r'[0-9]').hasMatch(term) &&
+              compact.contains(term.replaceAll(' ', '')));
+    });
+  }
+
+  Widget _searchBox(bool people) {
+    final tr = context.tr;
+    return FieldCaption(
+        label: people
+            ? tr(pl: 'Osoba, zawód lub metoda', en: 'Name, trade or process')
+            : tr(pl: 'Treść lub autor', en: 'Text or author'),
+        builder: (label, _) => TextField(
+              key: ValueKey(_revision),
+              controller: _search,
+              textInputAction: TextInputAction.search,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: _search.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: tr(
+                              pl: 'Wyczyść wyszukiwanie', en: 'Clear search'),
+                          onPressed: () => setState(_search.clear),
+                          icon: const Icon(Icons.close)),
+                  labelText: label),
+            ));
+  }
+
   bool _onlyContacts = false, _contactsFailed = false, _contactsLoading = false;
   List<TradeContact> _contacts = [];
   int _contactRequest = 0;
@@ -42,7 +87,9 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
     _onlyContacts = false;
     _contactsFailed = false;
     _contactsLoading = false;
-    _query = '';
+    _search.clear();
+    _changing.clear();
+    _saving = false;
     _contactRequest++;
     _saved = [];
     _cursor = null;
@@ -51,6 +98,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
 
   @override
   void dispose() {
+    _search.dispose();
     _account.removeListener(_identityChanged);
     BoardBookmarks.changed.removeListener(_bookmarkChanged);
     super.dispose();
@@ -65,6 +113,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
     setState(() {
       _loading = true;
       _failed = false;
+      _failedOlder = false;
     });
     try {
       await Future.wait(
@@ -104,7 +153,12 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
         _cursor = next;
       });
     } catch (_) {
-      if (mounted && req == _request) setState(() => _failed = true);
+      if (mounted && req == _request) {
+        setState(() {
+          _failed = !older;
+          _failedOlder = older;
+        });
+      }
     } finally {
       if (mounted && req == _request) setState(() => _loading = false);
     }
@@ -124,32 +178,54 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
   }
 
   Future<void> _bookmarkChanged() async {
-    if (widget.section == BoardSection.saved) {
-      await _load();
-      return;
-    }
     final rev = _revision;
     try {
       final owner = await LocalRecordOwner.capture();
       final saved = await BoardBookmarks.read(owner);
-      if (mounted && rev == _revision) setState(() => _saved = saved);
+      if (!mounted || rev != _revision) return;
+      if (widget.section == BoardSection.saved) {
+        final remaining = saved.toSet();
+        final removed = _saved.where((id) => !remaining.contains(id)).toSet();
+        // Removing a local bookmark must work even after the connection drops.
+        // Adjust the offset by removed IDs in the already visited pages only.
+        if (removed.isNotEmpty &&
+            _saved.length - removed.length == saved.length) {
+          final visited = _saved
+              .take(_cursor ?? _saved.length)
+              .where(remaining.contains)
+              .length;
+          setState(() {
+            _request++;
+            _loading = false;
+            _posts.removeWhere((m) => removed.contains(m.id));
+            _cursor = visited < saved.length ? visited : null;
+            _saved = saved;
+            if (saved.isEmpty) _failed = _failedOlder = false;
+          });
+          return;
+        }
+        await _load();
+        return;
+      }
+      setState(() => _saved = saved);
     } catch (_) {/* A session transition refreshes the board. */}
   }
 
   Future<void> _bookmark(ChatMessage m) async {
     if (_saving) return;
+    final revision = _revision;
     setState(() => _saving = true);
     try {
       final owner = await LocalRecordOwner.capture();
-      if (!mounted) return;
+      if (!mounted || revision != _revision) return;
       await BoardBookmarks.toggle(owner, m.id);
     } catch (_) {
-      if (mounted) {
+      if (mounted && revision == _revision) {
         _error('Nie udało się zmienić zakładki.',
             'Could not update the bookmark.');
       }
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted && revision == _revision) setState(() => _saving = false);
     }
   }
 
@@ -194,11 +270,13 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
         _contactsFailed = false;
       });
     } catch (_) {
-      if (mounted && request == _contactRequest)
+      if (mounted && request == _contactRequest) {
         setState(() => _contactsFailed = true);
+      }
     } finally {
-      if (mounted && request == _contactRequest)
+      if (mounted && request == _contactRequest) {
         setState(() => _contactsLoading = false);
+      }
     }
   }
 
@@ -234,7 +312,8 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
         MaterialPageRoute(builder: (c) {
       final theme = Theme.of(c);
       return Scaffold(
-        appBar: workshopAppBar(c, feedbackId: 'community_board',
+        appBar: workshopAppBar(c,
+            feedbackId: 'community_board',
             title: Text(tr(pl: 'Profil fachowca', en: 'Trade profile'))),
         body: WorkspaceBody(
             maxWidth: 720,
@@ -327,8 +406,9 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
             )),
       );
     }));
-    if (mounted && widget.section == BoardSection.people)
+    if (mounted && widget.section == BoardSection.people) {
       unawaited(_loadContacts());
+    }
     if (selected != null && mounted && _visible(selected)) {
       await _thread(selected);
     }
@@ -346,6 +426,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
 
   Future<void> _like(ChatMessage m) async {
     if (!_changing.add(m.id)) return;
+    final revision = _revision;
     setState(() {});
     try {
       if (_account.account == null) {
@@ -355,7 +436,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
             context, MaterialPageRoute(builder: (_) => const AccountScreen()));
       } else {
         final activity = await _chat.setPostLike(m.id, !m.liked);
-        if (mounted) {
+        if (mounted && revision == _revision) {
           setState(() => _posts = [
                 for (final p in _posts)
                   p.id == m.id ? p.withActivity(activity) : p
@@ -363,9 +444,12 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
         }
       }
     } catch (_) {
+      if (revision != _revision) return;
       _error('Nie udało się zapisać reakcji.', 'Could not save your reaction.');
     } finally {
-      if (mounted) setState(() => _changing.remove(m.id));
+      if (mounted && revision == _revision) {
+        setState(() => _changing.remove(m.id));
+      }
     }
   }
 
@@ -386,6 +470,8 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
 
   Future<void> _action(ChatMessage m, String action) async {
     final tr = context.tr;
+    final revision = _revision;
+    if (!_posts.contains(m)) return;
     final label = switch (action) {
       'delete' => tr(
           pl: 'Usunąć wpis wraz z komentarzami?',
@@ -397,28 +483,41 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
     };
     final ok = await showDialog<bool>(
         context: context,
-        builder: (c) => AlertDialog(title: Text(label), actions: [
+        builder: (c) =>
+            AlertDialog(scrollable: true, title: Text(label), actions: [
               TextButton(
                   onPressed: () => Navigator.pop(c, false),
-                  child: Text(MaterialLocalizations.of(c).cancelButtonLabel)),
+                  child: Text(tr(pl: 'Anuluj', en: 'Cancel'))),
               FilledButton(
                   onPressed: () => Navigator.pop(c, true),
                   child: Text(tr(pl: 'Potwierdź', en: 'Confirm')))
             ]));
-    if (ok != true || !mounted) return;
+    if (ok != true || !mounted || revision != _revision) return;
+    var persisted = true;
     try {
       if (action == 'delete') {
         await _chat.deletePost(m.id);
       } else if (action == 'report') {
         await _chat.report(m.id);
-        await ReportedMessages.instance.add(m.id);
+        if (!mounted || revision != _revision) return;
+        persisted = await ReportedMessages.instance.add(m.id);
       } else {
-        await BlockedUsers.instance.block(m.blockKey, m.nickname);
+        persisted = await BlockedUsers.instance.block(m.blockKey, m.nickname);
       }
-      if (mounted) {
-        setState(() => _posts.removeWhere((p) => p.id == m.id || !_visible(p)));
+      if (!mounted || revision != _revision) return;
+      setState(() => _posts.removeWhere((p) => p.id == m.id || !_visible(p)));
+      if (!persisted) {
+        _error(
+          action == 'report'
+              ? 'Zgłoszono. Wpis ukryty tylko na czas tej sesji.'
+              : 'Nie udało się zapisać blokady. Działa tylko w tej sesji.',
+          action == 'report'
+              ? 'Reported. This post is hidden only for this session.'
+              : 'Could not save the block. It applies only to this session.',
+        );
       }
     } catch (_) {
+      if (revision != _revision) return;
       _error('Zmiana nie została potwierdzona. Spróbuj ponownie.',
           'Change not confirmed. Please retry.');
     }
@@ -438,7 +537,13 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
   @override
   Widget build(BuildContext context) {
     final tr = context.tr;
-    final rows = _posts.where(_visible).toList();
+    final narrowHeader = MediaQuery.sizeOf(context).width <
+        168 + MediaQuery.textScalerOf(context).scale(14) * 10.5;
+    final saved = widget.section == BoardSection.saved;
+    final rows = _posts
+        .where((m) =>
+            _visible(m) && (!saved || _matches('${m.nickname} ${m.text}')))
+        .toList();
     final colors = Theme.of(context).colorScheme;
     final people = widget.section == BoardSection.people;
     final feed = widget.section == BoardSection.feed;
@@ -458,9 +563,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
         final profession =
             post == null ? contact!.profession : _profession(post);
         final methods = post == null ? '' : _methods(post).join(' ');
-        if (!('$name $profession $methods')
-            .toLowerCase()
-            .contains(_query.toLowerCase())) continue;
+        if (!_matches('$name $profession $methods')) continue;
         peopleRows.add((
           name: name,
           profession: profession,
@@ -523,7 +626,30 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                                       tr(pl: 'Dodaj wpis', en: 'Create post'))),
                           ]),
                       const SizedBox(height: 14),
-                      if (feed) const ProductFeedbackTile(),
+                      if (feed) ...[
+                        const ProductFeedbackTile(),
+                        const SizedBox(height: 12),
+                      ],
+                      if (saved &&
+                          (_posts.isNotEmpty ||
+                              _query.isNotEmpty ||
+                              _cursor != null)) ...[
+                        _searchBox(false),
+                        const SizedBox(height: 12),
+                      ],
+                      if (saved &&
+                          _query.isNotEmpty &&
+                          rows.isEmpty &&
+                          !_loading &&
+                          !_failed)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          child: Text(
+                              tr(
+                                  pl: 'Brak pasujących wpisów.',
+                                  en: 'No matching posts.'),
+                              textAlign: TextAlign.center),
+                        ),
                       if (people) ...[
                         Card(
                             child: ListTile(
@@ -541,18 +667,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                           onTap: () => _openContacts(),
                         )),
                         const SizedBox(height: 12),
-                        FieldCaption(
-                            label: tr(
-                                pl: 'Osoba, zawód lub metoda',
-                                en: 'Name, trade or process'),
-                            builder: (label, _) => TextField(
-                                  key: ValueKey(_revision),
-                                  onChanged: (value) =>
-                                      setState(() => _query = value.trim()),
-                                  decoration: InputDecoration(
-                                      prefixIcon: const Icon(Icons.search),
-                                      labelText: label),
-                                )),
+                        _searchBox(true),
                         const SizedBox(height: 10),
                         Wrap(spacing: 8, runSpacing: 4, children: [
                           for (final own in [false, true])
@@ -564,17 +679,20 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                                     : tr(pl: 'Wszyscy', en: 'Everyone')),
                                 onSelected: (_) async {
                                   if (own &&
-                                      (!await _contactAccount() || !mounted))
+                                      (!await _contactAccount() || !mounted)) {
                                     return;
-                                  if (mounted)
+                                  }
+                                  if (mounted) {
                                     setState(() => _onlyContacts = own);
+                                  }
                                 }),
                           ActionChip(
                               label:
                                   Text(tr(pl: 'Obserwowani', en: 'Following')),
                               onPressed: () async {
-                                if (!await _contactAccount() || !mounted)
+                                if (!await _contactAccount() || !mounted) {
                                   return;
+                                }
                                 await Navigator.push(
                                     this.context,
                                     MaterialPageRoute(
@@ -637,7 +755,12 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                                 onPressed: () => _load(),
                                 tooltip: tr(pl: 'Ponów', en: 'Retry'),
                                 icon: const Icon(Icons.refresh))),
-                      if (!people && !_failed && !_loading && rows.isEmpty)
+                      if (!people &&
+                          !_failed &&
+                          !_loading &&
+                          rows.isEmpty &&
+                          _query.isEmpty &&
+                          _cursor == null)
                         Padding(
                             padding: const EdgeInsets.symmetric(vertical: 32),
                             child: Column(children: [
@@ -693,11 +816,13 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                                                     style: Theme.of(context)
                                                         .textTheme
                                                         .titleMedium),
-                                                Text(
-                                                    '${MaterialLocalizations.of(context).formatShortDate(m.createdAt.toLocal())} · ${TimeOfDay.fromDateTime(m.createdAt.toLocal()).format(context)}',
-                                                    style: Theme.of(context)
-                                                        .textTheme
-                                                        .bodySmall)
+                                                if (!narrowHeader)
+                                                  Text(
+                                                      communityTimestamp(
+                                                          context, m.createdAt),
+                                                      style: Theme.of(context)
+                                                          .textTheme
+                                                          .bodySmall)
                                               ])),
                                           IconButton(
                                               onPressed: _saving
@@ -736,6 +861,13 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                                                     ]
                                                   ])
                                         ]),
+                                        if (narrowHeader)
+                                          Text(
+                                              communityTimestamp(
+                                                  context, m.createdAt),
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodySmall),
                                         if (m.hasPhoto) _BoardPhoto(m.id),
                                         if (m.text.isNotEmpty)
                                           Padding(
@@ -766,12 +898,37 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                                                   '${tr(pl: "Komentarze", en: "Comments")} · ${m.comments}'))
                                         ])
                                       ]))),
-                      if (_cursor != null && (!people || !_onlyContacts))
+                      if (_cursor != null && (!people || !_onlyContacts)) ...[
+                        if (_failedOlder)
+                          Text(
+                              tr(
+                                  pl: 'Nie udało się pobrać starszych wpisów.',
+                                  en: 'Could not load older posts.'),
+                              textAlign: TextAlign.center)
+                        else if (_query.isNotEmpty)
+                          Text(
+                              tr(
+                                  pl: 'Wyszukiwanie obejmuje pobrane wpisy.',
+                                  en: 'Search covers loaded posts.'),
+                              textAlign: TextAlign.center)
+                        else if (rows.isEmpty && !people && !_loading)
+                          Text(tr(
+                              pl: 'Nie ma widocznych wpisów na tej stronie.',
+                              en: 'No visible posts on this page.')),
                         OutlinedButton(
                             onPressed:
                                 _loading ? null : () => _load(older: true),
-                            child: Text(
-                                tr(pl: 'Starsze wpisy', en: 'Older posts')))
+                            child: Text(_failedOlder
+                                ? tr(
+                                    pl: 'Ponów pobieranie', en: 'Retry loading')
+                                : _query.isNotEmpty
+                                    ? tr(
+                                        pl: 'Przeszukaj starsze wpisy',
+                                        en: 'Search older posts')
+                                    : tr(
+                                        pl: 'Starsze wpisy',
+                                        en: 'Older posts'))),
+                      ]
                     ]))));
   }
 }
@@ -993,7 +1150,8 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
       error = null;
     });
     try {
-      final data = await (camera ? widget.capturePhoto() : widget.choosePhoto());
+      final data =
+          await (camera ? widget.capturePhoto() : widget.choosePhoto());
       if (data == null) return;
       if (mounted && _current) {
         setState(() {
@@ -1005,8 +1163,14 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
       if (mounted && _current) {
         setState(() {
           error = camera
-              ? context.tr(pl: 'Nie udało się zrobić zdjęcia. Możesz wybrać zdjęcie z galerii.', en: 'Could not take a photo. You can choose one from the gallery.')
-              : context.tr(pl: 'Nie udało się otworzyć zdjęcia. Wybierz inny plik.', en: 'Could not open this photo. Choose another file.');
+              ? context.tr(
+                  pl:
+                      'Nie udało się zrobić zdjęcia. Możesz wybrać zdjęcie z galerii.',
+                  en:
+                      'Could not take a photo. You can choose one from the gallery.')
+              : context.tr(
+                  pl: 'Nie udało się otworzyć zdjęcia. Wybierz inny plik.',
+                  en: 'Could not open this photo. Choose another file.');
         });
       }
     } finally {
@@ -1186,28 +1350,35 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
                               onPressed: busy
                                   ? null
                                   : () => setState(() {
-                                      photo = null;
-                                      key = null;
-                                    }),
+                                        photo = null;
+                                        key = null;
+                                      }),
                               icon: const Icon(Icons.delete_outline),
-                              label: Text(tr(pl: 'Usuń zdjęcie', en: 'Remove photo')),
+                              label: Text(
+                                  tr(pl: 'Usuń zdjęcie', en: 'Remove photo')),
                             ),
                           ],
                           if (canTakeBoardPhoto) ...[
                             OutlinedButton.icon(
-                              onPressed: busy ? null : () => pickPhoto(camera: true),
+                              onPressed:
+                                  busy ? null : () => pickPhoto(camera: true),
                               icon: const Icon(Icons.photo_camera_outlined),
-                              label: Text(tr(pl: 'Zrób zdjęcie', en: 'Take photo')),
+                              label: Text(
+                                  tr(pl: 'Zrób zdjęcie', en: 'Take photo')),
                             ),
                             const SizedBox(height: 8),
                           ],
                           OutlinedButton.icon(
                             onPressed: busy ? null : () => pickPhoto(),
-                            icon: const Icon(Icons.add_photo_alternate_outlined),
+                            icon:
+                                const Icon(Icons.add_photo_alternate_outlined),
                             label: Text(
                               photo == null
-                                  ? tr(pl: 'Wybierz zdjęcie', en: 'Choose photo')
-                                  : tr(pl: 'Wybierz inne zdjęcie', en: 'Choose another photo'),
+                                  ? tr(
+                                      pl: 'Wybierz zdjęcie', en: 'Choose photo')
+                                  : tr(
+                                      pl: 'Wybierz inne zdjęcie',
+                                      en: 'Choose another photo'),
                             ),
                           ),
                         ],
@@ -1220,7 +1391,8 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
                           padding: const EdgeInsets.symmetric(horizontal: 20),
                           child: Text(
                             error!,
-                            style: TextStyle(color: Theme.of(context).colorScheme.error),
+                            style: TextStyle(
+                                color: Theme.of(context).colorScheme.error),
                           ),
                         ),
                       ),

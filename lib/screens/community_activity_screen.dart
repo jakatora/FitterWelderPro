@@ -1,5 +1,7 @@
 import 'dart:async';
 import '../services/community_push.dart';
+import '../services/account_service.dart';
+import '../utils/community_time.dart';
 import 'package:flutter/material.dart';
 import '../services/community_activity.dart';
 import '../services/blocked_users.dart';
@@ -68,11 +70,51 @@ class CommunityActivityScreen extends StatefulWidget {
   State<CommunityActivityScreen> createState() => _ActivityState();
 }
 
-class _ActivityState extends State<CommunityActivityScreen> {
+// Loaded notifications, filters and settings belong to the session that
+// opened this route. Never reuse them under a new login.
+abstract class _SessionPage<T extends StatefulWidget> extends State<T> {
+  final _account = AccountService.instance;
+  late final int _revision;
+
+  bool get sessionCurrent => mounted && _account.sessionRevision == _revision;
+
+  @override
+  void initState() {
+    super.initState();
+    _revision = _account.sessionRevision;
+    _account.addListener(_identityChanged);
+  }
+
+  void _identityChanged() {
+    if (mounted && !sessionCurrent) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _account.removeListener(_identityChanged);
+    super.dispose();
+  }
+
+  Widget sessionChanged() => Scaffold(
+        appBar: workshopAppBar(context,
+            title: Text(context.tr(pl: 'Powiadomienia', en: 'Notifications'))),
+        body: Center(
+            child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+              context.tr(
+                  pl: 'Sesja się zmieniła. Otwórz powiadomienia ponownie z tablicy.',
+                  en: 'Your session changed. Reopen notifications from the board.'),
+              textAlign: TextAlign.center),
+        )),
+      );
+}
+
+class _ActivityState extends _SessionPage<CommunityActivityScreen> {
   List<ActivityItem> items = [];
   final read = <int>{};
   bool busy = true, failed = false, opening = false;
-  bool unreadOnly = false, marking = false;
+  bool unreadOnly = false, marking = false, failedOlder = false;
   int? next, unreadCount, through;
   int request = 0;
   late int? pendingActivityId = widget.initialActivityId;
@@ -88,18 +130,20 @@ class _ActivityState extends State<CommunityActivityScreen> {
   }
 
   Future<void> load({bool older = false}) async {
-    if (older && (busy || next == null)) return;
+    if (!sessionCurrent || (older && (busy || next == null))) return;
     final sequence = ++request;
     setState(() {
       busy = true;
       failed = false;
+      failedOlder = false;
     });
     try {
       await Future.wait(
           [BlockedUsers.instance.load(), ReportedMessages.instance.load()]);
+      if (!sessionCurrent || request != sequence) return;
       final page = await CommunityActivity.page(older ? next : null,
           unreadOnly: unreadOnly);
-      if (!mounted || request != sequence) return;
+      if (!sessionCurrent || request != sequence) return;
       setState(() {
         if (!older) {
           read.clear();
@@ -119,7 +163,12 @@ class _ActivityState extends State<CommunityActivityScreen> {
         final olderPage = await CommunityActivity.page(id + 1);
         target = olderPage.items.where((item) => item.id == id).firstOrNull;
       }
-      if (!mounted || request != sequence || pendingActivityId != id) return;
+      if (!mounted ||
+          !sessionCurrent ||
+          request != sequence ||
+          pendingActivityId != id) {
+        return;
+      }
       pendingActivityId = null;
       if (ModalRoute.of(context)?.isCurrent != true) return;
       if (target != null && visible(target)) {
@@ -128,7 +177,12 @@ class _ActivityState extends State<CommunityActivityScreen> {
         unavailable();
       }
     } catch (_) {
-      if (mounted && request == sequence) setState(() => failed = true);
+      if (sessionCurrent && request == sequence) {
+        setState(() {
+          failed = !older;
+          failedOlder = older;
+        });
+      }
     } finally {
       if (mounted && request == sequence) setState(() => busy = false);
     }
@@ -143,13 +197,13 @@ class _ActivityState extends State<CommunityActivityScreen> {
   }
 
   Future<void> open(ActivityItem item) async {
-    if (opening || marking) return;
+    if (!sessionCurrent || opening || marking || !visible(item)) return;
     pendingActivityId = null;
     opening = true;
     try {
       if (!item.seen && !read.contains(item.id)) {
         await CommunityActivity.read([item.id]);
-        if (!mounted) return;
+        if (!mounted || !sessionCurrent) return;
         setState(() {
           read.add(item.id);
           if ((unreadCount ?? 0) > 0) unreadCount = unreadCount! - 1;
@@ -167,11 +221,12 @@ class _ActivityState extends State<CommunityActivityScreen> {
         unavailable();
       }
     } catch (_) {
-      if (mounted)
+      if (mounted && sessionCurrent) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(context.tr(
                 pl: 'Nie udało się otworzyć powiadomienia.',
                 en: 'Could not open this notification.'))));
+      }
     } finally {
       opening = false;
     }
@@ -190,32 +245,34 @@ class _ActivityState extends State<CommunityActivityScreen> {
 
   Future<void> markAll() async {
     final cutoff = through;
-    if (cutoff == null || marking || opening) return;
+    if (!sessionCurrent || cutoff == null || marking || opening) return;
     setState(() => marking = true);
     try {
       await CommunityActivity.readThrough(cutoff);
-      if (mounted) await load();
+      if (sessionCurrent) await load();
     } catch (_) {
-      if (mounted) {
+      if (mounted && sessionCurrent) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(context.tr(
                 pl: 'Nie udało się oznaczyć powiadomień. Spróbuj ponownie.',
                 en: 'Could not mark notifications as read. Try again.'))));
       }
     } finally {
-      if (mounted) setState(() => marking = false);
+      if (sessionCurrent) setState(() => marking = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (!sessionCurrent) return sessionChanged();
     final tr = context.tr, theme = Theme.of(context);
     final showCount = unreadCount != null &&
         !ReportedMessages.instance.hasReports &&
         BlockedUsers.instance.count == 0;
     final unreadLabel = tr(pl: 'Nieprzeczytane', en: 'Unread');
     return Scaffold(
-        appBar: workshopAppBar(context, feedbackId: 'activity',
+        appBar: workshopAppBar(context,
+            feedbackId: 'activity',
             title: Text(tr(pl: 'Powiadomienia', en: 'Notifications')),
             actions: [
               IconButton(
@@ -270,7 +327,7 @@ class _ActivityState extends State<CommunityActivityScreen> {
                                 onPressed: load,
                                 tooltip: tr(pl: 'Ponów', en: 'Retry'),
                                 icon: const Icon(Icons.refresh))),
-                      if (!busy && !failed && items.isEmpty)
+                      if (!busy && !failed && items.isEmpty && next == null)
                         Padding(
                             padding: const EdgeInsets.symmetric(vertical: 32),
                             child: Column(children: [
@@ -299,12 +356,24 @@ class _ActivityState extends State<CommunityActivityScreen> {
                                     onTap: () => open(item)),
                               ],
                             ])),
-                      if (next != null)
+                      if (next != null) ...[
+                        if (failedOlder)
+                          Text(
+                              tr(
+                                  pl: 'Nie udało się pobrać starszych powiadomień.',
+                                  en: 'Could not load older notifications.'),
+                              textAlign: TextAlign.center),
                         OutlinedButton(
-                            onPressed: busy ? null : () => load(older: true),
-                            child: Text(tr(
-                                pl: 'Starsze powiadomienia',
-                                en: 'Older notifications')))
+                            onPressed: busy || marking
+                                ? null
+                                : () => load(older: true),
+                            child: Text(failedOlder
+                                ? tr(
+                                    pl: 'Ponów pobieranie', en: 'Retry loading')
+                                : tr(
+                                    pl: 'Starsze powiadomienia',
+                                    en: 'Older notifications'))),
+                      ]
                     ]))));
   }
 }
@@ -339,8 +408,7 @@ class _ActivityRow extends StatelessWidget {
       title: Text(_action(context, item),
           style:
               TextStyle(fontWeight: seen ? FontWeight.w400 : FontWeight.w700)),
-      subtitle: Text(
-          '${MaterialLocalizations.of(context).formatShortDate(item.at)} · ${TimeOfDay.fromDateTime(item.at).format(context)}'),
+      subtitle: Text(communityTimestamp(context, item.at)),
       trailing: seen
           ? null
           : Semantics(
@@ -356,7 +424,7 @@ class CommunityNotificationSettings extends StatefulWidget {
   State<CommunityNotificationSettings> createState() => _SettingsState();
 }
 
-class _SettingsState extends State<CommunityNotificationSettings> {
+class _SettingsState extends _SessionPage<CommunityNotificationSettings> {
   Map<String, bool>? settings;
   final pending = <String>{};
   bool failed = false;
@@ -370,59 +438,68 @@ class _SettingsState extends State<CommunityNotificationSettings> {
     setState(() => failed = false);
     try {
       final data = await CommunityActivity.preferences();
-      if (mounted) setState(() => settings = data);
+      if (sessionCurrent) setState(() => settings = data);
     } catch (_) {
-      if (mounted) setState(() => failed = true);
+      if (sessionCurrent) setState(() => failed = true);
     }
   }
 
   bool updatingPush = false;
   Future<void> changePush(bool enable) async {
+    if (!sessionCurrent) return;
     setState(() => updatingPush = true);
     try {
       if (enable) {
         final allowed = await CommunityPush.instance.enable();
-        if (!allowed && mounted)
+        if (!allowed && mounted && sessionCurrent) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
               content: Text(context.tr(
                   pl: 'Zezwól na powiadomienia w ustawieniach telefonu.',
                   en: 'Allow notifications in your phone settings.'))));
+        }
       } else {
         await CommunityPush.instance.disable();
       }
     } catch (_) {
-      if (mounted)
+      if (mounted && sessionCurrent) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(context.tr(
                 pl: 'Nie potwierdzono zmiany na tym urządzeniu. Spróbuj ponownie.',
                 en: 'Device registration not confirmed. Try again.'))));
+      }
     } finally {
-      if (mounted) setState(() => updatingPush = false);
+      if (sessionCurrent) setState(() => updatingPush = false);
     }
   }
 
   Future<void> change(String kind, bool value) async {
-    if (!pending.add(kind)) return;
+    if (!sessionCurrent || !pending.add(kind)) return;
     setState(() {});
     try {
       await CommunityActivity.setPreference(kind, value);
-      if (mounted) setState(() => settings![kind] = value);
+      if (sessionCurrent) setState(() => settings![kind] = value);
     } catch (_) {
-      if (mounted)
+      if (mounted && sessionCurrent) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(context.tr(
                 pl: 'Nie zapisano ustawienia. Spróbuj ponownie.',
                 en: 'Could not save setting. Try again.'))));
+      }
     } finally {
-      if (mounted) setState(() => pending.remove(kind));
+      if (sessionCurrent) setState(() => pending.remove(kind));
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (!sessionCurrent) return sessionChanged();
     final tr = context.tr;
+    final compact = MediaQuery.sizeOf(context).width <
+        22 * MediaQuery.textScalerOf(context).scale(14) + 52;
+    final inset = compact ? EdgeInsets.zero : null;
     return Scaffold(
-        appBar: workshopAppBar(context, feedbackId: 'activity',
+        appBar: workshopAppBar(context,
+            feedbackId: 'activity',
             title: Text(
                 tr(pl: 'Ustawienia powiadomień', en: 'Notification settings'))),
         body: WorkspaceBody(
@@ -430,7 +507,8 @@ class _SettingsState extends State<CommunityNotificationSettings> {
             child: ListView(padding: const EdgeInsets.all(16), children: [
               if (CommunityPush.supported) ...[
                 SwitchListTile(
-                    secondary: const Icon(Icons.phone_android),
+                    contentPadding: inset,
+                    secondary: compact ? null : const Icon(Icons.phone_android),
                     title: Text(tr(
                         pl: 'Powiadomienia na tym telefonie',
                         en: 'Notifications on this phone')),
@@ -448,7 +526,8 @@ class _SettingsState extends State<CommunityNotificationSettings> {
               if (settings != null)
                 for (final entry in _kinds.entries)
                   SwitchListTile(
-                      secondary: Icon(entry.value.$1),
+                      contentPadding: inset,
+                      secondary: compact ? null : Icon(entry.value.$1),
                       title: Text(tr(pl: entry.value.$2, en: entry.value.$3)),
                       value: settings![entry.key] ?? true,
                       onChanged: pending.contains(entry.key)

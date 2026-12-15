@@ -24,6 +24,8 @@ import '../services/chat_service.dart';
 import '../services/content_filter.dart';
 import '../services/premium_service.dart';
 import '../utils/haptic.dart';
+import '../utils/community_time.dart';
+import '../utils/search_text.dart';
 import '../widgets/community_gate.dart';
 import 'account_screen.dart';
 import '../services/board_bookmarks.dart';
@@ -445,6 +447,7 @@ class _RoomView extends StatefulWidget {
 class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
   final _scroll = ScrollController();
   final _ctrl = TextEditingController();
+  Timer? _copyFeedback;
   final List<ChatMessage> _messages = [];
   // P1-42 — composite (id + createdAt-iso) seen-set so identical-timestamp
   // burst posts from different ids still dedupe correctly even if the
@@ -504,6 +507,8 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
     }
     if (revision == _observedAccountRevision) return;
     _observedAccountRevision = revision;
+    _copyFeedback?.cancel();
+    _copyFeedback = null;
     // Discard responses and per-reader 'mine' flags from the former session.
     _lastAppliedMessageRequest = ++_messageRequestSequence;
     setState(() {
@@ -607,6 +612,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _copyFeedback?.cancel();
     _observedAccount.removeListener(_onAccountChanged);
     _poller?.cancel();
     _scroll.removeListener(_onScroll);
@@ -1030,7 +1036,8 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
   /// „chcę tego gościa po prostu nie widzieć".
   Future<void> _messageActions(ChatMessage m) async {
     final colors = Theme.of(context).colorScheme;
-    if (_isMine(m)) return; // nie zgłasza się i nie blokuje samego siebie
+    final revision = _observedAccountRevision;
+    final mine = _isMine(m);
 
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -1058,36 +1065,62 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
               ),
             ),
             ListTile(
-              leading:
-                  Icon(Icons.flag_outlined, color: Theme.of(context).colorScheme.tertiary),
-              title:
-                  Text(context.tr(pl: 'Zgłoś wiadomość', en: 'Report message')),
-              subtitle: Text(
-                context.tr(pl: 'Trafi do moderacji', en: 'Sent to moderation'),
-                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
-              ),
-              onTap: () => Navigator.pop(sctx, 'report'),
+              leading: Icon(Icons.copy_outlined, color: colors.primary),
+              title: Text(context.tr(pl: 'Kopiuj tekst', en: 'Copy text')),
+              onTap: () => Navigator.pop(sctx, 'copy'),
             ),
-            ListTile(
-              leading: Icon(Icons.block, color: Theme.of(context).colorScheme.error),
-              title:
-                  Text(context.tr(pl: 'Zablokuj autora', en: 'Block author')),
-              subtitle: Text(
-                context.tr(
-                    pl: 'Przestaniesz widzieć jego wiadomości',
-                    en: 'You stop seeing their messages'),
-                style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+            if (!mine) ...[
+              ListTile(
+                leading:
+                    Icon(Icons.flag_outlined, color: Theme.of(context).colorScheme.tertiary),
+                title:
+                    Text(context.tr(pl: 'Zgłoś wiadomość', en: 'Report message')),
+                subtitle: Text(
+                  context.tr(pl: 'Trafi do moderacji', en: 'Sent to moderation'),
+                  style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+                ),
+                onTap: () => Navigator.pop(sctx, 'report'),
               ),
-              onTap: () => Navigator.pop(sctx, 'block'),
-            ),
-            const SizedBox(height: 8),
+              ListTile(
+                leading: Icon(Icons.block, color: Theme.of(context).colorScheme.error),
+                title:
+                    Text(context.tr(pl: 'Zablokuj autora', en: 'Block author')),
+                subtitle: Text(
+                  context.tr(
+                      pl: 'Przestaniesz widzieć jego wiadomości',
+                      en: 'You stop seeing their messages'),
+                  style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+                ),
+                onTap: () => Navigator.pop(sctx, 'block'),
+              ),
+              const SizedBox(height: 8),
+            ],
           ],
         )),
       ),
     );
 
-    if (!mounted || action == null) return;
-    if (action == 'report') {
+    if (!mounted || action == null || revision != _observedAccountRevision) return;
+    if (action == 'copy') {
+      try {
+        await Clipboard.setData(ClipboardData(text: m.text));
+        if (!mounted || revision != _observedAccountRevision) return;
+        // Keep the composer available for an immediate paste.
+        _copyFeedback?.cancel();
+        setState(() {
+          _copyFeedback = Timer(const Duration(milliseconds: 1600), () {
+            if (mounted) setState(() => _copyFeedback = null);
+          });
+        });
+      } catch (_) {
+        if (!mounted || revision != _observedAccountRevision) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(context.tr(pl: 'Nie udało się skopiować tekstu.', en: 'Could not copy the text.')),
+        ));
+      }
+    } else if (mine) {
+      return;
+    } else if (action == 'report') {
       await _reportMessage(m);
     } else if (action == 'block') {
       await _blockAuthor(m);
@@ -1095,6 +1128,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
   }
 
   Future<void> _blockAuthor(ChatMessage m) async {
+    final revision = _observedAccountRevision;
     final ok = await showDialog<bool>(
       context: context,
       builder: (dctx) => AlertDialog(
@@ -1122,7 +1156,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
         ],
       ),
     );
-    if (ok != true || !mounted) return;
+    if (ok != true || !mounted || revision != _observedAccountRevision) return;
     // Nowy backend: author_id (stabilny pseudonim). Stary: device_id.
     final persisted = await BlockedUsers.instance.block(m.blockKey, m.nickname);
     if (!mounted) return;
@@ -1138,6 +1172,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
   }
 
   Future<void> _reportMessage(ChatMessage m) async {
+    final revision = _observedAccountRevision;
     final confirm = await showDialog<bool>(
       context: context,
       builder: (dctx) => AlertDialog(
@@ -1163,9 +1198,10 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
         ],
       ),
     );
-    if (confirm == true) {
+    if (confirm == true && mounted && revision == _observedAccountRevision) {
       try {
         await ChatService.instance.report(m.id);
+        if (!mounted || revision != _observedAccountRevision) return;
         // Ukrywamy dopiero po przyjęciu zgłoszenia — gdy nie doszło, monter
         // widzi komunikat i wiadomość, którą może zgłosić jeszcze raz.
         final hiddenPersisted = await ReportedMessages.instance.add(m.id);
@@ -1357,6 +1393,33 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
                                 },
                               ),
                       )),
+              if (_copyFeedback != null && !_hasNewMessages)
+                Positioned(
+                  bottom: 12,
+                  left: 12,
+                  right: 12,
+                  child: IgnorePointer(
+                    child: Center(
+                      child: Semantics(
+                        liveRegion: true,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: colors.inverseSurface,
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                            child: Text(
+                              context.tr(pl: 'Skopiowano tekst', en: 'Text copied'),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: colors.onInverseSurface),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               if (_hasNewMessages && !_loading)
                 Positioned(
                   bottom: 12,
@@ -1502,7 +1565,7 @@ class _MessageBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final time = _formatTime(message.createdAt.toLocal());
+    final time = _formatTime(context, message.createdAt.toLocal());
     // P3-13 — bump own-bubble alpha into 0.45-0.55 band so the welder can
     // distinguish their own posts at a glance under workshop lighting; the
     // previous 0.25 was washed-out on AMOLED panels at low brightness.
@@ -1519,7 +1582,14 @@ class _MessageBubble extends StatelessWidget {
     if (isMine) {
       return Padding(
         padding: const EdgeInsets.only(bottom: 12),
-        child: Column(crossAxisAlignment: align, children: [bubble]),
+        child: Column(crossAxisAlignment: align, children: [
+          MergeSemantics(
+            child: Semantics(
+              onLongPressHint: context.tr(pl: 'Kopiuj tekst', en: 'Copy text'),
+              child: GestureDetector(onLongPress: onActions, child: bubble),
+            ),
+          ),
+        ]),
       );
     }
     // Cudza wiadomość: widoczny przycisk ⋮ (≥ 48 dp, z etykietą) obok dymka.
@@ -1632,7 +1702,7 @@ class _MessageBubble extends StatelessWidget {
     );
   }
 
-  static String _formatTime(DateTime t) {
+  static String _formatTime(BuildContext context, DateTime t) {
     final h = t.hour.toString().padLeft(2, '0');
     final m = t.minute.toString().padLeft(2, '0');
     final now = DateTime.now();
@@ -1641,7 +1711,7 @@ class _MessageBubble extends StatelessWidget {
     }
     final d = t.day.toString().padLeft(2, '0');
     final mo = t.month.toString().padLeft(2, '0');
-    return '$d.$mo $h:$m';
+    return context.tr(pl: '$d.$mo $h:$m', en: '$mo/$d $h:$m');
   }
 }
 
