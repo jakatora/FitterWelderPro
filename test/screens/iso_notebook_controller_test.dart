@@ -242,6 +242,69 @@ void main() {
     await db.delete(IsoDrawingDao.table);
   });
 
+  testWidgets('Dolny panel nie zasłania odcinka i jego wymiaru przy dużym tekście',
+      (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.35;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await _boot(tester, size: const Size(320, 680));
+    final c = await _open(tester);
+    final before = c.debugVisibleWorld!;
+    final rect = tester.getRect(_canvas);
+    await tester.dragFrom(
+        Offset(rect.left + 60, rect.bottom - 100), const Offset(148, 0));
+    await tester.pumpAndSettle();
+    final pipe = _pipes(await _stored(tester)).single;
+    final mid = (_a(pipe) + _b(pipe)) / 2;
+    final view = c.debugVisibleWorld!;
+    expect(view.width, before.width);
+    expect(view.bottom - mid.dy, greaterThanOrEqualTo(40));
+    await tester.tapAt(tester.getRect(_canvas).topLeft + mid - view.topLeft);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText).first, '1500');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('OK').last);
+    await tester.tap(find.text('OK').last);
+    await tester.pumpAndSettle();
+    final stored = _pipes(await _stored(tester)).single;
+    expect(_a(stored), _a(pipe));
+    expect(_b(stored), _b(pipe));
+    expect(c.debugVisibleWorld!.bottom - mid.dy, greaterThanOrEqualTo(40));
+    expect(c.debugVisibleWorld!.width, before.width);
+    expect((stored['calc'] as Map)['iso'], '1500');
+    await _leave(tester);
+    final reopened = await _open(tester);
+    await tester.pumpAndSettle();
+    final fitted = reopened.debugVisibleWorld!;
+    expect(fitted.contains(mid), isTrue);
+    final canvas = tester.getRect(_canvas);
+    final scale = canvas.width / fitted.width;
+    final run = Rect.fromPoints(
+      canvas.topLeft + (_a(stored) - fitted.topLeft) * scale,
+      canvas.topLeft + (_b(stored) - fitted.topLeft) * scale,
+    ).inflate(6);
+    final axes = find.byKey(const ValueKey('iso-axis-compass'));
+    if (axes.evaluate().isNotEmpty) {
+      final card = find.ancestor(of: axes, matching: find.byType(Container)).first;
+      expect(tester.getRect(card).overlaps(run), isFalse);
+    }
+    expect(_pipes(await _stored(tester)).single, stored);
+    await _leave(tester);
+  });
+
+  testWidgets('Rysowanie z dala od panelu nie przesuwa szkicu', (tester) async {
+    await _boot(tester, size: const Size(412, 850));
+    final c = await _open(tester);
+    final before = c.debugVisibleWorld!;
+    final rect = tester.getRect(_canvas);
+    await tester.dragFrom(
+        rect.topLeft + const Offset(60, 120), const Offset(148, 0));
+    await tester.pumpAndSettle();
+    expect(_pipes(await _stored(tester)), hasLength(1));
+    expect(c.debugVisibleWorld!.topLeft, before.topLeft);
+    expect(c.debugVisibleWorld!.width, before.width);
+    await _leave(tester);
+  });
+
   testWidgets(
       'two genuine 45 degree bends survive save, reopen, continuation and atomic undo',
       (tester) async {

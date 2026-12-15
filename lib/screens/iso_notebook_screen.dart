@@ -644,6 +644,16 @@ class _Note implements _Item {
 enum _Axis { i, ii, iii, off }
 
 extension _AxisX on _Axis {
+  Color ink(Brightness brightness) {
+    final dark = brightness == Brightness.dark;
+    return switch (this) {
+      _Axis.i => dark ? const Color(0xFF4A9EFF) : const Color(0xFF2469AE),
+      _Axis.ii => dark ? const Color(0xFF2ECC71) : const Color(0xFF11784D),
+      _Axis.iii => dark ? const Color(0xFFE8C14B) : const Color(0xFF916300),
+      _Axis.off => dark ? Colors.white : Colors.black,
+    };
+  }
+
   String get label => switch (this) {
         _Axis.i => 'I',
         _Axis.ii => 'II',
@@ -2080,7 +2090,64 @@ class _IsoState extends State<_IsoNotebookContent> {
     // _Comp.rotate() understands (dir = 0..5).
     if (tool == _Tool.pipe) {
       _maybeInsertElbows(seg);
+      _keepPipeAboveSummary(seg);
     }
+  }
+
+  // Reserve the same space in the dimension painter as in the widget layer.
+  // Collapse the key to its arrows before giving up the corner entirely.
+  static const _compactCompassSize = Size(88, 88);
+
+  Rect? _compassArea(Size size) {
+    for (final panel in const [Size(185, 182), _compactCompassSize]) {
+      if (panel.width > size.width || panel.height > size.height) continue;
+      final area = Offset(size.width - panel.width, 0) & panel;
+      final world = ((area.topLeft - _viewOffset) / _viewScale) &
+          (area.size / _viewScale);
+      final blocked = _items.any((item) {
+        if (item is _Seg) {
+          return Rect.fromPoints(item.a, item.b).inflate(16).overlaps(world);
+        }
+        if (item is _Comp) return world.inflate(24).contains(item.pos);
+        if (item is _Note) return world.inflate(16).contains(item.pos);
+        return false;
+      });
+      if (!blocked) return area;
+    }
+    return null;
+  }
+
+  // The summary gains rows on the first pipe and can wrap again when the
+  // total changes. Measure the actual canvas after layout. Moving the view
+  // keeps dimensions, snap points, zoom and undo history intact.
+  void _keepPipeAboveSummary(_Seg pipe) {
+    if (_fullscreen) return;
+    final originalOffset = _viewOffset;
+    final scale = _viewScale;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _disposing || _sessionFrozen || _fullscreen ||
+          _dragA != null || _pinching || _viewOffset != originalOffset ||
+          _viewScale != scale || !_items.contains(pipe)) {
+        return;
+      }
+      final size = _canvasSize;
+      if (size == null || size.isEmpty) return;
+      final top = math.min(pipe.a.dy, pipe.b.dy) * scale + originalOffset.dy;
+      final bottom = math.max(pipe.a.dy, pipe.b.dy) * scale + originalOffset.dy;
+      // Reserve space for the dimension line, CUT and optional ISO caption.
+      final room = math.min(56.0 * scale, size.height / 3);
+      final overflow = bottom + room - size.height;
+      if (overflow <= 0) return;
+      // Keep both ends visible when possible. For an oversized run only
+      // move if its midpoint (the dimension anchor) would be hidden too.
+      final span = bottom - top;
+      final shift = span <= size.height
+          ? math.min(overflow, top - math.min(8.0, (size.height - span) / 2))
+          : (top + bottom) / 2 + room - size.height;
+      if (shift > 0) {
+        setState(() => _viewOffset = originalOffset - Offset(0, shift));
+      }
+    });
   }
 
   // ── auto-elbow detection ────────────────────────────────────────────────────
@@ -2448,6 +2515,7 @@ class _IsoState extends State<_IsoNotebookContent> {
       _items[index] = updated;
       if (identical(_locatedPipe, seg)) _locatedPipe = updated;
     });
+    if (updated.calc != null) _keepPipeAboveSummary(updated);
   }
 
   // Only a single, axial pipe has an unambiguous inlet at this point.
@@ -6990,8 +7058,11 @@ class _IsoState extends State<_IsoNotebookContent> {
                 onTool: (t) => setState(() => _tool = t),
                 cs: cs),
           Expanded(
-            child: ClipRect(child: Stack(
-              children: [
+            child: ClipRect(child: LayoutBuilder(builder: (context, constraints) {
+              final compass = _showAxisCompass && locatedIndex < 0
+                  ? _compassArea(constraints.biggest)
+                  : null;
+              return Stack(children: [
                 Positioned.fill(
                       child: Listener(
                         // ScaleStart reports the current focal point after slop;
@@ -7048,7 +7119,7 @@ class _IsoState extends State<_IsoNotebookContent> {
                                   // axis-lock on. Other line tools fall back to free
                                   // grid snap, so the hint would be misleading.
                                   axisLock: _axisLock && _tool == _Tool.pipe,
-                                  showCompass: _showAxisCompass && locatedIndex < 0,
+                                  compassArea: compass,
                                   showStatusBox: _showStatusBox && locatedIndex < 0,
                                   // P2-04: legend auto-hides above the threshold
                                   // (the user has plainly learned the colour key by
@@ -7090,12 +7161,22 @@ class _IsoState extends State<_IsoNotebookContent> {
                 // Compass legend — fixed top-right, pass-through taps below.
                 // Hidden via app-bar "Widok" menu when the fitter wants
                 // the canvas un-occluded for a busy iso.
-                if (_showAxisCompass && locatedIndex < 0)
-                  Positioned(
-                    top: 8,
-                    right: 8,
+                if (compass != null)
+                  Positioned.fromRect(
+                    rect: compass,
                     child: IgnorePointer(
-                      child: _AxisCompass(cs: cs, mapping: mapping),
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 8, right: 8),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.topRight,
+                          child: _AxisCompass(
+                            cs: cs,
+                            mapping: mapping,
+                            compact: compass.size == _compactCompassSize,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 if (located != null && locatedIndex >= 0)
@@ -7132,7 +7213,8 @@ class _IsoState extends State<_IsoNotebookContent> {
                     ),
                   ),
               ],
-            )),
+            );
+            })),
           ),
           // P2-04: summary bar hides in fullscreen mode to give the canvas
           // the full lower edge. Live values stay reachable via the slim
@@ -7657,12 +7739,8 @@ class _SummaryBar extends StatelessWidget {
 /// reading the chips; an off-axis line tints with [primary].
 void _paintPipeStroke(
     Canvas canvas, Offset a, Offset b, Color color, Color primary) {
-  final tint = switch (_classifyAxis(a, b)) {
-    _Axis.i => const Color(0xFF4A9EFF),
-    _Axis.ii => const Color(0xFF2ECC71),
-    _Axis.iii => const Color(0xFFE8C14B),
-    _Axis.off => primary,
-  };
+  final axis = _classifyAxis(a, b);
+  final tint = axis == _Axis.off ? primary : axis.ink(Brightness.dark);
   // Mix tint with primary so it's only a subtle cast.
   final strokeColor = Color.lerp(color, tint, 0.35) ?? color;
   canvas.drawLine(
@@ -7742,7 +7820,7 @@ class _Painter extends CustomPainter {
   final bool axisLock;
   final bool showStatusBox;
   final bool showColorLegend;
-  final bool showCompass;
+  final Rect? compassArea;
   final String slopeKeyLabel;
   final bool paperMode;
   final bool printMode;
@@ -7789,7 +7867,7 @@ class _Painter extends CustomPainter {
     this.axisLock = false,
     this.showStatusBox = true,
     this.showColorLegend = true,
-    this.showCompass = false,
+    this.compassArea,
     this.slopeKeyLabel = 'slope',
     this.paperMode = false,
     this.printMode = false,
@@ -7871,10 +7949,9 @@ class _Painter extends CustomPainter {
         ..strokeWidth = 1.0,
     );
 
-    const rows = <(Color, String)>[
-      (Color(0xFF4A9EFF), 'I'),
-      (Color(0xFF2ECC71), 'II'),
-      (Color(0xFFE8C14B), 'III'),
+    final rows = [
+      for (final axis in const [_Axis.i, _Axis.ii, _Axis.iii])
+        (axis.ink(cs.brightness), axis.label),
     ];
     const pad = 6.0;
     const rowH = 14.0;
@@ -8144,9 +8221,8 @@ class _Painter extends CustomPainter {
   Iterable<Rect> _drawItems(Canvas canvas, Size size) {
     final viewport = (-viewOffset / viewScale) & (size / viewScale);
     final occupied = <Rect>[
-      if (showCompass)
-        Rect.fromLTWH(viewport.right - 185 / viewScale, viewport.top,
-            185 / viewScale, 182 / viewScale),
+      if (compassArea case final area?)
+        ((area.topLeft - viewOffset) / viewScale) & (area.size / viewScale),
       if (_statusFits(size))
         Rect.fromLTWH(viewport.left, viewport.bottom - 110 / viewScale,
             184 / viewScale, 110 / viewScale),
@@ -8407,12 +8483,13 @@ class _Painter extends CustomPainter {
     final side = printMode || seg.calc != null ? -1.0 : 1.0;
     final pos = mid + norm * 15 * side;
 
-    final color = seg.spatialDirection != null && axis == _Axis.off ? cs.secondary : switch (axis) {
-      _Axis.i => const Color(0xFF4A9EFF),   // blue
-      _Axis.ii => const Color(0xFF2ECC71),  // green
-      _Axis.iii => const Color(0xFFE8C14B), // gold
-      _Axis.off => cs.error,
-    };
+    // Print uses the bright tint and darkens it below, as on previous PDFs.
+    final brightness = printMode
+        ? Brightness.dark
+        : (paperMode ? Brightness.light : cs.brightness);
+    final color = axis == _Axis.off
+        ? (seg.spatialDirection != null ? cs.secondary : cs.error)
+        : axis.ink(brightness);
     final axisText = _pipeAxisTagText(seg, mapping);
     final text = printMode ? '${sketchPipeLabel(pipeNumber)} · $axisText' : axisText;
     final ink = printMode ? Color.alphaBlend(Colors.black54, color) : color;
@@ -10568,7 +10645,7 @@ class _Painter extends CustomPainter {
       axisLock != old.axisLock ||
       showStatusBox != old.showStatusBox ||
       showColorLegend != old.showColorLegend ||
-      showCompass != old.showCompass ||
+      compassArea != old.compassArea ||
       slopeKeyLabel != old.slopeKeyLabel ||
       paperMode != old.paperMode ||
       viewOffset != old.viewOffset ||
@@ -10891,17 +10968,12 @@ class _DimensionsSheetState extends State<_DimensionsSheet> {
 class _AxisCompass extends StatelessWidget {
   final ColorScheme cs;
   final _AxisMapping? mapping;
-  const _AxisCompass({required this.cs, required this.mapping});
-
-  static const _blue = Color(0xFF2469AE);
-  static const _green = Color(0xFF11784D);
-  static const _gold = Color(0xFF916300);
-
-  static const _axisColors = <_Axis, Color>{
-    _Axis.i: _blue,
-    _Axis.ii: _green,
-    _Axis.iii: _gold,
-  };
+  final bool compact;
+  const _AxisCompass({
+    required this.cs,
+    required this.mapping,
+    required this.compact,
+  });
 
   String _roleLabel(BuildContext context, _Axis a) {
     final role = mapping?.roleFor(a);
@@ -10918,14 +10990,32 @@ class _AxisCompass extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final arrows = SizedBox(
+      width: 64,
+      height: 64,
+      child: CustomPaint(
+        key: const ValueKey('iso-axis-compass'),
+        painter: _AxisCompassPainter(mapping: mapping, brightness: cs.brightness),
+      ),
+    );
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      padding: compact
+          ? const EdgeInsets.all(7)
+          : const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: cs.surface.withValues(alpha: 0.92),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: cs.outlineVariant, width: 0.8),
       ),
-      child: Column(
+      child: compact
+          ? Semantics(
+              label: [
+                for (final axis in const [_Axis.i, _Axis.ii, _Axis.iii])
+                  '${axis.label} ${_roleLabel(context, axis)}',
+              ].join(', '),
+              child: arrows,
+            )
+          : Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -10941,23 +11031,11 @@ class _AxisCompass extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 6),
-          SizedBox(
-            width: 64,
-            height: 64,
-            // Compass is purely decorative — the axis label above and the
-            // legend rows below already announce the same info to screen
-            // readers, so hide the painter to avoid duplicate semantics.
-            child: ExcludeSemantics(
-              child: CustomPaint(
-                key: const ValueKey('iso-axis-compass'),
-                painter: _AxisCompassPainter(mapping: mapping),
-              ),
-            ),
-          ),
+          ExcludeSemantics(child: arrows),
           const SizedBox(height: 6),
           for (final a in const [_Axis.i, _Axis.ii, _Axis.iii])
             _legendRow(
-              _axisColors[a]!,
+              a.ink(cs.brightness),
               mapping?.roleFor(a).isNotEmpty == true
                   ? mapping!.roleFor(a)
                   : a.label,
@@ -11015,11 +11093,9 @@ class _AxisCompass extends StatelessWidget {
 }
 
 class _AxisCompassPainter extends CustomPainter {
-  static const _blue = Color(0xFF2469AE);
-  static const _green = Color(0xFF11784D);
-  static const _gold = Color(0xFF916300);
+  final Brightness brightness;
   final _AxisMapping? mapping;
-  const _AxisCompassPainter({required this.mapping});
+  const _AxisCompassPainter({required this.mapping, required this.brightness});
 
   Offset _positive(_Axis axis, int fallback) {
     final m = mapping;
@@ -11041,9 +11117,9 @@ class _AxisCompassPainter extends CustomPainter {
     // Keep the colours attached to grid axes. The arrowheads must follow
     // the same positive directions as pipe labels and the North symbol.
     final dirs = <(Offset, Color, _Axis)>[
-      (_positive(_Axis.i, 0) * r, _blue, _Axis.i),
-      (_positive(_Axis.ii, 5) * r, _green, _Axis.ii),
-      (_positive(_Axis.iii, 4) * r, _gold, _Axis.iii),
+      (_positive(_Axis.i, 0) * r, _Axis.i.ink(brightness), _Axis.i),
+      (_positive(_Axis.ii, 5) * r, _Axis.ii.ink(brightness), _Axis.ii),
+      (_positive(_Axis.iii, 4) * r, _Axis.iii.ink(brightness), _Axis.iii),
     ];
 
     for (final d in dirs) {
@@ -11074,12 +11150,13 @@ class _AxisCompassPainter extends CustomPainter {
         textDirection: TextDirection.ltr,
       )..layout();
       tp.paint(canvas, tip + unit * 7 - Offset(tp.width / 2, tp.height / 2));
+      tp.dispose();
     }
   }
 
   @override
   bool shouldRepaint(covariant _AxisCompassPainter old) =>
-      old.mapping?.northVec != mapping?.northVec;
+      old.brightness != brightness || old.mapping?.northVec != mapping?.northVec;
 }
 
 // ─── P1-18 — Icon-only "Usuń" header button with second-tap confirm ──────────
