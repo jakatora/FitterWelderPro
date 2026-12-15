@@ -323,7 +323,14 @@ class FeedbackUploader {
         final feedbackId = await _consent.installId();
         final http.Client c = client ?? http.Client();
         try {
-          final stop = await _deliver(c, feedbackId, [item], run);
+          final photo = await _store.photoFor(item);
+          run.requireCurrent();
+          if (photo == null || (photo.attached && photo.bytes == null)) {
+            run.status = UploadStatus.protocolError;
+            return run.outcome((await _store.list()).length);
+          }
+          final stop =
+              await _deliver(c, feedbackId, [item], run, photo: photo.bytes);
           run.requireCurrent();
           run.status = stop ??
               ((await _store.blockedIds()).contains(id)
@@ -401,8 +408,9 @@ class FeedbackUploader {
 
   /// Wysyła [items]; null = obsłużone (wysłane, odrzucone albo zablokowane),
   /// inaczej powód przerwania wysyłki.
-  Future<UploadStatus?> _deliver(http.Client c, String feedbackId,
-      List<FeedbackSignal> items, _Run run) async {
+  Future<UploadStatus?> _deliver(
+      http.Client c, String feedbackId, List<FeedbackSignal> items, _Run run,
+      {Uint8List? photo}) async {
     run.requireCurrent();
     if (run.requests >= maxRequests) return UploadStatus.requestLimit;
     run.requests++;
@@ -411,12 +419,18 @@ class FeedbackUploader {
     try {
       resp = await c
           .post(
-            endpoint,
+            photo == null
+                ? endpoint
+                : endpoint.replace(path: '${endpoint.path}/photo'),
             headers: {
               'Content-Type': 'application/json',
               'X-Feedback-Id': feedbackId,
             },
-            body: jsonEncode(feedbackPayload(items)),
+            body: jsonEncode({
+              ...feedbackPayload(items),
+              if (photo != null)
+                'attachment': {'consent': true, 'jpeg': base64Encode(photo)}
+            }),
           )
           .timeout(timeout);
     } catch (e) {
@@ -427,6 +441,19 @@ class FeedbackUploader {
     run.requireCurrent();
     final code = resp.statusCode;
     if (code == 200) {
+      if (photo != null) {
+        try {
+          final receipt = jsonDecode(resp.body);
+          if (receipt is! Map ||
+              !const {'stored', 'removed'}.contains(receipt['photo']) ||
+              !((receipt['accepted'] == 1 && receipt['duplicates'] == 0) ||
+                  (receipt['accepted'] == 0 && receipt['duplicates'] == 1))) {
+            return UploadStatus.protocolError;
+          }
+        } on FormatException {
+          return UploadStatus.protocolError;
+        }
+      }
       final counts = _parseCounts(resp, items.length);
       run.accepted += counts.accepted;
       run.duplicates += counts.duplicates;

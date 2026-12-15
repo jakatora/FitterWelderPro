@@ -30,6 +30,7 @@ import '../database/local_record_owner.dart';
 import '../services/owned_prefs.dart';
 import '../services/account_service.dart';
 import 'feedback_signal.dart';
+import 'report_photo_cache.dart';
 
 /// Liczniki kolejki (do „Moje zgłoszenia” i diagnostyki, nie są wysyłane).
 @immutable
@@ -82,6 +83,7 @@ class FeedbackStore {
 
   static const String prefsKey = 'feedback_queue_v1';
   static const String corruptKey = 'feedback_queue_v1_corrupt';
+  static const _cacheKey = 'feedback_photo_cache_v1';
   static const int capacity = 300;
 
   Future<void> _tail = Future<void>.value();
@@ -94,7 +96,7 @@ class FeedbackStore {
   }
 
   Future<T> _guarded<T>(String what, T fallback,
-      Future<T> Function(SharedPreferences prefs, _QueueDoc doc) op) {
+      Future<T> Function(OwnedPrefs prefs, _QueueDoc doc) op) {
     // Bind before waiting on earlier reads or writes. A queued retry must
     // never start under the next account, even after A -> B -> A.
     final account = AccountService.instance;
@@ -158,11 +160,13 @@ class FeedbackStore {
   /// Dodaje sygnał (tekst jeszcze raz maskowany — [FeedbackSignal.sanitized]).
   /// false = nie wszedł (niezgodny z kontraktem albo kolejka pełna jawnych
   /// zgłoszeń). Ponowne dodanie tego samego `id` nic nie zmienia.
-  Future<bool> add(FeedbackSignal raw) =>
+  Future<bool> add(FeedbackSignal raw, {Uint8List? approvedPhoto}) =>
       _guarded('add', false, (prefs, doc) async {
         final signal = raw.sanitized();
         if (!signal.isValidForUpload) return false;
-        if (doc.items.any((e) => e.id == signal.id)) return true;
+        if (doc.items.any((e) => e.id == signal.id)) {
+          return approvedPhoto == null && !doc.photos.containsKey(signal.id);
+        }
 
         while (doc.items.length >= capacity) {
           final oldestAuto = doc.items.indexWhere((e) => !e.isExplicit);
@@ -178,8 +182,40 @@ class FeedbackStore {
           return false;
         }
         doc.items.add(signal);
-        await _save(prefs, doc);
+        if (approvedPhoto == null) {
+          await _save(prefs, doc);
+        } else {
+          try {
+            if (!await prefs.setBool(_cacheKey, true)) return false;
+            doc.photos[signal.id] =
+                await ReportPhotoCache.save(prefs.owner, signal, approvedPhoto);
+            prefs.owner.requireCurrent();
+            await _save(prefs, doc);
+          } catch (_) {
+            await ReportPhotoCache.remove(prefs.owner, signal.id);
+            rethrow;
+          }
+        }
         return true;
+      });
+
+  Future<Set<String>> photoIds() => _guarded('photoIds', const <String>{},
+      (_, doc) async => Set.unmodifiable(doc.photos.keys));
+
+  /// Failure and missing photos must never silently become text-only submissions.
+  Future<({bool attached, Uint8List? bytes})?> photoFor(FeedbackSignal item) =>
+      _guarded<({bool attached, Uint8List? bytes})?>('photoFor', null,
+          (prefs, doc) async {
+        if (!doc.items.any(
+            (s) => s.id == item.id && mapEquals(s.toJson(), item.toJson()))) {
+          return null;
+        }
+        final digest = doc.photos[item.id];
+        if (digest == null) return (attached: false, bytes: null);
+        return (
+          attached: true,
+          bytes: await ReportPhotoCache.read(prefs.owner, item, digest)
+        );
       });
 
   /// Usuwa jeden sygnał — decyzja użytkownika (np. „Moje zgłoszenia”).
@@ -188,6 +224,9 @@ class FeedbackStore {
         final before = doc.items.length;
         doc.items.removeWhere((e) => e.id == id);
         if (doc.items.length == before) return false;
+        if (doc.photos.remove(id) != null) {
+          await ReportPhotoCache.remove(prefs.owner, id);
+        }
         doc.blocked.remove(id);
         await _save(prefs, doc);
         return true;
@@ -201,6 +240,11 @@ class FeedbackStore {
       doc.items.removeWhere((e) => set.contains(e.id));
       final removed = before - doc.items.length;
       if (removed == 0) return 0;
+      for (final id in set) {
+        if (doc.photos.remove(id) != null) {
+          await ReportPhotoCache.remove(prefs.owner, id);
+        }
+      }
       doc.blocked.removeAll(set);
       doc.sent += removed;
       await _save(prefs, doc);
@@ -272,8 +316,12 @@ class FeedbackStore {
   Future<bool> clearFor(LocalRecordOwner owner) => _serial(() async {
         try {
           final prefs = await SharedPreferences.getInstance();
+          if (prefs.containsKey(OwnedPrefs.keyFor(_cacheKey, owner))) {
+            await ReportPhotoCache.clear(owner);
+          }
           final keys = [
-            for (final k in [prefsKey, corruptKey]) OwnedPrefs.keyFor(k, owner)
+            for (final k in [prefsKey, corruptKey, _cacheKey])
+              OwnedPrefs.keyFor(k, owner)
           ];
           var removed = true;
           for (final key in keys) {
@@ -363,6 +411,15 @@ class FeedbackStore {
           intact = false;
         }
       }
+      final photos = decoded['photos'];
+      if (photos is Map) {
+        for (final signal in doc.items) {
+          if (signal.isExplicit && photos.containsKey(signal.id)) {
+            doc.photos[signal.id] =
+                photos[signal.id] is String ? photos[signal.id] as String : '';
+          }
+        }
+      }
       final blocked = decoded['blocked'];
       if (blocked is List) {
         final explicitIds = {
@@ -384,6 +441,7 @@ class FeedbackStore {
 class _QueueDoc {
   final List<FeedbackSignal> items = [];
   final Set<String> blocked = {};
+  final Map<String, String> photos = {};
   int dropped = 0;
   int rejected = 0;
   int sent = 0;
@@ -392,6 +450,7 @@ class _QueueDoc {
   Map<String, Object?> toJson() => {
         'v': 1,
         'items': [for (final s in items) s.toJson()],
+        if (photos.isNotEmpty) 'photos': photos,
         'blocked': [
           for (final s in items)
             if (blocked.contains(s.id)) s.id,

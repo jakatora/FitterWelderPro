@@ -20,6 +20,7 @@ import 'legal_screen.dart';
 import 'trade_cv_page.dart';
 import '../widgets/number_field.dart';
 import '../feedback/feedback_consent.dart';
+import '../feedback/private_photo_preview.dart';
 import '../feedback/feedback_uploader.dart';
 
 class AccountScreen extends StatefulWidget {
@@ -981,6 +982,39 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
     }
   }
 
+  Future<void> _viewPhoto(String id, String text) async {
+    if (saving || fetching || !service.isAdmin) return;
+    final generation = _generation;
+    bool active() => mounted && generation == _generation && service.isAdmin;
+    setState(() => saving = true);
+    final path = '/reports/${Uri.encodeComponent(id)}/photo';
+    try {
+      final result = await service.request('GET', path);
+      if (!mounted || !active()) return;
+      final data = base64Decode(result['jpeg'] as String);
+      if (data.length > 360000) throw const FormatException();
+      final remove = await Navigator.of(context).push(ownerBoundPageRoute<bool>(
+        builder: (_) => PrivatePhotoPreview(data: data, text: text, admin: true),
+      ));
+      if (!active() || remove != true) return;
+      await service.request('DELETE', path);
+      if (active()) {
+        setState(() => items = [
+          for (final row in items ?? const <Map<String, dynamic>>[])
+            if (row['id'] == id) {...row, 'hasPhoto': 0} else row,
+        ]);
+      }
+    } catch (_) {
+      if (mounted && active()) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+          context.tr(pl: 'Sprawdź połączenie i odśwież raporty.', en: 'Check the connection and refresh reports.'),
+        )));
+      }
+    } finally {
+      if (active()) setState(() => saving = false);
+    }
+  }
+
   Future<void> _changeStatus(Object id, String status) async {
     if (saving || !service.isAdmin) return;
     final generation = _generation;
@@ -1123,6 +1157,14 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
             const SizedBox(height: 8),
             Text(details.join(' · '), style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
           ],
+          if (row['hasPhoto'] == 1 && row['id'] is String)
+            TextButton.icon(
+              key: ValueKey('report-photo-${row['id']}'),
+              onPressed: saving || fetching ? null :
+                  () => _viewPhoto(row['id'] as String, row['text']?.toString() ?? ''),
+              icon: const Icon(Icons.photo_outlined),
+              label: Text(context.tr(pl:'Pokaż zdjęcie',en:'View photo')),
+            ),
           const Divider(height: 22),
           Text(context.tr(pl: 'Status raportu', en: 'Report status'), style: textTheme.labelMedium),
           DropdownButton<String>(

@@ -1,4 +1,9 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:image_picker/image_picker.dart' show XFile;
+import '../services/board_photo.dart' show prepareBoardPhoto;
+import '../feedback/private_photo_preview.dart';
 
 import '../config/app_version.dart';
 import '../features/ideas/idea_board.dart';
@@ -73,9 +78,38 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
   bool get _active => mounted && widget.session.isCurrent;
   final _text = TextEditingController();
   bool _confirmingExit = false;
+  Uint8List? _photo;
+  Set<String> _photoIds = {};
+
+  Future<void> _pickPhoto() async {
+    if (_busy || !_active) return;
+    _focus.unfocus();
+    setState(() => _busy = true);
+    try {
+      final result = await FilePicker.platform.pickFiles(type: FileType.image);
+      if (result == null || !_active) return;
+      final path = result.files.single.path;
+      if (path == null) throw const FormatException();
+      final bytes = await prepareBoardPhoto(XFile(path));
+      if (_active) {
+        setState(() {
+          _photo = bytes;
+          _notice = _receipt = _retryId = null;
+        });
+      }
+    } catch (_) {
+      if (_active) {
+        setState(() => _notice = context.tr(pl: 'Wybierz czytelne zdjęcie do 32 MB.',
+            en: 'Choose a readable photo up to 32 MB.'));
+        _showResult();
+      }
+    } finally {
+      if (_active) setState(() => _busy = false);
+    }
+  }
 
   Future<void> _confirmExit() async {
-    if (_confirmingExit || _busy || _text.text.trim().isEmpty) return;
+    if (_confirmingExit || _busy || (_text.text.trim().isEmpty && _photo == null)) return;
     _confirmingExit = true;
     _focus.unfocus();
     try {
@@ -155,9 +189,12 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
     final items = await FeedbackStore.instance.list();
     if (!_active) return;
     final blocked = await FeedbackStore.instance.blockedIds();
+    if (!_active) return;
+    final photoIds = await FeedbackStore.instance.photoIds();
     if (_active && version == _loadVersion) {
       setState(() {
         _blocked = blocked;
+        _photoIds = photoIds;
         _pending = items
             .where((s) =>
                 s.isExplicit &&
@@ -242,8 +279,30 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
       _receipt = null;
     });
     try {
+      final previous = pending == null ? null : await FeedbackStore.instance.photoFor(signal);
+      if (!mounted || !widget.session.isCurrent) return;
+      if (pending != null && previous == null) {
+        setState(() => _notice = context.tr(pl:'Sprawdź kolejkę zgłoszeń.',en:'Check the report queue.'));
+        return;
+      }
+      final bytes = pending == null ? _photo : previous?.bytes;
+      if (pending != null && (previous?.attached == true || _photoIds.contains(signal.id)) && bytes == null) {
+        setState(() {
+          _blocked = {..._blocked, signal.id};
+          _notice = context.tr(pl:'Brakuje zdjęcia. Otwórz zgłoszenie i popraw kopię.',
+              en:'Photo unavailable. Open the report and edit a copy.');
+        });
+        await FeedbackStore.instance.markBlocked([signal.id]);
+        return;
+      }
+      if (bytes != null) {
+        final approved = await Navigator.of(context).push(ownerBoundPageRoute<bool>(
+          builder: (_) => PrivatePhotoPreview(data: bytes, text: signal.sanitized().text),
+        ));
+        if (!_active || approved != true) return;
+      }
       if (pending == null) {
-        if (!await FeedbackStore.instance.add(signal)) {
+        if (!await FeedbackStore.instance.add(signal, approvedPhoto: bytes)) {
           if (_active) {
             setState(() => _notice = context.tr(
                 pl: 'Nie udało się zapisać zgłoszenia. Treść pozostała w formularzu.',
@@ -252,6 +311,7 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
           return;
         }
         if (!_active) return;
+        _photo = null;
         _text.clear();
       }
       final send =
@@ -312,7 +372,7 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
             : catalog?.label(context, id)
         : null;
     final canCopy = _blocked.contains(item.id) &&
-        (moduleLabel != null || (sameForm && _text.text.trim().isEmpty));
+        (moduleLabel != null || (sameForm && _text.text.trim().isEmpty && _photo == null));
     final action = await showOwnerBoundDialog<String>(
         context: context,
         builder: (dialog) => AlertDialog(
@@ -408,6 +468,7 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
       yield ListTile(
           contentPadding: EdgeInsets.zero,
           onTap: _busy ? null : () => _reviewPending(item),
+          leading: _photoIds.contains(item.id) ? const Icon(Icons.image_outlined) : null,
           title: Text(item.text, maxLines: 3, overflow: TextOverflow.ellipsis),
           subtitle: Text(rejected
               ? tr(pl: 'Treść odrzucona', en: 'Content rejected')
@@ -609,6 +670,7 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
                               }
                               return null;
                             }),
+                        Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
                         TextButton.icon(
                           key: const Key('report-details'),
                           onPressed: _busy ? null : _details,
@@ -617,6 +679,26 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
                               pl: 'Parametry i podgląd',
                               en: 'Details and preview')),
                         ),
+                          if (_photo == null)
+                          TextButton.icon(
+                            key: const Key('report-photo-add'),
+                            onPressed: _busy ? null : _pickPhoto,
+                            icon: const Icon(Icons.add_photo_alternate_outlined),
+                            label: Text(tr(pl:'Dodaj zdjęcie',en:'Add photo')),
+                          ),
+                        ]),
+                        if (_photo case final image?)
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: Image.memory(image, width: 52, height: 52, fit: BoxFit.contain),
+                            title: Text(tr(pl:'Zdjęcie do sprawdzenia',en:'Photo to review')),
+                            trailing: IconButton(
+                              key: const Key('report-photo-remove'),
+                              tooltip: tr(pl:'Usuń zdjęcie',en:'Remove photo'),
+                              onPressed: _busy ? null : () => setState(() => _photo = null),
+                              icon: const Icon(Icons.close),
+                            ),
+                          ),
                         Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -625,7 +707,8 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
                               const SizedBox(width: 8),
                               Expanded(
                                   child: Text(
-                                      tr(
+                                      _photo != null ? tr(pl:'Zdjęcie tylko dla administratora. Treść trafi też e-mailem.',
+                                          en:'Photo for admin only. Text also goes by email.') : tr(
                                           pl:
                                               'Prywatnie do właściciela, także e-mailem. Bez logowania.',
                                           en:
@@ -684,7 +767,9 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
                               icon: const Icon(Icons.send_outlined),
                               label: Text(_busy
                                   ? tr(pl: 'Wysyłanie…', en: 'Sending…')
-                                  : tr(
+                                  : _photo != null
+                                      ? tr(pl:'Sprawdź przed wysłaniem',en:'Review before sending')
+                                      : tr(
                                       pl: 'Wyślij prywatnie',
                                       en: 'Send privately'))),
                         ..._queueSection(rejected: false),
@@ -696,7 +781,7 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
       valueListenable: _text,
       child: page,
       builder: (context, value, child) => PopScope<Object?>(
-        canPop: value.text.trim().isEmpty,
+        canPop: value.text.trim().isEmpty && _photo == null,
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) _confirmExit();
         },
