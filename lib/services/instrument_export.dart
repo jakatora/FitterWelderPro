@@ -53,15 +53,26 @@ List<(String, String Function(Instrument, DateTime))> _columns() => [
       ('Nr seryjny / Serial no.', (i, _) => i.serialNo),
       ('Miejsce / Location', (i, _) => i.location),
       ('Ostatnia kalibracja / Last calibration', (i, _) => i.lastCalibration),
-      ('Interwał (mies.) / Interval (months)', (i, _) => '${i.intervalMonths}'),
+      (
+        'Interwał (mies.) / Interval (months)',
+        (i, _) => validCalibrationInterval(i.intervalMonths)
+            ? '${i.intervalMonths}'
+            : '—'
+      ),
       (
         'Termin / Due',
-        (i, _) => i.dueDate == null ? '' : formatIsoDate(i.dueDate!)
+        (i, today) {
+          final date = i.dueOn(today);
+          return date == null ? '' : formatIsoDate(date);
+        }
       ),
       (
         'Status',
-        (i, today) =>
-            '${_statusLabel(i.statusOn(today), en: false)} / ${_statusLabel(i.statusOn(today), en: true)}'
+        (i, today) {
+          if (i.issueOn(today) != null) return 'Sprawdź dane / Check data';
+          final status = i.statusOn(today);
+          return '${_statusLabel(status, en: false)} / ${_statusLabel(status, en: true)}';
+        }
       ),
       ('Świadectwo / Certificate', (i, _) => i.certificateNo),
       ('Kalibrował / Calibrated by', (i, _) => i.calibratedBy),
@@ -95,7 +106,8 @@ final PdfColor _kBad = PdfColor.fromHex('#C62828');
 class InstrumentExport {
   const InstrumentExport._();
 
-  static Future<void> shareCsv(List<Instrument> list, {bool Function()? mayShare}) async {
+  static Future<void> shareCsv(List<Instrument> list,
+      {bool Function()? mayShare}) async {
     if (mayShare?.call() == false) return;
     final now = DateTime.now();
     final name = instrumentFileName('csv', now);
@@ -109,13 +121,13 @@ class InstrumentExport {
       await export.delete(recursive: true);
       return;
     }
-    await shareWorkshopFile(
-      XFile(f.path, mimeType: 'text/csv', name: name),
-      canDeliver: mayShare,
-      subject: 'Rejestr przyrządów / Instrument register');
+    await shareWorkshopFile(XFile(f.path, mimeType: 'text/csv', name: name),
+        canDeliver: mayShare,
+        subject: 'Rejestr przyrządów / Instrument register');
   }
 
-  static Future<void> sharePdf(List<Instrument> list, {bool Function()? mayShare}) async {
+  static Future<void> sharePdf(List<Instrument> list,
+      {bool Function()? mayShare}) async {
     if (mayShare?.call() == false) return;
     final now = DateTime.now();
     final doc = buildPdf(
@@ -137,9 +149,9 @@ class InstrumentExport {
       return;
     }
     await shareWorkshopFile(
-      XFile(f.path, mimeType: 'application/pdf', name: name),
-      canDeliver: mayShare,
-      subject: 'Rejestr przyrządów / Instrument register');
+        XFile(f.path, mimeType: 'application/pdf', name: name),
+        canDeliver: mayShare,
+        subject: 'Rejestr przyrządów / Instrument register');
   }
 
   static pw.Document buildPdf({

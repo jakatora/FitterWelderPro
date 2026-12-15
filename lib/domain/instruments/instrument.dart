@@ -104,7 +104,44 @@ enum InstrumentStatus {
 const int kInstrumentDueSoonDays = 30;
 
 String _s(Object? v) => v is String ? v : '';
-int? _i(Object? v) => v is num ? v.toInt() : null;
+int? _i(Object? v) => v is num && v.isFinite ? v.toInt() : null;
+
+bool validCalibrationInterval(int months) => months >= 1 && months <= 240;
+
+int _readInterval(Object? value) {
+  if (value is num &&
+      value.isFinite &&
+      value == value.toInt() &&
+      validCalibrationInterval(value.toInt())) {
+    return value.toInt();
+  }
+  // 0 oznacza uszkodzony przedział. Nie nadawaj nowego terminu z domyślnych 12 mies.
+  return 0;
+}
+
+String _readDate(Object? value) => value == null
+    ? ''
+    : value is String
+        ? value
+        : '?';
+
+enum CalibrationIssue {
+  invalidLast('Wybierz poprawną datę ostatniej kalibracji.',
+      'Choose a valid last calibration date.'),
+  futureLast('Ostatnia kalibracja nie może być w przyszłości.',
+      'The last calibration cannot be in the future.'),
+  invalidDue('Popraw termin ze świadectwa lub go usuń.',
+      'Correct or clear the certificate due date.'),
+  reversed('Termin ze świadectwa jest wcześniejszy niż kalibracja.',
+      'The certificate due date is before the calibration date.'),
+  interval('Wpisz interwał od 1 do 240 miesięcy.',
+      'Enter an interval of 1 to 240 months.');
+
+  const CalibrationIssue(this.pl, this.en);
+  final String pl;
+  final String en;
+  String label({required bool english}) => english ? en : pl;
+}
 
 class Instrument {
   final String id;
@@ -157,18 +194,37 @@ class Instrument {
     return serialNo.trim().isEmpty ? base : '$base (${serialNo.trim()})';
   }
 
-  /// Termin następnej kalibracji albo `null`.
-  DateTime? get dueDate {
-    final manual = parseFlexibleDate(dueOverride);
-    if (manual != null) return manual;
+  /// Świadectwo ma pierwszeństwo. Tylko pusty termin pozwala liczyć z interwału.
+  (DateTime?, CalibrationIssue?) _schedule(DateTime? today) {
     final last = parseFlexibleDate(lastCalibration);
-    if (last == null || intervalMonths <= 0) return null;
-    return addMonthsClamped(last, intervalMonths);
+    if (last == null && lastCalibration.trim().isNotEmpty) {
+      return (null, CalibrationIssue.invalidLast);
+    }
+    if (last != null && today != null && calendarDaysBetween(today, last) > 0) {
+      return (null, CalibrationIssue.futureLast);
+    }
+    if (dueOverride.trim().isNotEmpty) {
+      final manual = parseFlexibleDate(dueOverride);
+      if (manual == null) return (null, CalibrationIssue.invalidDue);
+      if (last != null && manual.isBefore(last)) {
+        return (null, CalibrationIssue.reversed);
+      }
+      return (manual, null);
+    }
+    if (!validCalibrationInterval(intervalMonths)) {
+      return (null, CalibrationIssue.interval);
+    }
+    return (last == null ? null : addMonthsClamped(last, intervalMonths), null);
   }
+
+  /// Sam termin kalendarzowy. Dla statusów i raportów użyj [dueOn].
+  DateTime? get dueDate => _schedule(null).$1;
+  DateTime? dueOn(DateTime today) => _schedule(today).$1;
+  CalibrationIssue? issueOn(DateTime today) => _schedule(today).$2;
 
   /// Dni do terminu (ujemne = po terminie) albo `null`.
   int? daysLeft(DateTime today) {
-    final due = dueDate;
+    final due = dueOn(today);
     return due == null ? null : calendarDaysBetween(today, due);
   }
 
@@ -245,9 +301,9 @@ class Instrument {
         name: _s(r['name']),
         serialNo: _s(r['serial_no']),
         location: _s(r['location']),
-        lastCalibration: _s(r['last_calibration']),
-        intervalMonths: (_i(r['interval_months']) ?? 12).clamp(0, 240),
-        dueOverride: _s(r['due_override']),
+        lastCalibration: _readDate(r['last_calibration']),
+        intervalMonths: _readInterval(r['interval_months']),
+        dueOverride: _readDate(r['due_override']),
         certificateNo: _s(r['certificate_no']),
         calibratedBy: _s(r['calibrated_by']),
         notes: _s(r['notes']),
@@ -270,10 +326,15 @@ List<Instrument> sortForRegister(Iterable<Instrument> list, DateTime today) {
   // every sort comparison, especially while searching a large register.
   final rows = [
     for (final item in list)
-      (item: item, days: item.daysLeft(today), name: item.displayName(en: false)),
+      (
+        item: item,
+        days: item.daysLeft(today),
+        name: item.displayName(en: false)
+      ),
   ];
   rows.sort((a, b) {
-    final byStatus = rank(Instrument._statusForDays(a.days)).compareTo(rank(Instrument._statusForDays(b.days)));
+    final byStatus = rank(Instrument._statusForDays(a.days))
+        .compareTo(rank(Instrument._statusForDays(b.days)));
     if (byStatus != 0) return byStatus;
     final byDate = (a.days ?? 0).compareTo(b.days ?? 0);
     return byDate != 0 ? byDate : a.name.compareTo(b.name);
@@ -294,7 +355,7 @@ List<PlannedReminder> planInstrumentReminders(
   final out = <PlannedReminder>[];
   for (final i in instruments) {
     if (i.isDeleted) continue;
-    final due = i.dueDate;
+    final due = i.dueOn(now);
     if (due == null) continue;
     for (final lead in leadDays) {
       final fireAt = DateTime(due.year, due.month, due.day - lead, hour);

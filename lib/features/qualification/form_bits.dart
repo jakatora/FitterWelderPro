@@ -183,7 +183,13 @@ class DateField extends StatelessWidget {
               value == null
                   ? context.tr(pl: 'Nie ustawiono', en: 'Not set')
                   : formatIsoDate(value!),
-              style: TextStyle(color: value == null ? kTextMut : null),
+              style: TextStyle(
+                color: value != null
+                    ? null
+                    : Theme.of(context).brightness == Brightness.dark
+                        ? Theme.of(context).colorScheme.onSurfaceVariant
+                        : kTextMut,
+              ),
             ),
           ),
         ),

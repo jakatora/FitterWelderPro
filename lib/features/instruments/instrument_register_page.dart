@@ -21,12 +21,16 @@ import 'instrument_edit_page.dart';
 import '../../widgets/local_record_scope.dart';
 import '../../widgets/workspace_body.dart';
 
-Color _statusColor(InstrumentStatus s) => switch (s) {
-      InstrumentStatus.ok => kPass,
-      InstrumentStatus.dueSoon => kWarn,
-      InstrumentStatus.overdue => kFail,
-      InstrumentStatus.unknown => kTextMut,
-    };
+Color _statusColor(BuildContext context, InstrumentStatus s) {
+  final colors = Theme.of(context).colorScheme;
+  final dark = colors.brightness == Brightness.dark;
+  return switch (s) {
+    InstrumentStatus.ok => dark ? const Color(0xff91dfb4) : kPass,
+    InstrumentStatus.dueSoon => dark ? const Color(0xffffd18b) : kWarn,
+    InstrumentStatus.overdue => dark ? colors.error : kFail,
+    InstrumentStatus.unknown => colors.onSurfaceVariant,
+  };
+}
 
 /// v34: rejestr należy do konta — po zmianie konta lista startuje od nowa.
 class InstrumentRegisterPage extends StatelessWidget {
@@ -74,11 +78,13 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
       _search.clear();
     });
   }
+
   bool _remindersOn = false;
   int _loadId = 0;
   DateTime? _registerDay;
   List<Instrument> _sorted = const [];
   final _status = <Instrument, InstrumentStatus>{};
+  final _toCheck = <Instrument>{};
   final _searchable = <Instrument, (String, String)>{};
 
   void _prepareList(DateTime today) {
@@ -86,16 +92,26 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
     _registerDay = today;
     _sorted = sortForRegister(_all, today);
     _status.clear();
+    _toCheck.clear();
     for (final item in _sorted) {
       _status[item] = item.statusOn(today);
+      if (item.issueOn(today) != null) _toCheck.add(item);
     }
   }
 
   (String, String) _searchFields(Instrument item) {
-    final fields = [item.name, item.serialNo, item.location, item.certificateNo,
-      item.kind.labelPl, item.kind.labelEn];
-    return (fields.join(' ').toLowerCase(),
-        fields.map((s) => foldSearchText(s).replaceAll(' ', '')).join(' '));
+    final fields = [
+      item.name,
+      item.serialNo,
+      item.location,
+      item.certificateNo,
+      item.kind.labelPl,
+      item.kind.labelEn
+    ];
+    return (
+      fields.join(' ').toLowerCase(),
+      fields.map((s) => foldSearchText(s).replaceAll(' ', '')).join(' ')
+    );
   }
 
   DateTime get _today => dateOnly((widget.clock ?? DateTime.now)());
@@ -140,8 +156,12 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
   Future<void> _edit([Instrument? i]) async {
     final session = LocalRecordSession.capture();
     final saved = await Navigator.of(context).push<Instrument>(
-        MaterialPageRoute(builder: (_) => InstrumentEditPage(
-            instrument: i, onSave: _dao.save, originSession: session)));
+        MaterialPageRoute(
+            builder: (_) => InstrumentEditPage(
+                instrument: i,
+                clock: widget.clock ?? DateTime.now,
+                onSave: _dao.save,
+                originSession: session)));
     if (!mounted || saved == null) return;
     await _afterChange();
   }
@@ -213,7 +233,8 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
     }
   }
 
-  Future<void> _export(String kind, List<Instrument> records, LocalRecordSession session) async {
+  Future<void> _export(
+      String kind, List<Instrument> records, LocalRecordSession session) async {
     bool mayShare() => mounted && session.isCurrent;
     if (!mayShare()) return;
     try {
@@ -235,8 +256,10 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
     final en = context.language == AppLanguage.en;
     final today = _today;
     _prepareList(today);
-    final overdue = _status.values.where((s) => s == InstrumentStatus.overdue).length;
-    final soon = _status.values.where((s) => s == InstrumentStatus.dueSoon).length;
+    final overdue =
+        _status.values.where((s) => s == InstrumentStatus.overdue).length;
+    final soon =
+        _status.values.where((s) => s == InstrumentStatus.dueSoon).length;
     final query = _search.text.trim().toLowerCase();
     final terms = [
       for (final raw in query.split(RegExp(r'\s+')))
@@ -244,16 +267,24 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
     ];
     final visible = _sorted.where((item) {
       final status = _status[item];
-      if (_onlyDue && status != InstrumentStatus.overdue && status != InstrumentStatus.dueSoon) return false;
+      if (_onlyDue &&
+          status != InstrumentStatus.overdue &&
+          status != InstrumentStatus.dueSoon &&
+          !_toCheck.contains(item)) {
+        return false;
+      }
       if (terms.isEmpty) return true;
-      final (plain, folded) = _searchable.putIfAbsent(item, () => _searchFields(item));
-      return terms.every((term) => plain.contains(term.$1) ||
+      final (plain, folded) =
+          _searchable.putIfAbsent(item, () => _searchFields(item));
+      return terms.every((term) =>
+          plain.contains(term.$1) ||
           (term.$2.isNotEmpty && folded.contains(term.$2)));
     }).toList();
     final filtered = terms.isNotEmpty || _onlyDue;
     final session = LocalRecordSession.capture();
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(context.tr(
             pl: 'Przyrządy i kalibracja', en: 'Instruments & calibration')),
         actions: [
@@ -261,21 +292,28 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
             enabled: !_failed && !_loading && _all.isNotEmpty,
             tooltip: context.tr(pl: 'Eksport', en: 'Export'),
             icon: const Icon(Icons.ios_share),
-            onSelected: (kind) => _export(kind, kind.startsWith('visible-') ? visible : _sorted, session),
+            onSelected: (kind) => _export(
+                kind, kind.startsWith('visible-') ? visible : _sorted, session),
             itemBuilder: (_) => [
               PopupMenuItem(
                   value: 'csv',
-                  child:
-                      Text(filtered ? context.tr(pl: 'Cały rejestr · CSV', en: 'Full register · CSV') : 'CSV (Excel)')),
+                  child: Text(filtered
+                      ? context.tr(
+                          pl: 'Cały rejestr · CSV', en: 'Full register · CSV')
+                      : 'CSV (Excel)')),
               PopupMenuItem(
                   value: 'pdf',
-                  child:
-                      Text(filtered ? context.tr(pl: 'Cały rejestr · PDF', en: 'Full register · PDF') : context.tr(pl: 'PDF rejestru', en: 'Register PDF'))),
+                  child: Text(filtered
+                      ? context.tr(
+                          pl: 'Cały rejestr · PDF', en: 'Full register · PDF')
+                      : context.tr(pl: 'PDF rejestru', en: 'Register PDF'))),
               if (filtered && visible.isNotEmpty)
                 for (final ext in ['csv', 'pdf'])
-                  PopupMenuItem(value: 'visible-$ext', child: Text(context.tr(
-                    pl: 'Widoczne (${visible.length}) · ${ext.toUpperCase()}',
-                    en: 'Visible (${visible.length}) · ${ext.toUpperCase()}'))),
+                  PopupMenuItem(
+                      value: 'visible-$ext',
+                      child: Text(context.tr(
+                          pl: 'Widoczne (${visible.length}) · ${ext.toUpperCase()}',
+                          en: 'Visible (${visible.length}) · ${ext.toUpperCase()}'))),
             ],
           ),
         ],
@@ -285,7 +323,8 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
           : SafeArea(
               top: false,
               minimum: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
-              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              child:
+                  Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                 FloatingActionButton.extended(
                   key: const ValueKey('instrument-add'),
                   backgroundColor: kArc,
@@ -293,117 +332,158 @@ class _InstrumentRegisterPageState extends State<_InstrumentRegister> {
                   elevation: 0,
                   onPressed: _loading || _failed ? null : () => _edit(),
                   icon: const Icon(Icons.add),
-                  label: Text(context.tr(pl: 'Dodaj przyrząd', en: 'Add instrument'),
+                  label: Text(
+                      context.tr(pl: 'Dodaj przyrząd', en: 'Add instrument'),
                       style: const TextStyle(fontWeight: FontWeight.w800)),
                 ),
               ]),
             ),
-      body: WorkspaceBody(child: _loading
-          ? const Center(child: CircularProgressIndicator(color: kArc))
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              children: [
-                if (_failed)
-                  EmptyState(
-                    icon: Icons.storage_outlined,
-                    title: context.tr(pl: 'Nie udało się odczytać rejestru przyrządów', en: 'Could not load the instrument register'),
-                    actionLabel: context.tr(pl: 'Ponów odczyt', en: 'Retry loading'),
-                    actionIcon: Icons.refresh,
-                    onAction: _load,
-                  ),
-                if (_all.isNotEmpty) ...[
-                  TextField(
-                    key: const ValueKey('instrument-search'),
-                    controller: _search,
-                    textInputAction: TextInputAction.search,
-                    onChanged: (_) => setState(() {}),
-                    decoration: InputDecoration(
-                      labelText: context.tr(pl: 'Szukaj przyrządu', en: 'Find an instrument'),
-                      hintText: context.tr(pl: 'Nazwa, numer, świadectwo lub miejsce', en: 'Name, number, certificate or location'),
-                      prefixIcon: const Icon(Icons.search),
-                      suffixIcon: _search.text.isEmpty ? null : IconButton(
-                        tooltip: context.tr(pl: 'Wyczyść wyszukiwanie', en: 'Clear search'),
-                        icon: const Icon(Icons.close),
-                        onPressed: () => setState(_search.clear),
+      body: WorkspaceBody(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator(color: kArc))
+              : ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  children: [
+                    if (_failed)
+                      EmptyState(
+                        icon: Icons.storage_outlined,
+                        title: context.tr(
+                            pl: 'Nie udało się odczytać rejestru przyrządów',
+                            en: 'Could not load the instrument register'),
+                        actionLabel:
+                            context.tr(pl: 'Ponów odczyt', en: 'Retry loading'),
+                        actionIcon: Icons.refresh,
+                        onAction: _load,
                       ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                if (_all.isNotEmpty)
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      _Count(
-                          color: kFail,
-                          value: overdue,
-                          label: context.tr(pl: 'po terminie', en: 'overdue')),
-                      _Count(
-                          color: kWarn,
-                          value: soon,
-                          label: context.tr(pl: '≤ 30 dni', en: '≤ 30 days')),
-                      FilterChip(
-                        key: const ValueKey('instrument-only-due'),
-                        label: Text(
-                            context.tr(pl: 'Tylko pilne', en: 'Urgent only')),
-                        selected: _onlyDue,
-                        onSelected: (v) => setState(() => _onlyDue = v),
+                    if (_all.isNotEmpty) ...[
+                      TextField(
+                        key: const ValueKey('instrument-search'),
+                        controller: _search,
+                        textInputAction: TextInputAction.search,
+                        onChanged: (_) => setState(() {}),
+                        decoration: InputDecoration(
+                          labelText: context.tr(
+                              pl: 'Szukaj przyrządu', en: 'Find an instrument'),
+                          hintText: context.tr(
+                              pl: 'Nazwa, numer, świadectwo lub miejsce',
+                              en: 'Name, number, certificate or location'),
+                          prefixIcon: const Icon(Icons.search),
+                          suffixIcon: _search.text.isEmpty
+                              ? null
+                              : IconButton(
+                                  tooltip: context.tr(
+                                      pl: 'Wyczyść wyszukiwanie',
+                                      en: 'Clear search'),
+                                  icon: const Icon(Icons.close),
+                                  onPressed: () => setState(_search.clear),
+                                ),
+                        ),
                       ),
+                      const SizedBox(height: 12),
                     ],
-                  ),
-                if (instrumentReminders.supported && _all.isNotEmpty)
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: _remindersOn,
-                    onChanged: (v) => unawaited(_toggleReminders(v)),
-                    title: Text(context.tr(
-                        pl: 'Przypomnienia 30 i 7 dni przed terminem',
-                        en: 'Reminders 30 and 7 days before due')),
-                  )
-                else if (!kIsWeb &&
-                    !instrumentReminders.supported &&
-                    _all.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text(
-                        context.tr(
-                            pl: 'Przypomnienia działają na telefonie (Android/iOS).',
-                            en: 'Reminders work on the phone (Android/iOS).'),
-                        style: const TextStyle(fontSize: 12, color: kTextMut)),
-                  ),
-                const SizedBox(height: 8),
-                if (_all.isEmpty && !_failed)
-                  EmptyState(
-                    icon: Icons.straighten_outlined,
-                    title: context.tr(pl: 'Brak przyrządów w rejestrze', en: 'No instruments registered'),
-                    subtitle: context.tr(
-                      pl: 'Dodaj przyrząd i termin jego następnej kalibracji.',
-                      en: 'Add an instrument and its next calibration date.',
-                    ),
-                  )
-                else if (visible.isEmpty && !_failed)
-                  EmptyState(
-                    icon: query.isEmpty ? Icons.event_available_outlined : Icons.search_off,
-                    actionIcon: Icons.filter_alt_off_outlined,
-                    title: query.isEmpty ? context.tr(pl: 'Brak pilnych terminów', en: 'No urgent due dates') : context.tr(pl: 'Brak pasujących przyrządów', en: 'No matching instruments'),
-                    actionLabel: context.tr(pl: 'Pokaż wszystkie przyrządy', en: 'Show all instruments'),
-                    onAction: _resetFilters,
-                  ),
-                for (final i in visible)
-                  _InstrumentCard(
-                    key: ValueKey('instrument-${i.id}'),
-                    instrument: i,
-                    today: today,
-                    en: en,
-                    onEdit: () => _edit(i),
-                    onCalibrated: () => _calibratedToday(i),
-                    onDelete: () => _delete(i),
-                  ),
-              ],
-            )),
+                    if (_all.isNotEmpty)
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          _Count(
+                              color: _statusColor(
+                                  context, InstrumentStatus.overdue),
+                              value: overdue,
+                              label:
+                                  context.tr(pl: 'po terminie', en: 'overdue')),
+                          _Count(
+                              color: _statusColor(
+                                  context, InstrumentStatus.dueSoon),
+                              value: soon,
+                              label:
+                                  context.tr(pl: '≤ 30 dni', en: '≤ 30 days')),
+                          if (_toCheck.isNotEmpty)
+                            _Count(
+                                color: Theme.of(context).colorScheme.error,
+                                value: _toCheck.length,
+                                label: context.tr(
+                                    pl: 'do sprawdzenia', en: 'to review')),
+                          FilterChip(
+                            key: const ValueKey('instrument-only-due'),
+                            label: Text(context.tr(
+                                pl: 'Tylko pilne', en: 'Urgent only')),
+                            selected: _onlyDue,
+                            onSelected: (v) => setState(() => _onlyDue = v),
+                          ),
+                        ],
+                      ),
+                    if (instrumentReminders.supported && _all.isNotEmpty)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: _remindersOn,
+                        onChanged: (v) => unawaited(_toggleReminders(v)),
+                        title: Text(context.tr(
+                            pl: 'Przypomnienia 30 i 7 dni przed terminem',
+                            en: 'Reminders 30 and 7 days before due')),
+                      )
+                    else if (!kIsWeb &&
+                        !instrumentReminders.supported &&
+                        _all.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                            context.tr(
+                                pl:
+                                    'Przypomnienia działają na telefonie (Android/iOS).',
+                                en:
+                                    'Reminders work on the phone (Android/iOS).'),
+                            style: TextStyle(
+                                fontSize: 12,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant)),
+                      ),
+                    const SizedBox(height: 8),
+                    if (_all.isEmpty && !_failed)
+                      EmptyState(
+                        icon: Icons.straighten_outlined,
+                        title: context.tr(
+                            pl: 'Brak przyrządów w rejestrze',
+                            en: 'No instruments registered'),
+                        subtitle: context.tr(
+                          pl: 'Dodaj przyrząd i termin jego następnej kalibracji.',
+                          en: 'Add an instrument and its next calibration date.',
+                        ),
+                      )
+                    else if (visible.isEmpty && !_failed)
+                      EmptyState(
+                        icon: query.isEmpty
+                            ? Icons.event_available_outlined
+                            : Icons.search_off,
+                        actionIcon: Icons.filter_alt_off_outlined,
+                        title: query.isEmpty
+                            ? context.tr(
+                                pl: 'Brak pilnych terminów',
+                                en: 'No urgent due dates')
+                            : context.tr(
+                                pl: 'Brak pasujących przyrządów',
+                                en: 'No matching instruments'),
+                        actionLabel: context.tr(
+                            pl: 'Pokaż wszystkie przyrządy',
+                            en: 'Show all instruments'),
+                        onAction: _resetFilters,
+                      ),
+                    for (final i in visible)
+                      _InstrumentCard(
+                        key: ValueKey('instrument-${i.id}'),
+                        instrument: i,
+                        today: today,
+                        en: en,
+                        onEdit: () => _edit(i),
+                        onCalibrated: () => _calibratedToday(i),
+                        onDelete: () => _delete(i),
+                      ),
+                  ],
+                )),
     );
   }
 }
@@ -423,7 +503,9 @@ class _Count extends StatelessWidget {
         ),
         child: Text('$value $label',
             style: TextStyle(
-                color: value > 0 ? color : kTextMut,
+                color: value > 0
+                    ? color
+                    : Theme.of(context).colorScheme.onSurfaceVariant,
                 fontWeight: FontWeight.w800,
                 fontSize: 12.5)),
       );
@@ -451,32 +533,46 @@ class _InstrumentCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final i = instrument;
     final status = i.statusOn(today);
-    final color = _statusColor(status);
-    final due = i.dueDate;
+    final issue = i.issueOn(today);
+    final colors = Theme.of(context).colorScheme;
+    final color = issue != null ? colors.error : _statusColor(context, status);
+    final due = i.dueOn(today);
     final days = i.daysLeft(today) ?? 0;
-    final dueText = due == null
-        ? context.tr(pl: 'brak terminu', en: 'no due date')
-        : switch (days) {
-            -1 => context.tr(pl: 'termin minął wczoraj (${formatIsoDate(due)})', en: 'due yesterday (${formatIsoDate(due)})'),
-            0 => context.tr(pl: 'termin dziś (${formatIsoDate(due)})', en: 'due today (${formatIsoDate(due)})'),
-            1 => context.tr(pl: 'termin jutro (${formatIsoDate(due)})', en: 'due tomorrow (${formatIsoDate(due)})'),
-            < 0 => context.tr(
-                pl: 'po terminie ${-days} dni (${formatIsoDate(due)})',
-                en: 'overdue by ${-days} days (${formatIsoDate(due)})'),
-            _ => context.tr(
-                pl: 'termin ${formatIsoDate(due)} · za $days dni',
-                en: 'due ${formatIsoDate(due)} · in $days days'),
-          };
+    final dueText = issue != null
+        ? issue.label(english: en)
+        : due == null
+            ? context.tr(pl: 'brak terminu', en: 'no due date')
+            : switch (days) {
+                -1 => context.tr(
+                    pl: 'termin minął wczoraj (${formatIsoDate(due)})',
+                    en: 'due yesterday (${formatIsoDate(due)})'),
+                0 => context.tr(
+                    pl: 'termin dziś (${formatIsoDate(due)})',
+                    en: 'due today (${formatIsoDate(due)})'),
+                1 => context.tr(
+                    pl: 'termin jutro (${formatIsoDate(due)})',
+                    en: 'due tomorrow (${formatIsoDate(due)})'),
+                < 0 => context.tr(
+                    pl: 'po terminie ${-days} dni (${formatIsoDate(due)})',
+                    en: 'overdue by ${-days} days (${formatIsoDate(due)})'),
+                _ => context.tr(
+                    pl: 'termin ${formatIsoDate(due)} · za $days dni',
+                    en: 'due ${formatIsoDate(due)} · in $days days'),
+              };
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
-        color: kCard,
+        color: colors.brightness == Brightness.dark
+            ? colors.surfaceContainerLow
+            : kCard,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
           side: BorderSide(
-              color: status == InstrumentStatus.overdue
-                  ? kFail.withValues(alpha: 0.6)
-                  : kBorder),
+              color: status == InstrumentStatus.overdue || issue != null
+                  ? color.withValues(alpha: 0.6)
+                  : colors.brightness == Brightness.dark
+                      ? colors.outlineVariant
+                      : kBorder),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -504,7 +600,8 @@ class _InstrumentCard extends StatelessWidget {
                           en ? i.kind.labelEn : i.kind.labelPl,
                           if (i.location.trim().isNotEmpty) i.location.trim(),
                         ].join(' · '),
-                        style: const TextStyle(fontSize: 12.5, color: kTextSec),
+                        style: TextStyle(
+                            fontSize: 12.5, color: colors.onSurfaceVariant),
                       ),
                       const SizedBox(height: 2),
                       Text(dueText,
@@ -523,10 +620,13 @@ class _InstrumentCard extends StatelessWidget {
                     _ => onEdit(),
                   },
                   itemBuilder: (_) => [
-                    PopupMenuItem(
-                        value: 'cal',
-                        child: Text(context.tr(
-                            pl: 'Skalibrowane dziś', en: 'Calibrated today'))),
+                    if (issue == null &&
+                        validCalibrationInterval(i.intervalMonths))
+                      PopupMenuItem(
+                          value: 'cal',
+                          child: Text(context.tr(
+                              pl: 'Skalibrowane dziś',
+                              en: 'Calibrated today'))),
                     PopupMenuItem(
                         value: 'edit',
                         child: Text(context.tr(pl: 'Edytuj', en: 'Edit'))),

@@ -29,8 +29,72 @@ Instrument _i(String id,
 void main() {
   final today = DateTime(2026, 10, 17);
 
+  test('raport i przypomnienia pomijają wyliczoną datę przy błędzie świadectwa',
+      () {
+    final broken =
+        _i('bad', last: '2026-10-01', due: '2026-02-31', name: 'QA1');
+    final normal =
+        _i('good', last: '2026-10-01', due: '2026-12-17', name: 'QA2');
+    final manual = normal.copyWith(intervalMonths: 0);
+    expect(manual.dueOn(today), DateTime(2026, 12, 17));
+    final ordered =
+        sortForRegister([normal, broken, _i('late', due: '2026-10-16')], today);
+    expect(ordered.map((it) => it.id), ['late', 'bad', 'good']);
+    final csv = buildInstrumentCsv(ordered, today);
+    final row = csv.split('\n').firstWhere((s) => s.contains('QA1'));
+    expect(row, contains('Sprawdź dane / Check data'));
+    expect(row, isNot(contains('2027-10-01')));
+    expect(
+        planInstrumentReminders(ordered, now: today, english: true)
+            .map((r) => r.certificateId),
+        ['good', 'good']);
+  });
+
+  test('uszkodzona data świadectwa nie przełącza przyrządu na interwał', () {
+    final c = _i('m', last: '2026-10-01', due: '2026-02-31');
+    expect(c.statusOn(today), InstrumentStatus.unknown);
+    expect(c.dueDate, isNull);
+    expect(planInstrumentReminders([c], now: today, english: false), isEmpty);
+    expect(c.copyWith(dueOverride: '').dueDate, DateTime(2027, 10, 1));
+  });
+
+  test('przyszła kalibracja i odwrócone daty nie dają statusu OK', () {
+    for (final c in [
+      _i('m', last: '2026-10-18'),
+      _i('m', last: '2026-10-01', due: '2026-09-10'),
+      _i('m', last: '2026-02-30', due: '2027-10-01')
+    ]) {
+      expect(c.statusOn(today), InstrumentStatus.unknown);
+      expect(planInstrumentReminders([c], now: today, english: true), isEmpty);
+    }
+    expect(_i('d', last: '2026-10-17', due: '2026-10-17').daysLeft(today), 0);
+    expect(_i('d', last: '2026-10-18').statusOn(DateTime(2026, 10, 18)),
+        InstrumentStatus.ok);
+  });
+
+  test('uszkodzony interwał nie staje się 12 lub 240 miesiącami', () {
+    final row = _i('m', last: '2026-01-31').toRow();
+    for (final value in [
+      12.5,
+      99999,
+      '?',
+      0,
+      -1,
+      null,
+      double.infinity,
+      double.nan
+    ]) {
+      final c = Instrument.fromRow({...row, 'interval_months': value});
+      expect(c.dueDate, isNull, reason: '$value');
+      expect(c.statusOn(today), InstrumentStatus.unknown);
+      expect(planInstrumentReminders([c], now: today, english: false), isEmpty);
+    }
+    expect(_i('m', last: '2026-01-31', months: 999999999).dueDate, isNull);
+  });
+
   test('termin = ostatnia + interwał, z przycięciem końca miesiąca', () {
-    expect(_i('a', last: '2026-01-31', months: 1).dueDate, DateTime(2026, 2, 28));
+    expect(
+        _i('a', last: '2026-01-31', months: 1).dueDate, DateTime(2026, 2, 28));
     expect(_i('a', last: '2025-10-17').dueDate, DateTime(2026, 10, 17));
   });
 
@@ -40,9 +104,12 @@ void main() {
   });
 
   test('status: po terminie, ≤ 30 dni, OK, brak daty', () {
-    expect(_i('a', last: '2025-10-16').statusOn(today), InstrumentStatus.overdue);
-    expect(_i('a', last: '2025-10-17').statusOn(today), InstrumentStatus.dueSoon);
-    expect(_i('a', last: '2025-11-16').statusOn(today), InstrumentStatus.dueSoon);
+    expect(
+        _i('a', last: '2025-10-16').statusOn(today), InstrumentStatus.overdue);
+    expect(
+        _i('a', last: '2025-10-17').statusOn(today), InstrumentStatus.dueSoon);
+    expect(
+        _i('a', last: '2025-11-16').statusOn(today), InstrumentStatus.dueSoon);
     expect(_i('a', last: '2025-11-17').statusOn(today), InstrumentStatus.ok);
     expect(_i('a').statusOn(today), InstrumentStatus.unknown);
     expect(_i('a', last: '2025-10-16').daysLeft(today), -1);
@@ -82,12 +149,18 @@ void main() {
     expect(plan.first.title, 'Kalibracja za 30 dni');
   });
 
-  test('przypomnienia 7 i 30 dni przed terminem zachowują dzień kalendarza podczas zmiany czasu', () {
-    for (final (due, month, day) in [('2026-04-04', 4, 4), ('2026-11-02', 11, 2)]) {
+  test(
+      'przypomnienia 7 i 30 dni przed terminem zachowują dzień kalendarza podczas zmiany czasu',
+      () {
+    for (final (due, month, day) in [
+      ('2026-04-04', 4, 4),
+      ('2026-11-02', 11, 2)
+    ]) {
       final plan = planInstrumentReminders([_i('a', due: due)],
           now: DateTime(2026, 1, 1), english: false);
       for (final reminder in plan) {
-        expect(reminder.fireAt, DateTime(2026, month, day - reminder.daysBefore, 9));
+        expect(reminder.fireAt,
+            DateTime(2026, month, day - reminder.daysBefore, 9));
       }
     }
   });

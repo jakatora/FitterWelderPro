@@ -20,22 +20,29 @@ class InstrumentEditPage extends StatelessWidget {
   final Instrument? instrument;
   final Future<Instrument> Function(Instrument draft)? onSave;
   final LocalRecordSession? originSession;
+  final DateTime Function() clock;
   const InstrumentEditPage(
-      {super.key, this.instrument, this.onSave, this.originSession});
+      {super.key,
+      this.instrument,
+      this.onSave,
+      this.originSession,
+      this.clock = DateTime.now});
 
   @override
   Widget build(BuildContext context) => LocalRecordScope(
         restartOnAccountChange: false,
         originSession: originSession,
-        builder: (_, __) =>
-            _InstrumentEditor(instrument: instrument, onSave: onSave),
+        builder: (_, __) => _InstrumentEditor(
+            instrument: instrument, onSave: onSave, clock: clock),
       );
 }
 
 class _InstrumentEditor extends StatefulWidget {
   final Instrument? instrument;
   final Future<Instrument> Function(Instrument draft)? onSave;
-  const _InstrumentEditor({required this.instrument, required this.onSave});
+  final DateTime Function() clock;
+  const _InstrumentEditor(
+      {required this.instrument, required this.onSave, required this.clock});
 
   @override
   State<_InstrumentEditor> createState() => _InstrumentEditPageState();
@@ -54,7 +61,10 @@ class _InstrumentEditPageState extends State<_InstrumentEditor> {
   late final _name = TextEditingController(text: _i.name);
   late final _serial = TextEditingController(text: _i.serialNo);
   late final _location = TextEditingController(text: _i.location);
-  late final _interval = TextEditingController(text: '${_i.intervalMonths}');
+  late final _interval = TextEditingController(
+      text: validCalibrationInterval(_i.intervalMonths)
+          ? '${_i.intervalMonths}'
+          : '');
   late final _cert = TextEditingController(text: _i.certificateNo);
   late final _by = TextEditingController(text: _i.calibratedBy);
   late final _notes = TextEditingController(text: _i.notes);
@@ -75,15 +85,82 @@ class _InstrumentEditPageState extends State<_InstrumentEditor> {
     super.dispose();
   }
 
+  int get _months => int.tryParse(_interval.text.trim()) ?? 0;
+
+  CalibrationIssue? get _issue => !validCalibrationInterval(_months)
+      ? CalibrationIssue.interval
+      : _i.copyWith(intervalMonths: _months).issueOn(widget.clock());
+
+  Widget _badDate(String raw, {required bool last}) {
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(
+            context.tr(
+                pl: 'Błędna data w zapisie: $raw',
+                en: 'Invalid saved date: $raw'),
+            style: TextStyle(color: colors.error)),
+        TextButton.icon(
+          key:
+              ValueKey(last ? 'instrument-reset-last' : 'instrument-reset-due'),
+          onPressed: () => setState(() => _i = last
+              ? _i.copyWith(lastCalibration: '')
+              : _i.copyWith(dueOverride: '')),
+          icon: const Icon(Icons.clear),
+          label: Text(
+              context.tr(pl: 'Usuń błędną datę', en: 'Clear invalid date')),
+        ),
+      ]),
+    );
+  }
+
+  Widget _kindButton(InstrumentKind kind, bool en) {
+    final colors = Theme.of(context).colorScheme;
+    final selected = _i.kind == kind;
+    return Semantics(
+      selected: selected,
+      child: OutlinedButton(
+        key: ValueKey('instrument-kind-${kind.code}'),
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(0, kMinTapTarget),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          backgroundColor: selected ? colors.secondaryContainer : null,
+          foregroundColor:
+              selected ? colors.onSecondaryContainer : colors.onSurface,
+          side: BorderSide(
+              color: selected ? colors.primary : colors.outlineVariant),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+        onPressed: () => setState(() {
+          if (_months == _i.kind.defaultIntervalMonths) {
+            _interval.text = '${kind.defaultIntervalMonths}';
+          }
+          _i = _i.copyWith(kind: kind);
+        }),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (selected) ...[
+            const Icon(Icons.check, size: 18),
+            const SizedBox(width: 8)
+          ],
+          Flexible(child: Text(en ? kind.labelEn : kind.labelPl)),
+        ]),
+      ),
+    );
+  }
+
   Future<void> _save() async {
     if (_saving) return;
-    final interval = int.tryParse(_interval.text.trim());
-    if (interval == null || interval < 1 || interval > 240) {
+    final interval = _months;
+    final issue = _issue;
+    if (issue != null) {
       Haptic.error();
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(context.tr(
-              pl: 'Interwał od 1 do 240 miesięcy.',
-              en: 'Interval from 1 to 240 months.'))));
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+            content: Text(
+                issue.label(english: context.language == AppLanguage.en))));
       return;
     }
     final draft = _i.copyWith(
@@ -120,9 +197,13 @@ class _InstrumentEditPageState extends State<_InstrumentEditor> {
   @override
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
-    final due = _i
-        .copyWith(intervalMonths: int.tryParse(_interval.text.trim()))
-        .dueDate;
+    final issue = _issue;
+    final due = _i.copyWith(intervalMonths: _months).dueOn(widget.clock());
+    final colors = Theme.of(context).colorScheme;
+    final badLast = _i.lastCalibration.trim().isNotEmpty &&
+        parseFlexibleDate(_i.lastCalibration) == null;
+    final badDue = _i.dueOverride.trim().isNotEmpty &&
+        parseFlexibleDate(_i.dueOverride) == null;
     return PopScope<Instrument>(
       canPop: !_saving,
       child: Scaffold(
@@ -139,8 +220,8 @@ class _InstrumentEditPageState extends State<_InstrumentEditor> {
                   _saving
                       ? context.tr(pl: 'Zapisywanie…', en: 'Saving…')
                       : context.tr(pl: 'Zapisz', en: 'Save'),
-                  style: const TextStyle(
-                      color: kArc, fontWeight: FontWeight.w800)),
+                  style: TextStyle(
+                      color: colors.primary, fontWeight: FontWeight.w800)),
             ),
           ],
         ),
@@ -152,6 +233,7 @@ class _InstrumentEditPageState extends State<_InstrumentEditor> {
                       24 + MediaQuery.viewPaddingOf(context).bottom),
                   children: [
                     QuoteSection(
+                      adaptToDark: true,
                       title: context.tr(pl: 'Rodzaj', en: 'Kind'),
                       children: [
                         Wrap(
@@ -159,34 +241,21 @@ class _InstrumentEditPageState extends State<_InstrumentEditor> {
                           runSpacing: 6,
                           children: [
                             for (final k in InstrumentKind.values)
-                              ChoiceChip(
-                                key: ValueKey('instrument-kind-${k.code}'),
-                                label: Text(en ? k.labelEn : k.labelPl),
-                                selected: _i.kind == k,
-                                onSelected: (_) => setState(() {
-                                  // Interwał idzie za rodzajem, dopóki go nie zmieniono.
-                                  final keep =
-                                      int.tryParse(_interval.text.trim()) !=
-                                          _i.kind.defaultIntervalMonths;
-                                  _i = _i.copyWith(kind: k);
-                                  if (!keep) {
-                                    _interval.text =
-                                        '${k.defaultIntervalMonths}';
-                                  }
-                                }),
-                              ),
+                              _kindButton(k, en),
                           ],
                         ),
                         if ((en ? _i.kind.hintEn : _i.kind.hintPl)
                             .isNotEmpty) ...[
                           const SizedBox(height: 8),
                           Text(en ? _i.kind.hintEn : _i.kind.hintPl,
-                              style: const TextStyle(
-                                  fontSize: 12, color: kTextMut)),
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  color: colors.onSurfaceVariant)),
                         ],
                       ],
                     ),
                     QuoteSection(
+                      adaptToDark: true,
                       title:
                           context.tr(pl: 'Identyfikacja', en: 'Identification'),
                       children: [
@@ -207,17 +276,21 @@ class _InstrumentEditPageState extends State<_InstrumentEditor> {
                       ],
                     ),
                     QuoteSection(
+                      adaptToDark: true,
+                      key: const ValueKey('instrument-calibration'),
                       title: context.tr(pl: 'Kalibracja', en: 'Calibration'),
                       children: [
                         DateField(
                           label: context.tr(
                               pl: 'Ostatnia kalibracja / walidacja',
                               en: 'Last calibration / validation'),
+                          key: const ValueKey('instrument-last'),
                           value: parseFlexibleDate(_i.lastCalibration),
                           onChanged: (d) => setState(() => _i = _i.copyWith(
                               lastCalibration:
                                   d == null ? '' : formatIsoDate(d))),
                         ),
+                        if (badLast) _badDate(_i.lastCalibration, last: true),
                         const SizedBox(height: 10),
                         FieldCaption(
                           label: context.tr(pl: 'Interwał', en: 'Interval'),
@@ -246,6 +319,7 @@ class _InstrumentEditPageState extends State<_InstrumentEditor> {
                           label: context.tr(
                               pl: 'Termin ze świadectwa (opcjonalnie)',
                               en: 'Due date from the certificate (optional)'),
+                          key: const ValueKey('instrument-due'),
                           value: parseFlexibleDate(_i.dueOverride),
                           helper: context.tr(
                               pl: 'Ma pierwszeństwo przed „ostatnia + interwał”.',
@@ -253,18 +327,31 @@ class _InstrumentEditPageState extends State<_InstrumentEditor> {
                           onChanged: (d) => setState(() => _i = _i.copyWith(
                               dueOverride: d == null ? '' : formatIsoDate(d))),
                         ),
-                        const SizedBox(height: 8),
-                        Text(
-                          due == null
-                              ? context.tr(
-                                  pl: 'Termin: brak (podaj datę kalibracji).',
-                                  en: 'Due: none (enter the calibration date).')
-                              : context.tr(
-                                  pl: 'Następna kalibracja: ${formatIsoDate(due)}',
-                                  en: 'Next calibration: ${formatIsoDate(due)}'),
-                          style: const TextStyle(
-                              fontWeight: FontWeight.w700, color: kText),
-                        ),
+                        if (badDue) _badDate(_i.dueOverride, last: false),
+                        const SizedBox(height: 12),
+                        if (issue != null)
+                          QuoteNotice(
+                            key: const ValueKey('instrument-issue'),
+                            adaptToDark: true,
+                            color: colors.error,
+                            icon: Icons.error_outline,
+                            text: issue.label(english: en),
+                          )
+                        else
+                          Text(
+                            due == null
+                                ? context.tr(
+                                    pl: 'Termin: brak (podaj datę kalibracji).',
+                                    en:
+                                        'Due: none (enter the calibration date).')
+                                : context.tr(
+                                    pl: 'Następna kalibracja: ${formatIsoDate(due)}',
+                                    en: 'Next calibration: ${formatIsoDate(due)}'),
+                            key: const ValueKey('instrument-preview'),
+                            style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: colors.onSurface),
+                          ),
                         const SizedBox(height: 10),
                         PlainField(
                             controller: _cert,

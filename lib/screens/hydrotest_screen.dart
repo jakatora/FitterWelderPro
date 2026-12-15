@@ -2395,11 +2395,11 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
                               key: ValueKey('hydro-gauge-${g.id}'),
                               title: Text(g.displayName(en: en)),
                               subtitle: Text(
-                                g.dueDate == null
+                                g.dueOn(today) == null
                                     ? _tr('brak terminu kalibracji',
                                         'no calibration due date')
                                     : '${_tr('kalibracja do', 'calibrated until')} '
-                                        '${_iso(g.dueDate!)}'
+                                        '${_iso(g.dueOn(today)!)}'
                                         '${g.statusOn(today) == InstrumentStatus.overdue ? _tr(' — PO TERMINIE', ' — OVERDUE') : ''}',
                               ),
                               onTap: () => Navigator.pop(ctx, g),
@@ -2415,7 +2415,7 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
         picked.displayName(en: en),
         if (cert.isNotEmpty) _tr('św. $cert', 'cert. $cert'),
       ].join(' / ');
-      final due = picked.dueDate;
+      final due = picked.dueOn(today);
       _calDueCtrl.text = due == null ? '' : _iso(due);
       _gaugeRangeCtrl.clear();
     });
