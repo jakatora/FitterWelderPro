@@ -2,7 +2,6 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../i18n/app_language.dart';
-import '../theme/app_theme.dart' show kCard, kBorder;
 
 String _branchDegrees(double angle, bool english) {
   final label = angle.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
@@ -26,7 +25,10 @@ enum FitterMeasurement {
 /// Dimensions are symbolic; the calculated values are shown in the result.
 class FitterMeasurementDiagram extends StatelessWidget {
   const FitterMeasurementDiagram(this.measurement,
-      {super.key, this.doubleBevel = false, this.branchAngle = 90});
+      {super.key, this.doubleBevel = false, this.branchAngle = 90,
+      this.elbowBase = 90, this.elbowTarget});
+  final double elbowBase;
+  final double? elbowTarget;
   final FitterMeasurement measurement;
   final bool doubleBevel;
   final double branchAngle;
@@ -34,8 +36,7 @@ class FitterMeasurementDiagram extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final dark = colors.brightness == Brightness.dark;
-    final surface = dark ? kCard : colors.surfaceContainerLow;
+    final surface = colors.surfaceContainerLow;
     final description = switch (measurement) {
       FitterMeasurement.slope => context.tr(
           pl: 'Przekrój rury. D to średnica zewnętrzna, a Δh to odległość wzdłuż osi między górną i dolną krawędzią cięcia.',
@@ -85,9 +86,11 @@ class FitterMeasurementDiagram extends StatelessWidget {
           measurement: measurement,
           doubleBevel: doubleBevel,
           branchAngle: branchAngle,
+          elbowBase: elbowBase,
+          elbowTarget: elbowTarget,
           english: context.language == AppLanguage.en,
           outline: colors.onSurfaceVariant,
-          wall: dark ? kBorder : colors.surfaceContainerHighest,
+          wall: colors.surfaceContainerHighest,
           dimension: colors.primary,
           background: surface,
           textStyle: Theme.of(context).textTheme.labelMedium!.copyWith(
@@ -105,6 +108,8 @@ class _MeasurementPainter extends CustomPainter {
     required this.measurement,
     required this.doubleBevel,
     required this.branchAngle,
+    required this.elbowBase,
+    required this.elbowTarget,
     required this.english,
     required this.outline,
     required this.wall,
@@ -114,6 +119,8 @@ class _MeasurementPainter extends CustomPainter {
   });
   final FitterMeasurement measurement;
   final bool doubleBevel, english;
+  final double elbowBase;
+  final double? elbowTarget;
   final double branchAngle;
   final Color outline, wall, dimension, background;
   final TextStyle textStyle;
@@ -153,28 +160,34 @@ class _MeasurementPainter extends CustomPainter {
       case FitterMeasurement.elbowCut:
         const c = Offset(155, 17);
         const unit = math.pi / 180;
+        Offset radial(double r, double a) =>
+            c + Offset(math.cos(a * unit) * r, math.sin(a * unit) * r);
+        final innerEnd = radial(56, 180 - elbowBase);
         final shape = Path()
           ..moveTo(67, 17)
-          ..arcTo(Rect.fromCircle(center: c, radius: 88), math.pi, -math.pi / 2,
-              false)
-          ..lineTo(155, 73)
-          ..arcTo(Rect.fromCircle(center: c, radius: 56), math.pi / 2,
-              math.pi / 2, false)
+          ..arcTo(Rect.fromCircle(center: c, radius: 88), math.pi,
+              -elbowBase * unit, false)
+          ..lineTo(innerEnd.dx, innerEnd.dy)
+          ..arcTo(Rect.fromCircle(center: c, radius: 56),
+              (180 - elbowBase) * unit, elbowBase * unit, false)
           ..close();
         canvas.drawPath(shape, _solid(wall));
         canvas.drawPath(shape, _line(outline));
-        Offset radial(double r, double a) =>
-            c + Offset(math.cos(a * unit) * r, math.sin(a * unit) * r);
-        const angle = 130.0;
-        _dash(canvas, c, radial(96, angle));
+        final target = elbowTarget ?? elbowBase / 2;
+        final angle = 180 - target;
+        _dash(canvas, c, radial(89, angle));
         _lineBetween(
             canvas, radial(56, angle), radial(88, angle), dimension, 2.6);
         _lineBetween(
             canvas, const Offset(67, 17), const Offset(99, 17), dimension, 2.6);
         _extension(canvas, c, const Offset(98, 17));
         canvas.drawArc(Rect.fromCircle(center: c, radius: 29), math.pi,
-            -50 * unit, false, _line(dimension));
-        _text(canvas, 'θ', const Offset(119, 34));
+            -target * unit, false, _line(dimension));
+        final degrees = target.toString().replaceFirst(RegExp(r'\.0$'), '');
+        final value = elbowTarget == null
+            ? 'θ'
+            : '${english ? degrees : degrees.replaceAll('.', ',')}°';
+        _text(canvas, value, const Offset(209, 15));
         _leader(canvas, radial(87, angle), const Offset(182, 85),
             english ? 'outer arc' : 'łuk zewn.');
         _leader(canvas, radial(56, angle), const Offset(196, 49),
@@ -421,6 +434,8 @@ class _MeasurementPainter extends CustomPainter {
       measurement != old.measurement ||
       doubleBevel != old.doubleBevel ||
       branchAngle != old.branchAngle ||
+      elbowBase != old.elbowBase ||
+      elbowTarget != old.elbowTarget ||
       english != old.english ||
       outline != old.outline ||
       wall != old.wall ||

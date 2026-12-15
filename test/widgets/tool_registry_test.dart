@@ -217,6 +217,38 @@ void main() {
     List<String> ids(String q, [AppLanguage lang = AppLanguage.pl]) =>
         searchTools(q, lang).map((h) => h.tool.id).toList();
 
+    test('pytania z warsztatu otwierają właściwe narzędzie w obu językach', () {
+      for (final (pl, en, id) in const [
+        ('Jak ominąć przeszkodę rurą?', 'How do I route a pipe around an obstacle?', 'rolling_offset'),
+        ('Ile rury muszę uciąć?', 'How much pipe should I cut?', 'cut_list'),
+        ('Ile waży ta rura?', 'How much does this pipe weigh?', 'pipe_weight'),
+        ('Ile gazu potrzebuję?', 'How much shielding gas do I need?', 'welder_calculators'),
+        ('Ile zarobię na tych spoinach?', 'How much will I earn per weld?', 'piecework'),
+        ('Jak dociąć kolano na 37°?', 'How to cut an elbow to 37 degrees?', 'elbow_cut'),
+      ]) {
+        for (final query in [pl, en]) {
+          for (final lang in [AppLanguage.pl, AppLanguage.en]) {
+            expect(ids(query, lang).first, id, reason: query);
+          }
+        }
+      }
+      for (final query in ['Co oznacza PIC?', 'What does PIC-102 mean?', 'PIC']) {
+        final hit = searchTools(query, AppLanguage.pl).single;
+        expect(hit.tool.id, 'pid_model');
+        expect(hit.fields['guide'], 'PIC');
+      }
+    });
+
+    test('do kalkulatora trafia tylko jednoznaczny kąt docelowy', () {
+      Map fields(String q) => searchTools(q, AppLanguage.pl).single.fields;
+      expect(fields('Jak dociąć kolano na 37,5°?')['angle'], '37.5');
+      expect(fields('How to trim an elbow to 23 degrees?')['angle'], '23');
+      for (final tail in ['90°', '0°', '-15°', '37 mm', '30–45°', '30° lub 45°']) {
+        expect(fields('Jak dociąć kolano na $tail?'), isEmpty, reason: tail);
+      }
+      expect(fields('Jak dociąć kolano 45° na 37°?'), isEmpty);
+    });
+
     test('pusty i bezsensowny tekst nic nie zwraca', () {
       expect(ids(''), isEmpty);
       expect(ids('   '), isEmpty);
@@ -285,7 +317,7 @@ void main() {
   group('otwieranie', () {
     useTestDatabase();
 
-    Future<void> openById(WidgetTester tester, String id) async {
+    Future<void> openById(WidgetTester tester, String id, {Map<String, Object?> fields = const {}}) async {
       tester.view.physicalSize = const Size(1100, 2200);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -298,11 +330,24 @@ void main() {
           return const Scaffold();
         })),
       ));
-      openTool(ctx, toolById(id)!);
+      openTool(ctx, toolById(id)!, fields: fields);
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 120));
       }
     }
+
+    testWidgets('kąt z pytania można poprawić i wyczyścić', (tester) async {
+      final hit = searchTools('Jak dociąć kolano na 37°?', AppLanguage.pl).single;
+      await openById(tester, hit.tool.id, fields: hit.fields);
+      final angle = tester.widget<TextField>(find.byType(TextField).last).controller!;
+      expect(angle.text, '37');
+      await tester.enterText(find.byType(TextField).last, '32');
+      await tester.pump();
+      expect(angle.text, '32');
+      await tester.tap(find.byKey(const Key('fitter-clear-inputs')));
+      await tester.pumpAndSettle();
+      expect(angle.text, isEmpty);
+    });
 
     for (final (id, tab, label) in const [
       ('pipe_weight', 5, 'Ciężar rury'),

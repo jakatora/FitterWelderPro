@@ -207,8 +207,9 @@ class _PidGuidePageState extends State<PidGuidePage> {
                             onChanged: (_) => setState(() {}),
                             decoration: InputDecoration(
                                 prefixIcon: const Icon(Icons.search),
-                                labelText: tr('Symbol, nazwa lub skrót',
-                                    'Symbol, name or tag'),
+                                labelText: MediaQuery.sizeOf(context).width < 380
+                                    ? tr('Symbol lub nazwa', 'Symbol or name')
+                                    : tr('Symbol, nazwa lub skrót', 'Symbol, name or tag'),
                                 hintText: 'PIC, DN, Kugelhahn',
                                 suffixIcon: text.text.isEmpty
                                     ? null

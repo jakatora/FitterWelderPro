@@ -31,7 +31,8 @@ const _kSubtle = kTextSec; // tekst pomocniczy
 
 class FitterToolsScreen extends StatefulWidget {
   final int initialTab;
-  const FitterToolsScreen({super.key, this.initialTab = 0});
+  final String? initialElbowAngle;
+  const FitterToolsScreen({super.key, this.initialTab = 0, this.initialElbowAngle});
 
   @override
   State<FitterToolsScreen> createState() => _FitterToolsScreenState();
@@ -200,7 +201,7 @@ class _FitterToolsScreenState extends State<FitterToolsScreen>
         children: [
           for (final (index, child) in <Widget>[
             _SlopeTab(key: _keys[0]),
-            _ElbowTab(key: _keys[1]),
+            _ElbowTab(key: _keys[1], initialAngle: widget.initialElbowAngle),
             _ElbowRotateTab(key: _keys[2]),
             _InsertTab(key: _keys[3]),
             _ReducerTab(key: _keys[4]),
@@ -526,7 +527,8 @@ class _SlopeTabState extends State<_SlopeTab>
 }
 
 class _ElbowTab extends StatefulWidget {
-  const _ElbowTab({super.key});
+  final String? initialAngle;
+  const _ElbowTab({super.key, this.initialAngle});
 
   @override
   State<_ElbowTab> createState() => _ElbowTabState();
@@ -569,7 +571,7 @@ class _ElbowTabState extends State<_ElbowTab>
       TextEditingController(); // długi bok (extrados) całego kolanka
   final _shortTotal =
       TextEditingController(); // krótki bok (intrados) całego kolanka
-  final _targetAngle = TextEditingController(); // kąt jaki chcemy uzyskać
+  late final _targetAngle = TextEditingController(text: widget.initialAngle);
 
   // Wyniki
   double? _lCut; // gdzie ciąć na długim boku
@@ -643,21 +645,21 @@ class _ElbowTabState extends State<_ElbowTab>
   @override
   Widget build(BuildContext context) {
     final baseAngle = double.tryParse(_base) ?? 90.0;
+    final angle = parseDecimal(_targetAngle.text);
+    final target = angle != null && angle > 0 && angle < baseAngle ? angle : null;
+    final compact = MediaQuery.sizeOf(context).width <
+        19 * MediaQuery.textScalerOf(context).scale(14);
 
     return ListView(
       padding: EdgeInsets.fromLTRB(
           16, 16, 16, 16 + MediaQuery.viewPaddingOf(context).bottom),
       children: [
-        _SectionTitle(_tr('Cięcie kolanka', 'Elbow cut')),
         _SectionDesc(_tr(
-          'Podaj wymiary całego kolanka i żądany kąt. '
-              'Program powie gdzie zaznaczyć cięcie na zewnętrznym (extrados) '
-              'i wewnętrznym (intrados) łuku.',
-          'Enter the total elbow dimensions and the desired angle. '
-              'The app will tell you where to mark the cut on the outer (extrados) '
-              'and inner (intrados) arc.',
+          'Odmierz oba łuki od tego samego końca.',
+          'Measure both arcs from the same end.',
         )),
-        const FitterMeasurementDiagram(FitterMeasurement.elbowCut),
+        FitterMeasurementDiagram(FitterMeasurement.elbowCut,
+            elbowBase: baseAngle, elbowTarget: target),
 
         // ── KOLANO BAZOWE ────────────────────────────────────────────────
         DropdownButtonFormField<String>(
@@ -676,53 +678,23 @@ class _ElbowTabState extends State<_ElbowTab>
         ),
         const SizedBox(height: 14),
 
-        // ── INSTRUKCJA POMIARU ────────────────────────────────────────────
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: _kAccent.withValues(alpha: 0.07),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: _kAccent.withValues(alpha: 0.2)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.straighten,
-                      size: 16, color: _kAccent),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _tr('Jak zmierzyć kolano:', 'How to measure the elbow:'),
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w700, fontSize: 13),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _tr(
-                  '1. Zmierz taśmą PO ŁUKU po zewnętrznej stronie (extrados) '
-                      '— to jest DŁUGI BOK.\n'
-                      '2. Zmierz taśmą PO ŁUKU po wewnętrznej stronie (intrados) '
-                      '— to jest KRÓTKI BOK.\n'
-                      '3. Wpisz żądany kąt (np. 60° z kolana 90°).\n'
-                      '4. Odmierz wynikowe L_cut i S_cut od TEGO SAMEGO końca, '
-                      'zaznacz oba punkty i tnij.',
-                  '1. Measure WITH A TAPE ALONG THE ARC on the outer side (extrados) '
-                      '— this is the LONG SIDE.\n'
-                      '2. Measure WITH A TAPE ALONG THE ARC on the inner side (intrados) '
-                      '— this is the SHORT SIDE.\n'
-                      '3. Enter the desired angle (e.g., 60° from a 90° elbow).\n'
-                      '4. Mark L_cut and S_cut from the SAME END and cut.',
-                ),
-                style: TextStyle(
-                    fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant, height: 1.6),
-              ),
-            ],
-          ),
+        ExpansionTile(
+          key: const PageStorageKey('elbow-measurement-guide'),
+          tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+          title: Text(_tr('Jak zmierzyć kolano?', 'How to measure the elbow')),
+          childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
+          children: [
+            Text(_tr(
+              '1. Zmierz taśmą cały zewnętrzny łuk kolana (długi bok).\n'
+              '2. Zmierz cały wewnętrzny łuk (krótki bok).\n'
+              '3. Podaj kąt, jaki ma zostać po cięciu.\n'
+              '4. Zaznacz oba wyniki na łukach od tego samego końca.',
+              '1. Measure the full outer arc with a tape (long side).\n'
+              '2. Measure the full inner arc (short side).\n'
+              '3. Enter the angle you want to keep.\n'
+              '4. Mark both distances along the arcs from the same end.',
+            )),
+          ],
         ),
         const SizedBox(height: 14),
 
@@ -732,7 +704,7 @@ class _ElbowTabState extends State<_ElbowTab>
           keyboardType: numberKeyboard(),
           inputFormatters: numberInputFormatters(),
           decoration: InputDecoration(
-            labelText: _tr(
+            labelText: compact ? _tr('Łuk zewn. (mm)', 'Outer arc (mm)') : _tr(
               'Długi bok kolanka — extrados (mm)',
               'Long side of elbow — extrados (mm)',
             ),
@@ -747,7 +719,7 @@ class _ElbowTabState extends State<_ElbowTab>
           keyboardType: numberKeyboard(),
           inputFormatters: numberInputFormatters(),
           decoration: InputDecoration(
-            labelText: _tr(
+            labelText: compact ? _tr('Łuk wewn. (mm)', 'Inner arc (mm)') : _tr(
               'Krótki bok kolanka — intrados (mm)',
               'Short side of elbow — intrados (mm)',
             ),
@@ -762,7 +734,7 @@ class _ElbowTabState extends State<_ElbowTab>
           keyboardType: numberKeyboard(),
           inputFormatters: numberInputFormatters(),
           decoration: InputDecoration(
-            labelText: _tr(
+            labelText: compact ? _tr('Żądany kąt (°)', 'Target (°)') : _tr(
               'Żądany kąt kolanka (°)',
               'Desired elbow angle (°)',
             ),

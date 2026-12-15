@@ -6,6 +6,8 @@ import '../config/feature_flags.dart';
 import '../data/nps_dn_od_r.dart';
 import '../features/bolt_kit/bolt_kit_page.dart';
 import '../features/pid_model/pid_model_page.dart';
+import '../features/pid_model/pid_guide.dart';
+import '../services/tool_question.dart';
 import '../features/cone_layout/cone_layout_page.dart';
 import '../features/confined_space/confined_space_page.dart';
 import '../features/cooling_time/cooling_time_page.dart';
@@ -2825,6 +2827,10 @@ Future<void> openTool(BuildContext context, ToolSpec tool,
                 fields['branch_od'] as String)),
         'bolt_torque' when fields['bolt_size'] is String =>
           BoltTorqueScreen(initialSize: fields['bolt_size'] as String),
+        'elbow_cut' when fields['angle'] is String =>
+          FitterToolsScreen(initialTab: 1, initialElbowAngle: fields['angle'] as String),
+        'pid_model' when fields['guide'] is String =>
+          PidGuidePage(initialQuery: fields['guide'] as String),
         'pipe_slope' when fields['slope'] is String =>
           PipeSlopeScreen(initialSlope: fields['slope'] as String),
         'dn_mm' when fields['dn'] is int =>
@@ -2908,6 +2914,14 @@ List<ToolSearchHit> searchTools(String rawQuery, AppLanguage lang) {
     final tool = toolById('pipe_slope');
     if (tool != null && (parsePipeSlopePercent(value) ?? 0) > 0) {
       return [ToolSearchHit(tool, 100, fields: Map.unmodifiable({'slope': value}))];
+    }
+  }
+
+  final question = matchToolQuestion(rawQuery, query);
+  if (question != null) {
+    final target = availableTools.where((t) => t.id == question.id).firstOrNull;
+    if (target != null) {
+      return [ToolSearchHit(target, 100, fields: Map.unmodifiable(question.fields))];
     }
   }
 
