@@ -23,6 +23,7 @@ import 'package:cut_list_app/services/tool_usage.dart';
 import 'package:cut_list_app/services/user_profile.dart';
 
 import '../support/test_database.dart';
+import '../support/workshop_fonts.dart';
 import '../test_prefs.dart';
 
 void main() {
@@ -182,6 +183,36 @@ void main() {
   });
 
   group('szybki dostęp', () {
+    testWidgets('wynik nad klawiaturą i Enter otwierają odsadzkę', (tester) async {
+      seedFreshInstall();
+      await loadWorkshopFonts();
+      await boot(tester);
+      tester.view.physicalSize = const Size(360, 640);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await settle(tester);
+      final search = key('home-tool-search');
+      await tester.showKeyboard(search);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 290);
+      await tester.enterText(search, 'odsad');
+      await settle(tester);
+      final first = key('tool-row-rolling_offset');
+      expect(first.hitTestable(), findsOneWidget);
+      expect(tester.getBottomLeft(first).dy, lessThanOrEqualTo(350));
+      expect(find.text('Odsadzka przestrzenna'), findsOneWidget);
+      expect(tester.testTextInput.isVisible, isTrue);
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      tester.view.resetViewInsets();
+      await settle(tester);
+      expect(find.text('Dwie równoległe rury i dwa kolana o tym samym kącie.'), findsOneWidget);
+      await back(tester);
+      await tester.tap(find.byTooltip('Wyczyść'));
+      await settle(tester);
+      expect(find.text('Witaj'), findsOneWidget);
+      expect(key('recent-rolling_offset'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     for (final submit in [false, true]) {
       testWidgets('sized DN query opens the requested row: submit=$submit', (tester) async {
         seedOnboardedUser();

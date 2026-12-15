@@ -255,12 +255,17 @@ class _HomeScreenState extends State<_HomeDashboard> {
                     padding: EdgeInsets.fromLTRB(
                         0, 0, 0, 24 + MediaQuery.viewPaddingOf(context).bottom),
                     children: [
-                      _Greeting(
-                        firstName: _profile?.firstName,
-                        totalProjects: _totalProjects,
-                        totalSegments: _totalSegments,
-                        unknownCounts: _loading || _loadFailed,
-                      ),
+                      // Keep the search field at the same child index while
+                      // typing so it keeps focus when the greeting collapses.
+                      if (_query.trim().isEmpty)
+                        _Greeting(
+                          firstName: _profile?.firstName,
+                          totalProjects: _totalProjects,
+                          totalSegments: _totalSegments,
+                          unknownCounts: _loading || _loadFailed,
+                        )
+                      else
+                        const SizedBox.shrink(),
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
                         child: _SearchField(
@@ -298,13 +303,7 @@ class _HomeScreenState extends State<_HomeDashboard> {
     // szuka („czat", „profil", „usuń dane").
     final nav = searchNavEntries(_query, lang);
     return [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-        child: ToolSectionLabel(
-          context.tr(pl: 'Wyniki', en: 'Results'),
-          padding: const EdgeInsets.fromLTRB(4, 12, 4, 8),
-        ),
-      ),
+      const SizedBox(height: 12),
       if (hits.isEmpty && nav.isEmpty)
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),

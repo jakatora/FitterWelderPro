@@ -247,6 +247,15 @@ void main() {
           isNot(toolById('slope_cut')!.titlePl));
     });
 
+    test('odsadzka prowadzi najpierw do narzędzia o tej nazwie', () {
+      for (final query in ['odsad', 'odsadzka', 'odsadzkę', 'odsadzka przestrzenna',
+          'rolling offset', 'rise spread']) {
+        expect(ids(query).first, 'rolling_offset', reason: query);
+      }
+      expect(ids('rolling offset', AppLanguage.en).first, 'rolling_offset');
+      expect(ids('odsad'), contains('tube_bending'));
+    });
+
     test('żargon angielski działa także w wersji polskiej', () {
       expect(ids('takeout').first, 'elbow_takeouts');
       expect(ids('rolling').first, 'rolling_offset');
