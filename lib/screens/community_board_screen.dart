@@ -1045,7 +1045,7 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
   bool busy = false;
   late final AccountService _account;
   late final int revision;
-  bool _loading = true, _choosingExit = false;
+  bool _loading = true, _choosingExit = false, _stale = false;
   LocalRecordOwner? _owner;
   BoardPostDraft? _saved;
   bool get _current =>
@@ -1083,7 +1083,14 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
       if (!mounted || !_current || !owner.isCurrent) return;
       _owner = owner;
       _saved = draft;
-      if (draft != null) {
+      _stale = false;
+      error = null;
+      if (draft == null) {
+        text.clear();
+        photo = null;
+        key = null;
+        sentText = null;
+      } else {
         text.text = draft.text;
         photo = draft.photo;
         key = draft.requestId;
@@ -1098,6 +1105,12 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
     } finally {
       if (mounted && _current) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _reloadSaved() async {
+    if (busy || _loading || !_current || !_unchanged || !_stale) return;
+    setState(() => _loading = true);
+    await _restoreDraft();
   }
 
   String _requestId() {
@@ -1117,7 +1130,7 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
       photo: photo,
       requestId: _requestId(),
     );
-    await BoardPostDraft.replace(owner, _saved?.requestId, draft);
+    await BoardPostDraft.replace(owner, _saved, draft);
     owner.requireCurrent();
     _owner = owner;
     _saved = draft;
@@ -1143,7 +1156,7 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
   }
 
   Future<void> _close({bool discardSaved = false}) async {
-    if (_choosingExit || busy && _current) return;
+    if (_choosingExit || (busy || _loading) && _current) return;
     if (!_current || _unchanged && !discardSaved) {
       Navigator.pop(context);
       return;
@@ -1211,7 +1224,7 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
       // Only a confirmed trash action may remove the saved version.
       if (discardSaved && _saved != null) {
         setState(() => busy = true);
-        await BoardPostDraft.replace(_owner!, _saved!.requestId, null);
+        await BoardPostDraft.replace(_owner!, _saved, null);
       }
       if (mounted && _current) Navigator.pop(context);
     } catch (_) {
@@ -1302,9 +1315,25 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
         throw StateError('session');
       }
       final id = _requestId();
-      if (_saved != null && !_unchanged) {
+      final saved = _saved;
+      if (saved != null) {
         try {
-          await _keepDraft();
+          if (_unchanged) {
+            if (!await saved.isSaved(_owner!)) {
+              if (mounted && _current) {
+                setState(() {
+                  _stale = true;
+                  error = context.tr(
+                    pl: 'Szkic zmieniono lub usunięto. Wpis nie został wysłany.',
+                    en: 'Draft changed or deleted. The post was not sent.',
+                  );
+                });
+              }
+              return;
+            }
+          } else {
+            await _keepDraft();
+          }
         } catch (_) {
           if (mounted && _current) {
             setState(() => error = context.tr(
@@ -1325,7 +1354,7 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
       if (!mounted || !_current) return;
       if (_saved != null) {
         try {
-          await BoardPostDraft.replace(_owner!, _saved!.requestId, null);
+          await BoardPostDraft.replace(_owner!, _saved, null);
         } catch (_) {
           if (mounted && _current) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -1420,6 +1449,14 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
         minimumSize: WidgetStatePropertyAll(Size(48, 48)),
         padding: WidgetStatePropertyAll(EdgeInsets.all(8)),
       );
+      if (_stale && _unchanged) {
+        return FilledButton.icon(
+          onPressed: busy || _loading ? null : _reloadSaved,
+          style: style,
+          icon: const Icon(Icons.refresh),
+          label: Text(tr(pl: 'Wczytaj ponownie', en: 'Reload draft')),
+        );
+      }
       return Row(children: [
         Expanded(
           flex: compact ? 4 : 5,
@@ -1488,7 +1525,7 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
         appBar: workshopAppBar(
           context,
           feedbackId: 'community_board',
-          actions: _saved == null
+          actions: _saved == null || _loading || _stale
               ? null
               : [
                   IconButton(
@@ -1537,6 +1574,7 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
                             TextField(
                               controller: text,
                               enabled: !busy,
+                              readOnly: _stale,
                               maxLength: 400,
                               maxLengthEnforcement: MaxLengthEnforcement.none,
                               buildCounter: _messageCounter(text, showFrom: short ? 350 : 0),
@@ -1569,6 +1607,8 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
                                   fit: BoxFit.contain,
                                 ),
                               ),
+                            ],
+                            if (!_stale && photo != null)
                               TextButton.icon(
                                 onPressed: busy
                                     ? null
@@ -1581,8 +1621,7 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
                                 label: Text(
                                     tr(pl: 'Usuń zdjęcie', en: 'Remove photo')),
                               ),
-                            ],
-                            if (canTakeBoardPhoto) ...[
+                            if (!_stale && canTakeBoardPhoto) ...[
                               OutlinedButton.icon(
                                 onPressed:
                                     busy ? null : () => pickPhoto(camera: true),
@@ -1592,20 +1631,21 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
                               ),
                               const SizedBox(height: 8),
                             ],
-                            OutlinedButton.icon(
-                              onPressed: busy ? null : () => pickPhoto(),
-                              icon: const Icon(
-                                  Icons.add_photo_alternate_outlined),
-                              label: Text(
-                                photo == null
-                                    ? tr(
-                                        pl: 'Wybierz zdjęcie',
-                                        en: 'Choose photo')
-                                    : tr(
-                                        pl: 'Wybierz inne zdjęcie',
-                                        en: 'Choose another photo'),
+                            if (!_stale)
+                              OutlinedButton.icon(
+                                onPressed: busy ? null : () => pickPhoto(),
+                                icon: const Icon(
+                                    Icons.add_photo_alternate_outlined),
+                                label: Text(
+                                  photo == null
+                                      ? tr(
+                                          pl: 'Wybierz zdjęcie',
+                                          en: 'Choose photo')
+                                      : tr(
+                                          pl: 'Wybierz inne zdjęcie',
+                                          en: 'Choose another photo'),
+                                ),
                               ),
-                            ),
                           ],
                         ),
                       ),

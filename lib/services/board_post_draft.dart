@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/local_record_owner.dart';
@@ -37,17 +38,26 @@ class BoardPostDraft {
     return _decode(prefs.getString(_key(owner)));
   }
 
+  // The network idempotency key may survive a whitespace edit. It is
+  // not a revision number for the local text and attachment.
+  bool _matches(BoardPostDraft? stored) =>
+      stored != null &&
+      stored.requestId == requestId &&
+      stored.text == text &&
+      listEquals(stored.photo, photo);
+
+  Future<bool> isSaved(LocalRecordOwner owner) async =>
+      _matches(await read(owner));
+
   // Check and submit the preference write before yielding. Separate composers
   // cannot replace or remove a newer local draft that they never opened.
   static Future<void> replace(
-      LocalRecordOwner owner, String? expectedId, BoardPostDraft? next) async {
+      LocalRecordOwner owner, BoardPostDraft? expected, BoardPostDraft? next) async {
     final prefs = await SharedPreferences.getInstance();
     owner.requireCurrent();
     final key = _key(owner);
     final raw = prefs.getString(key);
-    final currentId =
-        raw == null ? null : (jsonDecode(raw) as Map)['requestId'];
-    if (currentId != expectedId) {
+    if (expected == null ? raw != null : !expected._matches(_decode(raw))) {
       throw StateError('The saved draft has changed');
     }
     try {

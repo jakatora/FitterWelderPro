@@ -57,13 +57,13 @@ void main() {
     final first = BoardPostDraft(text: 'Pytanie montera', requestId: 'w1');
     await BoardPostDraft.replace(guest, null, first);
     final edited = BoardPostDraft(text: 'Pytanie po pomiarze', requestId: 'w2');
-    await BoardPostDraft.replace(guest, first.requestId, edited);
-    await expectLater(BoardPostDraft.replace(guest, first.requestId, null), throwsStateError);
+    await BoardPostDraft.replace(guest, first, edited);
+    await expectLater(BoardPostDraft.replace(guest, first, null), throwsStateError);
     expect((await BoardPostDraft.read(guest))!.text, edited.text);
     await seedSignedInAccount();
     final owner = await LocalRecordOwner.capture();
     expect(await BoardPostDraft.read(owner), isNull);
-    await expectLater(BoardPostDraft.replace(guest, edited.requestId, null), throwsException);
+    await expectLater(BoardPostDraft.replace(guest, edited, null), throwsException);
     await BoardPostDraft.replace(owner, null, const BoardPostDraft(text: 'Moja spoina', requestId: 's1'));
     await BoardPostDraft.clear(owner);
     expect(await BoardPostDraft.read(owner), isNull);
@@ -168,10 +168,114 @@ void main() {
       expect(find.text('Usuń zdjęcie'), findsOneWidget);
     });
 
+    for (final change in ['usunięcie', 'edycja', 'zmiana zdjęcia', 'odstęp']) {
+      testWidgets('nie wysyła otwartego szkicu po zmianie w tle — $change',
+          (t) async {
+        await open(t);
+        final next = switch (change) {
+          'usunięcie' => null,
+          'edycja' => const BoardPostDraft(text: 'DN 100', requestId: 'newer'),
+          'odstęp' => BoardPostDraft(
+              text: '${original.text} ',
+              requestId: original.requestId,
+              photo: original.photo),
+          _ => BoardPostDraft(text: original.text, requestId: original.requestId),
+        };
+        await BoardPostDraft.replace(owner, original, next);
+        await t.tap(find.text('Opublikuj'));
+        await t.pumpAndSettle();
+        expect(attempts, isEmpty);
+        expect(find.textContaining('Wpis nie został wysłany'), findsOneWidget);
+        expect(find.text(original.text), findsOneWidget);
+        final current = await BoardPostDraft.read(owner);
+        expect(current?.text, next?.text);
+        expect(current?.photo, next?.photo);
+        expect(current?.requestId, next?.requestId);
+        expect(find.text('Opublikuj'), findsNothing);
+        expect(t.widget<TextField>(find.byType(TextField)).readOnly, isTrue);
+        expect(find.text('Usuń zdjęcie'), findsNothing);
+        await t.tap(find.text('Wczytaj ponownie'));
+        await t.pumpAndSettle();
+        expect(find.text('Opublikuj'), findsOneWidget);
+        expect(t.widget<TextField>(find.byType(TextField)).controller!.text,
+            next?.text ?? '');
+        expect(find.text('Usuń zdjęcie'),
+            next?.photo == null ? findsNothing : findsOneWidget);
+        expect(attempts, isEmpty);
+      });
+    }
+
+    test('ten sam klucz nie pozwala zastąpić ani usunąć nowszej wersji',
+        () async {
+      await prepare();
+      final updated = BoardPostDraft(
+          text: '${original.text} ',
+          photo: original.photo,
+          requestId: original.requestId);
+      await BoardPostDraft.replace(owner, original, updated);
+      expect(await original.isSaved(owner), isFalse);
+      await expectLater(BoardPostDraft.replace(owner, original, null),
+          throwsStateError);
+      await expectLater(BoardPostDraft.replace(owner, original, original),
+          throwsStateError);
+      expect(await updated.isSaved(owner), isTrue);
+      await BoardPostDraft.replace(owner, updated, null);
+      expect(await BoardPostDraft.read(owner), isNull);
+    });
+
+    for (final concurrent in [false, true]) {
+      testWidgets('publikacja kasuje tylko wysłaną wersję (zmiana: $concurrent)',
+          (t) async {
+        await open(t);
+        ApiClient.instance.debugSetClient(MockClient((request) async {
+          attempts.add(request);
+          if (concurrent) {
+            await BoardPostDraft.replace(owner, original,
+                BoardPostDraft(text: 'DN 100', requestId: original.requestId));
+          }
+          return http.Response.bytes(
+              utf8.encode(jsonEncode({
+                'message': {
+                  'id': 42,
+                  'room': 'board',
+                  'device_id': 'test',
+                  'nickname': 'Jan',
+                  'text': original.text,
+                  'has_photo': true,
+                }
+              })),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'});
+        }));
+        await t.tap(find.text('Opublikuj'));
+        await t.pumpAndSettle();
+        expect(find.text('Otwórz'), findsOneWidget);
+        final body = jsonDecode(utf8.decode(attempts.single.bodyBytes));
+        expect(body['text'], original.text);
+        expect(base64Decode(body['photo']), original.photo);
+        final current = await BoardPostDraft.read(owner);
+        expect(current?.text, concurrent ? 'DN 100' : null);
+        expect(current?.photo, isNull);
+      });
+    }
+
+    testWidgets('ponowienie tego samego szkicu zachowuje klucz i zdjęcie',
+        (t) async {
+      await open(t);
+      for (var i = 1; i <= 2; i++) {
+        await t.tap(find.text('Opublikuj'));
+        await t.pumpAndSettle();
+        expect(attempts, hasLength(i));
+        expect(attempts.last.headers[kIdempotencyKeyHeader], original.requestId);
+        expect(find.textContaining('Limit publikacji'), findsOneWidget);
+        expect((await BoardPostDraft.read(owner))!.photo, original.photo);
+      }
+    });
+
     testWidgets('nowszy szkic blokuje nadpisanie i wysyłkę starych zmian',
         (t) async {
       await open(t);
-      await BoardPostDraft.replace(owner, original.requestId,
+      await BoardPostDraft.replace(owner, original,
           const BoardPostDraft(text: 'DN 100', requestId: 'newer'));
       await t.enterText(find.byType(TextField), 'DN 80');
       await t.pump();
