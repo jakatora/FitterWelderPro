@@ -1,6 +1,7 @@
 
 import '../services/account_service.dart';
 import '../database/local_record_owner.dart';
+import '../database/project_dao.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -5191,27 +5192,28 @@ class _IsoState extends State<_IsoNotebookContent> {
       _snack(_tr('Na szkicu nie ma rur.', 'There are no pipes on the sketch.'));
       return;
     }
+    final version = _version;
     final plan = _planCuts(pipes);
     final settings = await showSketchProjectDialog(context,
         plan: plan, sketchName: _projectName);
-    if (settings == null || !mounted) return;
+    if (settings == null || !mounted || _sessionFrozen || version != _version) return;
     final String projectId;
     try {
-      projectId = await createProjectFromSketch(plan, settings);
+      final owner = await _drawingOwner;
+      if (!mounted || !owner.isCurrent || _sessionFrozen || version != _version) return;
+      projectId = await createProjectFromSketch(plan, settings,
+          projectDao: ProjectDao(captureOwner: () => _drawingOwner));
+      if (!mounted || !owner.isCurrent || _sessionFrozen) return;
     } catch (e) {
-      debugPrint('ISO notebook: creating the project failed: $e');
-      final leftover = e is SketchProjectWriteFailed && !e.cleanedUp;
-      _snack(leftover
-          ? _tr('Nie udało się utworzyć projektu, a częściowy zapis nie dał '
-                'się cofnąć — usuń projekt „${settings.name}” z listy.',
-              'Could not create the project and the partial write could not '
-                'be undone — delete project “${settings.name}” from the list.')
-          : _tr('Nie udało się utworzyć projektu — nic nie zapisano. Spróbuj '
-                'ponownie.',
-              'Could not create the project — nothing was saved. Try again.'));
+      debugPrint('ISO notebook: creating the project failed (${e.runtimeType})');
+      if (mounted && !_sessionFrozen) {
+        _snack(_tr(
+          'Nie udało się utworzyć projektu. Nic nie zapisano. Spróbuj ponownie.',
+          'Could not create the project. Nothing was saved. Try again.',
+        ));
+      }
       return;
     }
-    if (!mounted) return;
     final skipped = plan.skipped.length;
     _snack(skipped == 0
         ? _tr('Utworzono projekt: ${plan.segments.length} segm.',

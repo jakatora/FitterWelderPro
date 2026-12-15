@@ -1,3 +1,4 @@
+import 'package:cut_list_app/database/db.dart';
 // ISO notebook sketch → CUT project.
 //
 // The promise under test: the CUT a project segment stores (and the CUT the
@@ -347,6 +348,38 @@ void main() {
         final pipe = _pipes[plan.segments[i].pipeIndex];
         expect(after[i].cutMm, closeTo(_nb(pipe, gap: 5), 1e-9),
             reason: plan.segments[i].label);
+      }
+    });
+
+    test('awaria drugiej rury cofa cały projekt nawet przy zablokowanym kasowaniu', () async {
+      final db = await AppDatabase.get();
+      const name = 'R2-rollback';
+      final before = await ProjectDao().homeSummary();
+      await db.execute("""
+        CREATE TEMP TRIGGER fail_second_cut BEFORE INSERT ON segments
+        WHEN NEW.seq_no = 2 BEGIN SELECT RAISE(ABORT, 'second pipe'); END
+      """);
+      await db.execute("""
+        CREATE TEMP TRIGGER refuse_cleanup BEFORE DELETE ON projects
+        WHEN OLD.name = 'R2-rollback' BEGIN SELECT RAISE(ABORT, 'cleanup'); END
+      """);
+      try {
+        final plan = planProjectFromSketch(pipes: _pipes, components: _comps, gapMm: _gap);
+        expect(plan.segments.length, greaterThan(1));
+        await expectLater(
+          createProjectFromSketch(plan, const SketchProjectSettings(
+            name: name, materialGroup: 'CS', dn: 100, schedule: '40',
+            diameterMm: 114.3, wallThicknessMm: 6.02, stockLengthMm: 6000, sawKerfMm: 1,
+          )),
+          throwsA(predicate((e) => e.toString().contains('second pipe'))),
+        );
+        final after = await ProjectDao().homeSummary();
+        expect(after.projects, before.projects);
+        expect(after.segments, before.segments);
+        expect(await db.query('projects', where: 'name = ?', whereArgs: [name]), isEmpty);
+      } finally {
+        await db.execute('DROP TRIGGER fail_second_cut');
+        await db.execute('DROP TRIGGER refuse_cleanup');
       }
     });
 
