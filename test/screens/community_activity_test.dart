@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:cut_list_app/screens/chat_screen.dart';
+import 'package:cut_list_app/services/premium_service.dart';
 import 'package:cut_list_app/services/account_service.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/screens/community_activity_screen.dart';
@@ -310,6 +313,99 @@ void main() {
     expect(find.textContaining('Starszy komentuje'), findsOneWidget);
   });
 
+  testWidgets('nieudane otwarcie zachowuje nieprzeczytany wpis, ponowienie zapisu nie otwiera go drugi raz',
+      (t) async {
+    SharedPreferences.setMockInitialValues({});
+    BlockedUsers.instance.resetForTest();
+    ReportedMessages.instance.resetForTest();
+    PremiumService.instance.resetForTest();
+    await seedSignedInAccount();
+    var offline = true, failRead = false;
+    final reads = <int>[], posts = <int>[];
+    http.Response json(Object data) => http.Response.bytes(
+        utf8.encode(jsonEncode(data)), 200,
+        headers: {'content-type': 'application/json; charset=utf-8'});
+    ApiClient.instance.debugSetClient(MockClient((r) async {
+      final path = r.url.path;
+      if (path.endsWith('/activity/read')) {
+        reads.addAll((jsonDecode(r.body)['ids'] as List).cast<int>());
+        return http.Response('{}', failRead ? 503 : 200);
+      }
+      if (path.endsWith('/activity')) {
+        return json({
+          'unread': 1,
+          'through': 92,
+          'items': [
+            {
+              'kind': 'comment',
+              'id': 92,
+              'created_at': 1796292840000,
+              'author_id': 'a2',
+              'name': 'Wiktoria Mazur',
+              'seen': false,
+              'post_id': 34,
+            }
+          ]
+        });
+      }
+      if (path.endsWith('/device/register')) {
+        return json({'registered': true, 'author_id': 'test-device'});
+      }
+      final params = r.url.queryParameters;
+      if (params['room'] == 'board') {
+        posts.add(int.parse(params['before_id']!) - 1);
+        if (offline) return http.Response('{}', 503);
+        return json({
+          'messages': [
+            {
+              'id': 34, 'room': 'board', 'author_id': 'a1',
+              'device_id': 'd1', 'text': 'Rura DN 80', 'nickname': 'Jan',
+            }
+          ]
+        });
+      }
+      expect(params['room'], 'thread-34');
+      return json({'messages': []});
+    }));
+    addTearDown(() => ApiClient.instance.debugSetClient(null));
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(
+            theme: buildAppTheme(),
+            home: Builder(builder: (c) => CommunityActivityScreen(
+                openPost: (id) => openActivityPost(c, id))))));
+    await t.pumpAndSettle();
+    final filter = find.text('Nieprzeczytane (1)');
+    final row = find.text('Wiktoria Mazur komentuje Twój wpis');
+    await t.tap(filter);
+    await t.pumpAndSettle();
+    await t.tap(row);
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+    await t.pumpAndSettle();
+    expect(posts, [34, 34]);
+    expect(reads, isEmpty);
+    expect(filter, findsOneWidget);
+    expect(row, findsOneWidget);
+    offline = false;
+    failRead = true;
+    await t.tap(find.text('Ponów'));
+    await t.pumpAndSettle();
+    expect(find.text('Rura DN 80'), findsOneWidget);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(reads, [92]);
+    expect(row, findsOneWidget);
+    failRead = false;
+    await t.tap(find.text('Ponów'));
+    await t.pumpAndSettle();
+    expect(reads, [92, 92]);
+    expect(posts, [34, 34, 34]);
+    expect(row, findsNothing);
+    expect(find.text('Nieprzeczytane (0)'), findsOneWidget);
+    expect(find.text('Wszystkie powiadomienia odczytane'), findsOneWidget);
+  });
+
   testWidgets('Ukryte powiadomienia i błąd strony nie oznaczają końca listy',
       (t) async {
     SharedPreferences.setMockInitialValues({});
@@ -368,6 +464,112 @@ void main() {
     expect(find.textContaining('Autor8'), findsNothing);
     expect(find.textContaining('Sesja się zmieniła'), findsOneWidget);
   });
+  testWidgets('odczyt wszystkich pozostaje potwierdzony mimo awarii odświeżenia',
+      (t) async {
+    SharedPreferences.setMockInitialValues({});
+    BlockedUsers.instance.resetForTest();
+    ReportedMessages.instance.resetForTest();
+    await seedSignedInAccount();
+    var marked = false, offline = true;
+    final cutoffs = <int>[];
+    ApiClient.instance.debugSetClient(MockClient((request) async {
+      if (request.url.path.endsWith('/read-through')) {
+        cutoffs.add(jsonDecode(request.body)['through'] as int);
+        marked = true;
+        return http.Response('{}', 200);
+      }
+      if (marked && offline) return http.Response('{}', 503);
+      final id = marked ? 72 : 71;
+      return http.Response(jsonEncode({
+        'through': id,
+        'unread': 1,
+        'items': [
+          {
+            'id': id, 'name': 'Autor $id', 'author_id': 'a$id',
+            'kind': 'comment', 'post_id': 34, 'created_at': 1796292840000,
+          }
+        ]
+      }), 200);
+    }));
+    addTearDown(() => ApiClient.instance.debugSetClient(null));
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(
+            home: CommunityActivityScreen(openPost: (_) async {}))));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Nieprzeczytane (1)'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Odczytaj wszystkie'));
+    await t.pumpAndSettle();
+    expect(cutoffs, [71]);
+    expect(find.textContaining('Autor 71'), findsNothing);
+    expect(find.text('Nieprzeczytane (1)'), findsNothing);
+    expect(find.text('Odczytaj wszystkie'), findsNothing);
+    expect(find.text('Wszystkie powiadomienia odczytane'), findsNothing);
+    offline = false;
+    await t.tap(find.byTooltip('Ponów'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Autor 72'), findsOneWidget);
+    expect(find.text('Nieprzeczytane (1)'), findsOneWidget);
+    expect(cutoffs, [71]);
+  });
+
+  testWidgets('spóźniona odpowiedź po zmianie zakładki nie otwiera wpisu w tle',
+      (t) async {
+    SharedPreferences.setMockInitialValues({});
+    BlockedUsers.instance.resetForTest();
+    ReportedMessages.instance.resetForTest();
+    PremiumService.instance.resetForTest();
+    await seedSignedInAccount();
+    final active = ValueNotifier(true);
+    addTearDown(active.dispose);
+    final gate = Completer<http.Response>();
+    var receipts = 0, lookups = 0;
+    ApiClient.instance.debugSetClient(MockClient((request) async {
+      if (request.url.path.endsWith('/activity')) {
+        return http.Response(
+            '{"items":[{"kind":"like","id":9,"name":"Jan","post_id":34,'
+            '"author_id":"a2","created_at":1}],"unread":1}', 200);
+      }
+      if (request.url.path.endsWith('/read')) receipts++;
+      if (request.url.queryParameters['room'] == 'board') {
+        lookups++;
+        return gate.future;
+      }
+      return http.Response('{"messages":[]}', 200);
+    }));
+    addTearDown(() => ApiClient.instance.debugSetClient(null));
+    await t.pumpWidget(AppLanguageScope(
+      controller: AppLanguageController(AppLanguage.pl),
+      child: MaterialApp(
+        builder: (_, navigator) => ValueListenableBuilder<bool>(
+          valueListenable: active,
+          builder: (_, enabled, child) =>
+              TickerMode(enabled: enabled, child: child!),
+          child: navigator,
+        ),
+        home: Builder(builder: (c) => CommunityActivityScreen(
+          openPost: (id) => openActivityPost(c, id),
+        )),
+      ),
+    ));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Jan lubi Twój wpis'));
+    await t.pump();
+    expect(lookups, 1);
+    active.value = false;
+    await t.pump();
+    gate.complete(http.Response(
+        '{"messages":[{"id":34,"room":"board","nickname":"Jan",'
+        '"device_id":"test","text":"DN 80"}]}', 200));
+    await t.pump();
+    active.value = true;
+    await t.pumpAndSettle();
+    expect(find.text('DN 80'), findsNothing);
+    expect(find.text('Nieprzeczytane (1)'), findsOneWidget);
+    expect(receipts, 0);
+  });
+
   testWidgets(
       'Odmowa zapisu preferencji nie zmienia przełącznika, wylogowanie usuwa ustawienia',
       (t) async {

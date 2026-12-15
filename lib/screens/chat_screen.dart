@@ -37,7 +37,9 @@ part 'community_board_screen.dart';
 
 Future<void> openActivityPost(BuildContext context,int id) async {
   final batch=await ChatService.instance.listMessageBatch('board',beforeId:id+1,limit:1);
-  if(!context.mounted)return;
+  if (!context.mounted || !activityRouteActive(context)) {
+    throw StateError('Notification route is no longer active');
+  }
   final post=batch.messages.where((m)=>m.id==id && !BlockedUsers.instance.isBlockedAny([m.authorId,m.deviceId])
     && !ReportedMessages.instance.isReported(m.id)).firstOrNull;
   if(post==null){

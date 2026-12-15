@@ -61,6 +61,14 @@ String _action(BuildContext c, ActivityItem item) {
   };
 }
 
+// Each bottom tab owns a Navigator. Its top route can still be current
+// while the whole tab is hidden by the root IndexedStack.
+bool activityRouteActive(BuildContext context) =>
+    ModalRoute.isCurrentOf(context) == true &&
+    // The route's own tickers can still be paused during the reverse
+    // transition from a thread. Check the tab above its Navigator instead.
+    TickerMode.getValuesNotifier(Navigator.of(context).context).value.enabled;
+
 class CommunityActivityScreen extends StatefulWidget {
   const CommunityActivityScreen(
       {super.key, required this.openPost, this.initialActivityId});
@@ -116,7 +124,7 @@ class _ActivityState extends _SessionPage<CommunityActivityScreen> {
   bool busy = true, failed = false, opening = false;
   bool unreadOnly = false, marking = false, failedOlder = false;
   int? next, unreadCount, through;
-  int request = 0;
+  int request = 0, openAttempt = 0;
   late int? pendingActivityId = widget.initialActivityId;
 
   bool visible(ActivityItem item) =>
@@ -130,7 +138,7 @@ class _ActivityState extends _SessionPage<CommunityActivityScreen> {
   }
 
   Future<void> load({bool older = false}) async {
-    if (!sessionCurrent || (older && (busy || next == null))) return;
+    if (!sessionCurrent || opening || (older && (busy || next == null))) return;
     final sequence = ++request;
     setState(() {
       busy = true;
@@ -170,7 +178,7 @@ class _ActivityState extends _SessionPage<CommunityActivityScreen> {
         return;
       }
       pendingActivityId = null;
-      if (ModalRoute.of(context)?.isCurrent != true) return;
+      if (!activityRouteActive(context)) return;
       if (target != null && visible(target)) {
         unawaited(open(target));
       } else {
@@ -196,44 +204,77 @@ class _ActivityState extends _SessionPage<CommunityActivityScreen> {
     ))));
   }
 
-  Future<void> open(ActivityItem item) async {
+  Future<void> open(ActivityItem item, {bool saveReadOnly = false}) async {
     if (!sessionCurrent || opening || marking || !visible(item)) return;
     pendingActivityId = null;
-    opening = true;
+    final sequence = request, attempt = ++openAttempt;
+    setState(() => opening = true);
+    var opened = saveReadOnly;
     try {
-      if (!item.seen && !read.contains(item.id)) {
-        await CommunityActivity.read([item.id]);
-        if (!mounted || !sessionCurrent) return;
+      // A failed post lookup must not remove the only way back to its thread
+      // from the unread list. A failed read receipt can be retried on its own.
+      if (!opened) {
+        if (item.postId != null) {
+          await widget.openPost(item.postId!);
+        } else if (item.kind == 'invite' || item.kind == 'accepted') {
+          await Navigator.push(
+              context,
+              MaterialPageRoute(
+                  builder: (_) => TradeContactsScreen(authorId: item.author)));
+        } else {
+          unavailable();
+          return;
+        }
+        opened = true;
+      }
+      if (!sessionCurrent || item.seen || read.contains(item.id)) return;
+      await CommunityActivity.read([item.id]);
+      if (!sessionCurrent || sequence != request) return;
+      setState(() {
+        read.add(item.id);
+        if ((unreadCount ?? 0) > 0) unreadCount = unreadCount! - 1;
+        if (unreadOnly) items.removeWhere((e) => e.id == item.id);
+      });
+    } catch (_) {
+      if (!mounted ||
+          !sessionCurrent ||
+          sequence != request ||
+          !activityRouteActive(context)) {
+        return;
+      }
+      final tr = context.tr;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(opened
+            ? tr(pl: 'Nie zapisano statusu odczytu.',
+                en: 'Could not save read status.')
+            : tr(pl: 'Nie udało się otworzyć powiadomienia.',
+                en: 'Could not open this notification.')),
+        action: SnackBarAction(
+          label: tr(pl: 'Ponów', en: 'Retry'),
+          onPressed: () {
+            if (!mounted ||
+                !sessionCurrent ||
+                sequence != request ||
+                attempt != openAttempt ||
+                !activityRouteActive(context)) {
+              return;
+            }
+            open(item, saveReadOnly: opened);
+          },
+        ),
+      ));
+    } finally {
+      if (mounted) {
         setState(() {
-          read.add(item.id);
-          if ((unreadCount ?? 0) > 0) unreadCount = unreadCount! - 1;
-          if (unreadOnly) items.removeWhere((e) => e.id == item.id);
+          opening = false;
+          items.removeWhere((e) => !visible(e));
         });
       }
-      if (item.postId != null) {
-        await widget.openPost(item.postId!);
-      } else if (item.kind == 'invite' || item.kind == 'accepted') {
-        await Navigator.push(
-            context,
-            MaterialPageRoute(
-                builder: (_) => TradeContactsScreen(authorId: item.author)));
-      } else {
-        unavailable();
-      }
-    } catch (_) {
-      if (mounted && sessionCurrent) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(context.tr(
-                pl: 'Nie udało się otworzyć powiadomienia.',
-                en: 'Could not open this notification.'))));
-      }
-    } finally {
-      opening = false;
     }
   }
 
   void filter(bool value) {
-    if (unreadOnly == value) return;
+    if (unreadOnly == value || opening || marking) return;
     pendingActivityId = null;
     setState(() {
       unreadOnly = value;
@@ -249,7 +290,16 @@ class _ActivityState extends _SessionPage<CommunityActivityScreen> {
     setState(() => marking = true);
     try {
       await CommunityActivity.readThrough(cutoff);
-      if (sessionCurrent) await load();
+      if (!sessionCurrent) return;
+      // Preserve the confirmed cutoff if the following GET fails. A newer
+      // notification is not covered by the acknowledgement.
+      setState(() {
+        read.addAll(items.where((e) => e.id <= cutoff).map((e) => e.id));
+        if (unreadOnly) items.removeWhere((e) => e.id <= cutoff);
+        unreadCount = null;
+        through = null;
+      });
+      await load();
     } catch (_) {
       if (mounted && sessionCurrent) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -270,6 +320,7 @@ class _ActivityState extends _SessionPage<CommunityActivityScreen> {
         !ReportedMessages.instance.hasReports &&
         BlockedUsers.instance.count == 0;
     final unreadLabel = tr(pl: 'Nieprzeczytane', en: 'Unread');
+    final locked = marking || opening;
     return Scaffold(
         appBar: workshopAppBar(context,
             feedbackId: 'activity',
@@ -280,7 +331,7 @@ class _ActivityState extends _SessionPage<CommunityActivityScreen> {
                       pl: 'Ustawienia powiadomień',
                       en: 'Notification settings'),
                   icon: const Icon(Icons.tune),
-                  onPressed: () => Navigator.push(
+                  onPressed: locked ? null : () => Navigator.push(
                       context,
                       MaterialPageRoute(
                           builder: (_) =>
@@ -289,7 +340,9 @@ class _ActivityState extends _SessionPage<CommunityActivityScreen> {
         body: WorkspaceBody(
             maxWidth: 720,
             child: RefreshIndicator(
-                onRefresh: load,
+                onRefresh: () async {
+                  if (!locked) await load();
+                },
                 child: ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
@@ -298,13 +351,13 @@ class _ActivityState extends _SessionPage<CommunityActivityScreen> {
                         ChoiceChip(
                             label: Text(tr(pl: 'Wszystkie', en: 'All')),
                             selected: !unreadOnly,
-                            onSelected: marking ? null : (_) => filter(false)),
+                            onSelected: locked ? null : (_) => filter(false)),
                         ChoiceChip(
                             label: Text(showCount
                                 ? '$unreadLabel ($unreadCount)'
                                 : unreadLabel),
                             selected: unreadOnly,
-                            onSelected: marking ? null : (_) => filter(true)),
+                            onSelected: locked ? null : (_) => filter(true)),
                       ]),
                       if ((unreadCount ?? 0) > 0 &&
                           through != null &&
@@ -312,19 +365,19 @@ class _ActivityState extends _SessionPage<CommunityActivityScreen> {
                         Align(
                             alignment: Alignment.centerRight,
                             child: TextButton(
-                                onPressed: busy || marking ? null : markAll,
+                                onPressed: busy || locked ? null : markAll,
                                 child: Text(tr(
                                     pl: 'Odczytaj wszystkie',
                                     en: 'Mark all as read')))),
                       const SizedBox(height: 8),
-                      if (busy || marking) const LinearProgressIndicator(),
+                      if (busy || locked) const LinearProgressIndicator(),
                       if (failed)
                         ListTile(
                             title: Text(tr(
                                 pl: 'Nie udało się pobrać powiadomień.',
                                 en: 'Could not load notifications.')),
                             trailing: IconButton(
-                                onPressed: load,
+                                onPressed: locked ? null : load,
                                 tooltip: tr(pl: 'Ponów', en: 'Retry'),
                                 icon: const Icon(Icons.refresh))),
                       if (!busy && !failed && items.isEmpty && next == null)
@@ -342,6 +395,7 @@ class _ActivityState extends _SessionPage<CommunityActivityScreen> {
                                       en: unreadOnly
                                           ? 'All notifications read'
                                           : 'No notifications yet'),
+                                  textAlign: TextAlign.center,
                                   style: theme.textTheme.titleMedium)
                             ])),
                       if (items.isNotEmpty)
@@ -353,7 +407,7 @@ class _ActivityState extends _SessionPage<CommunityActivityScreen> {
                                 _ActivityRow(
                                     item: item,
                                     seen: item.seen || read.contains(item.id),
-                                    onTap: () => open(item)),
+                                    onTap: busy || locked ? null : () => open(item)),
                               ],
                             ])),
                       if (next != null) ...[
@@ -364,7 +418,7 @@ class _ActivityState extends _SessionPage<CommunityActivityScreen> {
                                   en: 'Could not load older notifications.'),
                               textAlign: TextAlign.center),
                         OutlinedButton(
-                            onPressed: busy || marking
+                            onPressed: busy || locked
                                 ? null
                                 : () => load(older: true),
                             child: Text(failedOlder
@@ -383,11 +437,13 @@ class _ActivityRow extends StatelessWidget {
       {required this.item, required this.seen, required this.onTap});
   final ActivityItem item;
   final bool seen;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final compact = MediaQuery.sizeOf(context).width <
+        MediaQuery.textScalerOf(context).scale(14) * 17;
     final initials = item.name
         .trim()
         .split(RegExp(r'\s+'))
@@ -398,7 +454,7 @@ class _ActivityRow extends StatelessWidget {
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
       onTap: onTap,
-      leading: ExcludeSemantics(
+      leading: compact ? null : ExcludeSemantics(
           child: CircleAvatar(
               backgroundColor: colors.primaryContainer,
               foregroundColor: colors.onPrimaryContainer,
@@ -408,7 +464,8 @@ class _ActivityRow extends StatelessWidget {
       title: Text(_action(context, item),
           style:
               TextStyle(fontWeight: seen ? FontWeight.w400 : FontWeight.w700)),
-      subtitle: Text(communityTimestamp(context, item.at)),
+      subtitle: Text(communityTimestamp(context, item.at),
+          style: Theme.of(context).textTheme.bodySmall),
       trailing: seen
           ? null
           : Semantics(
