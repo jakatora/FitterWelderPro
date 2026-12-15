@@ -25,19 +25,18 @@ String jointKindShort(JointKind k, {required bool en}) => switch (k) {
       JointKind.plateFillet => en ? 'Plate fillet' : 'Blachy pachwinowo',
     };
 
-String _mm(double v) => formatQty(v, decimals: 2);
-
-/// Wymiary pozycji: „DN100 Sch 40 · Ø114,3 × 6,02" / „a = 4 · 2 m".
+/// Preserve sub-centimetre lengths and distinguish metres from millimetres.
 String jointSizeLabel(QuoteJoint j, {required bool en}) {
   final size = j.sizeLabel.trim();
+  String dim(double value) => formatQuoteInput(value, en: en);
   final dims = switch (j.kind) {
-    JointKind.pipeButt => 'Ø${_mm(j.odMm)} × ${_mm(j.wallMm)}',
-    JointKind.pipeFillet => 'Ø${_mm(j.odMm)}, a = ${_mm(j.throatMm)}',
-    JointKind.branch => 'Ø${_mm(j.odMm)} × ${_mm(j.wallMm)}'
-        '${j.headerOdMm > 0 ? (en ? ' on Ø${_mm(j.headerOdMm)}' : ' na Ø${_mm(j.headerOdMm)}') : ''}',
+    JointKind.pipeButt => 'Ø${dim(j.odMm)} × ${dim(j.wallMm)} mm',
+    JointKind.pipeFillet => 'Ø${dim(j.odMm)} mm, a = ${dim(j.throatMm)} mm',
+    JointKind.branch => 'Ø${dim(j.odMm)} × ${dim(j.wallMm)} mm'
+        '${j.headerOdMm > 0 ? (en ? ' on Ø${dim(j.headerOdMm)} mm' : ' na Ø${dim(j.headerOdMm)} mm') : ''}',
     JointKind.plateButt =>
-      't = ${_mm(j.wallMm)}, ${j.groove.code}, ${_mm(j.lengthM)} m',
-    JointKind.plateFillet => 'a = ${_mm(j.throatMm)}, ${_mm(j.lengthM)} m',
+      't = ${dim(j.wallMm)} mm, ${j.groove.code}, ${dim(j.lengthM)} m',
+    JointKind.plateFillet => 'a = ${dim(j.throatMm)} mm, ${dim(j.lengthM)} m',
   };
   return size.isEmpty ? dims : '$size · $dims';
 }
@@ -96,10 +95,27 @@ String costKindLabel(QuoteCostKind k, {required bool en}) => switch (k) {
       QuoteCostKind.extras => en ? 'Additional items' : 'Pozycje dodatkowe',
     };
 
+/// Sub-shift jobs must not round to "0 working days" on a customer's quote.
+/// The eight-hour shift and crew size are already included in workingDays.
+String formatQuoteLeadTime(double workingDays, {required bool en}) {
+  if (!workingDays.isFinite || workingDays <= 0) return '—';
+  if (workingDays < 1) return formatHours(workingDays * 8);
+  final days = formatQty(workingDays, decimals: 1, english: en);
+  if (days == '1') return en ? '1 working day' : '1 dzień roboczy';
+  if (en) return '$days working days';
+  if (days.contains(',')) return '$days dnia roboczego';
+  final n = int.tryParse(days) ?? 0;
+  if (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14)) {
+    return '$days dni robocze';
+  }
+  return '$days dni roboczych';
+}
+
 /// Godziny jako „3 h 25 min" / „45 min".
 String formatHours(double h) {
   if (!h.isFinite || h <= 0) return '0 min';
   final totalMin = (h * 60).round();
+  if (totalMin == 0) return '< 1 min';
   final hh = totalMin ~/ 60, mm = totalMin % 60;
   if (hh == 0) return '$mm min';
   if (mm == 0) return '$hh h';

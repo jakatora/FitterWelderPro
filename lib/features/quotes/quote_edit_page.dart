@@ -95,6 +95,7 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
       TabController(length: 4, vsync: this, initialIndex: widget.initialTab);
   Timer? _saveTimer;
   bool _dirty = false;
+  bool _invalidCrew = false;
   bool _saving = false;
   bool _saveFailed = false;
   late bool _persisted = !widget.isNew;
@@ -125,7 +126,8 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
       _q.joints.isNotEmpty ||
       _q.extras.isNotEmpty ||
       _q.title.trim().isNotEmpty ||
-      _q.client.trim().isNotEmpty;
+      _q.client.trim().isNotEmpty ||
+      _q.notes.trim().isNotEmpty;
 
   void _change(WeldQuote q) {
     setState(() {
@@ -251,6 +253,7 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
           bottom: TabBar(
             controller: _tabs,
             isScrollable: scrollTabs,
+            labelPadding: const EdgeInsets.symmetric(horizontal: 5),
             tabAlignment: scrollTabs ? TabAlignment.start : TabAlignment.fill,
             tabs: [
               Tab(text: context.tr(pl: 'Dane', en: 'Details')),
@@ -267,7 +270,13 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
             child: TabBarView(
           controller: _tabs,
           children: [
-            _DetailsTab(quote: _q, settings: _settings, onChanged: _change),
+            _DetailsTab(
+              quote: _q,
+              settings: _settings,
+              onChanged: _change,
+              invalidCrew: _invalidCrew,
+              onCrewError: (invalid) => setState(() => _invalidCrew = invalid),
+            ),
             QuoteScopeTab(
               quote: _q,
               result: result,
@@ -281,19 +290,43 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
               onChanged: _change,
               onSettingsChanged: _settingsChanged,
             ),
-            QuoteSummaryTab(
-              quote: _q,
-              result: result,
-              settings: _settings,
-              onChanged: _change,
-              onUpdate: _update,
-              beforeExport: () async {
-                await _saveNow();
-                if (_saveFailed || _dirty || !identical(snapshot, _q)) {
-                  throw StateError('Quote snapshot not saved');
-                }
-              },
-            ),
+            if (_invalidCrew)
+              ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  QuoteNotice(
+                    adaptToDark: true,
+                    color: context.calcFail,
+                    icon: Icons.groups_outlined,
+                    text: context.tr(
+                      pl: 'Podaj liczbę osób w brygadzie (1–${WeldQuote.maxCrew}), aby obliczyć czas realizacji.',
+                      en: 'Enter the crew size (1–${WeldQuote.maxCrew}) to calculate the lead time.',
+                    ),
+                  ),
+                  FilledButton(
+                    onPressed: () => _tabs.animateTo(0),
+                    child: Text(context.tr(
+                        pl: 'Popraw liczbę osób', en: 'Fix crew size')),
+                  ),
+                ],
+              )
+            else
+              QuoteSummaryTab(
+                quote: _q,
+                result: result,
+                settings: _settings,
+                onChanged: _change,
+                onUpdate: _update,
+                beforeExport: () async {
+                  await _saveNow();
+                  if (_invalidCrew ||
+                      _saveFailed ||
+                      _dirty ||
+                      !identical(snapshot, _q)) {
+                    throw StateError('Quote snapshot not saved');
+                  }
+                },
+              ),
           ],
         )),
         bottomNavigationBar: _tabs.index == 3
@@ -311,6 +344,7 @@ class _TotalBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final en = context.language == AppLanguage.en;
     return Material(
       color: context.calcCard,
       child: InkWell(
@@ -371,7 +405,7 @@ class _TotalBar extends StatelessWidget {
                                   fontFeatures: [FontFeature.tabularFigures()]),
                             ),
                             Text(
-                              '${formatQty(result.labourHours, decimals: 1)} h · ${formatQty(result.depositedKg, decimals: 2)} kg',
+                              '${formatQty(result.labourHours, decimals: 1, english: en)} h · ${formatQty(result.depositedKg, decimals: 2, english: en)} kg',
                               style: TextStyle(
                                   fontSize: 12, color: context.calcTextMut),
                             ),
@@ -394,8 +428,16 @@ class _DetailsTab extends StatefulWidget {
   final WeldQuote quote;
   final QuoteSettings settings;
   final QuoteChanged onChanged;
-  const _DetailsTab(
-      {required this.quote, required this.settings, required this.onChanged});
+  final bool invalidCrew;
+  final ValueChanged<bool> onCrewError;
+
+  const _DetailsTab({
+    required this.quote,
+    required this.settings,
+    required this.onChanged,
+    required this.invalidCrew,
+    required this.onCrewError,
+  });
 
   @override
   State<_DetailsTab> createState() => _DetailsTabState();
@@ -493,9 +535,11 @@ class _DetailsTabState extends State<_DetailsTab>
               key: const ValueKey('quote-title'),
               controller: _title,
               textCapitalization: TextCapitalization.sentences,
-              decoration: _dec(context.tr(
-                  pl: 'Przedmiot, np. „Prefabrykacja kolektora DN200"',
-                  en: 'Subject, e.g. "DN200 header prefabrication"')),
+              decoration:
+                  _dec(context.tr(pl: 'Przedmiot', en: 'Subject')).copyWith(
+                hintText: context.tr(
+                    pl: 'Np. kolektor DN200', en: 'E.g. DN200 header'),
+              ),
               onChanged: (v) => widget.onChanged(q.copyWith(title: v)),
             ),
             const SizedBox(height: 10),
@@ -645,12 +689,22 @@ class _DetailsTabState extends State<_DetailsTab>
               decoration: _dec(
                 context.tr(pl: 'Osób w brygadzie', en: 'Crew size'),
                 helper: context.tr(
-                    pl: 'Tylko do terminu realizacji (dni po 8 h).',
-                    en: 'Only for the lead time (8-hour days).'),
+                    pl: 'Wpływa tylko na czas realizacji. Dzień pracy ma 8 h.',
+                    en: 'Only affects lead time. Each working day is 8 hours.'),
+              ).copyWith(
+                helperMaxLines: 4,
+                errorMaxLines: 4,
+                errorText: widget.invalidCrew
+                    ? context.tr(
+                        pl: 'Wpisz 1–${WeldQuote.maxCrew}. Ostatnia poprawna liczba osób: ${q.crew}.',
+                        en: 'Enter 1–${WeldQuote.maxCrew}. Last valid crew size: ${q.crew}.')
+                    : null,
               ),
               onChanged: (v) {
                 final n = int.tryParse(v.trim());
-                if (n != null && n > 0) widget.onChanged(q.copyWith(crew: n));
+                final invalid = n == null || n < 1 || n > WeldQuote.maxCrew;
+                if (invalid != widget.invalidCrew) widget.onCrewError(invalid);
+                if (!invalid) widget.onChanged(q.copyWith(crew: n));
               },
             ),
           ],
@@ -664,9 +718,13 @@ class _DetailsTabState extends State<_DetailsTab>
               minLines: 2,
               maxLines: 6,
               textCapitalization: TextCapitalization.sentences,
-              decoration: _dec(context.tr(
-                  pl: 'Np. materiał powierza zamawiający, rusztowania po stronie klienta',
-                  en: 'E.g. material supplied by the client, scaffolding by the client')),
+              key: const ValueKey('quote-notes'),
+              decoration: _dec(context.tr(pl: 'Uwagi', en: 'Notes')).copyWith(
+                hintMaxLines: 3,
+                hintText: context.tr(
+                    pl: 'Np. materiał dostarcza klient',
+                    en: 'E.g. material supplied by the client'),
+              ),
               onChanged: (v) => widget.onChanged(q.copyWith(notes: v)),
             ),
           ],

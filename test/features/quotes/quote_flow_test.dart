@@ -13,6 +13,7 @@ import 'package:cut_list_app/database/db.dart';
 import 'package:cut_list_app/database/weld_quote_dao.dart';
 import 'package:cut_list_app/domain/quotes/quote_calculator.dart';
 import 'package:cut_list_app/domain/quotes/quote_process.dart';
+import 'package:cut_list_app/domain/quotes/quote_labels.dart';
 import 'package:cut_list_app/domain/quotes/weld_geometry.dart';
 import 'package:cut_list_app/domain/quotes/weld_quote.dart';
 import 'package:cut_list_app/features/quotes/quote_edit_page.dart';
@@ -77,6 +78,26 @@ WeldQuote _sample({String id = 'q1', String number = 'WYC/2026/001'}) =>
       updatedAt: DateTime(2026, 10, 1).millisecondsSinceEpoch,
     );
 
+const _smallJob = WeldQuote(
+  id: 'qa-short',
+  number: 'WYC/2026/017',
+  title: 'TIG 141',
+  crew: 2,
+  joints: [
+    QuoteJoint(
+      id: 'fillet',
+      kind: JointKind.plateFillet,
+      lengthM: 0.2,
+      count: 2,
+      throatMm: 3,
+      prepMinutes: 12,
+      scheme: WeldScheme.single(QuoteProcess.tig),
+    ),
+  ],
+  createdAt: 1797318000000,
+  updatedAt: 1797318000000,
+);
+
 class _FailedSave extends WeldQuoteDao {
   @override
   Future<WeldQuote> save(WeldQuote q) async => throw StateError('test');
@@ -84,6 +105,142 @@ class _FailedSave extends WeldQuoteDao {
 
 void main() {
   useTestDatabase();
+
+  testWidgets('edycja zachowuje 125 mm w polu długości w metrach',
+      (tester) async {
+    tester.view.physicalSize = const Size(780, 2600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final en in [false, true]) {
+      final item = _smallJob.joints.single.copyWith(lengthM: 0.125);
+      await tester.pumpWidget(AppLanguageScope(
+          controller:
+              AppLanguageController(en ? AppLanguage.en : AppLanguage.pl),
+          child: MaterialApp(
+              key: ValueKey(en),
+              home: QuoteJointPage(quote: _smallJob, joint: item))));
+      await tester.pumpAndSettle();
+      final field = find.widgetWithText(
+          TextField, en ? 'Length of one weld' : 'Długość jednej spoiny');
+      expect(tester.widget<TextField>(field).controller!.text,
+          en ? '0.125' : '0,125');
+    }
+  });
+
+  test('czas i długość w ofercie nie znikają przy małych wartościach', () {
+    expect(formatQuoteLeadTime(0, en: false), '—');
+    expect(formatQuoteLeadTime(0.0001, en: true), '< 1 min');
+    expect(formatQuoteLeadTime(0.25, en: false), '2 h');
+    expect(formatQuoteLeadTime(0.375, en: true), '3 h');
+    expect(formatQuoteLeadTime(1, en: false), '1 dzień roboczy');
+    expect(formatQuoteLeadTime(1.5, en: true), '1.5 working days');
+    expect(formatQuoteLeadTime(2, en: false), '2 dni robocze');
+    final joint = _smallJob.joints.single.copyWith(lengthM: 0.125);
+    expect(jointSizeLabel(joint, en: false), 'a = 3 mm, 0,125 m');
+    expect(jointSizeLabel(joint, en: true), 'a = 3 mm, 0.125 m');
+  });
+
+  testWidgets('notatka sama wystarczy do zapisania szkicu oferty',
+      (tester) async {
+    tester.view.physicalSize = const Size(780, 2600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await (await AppDatabase.get()).delete('weld_quotes');
+    });
+    final draft = _smallJob.copyWith(title: '', joints: const []);
+    await tester.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(
+            home: QuoteEditPage(
+          quote: draft,
+          settings: const QuoteSettings(),
+          initialTab: 0,
+          isNew: true,
+        ))));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('quote-notes')),
+        'Materiał po stronie klienta');
+    await tester.pump(const Duration(seconds: 1));
+    await _settle(tester);
+    final rows = (await tester.runAsync(() => WeldQuoteDao().listAll()))!;
+    expect(rows.single.notes, 'Materiał po stronie klienta');
+    expect(rows.single.joints, isEmpty);
+  });
+
+  test('krótkie zlecenie ma czas w minutach w obu językach, cena bez zmian',
+      () {
+    final r = computeQuote(_smallJob);
+    // 2 × (12 min + pole a² z 10% wypukłości × długość × gęstość /
+    // wydajność / udział czasu jarzenia). Dwie osoby pracują równolegle.
+    const kg = 3 * 3 * 1.1 * 200 * 7.85e-6;
+    const h = 2 * (12 / 60 + kg / 0.5 / 0.35);
+    expect(r.labourHours, closeTo(h, 1e-10));
+    // Labour 15.99 + 30.00, argon 1.29, energy 0.13, filler rate 0.
+    expect(r.directGrosze, 4741);
+    expect(r.netGrosze, 5997);
+    expect(r.grossGrosze, 7376);
+    expect(r.workingDays, closeTo(h / 16, 1e-10));
+    expect(computeQuote(_smallJob.copyWith(crew: 1)).netGrosze, r.netGrosze);
+    for (final en in [false, true]) {
+      final text = buildQuoteShareText(
+          quote: _smallJob, result: r, settings: const QuoteSettings(), en: en);
+      expect(text, contains('17 min'));
+      expect(text, contains(en ? '3 mm, 0.2 m · TIG' : '3 mm, 0,2 m · TIG'));
+      expect(text, isNot(contains('TIG + MMA')));
+      expect(text, contains(formatPln(r.grossGrosze, english: en)));
+    }
+  });
+
+  testWidgets('błędna liczebność brygady nie trafia do bazy ani do oferty',
+      (tester) async {
+    tester.view.physicalSize = const Size(780, 2600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await (await AppDatabase.get()).delete('weld_quotes');
+      await WeldQuoteDao().save(_smallJob);
+    });
+    await tester.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: const MaterialApp(
+            home: QuoteEditPage(
+          quote: _smallJob,
+          settings: QuoteSettings(),
+          initialTab: 0,
+        ))));
+    await tester.pumpAndSettle();
+    final crew = find.widgetWithText(TextField, 'Osób w brygadzie');
+    for (final invalid in ['0', '', '100']) {
+      await tester.enterText(crew, invalid);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('1–99'), findsWidgets);
+    }
+    await tester.tap(find.byKey(const ValueKey('quote-total-bar')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('share-text')), findsNothing);
+    await tester.tap(find.text('Popraw liczbę osób'));
+    await tester.pumpAndSettle();
+    await tester.enterText(crew, '1');
+    await tester.pump(const Duration(seconds: 1));
+    await _settle(tester);
+    final rows = (await tester.runAsync(() => WeldQuoteDao().listAll()))!;
+    expect(rows.single.crew, 1);
+    expect(computeQuote(rows.single).grossGrosze,
+        computeQuote(_smallJob).grossGrosze);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(
+            home: QuoteEditPage(
+          quote: rows.single,
+          settings: const QuoteSettings(),
+          initialTab: 3,
+        ))));
+    await tester.pumpAndSettle();
+    expect(find.text('35 min'), findsOneWidget);
+    expect(find.byKey(const ValueKey('share-text')), findsOneWidget);
+  });
 
   testWidgets('Zużycie i lista zakupów na 320 dp z tekstem 150%',
       (tester) async {
@@ -372,8 +529,8 @@ void main() {
           contains(en
               ? 'Additional item — 0.125 h'
               : 'Pozycja dodatkowa — 0,125 h'));
-      expect(text, contains(formatPln(101)));
-      expect(text, contains(formatPln(124)));
+      expect(text, contains(formatPln(101, english: en)));
+      expect(text, contains(formatPln(124, english: en)));
     }
   });
 

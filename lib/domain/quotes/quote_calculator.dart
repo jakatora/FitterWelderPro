@@ -602,11 +602,11 @@ String formatPln(int grosze, {bool withUnit = true, bool english = false}) {
 
 /// Liczba z przecinkiem dziesiętnym i [decimals] miejscami, bez zbędnych
 /// zer: 1.50 → „1,5", 2.0 → „2".
-String formatQty(double v, {int decimals = 2}) {
+String formatQty(double v, {int decimals = 2, bool english = false}) {
   if (!v.isFinite) return '—';
   var s = v.toStringAsFixed(decimals);
   if (s.contains('.')) s = s.replaceFirst(RegExp(r'\.?0+$'), '');
-  return s.replaceAll('.', ',');
+  return english ? s : s.replaceAll('.', ',');
 }
 
 /// Wpisana ilość lub stawka — zapis bez zmiany dokładności przy edycji.

@@ -74,9 +74,17 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
       widget.quote.material == QuoteMaterial.stainless ||
       widget.quote.material == QuoteMaterial.duplex;
 
+  bool _initialized = false;
+
+  String _input(double? value) => value == null
+      ? ''
+      : formatQuoteInput(value, en: context.language == AppLanguage.en);
+
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialized) return;
+    _initialized = true;
     _j = widget.joint ??
         QuoteJoint(
           id: const Uuid().v4(),
@@ -85,18 +93,18 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
               ? WeldPosition.pa
               : WeldPosition.pf,
         );
-    _od = TextEditingController(text: numText(_j.odMm > 0 ? _j.odMm : null));
+    _od = TextEditingController(text: _input(_j.odMm > 0 ? _j.odMm : null));
     _wall =
-        TextEditingController(text: numText(_j.wallMm > 0 ? _j.wallMm : null));
+        TextEditingController(text: _input(_j.wallMm > 0 ? _j.wallMm : null));
     _throat = TextEditingController(
-        text: numText(_j.throatMm > 0 ? _j.throatMm : null));
+        text: _input(_j.throatMm > 0 ? _j.throatMm : null));
     _length = TextEditingController(
-        text: numText(_j.lengthM > 0 ? _j.lengthM : null));
+        text: _input(_j.lengthM > 0 ? _j.lengthM : null));
     _count = TextEditingController(text: '${_j.count}');
-    _angle = TextEditingController(text: numText(_j.angleDeg));
-    _rootFace = TextEditingController(text: numText(_j.rootFaceMm));
-    _gap = TextEditingController(text: numText(_j.gapMm));
-    _prep = TextEditingController(text: numText(_j.prepMinutes, decimals: 0));
+    _angle = TextEditingController(text: _input(_j.angleDeg));
+    _rootFace = TextEditingController(text: _input(_j.rootFaceMm));
+    _gap = TextEditingController(text: _input(_j.gapMm));
+    _prep = TextEditingController(text: _input(_j.prepMinutes));
     _label = TextEditingController(text: _j.label);
     // Rozpoznaj DN / Sch zapisanej pozycji, żeby lista pokazała wybór.
     final row = _rowForOd(_j.odMm);
@@ -148,8 +156,8 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
 
   void _update(QuoteJoint j) => setState(() => _j = j);
 
-  void _setText(TextEditingController c, double? v, {int decimals = 2}) {
-    c.text = numText(v, decimals: decimals);
+  void _setText(TextEditingController c, double? v) {
+    c.text = _input(v);
   }
 
   String _sizeLabel() {
@@ -604,10 +612,7 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
                   onChanged: (t) =>
                       _update(_j.copyWith(count: int.tryParse(t.trim()) ?? 0)),
                   decoration: InputDecoration(
-                    labelText: _j.kind.hasLength
-                        ? context.tr(pl: 'Liczba spoin', en: 'Number of welds')
-                        : context.tr(
-                            pl: 'Liczba spoin (szt.)', en: 'Number of welds'),
+                    labelText: context.tr(pl: 'Liczba spoin', en: 'Welds'),
                     isDense: true,
                     border: const OutlineInputBorder(),
                   ),
@@ -632,7 +637,24 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
               for (final p in WeldPosition.values)
                 ChoiceChip(
                   key: ValueKey('pos-${p.code}'),
-                  label: Text(en ? p.labelEn : p.labelPl),
+                  // Account for the check mark during layout, including
+                  // when large text wraps onto a second line.
+                  showCheckmark: false,
+                  label: Text.rich(
+                    TextSpan(children: [
+                      if (_j.position == p)
+                        const WidgetSpan(
+                          alignment: PlaceholderAlignment.middle,
+                          child: Padding(
+                            padding: EdgeInsets.only(right: 4),
+                            child: Icon(Icons.check, size: 16),
+                          ),
+                        ),
+                      TextSpan(text: en ? p.labelEn : p.labelPl),
+                    ]),
+                    softWrap: true,
+                    maxLines: 4,
+                  ),
                   selected: _j.position == p,
                   onSelected: (_) => _update(_j.copyWith(position: p)),
                 ),
@@ -641,8 +663,8 @@ class _QuoteJointPageState extends State<QuoteJointPage> {
           const SizedBox(height: 4),
           Text(
             context.tr(
-                pl: 'Pozycja wydłuża czas spawania: ×${numText(_j.position.factor)}.',
-                en: 'Position stretches the welding time: ×${numText(_j.position.factor)}.'),
+                pl: 'Współczynnik czasu spawania dla pozycji ×${formatQty(_j.position.factor)}',
+                en: 'Welding time factor for this position ×${formatQty(_j.position.factor, english: true)}'),
             style: TextStyle(fontSize: 11.5, color: context.calcTextMut),
           ),
         ],

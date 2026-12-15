@@ -243,9 +243,9 @@ class QuoteSummaryTab extends StatelessWidget {
                 ]),
             subtitle: Text(
               '${context.tr(pl: 'potrzeba', en: 'needed')} '
-              '${formatQty(i.needed)} ${i.inKg ? 'kg' : 'm³'}'
+              '${formatQty(i.needed, english: en)} ${i.inKg ? 'kg' : 'm³'}'
               ' · ${context.tr(pl: 'z zapasem', en: 'with reserve')} '
-              '${formatQty(i.withReserve)} ${i.inKg ? 'kg' : 'm³'}',
+              '${formatQty(i.withReserve, english: en)} ${i.inKg ? 'kg' : 'm³'}',
               style: TextStyle(fontSize: 12, color: context.calcTextMut),
             ),
           ),
@@ -352,6 +352,9 @@ class QuoteSummaryTab extends StatelessWidget {
     String cylinders(double m3) => m3 <= 0
         ? ''
         : ' · ${(m3 / cyl - 1e-9).ceil()} ${context.tr(pl: 'butl.', en: 'cyl.')}';
+
+    String qty(double value, {int decimals = 2}) =>
+        formatQty(value, decimals: decimals, english: en);
 
     return ListView(
       padding: EdgeInsets.fromLTRB(
@@ -460,18 +463,18 @@ class QuoteSummaryTab extends StatelessWidget {
                   grosze: r.costOf(k),
                   hint: switch (k) {
                     QuoteCostKind.weldLabour =>
-                      '${formatQty(r.weldHours, decimals: 1)} h × ${formatQty(quote.rates.welderRate)} zł/h',
+                      '${qty(r.weldHours, decimals: 1)} h × ${qty(quote.rates.welderRate)} zł/h',
                     QuoteCostKind.prepLabour =>
-                      '${formatQty(r.prepHours, decimals: 1)} h × ${formatQty(quote.rates.fitterRate)} zł/h',
+                      '${qty(r.prepHours, decimals: 1)} h × ${qty(quote.rates.fitterRate)} zł/h',
                     QuoteCostKind.filler => r.byProcess.entries
                         .map((e) =>
-                            '${e.key.code} ${formatQty(e.value.fillerKg, decimals: 2)} kg')
+                            '${e.key.code} ${qty(e.value.fillerKg, decimals: 2)} kg')
                         .join(' · '),
                     QuoteCostKind.ndt => r.ndtJoints.entries
                         .map((e) => '${e.key.code} ${e.value}')
                         .join(' · '),
                     QuoteCostKind.energy =>
-                      '${formatQty(r.energyKWh, decimals: 1)} kWh',
+                      '${qty(r.energyKWh, decimals: 1)} kWh',
                     _ => null,
                   },
                 ),
@@ -488,14 +491,14 @@ class QuoteSummaryTab extends StatelessWidget {
                 alignAmountEnd: true,
                 adaptToDark: true,
                 label:
-                    '${context.tr(pl: 'Koszty ogólne', en: 'Overhead')} ${formatQty(quote.rates.overheadPct)}%',
+                    '${context.tr(pl: 'Koszty ogólne', en: 'Overhead')} ${qty(quote.rates.overheadPct)}%',
                 grosze: r.overheadGrosze),
             MoneyRow(
                 english: en,
                 alignAmountEnd: true,
                 adaptToDark: true,
                 label:
-                    '${context.tr(pl: 'Zysk', en: 'Profit')} ${formatQty(quote.rates.marginPct)}%',
+                    '${context.tr(pl: 'Zysk', en: 'Profit')} ${qty(quote.rates.marginPct)}%',
                 grosze: r.marginGrosze),
           ],
         ),
@@ -511,16 +514,17 @@ class QuoteSummaryTab extends StatelessWidget {
                   adaptToDark: true,
                   icon: Icons.schedule,
                   label: context.tr(pl: 'Roboczogodziny', en: 'Man-hours'),
-                  value: '${formatQty(r.labourHours, decimals: 1)} h',
+                  value: '${qty(r.labourHours, decimals: 1)} h',
                   sub: context.tr(
-                      pl: 'spaw. ${formatQty(r.weldHours, decimals: 1)} · przyg. ${formatQty(r.prepHours, decimals: 1)}',
-                      en: 'weld ${formatQty(r.weldHours, decimals: 1)} · prep ${formatQty(r.prepHours, decimals: 1)}'),
+                      pl: 'spaw. ${qty(r.weldHours, decimals: 1)} · przyg. ${qty(r.prepHours, decimals: 1)}',
+                      en: 'weld ${qty(r.weldHours, decimals: 1)} · prep ${qty(r.prepHours, decimals: 1)}'),
                 ),
                 FactTile(
                   adaptToDark: true,
                   icon: Icons.calendar_today_outlined,
-                  label: context.tr(pl: 'Dni robocze', en: 'Working days'),
-                  value: formatQty(r.workingDays, decimals: 1),
+                  label: context.tr(
+                      pl: 'Szacowany czas realizacji', en: 'Estimated lead time'),
+                  value: formatQuoteLeadTime(r.workingDays, en: en),
                   sub: context.tr(
                       pl: '${quote.crew} os. × 8 h',
                       en: 'crew ${quote.crew} × 8 h'),
@@ -529,17 +533,17 @@ class QuoteSummaryTab extends StatelessWidget {
                   adaptToDark: true,
                   icon: Icons.scale_outlined,
                   label: context.tr(pl: 'Stopiwo', en: 'Weld metal'),
-                  value: '${formatQty(r.depositedKg, decimals: 2)} kg',
+                  value: '${qty(r.depositedKg, decimals: 2)} kg',
                   sub: context.tr(
-                      pl: 'spoiwo ${formatQty(r.fillerKg, decimals: 2)} kg',
-                      en: 'filler ${formatQty(r.fillerKg, decimals: 2)} kg'),
+                      pl: 'spoiwo ${qty(r.fillerKg, decimals: 2)} kg',
+                      en: 'filler ${qty(r.fillerKg, decimals: 2)} kg'),
                 ),
                 FactTile(
                   adaptToDark: true,
                   icon: Icons.bolt_outlined,
                   label: context.tr(pl: 'Czas łuku', en: 'Arc time'),
                   value: formatHours(r.arcHours),
-                  sub: '${formatQty(r.energyKWh, decimals: 1)} kWh',
+                  sub: '${qty(r.energyKWh, decimals: 1)} kWh',
                 ),
                 if (r.shieldGasM3(QuoteGasKind.argon) > 0)
                   FactTile(
@@ -547,7 +551,7 @@ class QuoteSummaryTab extends StatelessWidget {
                     icon: Icons.propane_tank_outlined,
                     label: context.tr(pl: 'Argon', en: 'Argon'),
                     value:
-                        '${formatQty(r.shieldGasM3(QuoteGasKind.argon), decimals: 2)} m³',
+                        '${qty(r.shieldGasM3(QuoteGasKind.argon), decimals: 2)} m³',
                     sub: cylinders(r.shieldGasM3(QuoteGasKind.argon))
                         .replaceFirst(' · ', ''),
                   ),
@@ -557,7 +561,7 @@ class QuoteSummaryTab extends StatelessWidget {
                     icon: Icons.propane_tank_outlined,
                     label: context.tr(pl: 'Mieszanka', en: 'Gas mix'),
                     value:
-                        '${formatQty(r.shieldGasM3(QuoteGasKind.mix), decimals: 2)} m³',
+                        '${qty(r.shieldGasM3(QuoteGasKind.mix), decimals: 2)} m³',
                     sub: cylinders(r.shieldGasM3(QuoteGasKind.mix))
                         .replaceFirst(' · ', ''),
                   ),
@@ -566,7 +570,7 @@ class QuoteSummaryTab extends StatelessWidget {
                     adaptToDark: true,
                     icon: Icons.air,
                     label: context.tr(pl: 'Gaz formujący', en: 'Purge gas'),
-                    value: '${formatQty(r.purgeM3, decimals: 2)} m³',
+                    value: '${qty(r.purgeM3, decimals: 2)} m³',
                     sub: cylinders(r.purgeM3).replaceFirst(' · ', ''),
                   ),
                 if (r.fluxKg > 0)
@@ -574,7 +578,7 @@ class QuoteSummaryTab extends StatelessWidget {
                     adaptToDark: true,
                     icon: Icons.grain,
                     label: context.tr(pl: 'Topnik', en: 'Flux'),
-                    value: '${formatQty(r.fluxKg, decimals: 1)} kg',
+                    value: '${qty(r.fluxKg, decimals: 1)} kg',
                   ),
               ],
             ),
@@ -583,9 +587,9 @@ class QuoteSummaryTab extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
-                  '${e.key.label}: ${context.tr(pl: 'spoiwo', en: 'filler')} ${formatQty(e.value.fillerKg, decimals: 2)} kg · '
+                  '${e.key.label}: ${context.tr(pl: 'spoiwo', en: 'filler')} ${qty(e.value.fillerKg, decimals: 2)} kg · '
                   '${context.tr(pl: 'łuk', en: 'arc')} ${formatHours(e.value.arcHours)}'
-                  '${e.value.shieldGasL > 0 ? ' · ${context.tr(pl: 'gaz', en: 'gas')} ${formatQty(e.value.shieldGasL / 1000, decimals: 2)} m³' : ''}',
+                  '${e.value.shieldGasL > 0 ? ' · ${context.tr(pl: 'gaz', en: 'gas')} ${qty(e.value.shieldGasL / 1000, decimals: 2)} m³' : ''}',
                   style: TextStyle(fontSize: 12, color: context.calcTextSec),
                 ),
               ),
@@ -614,8 +618,8 @@ class QuoteSummaryTab extends StatelessWidget {
                 alignAmountEnd: true,
                 adaptToDark: true,
                 label: context.tr(
-                    pl: 'Na cal-średnicę (${r.diApprox ? '≈ ' : ''}${formatQty(r.diameterInches, decimals: 1)} DI)',
-                    en: 'Per dia-inch (${r.diApprox ? '≈ ' : ''}${formatQty(r.diameterInches, decimals: 1)} DI)'),
+                    pl: 'Na cal-średnicę (${r.diApprox ? '≈ ' : ''}${qty(r.diameterInches, decimals: 1)} DI)',
+                    en: 'Per dia-inch (${r.diApprox ? '≈ ' : ''}${qty(r.diameterInches, decimals: 1)} DI)'),
                 grosze: r.netPerDiGrosze,
                 hint: r.diApprox
                     ? context.tr(
@@ -629,8 +633,8 @@ class QuoteSummaryTab extends StatelessWidget {
                   alignAmountEnd: true,
                   adaptToDark: true,
                   label: context.tr(
-                      pl: 'Na metr spoiny (${formatQty(r.weldLengthM, decimals: 1)} m)',
-                      en: 'Per metre of weld (${formatQty(r.weldLengthM, decimals: 1)} m)'),
+                      pl: 'Na metr spoiny (${qty(r.weldLengthM, decimals: 1)} m)',
+                      en: 'Per metre of weld (${qty(r.weldLengthM, decimals: 1)} m)'),
                   grosze: r.netPerMetreGrosze),
             if (r.marketNetGrosze > 0) ...[
               const Divider(height: 18),
@@ -639,8 +643,8 @@ class QuoteSummaryTab extends StatelessWidget {
                 alignAmountEnd: true,
                 adaptToDark: true,
                 label: context.tr(
-                    pl: 'Wg stawki rynkowej ${formatQty(quote.rates.marketDiRate)} zł/DI',
-                    en: 'At market rate ${formatQty(quote.rates.marketDiRate)} zł/DI'),
+                    pl: 'Wg stawki rynkowej ${qty(quote.rates.marketDiRate)} zł/DI',
+                    en: 'At market rate ${qty(quote.rates.marketDiRate)} zł/DI'),
                 grosze: r.marketNetGrosze,
               ),
               Text(
@@ -729,12 +733,12 @@ class QuoteSummaryTab extends StatelessWidget {
     if (diff > 0) {
       return context.tr(
           pl: 'Twoja wycena jest o ${formatPln(diff)} ($pct%) wyższa niż rynek.',
-          en: 'Your quote is ${formatPln(diff)} ($pct%) above the market.');
+          en: 'Your quote is ${formatPln(diff, english: true)} ($pct%) above the market.');
     }
     return context.tr(
         pl: 'Twoja wycena jest o ${formatPln(-diff)} (${-pct}%) niższa niż rynek — '
             'sprawdź, czy nie zostawiasz pieniędzy na stole.',
-        en: 'Your quote is ${formatPln(-diff)} (${-pct}%) below the market — '
+        en: 'Your quote is ${formatPln(-diff, english: true)} (${-pct}%) below the market — '
             'check you are not leaving money on the table.');
   }
 }

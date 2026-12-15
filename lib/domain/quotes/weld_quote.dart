@@ -780,6 +780,8 @@ class WeldQuote {
   /// Liczba spawaczy w brygadzie — tylko do czasu realizacji w dniach.
   final int crew;
 
+  static const maxCrew = 99;
+
   final QuoteRounding rounding;
   final QuoteStatus status;
   final QuoteRates rates;
@@ -933,7 +935,7 @@ class WeldQuote {
       site: QuoteSite.fromCode(_strOrNull(data['site'])),
       purge: data['purge'] == true,
       crew: (data['crew'] is num)
-          ? (data['crew'] as num).toInt().clamp(1, 99)
+          ? (data['crew'] as num).toInt().clamp(1, maxCrew)
           : 1,
       rates: QuoteRates.fromJson(data['rates']),
       joints: joints,

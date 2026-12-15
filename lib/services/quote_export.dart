@@ -66,7 +66,7 @@ String buildQuoteShareText({
   }
   b.writeln();
   for (final j in result.joints.where((j) => j.isValid)) {
-    b.writeln('• ${j.joint.count} × ${jointTitle(j.joint, en: en)}');
+    b.writeln('• ${j.joint.count} × ${jointTitle(j.joint, en: en)} · ${j.scheme.label}');
   }
   for (final e in quote.extras) {
     final label = e.description.trim().isEmpty
@@ -75,17 +75,16 @@ String buildQuoteShareText({
     b.writeln('• $label — ${formatQuoteInput(e.quantity, en: en)} ${e.unit}');
   }
   b.writeln();
-  b.writeln('${en ? 'Net' : 'Netto'}: ${formatPln(result.netGrosze)}');
+  b.writeln('${en ? 'Net' : 'Netto'}: ${formatPln(result.netGrosze, english: en)}');
   if (quote.rates.vat.rate > 0) {
-    b.writeln('VAT ${quote.rates.vat.label}: ${formatPln(result.vatGrosze)}');
-    b.writeln('${en ? 'Gross' : 'Brutto'}: ${formatPln(result.grossGrosze)}');
+    b.writeln('VAT ${quote.rates.vat.label}: ${formatPln(result.vatGrosze, english: en)}');
+    b.writeln('${en ? 'Gross' : 'Brutto'}: ${formatPln(result.grossGrosze, english: en)}');
   } else {
     b.writeln('VAT: ${quote.rates.vat.label}');
   }
   if (result.workingDays > 0) {
-    b.writeln(en
-        ? 'Lead time: ~${formatQty(result.workingDays, decimals: 1)} working days'
-        : 'Czas realizacji: ~${formatQty(result.workingDays, decimals: 1)} dni roboczych');
+    final time = formatQuoteLeadTime(result.workingDays, en: en);
+    b.writeln(en ? 'Estimated lead time: $time' : 'Szacowany czas realizacji: $time');
   }
   b.writeln(en
       ? 'Valid for ${quote.validityDays} days.'
@@ -166,6 +165,8 @@ class QuoteExport {
           base: font, bold: bold, italic: font, boldItalic: bold),
     );
     String t(String pl, String eng) => en ? eng : pl;
+    String qty(double v, {int decimals = 2}) =>
+        formatQty(v, decimals: decimals, english: en);
     final c = settings.company;
     // Data oferty = dzień wystawienia (wygenerowania PDF), nie założenia
     // wyceny — poprawiona i wysłana po 20 dniach oferta nie może być
@@ -173,6 +174,7 @@ class QuoteExport {
     final created = generatedAt;
     final validUntil = DateTime(created.year, created.month, created.day + quote.validityDays);
     final valid = result.joints.where((j) => j.isValid).toList();
+    final methods = valid.map((row) => row.scheme.label).toSet();
 
     pw.TextStyle st(double size, {bool b = false, PdfColor? color}) =>
         pw.TextStyle(
@@ -195,7 +197,7 @@ class QuoteExport {
             pw.Expanded(
                 child: pw.Text(label,
                     style: st(strong ? 10 : 8.5, b: strong, color: color))),
-            pw.Text(formatPln(grosze),
+            pw.Text(formatPln(grosze, english: en),
                 style: st(strong ? 10.5 : 8.5, b: strong, color: color)),
           ]),
         );
@@ -294,9 +296,9 @@ class QuoteExport {
             cell(r.joint.position.code),
             cell('${r.joint.count}', align: pw.TextAlign.right),
             if (internal) ...[
-              cell(formatQty(r.depositedKg, decimals: 2),
+              cell(qty(r.depositedKg, decimals: 2),
                   align: pw.TextAlign.right),
-              cell(formatQty(r.weldHours + r.prepHours, decimals: 1),
+              cell(qty(r.weldHours + r.prepHours, decimals: 1),
                   align: pw.TextAlign.right),
             ],
           ]),
@@ -327,10 +329,10 @@ class QuoteExport {
           moneyRow(
               t('Koszty bezpośrednie', 'Direct costs'), result.directGrosze),
           moneyRow(
-              '${t('Koszty ogólne', 'Overhead')} ${formatQty(quote.rates.overheadPct)}%',
+              '${t('Koszty ogólne', 'Overhead')} ${qty(quote.rates.overheadPct)}%',
               result.overheadGrosze),
           moneyRow(
-              '${t('Zysk', 'Profit')} ${formatQty(quote.rates.marginPct)}%',
+              '${t('Zysk', 'Profit')} ${qty(quote.rates.marginPct)}%',
               result.marginGrosze),
           if (result.passThroughGrosze != 0)
             moneyRow(t('Pozycje bez narzutu', 'Pass-through items'),
@@ -357,58 +359,58 @@ class QuoteExport {
       if (result.workingDays > 0)
         (
           t('Szacowany czas realizacji', 'Estimated lead time'),
-          t('${formatQty(result.workingDays, decimals: 1)} dni roboczych (${quote.crew} os.)',
-              '${formatQty(result.workingDays, decimals: 1)} working days (crew of ${quote.crew})')
+          '${formatQuoteLeadTime(result.workingDays, en: en)} '
+              '${t("(${quote.crew} os.)", "(crew of ${quote.crew})")}'
         ),
       if (!internal && result.weldCount > 0)
         (t('Liczba spoin', 'Number of welds'), '${result.weldCount}'),
       if (internal) ...[
         (
           t('Roboczogodziny', 'Man-hours'),
-          '${formatQty(result.labourHours, decimals: 1)} h  (${t('spawanie', 'welding')} ${formatQty(result.weldHours, decimals: 1)} h, ${t('przygotowanie', 'prep')} ${formatQty(result.prepHours, decimals: 1)} h)'
+          '${qty(result.labourHours, decimals: 1)} h  (${t('spawanie', 'welding')} ${qty(result.weldHours, decimals: 1)} h, ${t('przygotowanie', 'prep')} ${qty(result.prepHours, decimals: 1)} h)'
         ),
         (
           t('Czas łuku', 'Arc time'),
-          '${formatQty(result.arcHours, decimals: 2)} h'
+          '${qty(result.arcHours, decimals: 2)} h'
         ),
         (
           t('Stopiwo / spoiwo', 'Deposit / filler'),
-          '${formatQty(result.depositedKg, decimals: 2)} kg / ${formatQty(result.fillerKg, decimals: 2)} kg'
+          '${qty(result.depositedKg, decimals: 2)} kg / ${qty(result.fillerKg, decimals: 2)} kg'
         ),
         for (final e in result.byProcess.entries)
           (
             '  ${e.key.label}',
-            '${t('spoiwo', 'filler')} ${formatQty(e.value.fillerKg, decimals: 2)} kg · ${t('łuk', 'arc')} ${formatQty(e.value.arcHours, decimals: 2)} h'
-                '${e.value.shieldGasL > 0 ? ' · ${t('gaz', 'gas')} ${formatQty(e.value.shieldGasL / 1000, decimals: 2)} m³' : ''}'
+            '${t('spoiwo', 'filler')} ${qty(e.value.fillerKg, decimals: 2)} kg · ${t('łuk', 'arc')} ${qty(e.value.arcHours, decimals: 2)} h'
+                '${e.value.shieldGasL > 0 ? ' · ${t('gaz', 'gas')} ${qty(e.value.shieldGasL / 1000, decimals: 2)} m³' : ''}'
           ),
         if (result.purgeL > 0)
           (
             t('Gaz formujący', 'Purge gas'),
-            '${formatQty(result.purgeM3, decimals: 2)} m³'
+            '${qty(result.purgeM3, decimals: 2)} m³'
           ),
         (
           t('Energia', 'Energy'),
-          '${formatQty(result.energyKWh, decimals: 1)} kWh'
+          '${qty(result.energyKWh, decimals: 1)} kWh'
         ),
         if (result.diameterInches > 0) ...[
           (
             t('Cale-średnice', 'Diameter-inches'),
-            '${result.diApprox ? '≈ ' : ''}${formatQty(result.diameterInches, decimals: 1)} DI'
+            '${result.diApprox ? '≈ ' : ''}${qty(result.diameterInches, decimals: 1)} DI'
           ),
           (
             t('Netto na cal-średnicę', 'Net per dia-inch'),
-            formatPln(result.netPerDiGrosze)
+            formatPln(result.netPerDiGrosze, english: en)
           ),
         ],
         if (result.weldCount > 0)
           (
             t('Netto na spoinę', 'Net per weld'),
-            formatPln(result.netPerWeldGrosze)
+            formatPln(result.netPerWeldGrosze, english: en)
           ),
         if (result.marketNetGrosze > 0)
           (
             t('Wg stawki rynkowej DI', 'At market DI rate'),
-            '${formatPln(result.marketNetGrosze)} (${formatQty(quote.rates.marketDiRate)} zł/DI)'
+            '${formatPln(result.marketNetGrosze, english: en)} (${qty(quote.rates.marketDiRate)} zł/DI)'
           ),
       ],
     ];
@@ -422,19 +424,19 @@ class QuoteExport {
               pw.SizedBox(height: 3),
               pw.Text(
                 '${t('Materiał', 'Material')}: ${en ? quote.material.labelEn : quote.material.labelPl}'
-                ' · ${t('warunki', 'conditions')}: ${en ? quote.site.labelEn : quote.site.labelPl} (×${formatQty(quote.site.factor)})'
+                ' · ${t('warunki', 'conditions')}: ${en ? quote.site.labelEn : quote.site.labelPl} (×${qty(quote.site.factor)})'
                 ' · ${t('formowanie grani', 'root purge')}: ${quote.purge ? t('tak', 'yes') : t('nie', 'no')}'
-                ' · ${t('stawki', 'rates')}: ${t('spawacz', 'welder')} ${formatQty(quote.rates.welderRate)} zł/h, ${t('monter', 'fitter')} ${formatQty(quote.rates.fitterRate)} zł/h',
+                ' · ${t('stawki', 'rates')}: ${t('spawacz', 'welder')} ${qty(quote.rates.welderRate)} zł/h, ${t('monter', 'fitter')} ${qty(quote.rates.fitterRate)} zł/h',
                 style: st(7.5, color: _kInkMuted),
               ),
               for (final p in {
                 for (final r in valid) ...r.scheme.processes,
               })
                 pw.Text(
-                  '${p.label}: ${formatQty(quote.rates.profileOf(p).depositionKgH)} kg/h, '
-                  '${t('uzysk', 'efficiency')} ${formatQty(quote.rates.profileOf(p).efficiency * 100, decimals: 0)}%, '
-                  '${t('jarzenie łuku', 'arc duty')} ${formatQty(quote.rates.profileOf(p).dutyCycle * 100, decimals: 0)}%, '
-                  '${t('spoiwo', 'filler')} ${formatQty(quote.rates.fillerPriceOf(p))} zł/kg',
+                  '${p.label}: ${qty(quote.rates.profileOf(p).depositionKgH)} kg/h, '
+                  '${t('uzysk', 'efficiency')} ${qty(quote.rates.profileOf(p).efficiency * 100, decimals: 0)}%, '
+                  '${t('jarzenie łuku', 'arc duty')} ${qty(quote.rates.profileOf(p).dutyCycle * 100, decimals: 0)}%, '
+                  '${t('spoiwo', 'filler')} ${qty(quote.rates.fillerPriceOf(p))} zł/kg',
                   style: st(7.5, color: _kInkMuted),
                 ),
             ],
@@ -499,8 +501,12 @@ class QuoteExport {
                 pw.Text(
                     '${t('Materiał', 'Material')}: ${en ? quote.material.labelEn : quote.material.labelPl}',
                     style: st(8)),
-                pw.Text('${t('Metoda', 'Method')}: ${quote.scheme.label}',
-                    style: st(8)),
+                if (methods.length == 1)
+                  pw.Text('${t('Metoda', 'Method')}: ${methods.single}',
+                      style: st(8))
+                else if (methods.isNotEmpty)
+                  pw.Text(t('Metody wg pozycji', 'Methods by item'),
+                      style: st(8)),
               ],
             ),
           ],

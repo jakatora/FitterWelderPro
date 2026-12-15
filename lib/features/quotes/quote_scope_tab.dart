@@ -152,7 +152,12 @@ class QuoteScopeTab extends StatelessWidget {
                   child: Text(
                     [
                       en ? quote.material.labelEn : quote.material.labelPl,
-                      quote.scheme.label,
+                      if (result.joints.any((r) => r.scheme != quote.scheme))
+                        context.tr(
+                            pl: 'Domyślnie ${quote.scheme.label}',
+                            en: 'Default ${quote.scheme.label}')
+                      else
+                        quote.scheme.label,
                       en ? quote.site.labelEn : quote.site.labelPl,
                       if (quote.purge)
                         context.tr(pl: 'formowanie', en: 'purge'),
@@ -161,6 +166,7 @@ class QuoteScopeTab extends StatelessWidget {
                         TextStyle(fontSize: 12.5, color: context.calcTextSec),
                   ),
                 ),
+                const SizedBox(width: 10),
                 Text(context.tr(pl: 'Zmień', en: 'Change'),
                     style: TextStyle(
                         color: context.calcArc, fontWeight: FontWeight.w700)),
@@ -255,7 +261,7 @@ class QuoteScopeTab extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                        formatPln(quote.rounding.cost(e.quantity, e.unitPrice)),
+                        formatPln(quote.rounding.cost(e.quantity, e.unitPrice), english: en),
                         style: const TextStyle(fontWeight: FontWeight.w700)),
                     IconButton(
                       tooltip: context.tr(pl: 'Usuń', en: 'Delete'),
@@ -366,8 +372,11 @@ class _JointCard extends StatelessWidget {
                           [
                             r.scheme.label,
                             joint.position.code,
-                            '${formatQty(r.depositedKg, decimals: 2)} kg',
-                            formatHours(r.weldHours + r.prepHours),
+                            '${formatQty(r.depositedKg, english: en)} kg',
+                            context.tr(
+                              pl: '${formatHours(r.weldHours + r.prepHours)} pracy',
+                              en: '${formatHours(r.weldHours + r.prepHours)} labour',
+                            ),
                           ].join('  ·  '),
                           style: TextStyle(
                               fontSize: 12, color: context.calcTextMut),
