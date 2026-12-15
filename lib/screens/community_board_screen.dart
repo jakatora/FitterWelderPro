@@ -520,7 +520,11 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
   Future<void> _action(ChatMessage m, String action) async {
     final tr = context.tr;
     final revision = _revision;
-    if (!_posts.contains(m)) return;
+    if (!_posts.contains(m) || !_visible(m)) return;
+    if (action == 'translate') {
+      await showMessageGlossary(context, m);
+      return;
+    }
     final label = switch (action) {
       'delete' => tr(
           pl: 'Usunąć wpis wraz z komentarzami?',
@@ -890,8 +894,15 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                                                   ? Icons.bookmark
                                                   : Icons.bookmark_border)),
                                           PopupMenuButton<String>(
+                                              key: ValueKey('board-actions-${m.id}'),
                                               onSelected: (v) => _action(m, v),
                                               itemBuilder: (_) => [
+                                                    if (m.text.trim().isNotEmpty)
+                                                      PopupMenuItem(
+                                                          value: 'translate',
+                                                          child: Text(tr(
+                                                              pl: 'Przetłumacz terminy',
+                                                              en: 'Translate terms'))),
                                                     if (m.mine == true)
                                                       PopupMenuItem(
                                                           value: 'delete',

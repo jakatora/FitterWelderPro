@@ -198,6 +198,9 @@ class ReportedMessages {
 
   bool get hasReports => _ids.isNotEmpty;
 
+  final _reports = StreamController<int>.broadcast();
+  Stream<int> get reports => _reports.stream;
+
   bool isReported(int messageId) => _ids.contains(messageId);
 
   Future<void> load() {
@@ -233,6 +236,7 @@ class ReportedMessages {
         await load();
         if (!_ids.contains(messageId)) {
           _ids.add(messageId);
+          _reports.add(messageId);
           _dirty = true;
         }
         if (!_dirty) return !_readFailed;

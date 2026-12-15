@@ -233,6 +233,12 @@ class GlossaryIndex {
 
   int get length => _entries.length;
 
+  // Message text stays on this device. Unlike free text search, recognition
+  // must not guess from substrings, process numbers or ambiguous abbreviations.
+  late final _messageForms = _MessageForms(_entries);
+
+  List<MessageTerm> recognize(String message) => _messageForms.match(message);
+
   static List<_Entry> _build(List<GlossaryTerm> terms) {
     final out = <_Entry>[];
     for (var i = 0; i < terms.length; i++) {
@@ -323,5 +329,123 @@ class GlossaryIndex {
       }
     }
     return best;
+  }
+}
+
+/// A literal excerpt with its original spelling and a dictionary entry.
+typedef MessageTerm = ({String source, GlossaryTerm term});
+
+class _MessageForms {
+  final _terms = <String, GlossaryTerm?>{};
+  final _maxWords = <String, int>{};
+  static final _token = RegExp(r'[\p{L}\p{M}\p{N}]+', unicode: true);
+  static final _private =
+      RegExp(r'\S+@\S+|(?:https?://|www\.)\S+', caseSensitive: false);
+  static final _dn = RegExp(r'^DN(?=\d+$)', caseSensitive: false);
+  static final _separator = RegExp(r'^[\p{Zs}\t&/\-‐‑–]+$', unicode: true);
+  static final _start = RegExp(r'(?:^|[.!?;\n\r])[ \t]*$');
+  static final _end = RegExp(r'^[ \t]*(?:$|[.!?;\n\r])');
+  static final _brackets = RegExp(r'\s+\([a-zA-Z&]{2,6}\)$');
+
+  static final _phraseSeparator = RegExp(r"^[\p{Zs}\t,.!?'’]+$", unicode: true);
+  static String _punctuation(String input) => input
+      .replaceFirst(RegExp(r'[.!?]+$'), '')
+      .replaceAll(RegExp(r"[^,.!?'’]"), '')
+      .replaceAll('’', "'");
+
+  _MessageForms(List<_Entry> entries) {
+    for (final entry in entries) {
+      final term = entry.term;
+      final code = term.code?.split(' · ').first;
+      final names = {
+        ...entry.forms,
+        if (code != null && !RegExp(r'^\d').hasMatch(code))
+          normalizeGlossary(code),
+        for (final lang in GlossaryLang.values)
+          normalizeGlossary(term.text(lang).replaceFirst(_brackets, '')),
+        if (term.isoLabel != null) normalizeGlossary(term.isoLabel!),
+      };
+      for (final name in names) {
+        if (name.length < 2 || !RegExp('[a-z]').hasMatch(name)) continue;
+        final parts = name.split(' ');
+        if ((_maxWords[parts.first] ?? 0) < parts.length) {
+          _maxWords[parts.first] = parts.length;
+        }
+        if (_terms.containsKey(name) && _terms[name] != term) {
+          _terms[name] = null;
+        } else {
+          _terms[name] = term;
+        }
+      }
+    }
+  }
+
+  List<MessageTerm> match(String message) {
+    // Replace URLs and email addresses without moving the offsets.
+    final clean =
+        message.replaceAllMapped(_private, (m) => ' ' * (m.end - m.start));
+    final words = _token.allMatches(clean).toList();
+    final folded = words.map((m) {
+      final value = m.group(0)!;
+      return _dn.hasMatch(value) ? 'dn' : normalizeGlossary(value);
+    }).toList();
+    final matches = <MessageTerm>[];
+    final seen = <String>{};
+    for (var i = 0; i < words.length; i++) {
+      final max = _maxWords[folded[i]] ?? 0;
+      final start = words[i].start;
+      var last = i - 1;
+      GlossaryTerm? best;
+      var name = '';
+      var phraseOnly = false;
+      for (var j = i; j < words.length && j < i + max; j++) {
+        final end = words[j].end;
+        if (j > i) {
+          final gap = message.substring(words[j - 1].end, words[j].start);
+          if (!_separator.hasMatch(gap) &&
+              !(name.startsWith('iso ') && gap.trim() == ':')) {
+            if (!_phraseSeparator.hasMatch(gap)) break;
+            phraseOnly = true;
+          }
+        }
+        name = j == i ? folded[j] : '$name ${folded[j]}';
+        final candidate = _terms[name];
+        if (candidate == null) continue;
+        final phrase = candidate.category == GlossaryCategory.phrase;
+        if (phraseOnly && !phrase) continue;
+        final raw = message.substring(start, end);
+        if (name.length == 2 && name != 'dn' && raw != raw.toUpperCase()) {
+          continue;
+        }
+        if (name == 'p id' && !raw.contains('&')) continue;
+        // Never translate part of a longer sentence as a complete request.
+        if (phrase) {
+          final left = message.substring(0, start);
+          final right = message.substring(end);
+          if (!_start.hasMatch(left) || !_end.hasMatch(right)) continue;
+          final question = right.trimLeft().startsWith('?');
+          final punctuation = _punctuation(raw);
+          if (!GlossaryLang.values.any((lang) {
+            final original = candidate.text(lang);
+            return normalizeGlossary(original) == name &&
+                _punctuation(original) == punctuation &&
+                (!question || original.endsWith('?'));
+          })) {
+            continue;
+          }
+        }
+        best = candidate;
+        last = j;
+      }
+      if (best != null) {
+        if (seen.add(best.id)) {
+          final end =
+              folded[i] == 'dn' && i == last ? start + 2 : words[last].end;
+          matches.add((source: message.substring(start, end), term: best));
+        }
+        i = last;
+      }
+    }
+    return matches;
   }
 }

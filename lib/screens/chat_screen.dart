@@ -1,6 +1,7 @@
 import '../widgets/field_caption.dart';
 import '../widgets/board_draft_recovery.dart';
 import 'trade_following_screen.dart';
+import 'message_glossary_screen.dart';
 import '../widgets/trade_avatar.dart';
 import 'community_activity_screen.dart';
 import 'product_feedback_screen.dart';
@@ -1138,6 +1139,12 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
                 ),
               ),
             ),
+            if (m.text.trim().isNotEmpty)
+              ListTile(
+                leading: Icon(Icons.translate, color: colors.primary),
+                title: Text(context.tr(pl: 'Przetłumacz terminy', en: 'Translate terms')),
+                onTap: () => Navigator.pop(sctx, 'translate'),
+              ),
             ListTile(
               leading: Icon(Icons.copy_outlined, color: colors.primary),
               title: Text(context.tr(pl: 'Kopiuj tekst', en: 'Copy text')),
@@ -1175,6 +1182,12 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
     );
 
     if (!mounted || action == null || revision != _observedAccountRevision) return;
+    if (action == 'translate') {
+      if (_visibleMessages.contains(m) || identical(m, _pickedReply)) {
+        await showMessageGlossary(context, m);
+      }
+      return;
+    }
     if (action == 'copy') {
       try {
         await Clipboard.setData(ClipboardData(text: m.text));
