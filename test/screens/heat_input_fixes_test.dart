@@ -12,6 +12,7 @@
 // Liczby — patrz test/domain/welding/*.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -129,6 +130,141 @@ void main() {
           '200');
       // SMAW 22 V / 110 A / 200 mm/min → 0,58 kJ/mm
       expect(find.text('0.58'), findsOneWidget);
+    });
+
+    testWidgets('korekta pomiaru aktualizuje energię, werdykt i schowek',
+        (tester) async {
+      await _pump(tester);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      String? copied;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = call.arguments['text'];
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      await _enter(tester, 'Max', '1');
+      await _enter(tester, 'Bead length', '300');
+      await _enter(tester, 'Arc time', '90');
+      await tester.tap(find.text('Use v = 200 mm/min'));
+      await tester.pump();
+      expect(find.textContaining('Within WPS range'), findsOneWidget);
+
+      // Q = 0.8 × 22 × 110 × 180 / 300 = 1161.6 J/mm = 29504.64 J/in.
+      await _enter(tester, 'Arc time', '180');
+      expect(find.text('1.16'), findsOneWidget);
+      await tester.tap(find.text('J/in'));
+      await tester.pump();
+      expect(find.text('29505'), findsOneWidget);
+      expect(find.textContaining('OUT of WPS range'), findsOneWidget);
+      await tester.tap(find.text('Copy result'));
+      await tester.pumpAndSettle();
+      expect(copied, contains('29505 J/in'));
+      expect(copied, contains('100 mm/min'));
+      expect(copied, contains('300 mm · 180 s'));
+      expect(copied, contains('OUT of WPS range'));
+
+      for (final invalid in ['', '0']) {
+        await _enter(tester, 'Bead length', invalid);
+        expect(find.textContaining('No result'), findsOneWidget);
+        expect(find.textContaining('OUT of WPS range'), findsNothing);
+        expect(tester.widget<TextField>(_field('Travel speed')).controller!.text, isEmpty);
+        final copy = find.ancestor(
+          of: find.text('Copy result'),
+          matching: find.byWidgetPredicate((w) => w is OutlinedButton),
+        );
+        expect(tester.widget<OutlinedButton>(copy).onPressed, isNull);
+      }
+      await _enter(tester, 'Bead length', '600');
+      expect(find.text('14752'), findsOneWidget);
+      expect(find.textContaining('Within WPS range'), findsOneWidget);
+    });
+
+    testWidgets('pomiar pozostaje po zmianie procesu do ręcznego wpisu lub resetu',
+        (tester) async {
+      await _pump(tester);
+      String speed() => tester.widget<TextField>(_field('Travel speed')).controller!.text;
+      await _enter(tester, 'Bead length', '300');
+      await _enter(tester, 'Arc time', '90');
+      await tester.tap(find.text('Use v = 200 mm/min'));
+      await tester.pump();
+      await tester.tap(find.text('GTAW'));
+      await tester.pump();
+      expect(speed(), '200');
+      await _enter(tester, 'Arc time', '180');
+      expect(speed(), '100');
+      await _enter(tester, 'Travel speed', '150');
+      await _enter(tester, 'Arc time', '90');
+      expect(speed(), '150');
+      await tester.tap(find.text('Use v = 200 mm/min'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Clear'));
+      await tester.pump();
+      await _enter(tester, 'Bead length', '300');
+      await _enter(tester, 'Arc time', '180');
+      expect(speed(), '200');
+      expect(find.text('Use v = 100 mm/min'), findsOneWidget);
+    });
+
+    testWidgets('pomiar trafia do raportu i metody B, reset przywraca HD',
+        (tester) async {
+      await _pump(tester);
+      final traces = <String>[];
+      await tester.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.en),
+        child: MaterialApp(home: HeatInputScreen(shareText: (trace, subject) async {
+          traces.add(trace);
+        })),
+      ));
+      await tester.pumpAndSettle();
+      await _enter(tester, 'Bead length', '300');
+      await _enter(tester, 'Arc time', '90');
+      await tester.tap(find.text('Use v = 200 mm/min'));
+      await tester.pump();
+      await _enter(tester, 'Arc time', '180');
+      await tester.tap(find.byTooltip('Share result'));
+      await tester.pumpAndSettle();
+      expect(traces.single, contains('1.16 kJ/mm'));
+      expect(traces.single, contains('300 mm · 180 s'));
+      await tester.tap(find.widgetWithText(Tab, 'Preheat / CE'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Q = 1.16 kJ/mm'), findsOneWidget);
+      await tester.tap(find.text('HD 15'));
+      await tester.pump();
+      expect(find.textContaining('HD = 15'), findsOneWidget);
+      await tester.tap(find.widgetWithText(Tab, 'Heat input'));
+      await tester.pumpAndSettle();
+      await _enter(tester, 'Arc time', '');
+      await tester.tap(find.byTooltip('Share result'));
+      await tester.pumpAndSettle();
+      expect(traces.last, contains('no result'));
+      expect(traces.last, isNot(contains('300 mm')));
+      expect(traces.last, isNot(contains('100 mm/min')));
+      await tester.tap(find.widgetWithText(Tab, 'Preheat / CE'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Calculate heat input first'), findsOneWidget);
+      await tester.tap(find.byTooltip('Clear'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('HD = 10'), findsOneWidget);
+      expect(find.textContaining('Q = 0.58 kJ/mm'), findsOneWidget);
+    });
+
+    testWidgets('długi wynik przy granicy WPS mieści się w jednym wierszu na 320 dp',
+        (tester) async {
+      await _pump(tester);
+      await _enter(tester, 'Bead length', '300');
+      await _enter(tester, 'Arc time', '181');
+      await tester.tap(find.textContaining('Use v = '));
+      await tester.pump();
+      await _enter(tester, 'Max', '1.168');
+      tester.view.physicalSize = const Size(320, 3400);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      final result = find.text('1.1680533333');
+      expect(find.textContaining('OUT of WPS range'), findsOneWidget);
+      expect(tester.getSize(result).height, lessThanOrEqualTo(64));
+      expect(tester.getTopLeft(result).dx, greaterThanOrEqualTo(0));
+      expect(tester.getTopRight(result).dx, lessThanOrEqualTo(320));
     });
 
     testWidgets('granica WPS zachowuje dokładność po zmianie jednostki', (tester) async {

@@ -113,6 +113,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   /// v = L / t — długość ściegu [mm] i czas jarzenia [s] (stoper).
   final _beadLenCtrl = TextEditingController();
   final _arcTimeCtrl = TextEditingController();
+  bool _useMeasuredSpeed = false;
 
   /// WPS the range was taken from ("Wybierz WPS"); cleared when the welder
   /// edits the range by hand or picks another calculation standard.
@@ -388,6 +389,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
       _voltsCtrl.text = '22';
       _ampsCtrl.text = '110';
       _travelCtrl.text = '200';
+      _useMeasuredSpeed = false;
       _beadLenCtrl.clear();
       _arcTimeCtrl.clear();
       _unit = HeatInputUnit.kjPerMm;
@@ -402,6 +404,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
       _niCtrl.text = '0.00';
       _cuCtrl.text = '0.00';
       _thicknessCtrl.text = '15';
+      _hd = _defaultHd;
       _clearWpsRange();
       _material = null;
       // P2-05: Wyczyść also drops the DN/SCH hint so the welder starts
@@ -547,7 +550,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   double? get _heatInputKjPerMm => heatInputKJPerMm(
         volts: _parse(_voltsCtrl),
         amps: _parse(_ampsCtrl),
-        travelMmPerMin: _parse(_travelCtrl),
+        travelMmPerMin: _travelSpeed,
         standard: _standard,
         efficiency: _eta,
       );
@@ -622,7 +625,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
     final qEn = heatInputKJPerMm(
       volts: _parse(_voltsCtrl),
       amps: _parse(_ampsCtrl),
-      travelMmPerMin: _parse(_travelCtrl),
+      travelMmPerMin: _travelSpeed,
       standard: HeatInputStandard.en1011,
       efficiency: _eta,
     );
@@ -656,7 +659,8 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   }
 
   /// Wodór dyfundujący HD [ml/100 g] dla metody B (H5 / H10 / H15).
-  double _hd = 10;
+  static const _defaultHd = 10.0;
+  double _hd = _defaultHd;
 
   String _cetNote(_PreheatView p) {
     final r = p.cet;
@@ -865,6 +869,20 @@ class _HeatInputScreenState extends State<HeatInputScreen>
     });
   }
 
+  // Keep the full measurement precision for both energy and preheat.
+  double get _travelSpeed =>
+      _useMeasuredSpeed ? (_measuredSpeed ?? 0) : _parse(_travelCtrl);
+
+  void _syncMeasuredSpeed() {
+    if (!_useMeasuredSpeed) return;
+    final speed = _measuredSpeed;
+    _travelCtrl.text = speed == null ? '' : _fmtWps(speed);
+  }
+
+  String get _measurementTrace =>
+      '${context.tr(pl: 'Pomiar', en: 'Measurement')} · '
+      '${_beadLenCtrl.text.trim()} mm · ${_arcTimeCtrl.text.trim()} s';
+
   double? get _measuredSpeed => travelSpeedMmPerMin(
         lengthMm: _parseOptional(_beadLenCtrl) ?? 0,
         seconds: _parseOptional(_arcTimeCtrl) ?? 0,
@@ -958,7 +976,8 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                 onChanged: (v) => setState(() {
                   if (v == _process) return;
                   final defaults = _defaultParamsFor(_process);
-                  if (_parseOptional(_voltsCtrl) == defaults[0] &&
+                  if (!_useMeasuredSpeed &&
+                      _parseOptional(_voltsCtrl) == defaults[0] &&
                       _parseOptional(_ampsCtrl) == defaults[1] &&
                       _parseOptional(_travelCtrl) == defaults[2]) {
                     _applyDefaultParams(v);
@@ -999,7 +1018,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                 suffix: 'mm/min',
                 rejectNegative: true,
                 rejectZero: true,
-                onChanged: () => setState(() {}),
+                onChanged: () => setState(() => _useMeasuredSpeed = false),
               ),
               const SizedBox(height: 10),
               // v = L / t: spawacz ma zwykle miarkę i stoper, nie mm/min.
@@ -1019,7 +1038,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                       suffix: 'mm',
                       rejectNegative: true,
                       rejectZero: true,
-                      onChanged: () => setState(() {}),
+                      onChanged: () => setState(_syncMeasuredSpeed),
                     ),
                 right: _NumField(
                       label: context.tr(pl: 'Czas jarzenia', en: 'Arc time'),
@@ -1027,10 +1046,37 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                       suffix: 's',
                       rejectNegative: true,
                       rejectZero: true,
-                      onChanged: () => setState(() {}),
+                      onChanged: () => setState(_syncMeasuredSpeed),
                     ),
               ),
-              if (_measuredSpeed != null) ...[
+              if (_useMeasuredSpeed) ...[
+                const SizedBox(height: 8),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      _measuredSpeed == null ? Icons.info_outline : Icons.link,
+                      size: 20,
+                      color: _measuredSpeed == null ? context._kAccent : context._kGreen,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _measuredSpeed == null
+                            ? context.tr(
+                                pl: 'Podaj długość i czas większe od zera lub wpisz prędkość ręcznie.',
+                                en: 'Enter a positive length and time or type the speed manually.',
+                              )
+                            : context.tr(
+                                pl: 'Prędkość z pomiaru. Wpisz ją ręcznie, aby wyłączyć przeliczanie.',
+                                en: 'Speed updates when you change the measurement. Type a speed to unlink it.',
+                              ),
+                        style: TextStyle(fontSize: 12, color: context._kTextSec),
+                      ),
+                    ),
+                  ],
+                ),
+              ] else if (_measuredSpeed != null) ...[
                 const SizedBox(height: 6),
                 Align(
                   alignment: Alignment.centerLeft,
@@ -1038,7 +1084,8 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                     style: OutlinedButton.styleFrom(
                         minimumSize: const Size(48, 48)),
                     onPressed: () => setState(() {
-                      _travelCtrl.text = _fmtWps(_measuredSpeed!);
+                      _useMeasuredSpeed = true;
+                      _syncMeasuredSpeed();
                     }),
                     icon: const Icon(Icons.speed, size: 18),
                     label: Text(context.tr(
@@ -1220,13 +1267,15 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                 children: [
                   Icon(icon, color: okColour, size: 22),
                   const SizedBox(width: 8),
-                  Text(
-                    context.tr(pl: 'Energia liniowa', en: 'Heat input'),
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: context._kTextSec,
-                      letterSpacing: 0.8,
+                  Flexible(
+                    child: Text(
+                      context.tr(pl: 'Energia liniowa', en: 'Heat input'),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: context._kTextSec,
+                        letterSpacing: 0.8,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 6),
@@ -1243,15 +1292,18 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.end,
                 children: [
-                  Text(
-                    // P1-16: HI to 2 decimals — matches the precision welders
-                    // see on a qualified WPS sheet. No result → „—”, never 0.00.
-                    hi == null ? '—' : _formatResult(hi),
-                    style: TextStyle(
-                      fontSize: 42,
-                      fontWeight: FontWeight.w900,
-                      color: okColour,
-                      height: 1,
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      // Preserve all digits near a WPS limit on one line.
+                      hi == null ? '—' : _formatResult(hi),
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: 42,
+                        fontWeight: FontWeight.w900,
+                        color: okColour,
+                        height: 1,
+                      ),
                     ),
                   ),
                   Text(
@@ -1300,6 +1352,8 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                           [
                             '${_formatResult(hi)} ${_unit.label} ($_process, ${asme ? 'ASME IX' : 'EN 1011-1'})',
                             '${_voltsCtrl.text} V · ${_ampsCtrl.text} A · ${_travelCtrl.text} mm/min',
+                            if (_useMeasuredSpeed) _measurementTrace,
+                            if (_wpsSource != null) 'WPS · ${_wpsSource!.displayName}',
                             _efficiencyNote(asme),
                             verdictText,
                             if(documentNote!=null && verdict!=WpsRangeVerdict.inRange) documentNote,
@@ -2147,6 +2201,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
       if (hi != null)
         '${_voltsCtrl.text.trim()} V · ${_ampsCtrl.text.trim()} A · ${_travelCtrl.text.trim()} mm/min',
       if(hi!=null) ...[
+        if (_useMeasuredSpeed) _measurementTrace,
         note.text,
         if (note.documentNote != null && verdict != WpsRangeVerdict.inRange)
           note.documentNote!,
