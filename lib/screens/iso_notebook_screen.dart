@@ -1092,18 +1092,23 @@ class _IsoState extends State<_IsoNotebookContent> {
   _Seg? _locatedPipe;
   double _viewScale = 1.0;
 
-  // Search can hand us a drawing during the keyboard's closing animation.
-  // Retry once at full height, provided the fitter hasn't moved or edited it.
-  VoidCallback? _fitAfterSearch;
+  // The outer scaffold consumes keyboard insets. Follow the actual canvas
+  // until the user moves or edits an automatically framed drawing.
+  ({int version, Size size, double scale, Offset offset})? _autoFrame;
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (MediaQuery.viewInsetsOf(context).bottom != 0) return;
-    final retry = _fitAfterSearch;
-    if (retry == null) return;
-    _fitAfterSearch = null;
-    WidgetsBinding.instance.addPostFrameCallback((_) => retry());
+  void _fitOnLayout(Size size) {
+    final frame = _autoFrame;
+    if (frame == null || frame.size == size || size.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _disposing || _autoFrame != frame) return;
+      if (_version != frame.version || _viewScale != frame.scale ||
+          _viewOffset != frame.offset || _dragA != null || _pinching ||
+          _locatedPipe != null || _canvasPointerStarts.isNotEmpty) {
+        _autoFrame = null;
+        return;
+      }
+      _fitDrawing();
+    });
   }
 
   bool _panMode = false;
@@ -1573,7 +1578,7 @@ class _IsoState extends State<_IsoNotebookContent> {
       _savedSeq = _editSeq;
       _dirty = false;
     });
-    _fitAfterSearch = null;
+    _autoFrame = null;
     final openedId = _drawingId;
     final openedVersion = _version;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1588,17 +1593,6 @@ class _IsoState extends State<_IsoNotebookContent> {
           return;
         }
         _fitDrawing();
-        if (MediaQuery.viewInsetsOf(context).bottom > 0) {
-          final scale = _viewScale;
-          final offset = _viewOffset;
-          _fitAfterSearch = () {
-            if (mounted && _drawingId == openedId && _version == openedVersion &&
-                _viewScale == scale && _viewOffset == offset &&
-                _dragA == null && !_pinching) {
-              _fitDrawing();
-            }
-          };
-        }
       }
     });
     _sketchController._changed();
@@ -1870,7 +1864,9 @@ class _IsoState extends State<_IsoNotebookContent> {
   void _fitDrawing() {
     final size = _canvasSize;
     final bounds = _drawingBounds();
-    if (size == null || bounds == null || size.isEmpty || _disposing || !mounted) {
+    if (bounds == null || _disposing || !mounted) return;
+    if (size == null || size.isEmpty) {
+      _autoFrame = (version: _version, size: Size.zero, scale: _viewScale, offset: _viewOffset);
       return;
     }
     final canvas = Offset.zero & size;
@@ -1888,6 +1884,7 @@ class _IsoState extends State<_IsoNotebookContent> {
     setState(() {
       _viewScale = scale;
       _viewOffset = area.center - drawing.center * scale;
+      _autoFrame = (version: _version, size: size, scale: scale, offset: _viewOffset);
     });
   }
 
@@ -2797,7 +2794,19 @@ class _IsoState extends State<_IsoNotebookContent> {
       return;
     }
     final pipes = _pipes;
-    if (pipes.length == next) await _editPipeDimension(pipes.last, newPipe: true);
+    if (pipes.length != next) return;
+    await _editPipeDimension(pipes.last, newPipe: true);
+    if (!mounted || !owner.isCurrent || _sessionFrozen || next != 1) return;
+    // The first measured pipe adds rows to the footer while the numeric
+    // keyboard disappears. Frame once the first non-empty layout is ready.
+    final version = _version;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_sessionFrozen && _version == version &&
+          _dragA == null && !_pinching && _canvasPointerStarts.isEmpty) {
+        _fitDrawing();
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   // ── tap ─────────────────────────────────────────────────────────────────────
@@ -7187,6 +7196,7 @@ class _IsoState extends State<_IsoNotebookContent> {
                 cs: cs),
           Expanded(
             child: ClipRect(child: LayoutBuilder(builder: (context, constraints) {
+              _fitOnLayout(constraints.biggest);
               final compass = _showAxisCompass && locatedIndex < 0
                   ? _compassArea(constraints.biggest)
                   : null;

@@ -9,6 +9,7 @@ import 'package:cut_list_app/database/project_dao.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/models/project.dart';
 import 'package:cut_list_app/screens/projects_screen.dart';
+import 'package:cut_list_app/screens/new_project_screen.dart';
 
 import '../support/test_database.dart';
 
@@ -59,6 +60,24 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
   }
+
+  testWidgets('duży tekst rozdziela numer ISO i rewizję bez utraty wpisu', (tester) async {
+    tester.view.physicalSize = const Size(360, 760);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(_wrap(const NewProjectScreen()));
+    await tester.pumpAndSettle();
+    final iso = _field('Nr ISO (rysunku)');
+    final rev = _field('Rewizja');
+    expect(tester.getTopLeft(rev).dy, greaterThan(tester.getBottomLeft(iso).dy));
+    await tester.enterText(iso, 'ISO-42');
+    tester.view.physicalSize = const Size(1100, 900);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(iso).controller!.text, 'ISO-42');
+    expect(tester.getTopLeft(iso).dy, tester.getTopLeft(rev).dy);
+  });
 
   testWidgets('lista: linia / ISO pod nazwą, wyszukiwarka po linii, ISO, kliencie',
       (tester) async {

@@ -152,6 +152,34 @@ void main() {
     expect(c.debugVisibleWorld, manual);
   });
 
+  testWidgets('ISO dopasowuje się, gdy zewnętrzny pasek zmniejsza płótno bez zmiany insetów', (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(360, 760);
+    addTearDown(t.view.reset);
+    final items = representativeIsoSketch()['items'] as List;
+    final start = [64.0, isoRow4];
+    final end = [128.0, 2 * isoRow4];
+    await IsoDrawingDao().upsert(IsoDrawingRecord(
+      id: 'tab-height', name: 'R1',
+      json: jsonEncode({'format': 1, 'name': 'R1', 'items': [
+        {...items.first as Map, 'a': start, 'b': end,
+          'calc': {'iso': '1500', 'ref': 'faceToFace', 'deducts': []}},
+      ]}),
+      createdAt: 1000, updatedAt: 1000,
+    ));
+    await t.pumpWidget(_launcher(1.5));
+    await t.tap(find.text(_openButton));
+    await t.pumpAndSettle();
+    final c = IsoNotebookController.active!;
+    await c.ready;
+    t.view.physicalSize = const Size(360, 532);
+    await t.pumpAndSettle();
+    final world = c.debugVisibleWorld!;
+    expect(world.top, lessThan(start.last));
+    expect(world.bottom, greaterThan(end.last));
+    expect(world.center.dy, closeTo((start.last + end.last) / 2, 0.1));
+  });
+
   testWidgets('Trzeci odcinek pozostawia miejsce na CUT i ISO przy dolnej krawędzi', (t) async {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = const Size(360, 640);

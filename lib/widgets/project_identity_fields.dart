@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'field_pair.dart';
 import 'package:flutter/services.dart';
 
 import '../i18n/app_language.dart';
@@ -87,6 +88,10 @@ class ProjectIdentityFields extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final gap = SizedBox(height: dense ? 8 : 12);
+    final iso = _field(context, controllers.isoNo,
+        context.tr(pl: 'Nr ISO (rysunku)', en: 'ISO (drawing) no.'));
+    final revision = _field(context, controllers.isoRev,
+        context.tr(pl: 'Rewizja', en: 'Revision'));
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -98,28 +103,10 @@ class ProjectIdentityFields extends StatelessWidget {
           hint: context.tr(pl: 'np. DN100-CWS-1234', en: 'e.g. DN100-CWS-1234'),
         ),
         gap,
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              flex: 3,
-              child: _field(
-                context,
-                controllers.isoNo,
-                context.tr(pl: 'Nr ISO (rysunku)', en: 'ISO (drawing) no.'),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              flex: 2,
-              child: _field(
-                context,
-                controllers.isoRev,
-                context.tr(pl: 'Rewizja', en: 'Revision'),
-              ),
-            ),
-          ],
-        ),
+        // Dialogs require intrinsic measurements. Keep their two fields
+        // full width. Only the main form has room for a responsive row.
+        if (dense) ...[iso, gap, revision]
+        else FieldPair(left: iso, right: revision, minColumnWidth: 182),
         gap,
         _field(
           context,
