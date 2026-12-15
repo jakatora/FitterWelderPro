@@ -59,16 +59,85 @@ Future<void> _tapText(WidgetTester tester, String text) async {
 
 void main() {
   useTestDatabase();
+  testWidgets('Converts pressure and copies both elevation corrections',
+      (tester) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    String? copied;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = call.arguments['text'] as String?;
+      }
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await _pump(tester);
+    await _enter(tester, 'Design pressure (bar)', '10');
+    await _tapText(tester, 'MPa');
+    expect(_textField(tester, 'Design pressure (MPa)').controller!.text, '1');
+    await _tapText(tester, 'bar');
+    await _enter(tester, 'Highest point above gauge (m)', '1001');
+    expect(
+        tester
+            .widget<IconButton>(find.byWidgetPredicate(
+                (w) => w is IconButton && w.tooltip == 'Copy report'))
+            .onPressed,
+        isNull);
+    expect(
+        tester
+            .widget<IconButton>(find.byWidgetPredicate(
+                (w) => w is IconButton && w.tooltip == 'Share result'))
+            .onPressed,
+        isNull);
+    await _enter(tester, 'Highest point above gauge (m)', '10');
+    await _enter(tester, 'Lowest point below gauge (m)', '5');
+    await tester.tap(find.byTooltip('Copy report'));
+    await tester.pump();
+    expect(copied, contains('15.98 bar'));
+    expect(copied, contains('16.47 bar'));
+  });
 
-  testWidgets('pojemność rury i wydajność pompy w obu trybach, także w raportach',
+  testWidgets('Protocol converts all readings and blocks impossible dates',
+      (tester) async {
+    await _pump(tester);
+    await _enter(tester, 'Design pressure (bar)', '10');
+    await _tapText(tester, 'Save test');
+    await _enter(tester, 'System / line *', 'QA');
+    await _enter(tester, 'Start pressure (bar)', '15,5');
+    await _enter(tester, 'End pressure (bar)', '15');
+    await _enter(tester, 'Relief valve set pressure (bar)', '17');
+    await _tapText(tester, 'PASS');
+    await tester.tap(find.text('MPa').last);
+    await tester.pumpAndSettle();
+    expect(_textField(tester, 'Start pressure (MPa)').controller!.text, '1.55');
+    expect(_textField(tester, 'End pressure (MPa)').controller!.text, '1.5');
+    expect(
+        _textField(tester, 'Relief valve set pressure (MPa)').controller!.text,
+        '1.7');
+    await _enter(tester, 'Test date', '2026-02-31');
+    expect(find.text('Check date YYYY-MM-DD'), findsOneWidget);
+    expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save'))
+            .onPressed,
+        isNull);
+    await _enter(tester, 'Test date', '2026-02-28');
+    expect(find.text('Check date YYYY-MM-DD'), findsNothing);
+  });
+
+  testWidgets(
+      'pojemność rury i wydajność pompy w obu trybach, także w raportach',
       (tester) async {
     String? copied;
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-      if (call.method == 'Clipboard.setData') copied = call.arguments['text'] as String?;
+      if (call.method == 'Clipboard.setData') {
+        copied = call.arguments['text'] as String?;
+      }
       return null;
     });
-    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
     await _pump(tester);
     await _enter(tester, 'OD (mm)', '60');
     await _enter(tester, 'Wall t (mm)', '5');
@@ -167,8 +236,7 @@ void main() {
     await _enter(tester, 'Wall t (mm)', '3,91');
     await _enter(tester, 'Design pressure (bar)', '100');
     await _enter(tester, 'Yield at test temp. (MPa) — optional', '100');
-    expect(
-        find.textContaining('Hoop stress at Pt = 116 MPa > yield 100 MPa'),
+    expect(find.textContaining('Hoop stress at Pt = 116 MPa > yield 100 MPa'),
         findsOneWidget);
     expect(find.textContaining('reduced to 129.6'), findsOneWidget);
 
@@ -250,7 +318,7 @@ void main() {
     final saved = tester.widget<SnackBar>(find.byType(SnackBar));
     expect(saved.action?.label, 'PDF protocol');
     expect(saved.showCloseIcon, isTrue);
-    await tester.pump(saved.duration + const Duration(seconds:1));
+    await tester.pump(saved.duration + const Duration(seconds: 1));
     await tester.pumpAndSettle();
     expect(find.text('Test filed in the register.'), findsNothing);
     await _tapText(tester, 'Save test');
@@ -260,7 +328,8 @@ void main() {
   // B31.3 hydro, P = 10 → Pt = 15,00 bar. Najwyższy punkt 10 m nad
   // manometrem: 15 + 10 · 0,0980665 = 15,98 bar; najniższy 5 m pod
   // manometrem: 15,98 + 0,49 = 16,47 bar.
-  testWidgets('słup wody: odczyt manometru i najniższy punkt; arkusz porównuje '
+  testWidgets(
+      'słup wody: odczyt manometru i najniższy punkt; arkusz porównuje '
       'ciśnienie początkowe z odczytem', (tester) async {
     await _pump(tester);
     await _enter(tester, 'Design pressure (bar)', '10');
@@ -277,12 +346,13 @@ void main() {
     expect(find.textContaining('Start pressure below the required 15.98 bar'),
         findsOneWidget);
     await _enter(tester, 'Start pressure (bar)', '16');
-    expect(find.textContaining('Start pressure below the required'),
-        findsNothing);
+    expect(
+        find.textContaining('Start pressure below the required'), findsNothing);
   });
 
   for (final onlyLowPoint in [true, false]) {
-    testWidgets('zapis odczytu manometru z poprawką wysokości: '
+    testWidgets(
+        'zapis odczytu manometru z poprawką wysokości: '
         'tylko dolny punkt = $onlyLowPoint', (tester) async {
       await _pump(tester);
       await _enter(tester, 'Design pressure (bar)', '10');
@@ -320,8 +390,12 @@ void main() {
     await tester.runAsync(() async {
       for (final (id, minutes) in [('no-hold', null), ('short-hold', 9.99)]) {
         await HydrotestDao().insert(HydrotestRecord(
-          id: id, systemName: id, date: '2026-12-04', result: kHydrotestPass,
-          holdMinutes: minutes, createdAt: 123,
+          id: id,
+          systemName: id,
+          date: '2026-12-04',
+          result: kHydrotestPass,
+          holdMinutes: minutes,
+          createdAt: 123,
         ));
       }
     });
@@ -336,17 +410,23 @@ void main() {
     }
     await tester.pumpAndSettle();
     Finder inRecord(String id, Finder label) => find.descendant(
-      of: find.ancestor(of: find.text(id),
-          matching: find.byWidgetPredicate((w) => w.runtimeType.toString() == '_HydrotestRegisterTile')),
-      matching: label,
-    );
-    expect(inRecord('no-hold', find.text('Hold time not recorded')), findsOneWidget);
+          of: find.ancestor(
+              of: find.text(id),
+              matching: find.byWidgetPredicate(
+                  (w) => w.runtimeType.toString() == '_HydrotestRegisterTile')),
+          matching: label,
+        );
+    expect(inRecord('no-hold', find.text('Hold time not recorded')),
+        findsOneWidget);
     expect(inRecord('no-hold', find.text('hold time < 10 min')), findsNothing);
-    expect(inRecord('short-hold', find.text('hold time < 10 min')), findsOneWidget);
-    expect(inRecord('short-hold', find.textContaining('9.99 min')), findsOneWidget);
+    expect(inRecord('short-hold', find.text('hold time < 10 min')),
+        findsOneWidget);
+    expect(inRecord('short-hold', find.textContaining('9.99 min')),
+        findsOneWidget);
   });
 
-  testWidgets('arkusz: PASS przy ciśnieniu < Pt → ostrzeżenie i oznaczenie '
+  testWidgets(
+      'arkusz: PASS przy ciśnieniu < Pt → ostrzeżenie i oznaczenie '
       'na protokole', (tester) async {
     await _pump(tester);
     await _enter(tester, 'Design pressure (bar)', '10'); // Pt 15,00
@@ -386,8 +466,7 @@ void main() {
     expect(find.textContaining('exceeds the maximum'), findsOneWidget);
     await _enter(tester, 'Yield at test temp. (MPa) — optional', '240');
     // Re 240: P(90 % Re) = 280,1 bar > 13,30 → maks. Pt = 13,30 bar.
-    expect(find.textContaining('at 90 % of yield = 13.30 bar'),
-        findsOneWidget);
+    expect(find.textContaining('at 90 % of yield = 13.30 bar'), findsOneWidget);
     expect(find.textContaining('exceeds the maximum'), findsNothing);
 
     await _tapText(tester, 'Save test');
@@ -412,8 +491,8 @@ void main() {
     await _enter(tester, 'Yield at test temp. (MPa) — optional', '240');
     // Pt 14,30 bar → σ = 1,43 · 60,3 / (2 · 3,91) = 11,0 MPa = 5 % Re.
     expect(find.textContaining('(5 % of yield)'), findsOneWidget);
-    expect(find.textContaining('to be confirmed in the standard'),
-        findsWidgets);
+    expect(
+        find.textContaining('to be confirmed in the standard'), findsWidgets);
   });
 
   testWidgets('kalendarz ogranicza datę początkową próby ciśnieniowej',
@@ -427,8 +506,11 @@ void main() {
     await tester.tap(find.byIcon(Icons.calendar_month_outlined));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(tester.widget<DatePickerDialog>(find.byType(DatePickerDialog))
-        .initialDate, DateTime(year - 5));
+    expect(
+        tester
+            .widget<DatePickerDialog>(find.byType(DatePickerDialog))
+            .initialDate,
+        DateTime(year - 5));
   });
 
   testWidgets('kalendarz ogranicza datę początkową kalibracji manometru',
@@ -442,7 +524,10 @@ void main() {
     await tester.tap(find.byIcon(Icons.event_available_outlined));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(tester.widget<DatePickerDialog>(find.byType(DatePickerDialog))
-        .initialDate, DateTime(year + 5));
+    expect(
+        tester
+            .widget<DatePickerDialog>(find.byType(DatePickerDialog))
+            .initialDate,
+        DateTime(year + 5));
   });
 }

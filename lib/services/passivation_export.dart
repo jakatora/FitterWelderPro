@@ -22,9 +22,11 @@ import 'weld_journal_export.dart'
 
 final List<(String, String Function(PassivationRecord))> _columns = [
   ('Data / Date', (r) => r.date),
-  ('Zabieg / Treatment',
-      (r) => '${PassivationTreatment.label(r.treatment, en: false)} / '
-          '${PassivationTreatment.label(r.treatment, en: true)}'),
+  (
+    'Zabieg / Treatment',
+    (r) => '${PassivationTreatment.label(r.treatment, en: false)} / '
+        '${PassivationTreatment.label(r.treatment, en: true)}'
+  ),
   ('Linia / Line', (r) => r.line),
   ('Pakiet testowy / Test package', (r) => r.testPackage),
   ('Obszar / Area', (r) => r.area),
@@ -44,9 +46,8 @@ List<String> get passivationCsvHeaders =>
 
 String buildPassivationCsv(List<PassivationRecord> records) {
   final buf = StringBuffer()..write(kUtf8Bom);
-  buf.write(_columns
-      .map((c) => escapeCsvField(c.$1))
-      .join(kWeldJournalCsvSeparator));
+  buf.write(
+      _columns.map((c) => escapeCsvField(c.$1)).join(kWeldJournalCsvSeparator));
   buf.write(kWeldJournalCsvEol);
   for (final r in records) {
     buf.write(_columns
@@ -73,7 +74,9 @@ final PdfColor _kHeadFill = PdfColor.fromHex('#EDEFF3');
 class PassivationExport {
   const PassivationExport._();
 
-  static Future<void> shareCsv(List<PassivationRecord> records) async {
+  static Future<void> shareCsv(List<PassivationRecord> records,
+      {bool Function()? canDeliver}) async {
+    if (canDeliver != null && !canDeliver()) return;
     final now = DateTime.now();
     final name = passivationFileName(extension: 'csv', generatedAt: now);
     final dir = await (await getTemporaryDirectory()).createTemp('fwp_csv_');
@@ -82,11 +85,14 @@ class PassivationExport {
         flush: true);
     await shareWorkshopFile(
       XFile(file.path, mimeType: 'text/csv', name: name),
+      canDeliver: canDeliver,
       subject: 'Rejestr trawienia i pasywacji / Pickling & passivation log',
     );
   }
 
-  static Future<void> sharePdf(List<PassivationRecord> records) async {
+  static Future<void> sharePdf(List<PassivationRecord> records,
+      {bool Function()? canDeliver}) async {
+    if (canDeliver != null && !canDeliver()) return;
     final now = DateTime.now();
     final doc = await buildPdfDocument(
       records: records,
@@ -101,6 +107,7 @@ class PassivationExport {
     await sharePdfAttachment(
       bytes,
       fileName: name,
+      canDeliver: canDeliver,
       subject: 'Rejestr trawienia i pasywacji / Pickling & passivation log',
     );
   }
@@ -136,7 +143,9 @@ class PassivationExport {
             pw.Text(
                 'REJESTR TRAWIENIA I PASYWACJI / PICKLING & PASSIVATION LOG',
                 style: pw.TextStyle(
-                    fontSize: 12, fontWeight: pw.FontWeight.bold, color: _kInk)),
+                    fontSize: 12,
+                    fontWeight: pw.FontWeight.bold,
+                    color: _kInk)),
             pw.Text('Strona / Page ${ctx.pageNumber} / ${ctx.pagesCount}',
                 style: pw.TextStyle(fontSize: 8.5, color: _kInkMuted)),
           ],

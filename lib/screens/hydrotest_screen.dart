@@ -1,4 +1,5 @@
 import '../widgets/workshop_app_bar.dart';
+import '../widgets/workshop_calculation.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../utils/decimal_input_text.dart';
@@ -16,7 +17,7 @@ import '../services/hydrotest_export.dart';
 import '../utils/clipboard_helper.dart';
 import '../utils/haptic.dart';
 import '../widgets/help_button.dart';
-import '../theme/app_theme.dart' show kTextMut;
+import '../theme/app_theme.dart' show kArc, kOnArc;
 import '../widgets/number_field.dart';
 import '../widgets/local_record_scope.dart';
 import '../widgets/workspace_body.dart';
@@ -29,8 +30,7 @@ import '../widgets/field_caption.dart';
 final kHelpHydrotest = ScreenHelp(
   titlePl: 'Próba ciśnieniowa',
   titleEn: 'Pressure test',
-  bodyPl:
-      'Kalkulator próby ciśnieniowej. Liczy minimalne ciśnienie próby wg '
+  bodyPl: 'Kalkulator próby ciśnieniowej. Liczy minimalne ciśnienie próby wg '
       'wybranej normy: ASME B31.3 hydro (Pt = 1,5·P·ST/S, ST/S ≤ 6,5, '
       '§345.4.2), B31.3 pneumatyczna (1,1·P, §345.5.4), B31.1 hydro (1,5·P, '
       '§137.4.5), EN 13480-5 / PED (większa z 1,25·PS·f_test/f i 1,43·PS) '
@@ -48,29 +48,28 @@ final kHelpHydrotest = ScreenHelp(
   stepsPl: [
     HelpStep('📏', 'Wpisz OD, ściankę i długość linii (mm / m).'),
     HelpStep('📘', 'Wybierz normę i rodzaj próby.'),
-    HelpStep('🧮', 'Podaj ciśnienie obliczeniowe i — jeśli norma tego wymaga — '
-        'stosunek naprężeń (ST/S, f_test/f, LSR; domyślnie 1,0).'),
-    HelpStep('💧', 'Dla próby cieczowej wpisz wydajność pompy w L/min, aby obliczyć czas napełniania.'),
-    HelpStep('⚠️', 'Strefę testu oznakuj i wygrodź — procedurę pisze inżynier QC.'),
+    HelpStep(
+        '🧮',
+        'Podaj ciśnienie obliczeniowe i — jeśli norma tego wymaga — '
+            'stosunek naprężeń (ST/S, f_test/f, LSR; domyślnie 1,0).'),
+    HelpStep('💧',
+        'Dla próby cieczowej wpisz wydajność pompy w L/min, aby obliczyć czas napełniania.'),
+    HelpStep(
+        '⚠️', 'Strefę testu oznakuj i wygrodź — procedurę pisze inżynier QC.'),
   ],
   stepsEn: [
     HelpStep('📏', 'Enter OD, wall and line length (mm / m).'),
     HelpStep('📘', 'Pick the code and the test type.'),
-    HelpStep('🧮', 'Enter the design pressure and — where the code needs it — '
-        'the stress ratio (ST/S, f_test/f, LSR; 1.0 by default).'),
-    HelpStep('💧', 'For a liquid test, enter pump flow in L/min to estimate the fill time.'),
-    HelpStep('⚠️', 'Mark and cordon off the test area — QC engineer writes the procedure.'),
+    HelpStep(
+        '🧮',
+        'Enter the design pressure and — where the code needs it — '
+            'the stress ratio (ST/S, f_test/f, LSR; 1.0 by default).'),
+    HelpStep('💧',
+        'For a liquid test, enter pump flow in L/min to estimate the fill time.'),
+    HelpStep('⚠️',
+        'Mark and cordon off the test area — QC engineer writes the procedure.'),
   ],
 );
-
-const _kCard   = Color(0xFFFFFFFF);
-const _kBorder = Color(0xFFD8E3DD);
-const _kOrange = Color(0xFF09695E);
-const _kBlue   = Color(0xFF316781);
-const _kGreen  = Color(0xFF256949);
-const _kRed    = Color(0xFFA63535);
-const _kSec    = Color(0xFF41594F);
-const _kMuted  = kTextMut;
 
 /// Converts a pressure typed in [unit] into bar — the app's base unit for
 /// pressure, in the calculator and in `hydrotest_dao.dart` alike.
@@ -110,6 +109,35 @@ double pressureFromBar(double bar, String unit) {
   }
 }
 
+// Changing the display unit must preserve every physical reading.
+bool _convertPressures(BuildContext context, String from, String to,
+    List<TextEditingController> fields) {
+  final updates = <TextEditingController, String>{};
+  for (final field in fields) {
+    if (field.text.trim().isEmpty) continue;
+    final value = parseDecimal(field.text);
+    final converted =
+        value == null ? null : pressureFromBar(pressureToBar(value, from), to);
+    if (converted == null || !converted.isFinite) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(context.tr(
+              pl: 'Popraw ciśnienie przed zmianą jednostki.',
+              en: 'Correct the pressure before changing units.'))));
+      return false;
+    }
+    final clean = double.parse(converted.toStringAsPrecision(15));
+    final text = decimalInputText(clean).replaceFirst(RegExp(r'\.0$'), '');
+    updates[field] =
+        context.language == AppLanguage.en ? text : text.replaceAll('.', ',');
+  }
+  for (final item in updates.entries) {
+    item.key.value = TextEditingValue(
+        text: item.value,
+        selection: TextSelection.collapsed(offset: item.value.length));
+  }
+  return true;
+}
+
 /// Pressure-test calculator for a pipe run (or a vessel).
 /// Inputs the design pressure, the code preset and pipe geometry, gives back:
 ///   • minimum test pressure per the selected code preset — arithmetic in
@@ -139,20 +167,19 @@ class _HydrotestBody extends StatefulWidget {
 }
 
 class _HydrotestScreenState extends State<_HydrotestBody> {
-
-  final _odCtrl     = TextEditingController();
-  final _wallCtrl   = TextEditingController();
+  final _odCtrl = TextEditingController();
+  final _wallCtrl = TextEditingController();
   final _lengthCtrl = TextEditingController();
   final _designCtrl = TextEditingController();
-  final _flowCtrl   = TextEditingController(text: '40');
+  final _flowCtrl = TextEditingController(text: '40');
 
   /// Temperature correction for the preset: ST/S (B31.3), f_test/f
   /// (EN 13480-5) or LSR (ASME VIII-1). Empty means 1.0.
-  final _ratioCtrl  = TextEditingController();
+  final _ratioCtrl = TextEditingController();
 
   /// Optional yield strength at test temperature [MPa] — lets the screen
   /// warn per B31.3 §345.2.1(a) when the test pressure would yield the pipe.
-  final _yieldCtrl  = TextEditingController();
+  final _yieldCtrl = TextEditingController();
 
   /// Water column (hydrostatic tests): how far the highest point is above the
   /// gauge and the lowest point below it [m]. Pt applies „at any point”
@@ -160,7 +187,7 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
   /// read more, and the low point sees more (used for the yield check).
   final _saveButtonFocus = FocusNode(debugLabel: 'File pressure test');
   final _highCtrl = TextEditingController();
-  final _lowCtrl  = TextEditingController();
+  final _lowCtrl = TextEditingController();
 
   /// Code preset. ASME B31.3 hydrostatic is the default, as before.
   PressureTestPreset _preset = PressureTestPreset.b313Hydro;
@@ -172,7 +199,8 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
 
   /// Register of saved tests. The calculator itself stays stateless; this is
   /// the only thing on the screen that outlives a pop.
-  final _dao = HydrotestDao();
+  final _session = LocalRecordSession.capture();
+  late final _dao = HydrotestDao(captureOwner: _session.captureOwner);
   static const _uuid = Uuid();
 
   /// How many tests are already filed — drives the register button's label.
@@ -217,7 +245,20 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
   // Reuse danych z lib/data/pipe_schedules.dart (kPipeWalls, kSchedules).
   // Kolumny 10S → "SCH 10" w UI (typowo "Schedule 10" — mapowane na 10S).
   static const List<int> _kPickerDn = [
-    15, 20, 25, 32, 40, 50, 65, 80, 100, 125, 150, 200, 250, 300,
+    15,
+    20,
+    25,
+    32,
+    40,
+    50,
+    65,
+    80,
+    100,
+    125,
+    150,
+    200,
+    250,
+    300,
   ];
   static const List<String> _kPickerSch = ['10S', '40', '80'];
 
@@ -238,7 +279,7 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
     Haptic.tap();
     final picked = await showModalBottomSheet<_DnSchPick>(
       context: context,
-      backgroundColor: _kCard,
+      backgroundColor: context.calcCard,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
@@ -278,8 +319,15 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
   void dispose() {
     _saveButtonFocus.dispose();
     for (final c in [
-      _odCtrl, _wallCtrl, _lengthCtrl, _designCtrl, _flowCtrl, _ratioCtrl,
-      _yieldCtrl, _highCtrl, _lowCtrl,
+      _odCtrl,
+      _wallCtrl,
+      _lengthCtrl,
+      _designCtrl,
+      _flowCtrl,
+      _ratioCtrl,
+      _yieldCtrl,
+      _highCtrl,
+      _lowCtrl,
     ]) {
       c.dispose();
     }
@@ -312,11 +360,14 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
 
   // P1-30: granice sensowności wejścia — twarde górne kapy zatrzymują
   // wartości nieosiągalne fizycznie zanim trafią do toStringAsFixed.
-  static const double _kMaxOdMm     = 5000;     // 5 m — większe rury to nie hydrotest ręczny
-  static const double _kMaxWallMm   = 200;      // 200 mm ścianka — koniec realnego zakresu
-  static const double _kMaxLengthM  = 100000;   // 100 km — sanity, nie produkcja
-  static const double _kMaxDesignBar = 2000;    // 2000 bar — okolice ASME B31.3 max
-  static const double _kMaxFlowLpm   = 10000;   // 10 000 L/min — sanity dla pompy
+  static const double _kMaxOdMm =
+      5000; // 5 m — większe rury to nie hydrotest ręczny
+  static const double _kMaxWallMm =
+      200; // 200 mm ścianka — koniec realnego zakresu
+  static const double _kMaxLengthM = 100000; // 100 km — sanity, nie produkcja
+  static const double _kMaxDesignBar =
+      2000; // 2000 bar — okolice ASME B31.3 max
+  static const double _kMaxFlowLpm = 10000; // 10 000 L/min — sanity dla pompy
 
   // P1-30: zwraca komunikat błędu per-pole albo null, gdy ok / puste.
   String? _odError(double? v) {
@@ -422,8 +473,8 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
       return _tr('$symbol (najmniejszy stosunek naprężeń)',
           '$symbol (lowest stress ratio)');
     }
-    return _tr('$symbol (korekta temperaturowa)',
-        '$symbol (temperature correction)');
+    return _tr(
+        '$symbol (korekta temperaturowa)', '$symbol (temperature correction)');
   }
 
   /// What the stress ratio means, per preset.
@@ -432,29 +483,29 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
       case PressureTestPreset.b313Hydro:
         return _tr(
           'ST — naprężenie dopuszczalne materiału w temperaturze próby, S — w '
-          'temperaturze obliczeniowej (§345.4.2). Puste = 1,0 (S w temp. '
-          'obliczeniowej nie niższe niż w temp. próby). Maks. 6,5.',
+              'temperaturze obliczeniowej (§345.4.2). Puste = 1,0 (S w temp. '
+              'obliczeniowej nie niższe niż w temp. próby). Maks. 6,5.',
           'ST — allowable stress at test temperature, S — at design '
-          'temperature (§345.4.2). Empty = 1.0 (S at design temperature not '
-          'lower than at test temperature). Max 6.5.',
+              'temperature (§345.4.2). Empty = 1.0 (S at design temperature not '
+              'lower than at test temperature). Max 6.5.',
         );
       case PressureTestPreset.en13480Hydro:
         return _tr(
           'f_test — naprężenie nominalne w temperaturze próby, f — w '
-          'temperaturze obliczeniowej. Pt = większa z 1,25·PS·f_test/f i '
-          '1,43·PS. Puste = 1,0.',
+              'temperaturze obliczeniowej. Pt = większa z 1,25·PS·f_test/f i '
+              '1,43·PS. Puste = 1,0.',
           'f_test — nominal design stress at test temperature, f — at design '
-          'temperature. Pt = greater of 1.25·PS·f_test/f and 1.43·PS. '
-          'Empty = 1.0.',
+              'temperature. Pt = greater of 1.25·PS·f_test/f and 1.43·PS. '
+              'Empty = 1.0.',
         );
       case PressureTestPreset.asmeVIII1Hydro:
         return _tr(
           'LSR — najmniejszy dla materiałów zbiornika stosunek S w temp. próby '
-          'do S w temp. obliczeniowej (UG-99(b)). Ciśnienie bazowe = MAWP. '
-          'Puste = 1,0.',
+              'do S w temp. obliczeniowej (UG-99(b)). Ciśnienie bazowe = MAWP. '
+              'Puste = 1,0.',
           'LSR — lowest ratio, over the vessel materials, of S at test '
-          'temperature to S at design temperature (UG-99(b)). Base pressure = '
-          'MAWP. Empty = 1.0.',
+              'temperature to S at design temperature (UG-99(b)). Base pressure = '
+              'MAWP. Empty = 1.0.',
         );
       case PressureTestPreset.b313Pneumatic:
       case PressureTestPreset.b311Hydro:
@@ -490,7 +541,8 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
       );
       return over
           ? _SheetWarning(text: text)
-          : Text(text, style: const TextStyle(color: _kSec, fontSize: 11));
+          : Text(text,
+              style: TextStyle(color: context.calcTextSec, fontSize: 11));
     }
     final limitPct = (fraction * 100).toStringAsFixed(0);
     final over = hoopMpa > yieldMpa * fraction;
@@ -506,7 +558,7 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
       );
       return over || ptBar > (limitBar ?? double.infinity)
           ? _SheetWarning(text: text)
-          : Text(text, style: const TextStyle(color: _kGreen, fontSize: 11));
+          : Text(text, style: TextStyle(color: context.calcPass, fontSize: 11));
     }
     if (over) {
       return _SheetWarning(
@@ -523,7 +575,7 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
     }
     return Text(
       _tr('$sigma ($pct % Re)', '$sigma ($pct % of yield)'),
-      style: const TextStyle(color: _kGreen, fontSize: 11),
+      style: TextStyle(color: context.calcPass, fontSize: 11),
     );
   }
 
@@ -534,7 +586,8 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
 
   String _flowText(double value) {
     final raw = decimalInputText(value);
-    return _decimalText(raw.endsWith('.0') ? raw.substring(0, raw.length - 2) : raw);
+    return _decimalText(
+        raw.endsWith('.0') ? raw.substring(0, raw.length - 2) : raw);
   }
 
   /// The arithmetic with the numbers in, e.g.
@@ -572,11 +625,11 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
     final flowLpm = hydro ? (_p(_flowCtrl) ?? 0) : 0.0;
 
     // P1-30: zsyp do per-field errorText.
-    final odErr     = _odError(od);
-    final wallErr   = _wallError(wall, od);
+    final odErr = _odError(od);
+    final wallErr = _wallError(wall, od);
     final lengthErr = _lengthError(lengthM);
     final designErr = _designError(designInput);
-    final flowErr   = hydro ? _flowError(_p(_flowCtrl)) : null;
+    final flowErr = hydro ? _flowError(_p(_flowCtrl)) : null;
 
     String? error;
     double? id, volL, testPressure, fillMin;
@@ -595,8 +648,7 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
       // Trzymamy stary tekst sanity banneru dla wstecznej kompatybilności,
       // ale per-field errorText pokaże szczegół przy konkretnym wejściu.
       if (od <= 0 || wall <= 0) {
-        error = _tr('OD i ścianka muszą być > 0.',
-            'OD and wall must be > 0.');
+        error = _tr('OD i ścianka muszą być > 0.', 'OD and wall must be > 0.');
       } else if (wall * 2 >= od) {
         error = _tr('Ścianka ≥ ½ OD — sprawdź wymiary.',
             'Wall ≥ ½ OD — check the values.');
@@ -666,6 +718,18 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
             ptAtYieldBar != null)
         ? math.min(calc.maxTestPressureBar!, ptAtYieldBar)
         : null;
+    final invalid = [
+      odErr,
+      wallErr,
+      lengthErr,
+      designErr,
+      flowErr,
+      ratioErr,
+      yieldErr,
+      highErr,
+      lowErr
+    ].any((e) => e != null);
+    final transferBlocked = invalid || (volL == null && testPressure == null);
     final minHold = _preset.minHoldMinutes;
     final minHoldText = minHold == null
         ? _tr('wg procedury', 'per procedure')
@@ -673,7 +737,8 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
     final holdRef = _preset.holdClause ?? _preset.reference;
 
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(_tr('Próba ciśnieniowa', 'Pressure test')),
         actions: [
           // P1-04: globalny reset (Wyczyść) — ikona refresh, 48dp tap target.
@@ -688,32 +753,47 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
             icon: const Icon(Icons.share_outlined),
             tooltip: _tr('Udostępnij wynik', 'Share result'),
             constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            onPressed: (volL == null && testPressure == null)
+            onPressed: transferBlocked
                 ? null
                 : () => _shareOneLineTrace(
-                    od: od, wall: wall, id: id, lengthM: lengthM,
-                    design: design, calc: calc,
-                    testPressure: testPressure, volL: volL,
-                    flowLpm: flowLpm, fillMin: fillMin),
+                    od: od,
+                    wall: wall,
+                    id: id,
+                    lengthM: lengthM,
+                    design: design,
+                    calc: calc,
+                    head: head,
+                    testPressure: testPressure,
+                    volL: volL,
+                    flowLpm: flowLpm,
+                    fillMin: fillMin),
           ),
           // Pełen raport (multi-line) — zachowane dla zgodności z istniejącym UX.
           IconButton(
             icon: const Icon(Icons.copy_all_outlined),
             tooltip: _tr('Kopiuj raport', 'Copy report'),
             constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            onPressed: (volL == null && testPressure == null)
+            onPressed: transferBlocked
                 ? null
                 : () => _copyReport(
-                    od: od, wall: wall, id: id, lengthM: lengthM,
-                    design: design, calc: calc,
-                    testPressure: testPressure, volL: volL,
-                    flowLpm: flowLpm, fillMin: fillMin),
+                    od: od,
+                    wall: wall,
+                    id: id,
+                    lengthM: lengthM,
+                    design: design,
+                    calc: calc,
+                    head: head,
+                    testPressure: testPressure,
+                    volL: volL,
+                    flowLpm: flowLpm,
+                    fillMin: fillMin),
           ),
           // P1-14: HelpButton (kHelpHydrotest) zdefiniowany lokalnie powyżej.
           HelpButton(help: kHelpHydrotest),
         ],
       ),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         padding: EdgeInsets.fromLTRB(
             16, 16, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
@@ -721,15 +801,15 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
           _SafetyHoldBanner(
             text: _tr(
               'BHP: medium pod ciśnieniem ma dużą energię. Strefę testu '
-              'oznakuj i wygrodź, ludzie poza strefą, zawory '
-              'odpowietrzające na najwyższych punktach, manometr '
-              'kalibrowany. Procedurę pisze inżynier QC. Minimalny czas '
-              'pod ciśnieniem próby: $minHoldText ($holdRef).',
+                  'oznakuj i wygrodź, ludzie poza strefą, zawory '
+                  'odpowietrzające na najwyższych punktach, manometr '
+                  'kalibrowany. Procedurę pisze inżynier QC. Minimalny czas '
+                  'pod ciśnieniem próby: $minHoldText ($holdRef).',
               'SAFETY: the pressurised medium carries significant energy. '
-              'Mark and cordon off the test area, keep people out, fit '
-              'vents at high points, use a calibrated gauge. The QC '
-              'engineer writes the procedure. Minimum hold at test '
-              'pressure: $minHoldText ($holdRef).',
+                  'Mark and cordon off the test area, keep people out, fit '
+                  'vents at high points, use a calibrated gauge. The QC '
+                  'engineer writes the procedure. Minimum hold at test '
+                  'pressure: $minHoldText ($holdRef).',
             ),
           ),
           const SizedBox(height: 14),
@@ -744,15 +824,17 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
               constraints: const BoxConstraints(minHeight: 48),
               child: TextButton.icon(
                 onPressed: _openDnSchPicker,
-                icon: const Icon(Icons.list_alt, size: 18, color: _kBlue),
+                icon: Icon(Icons.list_alt, size: 18, color: context.calcArc),
                 label: Text(
-                  _tr('📋 DN/SCH — wybierz z tabeli',
-                      '📋 DN/SCH — pick from table'),
-                  style: const TextStyle(
-                      color: _kBlue, fontSize: 13, fontWeight: FontWeight.w700),
+                  _tr('DN/SCH — wybierz z tabeli', 'DN/SCH — pick from table'),
+                  style: TextStyle(
+                      color: context.calcArc,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700),
                 ),
                 style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   minimumSize: const Size(48, 48),
                   tapTargetSize: MaterialTapTargetSize.padded,
                 ),
@@ -762,15 +844,19 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
           const SizedBox(height: 4),
           FieldPair(
             left: _NumField(
-              ctrl: _odCtrl, label: _tr('OD (mm)', 'OD (mm)'),
-              hint: '60.3', onChanged: () => setState(() {}),
-              errorText: odErr,
-              textInputAction: TextInputAction.next),
+                ctrl: _odCtrl,
+                label: _tr('OD (mm)', 'OD (mm)'),
+                hint: '60.3',
+                onChanged: () => setState(() {}),
+                errorText: odErr,
+                textInputAction: TextInputAction.next),
             right: _NumField(
-              ctrl: _wallCtrl, label: _tr('Ścianka t (mm)', 'Wall t (mm)'),
-              hint: '3.91', onChanged: () => setState(() {}),
-              errorText: wallErr,
-              textInputAction: TextInputAction.next),
+                ctrl: _wallCtrl,
+                label: _tr('Ścianka t (mm)', 'Wall t (mm)'),
+                hint: '3.91',
+                onChanged: () => setState(() {}),
+                errorText: wallErr,
+                textInputAction: TextInputAction.next),
           ),
           const SizedBox(height: 10),
           _NumField(
@@ -789,21 +875,20 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
           FieldPair(
             minColumnWidth: 240,
             left: _NumField(
-                  ctrl: _designCtrl,
-                  label: _tr(
-                      'Ciśnienie projektowe ($_designUnit)',
-                      'Design pressure ($_designUnit)'),
-                  helper: _preset.pressureSymbol == 'P'
-                      ? null
-                      : _tr('= ${_preset.pressureSymbol} w normie',
-                          '= ${_preset.pressureSymbol} in the code'),
-                  hint: _designUnit == 'psi'
-                      ? '145'
-                      : (_designUnit == 'MPa' ? '1.0' : '10'),
-                  onChanged: () => setState(() {}),
-                  errorText: designErr,
-                  textInputAction: TextInputAction.next,
-                ),
+              ctrl: _designCtrl,
+              label: _tr('Ciśnienie projektowe ($_designUnit)',
+                  'Design pressure ($_designUnit)'),
+              helper: _preset.pressureSymbol == 'P'
+                  ? null
+                  : _tr('= ${_preset.pressureSymbol} w normie',
+                      '= ${_preset.pressureSymbol} in the code'),
+              hint: _designUnit == 'psi'
+                  ? '145'
+                  : (_designUnit == 'MPa' ? '1.0' : '10'),
+              onChanged: () => setState(() {}),
+              errorText: designErr,
+              textInputAction: TextInputAction.next,
+            ),
             right: Align(
               alignment: Alignment.centerLeft,
               child: _PressureUnitToggle(
@@ -811,7 +896,10 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
                 onChanged: (u) {
                   if (u == _designUnit) return;
                   Haptic.tap();
-                  setState(() => _designUnit = u);
+                  if (_convertPressures(
+                      context, _designUnit, u, [_designCtrl])) {
+                    setState(() => _designUnit = u);
+                  }
                   debugPrint('[hydrotest] design unit → $u');
                 },
               ),
@@ -826,10 +914,8 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
                     ? '= ${design.toStringAsFixed(2)} bar '
                         '= ${(design * 14.5038).toStringAsFixed(0)} psi'
                     : '= ${(design / 10).toStringAsFixed(3)} MPa'
-                        '${_designUnit == 'psi'
-                            ? '  = ${design.toStringAsFixed(2)} bar'
-                            : ''}',
-                style: const TextStyle(color: _kMuted, fontSize: 11),
+                        '${_designUnit == 'psi' ? '  = ${design.toStringAsFixed(2)} bar' : ''}',
+                style: TextStyle(color: context.calcTextMut, fontSize: 11),
               ),
             ),
           const SizedBox(height: 14),
@@ -857,18 +943,18 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
             _SafetyHoldBanner(
               text: _tr(
                 'PRÓBA PNEUMATYCZNA: sprężony gaz magazynuje wielokrotnie więcej '
-                'energii niż woda przy tym samym ciśnieniu — rozszczelnienie '
-                'działa jak wybuch, z odłamkami. Tylko gdy próba wodna jest '
-                'niewykonalna, na podstawie procedury i zgody inżyniera: zawór '
-                'bezpieczeństwa, stopniowe podnoszenie ciśnienia, strefa '
-                'wykluczenia, sprawdzenie ryzyka kruchego pękania '
-                '(ASME B31.3 §345.5).',
+                    'energii niż woda przy tym samym ciśnieniu — rozszczelnienie '
+                    'działa jak wybuch, z odłamkami. Tylko gdy próba wodna jest '
+                    'niewykonalna, na podstawie procedury i zgody inżyniera: zawór '
+                    'bezpieczeństwa, stopniowe podnoszenie ciśnienia, strefa '
+                    'wykluczenia, sprawdzenie ryzyka kruchego pękania '
+                    '(ASME B31.3 §345.5).',
                 'PNEUMATIC TEST: compressed gas stores many times more energy '
-                'than water at the same pressure — a rupture acts like an '
-                'explosion, with fragments. Only when a hydrostatic test is '
-                'impracticable, under an engineered procedure and approval: '
-                'relief valve, stepwise pressurisation, exclusion zone, '
-                'brittle-fracture check (ASME B31.3 §345.5).',
+                    'than water at the same pressure — a rupture acts like an '
+                    'explosion, with fragments. Only when a hydrostatic test is '
+                    'impracticable, under an engineered procedure and approval: '
+                    'relief valve, stepwise pressurisation, exclusion zone, '
+                    'brittle-fracture check (ASME B31.3 §345.5).',
               ),
             ),
           ],
@@ -886,8 +972,8 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
               padding: const EdgeInsets.only(top: 4, left: 4),
               child: Text(
                 _ratioHelp(_preset),
-                style: const TextStyle(
-                    color: _kMuted, fontSize: 11, height: 1.35),
+                style: TextStyle(
+                    color: context.calcTextMut, fontSize: 11, height: 1.35),
               ),
             ),
             if (calc != null && calc.ratioCapped)
@@ -896,9 +982,9 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
                 child: _SheetWarning(
                   text: _tr(
                     '${_preset.ratioSymbol} > ${_preset.ratioCap} — przyjęto '
-                    '${_preset.ratioCap} (${_preset.reference}).',
+                        '${_preset.ratioCap} (${_preset.reference}).',
                     '${_preset.ratioSymbol} > ${_preset.ratioCap} — '
-                    '${_preset.ratioCap} used (${_preset.reference}).',
+                        '${_preset.ratioCap} used (${_preset.reference}).',
                   ),
                 ),
               ),
@@ -908,11 +994,11 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
                 child: _SheetWarning(
                   text: _tr(
                     '${_preset.ratioSymbol} < 1 — zwykle naprężenie w temp. '
-                    'próby nie jest niższe niż w temp. obliczeniowej. Sprawdź '
-                    'wartości.',
+                        'próby nie jest niższe niż w temp. obliczeniowej. Sprawdź '
+                        'wartości.',
                     '${_preset.ratioSymbol} < 1 — the stress at test '
-                    'temperature is normally not lower than at design '
-                    'temperature. Check the values.',
+                        'temperature is normally not lower than at design '
+                        'temperature. Check the values.',
                   ),
                 ),
               ),
@@ -924,39 +1010,39 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
             FieldPair(
               minColumnWidth: 310,
               left: _NumField(
-                  ctrl: _highCtrl,
-                  label: _tr('Najwyższy punkt nad manometrem (m)',
-                      'Highest point above gauge (m)'),
-                  hint: '0',
-                  onChanged: () => setState(() {}),
-                  errorText: highErr,
-                  textInputAction: TextInputAction.next,
-                ),
+                ctrl: _highCtrl,
+                label: _tr('Najwyższy punkt nad manometrem (m)',
+                    'Highest point above gauge (m)'),
+                hint: '0',
+                onChanged: () => setState(() {}),
+                errorText: highErr,
+                textInputAction: TextInputAction.next,
+              ),
               right: _NumField(
-                  ctrl: _lowCtrl,
-                  label: _tr('Najniższy punkt pod manometrem (m)',
-                      'Lowest point below gauge (m)'),
-                  hint: '0',
-                  onChanged: () => setState(() {}),
-                  errorText: lowErr,
-                  textInputAction: TextInputAction.next,
-                ),
+                ctrl: _lowCtrl,
+                label: _tr('Najniższy punkt pod manometrem (m)',
+                    'Lowest point below gauge (m)'),
+                hint: '0',
+                onChanged: () => setState(() {}),
+                errorText: lowErr,
+                textInputAction: TextInputAction.next,
+              ),
             ),
             Padding(
               padding: const EdgeInsets.only(top: 4, left: 4),
               child: Text(
                 _tr(
                   'Pt obowiązuje w każdym punkcie układu (B31.1 §137.4.5, '
-                  'B31.3 §345.4.2). Woda: 0,0981 bar na metr — manometr poniżej '
-                  'najwyższego punktu musi pokazać więcej, a najniższy punkt '
-                  'ma jeszcze więcej (to ciśnienie idzie do sprawdzenia Re).',
+                      'B31.3 §345.4.2). Woda: 0,0981 bar na metr — manometr poniżej '
+                      'najwyższego punktu musi pokazać więcej, a najniższy punkt '
+                      'ma jeszcze więcej (to ciśnienie idzie do sprawdzenia Re).',
                   'Pt applies at any point of the system (B31.1 §137.4.5, '
-                  'B31.3 §345.4.2). Water: 0.0981 bar per metre — a gauge below '
-                  'the highest point must read more, and the lowest point sees '
-                  'even more (that pressure goes into the yield check).',
+                      'B31.3 §345.4.2). Water: 0.0981 bar per metre — a gauge below '
+                      'the highest point must read more, and the lowest point sees '
+                      'even more (that pressure goes into the yield check).',
                 ),
-                style: const TextStyle(
-                    color: _kMuted, fontSize: 11, height: 1.35),
+                style: TextStyle(
+                    color: context.calcTextMut, fontSize: 11, height: 1.35),
               ),
             ),
           ],
@@ -977,36 +1063,36 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
                 switch (_preset) {
                   PressureTestPreset.b313Pneumatic => _tr(
                       '§345.5.4: Pt nie większe niż mniejsza z wartości: 1,33 · P '
-                      'albo ciśnienie dające naprężenie 90 % Re w temp. próby. '
-                      'Liczone na wpisanej ściance — norma wymaga ścianki '
-                      'minimalnej.',
+                          'albo ciśnienie dające naprężenie 90 % Re w temp. próby. '
+                          'Liczone na wpisanej ściance — norma wymaga ścianki '
+                          'minimalnej.',
                       '§345.5.4: Pt not above the lesser of 1.33 · P and the '
-                      'pressure giving a stress of 90 % of yield at test '
-                      'temperature. Calculated on the entered wall — the code '
-                      'wants the minimum wall.'),
+                          'pressure giving a stress of 90 % of yield at test '
+                          'temperature. Calculated on the entered wall — the code '
+                          'wants the minimum wall.'),
                   PressureTestPreset.en13480Hydro => _tr(
                       'EN 13480-5: ciśnienie próby ograniczone naprężeniem '
-                      'w warunkach próby wg EN 13480-3 (f_test). Dokładna granica '
-                      '— do potwierdzenia w normie; aplikacja pokazuje σ / Re. '
-                      'Liczone na wpisanej ściance.',
+                          'w warunkach próby wg EN 13480-3 (f_test). Dokładna granica '
+                          '— do potwierdzenia w normie; aplikacja pokazuje σ / Re. '
+                          'Liczone na wpisanej ściance.',
                       'EN 13480-5: the test pressure is limited by the stress in '
-                      'test conditions per EN 13480-3 (f_test). The exact limit '
-                      '— to be confirmed in the standard; the app shows σ / Re. '
-                      'Calculated on the entered wall.'),
+                          'test conditions per EN 13480-3 (f_test). The exact limit '
+                          '— to be confirmed in the standard; the app shows σ / Re. '
+                          'Calculated on the entered wall.'),
                   _ => _tr(
                       '§345.2.1(a): jeśli Pt dałoby naprężenie obwodowe lub '
-                      'wzdłużne powyżej Re w temp. próby albo ciśnienie > 1,5 × '
-                      'rating komponentu (np. kołnierza), Pt można obniżyć do tej '
-                      'granicy. Liczone na wpisanej ściance — norma wymaga ścianki '
-                      'minimalnej.',
+                          'wzdłużne powyżej Re w temp. próby albo ciśnienie > 1,5 × '
+                          'rating komponentu (np. kołnierza), Pt można obniżyć do tej '
+                          'granicy. Liczone na wpisanej ściance — norma wymaga ścianki '
+                          'minimalnej.',
                       '§345.2.1(a): if Pt would produce a hoop or longitudinal '
-                      'stress above the yield strength at test temperature, or '
-                      'exceed 1.5 × a component rating (e.g. a flange), Pt may be '
-                      'reduced to that limit. Calculated on the entered wall — the '
-                      'code wants the minimum wall.'),
+                          'stress above the yield strength at test temperature, or '
+                          'exceed 1.5 × a component rating (e.g. a flange), Pt may be '
+                          'reduced to that limit. Calculated on the entered wall — the '
+                          'code wants the minimum wall.'),
                 },
-                style: const TextStyle(
-                    color: _kMuted, fontSize: 11, height: 1.35),
+                style: TextStyle(
+                    color: context.calcTextMut, fontSize: 11, height: 1.35),
               ),
             ),
             if (hoopMpa != null && ptAtYieldBar != null)
@@ -1043,12 +1129,13 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
-                color: _kRed.withValues(alpha: 0.08),
+                color: context.calcFail.withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: _kRed.withValues(alpha: 0.3)),
+                border:
+                    Border.all(color: context.calcFail.withValues(alpha: 0.3)),
               ),
               child: Text(error,
-                  style: const TextStyle(color: _kRed, fontSize: 13)),
+                  style: TextStyle(color: context.calcFail, fontSize: 13)),
             ),
 
           // ── Results ──
@@ -1056,9 +1143,10 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: _kCard,
+                color: context.calcCard,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: _kOrange.withValues(alpha: 0.4)),
+                border:
+                    Border.all(color: context.calcArc.withValues(alpha: 0.4)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1069,14 +1157,15 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
                       value: '${testPressure.toStringAsFixed(2)} bar',
                       sub: '= ${(testPressure / 10).toStringAsFixed(3)} MPa  '
                           '= ${(testPressure * 14.5038).toStringAsFixed(0)} psi',
-                      color: _kOrange,
+                      color: context.calcArc,
                       big: true,
                     ),
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(
                         '${_calcLine(calc)}  (${_preset.reference})',
-                        style: const TextStyle(color: _kMuted, fontSize: 11),
+                        style:
+                            TextStyle(color: context.calcTextMut, fontSize: 11),
                       ),
                     ),
                     if (calc.maxTestPressureBar != null)
@@ -1085,41 +1174,42 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
                         child: Text(
                           _tr(
                             'Maks.: ${_preset.maxFactor} · P = '
-                            '${calc.maxTestPressureBar!.toStringAsFixed(2)} bar '
-                            'lub ciśnienie dające 90 % Re — mniejsza z wartości '
-                            '(${_preset.clause}).',
+                                '${calc.maxTestPressureBar!.toStringAsFixed(2)} bar '
+                                'lub ciśnienie dające 90 % Re — mniejsza z wartości '
+                                '(${_preset.clause}).',
                             'Max: ${_preset.maxFactor} · P = '
-                            '${calc.maxTestPressureBar!.toStringAsFixed(2)} bar '
-                            'or the pressure giving 90 % of yield — whichever '
-                            'is lower (${_preset.clause}).',
+                                '${calc.maxTestPressureBar!.toStringAsFixed(2)} bar '
+                                'or the pressure giving 90 % of yield — whichever '
+                                'is lower (${_preset.clause}).',
                           ),
-                          style: const TextStyle(color: _kMuted, fontSize: 11),
+                          style: TextStyle(
+                              color: context.calcTextMut, fontSize: 11),
                         ),
                       ),
                   ],
                   if (head != null) ...[
-                    const Divider(height: 18, color: _kBorder),
+                    Divider(height: 18, color: context.calcBorder),
                     _ResRow(
-                      label: _tr('Odczyt manometru — min.',
-                          'Gauge reading — min.'),
+                      label: _tr(
+                          'Odczyt manometru — min.', 'Gauge reading — min.'),
                       value: '${head.gaugeReadingBar.toStringAsFixed(2)} bar',
                       sub: _tr(
                           'Pt + słup wody ${(highM ?? 0).toStringAsFixed(1)} m'
                               ' · najniższy punkt: ${head.lowestPointBar.toStringAsFixed(2)} bar',
                           'Pt + water column ${(highM ?? 0).toStringAsFixed(1)} m'
                               ' · lowest point: ${head.lowestPointBar.toStringAsFixed(2)} bar'),
-                      color: _kOrange,
+                      color: context.calcArc,
                       big: false,
                     ),
                   ],
                   if (testPressure != null && volL != null)
-                    const Divider(height: 18, color: _kBorder),
+                    Divider(height: 18, color: context.calcBorder),
                   if (volL != null) ...[
                     _ResRow(
                       label: _tr('Pojemność rurociągu', 'Line capacity'),
                       value: '${_magnitudeText(volL)} L',
                       sub: '≈ ${_magnitudeText(volL / 1000, decimals: 3)} m³',
-                      color: _kBlue,
+                      color: context.calcArc,
                       big: true,
                     ),
                     if (id != null)
@@ -1127,27 +1217,27 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
                         padding: const EdgeInsets.only(top: 4),
                         child: Text(
                           '${_tr('ID', 'ID')}: ${_decimalText(id.toStringAsFixed(2))} mm',
-                          style: const TextStyle(color: _kMuted, fontSize: 11),
+                          style: TextStyle(
+                              color: context.calcTextMut, fontSize: 11),
                         ),
                       ),
                     if (fillMin != null) ...[
-                      const Divider(height: 18, color: _kBorder),
+                      Divider(height: 18, color: context.calcBorder),
                       _ResRow(
                         label: _tr('Czas napełniania', 'Fill time'),
                         value: '≈ ${_magnitudeText(fillMin)} min',
                         sub: '${_flowText(flowLpm)} L/min',
-                        color: _kGreen,
+                        color: context.calcPass,
                         big: false,
                       ),
                     ],
                   ],
-                  const Divider(height: 18, color: _kBorder),
+                  Divider(height: 18, color: context.calcBorder),
                   _ResRow(
-                    label: _tr('Minimalny czas próby',
-                        'Minimum hold time'),
+                    label: _tr('Minimalny czas próby', 'Minimum hold time'),
                     value: minHoldText,
                     sub: _tr('wg $holdRef', 'per $holdRef'),
-                    color: _kSec,
+                    color: context.calcTextSec,
                     big: false,
                   ),
                 ],
@@ -1173,15 +1263,16 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
           Text(
             _tr(
               'Zapisana próba zostaje w telefonie: projekt, pakiet, system/linia, '
-              'data, norma, medium, manometr i zawór bezpieczeństwa, zmierzone '
-              'ciśnienia, temperatury i czas, wynik i świadek — z protokołem '
-              'PDF do podpisu.',
+                  'data, norma, medium, manometr i zawór bezpieczeństwa, zmierzone '
+                  'ciśnienia, temperatury i czas, wynik i świadek — z protokołem '
+                  'PDF do podpisu.',
               'A saved test stays on the phone: project, package, system/line, '
-              'date, code, medium, gauge and relief valve, measured pressures, '
-              'temperatures and hold, result and witness — with a PDF protocol '
-              'to sign.',
+                  'date, code, medium, gauge and relief valve, measured pressures, '
+                  'temperatures and hold, result and witness — with a PDF protocol '
+                  'to sign.',
             ),
-            style: const TextStyle(color: _kMuted, fontSize: 11, height: 1.35),
+            style: TextStyle(
+                color: context.calcTextMut, fontSize: 11, height: 1.35),
           ),
           const SizedBox(height: 10),
           Row(children: [
@@ -1190,7 +1281,8 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
                 focusNode: _saveButtonFocus,
                 // Saving needs a test pressure: a protocol whose central
                 // number is blank is not a protocol.
-                onPressed: (calc == null || _busy)
+                key: const ValueKey('hydro-file'),
+                onPressed: (invalid || calc == null || _busy)
                     ? null
                     : () => _openSaveSheet(
                           od: od,
@@ -1205,7 +1297,7 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
                 icon: const Icon(Icons.assignment_turned_in_outlined, size: 18),
                 label: Text(_tr('Zapisz próbę', 'Save test')),
                 style: FilledButton.styleFrom(
-                  backgroundColor: _kOrange,
+                  backgroundColor: kArc,
                   foregroundColor: Colors.white,
                   minimumSize: const Size(48, 48),
                 ),
@@ -1215,29 +1307,36 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
             Expanded(
               child: OutlinedButton.icon(
                 onPressed: _busy ? null : _openRegister,
-                icon: const Icon(Icons.fact_check_outlined,
-                    size: 18, color: _kBlue),
+                icon: Icon(Icons.fact_check_outlined,
+                    size: 18, color: context.calcArc),
                 label: Text(
                   _registerCount > 0
                       ? _tr('Rejestr ($_registerCount)',
                           'Register ($_registerCount)')
                       : _tr('Rejestr', 'Register'),
-                  style: const TextStyle(color: _kBlue),
+                  style: TextStyle(color: context.calcArc),
                 ),
                 style: OutlinedButton.styleFrom(
-                  side: const BorderSide(color: _kBorder),
+                  side: BorderSide(color: context.calcBorder),
                   minimumSize: const Size(48, 48),
                 ),
               ),
             ),
           ]),
-          if (testPressure == null)
+          if (invalid)
+            Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(
+                    _tr('Popraw oznaczone pola przed skopiowaniem lub zapisaniem próby.',
+                        'Fix the marked fields before copying or filing the test.'),
+                    style: TextStyle(color: context.calcFail)))
+          else if (testPressure == null)
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(
                 _tr('Podaj ciśnienie projektowe, żeby zapisać próbę.',
                     'Enter the design pressure to save a test.'),
-                style: const TextStyle(color: _kMuted, fontSize: 11),
+                style: TextStyle(color: context.calcTextMut, fontSize: 11),
               ),
             ),
         ],
@@ -1269,7 +1368,7 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
     Haptic.tap();
     final draft = await showModalBottomSheet<_HydrotestDraft>(
       context: context,
-      backgroundColor: _kCard,
+      backgroundColor: context.calcCard,
       isScrollControlled: true,
       // Same reasoning as the weld-journal editor: this sheet holds a dozen
       // hand-typed fields witnessed at the manifold, and neither a stray tap
@@ -1280,27 +1379,32 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
-        child: _HydrotestSaveSheet(
-          initialUnit: _designUnit,
-          testPressureBar: calc.testPressureBar,
-          preset: calc.preset,
-          stressRatio: stressRatio,
-          gaugeTargetBar: head?.gaugeReadingBar ?? calc.testPressureBar,
-          designBar: calc.designBar,
-          headNote: head == null
-              ? null
-              : 'Słup wody / water column: najwyższy punkt '
-                  '${highM.toStringAsFixed(1)} m nad manometrem — wymagany '
-                  'odczyt ≥ ${head.gaugeReadingBar.toStringAsFixed(2)} bar; '
-                  'najniższy punkt ${head.lowestPointBar.toStringAsFixed(2)} bar. / '
-                  'highest point ${highM.toStringAsFixed(1)} m above the gauge — '
-                  'required reading ≥ ${head.gaugeReadingBar.toStringAsFixed(2)} bar.',
-        ),
-      ),
+      builder: (ctx) => LocalRecordScope(
+          originSession: _session,
+          restartOnAccountChange: false,
+          builder: (ctx, _) => Padding(
+                padding: EdgeInsets.only(
+                    bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+                child: _HydrotestSaveSheet(
+                  initialUnit: _designUnit,
+                  testPressureBar: calc.testPressureBar,
+                  preset: calc.preset,
+                  stressRatio: stressRatio,
+                  gaugeTargetBar: head?.gaugeReadingBar ?? calc.testPressureBar,
+                  designBar: calc.designBar,
+                  headNote: head == null
+                      ? null
+                      : 'Słup wody / water column: najwyższy punkt '
+                          '${highM.toStringAsFixed(1)} m nad manometrem — wymagany '
+                          'odczyt ≥ ${head.gaugeReadingBar.toStringAsFixed(2)} bar; '
+                          'najniższy punkt ${head.lowestPointBar.toStringAsFixed(2)} bar. / '
+                          'highest point ${highM.toStringAsFixed(1)} m above the gauge — '
+                          'required reading ≥ ${head.gaugeReadingBar.toStringAsFixed(2)} bar, '
+                          'lowest point ${head.lowestPointBar.toStringAsFixed(2)} bar.',
+                ),
+              )),
     );
-    if (draft == null) return;
+    if (draft == null || !_session.isCurrent) return;
     // Separate line, not `draft == null || !mounted`: everything below reads
     // the BuildContext, and a bare `if (!mounted) return;` is the form the
     // analyzer recognises as the guard for it.
@@ -1348,9 +1452,11 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
       await _dao.insert(record);
     } catch (e) {
       debugPrint('[hydrotest] save failed: $e');
+      if (!mounted || !_session.isCurrent) return;
       messenger.showSnackBar(SnackBar(content: Text(failedMsg)));
       return;
     }
+    if (!mounted || !_session.isCurrent) return;
     Haptic.saved();
     debugPrint('[hydrotest] saved test ${record.id} → ${record.result}');
     messenger.showSnackBar(SnackBar(
@@ -1369,7 +1475,7 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
   }
 
   Future<void> _sharePdf(HydrotestRecord record) async {
-    if (_busy) return;
+    if (!mounted || !_session.isCurrent || _busy) return;
     setState(() => _busy = true);
     try {
       await shareHydrotestProtocol(context, record);
@@ -1382,16 +1488,27 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
     Haptic.tap();
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: _kCard,
+      backgroundColor: context.calcCard,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      builder: (_) => _HydrotestRegisterSheet(dao: _dao),
+      builder: (_) => LocalRecordScope(
+          originSession: _session,
+          restartOnAccountChange: false,
+          builder: (_, __) => _HydrotestRegisterSheet(dao: _dao)),
     );
     if (!mounted) return;
     // The sheet can delete rows, so the badge is re-read rather than guessed.
     await _refreshRegisterCount();
+  }
+
+  String _headReport(HydrostaticHeadResult head) {
+    final gauge = _decimalText(head.gaugeReadingBar.toStringAsFixed(2));
+    final bottom = _decimalText(head.lowestPointBar.toStringAsFixed(2));
+    return _tr(
+        'Wymagany odczyt manometru ≥ $gauge bar · najniższy punkt $bottom bar',
+        'Required gauge reading ≥ $gauge bar · lowest point $bottom bar');
   }
 
   Future<void> _copyReport({
@@ -1401,17 +1518,19 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
     required double? lengthM,
     required double? design,
     required PressureTestResult? calc,
+    required HydrostaticHeadResult? head,
     required double? testPressure,
     required double? volL,
     required double flowLpm,
     required double? fillMin,
   }) async {
     final buf = StringBuffer();
-    buf.writeln(_tr('Próba ciśnieniowa — raport',
-        'Pressure test — report'));
+    buf.writeln(_tr('Próba ciśnieniowa — raport', 'Pressure test — report'));
     buf.writeln('─' * 28);
     if (od != null) buf.writeln('OD: ${od.toStringAsFixed(2)} mm');
-    if (wall != null) buf.writeln('Wall: ${wall.toStringAsFixed(2)} mm');
+    if (wall != null) {
+      buf.writeln('${_tr("Ścianka", "Wall")}: ${wall.toStringAsFixed(2)} mm');
+    }
     if (id != null) buf.writeln('ID: ${id.toStringAsFixed(2)} mm');
     if (lengthM != null) {
       buf.writeln('${_tr('Długość', 'Length')}: '
@@ -1432,6 +1551,7 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
           '(${(testPressure / 10).toStringAsFixed(3)} MPa, '
           '${(testPressure * 14.5038).toStringAsFixed(0)} psi)');
     }
+    if (head != null) buf.writeln(_headReport(head));
     if (volL != null) {
       buf.writeln('${_tr('Pojemność rurociągu', 'Line capacity')}: '
           '${_magnitudeText(volL)} L  '
@@ -1459,6 +1579,7 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
     required double? lengthM,
     required double? design,
     required PressureTestResult? calc,
+    required HydrostaticHeadResult? head,
     required double? testPressure,
     required double? volL,
     required double flowLpm,
@@ -1479,15 +1600,18 @@ class _HydrotestScreenState extends State<_HydrotestBody> {
           : '${p.reference} ${p.ratioSymbol}=${calc.ratioApplied.toStringAsFixed(2)}');
     }
     if (testPressure != null) {
-      parts.add('Pt=${testPressure.toStringAsFixed(1)}bar');
+      parts.add('Pt=${testPressure.toStringAsFixed(2)}bar');
     }
+    if (head != null) parts.add(_headReport(head));
     if (volL != null) parts.add('V=${_magnitudeText(volL)}L');
     if (fillMin != null) {
-      parts.add('fill≈${_magnitudeText(fillMin)}min@${_flowText(flowLpm)}L/min');
+      parts
+          .add('fill≈${_magnitudeText(fillMin)}min@${_flowText(flowLpm)}L/min');
     }
     final minHold = _preset.minHoldMinutes;
     if (minHold != null) parts.add('hold≥${minHold.toStringAsFixed(0)}min');
-    final trace = '${_tr('HYDRO', 'HYDRO')}: ${parts.join(' · ')}';
+    final trace =
+        '${_preset.isPneumatic ? _tr("PNEUMATYCZNA", "PNEUMATIC") : "HYDRO"}: ${parts.join(' · ')}';
     debugPrint('[hydrotest] share one-line: $trace');
     if (!mounted) return;
     await copyToClipboard(context, trace,
@@ -1501,8 +1625,8 @@ class _SectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Text(
         text,
-        style: const TextStyle(
-            color: _kMuted,
+        style: TextStyle(
+            color: context.calcTextMut,
             fontSize: 10,
             fontWeight: FontWeight.w800,
             letterSpacing: 1),
@@ -1519,6 +1643,7 @@ class _NumField extends StatelessWidget {
   final VoidCallback? onSubmitted;
   // P1-30: per-field errorText — wstrzykiwany z _HydrotestScreenState.
   final String? errorText;
+
   /// Temperatures may be below zero (outdoor test in winter) — minus key.
   final bool signed;
   const _NumField({
@@ -1564,20 +1689,20 @@ class _SafetyHoldBanner extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: _kRed.withValues(alpha: 0.08),
+        color: context.calcFail.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: _kRed.withValues(alpha: 0.35)),
+        border: Border.all(color: context.calcFail.withValues(alpha: 0.35)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.warning_amber_rounded, color: _kRed, size: 18),
+          Icon(Icons.warning_amber_rounded, color: context.calcFail, size: 18),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               text,
-              style: const TextStyle(
-                  color: _kSec, fontSize: 12, height: 1.4),
+              style: TextStyle(
+                  color: context.calcTextSec, fontSize: 12, height: 1.4),
             ),
           ),
         ],
@@ -1604,7 +1729,7 @@ class _PresetTile extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) {
-    final accent = pneumatic ? _kRed : _kOrange;
+    final accent = pneumatic ? context.calcFail : context.calcArc;
     return Semantics(
       button: true,
       selected: selected,
@@ -1617,10 +1742,10 @@ class _PresetTile extends StatelessWidget {
           constraints: const BoxConstraints(minHeight: 48),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
-            color: selected ? accent.withValues(alpha: 0.14) : _kCard,
+            color: selected ? accent.withValues(alpha: 0.14) : context.calcCard,
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
-                color: selected ? accent : _kBorder,
+                color: selected ? accent : context.calcBorder,
                 width: selected ? 1.5 : 1),
           ),
           child: Row(
@@ -1630,7 +1755,7 @@ class _PresetTile extends StatelessWidget {
                     ? Icons.radio_button_checked
                     : Icons.radio_button_unchecked,
                 size: 18,
-                color: selected ? accent : _kMuted,
+                color: selected ? accent : context.calcTextMut,
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -1639,12 +1764,13 @@ class _PresetTile extends StatelessWidget {
                   children: [
                     Text(title,
                         style: TextStyle(
-                            color: selected ? accent : _kSec,
+                            color: selected ? accent : context.calcTextSec,
                             fontSize: 13,
                             fontWeight: FontWeight.w800)),
                     const SizedBox(height: 2),
                     Text(formula,
-                        style: const TextStyle(color: _kMuted, fontSize: 11)),
+                        style: TextStyle(
+                            color: context.calcTextMut, fontSize: 11)),
                   ],
                 ),
               ),
@@ -1674,13 +1800,14 @@ class _ResRow extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          runSpacing: 4,
           children: [
-            Expanded(
-              child: Text(label,
-                  style: const TextStyle(color: _kSec, fontSize: 13)),
-            ),
+            Text(label,
+                style: TextStyle(color: context.calcTextSec, fontSize: 13)),
             CopyOnLongPress(
               value: value,
               label: label,
@@ -1697,7 +1824,7 @@ class _ResRow extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 2),
             child: Text(sub!,
-                style: const TextStyle(color: _kMuted, fontSize: 11)),
+                style: TextStyle(color: context.calcTextMut, fontSize: 11)),
           ),
       ],
     );
@@ -1747,8 +1874,7 @@ class _DnSchPickerSheetState extends State<_DnSchPickerSheet> {
   @override
   Widget build(BuildContext context) {
     final row = _dn == null ? null : _rowFor(_dn!);
-    final wall =
-        (row != null && _sch != null) ? row.walls[_sch!] : null;
+    final wall = (row != null && _sch != null) ? row.walls[_sch!] : null;
 
     return SafeArea(
       top: false,
@@ -1769,15 +1895,15 @@ class _DnSchPickerSheetState extends State<_DnSchPickerSheet> {
                 height: 4,
                 margin: const EdgeInsets.only(bottom: 12),
                 decoration: BoxDecoration(
-                  color: _kBorder,
+                  color: context.calcBorder,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
             ),
             Text(
               _tr('Wybierz DN i SCH', 'Pick DN and SCH'),
-              style: const TextStyle(
-                  color: _kOrange,
+              style: TextStyle(
+                  color: context.calcArc,
                   fontSize: 15,
                   fontWeight: FontWeight.w800,
                   letterSpacing: 0.2),
@@ -1786,13 +1912,15 @@ class _DnSchPickerSheetState extends State<_DnSchPickerSheet> {
             Text(
               _tr('ASME B36.10M — auto-wypełni OD i ściankę.',
                   'ASME B36.10M — auto-fills OD and wall.'),
-              style: const TextStyle(color: _kMuted, fontSize: 11),
+              style: TextStyle(color: context.calcTextMut, fontSize: 11),
             ),
             const SizedBox(height: 12),
             Text(
               _tr('DN', 'DN'),
-              style: const TextStyle(
-                  color: _kSec, fontSize: 11, fontWeight: FontWeight.w700),
+              style: TextStyle(
+                  color: context.calcTextSec,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 6),
             Wrap(
@@ -1813,8 +1941,10 @@ class _DnSchPickerSheetState extends State<_DnSchPickerSheet> {
             const SizedBox(height: 14),
             Text(
               _tr('Schedule', 'Schedule'),
-              style: const TextStyle(
-                  color: _kSec, fontSize: 11, fontWeight: FontWeight.w700),
+              style: TextStyle(
+                  color: context.calcTextSec,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 6),
             Wrap(
@@ -1835,12 +1965,11 @@ class _DnSchPickerSheetState extends State<_DnSchPickerSheet> {
             const SizedBox(height: 14),
             // preview
             Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
-                color: const Color(0xFFF6F9F7),
+                color: context.calcBg,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: _kBorder),
+                border: Border.all(color: context.calcBorder),
               ),
               child: Text(
                 row == null
@@ -1857,8 +1986,8 @@ class _DnSchPickerSheetState extends State<_DnSchPickerSheet> {
                                 'OD ${row.od.toStringAsFixed(1)} mm  ·  '
                                 't ${wall.toStringAsFixed(2)} mm  '
                                 '(${widget.schLabel(_sch!)})')),
-                style: const TextStyle(
-                    color: _kSec,
+                style: TextStyle(
+                    color: context.calcTextSec,
                     fontSize: 13,
                     fontWeight: FontWeight.w600),
               ),
@@ -1873,24 +2002,22 @@ class _DnSchPickerSheetState extends State<_DnSchPickerSheet> {
                       minimumSize: const Size(48, 48),
                     ),
                     child: Text(_tr('Anuluj', 'Cancel'),
-                        style: const TextStyle(color: _kSec)),
+                        style: TextStyle(color: context.calcTextSec)),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: FilledButton(
                     onPressed: (_dn != null && _sch != null && wall != null)
-                        ? () => Navigator.pop(
-                            context, _DnSchPick(_dn!, _sch!))
+                        ? () => Navigator.pop(context, _DnSchPick(_dn!, _sch!))
                         : null,
                     style: FilledButton.styleFrom(
-                      backgroundColor: _kOrange,
+                      backgroundColor: kArc,
                       minimumSize: const Size(48, 48),
                     ),
                     child: Text(_tr('Wybierz', 'Pick'),
                         style: const TextStyle(
-                            color: Colors.black,
-                            fontWeight: FontWeight.w800)),
+                            color: kOnArc, fontWeight: FontWeight.w800)),
                   ),
                 ),
               ],
@@ -1921,7 +2048,7 @@ class _PressureUnitToggle extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
             decoration: BoxDecoration(
               color: selected
-                  ? _kOrange.withValues(alpha: 0.14)
+                  ? context.calcArc.withValues(alpha: 0.14)
                   : Colors.transparent,
               borderRadius: BorderRadius.circular(8),
             ),
@@ -1929,7 +2056,7 @@ class _PressureUnitToggle extends StatelessWidget {
               child: Text(
                 label,
                 style: TextStyle(
-                  color: selected ? _kOrange : _kSec,
+                  color: selected ? context.calcArc : context.calcTextSec,
                   fontSize: 12,
                   fontWeight: FontWeight.w800,
                 ),
@@ -1942,9 +2069,9 @@ class _PressureUnitToggle extends StatelessWidget {
 
     return Container(
       decoration: BoxDecoration(
-        color: _kCard,
+        color: context.calcCard,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: _kBorder),
+        border: Border.all(color: context.calcBorder),
       ),
       padding: const EdgeInsets.all(2),
       child: Row(
@@ -1981,10 +2108,14 @@ Future<void> shareHydrotestProtocol(
     en: 'Failed to create the PDF protocol.',
   );
   try {
-    await HydrotestExport.sharePdf(record: record);
+    final owner = LocalRecordSession.capture();
+    await HydrotestExport.sharePdf(
+        record: record, canDeliver: () => owner.isCurrent);
   } catch (e) {
     debugPrint('[hydrotest] pdf export failed: $e');
-    messenger.showSnackBar(SnackBar(content: Text(failed)));
+    if (context.mounted) {
+      messenger.showSnackBar(SnackBar(content: Text(failed)));
+    }
   }
 }
 
@@ -2111,6 +2242,7 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
   /// records a test, it does not sign one off, and a pre-selected PASS is
   /// exactly the kind of default that gets tapped through.
   String? _result;
+  bool _gaugeFailed = false;
 
   String _tr(String pl, String en) => context.tr(pl: pl, en: en);
 
@@ -2124,10 +2256,25 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
   @override
   void dispose() {
     for (final c in [
-      _companyCtrl, _projectCtrl, _packageCtrl, _drawingsCtrl,
-      _protocolNoCtrl, _revisionCtrl, _systemCtrl, _mediumCtrl, _gaugeCtrl,
-      _gaugeRangeCtrl, _calDueCtrl, _reliefCtrl, _startCtrl, _endCtrl,
-      _tempCtrl, _metalTempCtrl, _holdCtrl, _witnessCtrl, _notesCtrl,
+      _companyCtrl,
+      _projectCtrl,
+      _packageCtrl,
+      _drawingsCtrl,
+      _protocolNoCtrl,
+      _revisionCtrl,
+      _systemCtrl,
+      _mediumCtrl,
+      _gaugeCtrl,
+      _gaugeRangeCtrl,
+      _calDueCtrl,
+      _reliefCtrl,
+      _startCtrl,
+      _endCtrl,
+      _tempCtrl,
+      _metalTempCtrl,
+      _holdCtrl,
+      _witnessCtrl,
+      _notesCtrl,
       _dateCtrl,
     ]) {
       c.dispose();
@@ -2143,9 +2290,8 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
 
   static final RegExp _isoDate = RegExp(r'^\d{4}-\d{2}-\d{2}$');
 
-  double? _num(TextEditingController c) => c.text.trim().isEmpty
-      ? null
-      : parseDecimal(c.text);
+  double? _num(TextEditingController c) =>
+      c.text.trim().isEmpty ? null : parseDecimal(c.text);
 
   /// A gauge reading converted to bar, the unit the register stores.
   double? _bar(TextEditingController c) {
@@ -2160,7 +2306,35 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
     return a - b;
   }
 
-  bool get _canSave => _systemCtrl.text.trim().isNotEmpty && _result != null;
+  String? _dateIssue(TextEditingController c) {
+    final text = c.text.trim();
+    if (text.isEmpty && c == _calDueCtrl) return null;
+    final date = DateTime.tryParse(text);
+    if (!_isoDate.hasMatch(text) || date == null || _iso(date) != text) {
+      return _tr('Sprawdź datę RRRR-MM-DD', 'Check date YYYY-MM-DD');
+    }
+    return null;
+  }
+
+  String? _numericIssue(TextEditingController c) {
+    if (c.text.trim().isEmpty) return null;
+    final value = _num(c);
+    final pressure = c == _startCtrl || c == _endCtrl || c == _reliefCtrl;
+    if (value == null ||
+        !value.isFinite ||
+        (pressure && !pressureToBar(value, _unit).isFinite)) {
+      return _tr('Nieprawidłowa liczba', 'Invalid number');
+    }
+    return null;
+  }
+
+  bool get _hasIssues =>
+      _dateIssue(_dateCtrl) != null ||
+      _dateIssue(_calDueCtrl) != null ||
+      [_reliefCtrl, _startCtrl, _endCtrl, _holdCtrl, _tempCtrl, _metalTempCtrl]
+          .any((c) => _numericIssue(c) != null);
+  bool get _canSave =>
+      _systemCtrl.text.trim().isNotEmpty && _result != null && !_hasIssues;
 
   Future<void> _pickDate(TextEditingController ctrl,
       {required int yearsBack, required int yearsAhead}) async {
@@ -2183,51 +2357,58 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
   /// Manometr z rejestru przyrządów (v27): wypełnia „nr / świadectwo"
   /// i termin kalibracji — protokół nazywa konkretny, wzorcowany manometr.
   Future<void> _pickGaugeFromRegister() async {
+    final origin = LocalRecordSession.capture();
     List<Instrument> gauges;
     try {
       gauges = (await InstrumentDao().listAll())
           .where((i) => i.kind == InstrumentKind.pressureGauge)
           .toList();
     } catch (_) {
-      gauges = const [];
+      if (mounted && origin.isCurrent) setState(() => _gaugeFailed = true);
+      return;
     }
-    if (!mounted) return;
-    final en = AppLanguageController.isEnglish;
+    if (!mounted || !origin.isCurrent) return;
+    setState(() => _gaugeFailed = false);
+    final en = context.language == AppLanguage.en;
     final today = DateTime.now();
     final picked = await showModalBottomSheet<Instrument>(
       context: context,
       showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: gauges.isEmpty
-            ? Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-                child: Text(_tr(
-                    'W rejestrze przyrządów nie ma manometrów. Dodaj je w '
-                        '„Przyrządy i kalibracja” (menu spawacza).',
-                    'There are no pressure gauges in the instrument register. '
-                        'Add them in "Instruments and calibration" (welder menu).')),
-              )
-            : ListView(
-                shrinkWrap: true,
-                children: [
-                  for (final g in sortForRegister(gauges, today))
-                    ListTile(
-                      key: ValueKey('hydro-gauge-${g.id}'),
-                      title: Text(g.displayName(en: en)),
-                      subtitle: Text(
-                        g.dueDate == null
-                            ? _tr('brak terminu kalibracji', 'no calibration due date')
-                            : '${_tr('kalibracja do', 'calibrated until')} '
-                                '${_iso(g.dueDate!)}'
-                                '${g.statusOn(today) == InstrumentStatus.overdue ? _tr(' — PO TERMINIE', ' — OVERDUE') : ''}',
+      builder: (ctx) => LocalRecordScope(
+          originSession: origin,
+          restartOnAccountChange: false,
+          builder: (ctx, _) => SafeArea(
+                child: gauges.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+                        child: Text(_tr(
+                            'W rejestrze przyrządów nie ma manometrów. Dodaj je w '
+                                '„Przyrządy i kalibracja” (menu spawacza).',
+                            'There are no pressure gauges in the instrument register. '
+                                'Add them in "Instruments and calibration" (welder menu).')),
+                      )
+                    : ListView(
+                        shrinkWrap: true,
+                        children: [
+                          for (final g in sortForRegister(gauges, today))
+                            ListTile(
+                              key: ValueKey('hydro-gauge-${g.id}'),
+                              title: Text(g.displayName(en: en)),
+                              subtitle: Text(
+                                g.dueDate == null
+                                    ? _tr('brak terminu kalibracji',
+                                        'no calibration due date')
+                                    : '${_tr('kalibracja do', 'calibrated until')} '
+                                        '${_iso(g.dueDate!)}'
+                                        '${g.statusOn(today) == InstrumentStatus.overdue ? _tr(' — PO TERMINIE', ' — OVERDUE') : ''}',
+                              ),
+                              onTap: () => Navigator.pop(ctx, g),
+                            ),
+                        ],
                       ),
-                      onTap: () => Navigator.pop(ctx, g),
-                    ),
-                ],
-              ),
-      ),
+              )),
     );
-    if (picked == null || !mounted) return;
+    if (picked == null || !mounted || !origin.isCurrent) return;
     setState(() {
       final cert = picked.certificateNo.trim();
       _gaugeCtrl.text = [
@@ -2235,7 +2416,8 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
         if (cert.isNotEmpty) _tr('św. $cert', 'cert. $cert'),
       ].join(' / ');
       final due = picked.dueDate;
-      if (due != null) _calDueCtrl.text = _iso(due);
+      _calDueCtrl.text = due == null ? '' : _iso(due);
+      _gaugeRangeCtrl.clear();
     });
   }
 
@@ -2265,8 +2447,9 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
           drawingRefs: _drawingsCtrl.text.trim(),
           testMedium: _mediumCtrl.text.trim(),
           presetId: widget.preset.id,
-          stressRatio:
-              widget.preset.ratioSymbol == null ? null : (widget.stressRatio ?? 1.0),
+          stressRatio: widget.preset.ratioSymbol == null
+              ? null
+              : (widget.stressRatio ?? 1.0),
           metalTempC: _num(_metalTempCtrl),
           gaugeRange: _gaugeRangeCtrl.text.trim(),
           gaugeCalibrationDue: _calDueCtrl.text.trim(),
@@ -2295,6 +2478,10 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
             labelText: fieldLabel,
             hintText: hint,
             suffixIcon: suffix,
+            errorText: ctrl == _dateCtrl || ctrl == _calDueCtrl
+                ? _dateIssue(ctrl)
+                : null,
+            errorMaxLines: 3,
           ),
         ),
       );
@@ -2372,15 +2559,15 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
                 height: 4,
                 margin: const EdgeInsets.only(bottom: 12),
                 decoration: BoxDecoration(
-                  color: _kBorder,
+                  color: context.calcBorder,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
             ),
             Text(
               _tr('Zapisz próbę do rejestru', 'File the test'),
-              style: const TextStyle(
-                  color: _kOrange,
+              style: TextStyle(
+                  color: context.calcArc,
                   fontSize: 15,
                   fontWeight: FontWeight.w800,
                   letterSpacing: 0.2),
@@ -2389,16 +2576,17 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
             Text(
               _tr(
                 'Wpis trafia do rejestru w telefonie i można z niego wydrukować '
-                'protokół. Wynik PASS/FAIL ustala inżynier QC — aplikacja tylko '
-                'go zapisuje. Pola pomiarowe wpisz z manometru i termometru — '
-                'puste pole drukuje się jako „—”, nie jako pomiar.',
+                    'protokół. Wynik PASS/FAIL ustala inżynier QC — aplikacja tylko '
+                    'go zapisuje. Pola pomiarowe wpisz z manometru i termometru — '
+                    'puste pole drukuje się jako „—”, nie jako pomiar.',
                 'The entry goes into the register on this phone and can be '
-                'printed as a protocol. The PASS/FAIL verdict is the QC '
-                "engineer's — the app only records it. Type the measured "
-                'fields from the gauge and thermometer — an empty field prints '
-                'as "—", not as a reading.',
+                    'printed as a protocol. The PASS/FAIL verdict is the QC '
+                    "engineer's — the app only records it. Type the measured "
+                    'fields from the gauge and thermometer — an empty field prints '
+                    'as "—", not as a reading.',
               ),
-              style: const TextStyle(color: _kMuted, fontSize: 11, height: 1.35),
+              style: TextStyle(
+                  color: context.calcTextMut, fontSize: 11, height: 1.35),
             ),
             const SizedBox(height: 14),
 
@@ -2408,8 +2596,7 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
             const SizedBox(height: 10),
             _text(_projectCtrl, _tr('Projekt / klient', 'Project / client')),
             const SizedBox(height: 10),
-            _text(_packageCtrl,
-                _tr('Nr pakietu testowego', 'Test package no.'),
+            _text(_packageCtrl, _tr('Nr pakietu testowego', 'Test package no.'),
                 hint: _tr('np. TP-101-03', 'e.g. TP-101-03')),
             const SizedBox(height: 10),
             _text(_drawingsCtrl, _tr('P&ID / ISO', 'P&ID / ISO'),
@@ -2419,13 +2606,13 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
             Row(children: [
               Expanded(
                 flex: 2,
-                child: _text(
-                    _protocolNoCtrl, _tr('Nr protokołu', 'Protocol no.')),
+                child:
+                    _text(_protocolNoCtrl, _tr('Nr protokołu', 'Protocol no.')),
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: _text(_revisionCtrl, _tr('Rewizja', 'Revision'),
-                    hint: '0'),
+                child:
+                    _text(_revisionCtrl, _tr('Rewizja', 'Revision'), hint: '0'),
               ),
             ]),
 
@@ -2466,15 +2653,15 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
-                color: const Color(0xFFF6F9F7),
+                color: context.calcBg,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: _kBorder),
+                border: Border.all(color: context.calcBorder),
               ),
               child: Text(
                 '${_tr('Rodzaj próby i norma', 'Test type and code')}: '
                 '${preset.isPneumatic ? _tr('pneumatyczna', 'pneumatic') : _tr('hydrostatyczna', 'hydrostatic')}'
                 ' — ${preset.reference}$ratioText',
-                style: const TextStyle(color: _kSec, fontSize: 12),
+                style: TextStyle(color: context.calcTextSec, fontSize: 12),
               ),
             ),
             const SizedBox(height: 10),
@@ -2489,15 +2676,20 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
             const SizedBox(height: 8),
             // ASME B31.3 § 345.5.1 wants a calibrated gauge; the protocol has
             // to be able to name which one.
+            if (_gaugeFailed)
+              Text(
+                  _tr('Nie udało się odczytać przyrządów. Spróbuj ponownie.',
+                      'Instrument lookup failed. Retry.'),
+                  style: TextStyle(color: context.calcFail)),
             _text(_gaugeCtrl,
                 _tr('Manometr (nr / świadectwo)', 'Gauge (no. / certificate)'),
-                hint: _tr('np. M-12 / św. 123/2026', 'e.g. M-12 / cert. 123/2026')),
+                hint: _tr(
+                    'np. M-12 / św. 123/2026', 'e.g. M-12 / cert. 123/2026')),
             Align(
               alignment: Alignment.centerLeft,
               child: TextButton.icon(
                 key: const ValueKey('hydro-gauge-from-register'),
-                style: TextButton.styleFrom(
-                    minimumSize: const Size(48, 48)),
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
                 onPressed: _pickGaugeFromRegister,
                 icon: const Icon(Icons.speed_outlined, size: 18),
                 label: Text(_tr(
@@ -2505,46 +2697,42 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
               ),
             ),
             const SizedBox(height: 4),
-            Row(children: [
-              Expanded(
-                child: _text(
-                    _gaugeRangeCtrl, _tr('Zakres manometru', 'Gauge range'),
-                    hint: _tr('np. 0–25 bar', 'e.g. 0–25 bar'),
-                    rebuild: true),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _text(
-                  _calDueCtrl,
-                  _tr('Kalibracja ważna do', 'Calibration due'),
-                  hint: 'YYYY-MM-DD',
-                  rebuild: true,
-                  suffix: IconButton(
-                    icon: const Icon(Icons.event_available_outlined, size: 20),
-                    tooltip: _tr('Wybierz datę', 'Pick date'),
-                    constraints:
-                        const BoxConstraints(minWidth: 48, minHeight: 48),
-                    onPressed: () =>
-                        _pickDate(_calDueCtrl, yearsBack: 3, yearsAhead: 5),
-                  ),
+            FieldPair(
+              minColumnWidth: 250,
+              left: _text(
+                  _gaugeRangeCtrl, _tr('Zakres manometru', 'Gauge range'),
+                  hint: _tr('np. 0–25 bar', 'e.g. 0–25 bar'), rebuild: true),
+              right: _text(
+                _calDueCtrl,
+                _tr('Kalibracja ważna do', 'Calibration due'),
+                hint: 'YYYY-MM-DD',
+                rebuild: true,
+                suffix: IconButton(
+                  icon: const Icon(Icons.event_available_outlined, size: 20),
+                  tooltip: _tr('Wybierz datę', 'Pick date'),
+                  constraints:
+                      const BoxConstraints(minWidth: 48, minHeight: 48),
+                  onPressed: () =>
+                      _pickDate(_calDueCtrl, yearsBack: 3, yearsAhead: 5),
                 ),
               ),
-            ]),
+            ),
             if (calibrationExpired)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: _SheetWarning(
                   text: _tr(
                     'Kalibracja manometru wygasła przed datą próby. '
-                    'Zostanie to odnotowane na protokole.',
+                        'Zostanie to odnotowane na protokole.',
                     'The gauge calibration expired before the test date. '
-                    'It will be noted on the protocol.',
+                        'It will be noted on the protocol.',
                   ),
                 ),
               ),
             const SizedBox(height: 10),
             _NumField(
               ctrl: _reliefCtrl,
+              errorText: _numericIssue(_reliefCtrl),
               label: _tr('Nastawa zaworu bezpieczeństwa ($_unit)',
                   'Relief valve set pressure ($_unit)'),
               onChanged: () => setState(() {}),
@@ -2556,9 +2744,9 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
                 child: _SheetWarning(
                   text: _tr(
                     'Nastawa zaworu powyżej Pt + mniejsza z 345 kPa i 10 % Pt '
-                    '= $reliefMaxText (ASME B31.3 §345.5.1).',
+                        '= $reliefMaxText (ASME B31.3 §345.5.1).',
                     'Relief set pressure above Pt + the lesser of 345 kPa and '
-                    '10 % of Pt = $reliefMaxText (ASME B31.3 §345.5.1).',
+                        '10 % of Pt = $reliefMaxText (ASME B31.3 §345.5.1).',
                   ),
                 ),
               ),
@@ -2568,9 +2756,9 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
                 child: _SheetWarning(
                   text: _tr(
                     'Zakres manometru poza 1,5–4 × ciśnienie próby '
-                    '(ASME VIII-1 UG-102(b): ok. 2 × Pt).',
+                        '(ASME VIII-1 UG-102(b): ok. 2 × Pt).',
                     'Gauge range outside 1.5–4 × the test pressure '
-                    '(ASME VIII-1 UG-102(b): about 2 × Pt).',
+                        '(ASME VIII-1 UG-102(b): about 2 × Pt).',
                   ),
                 ),
               ),
@@ -2584,9 +2772,9 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
               children: [
                 Expanded(
                   child: _NumField(
-                    ctrl: _startCtrl,
-                    label: _tr('Ciśnienie pocz. ($_unit)',
-                        'Start pressure ($_unit)'),
+                    ctrl: _startCtrl, errorText: _numericIssue(_startCtrl),
+                    label: _tr(
+                        'Ciśnienie pocz. ($_unit)', 'Start pressure ($_unit)'),
                     // Hint, not value: the calculated pressure is the target,
                     // the field is what the gauge actually showed.
                     hint: _tr('obl. $calculatedHint', 'calc. $calculatedHint'),
@@ -2600,11 +2788,10 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
                   onChanged: (u) {
                     if (u == _unit) return;
                     Haptic.tap();
-                    // Same semantics as the calculator's toggle: the typed
-                    // NUMBER stays, its unit changes. Silently converting the
-                    // digits under a welder's thumb is worse than making him
-                    // read the "stored as … bar" line below.
-                    setState(() => _unit = u);
+                    if (_convertPressures(context, _unit, u,
+                        [_startCtrl, _endCtrl, _reliefCtrl])) {
+                      setState(() => _unit = u);
+                    }
                   },
                 ),
               ],
@@ -2612,6 +2799,7 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
             const SizedBox(height: 10),
             _NumField(
               ctrl: _endCtrl,
+              errorText: _numericIssue(_endCtrl),
               label: _tr('Ciśnienie końcowe ($_unit)', 'End pressure ($_unit)'),
               onChanged: () => setState(() {}),
               textInputAction: TextInputAction.next,
@@ -2625,7 +2813,7 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
                   '${_tr('Zapis w rejestrze', 'Stored as')}: '
                   '${startBar.toStringAsFixed(2)} bar'
                   '${endBar == null ? '' : ' → ${endBar.toStringAsFixed(2)} bar'}',
-                  style: const TextStyle(color: _kMuted, fontSize: 11),
+                  style: TextStyle(color: context.calcTextMut, fontSize: 11),
                 ),
               ),
             if (startLow)
@@ -2634,11 +2822,11 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
                 child: _SheetWarning(
                   text: _tr(
                     'Ciśnienie początkowe poniżej wymaganego ($targetText) — '
-                    'próba nie osiągnęła ciśnienia próby. Wynik PASS zostanie '
-                    'na protokole oznaczony jako NIEZGODNY Z NORMĄ.',
+                        'próba nie osiągnęła ciśnienia próby. Wynik PASS zostanie '
+                        'na protokole oznaczony jako NIEZGODNY Z NORMĄ.',
                     'Start pressure below the required $targetText — the test '
-                    'did not reach the test pressure. A PASS result will be '
-                    'marked NOT CODE-COMPLIANT on the protocol.',
+                        'did not reach the test pressure. A PASS result will be '
+                        'marked NOT CODE-COMPLIANT on the protocol.',
                   ),
                 ),
               ),
@@ -2648,11 +2836,11 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
                 child: _SheetWarning(
                   text: _tr(
                     'Ciśnienie początkowe powyżej maks. ${preset.maxFactor}·P '
-                    '= $maxText (${preset.reference}). Zostanie to oznaczone '
-                    'na protokole.',
+                        '= $maxText (${preset.reference}). Zostanie to oznaczone '
+                        'na protokole.',
                     'Start pressure above the max ${preset.maxFactor}·P = '
-                    '$maxText (${preset.reference}). It will be marked on the '
-                    'protocol.',
+                        '$maxText (${preset.reference}). It will be marked on the '
+                        'protocol.',
                   ),
                 ),
               ),
@@ -2663,7 +2851,9 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
                   '${_tr('Spadek ciśnienia', 'Pressure drop')}: '
                   '${drop.toStringAsFixed(2)} bar',
                   style: TextStyle(
-                    color: drop > kHydrotestDropEpsilonBar ? _kRed : _kGreen,
+                    color: drop > kHydrotestDropEpsilonBar
+                        ? context.calcFail
+                        : context.calcPass,
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
                   ),
@@ -2671,29 +2861,32 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
               ),
             const SizedBox(height: 10),
             FieldPair(
+              minColumnWidth: 250,
               left: _NumField(
-                  ctrl: _tempCtrl,
-                  label: _tr('Temp. wody / otoczenia (°C)',
-                      'Fluid / ambient temp. (°C)'),
-                  onChanged: () => setState(() {}),
-                  textInputAction: TextInputAction.next,
-                  signed: true,
-                ),
+                ctrl: _tempCtrl,
+                errorText: _numericIssue(_tempCtrl),
+                label: _tr('Temp. wody / otoczenia (°C)',
+                    'Fluid / ambient temp. (°C)'),
+                onChanged: () => setState(() {}),
+                textInputAction: TextInputAction.next,
+                signed: true,
+              ),
               right: _NumField(
-                  ctrl: _metalTempCtrl,
-                  label: _tr('Temp. metalu (°C)', 'Metal temp. (°C)'),
-                  onChanged: () => setState(() {}),
-                  textInputAction: TextInputAction.next,
-                  signed: true,
-                ),
+                ctrl: _metalTempCtrl,
+                errorText: _numericIssue(_metalTempCtrl),
+                label: _tr('Temp. metalu (°C)', 'Metal temp. (°C)'),
+                onChanged: () => setState(() {}),
+                textInputAction: TextInputAction.next,
+                signed: true,
+              ),
             ),
             const SizedBox(height: 10),
             _NumField(
               ctrl: _holdCtrl,
+              errorText: _numericIssue(_holdCtrl),
               label: _tr('Czas wytrzymania (min)', 'Hold time (min)'),
-              hint: minHold == null
-                  ? null
-                  : 'min. ${minHold.toStringAsFixed(0)}',
+              hint:
+                  minHold == null ? null : 'min. ${minHold.toStringAsFixed(0)}',
               onChanged: () => setState(() {}),
               textInputAction: TextInputAction.next,
             ),
@@ -2703,11 +2896,11 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
                 child: _SheetWarning(
                   text: _tr(
                     'Czas wytrzymania krótszy niż $minHoldLabel '
-                    'min (${preset.holdClause ?? preset.reference}). '
-                    'Zostanie to odnotowane na protokole.',
+                        'min (${preset.holdClause ?? preset.reference}). '
+                        'Zostanie to odnotowane na protokole.',
                     'Hold time shorter than $minHoldLabel min '
-                    '(${preset.holdClause ?? preset.reference}). '
-                    'It will be noted on the protocol.',
+                        '(${preset.holdClause ?? preset.reference}). '
+                        'It will be noted on the protocol.',
                   ),
                 ),
               ),
@@ -2719,7 +2912,7 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
               Expanded(
                 child: _ResultChip(
                   label: _tr('PASS — pozytywny', 'PASS'),
-                  color: _kGreen,
+                  color: context.calcPass,
                   selected: _result == kHydrotestPass,
                   onTap: () => setState(() => _result = kHydrotestPass),
                 ),
@@ -2728,21 +2921,32 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
               Expanded(
                 child: _ResultChip(
                   label: _tr('FAIL — negatywny', 'FAIL'),
-                  color: _kRed,
+                  color: context.calcFail,
                   selected: _result == kHydrotestFail,
                   onTap: () => setState(() => _result = kHydrotestFail),
                 ),
               ),
             ]),
+            if (_result == kHydrotestPass &&
+                (shortHold || startLow || startHigh || calibrationExpired))
+              Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text(
+                      _tr('PASS wymaga wyjaśnienia. Sprawdź zaznaczone odstępstwa przed podpisaniem protokołu.',
+                          'PASS needs review. Check the flagged discrepancies before signing the protocol.'),
+                      key: const ValueKey('hydro-review'),
+                      style: TextStyle(
+                          color: context.calcFail,
+                          fontWeight: FontWeight.w700))),
             if (passWithDrop)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: _SheetWarning(
                   text: _tr(
                     'Wynik PASS mimo spadku ciśnienia — uzasadnij w uwagach '
-                    '(np. zmiana temperatury). Ostrzeżenie trafi na protokół.',
+                        '(np. zmiana temperatury). Ostrzeżenie trafi na protokół.',
                     'PASS despite a pressure drop — justify it in the notes '
-                    '(e.g. temperature change). The warning goes on the protocol.',
+                        '(e.g. temperature change). The warning goes on the protocol.',
                   ),
                 ),
               ),
@@ -2778,7 +2982,7 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
                   onPressed: () => Navigator.pop(context),
                   style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
                   child: Text(_tr('Anuluj', 'Cancel'),
-                      style: const TextStyle(color: _kSec)),
+                      style: TextStyle(color: context.calcTextSec)),
                 ),
               ),
               const SizedBox(width: 10),
@@ -2786,22 +2990,27 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
                 child: FilledButton(
                   onPressed: _canSave ? _submit : null,
                   style: FilledButton.styleFrom(
-                    backgroundColor: _kOrange,
+                    backgroundColor: kArc,
                     minimumSize: const Size(48, 48),
                   ),
                   child: Text(_tr('Zapisz', 'Save'),
                       style: const TextStyle(
-                          color: Colors.black, fontWeight: FontWeight.w800)),
+                          color: kOnArc, fontWeight: FontWeight.w800)),
                 ),
               ),
             ]),
-            if (!_canSave)
+            if (_hasIssues)
+              Text(
+                  _tr('Popraw zaznaczone liczby lub daty.',
+                      'Check the marked numbers or dates.'),
+                  style: TextStyle(color: context.calcFail))
+            else if (!_canSave)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(
                   _tr('Wymagane: system/linia i wynik PASS/FAIL.',
                       'Required: system/line and the PASS/FAIL result.'),
-                  style: const TextStyle(color: _kMuted, fontSize: 11),
+                  style: TextStyle(color: context.calcTextMut, fontSize: 11),
                 ),
               ),
           ],
@@ -2821,19 +3030,19 @@ class _SheetWarning extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
-          color: _kOrange.withValues(alpha: 0.08),
+          color: context.calcArc.withValues(alpha: 0.08),
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: _kOrange.withValues(alpha: 0.35)),
+          border: Border.all(color: context.calcArc.withValues(alpha: 0.35)),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Icon(Icons.warning_amber_rounded, color: _kOrange, size: 16),
+            Icon(Icons.warning_amber_rounded, color: context.calcArc, size: 16),
             const SizedBox(width: 8),
             Expanded(
               child: Text(text,
-                  style: const TextStyle(
-                      color: _kSec, fontSize: 11, height: 1.35)),
+                  style: TextStyle(
+                      color: context.calcTextSec, fontSize: 11, height: 1.35)),
             ),
           ],
         ),
@@ -2865,16 +3074,17 @@ class _ResultChip extends StatelessWidget {
         alignment: Alignment.center,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         decoration: BoxDecoration(
-          color: selected ? color.withValues(alpha: 0.14) : _kCard,
+          color: selected ? color.withValues(alpha: 0.14) : context.calcCard,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
-              color: selected ? color : _kBorder, width: selected ? 1.5 : 1),
+              color: selected ? color : context.calcBorder,
+              width: selected ? 1.5 : 1),
         ),
         child: Text(
           label,
           textAlign: TextAlign.center,
           style: TextStyle(
-            color: selected ? color : _kSec,
+            color: selected ? color : context.calcTextSec,
             fontSize: 13,
             fontWeight: FontWeight.w800,
           ),
@@ -2927,8 +3137,8 @@ class _HydrotestRegisterSheetState extends State<_HydrotestRegisterSheet> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = _tr('Nie udało się wczytać rejestru.',
-            'Failed to load the register.');
+        _error = _tr(
+            'Nie udało się wczytać rejestru.', 'Failed to load the register.');
       });
     }
   }
@@ -2960,7 +3170,8 @@ class _HydrotestRegisterSheetState extends State<_HydrotestRegisterSheet> {
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-                backgroundColor: _kRed, foregroundColor: Colors.white),
+                backgroundColor: context.calcFail,
+                foregroundColor: Colors.white),
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(_tr('Usuń', 'Delete')),
           ),
@@ -3000,7 +3211,7 @@ class _HydrotestRegisterSheetState extends State<_HydrotestRegisterSheet> {
                   height: 4,
                   margin: const EdgeInsets.only(bottom: 12),
                   decoration: BoxDecoration(
-                    color: _kBorder,
+                    color: context.calcBorder,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
@@ -3009,15 +3220,15 @@ class _HydrotestRegisterSheetState extends State<_HydrotestRegisterSheet> {
                 Expanded(
                   child: Text(
                     _tr('Rejestr prób ciśnieniowych', 'Pressure test register'),
-                    style: const TextStyle(
-                        color: _kOrange,
+                    style: TextStyle(
+                        color: context.calcArc,
                         fontSize: 15,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 0.2),
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.close, size: 20, color: _kSec),
+                  icon: Icon(Icons.close, size: 20, color: context.calcTextSec),
                   tooltip: _tr('Zamknij', 'Close'),
                   constraints:
                       const BoxConstraints(minWidth: 48, minHeight: 48),
@@ -3035,22 +3246,23 @@ class _HydrotestRegisterSheetState extends State<_HydrotestRegisterSheet> {
 
   Widget _body() {
     if (_loading) {
-      return const Center(child: CircularProgressIndicator(color: _kOrange));
+      return Center(child: CircularProgressIndicator(color: context.calcArc));
     }
     if (_error != null) {
       return Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.error_outline, size: 44, color: _kRed),
+            Icon(Icons.error_outline, size: 44, color: context.calcFail),
             const SizedBox(height: 10),
-            Text(_error!, style: const TextStyle(color: _kSec, fontSize: 13)),
+            Text(_error!,
+                style: TextStyle(color: context.calcTextSec, fontSize: 13)),
             const SizedBox(height: 10),
             TextButton(
               onPressed: _load,
               style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
               child: Text(_tr('Ponów', 'Retry'),
-                  style: const TextStyle(color: _kBlue)),
+                  style: TextStyle(color: context.calcArc)),
             ),
           ],
         ),
@@ -3061,14 +3273,15 @@ class _HydrotestRegisterSheetState extends State<_HydrotestRegisterSheet> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.fact_check_outlined, size: 52, color: _kMuted),
+            Icon(Icons.fact_check_outlined,
+                size: 52, color: context.calcTextMut),
             const SizedBox(height: 12),
             Text(
-              _tr(
-                  'Brak zapisanych prób.\nPolicz próbę i naciśnij "Zapisz próbę".',
+              _tr('Brak zapisanych prób.\nPolicz próbę i naciśnij "Zapisz próbę".',
                   'No tests filed yet.\nRun a calculation and tap "Save test".'),
               textAlign: TextAlign.center,
-              style: const TextStyle(color: _kMuted, fontSize: 13, height: 1.4),
+              style: TextStyle(
+                  color: context.calcTextMut, fontSize: 13, height: 1.4),
             ),
           ],
         ),
@@ -3111,14 +3324,15 @@ class _HydrotestRegisterTile extends StatelessWidget {
     final pressureWarning = hydrotestPassNotCompliant(record);
     final missingHold = record.holdMinutes == null;
     final shortHold = !missingHold && !hydrotestMeetsMinimumHold(record);
-    final (ink, icon) = switch ((passed, pressureWarning, missingHold || shortHold)) {
-      (false, _, _) => (_kRed, Icons.cancel_outlined),
-      (true, true, _) => (_kRed, Icons.warning_amber_rounded),
-      (true, false, true) => (const Color(0xFF855013), Icons.schedule_outlined),
-      _ => (_kGreen, Icons.check_circle_outline),
+    final (ink, icon) =
+        switch ((passed, pressureWarning, missingHold || shortHold)) {
+      (false, _, _) => (context.calcFail, Icons.cancel_outlined),
+      (true, true, _) => (context.calcFail, Icons.warning_amber_rounded),
+      (true, false, true) => (context.calcWarn, Icons.schedule_outlined),
+      _ => (context.calcPass, Icons.check_circle_outline),
     };
     final system = record.systemName.trim();
-    String localBar(double value) => (AppLanguageController.isEnglish
+    String localBar(double value) => (context.language == AppLanguage.en
         ? value.toStringAsFixed(2)
         : value.toStringAsFixed(2).replaceAll('.', ','));
     final required = hydrotestRequiredGaugeBar(record);
@@ -3134,22 +3348,21 @@ class _HydrotestRegisterTile extends StatelessWidget {
         '${formatHydrotestMagnitude(record.volumeL!)} L',
     ];
 
-    final compact =
-        MediaQuery.sizeOf(context).width < 400 ||
+    final compact = MediaQuery.sizeOf(context).width < 400 ||
         MediaQuery.textScalerOf(context).scale(14) > 18;
     final actions = <Widget>[
       IconButton(
-        icon: const Icon(
+        icon: Icon(
           Icons.picture_as_pdf_outlined,
           size: 20,
-          color: _kBlue,
+          color: context.calcArc,
         ),
         tooltip: tr('Protokół PDF', 'PDF protocol'),
         constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
         onPressed: busy ? null : onShare,
       ),
       IconButton(
-        icon: const Icon(Icons.delete_outline, size: 20, color: _kMuted),
+        icon: Icon(Icons.delete_outline, size: 20, color: context.calcTextMut),
         tooltip: tr('Usuń', 'Delete'),
         constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
         onPressed: busy ? null : onDelete,
@@ -3159,7 +3372,7 @@ class _HydrotestRegisterTile extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: const Color(0xFFF6F9F7),
+        color: context.calcBg,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: ink.withValues(alpha: 0.3)),
       ),
@@ -3189,16 +3402,17 @@ class _HydrotestRegisterTile extends StatelessWidget {
                           : system,
                       maxLines: compact ? 3 : 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w800,
-                        color: Color(0xFF203039),
+                        color: context.calcText,
                       ),
                     ),
                     const SizedBox(height: 3),
                     Text(
                       details.join('  ·  '),
-                      style: const TextStyle(fontSize: 11, color: _kMuted),
+                      style:
+                          TextStyle(fontSize: 11, color: context.calcTextMut),
                     ),
                     if (pressureWarning)
                       Text(
@@ -3206,7 +3420,7 @@ class _HydrotestRegisterTile extends StatelessWidget {
                           'PASS · ciśnienie poza zakresem',
                           'PASS · pressure outside required range',
                         ),
-                        style: const TextStyle(fontSize: 12, color: _kRed),
+                        style: TextStyle(fontSize: 12, color: context.calcFail),
                       ),
                     if (pressureWarning &&
                         required != null &&
@@ -3217,7 +3431,8 @@ class _HydrotestRegisterTile extends StatelessWidget {
                           'Manometr ${localBar(record.pressureStartBar!)} bar · min. ${localBar(required)} bar',
                           'Gauge ${localBar(record.pressureStartBar!)} bar · min. ${localBar(required)} bar',
                         ),
-                        style: const TextStyle(fontSize: 11, color: _kMuted),
+                        style:
+                            TextStyle(fontSize: 11, color: context.calcTextMut),
                       ),
                     // A short hold is the most common reason a filed test does not
                     // survive review, so it is flagged in the list too — not only
@@ -3227,9 +3442,12 @@ class _HydrotestRegisterTile extends StatelessWidget {
                         padding: const EdgeInsets.only(top: 3),
                         child: Text(
                           missingHold
-                              ? tr('Brak wpisanego czasu wytrzymania', 'Hold time not recorded')
-                              : tr('czas wytrzymania < $minHold', 'hold time < $minHold'),
-                          style: const TextStyle(fontSize: 11, color: Color(0xFF855013)),
+                              ? tr('Brak wpisanego czasu wytrzymania',
+                                  'Hold time not recorded')
+                              : tr('czas wytrzymania < $minHold',
+                                  'hold time < $minHold'),
+                          style:
+                              TextStyle(fontSize: 11, color: context.calcWarn),
                         ),
                       ),
                   ],

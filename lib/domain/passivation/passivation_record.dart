@@ -9,6 +9,7 @@
 /// Czysty Dart: bez Fluttera i bez bazy.
 library;
 
+import '../../utils/decimal_input_text.dart';
 import '../../utils/decimal_parse.dart';
 
 /// Rodzaj zabiegu.
@@ -145,6 +146,6 @@ double? parsePassivationNumber(String raw) {
 /// `1.5` → „1,5” (przecinek dla polskiego arkusza), `null` → pusty.
 String formatPassivationNumber(double? v) {
   if (v == null) return '';
-  final s = v.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+  final s = decimalInputText(v).replaceFirst(RegExp(r'\.0$'), '');
   return s.replaceAll('.', ',');
 }

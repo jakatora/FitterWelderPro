@@ -23,12 +23,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 // specification / WPS calls out. The screen says so plainly.
 
 class HeatTintLevel {
-  final int level;          // 1 (best) … 10 (worst)
-  final Color swatch;       // representative oxide colour
+  final int level; // 1 (best) … 10 (worst)
+  final Color swatch; // representative oxide colour
   final String namePl;
   final String nameEn;
-  final String approxO2;    // backing-gas O₂ of the AWS D18.2 sample (text)
-  final double o2Ppm;       // same value as a number, for lookups
+  final String approxO2; // backing-gas O₂ of the AWS D18.2 sample (text)
+  final double o2Ppm; // same value as a number, for lookups
   final HeatTintVerdict verdict;
 
   const HeatTintLevel({
@@ -73,7 +73,8 @@ const int kDefaultHeatTintLimit = kFoodTypicalMaxLevel;
 
 /// Gotowe ustawienia limitu.
 enum HeatTintLimitPreset {
-  pharma(kPharmaTypicalMaxLevel, 'Pharma (typowo ≤ 2)', 'Pharma (typically ≤ 2)'),
+  pharma(
+      kPharmaTypicalMaxLevel, 'Pharma (typowo ≤ 2)', 'Pharma (typically ≤ 2)'),
   food(kFoodTypicalMaxLevel, 'Spożywczy (typowo ≤ 4)', 'Food (typically ≤ 4)');
 
   const HeatTintLimitPreset(this.maxLevel, this.labelPl, this.labelEn);
@@ -95,56 +96,100 @@ Future<int> loadHeatTintLimit() async {
   }
 }
 
-Future<void> saveHeatTintLimit(int level) async {
+Future<bool> saveHeatTintLimit(int level) async {
   try {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(kHeatTintLimitPrefsKey, _clampLevel(level));
+    if (await prefs.setInt(kHeatTintLimitPrefsKey, _clampLevel(level))) {
+      return true;
+    }
+    await prefs.reload();
   } catch (_) {
-    // Brak preferencji — limit zostaje domyślny.
+    // The sample can still be compared for this visit.
   }
+  return false;
 }
 
 const List<HeatTintLevel> kHeatTintLevels = [
   HeatTintLevel(
-    level: 1, swatch: Color(0xFFD9D9D9),
-    namePl: 'Srebrny / bez przebarwień', nameEn: 'Silver / no tint',
-    approxO2: '~ 10 ppm', o2Ppm: 10, verdict: HeatTintVerdict.pharma),
+      level: 1,
+      swatch: Color(0xFFD9D9D9),
+      namePl: 'Srebrny / bez przebarwień',
+      nameEn: 'Silver / no tint',
+      approxO2: '~ 10 ppm',
+      o2Ppm: 10,
+      verdict: HeatTintVerdict.pharma),
   HeatTintLevel(
-    level: 2, swatch: Color(0xFFE8D48A),
-    namePl: 'Słomkowy', nameEn: 'Light straw',
-    approxO2: '~ 25 ppm', o2Ppm: 25, verdict: HeatTintVerdict.pharma),
+      level: 2,
+      swatch: Color(0xFFE8D48A),
+      namePl: 'Słomkowy',
+      nameEn: 'Light straw',
+      approxO2: '~ 25 ppm',
+      o2Ppm: 25,
+      verdict: HeatTintVerdict.pharma),
   HeatTintLevel(
-    level: 3, swatch: Color(0xFFC9A03A),
-    namePl: 'Ciemnozłoty', nameEn: 'Dark gold',
-    approxO2: '~ 50 ppm', o2Ppm: 50, verdict: HeatTintVerdict.food),
+      level: 3,
+      swatch: Color(0xFFC9A03A),
+      namePl: 'Ciemnozłoty',
+      nameEn: 'Dark gold',
+      approxO2: '~ 50 ppm',
+      o2Ppm: 50,
+      verdict: HeatTintVerdict.food),
   HeatTintLevel(
-    level: 4, swatch: Color(0xFF9C6B2E),
-    namePl: 'Brąz', nameEn: 'Bronze',
-    approxO2: '~ 100 ppm', o2Ppm: 100, verdict: HeatTintVerdict.food),
+      level: 4,
+      swatch: Color(0xFF9C6B2E),
+      namePl: 'Brąz',
+      nameEn: 'Bronze',
+      approxO2: '~ 100 ppm',
+      o2Ppm: 100,
+      verdict: HeatTintVerdict.food),
   HeatTintLevel(
-    level: 5, swatch: Color(0xFF8B4A5C),
-    namePl: 'Czerwono-fioletowy', nameEn: 'Red-purple',
-    approxO2: '~ 200 ppm', o2Ppm: 200, verdict: HeatTintVerdict.marginal),
+      level: 5,
+      swatch: Color(0xFF8B4A5C),
+      namePl: 'Czerwono-fioletowy',
+      nameEn: 'Red-purple',
+      approxO2: '~ 200 ppm',
+      o2Ppm: 200,
+      verdict: HeatTintVerdict.marginal),
   HeatTintLevel(
-    level: 6, swatch: Color(0xFF6B4A8B),
-    namePl: 'Fioletowy', nameEn: 'Purple',
-    approxO2: '~ 500 ppm', o2Ppm: 500, verdict: HeatTintVerdict.marginal),
+      level: 6,
+      swatch: Color(0xFF6B4A8B),
+      namePl: 'Fioletowy',
+      nameEn: 'Purple',
+      approxO2: '~ 500 ppm',
+      o2Ppm: 500,
+      verdict: HeatTintVerdict.marginal),
   HeatTintLevel(
-    level: 7, swatch: Color(0xFF3A5A9C),
-    namePl: 'Niebieski', nameEn: 'Blue',
-    approxO2: '~ 1000 ppm', o2Ppm: 1000, verdict: HeatTintVerdict.reject),
+      level: 7,
+      swatch: Color(0xFF3A5A9C),
+      namePl: 'Niebieski',
+      nameEn: 'Blue',
+      approxO2: '~ 1000 ppm',
+      o2Ppm: 1000,
+      verdict: HeatTintVerdict.reject),
   HeatTintLevel(
-    level: 8, swatch: Color(0xFF4A5A6B),
-    namePl: 'Szaroniebieski', nameEn: 'Grey-blue',
-    approxO2: '~ 5000 ppm', o2Ppm: 5000, verdict: HeatTintVerdict.reject),
+      level: 8,
+      swatch: Color(0xFF4A5A6B),
+      namePl: 'Szaroniebieski',
+      nameEn: 'Grey-blue',
+      approxO2: '~ 5000 ppm',
+      o2Ppm: 5000,
+      verdict: HeatTintVerdict.reject),
   HeatTintLevel(
-    level: 9, swatch: Color(0xFF555555),
-    namePl: 'Szary', nameEn: 'Grey',
-    approxO2: '~ 12 500 ppm', o2Ppm: 12500, verdict: HeatTintVerdict.reject),
+      level: 9,
+      swatch: Color(0xFF555555),
+      namePl: 'Szary',
+      nameEn: 'Grey',
+      approxO2: '~ 12 500 ppm',
+      o2Ppm: 12500,
+      verdict: HeatTintVerdict.reject),
   HeatTintLevel(
-    level: 10, swatch: Color(0xFF1A1A1A),
-    namePl: 'Czarny / łuska tlenkowa', nameEn: 'Black / oxide scale',
-    approxO2: '~ 25 000 ppm', o2Ppm: 25000, verdict: HeatTintVerdict.reject),
+      level: 10,
+      swatch: Color(0xFF1A1A1A),
+      namePl: 'Czarny / łuska tlenkowa',
+      nameEn: 'Black / oxide scale',
+      approxO2: '~ 25 000 ppm',
+      o2Ppm: 25000,
+      verdict: HeatTintVerdict.reject),
 ];
 
 /// The AWS D18.2 sample whose O₂ is nearest to [ppm] on a log scale (the

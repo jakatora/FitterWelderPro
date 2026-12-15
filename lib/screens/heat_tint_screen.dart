@@ -1,17 +1,11 @@
 import '../widgets/workshop_app_bar.dart';
+import '../widgets/workshop_calculation.dart';
 import 'package:flutter/material.dart';
 
 import '../data/heat_tint.dart';
 import '../i18n/app_language.dart';
-import '../theme/app_theme.dart' show kTextMut;
-import '../widgets/workspace_body.dart';
 
-const _kCard = Color(0xFFFFFFFF);
-const _kBorder = Color(0xFFD8E3DD);
-const _kOrange = Color(0xFF09695E);
-const _kRed = Color(0xFFA63535);
-const _kSec = Color(0xFF41594F);
-const _kMuted = kTextMut; // token motywu (kontrast ≥ 4,5:1)
+import '../widgets/workspace_body.dart';
 
 /// Weld discoloration chart — the welder reads the inside bead colour against
 /// the chart and gets a pass/fail verdict for food vs pharma acceptance, plus
@@ -26,19 +20,29 @@ class HeatTintScreen extends StatefulWidget {
 class _HeatTintScreenState extends State<HeatTintScreen> {
   int _limit = kDefaultHeatTintLimit;
 
-  final _tileKeys = {for (final l in kHeatTintLevels) l.level: GlobalKey()};
+  int _revision = 0;
+  bool _saveFailed = false;
+  Future<bool> _pending = Future.value(true);
 
   @override
   void initState() {
     super.initState();
     loadHeatTintLimit().then((v) {
-      if (mounted) setState(() => _limit = v);
+      if (mounted && _revision == 0) setState(() => _limit = v);
     });
   }
 
   Future<void> _setLimit(int v) async {
-    setState(() => _limit = v);
-    await saveHeatTintLimit(v);
+    if (v == _limit && !_saveFailed) return;
+    final version = ++_revision;
+    setState(() {
+      _limit = v;
+      _saveFailed = false;
+    });
+    final saved = await (_pending = _pending.then((_) => saveHeatTintLimit(v)));
+    if (mounted && version == _revision && !saved) {
+      setState(() => _saveFailed = true);
+    }
   }
 
   @override
@@ -62,29 +66,36 @@ class _HeatTintScreenState extends State<HeatTintScreen> {
                   en: 'Tap a colour to enlarge it. Screen colours are illustrative. '
                       'For acceptance, use the reference chart specified for the project.',
                 ),
-                style:
-                    const TextStyle(color: _kSec, fontSize: 13, height: 1.45),
+                style: TextStyle(
+                    color: context.calcTextSec, fontSize: 13, height: 1.45),
               ),
               const SizedBox(height: 14),
               _LimitCard(limit: _limit, onChanged: _setLimit),
               const SizedBox(height: 12),
-              ...kHeatTintLevels.map((l) => KeyedSubtree(
-                  key: _tileKeys[l.level],
-                  child: _LevelTile(level: l, aboveLimit: l.level > _limit))),
+              if (_saveFailed)
+                TextButton.icon(
+                    onPressed: () => _setLimit(_limit),
+                    icon: const Icon(Icons.sync_problem),
+                    label: Text(context.tr(
+                        pl: 'Nie zapisano limitu. Ponów zapis',
+                        en: 'Limit not saved. Retry'))),
+              for (final l in kHeatTintLevels)
+                _LevelTile(level: l, limit: _limit),
               const SizedBox(height: 14),
               _LegendCard(),
               const SizedBox(height: 12),
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: _kOrange.withValues(alpha: 0.08),
+                  color: context.calcArc.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: _kOrange.withValues(alpha: 0.3)),
+                  border:
+                      Border.all(color: context.calcArc.withValues(alpha: 0.3)),
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.info_outline, color: _kOrange, size: 18),
+                    Icon(Icons.info_outline, color: context.calcArc, size: 18),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -98,8 +109,10 @@ class _HeatTintScreenState extends State<HeatTintScreen> {
                               'change the colour, so judge by sample number, not ppm. '
                               'The binding acceptance level is always set by the project spec / WPS.',
                         ),
-                        style: const TextStyle(
-                            color: _kSec, fontSize: 12, height: 1.4),
+                        style: TextStyle(
+                            color: context.calcTextSec,
+                            fontSize: 12,
+                            height: 1.4),
                       ),
                     ),
                   ],
@@ -140,13 +153,14 @@ class _LevelTile extends StatelessWidget {
   final HeatTintLevel level;
 
   /// Poziom ponad limitem akceptacji projektu.
-  final bool aboveLimit;
+  final int limit;
+  bool get aboveLimit => level.level > limit;
 
-  const _LevelTile({required this.level, this.aboveLimit = false});
+  const _LevelTile({required this.level, required this.limit});
 
   @override
   Widget build(BuildContext context) {
-    final vc = _verdictColor(level.verdict);
+    final vc = aboveLimit ? context.calcFail : _verdictColor(level.verdict);
     final name = context.tr(pl: level.namePl, en: level.nameEn);
     final sampleGas = context.tr(
       pl: 'Tlen w gazie próbki: ${_localizedO2(context, level.approxO2)}',
@@ -159,9 +173,16 @@ class _LevelTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: vc.withValues(alpha: 0.4)),
       ),
-      child: Text(_verdictLabel(context, level.verdict),
+      child: Text(
+          aboveLimit
+              ? context.tr(
+                  pl: 'Ponad limit · ${level.level} > $limit',
+                  en: 'Over limit · ${level.level} > $limit')
+              : _verdictLabel(context, level.verdict),
           style: TextStyle(
-              color: Color.alphaBlend(Colors.black.withValues(alpha: 0.52), vc),
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? (aboveLimit ? context.calcFail : context.calcText)
+                  : Color.alphaBlend(Colors.black.withValues(alpha: 0.52), vc),
               fontSize: 13,
               fontWeight: FontWeight.w800,
               letterSpacing: 0.2)),
@@ -169,9 +190,9 @@ class _LevelTile extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
-        color: _kCard,
+        color: context.calcCard,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _kBorder),
+        border: Border.all(color: context.calcBorder),
       ),
       clipBehavior: Clip.hardEdge,
       child: Material(
@@ -215,26 +236,16 @@ class _LevelTile extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(name,
-                            style: const TextStyle(
-                                color: Color(0xFF203039),
+                            style: TextStyle(
+                                color: context.calcText,
                                 fontSize: 14,
                                 fontWeight: FontWeight.w700)),
                         const SizedBox(height: 2),
                         Text(sampleGas,
-                            style: const TextStyle(
-                                color: _kSec,
+                            style: TextStyle(
+                                color: context.calcTextSec,
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600)),
-                        if (aboveLimit)
-                          Text(
-                            context.tr(
-                                pl: 'ponad limit projektu',
-                                en: 'above the project limit'),
-                            style: const TextStyle(
-                                color: _kRed,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700),
-                          ),
                         if (stackBadge) ...[const SizedBox(height: 6), badge],
                       ],
                     ),
@@ -248,6 +259,25 @@ class _LevelTile extends StatelessWidget {
       ),
     );
   }
+
+  Widget _comparison(
+          BuildContext context, HeatTintLevel sample, String label) =>
+      Expanded(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Container(
+            key: ValueKey('heat-tint-$label'),
+            height: 96,
+            decoration: BoxDecoration(
+                color: sample.swatch,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Theme.of(context).dividerColor))),
+        const SizedBox(height: 6),
+        Text('$label ${sample.level}',
+            style: Theme.of(context).textTheme.labelLarge),
+        Text(context.tr(pl: sample.namePl, en: sample.nameEn),
+            style: Theme.of(context).textTheme.bodySmall)
+      ]));
 
   Future<void> _showSample(
       BuildContext context, String name, String sampleGas) {
@@ -263,14 +293,15 @@ class _LevelTile extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
-              height: 112,
-              decoration: BoxDecoration(
-                color: level.swatch,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: Theme.of(context).dividerColor),
-              ),
-            ),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              _comparison(
+                  context, level, context.tr(pl: 'Próbka', en: 'Sample')),
+              const SizedBox(width: 8),
+              _comparison(
+                  context,
+                  kHeatTintLevels.firstWhere((v) => v.level == limit),
+                  context.tr(pl: 'Limit', en: 'Limit')),
+            ]),
             const SizedBox(height: 14),
             Text(
               aboveLimit
@@ -280,14 +311,15 @@ class _LevelTile extends StatelessWidget {
                   : context.tr(
                       pl: 'W zakresie ustawionego limitu',
                       en: 'Within the selected limit'),
-              style: Theme.of(context).textTheme.titleMedium,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  color: aboveLimit ? context.calcFail : context.calcText),
             ),
             const SizedBox(height: 6),
             Text(sampleGas),
             const SizedBox(height: 8),
             Text(context.tr(
-              pl: 'Wartość ppm dotyczy gazu użytego do wykonania wzorca. Stężenie tlenu przy spawaniu odczytaj z miernika.',
-              en: 'The ppm value refers to the gas used to make the reference sample. Read the oxygen level during welding from a meter.',
+              pl: 'Kolory są poglądowe. Do odbioru użyj wskazanego wzorca. Wartość ppm dotyczy gazu użytego do wykonania wzorca. Stężenie tlenu przy spawaniu odczytaj z miernika.',
+              en: 'Illustrative colours. Use the specified reference for acceptance. The ppm value refers to the gas used to make the reference sample. Read the oxygen level during welding from a meter.',
             )),
           ],
         ),
@@ -319,7 +351,7 @@ class _LegendCard extends StatelessWidget {
                     color: c, borderRadius: BorderRadius.circular(3))),
             const SizedBox(width: 6),
             Text(_verdictLabel(context, v),
-                style: const TextStyle(color: _kSec, fontSize: 12)),
+                style: TextStyle(color: context.calcTextSec, fontSize: 12)),
           ],
         ),
       );
@@ -328,9 +360,9 @@ class _LegendCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: _kCard,
+        color: context.calcCard,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: _kBorder),
+        border: Border.all(color: context.calcBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -339,8 +371,8 @@ class _LegendCard extends StatelessWidget {
             context.tr(
                 pl: 'Typowa akceptacja (orientacyjnie)',
                 en: 'Typical acceptance (indicative)'),
-            style: const TextStyle(
-                color: _kMuted,
+            style: TextStyle(
+                color: context.calcTextMut,
                 fontSize: 10,
                 fontWeight: FontWeight.w800,
                 letterSpacing: 1),
@@ -364,7 +396,8 @@ class _LegendCard extends StatelessWidget {
                   'check with QC. Screen colour is indicative — compare with '
                   'the physical AWS D18.2 chart.',
             ),
-            style: const TextStyle(color: _kSec, fontSize: 12, height: 1.4),
+            style: TextStyle(
+                color: context.calcTextSec, fontSize: 12, height: 1.4),
           ),
         ],
       ),
@@ -385,9 +418,9 @@ class _LimitCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: _kCard,
+        color: context.calcCard,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: _kBorder),
+        border: Border.all(color: context.calcBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -396,8 +429,8 @@ class _LimitCard extends StatelessWidget {
             context.tr(
                 pl: 'Limit akceptacji projektu: poziom ≤ $limit',
                 en: 'Project acceptance limit: level ≤ $limit'),
-            style: const TextStyle(
-                color: Color(0xFF203039),
+            style: TextStyle(
+                color: context.calcText,
                 fontSize: 14,
                 fontWeight: FontWeight.w700),
           ),
@@ -409,7 +442,8 @@ class _LimitCard extends StatelessWidget {
                 en: 'Set per the project specification (BPE, 3-A, client). '
                     'The coupon log warns when a coupon above the limit is '
                     'marked OK.'),
-            style: const TextStyle(color: _kSec, fontSize: 12, height: 1.4),
+            style: TextStyle(
+                color: context.calcTextSec, fontSize: 12, height: 1.4),
           ),
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 8, children: [
@@ -424,7 +458,7 @@ class _LimitCard extends StatelessWidget {
           const SizedBox(height: 4),
           Row(children: [
             Text(context.tr(pl: 'Własny:', en: 'Custom:'),
-                style: const TextStyle(color: _kSec, fontSize: 13)),
+                style: TextStyle(color: context.calcTextSec, fontSize: 13)),
             Expanded(
               child: Slider(
                 value: limit.toDouble(),

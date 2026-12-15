@@ -101,9 +101,7 @@ String formatHydrotestPressure(double? bar) {
 String formatHydrotestHold(double? minutes) {
   if (minutes == null) return '—';
   final whole = minutes.roundToDouble() == minutes;
-  return whole
-      ? '${minutes.toStringAsFixed(0)} min'
-      : '$minutes min';
+  return whole ? '${minutes.toStringAsFixed(0)} min' : '$minutes min';
 }
 
 /// The line length back in metres, the unit the crew measured in. Stored in
@@ -372,7 +370,9 @@ class HydrotestExport {
   static Future<void> sharePdf({
     required HydrotestRecord record,
     DateTime? generatedAt,
+    bool Function()? canDeliver,
   }) async {
+    if (canDeliver != null && !canDeliver()) return;
     final now = generatedAt ?? DateTime.now();
     final fontBytes = await rootBundle.load('assets/fonts/Roboto-Regular.ttf');
     final boldBytes = await rootBundle.load('assets/fonts/Roboto-Bold.ttf');
@@ -390,6 +390,7 @@ class HydrotestExport {
     await sharePdfAttachment(
       bytes,
       fileName: name,
+      canDeliver: canDeliver,
       subject: hydrotestProtocolSubject(record),
     );
   }
@@ -495,15 +496,17 @@ class HydrotestExport {
               formatHydrotestPressure(record.pressureEndBar)),
           _row('Spadek ciśnienia — Pressure drop',
               formatHydrotestValue(record.pressureDropBar, unit: 'bar')),
-          _row('Temperatura wody / otoczenia — Fluid / ambient temperature',
-              formatHydrotestValue(record.temperatureC, decimals: 1, unit: '°C')),
+          _row(
+              'Temperatura wody / otoczenia — Fluid / ambient temperature',
+              formatHydrotestValue(record.temperatureC,
+                  decimals: 1, unit: '°C')),
           _row('Temperatura metalu — Metal temperature',
               formatHydrotestValue(meta?.metalTempC, decimals: 1, unit: '°C')),
           _row('Czas wytrzymania — Hold time',
               formatHydrotestHold(record.holdMinutes)),
           _row(
               'Minimum wg ${preset.holdClause ?? preset.reference} — '
-                  'Code minimum',
+              'Code minimum',
               minHold == null
                   ? 'wg procedury / per procedure'
                   : formatHydrotestHold(minHold)),
@@ -518,14 +521,20 @@ class HydrotestExport {
               formatHydrotestValue(record.wallMm, unit: 'mm')),
           _row('Długość linii — Line length',
               formatHydrotestLength(record.lineLengthMm)),
-          _row('Pojemność rurociągu — Line capacity',
-              record.volumeL == null ? '—' : '${formatHydrotestMagnitude(record.volumeL!)} L'),
-          _row('Ciśnienie obliczeniowe (${preset.pressureSymbol}) — '
-              'Design pressure', formatHydrotestPressure(record.designBar)),
+          _row(
+              'Pojemność rurociągu — Line capacity',
+              record.volumeL == null
+                  ? '—'
+                  : '${formatHydrotestMagnitude(record.volumeL!)} L'),
+          _row(
+              'Ciśnienie obliczeniowe (${preset.pressureSymbol}) — '
+              'Design pressure',
+              formatHydrotestPressure(record.designBar)),
           _row('Wzór — Formula', preset.formula(decimalSeparator: '.')),
           _row('Korekta temperaturowa — Stress ratio',
               formatHydrotestStressRatio(preset, meta?.stressRatio)),
-          _row('Współczynnik próby Pt/P — Test factor',
+          _row(
+              'Współczynnik próby Pt/P — Test factor',
               record.factor == null
                   ? '—'
                   : '${record.factor!.toStringAsFixed(3)} ×'),
@@ -558,8 +567,7 @@ class HydrotestExport {
     return doc.save();
   }
 
-  static String _isoDate(DateTime d) =>
-      '${d.year.toString().padLeft(4, '0')}-'
+  static String _isoDate(DateTime d) => '${d.year.toString().padLeft(4, '0')}-'
       '${d.month.toString().padLeft(2, '0')}-'
       '${d.day.toString().padLeft(2, '0')}';
 
@@ -641,7 +649,9 @@ class HydrotestExport {
     // FAIL, next to the recorded verdict — the recorded PASS stays visible,
     // it is the engineer's, but nobody can read it as compliant.
     final notCompliant = hydrotestPassNotCompliant(r);
-    final ink = !r.passed || notCompliant ? _kFailInk : (hasNotes ? _kWarnInk : _kPassInk);
+    final ink = !r.passed || notCompliant
+        ? _kFailInk
+        : (hasNotes ? _kWarnInk : _kPassInk);
     return pw.Container(
       width: double.infinity,
       padding: const pw.EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -662,9 +672,13 @@ class HydrotestExport {
                       fontWeight: pw.FontWeight.bold,
                       color: _kInk)),
               pw.Text(
-                notCompliant ? 'PASS' : (r.passed ? 'PASS — POZYTYWNY' : 'FAIL — NEGATYWNY'),
+                notCompliant
+                    ? 'PASS'
+                    : (r.passed ? 'PASS — POZYTYWNY' : 'FAIL — NEGATYWNY'),
                 style: pw.TextStyle(
-                    fontSize: notCompliant ? 11 : 16, fontWeight: pw.FontWeight.bold, color: ink),
+                    fontSize: notCompliant ? 11 : 16,
+                    fontWeight: pw.FontWeight.bold,
+                    color: ink),
               ),
             ],
           ),
@@ -688,25 +702,30 @@ class HydrotestExport {
       width: double.infinity,
       padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       color: _kHeadFill,
-      child: pw.Text(title, style: pw.TextStyle(
-          fontSize: 8, fontWeight: pw.FontWeight.bold,
-          color: _kInk, letterSpacing: 0.6)),
+      child: pw.Text(title,
+          style: pw.TextStyle(
+              fontSize: 8,
+              fontWeight: pw.FontWeight.bold,
+              color: _kInk,
+              letterSpacing: 0.6)),
     );
     if (rows.isEmpty) return heading;
     pw.Widget outlined(pw.Widget row) => pw.Container(
-      width: double.infinity,
-      decoration: pw.BoxDecoration(border: pw.Border(
-        left: pw.BorderSide(color: _kRule, width: 0.5),
-        right: pw.BorderSide(color: _kRule, width: 0.5),
-        bottom: pw.BorderSide(color: _kRule, width: 0.25),
-      )),
-      child: row,
-    );
+          width: double.infinity,
+          decoration: pw.BoxDecoration(
+              border: pw.Border(
+            left: pw.BorderSide(color: _kRule, width: 0.5),
+            right: pw.BorderSide(color: _kRule, width: 0.5),
+            bottom: pw.BorderSide(color: _kRule, width: 0.25),
+          )),
+          child: row,
+        );
     // Keep the heading with its first row, allowing later rows to paginate.
     return pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.stretch,
       children: [
-        pw.Container(child: pw.Column(
+        pw.Container(
+            child: pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.stretch,
           children: [heading, outlined(rows.first)],
         )),
@@ -733,9 +752,7 @@ class HydrotestExport {
           pw.Expanded(
             child: pw.Text(shown,
                 style: pw.TextStyle(
-                    fontSize: 9,
-                    fontWeight: pw.FontWeight.bold,
-                    color: _kInk)),
+                    fontSize: 9, fontWeight: pw.FontWeight.bold, color: _kInk)),
           ),
         ],
       ),
@@ -766,8 +783,11 @@ class HydrotestExport {
           children: [
             pw.Padding(
               padding: const pw.EdgeInsets.only(bottom: 4),
-              child: pw.Text('Do sprawdzenia / Items to review: ${notes.length}',
-                  style: pw.TextStyle(fontSize: 9, color: _kWarnInk,
+              child: pw.Text(
+                  'Do sprawdzenia / Items to review: ${notes.length}',
+                  style: pw.TextStyle(
+                      fontSize: 9,
+                      color: _kWarnInk,
                       fontWeight: pw.FontWeight.bold)),
             ),
             for (final n in notes)

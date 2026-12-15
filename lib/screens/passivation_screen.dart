@@ -1,4 +1,5 @@
 import '../widgets/workshop_app_bar.dart';
+import '../widgets/workshop_calculation.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
@@ -8,18 +9,12 @@ import '../domain/weld_journal/weld_dates.dart';
 import '../i18n/app_language.dart';
 import '../services/passivation_export.dart';
 import '../services/welder_identity.dart';
-import '../theme/app_theme.dart' show kTextMut, kArc, kOnArc, kPass, kFail;
+import '../theme/app_theme.dart' show kArc, kOnArc;
 import '../widgets/number_field.dart';
+import '../utils/search_text.dart';
+import '../widgets/field_caption.dart';
 import '../widgets/local_record_scope.dart';
 import '../widgets/workspace_body.dart';
-
-const _kCard = Color(0xFFFFFFFF);
-const _kBorder = Color(0xFFD8E3DD);
-const _kOrange = Color(0xFF09695E);
-const _kBlue = Color(0xFF316781);
-const _kRed = Color(0xFFA63535);
-const _kSec = Color(0xFF41594F);
-const _kMuted = kTextMut; // token motywu (kontrast ≥ 4,5:1)
 
 class _Step {
   final String pl;
@@ -85,10 +80,13 @@ class PassivationScreen extends StatelessWidget {
     return DefaultTabController(
       length: 3,
       child: Scaffold(
-        appBar: workshopAppBar(context,
+        appBar: workshopAppBar(
+          context,
           title: Text(context.tr(
               pl: 'Trawienie i pasywacja', en: 'Pickling & passivation')),
           bottom: TabBar(
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
             tabs: [
               Tab(text: context.tr(pl: 'Trawienie', en: 'Pickling')),
               Tab(text: context.tr(pl: 'Pasywacja', en: 'Passivation')),
@@ -96,7 +94,8 @@ class PassivationScreen extends StatelessWidget {
             ],
           ),
         ),
-        body: WorkspaceBody(child: TabBarView(
+        body: WorkspaceBody(
+            child: TabBarView(
           children: [
             _StepList(
               intro: context.tr(
@@ -145,72 +144,31 @@ class _StepList extends StatelessWidget {
           16, 16, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
       children: [
         Text(intro,
-            style: const TextStyle(color: _kSec, fontSize: 13, height: 1.5)),
+            style: TextStyle(
+                color: context.calcTextSec, fontSize: 13, height: 1.5)),
         const SizedBox(height: 16),
-        ...steps.asMap().entries.map((e) {
-          final i = e.key;
-          final s = e.value;
-          return Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: _kCard,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: _kBorder),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 26,
-                  height: 26,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: _kBlue.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(7),
-                  ),
-                  child: Text('${i + 1}',
-                      style: const TextStyle(
-                          color: _kBlue,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w800)),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(isPl ? s.pl : s.en,
-                      style: const TextStyle(
-                          color: Color(0xFF203039),
-                          fontSize: 13,
-                          height: 1.45)),
-                ),
-              ],
-            ),
-          );
-        }),
-        const SizedBox(height: 8),
-
         // Mandatory safety note.
         Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: _kRed.withValues(alpha: 0.08),
+            color: context.calcFail.withValues(alpha: 0.08),
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: _kRed.withValues(alpha: 0.35)),
+            border: Border.all(color: context.calcFail.withValues(alpha: 0.35)),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Icon(Icons.dangerous_outlined, color: _kRed, size: 18),
+              Icon(Icons.dangerous_outlined, color: context.calcFail, size: 18),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   showHfWarning
                       ? context.tr(
-                          pl: 'BHP: pasty trawiące zawierają kwas fluorowodorowy (HF) — '
+                          pl: 'BHP: pasty trawiące mogą zawierać kwas fluorowodorowy (HF) — '
                               'skrajnie niebezpieczny, wchłania się przez skórę. Wymagane: '
                               'odzież kwasoodporna, gogle, wentylacja, glukonian wapnia w '
                               'zasięgu. Zawsze stosuj kartę charakterystyki (SDS).',
-                          en: 'SAFETY: pickling pastes contain hydrofluoric acid (HF) — '
+                          en: 'SAFETY: pickling pastes may contain hydrofluoric acid (HF) — '
                               'extremely hazardous, absorbed through skin. Required: '
                               'acid-resistant PPE, goggles, ventilation, calcium gluconate '
                               'on hand. Always follow the safety data sheet (SDS).',
@@ -223,17 +181,58 @@ class _StepList extends StatelessWidget {
                               'goggles and ventilation. Always per the safety data sheet '
                               '(SDS). Concentrations and times — from the data sheet, not memory.',
                         ),
-                  style:
-                      const TextStyle(color: _kSec, fontSize: 12, height: 1.45),
+                  style: TextStyle(
+                      color: context.calcTextSec, fontSize: 12, height: 1.45),
                 ),
               ),
             ],
           ),
         ),
+        const SizedBox(height: 12),
+        ...steps.asMap().entries.map((e) {
+          final i = e.key;
+          final s = e.value;
+          return Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: context.calcCard,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: context.calcBorder),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 26,
+                  height: 26,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: context.calcArc.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(7),
+                  ),
+                  child: Text('${i + 1}',
+                      style: TextStyle(
+                          color: context.calcArc,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800)),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(isPl ? s.pl : s.en,
+                      style: TextStyle(
+                          color: context.calcText, fontSize: 13, height: 1.45)),
+                ),
+              ],
+            ),
+          );
+        }),
+        const SizedBox(height: 8),
+
         const SizedBox(height: 10),
         Row(
           children: [
-            const Icon(Icons.menu_book_outlined, color: _kOrange, size: 16),
+            Icon(Icons.menu_book_outlined, color: context.calcArc, size: 16),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
@@ -243,8 +242,10 @@ class _StepList extends StatelessWidget {
                   en: 'Process guide — sequence and checks. '
                       'Binding parameters: product data sheet + project specification.',
                 ),
-                style: const TextStyle(
-                    color: _kMuted, fontSize: 11, fontStyle: FontStyle.italic),
+                style: TextStyle(
+                    color: context.calcTextMut,
+                    fontSize: 11,
+                    fontStyle: FontStyle.italic),
               ),
             ),
           ],
@@ -265,7 +266,40 @@ class PassivationRegister extends StatefulWidget {
 }
 
 class _PassivationRegisterState extends State<PassivationRegister> {
-  late final PassivationDao _dao = widget.dao ?? PassivationDao();
+  final _session = LocalRecordSession.capture();
+  late final PassivationDao _dao =
+      widget.dao ?? PassivationDao(captureOwner: _session.captureOwner);
+  bool _failed = false;
+  bool _busy = false;
+  int _loadId = 0;
+  final _query = TextEditingController();
+  bool _nokOnly = false;
+
+  List<PassivationRecord> get _matches {
+    final tokens = foldSearchText(_query.text)
+        .split(' ')
+        .where((s) => s.isNotEmpty)
+        .toList();
+    return _items.where((r) {
+      if (_nokOnly && r.testResult != PassivationResult.nok) return false;
+      if (tokens.isEmpty) return true;
+      final fields = [
+        r.date,
+        r.line,
+        r.testPackage,
+        r.area,
+        r.agent,
+        r.agentBatch,
+        r.byStamp,
+        r.testMethod,
+        r.notes
+      ].map(foldSearchText);
+      final haystack =
+          fields.expand((f) => [f, f.replaceAll(' ', '')]).join(' ');
+      return tokens.every(haystack.contains);
+    }).toList();
+  }
+
   List<PassivationRecord> _items = const [];
   bool _loading = true;
 
@@ -278,21 +312,29 @@ class _PassivationRegisterState extends State<PassivationRegister> {
 
   @override
   void dispose() {
+    _query.dispose();
     PassivationDao.changes.removeListener(_load);
     super.dispose();
   }
 
   Future<void> _load() async {
+    final id = ++_loadId;
     try {
       final all = await _dao.listAll();
-      if (!mounted) return;
+      if (!mounted || id != _loadId || !_session.isCurrent) return;
       setState(() {
+        _failed = false;
         _items = all;
         _loading = false;
       });
     } catch (e) {
       debugPrint('[passivation] load failed: $e');
-      if (mounted) setState(() => _loading = false);
+      if (mounted && id == _loadId && _session.isCurrent) {
+        setState(() {
+          _loading = false;
+          _failed = true;
+        });
+      }
     }
   }
 
@@ -306,60 +348,84 @@ class _PassivationRegisterState extends State<PassivationRegister> {
           createdAt: now,
           updatedAt: now,
         );
-    final saved = await showModalBottomSheet<PassivationRecord>(
+    final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: _kCard,
-      builder: (_) => _PassivationForm(initial: record),
+      isDismissible: false,
+      enableDrag: false,
+      backgroundColor: context.calcCard,
+      builder: (_) => LocalRecordScope(
+          originSession: _session,
+          restartOnAccountChange: false,
+          builder: (_, session) => _PassivationForm(
+              initial: record,
+              save: (item) async {
+                session.requireCurrent();
+                await _dao.save(item);
+              })),
     );
-    if (saved == null) return;
-    try {
-      await _dao.save(saved);
-    } catch (e) {
-      debugPrint('[passivation] save failed: $e');
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(context.tr(
-            pl: 'Nie udało się zapisać zabiegu.',
-            en: 'Could not save the treatment.')),
-      ));
-      return;
-    }
-    await _load();
+    if (saved == true && mounted && _session.isCurrent) await _load();
   }
 
-  Future<void> _delete(PassivationRecord r) async {
-    await _dao.softDelete(r.id);
-    await _load();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(context.tr(pl: 'Usunięto wpis.', en: 'Entry deleted.')),
-      action: SnackBarAction(
-        label: context.tr(pl: 'Cofnij', en: 'Undo'),
-        onPressed: () async {
-          await _dao.restore(r.id);
-          await _load();
-        },
-      ),
-    ));
+  Future<void> _delete(PassivationRecord r, {bool undo = false}) async {
+    if (!mounted || !_session.isCurrent) return;
+    try {
+      if (undo) {
+        await _dao.restore(r.id);
+      } else {
+        await _dao.softDelete(r.id);
+      }
+      if (!mounted || !_session.isCurrent) return;
+      await _load();
+      if (!mounted || !_session.isCurrent || undo) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(context.tr(pl: 'Usunięto wpis.', en: 'Entry deleted.')),
+          action: SnackBarAction(
+              label: context.tr(pl: 'Cofnij', en: 'Undo'),
+              onPressed: () => _delete(r, undo: true))));
+    } catch (_) {
+      if (!mounted || !_session.isCurrent) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(context.tr(
+              pl: 'Nie udało się zmienić wpisu.',
+              en: 'Could not update the record.'))));
+    }
   }
 
   Future<void> _export(Future<void> Function() job) async {
-    if (_items.isEmpty) return;
+    if (_busy || !_session.isCurrent) return;
+    setState(() => _busy = true);
     try {
       await job();
     } catch (e) {
-      debugPrint('[passivation] export failed: $e');
+      if (!mounted || !_session.isCurrent) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(context.tr(
+              pl: 'Eksport nie powiódł się. Spróbuj ponownie.',
+              en: 'Export failed. Try again.'))));
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final en = AppLanguageController.isEnglish;
+    final en = context.language == AppLanguage.en;
     if (_loading) {
       return const Center(child: CircularProgressIndicator(color: kArc));
     }
+    if (_failed) {
+      return Center(
+          child: TextButton.icon(
+              key: const ValueKey('passivation-retry'),
+              onPressed: _load,
+              icon: const Icon(Icons.refresh),
+              label: Text(context.tr(
+                  pl: 'Nie wczytano rejestru. Spróbuj ponownie',
+                  en: 'Register unavailable. Retry'))));
+    }
+    final entries = _matches;
     return ListView(
       padding: EdgeInsets.fromLTRB(
           16, 16, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -370,7 +436,8 @@ class _PassivationRegisterState extends State<PassivationRegister> {
                   'środek i partia, czas, temperatura, płukanie, test.',
               en: 'Treatment records for the data book: line / test package, '
                   'agent and batch, time, temperature, rinse, test.'),
-          style: const TextStyle(color: _kSec, fontSize: 13, height: 1.45),
+          style:
+              TextStyle(color: context.calcTextSec, fontSize: 13, height: 1.45),
         ),
         const SizedBox(height: 12),
         Row(children: [
@@ -388,37 +455,81 @@ class _PassivationRegisterState extends State<PassivationRegister> {
           ),
           IconButton(
             tooltip: context.tr(pl: 'Eksport CSV', en: 'Export CSV'),
-            onPressed: _items.isEmpty
+            onPressed: _busy || entries.isEmpty
                 ? null
-                : () => _export(() => PassivationExport.shareCsv(_items)),
+                : () => _export(() => PassivationExport.shareCsv(entries,
+                    canDeliver: () => _session.isCurrent)),
             icon: const Icon(Icons.table_view_outlined),
           ),
           IconButton(
             tooltip: context.tr(pl: 'Eksport PDF', en: 'Export PDF'),
-            onPressed: _items.isEmpty
+            onPressed: _busy || entries.isEmpty
                 ? null
-                : () => _export(() => PassivationExport.sharePdf(_items)),
+                : () => _export(() => PassivationExport.sharePdf(entries,
+                    canDeliver: () => _session.isCurrent)),
             icon: const Icon(Icons.picture_as_pdf_outlined),
           ),
         ]),
         const SizedBox(height: 12),
-        if (_items.isEmpty)
+        if (_items.isNotEmpty || _nokOnly || _query.text.isNotEmpty) ...[
+          TextField(
+              key: const ValueKey('passivation-query'),
+              controller: _query,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.search),
+                  labelText: context.tr(
+                      pl: 'Szukaj w rejestrze', en: 'Search records'),
+                  suffixIcon: _query.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: context.tr(pl: 'Wyczyść', en: 'Clear'),
+                          onPressed: () => setState(_query.clear),
+                          icon: const Icon(Icons.close)))),
+          const SizedBox(height: 6),
+          Wrap(
+              spacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FilterChip(
+                    key: const ValueKey('passivation-nok'),
+                    selected: _nokOnly,
+                    onSelected: (v) => setState(() => _nokOnly = v),
+                    label: Text(context.tr(pl: 'Tylko NOK', en: 'NOK only'))),
+                Text(context.tr(
+                    pl: 'Do eksportu: ${entries.length} z ${_items.length}',
+                    en: 'Export: ${entries.length} of ${_items.length}')),
+              ]),
+          const SizedBox(height: 10),
+          if (entries.isEmpty)
+            Text(context.tr(
+                pl: 'Brak pasujących wpisów.', en: 'No matching records.')),
+        ] else
           Text(context.tr(pl: 'Brak wpisów.', en: 'No records yet.'),
-              style: const TextStyle(color: _kMuted)),
-        for (final r in _items)
+              style: TextStyle(color: context.calcTextMut)),
+        for (final r in entries)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             // Material, nie kolorowy Container: ListTile rysuje tło
             // i „atrament" na najbliższym Material.
             child: Material(
-              color: _kCard,
+              color: context.calcCard,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(10),
-                side: const BorderSide(color: _kBorder),
+                side: BorderSide(color: context.calcBorder),
               ),
               clipBehavior: Clip.antiAlias,
               child: ListTile(
+                key: ValueKey('passivation-row-${r.id}'),
                 onTap: () => _edit(r),
+                leading: r.testResult.isEmpty
+                    ? null
+                    : Text(r.testResult,
+                        style: TextStyle(
+                            color: r.testResult == PassivationResult.nok
+                                ? context.calcFail
+                                : context.calcPass,
+                            fontWeight: FontWeight.w800)),
                 title: Text(
                   [
                     r.date,
@@ -426,8 +537,8 @@ class _PassivationRegisterState extends State<PassivationRegister> {
                     if (r.line.isNotEmpty) r.line,
                     if (r.testPackage.isNotEmpty) r.testPackage,
                   ].join(' · '),
-                  style: const TextStyle(
-                      color: Color(0xFF203039),
+                  style: TextStyle(
+                      color: context.calcText,
                       fontSize: 13,
                       fontWeight: FontWeight.w700),
                 ),
@@ -435,15 +546,14 @@ class _PassivationRegisterState extends State<PassivationRegister> {
                   [
                     if (r.agent.isNotEmpty)
                       '${r.agent}${r.agentBatch.isEmpty ? '' : ' (${r.agentBatch})'}',
-                    if (r.testMethod.isNotEmpty)
-                      '${r.testMethod} ${r.testResult}'.trim(),
+                    if (r.testMethod.isNotEmpty) r.testMethod,
                     if (r.byStamp.isNotEmpty) r.byStamp,
                   ].join(' · '),
-                  style: const TextStyle(color: _kSec, fontSize: 12),
+                  style: TextStyle(color: context.calcTextSec, fontSize: 12),
                 ),
                 trailing: IconButton(
                   tooltip: context.tr(pl: 'Usuń', en: 'Delete'),
-                  icon: const Icon(Icons.delete_outline, color: _kMuted),
+                  icon: Icon(Icons.delete_outline, color: context.calcTextMut),
                   onPressed: () => _delete(r),
                 ),
               ),
@@ -456,7 +566,8 @@ class _PassivationRegisterState extends State<PassivationRegister> {
 
 class _PassivationForm extends StatefulWidget {
   final PassivationRecord initial;
-  const _PassivationForm({required this.initial});
+  final Future<void> Function(PassivationRecord) save;
+  const _PassivationForm({required this.initial, required this.save});
 
   @override
   State<_PassivationForm> createState() => _PassivationFormState();
@@ -482,6 +593,12 @@ class _PassivationFormState extends State<_PassivationForm> {
   late final _by = TextEditingController(text: _r.byStamp);
   late final _notes = TextEditingController(text: _r.notes);
   String? _dateError;
+  bool _saving = false;
+  String? _issue;
+  String? _invalid(TextEditingController c) =>
+      c.text.trim().isNotEmpty && parsePassivationNumber(c.text) == null
+          ? context.tr(pl: 'Sprawdź liczbę', en: 'Check number')
+          : null;
 
   List<TextEditingController> get _all => [
         _date,
@@ -506,7 +623,8 @@ class _PassivationFormState extends State<_PassivationForm> {
     super.dispose();
   }
 
-  void _save() {
+  Future<void> _save() async {
+    if (_saving) return;
     final date = normalizeWeldDate(_date.text);
     if (date == null || date.isEmpty) {
       setState(() => _dateError = context.tr(
@@ -514,9 +632,17 @@ class _PassivationFormState extends State<_PassivationForm> {
           en: 'Date YYYY-MM-DD or DD.MM.YYYY'));
       return;
     }
-    Navigator.pop(
-      context,
-      PassivationRecord(
+    if ([_dwell, _temp, _rinse].any((c) => _invalid(c) != null)) {
+      setState(() => _issue = context.tr(
+          pl: 'Popraw błędne pomiary.', en: 'Fix invalid readings.'));
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _issue = null;
+    });
+    try {
+      await widget.save(PassivationRecord(
         id: _r.id,
         date: date,
         treatment: _treatment,
@@ -534,26 +660,45 @@ class _PassivationFormState extends State<_PassivationForm> {
         notes: _notes.text.trim(),
         createdAt: _r.createdAt,
         updatedAt: _r.updatedAt,
-      ),
-    );
+      ));
+      if (mounted) Navigator.pop(context, true);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _issue = context.tr(
+              pl: 'Nie zapisano. Dane są w formularzu. Spróbuj ponownie.',
+              en: 'Could not save. Your entries are here. Retry.');
+        });
+      }
+    }
   }
 
   Widget _field(TextEditingController c, String pl, String en,
           {bool numeric = false, String? error}) =>
       Padding(
         padding: const EdgeInsets.only(bottom: 10),
-        child: TextField(
-          controller: c,
-          keyboardType: numeric ? numberKeyboard() : TextInputType.text,
-          inputFormatters: numeric ? numberInputFormatters() : null,
-          decoration: InputDecoration(
-              labelText: context.tr(pl: pl, en: en), errorText: error),
-        ),
+        child: FieldCaption(
+            label: context.tr(pl: pl, en: en),
+            builder: (label, _) => TextField(
+                  controller: c,
+                  enabled: !_saving,
+                  onChanged: (_) => setState(() {
+                    _issue = null;
+                    if (c == _date) _dateError = null;
+                  }),
+                  keyboardType: numeric ? numberKeyboard() : TextInputType.text,
+                  inputFormatters: numeric ? numberInputFormatters() : null,
+                  decoration: InputDecoration(
+                      labelText: label,
+                      errorText: numeric ? _invalid(c) : error,
+                      errorMaxLines: 2),
+                )),
       );
 
   @override
   Widget build(BuildContext context) {
-    final en = AppLanguageController.isEnglish;
+    final en = context.language == AppLanguage.en;
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SizedBox(
@@ -567,10 +712,10 @@ class _PassivationFormState extends State<_PassivationForm> {
                 Expanded(
                   child: Text(
                     context.tr(pl: 'Zabieg', en: 'Treatment'),
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w800,
-                        color: Color(0xFF203039)),
+                        color: context.calcText),
                   ),
                 ),
                 IconButton(
@@ -609,9 +754,9 @@ class _PassivationFormState extends State<_PassivationForm> {
                   _field(_test, 'Test (np. ferroxyl)', 'Test (e.g. ferroxyl)'),
                   Wrap(spacing: 8, children: [
                     for (final r in [
-                      (PassivationResult.none, '—', _kSec),
-                      (PassivationResult.ok, 'OK', kPass),
-                      (PassivationResult.nok, 'NOK', kFail),
+                      (PassivationResult.none, '—', context.calcTextSec),
+                      (PassivationResult.ok, 'OK', context.calcPass),
+                      (PassivationResult.nok, 'NOK', context.calcFail),
                     ])
                       ChoiceChip(
                         label: Text(r.$2),
@@ -627,6 +772,11 @@ class _PassivationFormState extends State<_PassivationForm> {
                 ],
               ),
             ),
+            if (_issue != null || _dateError != null)
+              Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Text(_issue ?? _dateError!,
+                      style: TextStyle(color: context.calcFail))),
             Padding(
               padding: EdgeInsets.fromLTRB(
                   16, 8, 16, 8 + MediaQuery.viewPaddingOf(context).bottom),
@@ -636,7 +786,7 @@ class _PassivationFormState extends State<_PassivationForm> {
                     minimumSize: const Size.fromHeight(52),
                     backgroundColor: kArc,
                     foregroundColor: kOnArc),
-                onPressed: _save,
+                onPressed: _saving ? null : _save,
                 icon: const Icon(Icons.save_outlined),
                 label: Text(context.tr(pl: 'Zapisz', en: 'Save')),
               ),

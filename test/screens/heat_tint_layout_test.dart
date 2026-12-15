@@ -7,6 +7,29 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('Sample is compared with the selected project limit',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(540, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child:
+            MaterialApp(theme: buildAppTheme(), home: const HeatTintScreen())));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Pharma (').first);
+    await tester.pumpAndSettle();
+    expect(await loadHeatTintLimit(), 2);
+    final tile = find.byKey(const ValueKey('heat-tint-sample-3'));
+    expect(find.descendant(of: tile, matching: find.text('OK spożywczy')),
+        findsNothing);
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    expect(find.text('Próbka 3'), findsOneWidget);
+    expect(find.text('Limit 2'), findsOneWidget);
+  });
+
   for (final (width, scale, language) in [
     (320.0, 1.5, AppLanguage.pl),
     (390.0, 2.0, AppLanguage.pl),
