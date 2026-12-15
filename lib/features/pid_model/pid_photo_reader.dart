@@ -219,8 +219,24 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
         _lastViewSize = null;
         transform.value = Matrix4.identity();
       }
+      // A type correction replaces a single trace, not its position on
+      // the sheet. Keep focus only for this unambiguous in-place edit.
+      final previous = pinned?.part;
+      final index = previous == null ? -1 : old.parts.indexOf(previous);
+      final samePart = pinned?.note == null && index >= 0 &&
+          identical(old.drawing, widget.drawing) &&
+          old.work?.sheet == widget.work?.sheet &&
+          identical(old.work?.owner, widget.work?.owner) &&
+          identical(old.notes, widget.notes) &&
+          old.parts.length == widget.parts.length &&
+          old.parts.asMap().entries.every((e) =>
+              e.key == index || identical(e.value, widget.parts[e.key])) &&
+          previous!.x1 == widget.parts[index].x1 &&
+          previous.y1 == widget.parts[index].y1 &&
+          previous.x2 == widget.parts[index].x2 &&
+          previous.y2 == widget.parts[index].y2;
       targets = _WorkTargets(widget);
-      pinned = null;
+      pinned = samePart ? (part: widget.parts[index], note: null) : null;
       selection = null;
       hover = null;
       unknown = null;
@@ -667,10 +683,16 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                           Text(tr('Kierunek przepływu do sprawdzenia na schemacie.',
                               'Check the flow direction on the drawing.')),
                       ],
+                      if (info != null && info.legendCaption.isNotEmpty)
+                        Text('${tr("Legenda", "Legend")} · ${info.legendCaption}',
+                            key: const Key('pid-reader-legend'),
+                            style: Theme.of(context).textTheme.titleSmall),
                       if (info?.needsReview == true)
-                        Text(tr(
-                            'Rozpoznanie wymaga potwierdzenia na schemacie.',
-                            'Check this identification against the drawing.')),
+                        Text(info!.legendCaption.isNotEmpty
+                            ? tr('Typ z legendy. Sprawdź DN, oznaczenie i połączenia.',
+                                'Type from legend. Check the DN, tag and connections.')
+                            : tr('Rozpoznanie wymaga potwierdzenia na schemacie.',
+                                'Check this identification against the drawing.')),
                       if (p != null && flow != null && flow.visible)
                         Text(
                             '${tr('Kierunek na arkuszu', 'Direction on sheet')} · ${flow.direction(Offset(p.x1, p.y1), Offset(p.x2, p.y2), pl)}'),

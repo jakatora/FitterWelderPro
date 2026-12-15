@@ -437,8 +437,11 @@ class _InspectRowState extends State<_InspectRow> {
                                   if (typed.isNotEmpty || e.manual != null) ...[
                                     const SizedBox(height: 10),
                                     Text(
-                                        tr('Poprawka będzie widoczna do zamknięcia listy. Zdjęcie pozostaje bez zmian.',
-                                            'The correction lasts until you close the list. The photo stays unchanged.'),
+                                        widget.canIdentify && confirmed != null
+                                            ? tr('Na liście zmiana jest tymczasowa. Typ zaworu zapiszesz po porównaniu.',
+                                                'The list is temporary. You can save the valve type after comparing.')
+                                            : tr('Poprawka będzie widoczna do zamknięcia listy. Zdjęcie pozostaje bez zmian.',
+                                                'The correction lasts until you close the list. The photo stays unchanged.'),
                                         style: style.bodySmall),
                                     OutlinedButton(
                                         key: const Key('legend-apply-caption'),
@@ -464,8 +467,8 @@ class _InspectRowState extends State<_InspectRow> {
                                                 type: confirmed
                                               )
                                             )),
-                                        child: Text(tr('Użyj w edycji zaworu',
-                                            'Use to edit valve')))
+                                        child: Text(tr('Porównaj z zaworem',
+                                            'Compare with valve')))
                                   ]
                                 ])))))));
   }

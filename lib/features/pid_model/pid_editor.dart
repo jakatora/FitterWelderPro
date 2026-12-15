@@ -237,6 +237,10 @@ class _PidEditorState extends State<PidEditor> {
                         from: s[3],
                         to: s[4],
                         original: s[5],
+                        legendCaption: kind == PidKind.valve &&
+                                valveType == widget.info.valveType
+                            ? widget.info.legendCaption
+                            : '',
                         valveType: kind == PidKind.valve ? valveType : ValveType.unknown,
                         drive: kind == PidKind.valve ? drive : ValveDrive.unknown,
                         source: PidSource.edited,

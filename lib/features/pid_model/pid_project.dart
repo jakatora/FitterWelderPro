@@ -690,7 +690,7 @@ class PidStore {
       final updatedLines = <String>{};
       for (final old in parts) {
         final key = photoAnchor(old), replacement = corrections[key];
-        if (old.info.source != PidSource.reviewed) {
+        if (old.info.source != PidSource.reviewed || old.info.legendCaption.isNotEmpty) {
           next.add(old);
         } else if (replacement != null &&
             !(replacement.info.equipmentReference?.fromPhoto == true &&

@@ -257,6 +257,7 @@ class PidInfo {
       this.from = '',
       this.to = '',
       this.original = '',
+      this.legendCaption = '',
       this.drive = ValveDrive.unknown,
       this.valveType = ValveType.unknown,
       this.source = PidSource.candidate,
@@ -266,6 +267,10 @@ class PidInfo {
   final bool localRoute;
   final List<EvrbTag> evrbTags;
   final String tag, route, dn, from, to, original, article, vectorKey;
+
+  /// A caption explicitly matched to this valve. Never replace the separate
+  /// OCR text on the sheet or mark the rest of the reading as reviewed.
+  final String legendCaption;
   Sva15? get sva {
     final match = Sva15.find(article);
     if (match == null ||
@@ -458,6 +463,8 @@ class PidInfo {
         'from': from,
         'to': to,
         'original': original,
+        if (kind == PidKind.valve && legendCaption.isNotEmpty)
+          'legendCaption': legendCaption,
         'drive': drive.name,
         'valveType': valveType.name,
         'source': source.name,
@@ -496,6 +503,8 @@ class PidInfo {
         from: m['from'] ?? '',
         to: m['to'] ?? '',
         original: m['original'] ?? '',
+        legendCaption: m['kind'] == 'valve' && m['legendCaption'] is String
+            ? m['legendCaption'] : '',
         valveType: ValveType.values.byName(m['valveType'] ?? 'unknown'),
         drive: ValveDrive.values.byName(m['drive'] ?? 'unknown'),
         mirrored: m['mirrored'] == true,

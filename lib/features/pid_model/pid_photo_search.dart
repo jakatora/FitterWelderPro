@@ -33,6 +33,7 @@ bool _searchablePart(PidInfo info) =>
     info.tag.trim().isNotEmpty ||
     _searchableRoute(info).isNotEmpty ||
     info.original.trim().isNotEmpty ||
+    info.legendCaption.isNotEmpty ||
     _searchableDn(info).isNotEmpty ||
     info.pipeFluidCode.isNotEmpty;
 
@@ -117,6 +118,7 @@ List<_PhotoHit> _photoHits(PidDrawing drawing, List<PidNote> notes,
       info.noun(true),
       info.noun(false),
       info.original,
+      info.legendCaption,
       _searchableRoute(info),
       if (info.kind == PidKind.evrb) 'EVRB',
       if (code != null) code,

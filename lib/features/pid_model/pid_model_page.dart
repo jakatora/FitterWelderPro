@@ -5,6 +5,7 @@ import 'pid_photo_path_view.dart';
 import 'pid_pipe_flow_mark.dart';
 import 'pid_photo_ports.dart';
 import 'pid_legend_index.dart';
+import 'pid_valve_confirmation.dart';
 import 'pid_guide.dart';
 import 'pid_photo_reader.dart';
 import 'pid_work_log.dart';
@@ -1471,8 +1472,49 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
         sourceCrop(box,height:height,width:380,turns:turns,margin:0,
             paddingTop:0,alignment:Alignment.center));
 
-  Future<void> editPart(PipeTrace part,{LegendValveChoice? legend}) async {
-    final draft=legend==null?part.info:PidInfo.read({...part.info.toJson(),'original':legend.original,'valveType':legend.type.name});
+  Future<void> confirmValve(PipeTrace part, LegendValveChoice choice, Rect crop) async {
+    final sheet = project, owner = projectOwner, before = traces;
+    final index = before.indexOf(part);
+    if (sheet == null || owner == null || !owner.isCurrent || index < 0 ||
+        part.info.kind != PidKind.valve || choice.type == ValveType.unknown) {
+      return;
+    }
+    bool current() => mounted && owner.isCurrent && project?.id == sheet.id &&
+        identical(traces, before);
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: _inSession((_) => PidValveConfirmation(
+        info: part.info,
+        choice: choice,
+        symbol: sourceCrop(crop, height: 98, paddingTop: 0, alignment: Alignment.center),
+        save: (updated) async {
+          final next = part.withInfo(updated);
+          final after = [...before]..[index] = next;
+          await writes;
+          if (!current() ||
+              !await PidStore.applyReference(sheet.id, before, after, owner)) {
+            return false;
+          }
+          if (!current()) return false;
+          loadingProject = true;
+          try {
+            setState(() {
+              traces = after;
+              selected = next;
+              history.clear();
+            });
+          } finally {
+            loadingProject = false;
+          }
+          return true;
+        },
+      )),
+    );
+  }
+
+  Future<void> editPart(PipeTrace part) async {
+    final draft = part.info;
     final data = await _showProjectDialog<PidInfo>(context: context, builder: (_) => PidEditor(draft,sourcePreview:photoValve(part)?valveSource(part):null,
         readMarkings:photoValve(part)?()=>readValveMarkings(drawing!,part):null));
     if (!mounted || data == null) return;
@@ -1859,8 +1901,8 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                           symbolOnSheet(ctx),
                           if (canCompare) similarButton(ctx),
                           Text(tr(
-                              'Porównaj symbol z legendą. Gdy rozpoznasz zawór, wybierz „Popraw dane” i ustaw jego typ.',
-                              'Compare this symbol with the legend. Once you identify the valve, choose Edit details and select its type.')),
+                              'Porównaj symbol z legendą. Wybierz pasujący wiersz i potwierdź typ zaworu.',
+                              'Compare the symbol with the legend. Choose the matching row and confirm the valve type.')),
                           if (projectOwner case final owner?)
                             PidDetailPhoto.legend(projectId: project!.id, owner: owner, originalPreview: originalPreview,
                               onIdentify:(choice){legendChoice=choice;Navigator.pop(ctx,true);}),
@@ -2148,7 +2190,18 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                         else if (info.original.isNotEmpty)
                           Text([caption, info.original].nonNulls.toSet().join(' · ')),
                         const SizedBox(height: 12),
+                        if (info.legendCaption.isNotEmpty)
+                          Text('${tr("Legenda", "Legend")} · ${info.legendCaption}',
+                              style: Theme.of(ctx).textTheme.titleSmall),
                         if (!unidentifiedValve) symbolOnSheet(ctx),
+                        if (!unidentifiedValve && photoValve(part) && projectOwner != null)
+                          PidDetailPhoto.legend(
+                              projectId: project!.id, owner: projectOwner!,
+                              originalPreview: originalPreview,
+                              onIdentify: (choice) {
+                                legendChoice = choice;
+                                Navigator.pop(ctx, true);
+                              }),
                         if (canCompare && !unidentifiedValve) similarButton(ctx),
                         if (projectOwner case final owner?)
                           PidDetailPhoto(
@@ -2158,8 +2211,9 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                               originalPreview: originalPreview),
                         if (info.source == PidSource.candidate && !unidentifiedValve)
                           Text(
-                              tr('Typ i połączenie do potwierdzenia',
-                                  'Verify the type and connection'),
+                              info.legendCaption.isEmpty
+                                  ? tr('Typ i połączenie do potwierdzenia', 'Verify the type and connection')
+                                  : tr('Sprawdź DN, oznaczenie i połączenia.', 'Check the DN, tag and connections.'),
                               style: Theme.of(ctx).textTheme.bodySmall),
                       ])),
               actions: [
@@ -2203,7 +2257,11 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
         await fullModel(initialRoute: name);
       }
     } else if (adjust == true) {
-      await editPart(part,legend:legendChoice);
+      if (legendChoice case final choice?) {
+        await confirmValve(part, choice, crop);
+      } else {
+        await editPart(part);
+      }
     }
   }
 
