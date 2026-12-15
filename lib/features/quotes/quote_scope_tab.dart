@@ -1,7 +1,7 @@
 // Zakładka „Spoiny": pozycje złączy i pozycje dodatkowe wyceny.
 
 import '../../widgets/account_session_popup.dart';
-import '../../services/cut_quote_import.dart';
+import 'quote_cut_status.dart';
 import 'package:flutter/material.dart';
 import '../../widgets/workshop_calculation.dart';
 import 'package:uuid/uuid.dart';
@@ -186,7 +186,7 @@ class QuoteScopeTab extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
-        if (quote.joints.any((j) => j.cutOrigin != null)) _CutStatus(quote),
+        if (quote.joints.any((j) => j.cutOrigin != null)) QuoteCutStatus(quote),
         if (invalid > 0)
           QuoteNotice(
             adaptToDark: true,
@@ -640,75 +640,4 @@ class _ExtraDialogState extends State<_ExtraDialog> {
       ],
     );
   }
-}
-
-/// Check linked projects when opening the quote. Editing a price must not
-/// trigger a scan or replace the frozen quantities of a sent quote.
-class _CutStatus extends StatefulWidget {
-  final WeldQuote quote;
-  const _CutStatus(this.quote);
-
-  @override
-  State<_CutStatus> createState() => _CutStatusState();
-}
-
-class _CutStatusState extends State<_CutStatus> {
-  late Future<Set<String>> _stale = _read();
-
-  Set<(String, String)> _sources(WeldQuote quote) => {
-        for (final j in quote.joints)
-          if (j.cutOrigin case final source?)
-            (source.projectId, source.revision),
-      };
-
-  Future<Set<String>> _read() async {
-    final refs = _sources(widget.quote);
-    final projects = await loadCutProjectsForImport(
-        projectIds: refs.map((r) => r.$1).toSet());
-    final latest = {
-      for (final p in projects)
-        if (!p.readError) p.project.id: cutQuoteRevision(p),
-    };
-    return {
-      for (final (id, hash) in refs)
-        if (latest[id] != hash) id
-    };
-  }
-
-  @override
-  void didUpdateWidget(_CutStatus oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final old = _sources(oldWidget.quote);
-    final current = _sources(widget.quote);
-    if (current.length != old.length || !current.containsAll(old)) {
-      _stale = _read();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => FutureBuilder<Set<String>>(
-        future: _stale,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const SizedBox.shrink();
-          }
-          final stale = snapshot.data;
-          if (stale != null && stale.isEmpty) return const SizedBox.shrink();
-          final names = {
-            for (final j in widget.quote.joints)
-              if (j.cutOrigin != null &&
-                  (stale == null || stale.contains(j.cutOrigin!.projectId)))
-                j.label.trim().isEmpty ? 'Ø${j.odMm} mm' : j.label.trim(),
-          }.join(', ');
-          return QuoteNotice(
-            key: const ValueKey('quote-cut-outdated'),
-            adaptToDark: true,
-            icon: Icons.warning_amber,
-            text: context.tr(
-              pl: 'Źródło CUT zmieniło się lub jest niedostępne. Przed wysłaniem oferty sprawdź pozycje: $names. Kwoty pozostały bez zmian.',
-              en: 'The CUT source changed or is unavailable. Before sending, review these items: $names. Amounts are unchanged.',
-            ),
-          );
-        },
-      );
 }

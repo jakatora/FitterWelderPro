@@ -69,6 +69,8 @@ import 'package:crypto/crypto.dart';
 import '../domain/quotes/weld_quote.dart';
 
 import '../database/component_library_dao.dart';
+import '../database/db.dart';
+import '../database/local_record_owner.dart';
 import '../database/project_dao.dart';
 import '../database/segment_dao.dart';
 import '../domain/quotes/quote_import.dart';
@@ -458,14 +460,12 @@ Future<List<CutImportProject>> loadCutProjectsForImport({
   ProjectDao? projects,
   SegmentDao? segments,
   ComponentLibraryDao? library,
-  Set<String>? projectIds,
 }) async {
   final segmentDao = segments ?? SegmentDao();
   final libraryDao = library ?? ComponentLibraryDao();
   final list = await (projects ?? ProjectDao()).listAll();
   final read = <({Project project, List<Segment>? segments})>[];
   for (final p in list) {
-    if (projectIds != null && !projectIds.contains(p.id)) continue;
     List<Segment>? segs;
     try {
       segs = await segmentDao.listForProject(p.id);
@@ -505,4 +505,46 @@ Future<List<CutImportProject>> loadCutProjectsForImport({
         readError: r.segments == null,
       ),
   ];
+}
+
+/// Recheck only the referenced projects. Each revision must describe one
+/// database snapshot, including the owner's component definitions.
+Future<Map<String, String>> readCutRevisions(Set<String> ids) async {
+  if (ids.isEmpty) return const {};
+  final owner = await LocalRecordOwner.capture();
+  final db = await AppDatabase.get();
+  owner.requireCurrent();
+  return db.transaction((txn) async {
+    final revisions = <String, String>{};
+    for (final id in ids) {
+      owner.requireCurrent();
+      final rows = await txn.query('projects',
+          where: 'owner_scope = ? AND id = ?', whereArgs: [owner.key, id]);
+      if (rows.isEmpty) continue;
+      final pipes = await txn.query('segments',
+          where: 'project_id = ?', whereArgs: [id], orderBy: 'seq_no');
+      final library = await txn.rawQuery('''
+SELECT * FROM component_library WHERE owner_scope = ? AND id IN (
+  SELECT start_library_id FROM segments WHERE project_id = ?
+  UNION SELECT end_library_id FROM segments WHERE project_id = ?
+)''', [owner.key, id, id]);
+      owner.requireCurrent();
+      try {
+        final data = CutImportProject(
+          project: Project.fromRow(rows.single),
+          segments: pipes.map(Segment.fromRow).toList(),
+          library: {
+            for (final entry in library.map(LibraryComponent.fromRow))
+              entry.id: entry
+          },
+        );
+        revisions[id] = cutQuoteRevision(data);
+      } catch (_) {
+        // An unreadable source has no verified revision. Other projects
+        // still need to be checked independently.
+      }
+    }
+    owner.requireCurrent();
+    return revisions;
+  });
 }

@@ -400,10 +400,17 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
       final generation = ++_loadGeneration;
       setState(() => _loading = true);
       try {
-        final latest = await (widget.loadCutProjects ?? loadCutProjectsForImport)();
+        final id = item.data.project.id;
+        final loader = widget.loadCutProjects;
+        String? revision;
+        if (loader == null) {
+          revision = (await readCutRevisions({id}))[id];
+        } else {
+          final fresh = (await loader()).where((p) => p.project.id == id).singleOrNull;
+          if (fresh != null && !fresh.readError) revision = cutQuoteRevision(fresh);
+        }
         if (!mounted || generation != _loadGeneration) return;
-        final fresh = latest.where((p) => p.project.id == item.data.project.id).singleOrNull;
-        if (fresh == null || fresh.readError || cutQuoteRevision(fresh) != item.review!.revision) {
+        if (revision != item.review!.revision) {
           throw StateError('CUT changed');
         }
       } catch (_) {

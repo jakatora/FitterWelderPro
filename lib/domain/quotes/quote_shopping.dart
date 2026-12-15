@@ -69,7 +69,7 @@ double shoppingReserve(QuoteRates rates) =>
 
 List<ShoppingItem> shoppingList(QuoteResult r, QuoteRates rates) {
   final k = 1 + shoppingReserve(rates) / 100;
-  final cyl = rates.cylinderM3 > 0 ? rates.cylinderM3 : 10.0;
+  final cyl = rates.cylinderM3;
   final out = <ShoppingItem>[];
   for (final p in QuoteProcess.values) {
     final u = r.byProcess[p];

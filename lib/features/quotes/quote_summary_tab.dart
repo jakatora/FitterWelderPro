@@ -27,6 +27,7 @@ import '../../widgets/readout.dart';
 import '../../widgets/field_pair.dart' show FieldRow, FieldPair;
 import 'quote_edit_page.dart' show QuoteChanged;
 import 'quote_widgets.dart';
+import 'quote_cut_status.dart';
 
 class QuoteSummaryTab extends StatelessWidget {
   final WeldQuote quote;
@@ -82,11 +83,19 @@ class QuoteSummaryTab extends StatelessWidget {
     return ok == true;
   }
 
+  // A share request may outlive a tab, a rate edit or a user session.
+  bool _current(BuildContext context, LocalRecordSession session) =>
+      context.mounted && session.isCurrent &&
+      context.widget is QuoteSummaryTab &&
+      identical((context.widget as QuoteSummaryTab).quote, quote);
+
   Future<bool> _prepare(
       BuildContext context, LocalRecordSession session) async {
     try {
       await beforeExport();
-      return context.mounted && session.isCurrent;
+      if (!context.mounted || !_current(context, session)) return false;
+      if (!await confirmQuoteCut(context, quote, session)) return false;
+      return context.mounted && _current(context, session);
     } catch (_) {
       if (context.mounted && session.isCurrent) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -101,7 +110,7 @@ class QuoteSummaryTab extends StatelessWidget {
   Future<void> _copy(
       BuildContext context, LocalRecordSession session, String text,
       {bool shopping = false}) async {
-    if (!context.mounted || !session.isCurrent) return;
+    if (!context.mounted || !_current(context, session)) return;
     bool ok;
     try {
       await Clipboard.setData(ClipboardData(text: text));
@@ -109,7 +118,7 @@ class QuoteSummaryTab extends StatelessWidget {
     } catch (_) {
       ok = false;
     }
-    if (!context.mounted || !session.isCurrent) return;
+    if (!context.mounted || !_current(context, session)) return;
     if (ok) Haptic.copied();
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(ok
@@ -138,7 +147,7 @@ class QuoteSummaryTab extends StatelessWidget {
 
   Future<void> _pdf(BuildContext context, {required bool internal}) async {
     final session = LocalRecordSession.capture();
-    bool current() => context.mounted && session.isCurrent;
+    bool current() => _current(context, session);
     final en = context.language == AppLanguage.en;
     if (!internal && !await _confirmSend(context)) return;
     if (!current()) return;
@@ -156,7 +165,7 @@ class QuoteSummaryTab extends StatelessWidget {
           canDeliver: current);
       if (!internal && current()) _markSent(res);
     } catch (_) {
-      if (!context.mounted) return;
+      if (!context.mounted || !current()) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(context.tr(
               pl: 'Nie udało się przygotować PDF.',
@@ -307,7 +316,7 @@ class QuoteSummaryTab extends StatelessWidget {
 
   Future<void> _text(BuildContext context) async {
     final session = LocalRecordSession.capture();
-    bool current() => context.mounted && session.isCurrent;
+    bool current() => _current(context, session);
     final en = context.language == AppLanguage.en;
     if (!await _confirmSend(context) || !current()) return;
     if (!context.mounted ||
@@ -360,7 +369,7 @@ class QuoteSummaryTab extends StatelessWidget {
       ),
       (context.tr(pl: 'Zysk', en: 'Profit'), r.marginGrosze, context.calcPass),
     ];
-    final cyl = quote.rates.cylinderM3 > 0 ? quote.rates.cylinderM3 : 10.0;
+    final cyl = quote.rates.cylinderM3;
     String cylinders(double m3) {
       final count = shoppingPackCount(m3, cyl);
       if (count == 0) {
@@ -378,6 +387,8 @@ class QuoteSummaryTab extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(
           16, 16, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
       children: [
+        if (quote.joints.any((j) => j.cutOrigin != null))
+          QuoteCutStatus(quote),
         if (r.invalidJointCount > 0)
           QuoteNotice(
             adaptToDark: true,

@@ -45,6 +45,16 @@ void main() {
     }
   });
 
+  test('błędna pojemność butli nie zmienia się po cichu na 10 m³', () {
+    for (final capacity in [0.0, -1.0, double.nan, double.infinity]) {
+      final rates = order.rates.copyWith(cylinderM3: capacity);
+      final items = shoppingList(result, rates);
+      expect(items.singleWhere((i) => i.kind == ShoppingKind.argon).packs, 0);
+      expect(() => buildShoppingText(quote: order, items: items, en: false),
+          throwsStateError);
+    }
+  });
+
   test('prawdziwy niedobór wciąż oznacza dodatkową paczkę lub butlę', () {
     for (final (factor, count) in [
       (1.0, 1),
