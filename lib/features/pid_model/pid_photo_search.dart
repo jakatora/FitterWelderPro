@@ -8,7 +8,28 @@ String _searchableDn(PidInfo info) =>
 String _searchableRoute(PidInfo info) =>
     info.routeConflict ? '' : info.route.trim();
 
+// These numbers identify functions of a single station. Keep the original
+// evidence region and the same work item for all of its internal labels.
+String _evrbLabel(PidInfo info, bool pl, String query) {
+  final id = normalizeForSearch(query).replaceAll(' ', '').replaceFirst(RegExp(r'^evrb'), '');
+  final tags = info.evrbTags;
+  final match = tags.where((t) => t.tag.replaceAll('.', '') == id).singleOrNull;
+  if (match == null) {
+    return '${pl ? 'Oznaczenia zespołu' : 'Assembly tags'}: ${tags.map((t) => t.tag).join(' · ')}';
+  }
+  final slot = switch (match.slot) {
+    EvrbSlot.check => pl ? 'Sekcja odcinająco-zwrotna' : 'Stop/check section',
+    EvrbSlot.sight => pl ? 'Wziernik' : 'Sight glass',
+    EvrbSlot.solenoid => pl ? 'Sekcja elektromagnetyczna' : 'Solenoid section',
+    EvrbSlot.filter => pl ? 'Filtr' : 'Strainer',
+    EvrbSlot.regulator => pl ? 'Sekcja regulacyjna' : 'Regulating section',
+  };
+  return '${match.tag} · $slot · EVRB';
+}
+
 bool _searchablePart(PidInfo info) =>
+    info.article.trim().isNotEmpty ||
+    (info.kind == PidKind.evrb && info.evrbTags.isNotEmpty) ||
     info.tag.trim().isNotEmpty ||
     _searchableRoute(info).isNotEmpty ||
     info.original.trim().isNotEmpty ||
@@ -47,6 +68,12 @@ class _PhotoHit {
         (numeric && value.replaceFirst(_letters, '') == query);
     if (matches(code)) return true;
     if (info == null) return false;
+    if (info.kind == PidKind.evrb) {
+      for (final member in info.evrbTags) {
+        final id = member.tag.replaceAll('.', '');
+        if (query == id || query == 'evrb$id') return true;
+      }
+    }
     final route = normalizeForSearch(_searchableRoute(info));
     if (matches(normalizeForSearch(info.tag).replaceAll(' ', '')) ||
         matches(route.replaceAll(' ', ''))) {
@@ -91,7 +118,7 @@ List<_PhotoHit> _photoHits(PidDrawing drawing, List<PidNote> notes,
       info.noun(false),
       info.original,
       _searchableRoute(info),
-      info.article,
+      if (info.kind == PidKind.evrb) 'EVRB',
       if (code != null) code,
       if (_searchableDn(info).isNotEmpty) 'DN ${_searchableDn(info)}',
       if (entry != null) ...[
@@ -244,6 +271,9 @@ class _PhotoSearchState extends State<_PhotoSearch> {
     final prefix = _tag.firstMatch(code)?[1];
     final instrument = prefix != null && instruments.containsKey(prefix);
     final numeric = _number.hasMatch(code);
+    // A guide can name an example catalogue item. A part number must
+    // be supported by this drawing, not merely by its glossary.
+    final partNumber = RegExp(r'^\d{3}[a-z]\d{4}$').hasMatch(code);
     final numbered = numeric || (prefix != null && prefix != code);
     final fluidOnly = remainder.startsWith('medium ') ||
         remainder.startsWith('fluid ');
@@ -262,6 +292,12 @@ class _PhotoSearchState extends State<_PhotoSearch> {
       }
       if (fluidOnly) return false;
       if (exactFluid) return hit.code == code;
+      final article = hit.mark.part?.info.article.trim() ?? '';
+      if (article.isNotEmpty && code.isNotEmpty &&
+          normalizeForSearch(article).replaceAll(' ', '') == code) {
+        return true;
+      }
+      if (partNumber) return hit.code == code;
       if (instrument) return hit.hasInstrument(prefix, code);
       if (numbered) return hit.hasNumber(code, numeric);
       // A search for a complete variant must not match 'with' inside
@@ -358,6 +394,10 @@ class _PhotoSearchState extends State<_PhotoSearch> {
                               if (description != null &&
                                   description != hit.title)
                                 description,
+                              if (info?.kind == PidKind.evrb && info!.evrbTags.isNotEmpty)
+                                _evrbLabel(info, pl, remainder),
+                              if (info != null && info.article.trim().isNotEmpty)
+                                '${pl ? 'Nr katalogowy' : 'Part no.'} ${info.article.trim()}',
                               if (info != null && info.pipeFluidCode.isNotEmpty)
                                 '${pl ? 'Medium' : 'Fluid'} ${info.pipeFluidCode}',
                               if (info?.needsReview == true)

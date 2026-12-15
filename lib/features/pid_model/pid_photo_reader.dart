@@ -6,6 +6,7 @@ import '../../widgets/local_record_scope.dart';
 import '../../widgets/account_session_popup.dart';
 import '../../services/help_search.dart' show normalizeForSearch;
 import 'pid_guide.dart';
+import 'pid_catalog.dart' show EvrbSlot;
 import 'pid_info.dart';
 import 'pid_project.dart';
 import 'pid_work_log.dart';
@@ -621,6 +622,8 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                                   'Unidentified mark'),
                           style: Theme.of(context).textTheme.titleMedium),
                       if (showGuideTitle) Text(entry.title(pl)),
+                      if (info?.kind == PidKind.evrb && info!.evrbTags.isNotEmpty)
+                        Text(_evrbLabel(info, pl, hover == null ? selection?.query ?? '' : '')),
                       if (entry?.source == 'legend' && entry?.image != null)
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 8),

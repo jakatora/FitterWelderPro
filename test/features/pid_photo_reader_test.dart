@@ -170,6 +170,49 @@ void main() {
     expect(find.byTooltip('Następny wynik'), findsNothing);
   });
 
+  testWidgets('EVRB group is found by each member ID without inventing separate valves', (t) async {
+    final schema = jsonDecode(File('assets/pid/reviewed_sheet.json').readAsStringSync()) as Map;
+    final assembly = (schema['parts'] as List).cast<Map>().map(PipeTrace.read)
+        .singleWhere((p) => p.info.kind == PidKind.evrb && p.info.evrbTags.isNotEmpty);
+    const other = PipeTrace(4, 4, 56, 4, TraceInk.symbol,
+        PidInfo(kind: PidKind.evrb, article: '032F6348', source: PidSource.reviewed));
+    final bytes = img.encodePng(img.Image(width: 1024, height: 473));
+    PipeTrace? opened;
+    await t.pumpWidget(AppLanguageScope(controller: AppLanguageController(),
+        child: MaterialApp(home: Scaffold(body: ListView(children: [
+          PidPhotoReader(drawing: PidDrawing(1024, 473, bytes, const []),
+              notes: const [], parts: [assembly, other], onPart: (p) => opened = p,
+              onUnknown: (_) {}, onNote: (_) {}),
+        ])))));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('pid-photo-search')));
+    await t.pumpAndSettle();
+    Future<void> check(String query, int count) async {
+      await t.enterText(find.byType(TextField), query);
+      await t.pumpAndSettle();
+      expect(find.byType(ListTile), findsNWidgets(count), reason: query);
+    }
+    await check('EVRB', 2);
+    await check('032F3282', 0);
+    await check('032F6348', 1);
+    await check('032 f 6348', 1);
+    await check('02.00.1', 0);
+    await check('02.00.150', 0);
+    for (final tag in assembly.info.evrbTags) {
+      await check(tag.tag, 1);
+      expect(find.textContaining(tag.tag, findRichText: false), findsWidgets);
+    }
+    await check('EVRB 02-00-15', 1);
+    await check('020014', 1);
+    await t.tap(find.byType(ListTile));
+    await t.pumpAndSettle();
+    expect(find.textContaining('02.00.14'), findsWidgets);
+    await t.ensureVisible(find.text('Szczegóły'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Szczegóły'));
+    expect(opened, same(assembly));
+  });
+
   testWidgets('BG 27.04 hover, tap, zoom and look up a mark', (t) async {
     const photo = String.fromEnvironment('PID_QA_PHOTO');
     const qa = String.fromEnvironment('PID_QA_DIR');
