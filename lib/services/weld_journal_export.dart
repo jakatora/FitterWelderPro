@@ -803,6 +803,7 @@ class WeldJournalExport {
     final range = weldJournalDateRange(records);
     final tally = weldJournalTally(records);
     final ndt = weldJournalNdtSummary(records);
+    final hasRemarks = records.any((r) => r.qcRemarks.isNotEmpty);
     final stamp = '${_isoDate(now)} '
         '${now.hour.toString().padLeft(2, '0')}:'
         '${now.minute.toString().padLeft(2, '0')}';
@@ -858,7 +859,7 @@ class WeldJournalExport {
           _sectionTitle('2. Badania NDT, naprawy, PWHT i odbiór / '
               'NDT, repairs, PWHT and acceptance'),
           _ndtTable(records),
-          if (records.any((r) => r.qcRemarks.isNotEmpty)) ...[
+          if (hasRemarks) ...[
             pw.SizedBox(height: 10),
             _sectionTitle('3. Uwagi QC — ostrzeżenia i „zapisano mimo '
                 'ostrzeżeń” / QC remarks — warnings and "saved despite '
@@ -867,7 +868,7 @@ class WeldJournalExport {
           ],
           if (records.any((r) => r.history.isNotEmpty)) ...[
             pw.NewPage(),
-            _sectionTitle('4. Historia zmian (dodatek) / Change history '
+            _sectionTitle('${hasRemarks ? 4 : 3}. Historia zmian (dodatek) / Change history '
                 '(appendix)'),
             _historyTable(records),
           ],

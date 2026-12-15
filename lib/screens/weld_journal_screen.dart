@@ -42,6 +42,7 @@ import '../domain/weld_journal/weld_filter.dart';
 import '../domain/weld_journal/weld_journal_settings.dart';
 import '../domain/weld_journal/weld_numbering.dart';
 import '../domain/weld_journal/weld_stats.dart';
+import '../domain/weld_journal/weld_repair.dart' show WeldRepairTimeline;
 import '../features/progress/progress_page.dart';
 import '../i18n/app_language.dart';
 import '../services/weld_journal_export.dart';
@@ -775,9 +776,12 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
 
   Future<void> _repair(WeldEntry e) async {
     if (!widget.session.isCurrent) return;
-    final next = 'R${e.repairs.length + 1}';
+    final next = 'R${e.nextRepairNumber}';
     final input = await showWeldRepairDialog(context,
-        weldNo: e.weldNo, nextLabel: next, repairsSoFar: e.repairs.length);
+        weldNo: e.weldNo,
+        nextLabel: next,
+        earliestDate: e.earliestRepairDate,
+        repairsSoFar: e.repairs.length);
     if (input == null || (!mounted || !widget.session.isCurrent)) return;
     try {
       final r = await _dao.addRepair(e.id,
@@ -1200,8 +1204,8 @@ class _WeldTile extends StatelessWidget {
                   PopupMenuItem(
                       value: _TileAction.repair,
                       child: Text(context.tr(
-                          pl: 'Naprawa R${e.repairs.length + 1}…',
-                          en: 'Repair R${e.repairs.length + 1}…'))),
+                          pl: 'Naprawa R${e.nextRepairNumber}…',
+                          en: 'Repair R${e.nextRepairNumber}…'))),
                 ],
                 PopupMenuItem(
                     value: _TileAction.history,

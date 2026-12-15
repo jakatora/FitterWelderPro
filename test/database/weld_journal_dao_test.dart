@@ -130,6 +130,35 @@ void main() {
     ]);
   });
 
+  test('błędna data naprawy nie zmienia statusu, badań ani historii', () async {
+    await dao().insert(weld('w1', status: 'NOK', date: '2026-09-20', ndt: {
+      NdtMethod.rt: ndtOf(NdtScope.selected, NdtResult.nok, 'RT-Ł-27'),
+    }));
+    for (final date in ['19.09.2026', '31.09.2026']) {
+      await expectLater(
+        dao().addRepair('w1', date: date, reason: 'Wada'),
+        throwsFormatException,
+      );
+    }
+    final original = (await dao().listAll()).single;
+    expect(original.status, 'NOK');
+    expect(original.ndtOf(NdtMethod.rt).reportNo, 'RT-Ł-27');
+    expect(original.repairs, isEmpty);
+    expect(await dao().history('w1'), hasLength(1));
+
+    final first = await dao().addRepair('w1', date: '23.09.2026', reason: 'Wada');
+    expect(first.date, '2026-09-23');
+    expect(first.summary(), contains('RT NOK RT-Ł-27'));
+    final count = (await dao().history('w1')).length;
+    await expectLater(
+      dao().addRepair('w1', date: '2026-09-22', reason: 'Korekta'),
+      throwsFormatException,
+    );
+    expect(await dao().history('w1'), hasLength(count));
+    final second = await dao().addRepair('w1', date: '2026-09-23', reason: 'Korekta');
+    expect(second.label, 'R2');
+  });
+
   test('naprawa R1/R2 zachowuje poprzedni wynik i cofa spoinę do badania',
       () async {
     await dao().insert(weld('w1',

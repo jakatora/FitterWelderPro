@@ -10,8 +10,42 @@ import 'package:flutter/material.dart';
 import '../field_pair.dart';
 
 import '../../domain/weld_journal/weld_entry.dart';
+import '../../domain/weld_journal/weld_dates.dart';
 import '../../i18n/app_language.dart';
 import '../../theme/app_theme.dart';
+
+/// The calendar must open on the same day that manual entry would save.
+Future<DateTime?> pickJournalDate(BuildContext context, String value,
+    {String earliestDate = ''}) {
+  FocusScope.of(context).unfocus();
+  final now = DateUtils.dateOnly(DateTime.now());
+  final first = DateTime.tryParse(earliestDate) ?? DateTime(kMinWeldYear);
+  final typed = DateTime.tryParse(normalizeWeldDate(value) ?? '') ?? now;
+  return showDatePicker(
+    context: context,
+    firstDate: first,
+    lastDate: DateTime(now.year + 1, 12, 31),
+    initialDate: typed.isBefore(first) ? first : typed,
+    initialEntryMode: DatePickerEntryMode.calendarOnly,
+    builder: (context, child) {
+      final width = MediaQuery.sizeOf(context).width;
+      final scale = MediaQuery.textScalerOf(context);
+      if (width >= scale.scale(360)) return child!;
+      // Keep the month AND year visible between the navigation arrows.
+      // Leave the day grid and actions at the user's chosen text size.
+      return DatePickerTheme(
+        data: DatePickerTheme.of(context).copyWith(
+          headerHeadlineStyle: const TextStyle(fontSize: 20),
+          toggleButtonTextStyle: TextStyle(
+            fontSize: 14 * (14 / scale.scale(14)).clamp(0.55, 1.0),
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        child: child!,
+      );
+    },
+  );
+}
 
 Color weldStatusColor(String status) => switch (status) {
       WeldStatus.ok => kPass,

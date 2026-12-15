@@ -97,17 +97,24 @@ Future<WeldEditorResult?> showWeldEditor(
       backgroundColor: kCard,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (_) => WeldEditorSheet(
-        initial: initial,
-        diameterOnly: diameterOnly,
-        isNew: isNew,
-        journal: journal,
-        journalProjects: journalProjects,
-        stamp: stamp,
-        dao: dao ?? WeldJournalDao(),
-        check: check ?? checkWeldCompliance,
-        coupons: coupons ?? CouponDao(),
-      ),
+      builder: (context) {
+        final editor = WeldEditorSheet(
+          initial: initial,
+          diameterOnly: diameterOnly,
+          isNew: isNew,
+          journal: journal,
+          journalProjects: journalProjects,
+          stamp: stamp,
+          dao: dao ?? WeldJournalDao(),
+          check: check ?? checkWeldCompliance,
+          coupons: coupons ?? CouponDao(),
+        );
+        // This form uses a fixed paper surface and ink colours throughout.
+        // Match native inputs to that surface even under a dark host.
+        return Theme.of(context).brightness == Brightness.dark
+            ? Theme(data: buildAppTheme(), child: editor)
+            : editor;
+      },
     );
 
 class WeldEditorSheet extends StatefulWidget {
@@ -828,20 +835,13 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
   }
 
   Future<void> _pickDate(TextEditingController ctrl) async {
-    final now = DateTime.now();
-    final first = DateTime(now.year - 10);
-    final last = DateTime(now.year + 1, 12, 31);
-    var initial = DateTime.tryParse(ctrl.text.trim()) ?? now;
-    // Stara spoina albo literówka poza zakresem kalendarza — przycięte.
-    if (initial.isBefore(first)) initial = first;
-    if (initial.isAfter(last)) initial = last;
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: initial,
-      firstDate: first,
-      lastDate: last,
-    );
-    if (picked != null) ctrl.text = isoDate(picked);
+    final picked = await pickJournalDate(context, ctrl.text);
+    if (!mounted || picked == null) return;
+    ctrl.text = isoDate(picked);
+    setState(() {
+      if (ctrl == _date) _dateError = null;
+      if (ctrl == _inspectedAt) _inspectedError = null;
+    });
   }
 
   void _toggle(String key) =>
@@ -1124,7 +1124,7 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
                   keyboardType: TextInputType.datetime,
                   decoration: InputDecoration(
                     labelText: context.tr(pl: 'Data spawania', en: 'Weld date'),
-                    hintText: 'RRRR-MM-DD',
+                    hintText: context.tr(pl: 'RRRR-MM-DD', en: 'YYYY-MM-DD'),
                     errorText: _dateError,
                     suffixIcon: IconButton(
                       icon: const Icon(Icons.calendar_month_outlined, size: 20),

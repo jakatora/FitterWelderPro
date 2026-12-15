@@ -3,6 +3,7 @@ library;
 
 import 'package:flutter/material.dart';
 import 'journal_session_view.dart';
+import 'wj_ui.dart' show pickJournalDate;
 
 import '../../domain/weld_journal/weld_dates.dart';
 import '../../i18n/app_language.dart';
@@ -22,6 +23,7 @@ Future<WeldRepairInput?> showWeldRepairDialog(
   required String weldNo,
   required String nextLabel,
   required int repairsSoFar,
+  required String earliestDate,
 }) =>
     showJournalDialog<WeldRepairInput>(
       context: context,
@@ -29,6 +31,7 @@ Future<WeldRepairInput?> showWeldRepairDialog(
         weldNo: weldNo,
         nextLabel: nextLabel,
         repairsSoFar: repairsSoFar,
+        earliestDate: earliestDate,
       ),
     );
 
@@ -36,10 +39,12 @@ class _WeldRepairDialog extends StatefulWidget {
   final String weldNo;
   final String nextLabel;
   final int repairsSoFar;
+  final String earliestDate;
   const _WeldRepairDialog({
     required this.weldNo,
     required this.nextLabel,
     required this.repairsSoFar,
+    required this.earliestDate,
   });
 
   @override
@@ -58,12 +63,34 @@ class _WeldRepairDialogState extends State<_WeldRepairDialog> {
     super.dispose();
   }
 
+  final _dateKey = GlobalKey();
+
+  Future<void> _pickDate() async {
+    final picked = await pickJournalDate(context, _date.text,
+        earliestDate: widget.earliestDate);
+    if (!mounted || picked == null) return;
+    _date.text = isoDate(picked);
+    setState(() => _dateError = null);
+  }
+
   void _submit() {
+    FocusScope.of(context).unfocus();
     final d = normalizeWeldDate(_date.text);
-    if (d == null) {
-      setState(() => _dateError = context.tr(
-          pl: 'Data RRRR-MM-DD lub DD.MM.RRRR',
-          en: 'Date YYYY-MM-DD or DD.MM.YYYY'));
+    final earliest = widget.earliestDate;
+    if (d == null || (d.isNotEmpty && d.compareTo(earliest) < 0)) {
+      setState(() {
+        _dateError = d == null
+            ? context.tr(
+                pl: 'Podaj poprawną datę, np. 20.09.2026.',
+                en: 'Enter a valid date, e.g. 2026-09-20.')
+            : context.tr(
+                pl: 'Najwcześniejsza data naprawy to $earliest.',
+                en: 'The earliest repair date is $earliest.');
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final field = _dateKey.currentContext;
+        if (field != null) Scrollable.ensureVisible(field, alignment: 0.3);
+      });
       return;
     }
     Navigator.pop(context, WeldRepairInput(d, _reason.text.trim()));
@@ -71,69 +98,77 @@ class _WeldRepairDialogState extends State<_WeldRepairDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     return AlertDialog(
-      title: Text(context.tr(
-        pl: 'Naprawa ${widget.nextLabel} — spoina ${widget.weldNo}',
-        en: 'Repair ${widget.nextLabel} — weld ${widget.weldNo}',
-      )),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+      scrollable: true,
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            context.tr(
+              pl: 'Naprawa ${widget.nextLabel}',
+              en: 'Repair ${widget.nextLabel}',
+            ),
+            style: theme.textTheme.titleLarge,
+          ),
+          Text(widget.weldNo, style: theme.textTheme.titleSmall),
+        ],
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            context.tr(
+              pl: 'Spoina wróci do statusu „Oczekuje” na ponowne badanie. '
+                  'Wyniki NDT, odbiór, numer wykresu PWHT i twardość przejdą do historii.',
+              en: 'The weld returns to Pending for re-examination. '
+                  'NDT results, acceptance, PWHT chart number and hardness move to history.',
+            ),
+            style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+          ),
+          if (widget.repairsSoFar >= 2) ...[
+            const SizedBox(height: 8),
             Text(
               context.tr(
-                pl: 'Poprzedni status i wyniki NDT zostaną zapisane w '
-                    'naprawie ${widget.nextLabel}. Spoina wróci do statusu '
-                    '„Oczekuje” i do ponownego badania tymi samymi metodami. '
-                    'Odbiór inspektora, nr wykresu PWHT i twardość zostaną '
-                    'wyczyszczone (stare wartości zostają w naprawie i w '
-                    'historii spoiny).',
-                en: 'The previous status and NDT results are kept in repair '
-                    '${widget.nextLabel}. The weld goes back to "Pending" and '
-                    'to re-examination by the same methods. The inspector '
-                    'acceptance, PWHT chart no. and hardness are cleared (the '
-                    'old values stay in the repair and the weld history).',
+                pl: 'Sprawdź dopuszczalną liczbę napraw w dokumentacji projektu.',
+                en: 'Check the permitted repair count in the project documents.',
               ),
-              style: const TextStyle(fontSize: 13, color: kTextSec),
-            ),
-            if (widget.repairsSoFar >= 2) ...[
-              const SizedBox(height: 8),
-              Text(
-                context.tr(
-                  pl: 'Uwaga: to już ${widget.repairsSoFar + 1}. naprawa. '
-                      'Większość specyfikacji dopuszcza najwyżej dwie naprawy '
-                      'w tym samym miejscu — sprawdź wymagania projektu.',
-                  en: 'Note: this is repair no. ${widget.repairsSoFar + 1}. '
-                      'Most specifications allow at most two repairs in the '
-                      'same location — check the project requirements.',
-                ),
-                style: const TextStyle(fontSize: 12, color: kWarn),
-              ),
-            ],
-            const SizedBox(height: 12),
-            TextField(
-              controller: _date,
-              decoration: InputDecoration(
-                labelText: context.tr(pl: 'Data naprawy', en: 'Repair date'),
-                errorText: _dateError,
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _reason,
-              maxLines: 2,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(
-                labelText: context.tr(
-                    pl: 'Przyczyna / wada', en: 'Cause / defect'),
-                hintText: context.tr(
-                    pl: 'np. porowatość w graniu, brak przetopu',
-                    en: 'e.g. root porosity, lack of penetration'),
-              ),
+              style: theme.textTheme.labelLarge?.copyWith(color: colors.error),
             ),
           ],
-        ),
+          const SizedBox(height: 16),
+          TextField(
+            key: _dateKey,
+            controller: _date,
+            textInputAction: TextInputAction.next,
+            onChanged: (_) {
+              if (_dateError != null) setState(() => _dateError = null);
+            },
+            decoration: InputDecoration(
+              labelText: context.tr(pl: 'Data naprawy', en: 'Repair date'),
+              suffixIcon: IconButton(
+                tooltip: context.tr(pl: 'Wybierz datę naprawy', en: 'Pick repair date'),
+                icon: const Icon(Icons.calendar_today_outlined),
+                onPressed: _pickDate,
+              ),
+              errorText: _dateError,
+              errorMaxLines: 5,
+            ),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _reason,
+            minLines: 2,
+            maxLines: 4,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: InputDecoration(
+              labelText: context.tr(pl: 'Przyczyna / wada', en: 'Cause / defect'),
+              hintText: context.tr(pl: 'np. porowatość', en: 'e.g. porosity'),
+            ),
+          ),
+        ],
       ),
       actions: [
         TextButton(

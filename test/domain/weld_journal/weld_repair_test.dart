@@ -19,6 +19,22 @@ void main() {
     },
   );
 
+  test('numer i dolna granica daty uwzględniają luki w archiwalnym dzienniku', () {
+    final original = planWeldRepair(rejected,
+        id: 'r1', date: '2026-09-24', reason: '', byStamp: '', createdAt: 1);
+    final imported = WeldRepair.fromRow(original.repair.toRow()
+      ..['id'] = 'r4'
+      ..['seq'] = 4
+      ..['date'] = '');
+    final weld = rejected.copyWith(repairs: [original.repair, imported]);
+    expect(weld.nextRepairNumber, 5);
+    expect(weld.earliestRepairDate, '2026-09-24');
+    final next = planWeldRepair(weld,
+        id: 'r5', date: '24.09.2026', reason: '', byStamp: '', createdAt: 2);
+    expect(next.repair.label, 'R5');
+    expect(next.repair.date, '2026-09-24');
+  });
+
   test('naprawa zapisuje poprzedni status i wyniki NDT', () {
     final plan = planWeldRepair(
       rejected,

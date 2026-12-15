@@ -98,6 +98,69 @@ void main() {
       .controller!
       .text;
 
+  testWidgets('kalendarz spoiny respektuje poprawną datę wpisaną po polsku',
+      (tester) async {
+    await clear(tester);
+    await _pumpScreen(tester);
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    final date = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.labelText == 'Data spawania');
+    await tester.enterText(date, '29.02.2012');
+    final button = find.byTooltip('Wybierz datę').first;
+    await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    final picker = tester.widget<DatePickerDialog>(find.byType(DatePickerDialog));
+    expect(picker.initialDate, DateTime(2012, 2, 29));
+    await tester.tap(find.descendant(
+        of: find.byType(DatePickerDialog), matching: find.text('OK')));
+    await tester.pumpAndSettle();
+    expect(fieldValue(tester, 'Data spawania'), '2012-02-29');
+  });
+
+  testWidgets('naprawa przed spawaniem nie resetuje NDT, poprawka zachowuje opis',
+      (tester) async {
+    await clear(tester);
+    await _seed(tester, [
+      weld('w1', status: 'NOK', date: '2026-09-20', ndt: {
+        NdtMethod.rt: ndtOf(NdtScope.selected, NdtResult.nok, 'RT-Ł-27'),
+      }),
+    ]);
+    await _pumpScreen(tester);
+    await tester.tap(find.byTooltip('Akcje spoiny'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Naprawa R1…'));
+    await tester.pumpAndSettle();
+    final fields = find.descendant(
+        of: find.byType(AlertDialog), matching: find.byType(TextField));
+    await tester.enterText(fields.last, 'Porowatość');
+    await tester.enterText(fields.first, '19.09.2026');
+    await tester.tap(find.text('Zapisz R1'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Najwcześniejsza data naprawy to 2026-09-20'),
+        findsOneWidget);
+    expect((await _read(tester, 'w1'))!.status, 'NOK');
+    await tester.tap(find.byTooltip('Wybierz datę naprawy'));
+    await tester.pumpAndSettle();
+    final picker = tester.widget<DatePickerDialog>(find.byType(DatePickerDialog));
+    expect(picker.firstDate, DateTime(2026, 9, 20));
+    expect(picker.initialDate, picker.firstDate);
+    await tester.tap(find.descendant(
+        of: find.byType(DatePickerDialog), matching: find.text('OK')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Najwcześniejsza data naprawy'), findsNothing);
+    await tester.tap(find.text('Zapisz R1'));
+    await _settle(tester, rounds: 20);
+    await tester.pumpAndSettle();
+    final saved = (await _read(tester, 'w1'))!;
+    expect(saved.status, 'PENDING');
+    expect(saved.repairs.single.reason, 'Porowatość');
+    expect(saved.repairs.single.date, '2026-09-20');
+    expect(saved.repairs.single.prevNdt[NdtMethod.rt]!.reportNo, 'RT-Ł-27');
+  });
+
   testWidgets('nowa spoina w innym projekcie nie dziedziczy poprzedniej linii',
       (tester) async {
     await lastWeldInA(tester);

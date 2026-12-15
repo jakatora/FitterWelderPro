@@ -13,6 +13,7 @@ library;
 import 'dart:convert';
 
 import 'weld_entry.dart';
+import 'weld_dates.dart';
 import 'weld_ndt.dart';
 
 /// Odbiór, PWHT i twardość spoiny sprzed naprawy (kolumna
@@ -167,7 +168,11 @@ class WeldRepair {
   String summary() {
     final prevNok = [
       for (final m in NdtMethod.values)
-        if (prevNdt[m]?.isRejected ?? false) '${m.code} NOK',
+        if (prevNdt[m]?.isRejected ?? false)
+          [
+            '${m.code} NOK',
+            if (prevNdt[m]!.reportNo.trim().isNotEmpty) prevNdt[m]!.reportNo.trim(),
+          ].join(' '),
     ];
     // Comma, not semicolon: the summary lands in a CSV cell, and although
     // the CSV writer quotes it correctly, a comma keeps the cell readable.
@@ -192,6 +197,21 @@ class WeldRepairPlan {
   const WeldRepairPlan(this.repair, this.weld);
 }
 
+extension WeldRepairTimeline on WeldEntry {
+  // A restored journal can have gaps in its sequence or undated older rows.
+  int get nextRepairNumber =>
+      repairs.fold<int>(0, (n, r) => r.seq > n ? r.seq : n) + 1;
+
+  String get earliestRepairDate {
+    var earliest = normalizeWeldDate(date) ?? '';
+    for (final repair in repairs) {
+      final known = normalizeWeldDate(repair.date) ?? '';
+      if (known.compareTo(earliest) > 0) earliest = known;
+    }
+    return earliest;
+  }
+}
+
 /// Records a repair on [weld].
 ///
 /// The weld goes back to `PENDING` and every NDT result, report number and
@@ -212,12 +232,18 @@ WeldRepairPlan planWeldRepair(
   required String byStamp,
   required int createdAt,
 }) {
-  final seq = weld.repairs.fold<int>(0, (m, r) => r.seq > m ? r.seq : m) + 1;
+  // Validate again on the current database snapshot before resetting NDT.
+  // Empty dates remain supported for undated records.
+  final normalized = normalizeWeldDate(date);
+  if (normalized == null ||
+      (normalized.isNotEmpty && normalized.compareTo(weld.earliestRepairDate) < 0)) {
+    throw const FormatException('Invalid weld repair date');
+  }
   final repair = WeldRepair(
     id: id,
     weldId: weld.id,
-    seq: seq,
-    date: date.trim(),
+    seq: weld.nextRepairNumber,
+    date: normalized,
     reason: reason.trim(),
     prevStatus: weld.status,
     prevNdt: compactNdt(weld.ndt),
