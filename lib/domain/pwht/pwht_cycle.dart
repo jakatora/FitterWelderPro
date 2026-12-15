@@ -187,3 +187,20 @@ String formatPwhtMinutes(int total) {
   if (h == 0) return '$m min';
   return '$h h ${m.toString().padLeft(2, '0')} min';
 }
+
+
+/// Ograniczona liczba podziałek także przy omyłkowo wklejonych dużych liczbach.
+double pwhtTimeStep(double totalHours, {int divisions = 8}) {
+  if (totalHours <= 0 || !totalHours.isFinite || divisions <= 0) return 1;
+  final minimum = totalHours / divisions;
+  if (minimum <= 0.5) return 0.5;
+  var scale = 1.0;
+  while (scale < minimum && scale * 10 < minimum) {
+    scale *= 10;
+  }
+  for (final factor in [1, 2, 5, 10]) {
+    final step = scale * factor;
+    if (step >= minimum && step.isFinite) return step;
+  }
+  return totalHours;
+}

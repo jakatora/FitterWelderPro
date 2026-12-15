@@ -23,14 +23,27 @@ import '../widgets/field_caption.dart';
 // tylko gaz, formowanie, timer i ciśnienie.
 
 // ── Kolory ────────────────────────────────────────────────────────────────
-const _kOrange = Color(0xFF09695E);
-const _kBlue   = Color(0xFF316781);
-const _kGreen  = Color(0xFF256949);
-const _kRed    = Color(0xFFA63535);
-const _kCard   = Color(0xFFFFFFFF);
-const _kBorder = Color(0xFFD8E3DD);
-const _kMuted  = kTextMut; // token motywu (kontrast ≥ 4,5:1)
-const _kSec    = Color(0xFF41594F);
+extension _WelderTheme on BuildContext {
+  ColorScheme? get _dark => Theme.of(this).brightness == Brightness.dark ? Theme.of(this).colorScheme : null;
+  Color get _kOrange => _dark == null ? const Color(0xFF09695E) : const Color(0xFF8EE6D7);
+  Color get _kBlue => _dark?.primary ?? const Color(0xFF316781);
+  Color get _kGreen => _dark == null ? const Color(0xFF256949) : const Color(0xFF98DCAF);
+  Color get _kRed => _dark?.error ?? const Color(0xFFA63535);
+  Color get _kCard => _dark?.surfaceContainerLow ?? const Color(0xFFFFFFFF);
+  Color get _kBorder => _dark?.outlineVariant ?? const Color(0xFFD8E3DD);
+  Color get _kMuted => _dark?.onSurfaceVariant ?? kTextMut;
+  Color get _kSec => _dark?.onSurfaceVariant ?? const Color(0xFF41594F);
+  Color get _kText => _dark?.onSurface ?? const Color(0xFF203039);
+}
+
+String _precise(double value, {int places = 6}) {
+  if (value == 0) return '0';
+  if (value.abs() >= 1e12 || value.abs() < 0.000001) {
+    return value.toStringAsExponential(6);
+  }
+  if (double.parse(value.toStringAsFixed(places)) == 0) return value.toStringAsExponential(6);
+  return value.toStringAsFixed(places).replaceFirst(RegExp(r'\.?0+$'), '');
+}
 
 double? _num(TextEditingController c) =>
     parseDecimal(c.text);
@@ -51,7 +64,48 @@ class WelderToolsScreen extends StatefulWidget {
 }
 
 class _WelderToolsScreenState extends State<WelderToolsScreen> {
-  GlobalKey<_WeldTimerTabState> _timerKey = GlobalKey<_WeldTimerTabState>();
+  final GlobalKey<_WeldTimerTabState> _timerKey = GlobalKey<_WeldTimerTabState>();
+  final _purgeFlow = TextEditingController();
+  final _purgeMinutes = TextEditingController();
+
+  @override
+  void dispose() {
+    _purgeFlow.dispose();
+    _purgeMinutes.dispose();
+    super.dispose();
+  }
+
+  void _usePurge(BuildContext ctx, String flow, double seconds) {
+    FocusScope.of(ctx).unfocus();
+    final oldFlow = _purgeFlow.text;
+    final oldMinutes = _purgeMinutes.text;
+    // Keep the same whole-second duration as the timer.
+    final duration = (seconds.ceil() / 60).toString().replaceFirst(RegExp(r'\.0$'), '');
+    void update(String q, String time) {
+      _purgeFlow.text = q;
+      _purgeMinutes.text = time;
+      _gasKey.currentState?._calc();
+    }
+    update(flow, duration);
+    DefaultTabController.of(ctx).animateTo(WelderToolsScreen.tabGas);
+    ScaffoldMessenger.of(ctx)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(ctx.tr(
+          pl: 'Na spoinę dodano $flow L/min przez ${seconds.ceil()} s.',
+          en: 'Added $flow L/min for ${seconds.ceil()} s per weld.',
+        )),
+        action: SnackBarAction(
+          label: ctx.tr(pl: 'Cofnij', en: 'Undo'),
+          onPressed: () {
+            if (mounted && _purgeFlow.text == flow && _purgeMinutes.text == duration) {
+              update(oldFlow, oldMinutes);
+            }
+          },
+        ),
+      ));
+  }
+
   final _gasKey = GlobalKey<_GasConsumptionTabState>();
   final _purgeKey = GlobalKey<_O2PurgeTabState>();
   final _pressureKey = GlobalKey<_PressureConverterTabState>();
@@ -69,6 +123,8 @@ class _WelderToolsScreenState extends State<WelderToolsScreen> {
             actions: [HelpButton(help: kHelpWelderTools)],
             bottom: TabBar(
               isScrollable: true,
+              tabAlignment: TabAlignment.start,
+              labelPadding: const EdgeInsets.symmetric(horizontal: 10),
               tabs: [
                 Tab(text: context.tr(pl: 'Gaz', en: 'Gas')),
                 Tab(text: context.tr(pl: 'Formowanie rur', en: 'Pipe purge')),
@@ -78,8 +134,8 @@ class _WelderToolsScreenState extends State<WelderToolsScreen> {
             ),
           ),
           body: WorkspaceBody(child: TabBarView(children: [
-            _GasConsumptionTab(key: _gasKey),
-            _O2PurgeTab(key: _purgeKey),
+            _GasConsumptionTab(key: _gasKey, flow: _purgeFlow, minutes: _purgeMinutes),
+            _O2PurgeTab(key: _purgeKey, onUse: (q, s) => _usePurge(tabContext, q, s)),
             _WeldTimerTab(key: _timerKey),
             _PressureConverterTab(key: _pressureKey),
           ])),
@@ -99,13 +155,16 @@ class _NumField extends StatelessWidget {
   final VoidCallback? onChanged;
   /// False for whole-number fields (seconds read with int.tryParse).
   final bool decimal;
-  const _NumField({required this.ctrl, required this.label, this.hint, this.unit, this.helper, this.onChanged, this.decimal = true});
+  final bool readOnly;
+  const _NumField({required this.ctrl, required this.label, this.hint, this.unit, this.helper, this.onChanged, this.decimal = true, this.readOnly = false});
   @override
   Widget build(BuildContext context) => FieldCaption(
     label: label,
     helper: helper,
     builder: (fieldLabel, fieldHelper) => TextField(
+      key: ValueKey('welder-$label'),
       controller: ctrl,
+      readOnly: readOnly,
       keyboardType: numberKeyboard(decimal: decimal),
       inputFormatters: numberInputFormatters(decimal: decimal),
       decoration: InputDecoration(
@@ -128,9 +187,9 @@ class _ResultCard extends StatelessWidget {
     margin: const EdgeInsets.only(top: 4),
     padding: const EdgeInsets.all(14),
     decoration: BoxDecoration(
-      gradient: LinearGradient(colors: [_kOrange.withValues(alpha: 0.10), _kOrange.withValues(alpha: 0.03)]),
+      gradient: LinearGradient(colors: [context._kOrange.withValues(alpha: 0.10), context._kOrange.withValues(alpha: 0.03)]),
       borderRadius: BorderRadius.circular(14),
-      border: Border.all(color: _kOrange.withValues(alpha: 0.3)),
+      border: Border.all(color: context._kOrange.withValues(alpha: 0.3)),
     ),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: rows),
   );
@@ -144,19 +203,24 @@ class _RRow extends StatelessWidget {
   const _RRow(this.label, this.value, {this.primary = false, this.color});
   @override
   Widget build(BuildContext context) {
-    final caption = Text(label, style: const TextStyle(fontSize: 12, color: _kSec));
+    final formatted = context.language == AppLanguage.pl
+        ? value.replaceAllMapped(RegExp(r'(\d)\.(\d)'), (m) => '${m[1]},${m[2]}')
+        : value;
+    final caption = Text(label, style: TextStyle(fontSize: 12, color: context._kSec));
     final reading = CopyOnLongPress(
-      value: value,
+      value: formatted,
       label: label.isEmpty ? null : label,
-      child: Text(value, style: TextStyle(
+      child: Text(formatted, style: TextStyle(
         fontFeatures: const [FontFeature.tabularFigures()],
         fontSize: primary ? 22 : 14,
         fontWeight: primary ? FontWeight.w800 : FontWeight.w600,
-        color: color ?? (primary ? _kOrange : const Color(0xFF203039)),
+        color: color ?? (primary ? context._kOrange : context._kText),
         letterSpacing: primary ? -0.4 : 0,
       )),
     );
-    final stack = FieldCaption.expandedFor(context);
+    final stack = FieldCaption.expandedFor(context) ||
+        (value.length > (primary ? 8 : 13) &&
+          MediaQuery.sizeOf(context).width < 560 * MediaQuery.textScalerOf(context).scale(1));
     return Padding(
       padding: EdgeInsets.symmetric(vertical: stack ? 6 : 3),
       child: stack
@@ -183,8 +247,8 @@ class _ErrBox extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     margin: const EdgeInsets.only(top: 8),
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-    decoration: BoxDecoration(color: _kRed.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10), border: Border.all(color: _kRed.withValues(alpha: 0.3))),
-    child: Text(t, style: TextStyle(fontSize: 12, color: _kRed.withValues(alpha: 0.9))),
+    decoration: BoxDecoration(color: context._kRed.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10), border: Border.all(color: context._kRed.withValues(alpha: 0.3))),
+    child: Text(t, style: TextStyle(fontSize: 12, color: context._kRed.withValues(alpha: 0.9))),
   );
 }
 
@@ -196,11 +260,11 @@ class _InfoBox extends StatelessWidget {
     margin: const EdgeInsets.only(bottom: 12),
     padding: const EdgeInsets.all(12),
     decoration: BoxDecoration(
-      color: _kBlue.withValues(alpha: 0.07),
+      color: context._kBlue.withValues(alpha: 0.07),
       borderRadius: BorderRadius.circular(10),
-      border: Border.all(color: _kBlue.withValues(alpha: 0.2)),
+      border: Border.all(color: context._kBlue.withValues(alpha: 0.2)),
     ),
-    child: Text(t, style: const TextStyle(fontSize: 12, color: _kSec, height: 1.5)),
+    child: Text(t, style: TextStyle(fontSize: 12, color: context._kSec, height: 1.5)),
   );
 }
 
@@ -210,7 +274,7 @@ class _NoteText extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(top: 6),
-    child: Text(t, style: const TextStyle(fontSize: 12, color: _kSec, height: 1.45)),
+    child: Text(t, style: TextStyle(fontSize: 12, color: context._kSec, height: 1.45)),
   );
 }
 
@@ -225,7 +289,7 @@ class _Disclaimer extends StatelessWidget {
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Icon(Icons.gavel_outlined, size: 13, color: _kMuted),
+        Icon(Icons.gavel_outlined, size: 13, color: context._kMuted),
         const SizedBox(width: 6),
         Expanded(
           child: Text(
@@ -233,7 +297,7 @@ class _Disclaimer extends StatelessWidget {
               pl: 'Wynik pomocniczy — wiąże WPS / specyfikacja projektu.',
               en: 'Auxiliary result — the WPS / project specification is binding.',
             ),
-            style: const TextStyle(fontSize: 11, color: _kMuted, fontStyle: FontStyle.italic),
+            style: TextStyle(fontSize: 11, color: context._kMuted, fontStyle: FontStyle.italic),
           ),
         ),
       ],
@@ -247,7 +311,7 @@ class _SecLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(top: 16, bottom: 6),
-    child: Text(t.toUpperCase(), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _kSec, letterSpacing: 0.6)),
+    child: Text(t.toUpperCase(), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: context._kSec, letterSpacing: 0.6)),
   );
 }
 
@@ -255,12 +319,15 @@ class _SecLabel extends StatelessWidget {
 // ZAKŁADKA: O₂ PURGE (model wykładniczy, ppm)
 // ═══════════════════════════════════════════════════════════════════════════
 class _O2PurgeTab extends StatefulWidget {
-  const _O2PurgeTab({super.key});
+  final void Function(String, double) onUse;
+  const _O2PurgeTab({super.key, required this.onUse});
   @override
   State<_O2PurgeTab> createState() => _O2PurgeTabState();
 }
 
-class _O2PurgeTabState extends State<_O2PurgeTab> {
+class _O2PurgeTabState extends State<_O2PurgeTab> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
 
   final _odCtrl = TextEditingController();
   final _tCtrl  = TextEditingController();
@@ -272,7 +339,7 @@ class _O2PurgeTabState extends State<_O2PurgeTab> {
   PurgeEstimate? _estimate;
   double? _target;
   String? _assessment;
-  Color? _assessColor;
+  Color? get _assessColor => _target == null ? null : _target! <= 20 ? context._kGreen : _target! <= 100 ? context._kOrange : context._kRed;
   String? _error;
 
   String _tr(String pl, String en) => context.tr(pl: pl, en: en);
@@ -291,8 +358,16 @@ class _O2PurgeTabState extends State<_O2PurgeTab> {
       final t  = _num(_tCtrl);
       final l  = _num(_lCtrl);
       final q  = _num(_qCtrl);
-      final c0 = _num(_c0Ctrl) ?? 210000;
-      final target = _num(_targetCtrl) ?? 20;
+      final c0 = _num(_c0Ctrl);
+      final target = _num(_targetCtrl);
+      if (c0 == null || c0 > 1000000) {
+        _error = _tr('Wpisz stężenie początkowe do 1 000 000 ppm.', 'Enter an initial concentration up to 1,000,000 ppm.');
+        return;
+      }
+      if (target == null) {
+        _error = _tr('Wpisz cel w ppm O₂ z dokumentacji.', 'Enter the specified O₂ target in ppm.');
+        return;
+      }
       if (od == null || od <= 0 || t == null || t <= 0) { _error = _tr('Podaj OD i grubość ścianki', 'Enter OD and wall thickness'); return; }
       if (l == null || l <= 0) { _error = _tr('Podaj długość odcinka (mm)', 'Enter section length (mm)'); return; }
       if (q == null || q <= 0) { _error = _tr('Podaj przepływ gazu Q (L/min)', 'Enter gas flow Q (L/min)'); return; }
@@ -302,7 +377,7 @@ class _O2PurgeTabState extends State<_O2PurgeTab> {
       );
       switch (r.error) {
         case PurgeInputError.geometry:
-          _error = _tr('OD mniejszy niż 2×t', 'OD smaller than 2×t'); return;
+          _error = _tr('OD musi być większe niż 2 × t.', 'OD must exceed 2 × t.'); return;
         case PurgeInputError.flow:
           _error = _tr('Podaj przepływ gazu Q (L/min)', 'Enter gas flow Q (L/min)'); return;
         case PurgeInputError.initialConcentration:
@@ -323,13 +398,14 @@ class _O2PurgeTabState extends State<_O2PurgeTab> {
       _target = target;
       // Progi to przykłady z praktyki, nie normy — akceptację barwy / O₂
       // ustala specyfikacja projektu albo WPS.
-      if (target <= 20)  { _assessment = _tr('Cel ≤ 20 ppm — przykładowo instalacje farmaceutyczne; wiąże specyfikacja / WPS', 'Target ≤ 20 ppm — e.g. pharma systems; the specification / WPS is binding'); _assessColor = _kGreen; }
-      else if (target <= 100) { _assessment = _tr('Cel ≤ 100 ppm — przykładowo instalacje przemysłowe; wiąże specyfikacja / WPS', 'Target ≤ 100 ppm — e.g. industrial systems; the specification / WPS is binding'); _assessColor = _kOrange; }
-      else { _assessment = _tr('Cel > 100 ppm — ryzyko przebarwień; sprawdź wymaganie specyfikacji', 'Target > 100 ppm — risk of discolouration; check the specification'); _assessColor = _kRed; }
+      if (target <= 20)  { _assessment = _tr('Cel ≤ 20 ppm — przykładowo instalacje farmaceutyczne; wiąże specyfikacja / WPS', 'Target ≤ 20 ppm — e.g. pharma systems; the specification / WPS is binding'); }
+      else if (target <= 100) { _assessment = _tr('Cel ≤ 100 ppm — przykładowo instalacje przemysłowe; wiąże specyfikacja / WPS', 'Target ≤ 100 ppm — e.g. industrial systems; the specification / WPS is binding'); }
+      else { _assessment = _tr('Cel > 100 ppm — ryzyko przebarwień; sprawdź wymaganie specyfikacji', 'Target > 100 ppm — risk of discolouration; check the specification'); }
     });
   }
 
   String _fmtTime(double sec) {
+    if (sec >= 1e12) return '${_precise(sec)} s';
     final total = sec.ceil();
     final m = total ~/ 60;
     final s = total % 60;
@@ -337,7 +413,9 @@ class _O2PurgeTabState extends State<_O2PurgeTab> {
   }
 
   @override
-  Widget build(BuildContext context) => ListView(
+  Widget build(BuildContext context) {
+    super.build(context);
+    return ListView(
     padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewPaddingOf(context).bottom),
     children: [
       _InfoBox(_tr(
@@ -363,12 +441,14 @@ class _O2PurgeTabState extends State<_O2PurgeTab> {
       ),
       const SizedBox(height: 14),
       if (_estimate != null) _ResultCard(rows: [
-        _RRow(_tr('Objętość odcinka', 'Section volume'), '${_estimate!.volumeL.toStringAsFixed(3)} L'),
+        _RRow(_tr('Objętość odcinka', 'Section volume'), '${_precise(_estimate!.volumeL, places: 3)} L'),
         _RRow(_tr('Czas purge', 'Purge time'), _fmtTime(_estimate!.timeSec), primary: true),
-        _RRow(_tr('Wymian objętości', 'Volume changes'), _estimate!.volumeChanges.toStringAsFixed(1)),
-        _RRow(_tr('Gaz na purge', 'Purge gas'), '${(_num(_qCtrl)! * _estimate!.timeSec / 60).toStringAsFixed(1)} L'),
-        const Divider(height: 16, color: _kBorder),
-        _RRow(_tr('Cel', 'Target'), '${_target!.toStringAsFixed(_target! < 10 ? 1 : 0)} ppm O₂'),
+        _RRow(_tr('Wymian objętości', 'Volume changes'), _precise(_estimate!.volumeChanges, places: 4)),
+        _RRow(_tr('Gaz wg modelu', 'Theoretical gas'), '${_precise(_estimate!.volumeL * _estimate!.volumeChanges, places: 3)} L'),
+        if (_estimate!.timeSec <= WeldTimerService.maxPurgeSeconds)
+          _RRow(_tr('Gaz wg timera', 'Gas for timed duration'), '${_precise(_num(_qCtrl)! * _estimate!.timeSec.ceil() / 60, places: 3)} L'),
+        Divider(height: 16, color: context._kBorder),
+        _RRow(_tr('Cel', 'Target'), '${_precise(_target!)} ppm O₂'),
         if (_assessment != null) ...[
           const SizedBox(height: 8),
           Row(children: [
@@ -384,8 +464,8 @@ class _O2PurgeTabState extends State<_O2PurgeTab> {
         const SizedBox(height: 10),
         SizedBox(
           width: double.infinity,
-          height: 56,
           child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 56)),
             onPressed: _estimate!.timeSec <= WeldTimerService.maxPurgeSeconds
                 ? () => startPurgeCountdown(context, Duration(seconds: _estimate!.timeSec.ceil()))
                 : null,
@@ -394,33 +474,49 @@ class _O2PurgeTabState extends State<_O2PurgeTab> {
                 'Start purge timer (${_fmtTime(_estimate!.timeSec)})')),
           ),
         ),
+        if (_estimate!.timeSec <= WeldTimerService.maxPurgeSeconds)
+          SizedBox(
+            width: double.infinity,
+            child: TextButton.icon(
+              key: const ValueKey('welder-use-purge'),
+              onPressed: () => widget.onUse(_qCtrl.text.trim(), _estimate!.timeSec),
+              icon: const Icon(Icons.add_circle_outline),
+              label: Text(_tr('Uwzględnij w gazie na spoinę', 'Include in gas per weld')),
+            ),
+          ),
         if (_estimate!.timeSec > WeldTimerService.maxPurgeSeconds)
           _NoteText(_tr('Minutnik obsługuje czas do 24 h.', 'The timer supports durations up to 24 h.')),
       ]),
       if (_error != null) _ErrBox(_error!),
       const _Disclaimer(),
     ],
-  );
+    );
+  }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ZAKŁADKA: ZUŻYCIE GAZU
 // ═══════════════════════════════════════════════════════════════════════════
 class _GasConsumptionTab extends StatefulWidget {
-  const _GasConsumptionTab({super.key});
+  final TextEditingController flow, minutes;
+  const _GasConsumptionTab({super.key, required this.flow, required this.minutes});
   @override
   State<_GasConsumptionTab> createState() => _GasConsumptionTabState();
 }
 
-class _GasConsumptionTabState extends State<_GasConsumptionTab> {
+bool _malformed(TextEditingController c) => c.text.trim().isNotEmpty && _num(c) == null;
+
+class _GasConsumptionTabState extends State<_GasConsumptionTab> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
 
   final _nCtrl    = TextEditingController(); // liczba spoin
   final _tCtrl    = TextEditingController(); // czas spawania na spoinę [min]
   final _torchCtrl= TextEditingController(text: '10'); // torch L/min
   final _preCtrl  = TextEditingController(text: '5');  // pre-flow [s]
   final _postCtrl = TextEditingController(text: '10'); // post-flow [s]
-  final _purgeCtrl= TextEditingController(); // purge L/min
-  final _purgeTCtrl= TextEditingController(); // czas purge [min]
+  TextEditingController get _purgeCtrl => widget.flow;
+  TextEditingController get _purgeTCtrl => widget.minutes;
   // Cylinder: WATER capacity [L] + fill pressure [bar] (+ optional residual
   // reserve). "50 L" on a cylinder is its water volume, not 50 L of gas —
   // 50 L × 200 bar ≈ 10 000 L of argon (audit 2026-09: was ~200× off).
@@ -431,7 +527,7 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab> {
   /// Odczyt manometru na butli, z której spawacz teraz spawa.
   final _nowCtrl = TextEditingController();
 
-  double? _totalL;
+  GasConsumption? _gas;
   double? _gasPerCylinderL;
   double? _bottles;
   String? _error;
@@ -443,7 +539,7 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab> {
   String _tr(String pl, String en) => context.tr(pl: pl, en: en);
   @override
   void dispose() {
-    for (final c in [_nCtrl, _tCtrl, _torchCtrl, _preCtrl, _postCtrl, _purgeCtrl, _purgeTCtrl, _waterCtrl, _pressureCtrl, _reserveCtrl, _nowCtrl]) {
+    for (final c in [_nCtrl, _tCtrl, _torchCtrl, _preCtrl, _postCtrl, _waterCtrl, _pressureCtrl, _reserveCtrl, _nowCtrl]) {
       c.dispose();
     }
     super.dispose();
@@ -451,7 +547,7 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab> {
 
   void _calc() {
     setState(() {
-      _error = null; _totalL = null; _bottles = null; _gasPerCylinderL = null; _purgeNote = null;
+      _error = null; _gas = null; _bottles = null; _gasPerCylinderL = null; _purgeNote = null;
       final n  = _num(_nCtrl);
       final t  = _num(_tCtrl);
       if (_nCtrl.text.trim().isEmpty) return;
@@ -460,7 +556,14 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab> {
         _error = _tr('Wpisz przepływ palnika w L/min.', 'Enter the torch flow in L/min.');
         return;
       }
-      if (n == null || n <= 0) { _error = _tr('Podaj liczbę spoin', 'Enter number of welds'); return; }
+      if (n == null || n <= 0 || n != n.truncateToDouble()) {
+        _error = _tr('Podaj całkowitą liczbę spoin.', 'Enter a whole number of welds.');
+        return;
+      }
+      if ([_preCtrl, _postCtrl, _purgeCtrl, _purgeTCtrl, _reserveCtrl].any(_malformed)) {
+        _error = _tr('Popraw liczbę lub wyczyść pole opcjonalne.', 'Correct the number or clear the optional field.');
+        return;
+      }
       if (t == null || t <= 0) { _error = _tr('Podaj czas spawania na spoinę (min)', 'Enter weld time per joint (min)'); return; }
       final g = estimateGasConsumption(
         welds: n,
@@ -477,10 +580,10 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab> {
       final pq = _num(_purgeCtrl) ?? 0;
       final pt = _num(_purgeTCtrl) ?? 0;
       _purgeNote = (pq > 0) != (pt > 0)
-          ? _tr('Purge: podaj i przepływ Q, i czas — bez pary gaz formujący liczy się jako 0 L.',
-                'Purge: enter both the flow Q and the time — without the pair the purge gas counts as 0 L.')
+          ? _tr('Purge: podaj i przepływ Q, i czas — uzupełnij lub wyczyść oba pola, aby policzyć całość.',
+                'Purge: enter both the flow Q and the time — complete or clear both fields to get the total.')
           : null;
-      _totalL = g.totalL;
+      _gas = g;
       final water = _num(_waterCtrl);
       final fill = _num(_pressureCtrl);
       if (water == null || fill == null) {
@@ -500,12 +603,18 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab> {
       }
       _gasPerCylinderL = perCylinder;
       _bottles = cylindersNeeded(totalGasL: g.totalL, usableGasPerCylinderL: perCylinder);
+      if (_bottles == null || _bottles! >= 1e12 || _bottles! <= 0) {
+        _bottles = null;
+        _error = _tr('Sprawdź wartości i jednostki.', 'Check the values and units.');
+      }
     });
   }
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final pcs = _tr('szt.', 'pcs');
+    final extra = _extraCylinders;
     return ListView(
       padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewPaddingOf(context).bottom),
       children: [
@@ -567,12 +676,39 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab> {
           onChanged: _calc,
         ),
         const SizedBox(height: 14),
-        if (_totalL != null && _bottles != null) _ResultCard(rows: [
-          _RRow(_tr('Łącznie gazu', 'Total gas'), '${_totalL!.toStringAsFixed(0)} L', primary: true),
-          const Divider(height: 16, color: _kBorder),
-          _RRow(_tr('Gaz w 1 butli ≈ V × (p − p_rez)', 'Gas per cylinder ≈ V × (p − p_res)'), '${_gasPerCylinderL!.toStringAsFixed(0)} L'),
-          _RRow(_tr('Liczba butli', 'Number of cylinders'), '${_bottles!.toStringAsFixed(2)} $pcs'),
-          _RRow(_tr('Do zamówienia (zaokrąglone w górę)', 'To order (rounded up)'), '${_bottles!.ceil()} $pcs', color: _kOrange),
+        if (_gas != null && _bottles != null) _ResultCard(rows: [
+          if (_purgeNote == null)
+            _RRow(_tr('Łącznie gazu', 'Total gas'), '${_precise(_gas!.totalL, places: 3)} L', primary: true),
+          if (_purgeNote != null || _gas!.purgeL > 0) _RRow(_tr('Palnik ze wstępnym i końcowym wypływem', 'Torch including pre/post-flow'), '${_precise(_gas!.torchL + _gas!.prePostFlowL, places: 3)} L'),
+          if (_purgeNote == null && _gas!.purgeL > 0)
+            _RRow(_tr('Formowanie', 'Purge gas'), '${_precise(_gas!.purgeL, places: 3)} L'),
+          Divider(height: 16, color: context._kBorder),
+          _RRow(_tr('Gaz w 1 butli ≈ V × (p − p_rez)', 'Gas per cylinder ≈ V × (p − p_res)'), '${_precise(_gasPerCylinderL!)} L'),
+          if (_purgeNote == null) _RRow(_tr('Zużycie w butlach', 'Cylinder equivalents'), '${_precise(_bottles!, places: 4)} $pcs'),
+          if (_purgeNote == null) ...[
+            _RRow(_tr('Pełne butle na cały projekt', 'Full cylinders for the project'), '${_bottles!.ceil()} $pcs', color: context._kOrange),
+            if (extra != null)
+              _RRow(_tr('Dodatkowe butle po odjęciu zapasu', 'Extra cylinders after current stock'), '$extra $pcs', color: context._kGreen),
+            if (_gas!.purgeL > 0)
+              _NoteText(_tr('Wspólna liczba butli dotyczy jednego rodzaju gazu. Różne gazy zamawiaj oddzielnie.', 'Combined cylinder count assumes one gas. Order different gases separately.')),
+            OutlinedButton.icon(
+              key: const ValueKey('welder-gas-copy'),
+              icon: const Icon(Icons.copy_rounded),
+              label: Text(_tr('Kopiuj wynik', 'Copy breakdown')),
+              onPressed: () => copyToClipboard(context, [
+                '${_tr('Liczba spoin', 'Welds')} ${_nCtrl.text} × ${_tCtrl.text} min',
+                '${_tr('Palnik', 'Torch')} ${_torchCtrl.text} L/min · ${_precise(_gas!.torchL + _gas!.prePostFlowL)} L',
+                if (_gas!.purgeL > 0)
+                  '${_tr('Formowanie', 'Purge')} ${_purgeCtrl.text} L/min · ${_precise(_gas!.purgeL)} L',
+                '${_tr('Razem', 'Total')} ${_precise(_gas!.totalL)} L',
+                '${_waterCtrl.text} L × (${_pressureCtrl.text} − ${_reserveCtrl.text.isEmpty ? 0 : _reserveCtrl.text}) bar ≈ ${_precise(_gasPerCylinderL!)} L',
+                '${_tr('Szacunek dla jednego gazu', 'Estimate for one gas')} · ${_bottles!.ceil()} $pcs',
+                if (extra != null)
+                  '${_tr('Dodatkowe butle', 'Extra cylinders')} (${_nowCtrl.text} bar) · $extra $pcs',
+              ].join('\n').replaceAllMapped(RegExp(r'(\d)[.,](\d)'), (m) =>
+                  '${m[1]}${_tr(',', '.')}${m[2]}')),
+            ),
+          ],
           _NoteText(_tr(
             'Przybliżenie gazu doskonałego. Dostawcy podają dla argonu 50 L / 200 bar ok. 10,7 m³ — '
             'wynik jest więc lekko zachowawczy.',
@@ -598,8 +734,31 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab> {
     );
   }
 
+  // A separate purge supply cannot be inferred from the torch gauge.
+  int? get _extraCylinders {
+    final gauge = _num(_nowCtrl);
+    final full = _gasPerCylinderL;
+    final gas = _gas;
+    if (_bottles == null || gas == null || full == null || gauge == null ||
+        _purgeNote != null || gas.purgeL > 0) {
+      return null;
+    }
+    final reserve = _num(_reserveCtrl) ?? 0;
+    final remaining = gauge <= reserve ? 0.0 : usableCylinderGasL(
+      waterCapacityL: _num(_waterCtrl)!,
+      fillPressureBar: gauge,
+      reserveBar: reserve,
+    );
+    if (remaining == null) return null;
+    final needed = gas.totalL - remaining;
+    return needed <= 0 ? 0 : (needed / full).ceil();
+  }
+
   List<Widget> _remainingCard() {
     final now = _num(_nowCtrl);
+    if (_malformed(_nowCtrl) || (now != null && [_preCtrl, _postCtrl, _tCtrl].any(_malformed))) {
+      return [_ErrBox(_tr('Sprawdź odczyt manometru i czasy.', 'Check the gauge reading and times.'))];
+    }
     if (now == null) return const [];
     final capacity = _num(_waterCtrl);
     final flow = _num(_torchCtrl);
@@ -620,7 +779,7 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab> {
       preFlowS: _num(_preCtrl) ?? 0,
       postFlowS: _num(_postCtrl) ?? 0,
     );
-    if (r == null) {
+    if (r == null || r.flowMinutes >= 1e12 || (r.welds ?? 0) >= 1e12) {
       return [
         _ErrBox(_tr('Ciśnienie musi być wyższe niż rezerwa, a przepływ > 0.',
             'The pressure must be above the reserve and the flow > 0.')),
@@ -629,14 +788,16 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab> {
     final wholeMinutes = r.flowMinutes.round();
     final h = wholeMinutes ~/ 60;
     final m = wholeMinutes % 60;
-    final time = h > 0 ? '$h h $m min' : '$m min';
+    final time = r.flowMinutes < 1 ? '${_precise(r.flowMinutes * 60)} s' : h > 0 ? '$h h $m min' : '$m min';
     return [
       _ResultCard(rows: [
         _RRow(_tr('Ciągły wypływ z palnika', 'Continuous torch flow'), time, primary: true),
-        _RRow(_tr('Gaz do rezerwy', 'Gas to the reserve'), '${r.gasL.toStringAsFixed(0)} L'),
+        _RRow(_tr('Gaz do rezerwy', 'Gas to the reserve'), '${_precise(r.gasL)} L'),
+        if (_extraCylinders case final count?)
+          _RRow(_tr('Dodatkowe butle na projekt', 'Extra cylinders for this project'), '$count', primary: true),
         if (r.welds != null)
           _RRow(_tr('Pełne spoiny z przedmuchem palnika', 'Whole welds including torch pre/post-flow'),
-              '≈ ${r.welds!.floor()}', color: _kOrange),
+              '≈ ${r.welds!.floor()}', color: context._kOrange),
         _NoteText(_tr(
           'Szacunek dla gazu sprężonego, np. argonu. Obejmuje tylko palnik. '
           'Zapas czystego CO₂ w butli z fazą ciekłą określa się przez ważenie.',
@@ -707,6 +868,7 @@ Future<bool> startPurgeCountdown(BuildContext context, Duration duration,
   if (timer.hasProgress && !await confirmWeldTimerInterrupt(context, timer)) {
     return false;
   }
+  if (!context.mounted) return false;
   timer.startPurge(duration);
   if (!context.mounted) return true;
   ScaffoldMessenger.maybeOf(context)
@@ -731,14 +893,7 @@ String _fmtClock(Duration d) {
   return h > 0 ? '$h:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
 }
 
-String _fmtPlain(double v) {
-  if (v == v.roundToDouble()) return v.toStringAsFixed(0);
-  var s = v.toStringAsFixed(2);
-  while (s.endsWith('0')) {
-    s = s.substring(0, s.length - 1);
-  }
-  return s;
-}
+String _fmtPlain(double v) => v.toString().replaceFirst(RegExp(r'\.0$'), '');
 
 class _WeldTimerTab extends StatefulWidget {
   const _WeldTimerTab({super.key});
@@ -747,9 +902,6 @@ class _WeldTimerTab extends StatefulWidget {
 
 class _WeldTimerTabState extends State<_WeldTimerTab> {
   final WeldTimerService _timer = WeldTimerService.instance;
-
-  // Stable controls only: elapsed/remaining ticks must not invalidate every
-  // delayed AI reply. Manual controls and finishing do change this snapshot.
 
   // Pola startują z wartości serwisu — po powrocie na zakładkę widać to,
   // co spawacz ustawił wcześniej.
@@ -762,6 +914,7 @@ class _WeldTimerTabState extends State<_WeldTimerTab> {
 
   @override
   void dispose() {
+    _timer.removeListener(_syncPurge);
     // Timer NIE jest zatrzymywany — to serwis, liczy dalej.
     _maxTempCtrl.dispose();
     _coolTimeCtrl.dispose();
@@ -769,17 +922,56 @@ class _WeldTimerTabState extends State<_WeldTimerTab> {
     super.dispose();
   }
 
-  void _applyMaxTemp() => _timer.setMaxInterpass(_num(_maxTempCtrl));
+  @override
+  void initState() {
+    super.initState();
+    _timer.addListener(_syncPurge);
+  }
+
+  void _syncPurge() {
+    if (_timer.mode == WeldTimerMode.purge && _timer.running &&
+        _purgeInputCtrl.text != _timer.purgeSeconds.toString()) {
+      _purgeInputCtrl.text = _timer.purgeSeconds.toString();
+    }
+  }
+
+  String? get _timeError {
+    if (_timer.mode == WeldTimerMode.purge) {
+      final seconds = int.tryParse(_purgeInputCtrl.text.trim());
+      if (seconds == null || seconds < 1 || seconds > WeldTimerService.maxPurgeSeconds) {
+        return _tr('Wpisz czas od 1 do 86 400 s.', 'Enter a time from 1 to 86,400 s.');
+      }
+    } else if (_timer.mode == WeldTimerMode.cool) {
+      final minutes = _num(_coolTimeCtrl);
+      if (minutes == null || minutes * 60 < 1 || minutes > WeldTimerService.maxCoolTime.inMinutes) {
+        return _tr('Czas chłodzenia od 1 s do 600 min.', 'Cooldown must be between 1 s and 600 min.');
+      }
+      if (_maxTempCtrl.text.trim().isNotEmpty && (_num(_maxTempCtrl) ?? 0) <= 0) {
+        return _tr('Wpisz dodatnią temperaturę lub zostaw pole puste.', 'Enter a positive temperature or clear the field.');
+      }
+    }
+    return null;
+  }
+
+  void _applyMaxTemp() {
+    _timer.setMaxInterpass(_num(_maxTempCtrl));
+    setState(() {});
+  }
 
   void _applyCoolTime() {
     final min = _num(_coolTimeCtrl);
-    if (min == null) return;
-    _timer.setCoolTime(Duration(milliseconds: (min.clamp(0, 600) * 60000).round()));
+    if (min != null && min * 60 >= 1 && min <= WeldTimerService.maxCoolTime.inMinutes) {
+      _timer.setCoolTime(Duration(milliseconds: (min * 60000).round()));
+    }
+    setState(() {});
   }
 
   void _applyPurge() {
     final s = int.tryParse(_purgeInputCtrl.text.trim());
-    if (s != null) _timer.setPurgeSeconds(s);
+    if (s != null && s > 0 && s <= WeldTimerService.maxPurgeSeconds) {
+      _timer.setPurgeSeconds(s);
+    }
+    setState(() {});
   }
 
   String _tr(String pl, String en) => context.tr(pl: pl, en: en);
@@ -796,6 +988,9 @@ class _WeldTimerTabState extends State<_WeldTimerTab> {
     final mode = _timer.mode;
     final running = _timer.running;
     final finished = _timer.finished;
+    final error = _timeError;
+    final locked = _timer.hasProgress;
+    final compact = MediaQuery.sizeOf(context).width < 340 * MediaQuery.textScalerOf(context).scale(1);
     final target = _timer.target;
     final elapsed = _timer.elapsed;
     final remaining = _timer.remaining;
@@ -809,14 +1004,14 @@ class _WeldTimerTabState extends State<_WeldTimerTab> {
       padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewPaddingOf(context).bottom),
       children: [
         // Wybór trybu
-        Row(children: [
+        Flex(mainAxisSize: MainAxisSize.min, direction: compact ? Axis.vertical : Axis.horizontal, children: [
           for (final m in [
             (WeldTimerMode.weld, _tr('Spawanie', 'Welding')),
             (WeldTimerMode.cool, _tr('Chłodzenie', 'Cooldown')),
             (WeldTimerMode.purge, 'Purge'),
           ])
-            Expanded(child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
+            Flexible(fit: compact ? FlexFit.loose : FlexFit.tight, child: Padding(
+              padding: const EdgeInsets.all(4),
               child: _ModeButton(
                 label: m.$2,
                 selected: mode == m.$1,
@@ -828,6 +1023,7 @@ class _WeldTimerTabState extends State<_WeldTimerTab> {
                       !await confirmWeldTimerInterrupt(context, _timer)) {
                     return;
                   }
+                  if (!mounted) return;
                   if (m.$1 == WeldTimerMode.purge) _applyPurge();
                   if (m.$1 == WeldTimerMode.cool) { _applyCoolTime(); _applyMaxTemp(); }
                   _timer.setMode(m.$1);
@@ -840,23 +1036,26 @@ class _WeldTimerTabState extends State<_WeldTimerTab> {
         // Parametry
         if (mode == WeldTimerMode.cool) ...[
           FieldPair(
-            left: _NumField(ctrl: _maxTempCtrl, label: _tr('Maks. temp. międzyściegowa z WPS (°C)', 'Max. interpass temp. from WPS (°C)'), hint: '150', unit: '°C', onChanged: _applyMaxTemp),
-            right: _NumField(ctrl: _coolTimeCtrl, label: _tr('Czas chłodz. (min)', 'Cool time (min)'), hint: '2', unit: 'min', onChanged: _applyCoolTime),
+            left: _NumField(ctrl: _maxTempCtrl, readOnly: locked, label: _tr('Maks. temp. międzyściegowa z WPS (°C)', 'Max. interpass temp. from WPS (°C)'), hint: '150', unit: '°C', onChanged: _applyMaxTemp),
+            right: _NumField(ctrl: _coolTimeCtrl, readOnly: locked, label: _tr('Czas chłodz. (min)', 'Cool time (min)'), hint: '2', unit: 'min', onChanged: _applyCoolTime),
           ),
           const SizedBox(height: 12),
         ],
         if (mode == WeldTimerMode.purge) ...[
-          _NumField(ctrl: _purgeInputCtrl, label: _tr('Czas purge (s)', 'Purge time (s)'), hint: '90', unit: 's', onChanged: _applyPurge, decimal: false),
+          _NumField(ctrl: _purgeInputCtrl, readOnly: locked, label: _tr('Czas purge (s)', 'Purge time (s)'), hint: '90', unit: 's', onChanged: _applyPurge, decimal: false),
           const SizedBox(height: 12),
         ],
 
+        if (error != null)
+          _ErrBox(error)
+        else
         // Wyświetlacz czasu: odliczanie pokazuje, ile ZOSTAŁO; stoper — ile minęło.
         Container(
           padding: const EdgeInsets.all(24),
           decoration: BoxDecoration(
-            color: finished ? _kGreen.withValues(alpha: 0.15) : _kCard,
+            color: finished ? context._kGreen.withValues(alpha: 0.15) : context._kCard,
             borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: finished ? _kGreen : _kBorder, width: finished ? 2 : 1),
+            border: Border.all(color: finished ? context._kGreen : context._kBorder, width: finished ? 2 : 1),
           ),
           child: Column(children: [
             FittedBox(
@@ -866,31 +1065,31 @@ class _WeldTimerTabState extends State<_WeldTimerTab> {
                 key: const ValueKey('weld-timer-display'),
                 style: TextStyle(fontSize: 64, fontWeight: FontWeight.w800, letterSpacing: 2,
                     fontFeatures: const [FontFeature.tabularFigures()],
-                    color: finished ? _kGreen : (running ? _kOrange : _kSec)),
+                    color: finished ? context._kGreen : (running ? context._kOrange : context._kSec)),
               ),
             ),
             if (target != null) ...[
               const SizedBox(height: 10),
               LinearProgressIndicator(
                 value: progress,
-                backgroundColor: _kBorder,
-                valueColor: AlwaysStoppedAnimation(finished ? _kGreen : _kOrange),
+                backgroundColor: context._kBorder,
+                valueColor: AlwaysStoppedAnimation(finished ? context._kGreen : context._kOrange),
                 minHeight: 8,
                 borderRadius: BorderRadius.circular(4),
               ),
               const SizedBox(height: 6),
               Text('${_tr('minęło', 'elapsed')} ${_fmtClock(elapsed)} / ${_fmtClock(target)}',
-                   style: const TextStyle(fontSize: 13, color: _kMuted)),
+                   style: TextStyle(fontSize: 13, color: context._kMuted)),
             ],
             if (finished) ...[
               const SizedBox(height: 10),
               Text(_tr('✓ CZAS MINĄŁ', '✓ TIME UP'),
-                   style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: _kGreen)),
+                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: context._kGreen)),
               const SizedBox(height: 6),
               Text(
                 alarmText.body,
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 13, color: _kSec, fontWeight: FontWeight.w600),
+                style: TextStyle(fontSize: 13, color: context._kSec, fontWeight: FontWeight.w600),
               ),
             ],
           ]),
@@ -902,7 +1101,7 @@ class _WeldTimerTabState extends State<_WeldTimerTab> {
           left: SizedBox(
             height: kWeldTimerButtonHeight,
             child: ElevatedButton.icon(
-              onPressed: running ? _timer.pause : _timer.start,
+              onPressed: running ? _timer.pause : error == null ? _timer.start : null,
               icon: Icon(running ? Icons.pause : Icons.play_arrow, size: 32),
               label: Text(
                 running
@@ -921,6 +1120,8 @@ class _WeldTimerTabState extends State<_WeldTimerTab> {
             ),
           ),
         ),
+        if (target != null && locked)
+          _NoteText(_tr('Aby zmienić czas, wyzeruj timer.', 'Reset the timer to change the duration.')),
         if (target != null) ...[
           const SizedBox(height: 8),
           _NoteText(_tr(
@@ -945,7 +1146,7 @@ class _ModeButton extends StatelessWidget {
     button: true,
     selected: selected,
     child: Material(
-      color: selected ? _kOrange.withValues(alpha: 0.15) : _kCard,
+      color: selected ? context._kOrange.withValues(alpha: 0.15) : context._kCard,
       borderRadius: BorderRadius.circular(12),
       child: InkWell(
         onTap: onTap,
@@ -956,9 +1157,9 @@ class _ModeButton extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: selected ? _kOrange : _kBorder, width: selected ? 2 : 1),
+            border: Border.all(color: selected ? context._kOrange : context._kBorder, width: selected ? 2 : 1),
           ),
-          child: Text(label, textAlign: TextAlign.center, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: selected ? _kOrange : _kSec)),
+          child: Text(label, textAlign: TextAlign.center, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: selected ? context._kOrange : context._kSec)),
         ),
       ),
     ),
@@ -973,7 +1174,9 @@ class _PressureConverterTab extends StatefulWidget {
   @override State<_PressureConverterTab> createState() => _PressureConverterTabState();
 }
 
-class _PressureConverterTabState extends State<_PressureConverterTab> {
+class _PressureConverterTabState extends State<_PressureConverterTab> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
   final _valCtrl = TextEditingController();
   String _fromUnit = 'bar';
 
@@ -995,13 +1198,19 @@ class _PressureConverterTabState extends State<_PressureConverterTab> {
       if (values == null) return;
       _results = {};
       for (final e in values.entries) {
-        _results![e.key] = e.value.toStringAsFixed(e.key == 'Pa' ? 0 : 4);
+        final rounded = e.value.toStringAsFixed(e.key == 'Pa' ? 0 : 4);
+        final relativeError = e.value == 0 ? 0 : (double.parse(rounded) / e.value - 1).abs();
+        _results![e.key] = relativeError > 0.0001 || (e.key == _fromUnit && double.parse(rounded) != v)
+            ? _precise(e.key == _fromUnit ? v : e.value, places: 10)
+            : rounded;
       }
     });
   }
 
   @override
-  Widget build(BuildContext context) => ListView(
+  Widget build(BuildContext context) {
+    super.build(context);
+    return ListView(
     padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewPaddingOf(context).bottom),
     children: [
       _InfoBox(_tr(
@@ -1045,10 +1254,13 @@ class _PressureConverterTabState extends State<_PressureConverterTab> {
         ),
       ),
       const SizedBox(height: 14),
+      if (_valCtrl.text.isNotEmpty && _results == null)
+        _ErrBox(_tr('Sprawdź wartość ciśnienia.', 'Check the pressure value.')),
       if (_results != null) _ResultCard(rows: [
         for (final e in _results!.entries) _RRow(e.key, e.value, primary: e.key == _fromUnit),
       ]),
       const _Disclaimer(),
     ],
-  );
+    );
+  }
 }

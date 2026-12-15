@@ -46,6 +46,9 @@ class PwhtCycleChart extends StatelessWidget {
               cycle: cycle,
               holdMinC: holdMinC,
               holdMaxC: holdMaxC,
+              dark: Theme.of(context).brightness == Brightness.dark
+                  ? Theme.of(context).colorScheme
+                  : null,
               textScale: MediaQuery.textScalerOf(context).scale(1),
             ),
           ),
@@ -62,12 +65,14 @@ class PwhtCyclePainter extends CustomPainter {
     required this.holdMinC,
     required this.holdMaxC,
     this.textScale = 1,
+    this.dark,
   });
 
   final PwhtCycle cycle;
   final int holdMinC;
   final int holdMaxC;
   final double textScale;
+  final ColorScheme? dark;
 
   /// Temperatura „startowa” stubów poza skalą (otoczenie) — tylko rysunek.
   static const double _ambientC = 20;
@@ -77,13 +82,7 @@ class PwhtCyclePainter extends CustomPainter {
       ((math.max(holdMaxC, holdTempC) + 50) / 100).ceil() * 100.0;
 
   /// „Ładny” krok osi czasu dla całkowitego czasu [h].
-  static double timeStepHours(double totalHours) {
-    const steps = [0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0];
-    for (final s in steps) {
-      if (totalHours / s <= 8) return s;
-    }
-    return 100;
-  }
+  static double timeStepHours(double totalHours) => pwhtTimeStep(totalHours);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -108,11 +107,12 @@ class PwhtCyclePainter extends CustomPainter {
     double x(double h) => plot.left + plot.width * (h / total);
     double y(double c) => plot.bottom - plot.height * (c / yTop);
 
+    final accent = dark == null ? kArc : const Color(0xFF8EE6D7);
     final gridPaint = Paint()
-      ..color = kBorder
+      ..color = dark?.outlineVariant ?? kBorder
       ..strokeWidth = 1;
     final labelStyle = TextStyle(
-      color: kTextMut,
+      color: dark?.onSurfaceVariant ?? kTextMut,
       fontFamily: kWorkshopFontFamily,
       fontSize: labelSize,
       fontFeatures: const [FontFeature.tabularFigures()],
@@ -136,8 +136,11 @@ class PwhtCyclePainter extends CustomPainter {
     }
 
     // Siatka czasu.
-    final step = timeStepHours(total);
-    for (var h = 0.0; h <= total + 1e-9; h += step) {
+    final widthPerLabel = labelSize * (total >= 100 ? 5.5 : 3.8);
+    final divisions = (plot.width / widthPerLabel).floor().clamp(1, 8);
+    final step = pwhtTimeStep(total, divisions: divisions);
+    for (var i = 0; i <= divisions && i * step <= total + 1e-9; i++) {
+      final h = i * step;
       final xx = x(h);
       canvas.drawLine(Offset(xx, plot.top), Offset(xx, plot.bottom), gridPaint);
       label('${_fmtHours(h)} h', Offset(xx, plot.bottom + 6 + labelSize / 2));
@@ -147,7 +150,7 @@ class PwhtCyclePainter extends CustomPainter {
     canvas.drawRect(
       Rect.fromLTRB(plot.left - stub, y(holdMaxC.toDouble()), plot.right + stub,
           y(holdMinC.toDouble())),
-      Paint()..color = kArc.withValues(alpha: 0.12),
+      Paint()..color = accent.withValues(alpha: 0.12),
     );
 
     // Temperatura kontrolna — przerywana.
@@ -156,13 +159,13 @@ class PwhtCyclePainter extends CustomPainter {
       Offset(plot.left - stub, y(cycle.controlTempC.toDouble())),
       Offset(plot.right + stub, y(cycle.controlTempC.toDouble())),
       Paint()
-        ..color = kTextMut
+        ..color = dark?.onSurfaceVariant ?? kTextMut
         ..strokeWidth = 1,
     );
 
     // Odcinki poza skalą czasu (niekontrolowane) — przerywane.
     final stubPaint = Paint()
-      ..color = kTextMut
+      ..color = dark?.onSurfaceVariant ?? kTextMut
       ..strokeWidth = 1.5;
     _dashedLine(canvas, Offset(plot.left - stub, y(_ambientC)),
         Offset(plot.left, y(cycle.controlTempC.toDouble())), stubPaint);
@@ -172,11 +175,11 @@ class PwhtCyclePainter extends CustomPainter {
     // Część kontrolowana: rampy bielą, wytrzymanie bursztynem.
     final p = cycle.points;
     final rampPaint = Paint()
-      ..color = kText
+      ..color = dark?.onSurface ?? kText
       ..strokeWidth = 2.5
       ..strokeCap = StrokeCap.round;
     final holdPaint = Paint()
-      ..color = kArc
+      ..color = accent
       ..strokeWidth = 4
       ..strokeCap = StrokeCap.round;
     Offset o(PwhtCyclePoint q) => Offset(x(q.hours), y(q.tempC));
@@ -205,6 +208,8 @@ class PwhtCyclePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(PwhtCyclePainter old) =>
+      old.dark != dark ||
+      old.cycle.holdMinutes != cycle.holdMinutes ||
       old.cycle.holdTempC != cycle.holdTempC ||
       old.cycle.controlTempC != cycle.controlTempC ||
       old.cycle.totalHours != cycle.totalHours ||

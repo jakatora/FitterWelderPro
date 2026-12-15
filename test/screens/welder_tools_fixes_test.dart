@@ -99,7 +99,8 @@ void main() {
       }
       // Timer nie ma pól w trybie „spawanie” — sprawdzamy przyciski trybu.
       await _pump(tester,
-          home: const WelderToolsScreen(initialTab: WelderToolsScreen.tabTimer));
+          home:
+              const WelderToolsScreen(initialTab: WelderToolsScreen.tabTimer));
       expect(_selectedTab(tester), WelderToolsScreen.tabTimer);
       expect(find.text('Cooldown'), findsOneWidget);
       // Indeks spoza zakresu nie wywraca ekranu.
@@ -109,7 +110,8 @@ void main() {
 
     testWidgets('kafel „Gaz, formowanie i timer” otwiera zakładkę Gaz',
         (tester) async {
-      final spec = kToolRegistry.firstWhere((t) => t.id == 'welder_calculators');
+      final spec =
+          kToolRegistry.firstWhere((t) => t.id == 'welder_calculators');
       late Widget built;
       await tester.pumpWidget(Builder(builder: (context) {
         built = spec.builder(context);
@@ -125,7 +127,8 @@ void main() {
   });
 
   group('Gaz', () {
-    testWidgets('manometr → czas ciągłego wypływu, pełne spoiny i rezerwa', (tester) async {
+    testWidgets('manometr → czas ciągłego wypływu, pełne spoiny i rezerwa',
+        (tester) async {
       await _pump(tester);
       await _enter(tester, 'Cylinder water capacity', '20');
       await _enter(tester, 'Torch gas flow', '10');
@@ -263,5 +266,123 @@ void main() {
       await _openTab(tester, tab);
       expect(find.textContaining(_disclaimer), findsOneWidget, reason: tab);
     }
+  });
+
+  testWidgets('formowanie do zestawienia gazu, zmiana zakładek i cofnięcie',
+      (tester) async {
+    await _pump(tester);
+    await _enter(tester, 'Number of welds', '6');
+    await _enter(tester, 'Time per weld (min)', '5');
+    await _openTab(tester, 'Pipe purge');
+    await _enter(tester, 'OD (mm)', '60.3');
+    await _enter(tester, 't (mm)', '2');
+    await _enter(tester, 'Section length to purge (mm)', '1000');
+    await _enter(tester, 'Gas flow Q (L/min)', '10');
+    await tester.tap(find.byKey(const ValueKey('welder-use-purge')));
+    await tester.pumpAndSettle();
+    expect(_selectedTab(tester), WelderToolsScreen.tabGas);
+    expect(_text(tester, 'Number of welds'), '6');
+    expect(_text(tester, 'Purge Q (L/min)'), '10');
+    // 6 × 139 sekund × 10 L/min = 139 L, palnik 315 L.
+    expect(find.text('139 L'), findsOneWidget);
+    expect(find.text('454 L'), findsOneWidget);
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(_text(tester, 'Purge Q (L/min)'), isEmpty);
+    expect(find.text('315 L'), findsOneWidget);
+    await _openTab(tester, 'Pressure');
+    await _openTab(tester, 'Pipe purge');
+    expect(_text(tester, 'OD (mm)'), '60.3');
+    for (final bad in ['', ',', '1000001']) {
+      await _enter(tester, 'Initial O₂ (ppm)', bad);
+      expect(find.byKey(const ValueKey('welder-use-purge')), findsNothing);
+      expect(find.textContaining('Start purge timer'), findsNothing);
+    }
+    await _enter(tester, 'Initial O₂ (ppm)', '210000');
+    await _enter(tester, 'Target (ppm O₂)', '');
+    expect(find.textContaining('Start purge timer'), findsNothing);
+    await _enter(tester, 'Target (ppm O₂)', '20.1');
+    expect(find.text('20.1 ppm O₂'), findsOneWidget);
+  });
+
+  testWidgets('nie podpowiada zamówienia z ułamkiem spoiny i niepełnym purge',
+      (tester) async {
+    await _pump(tester);
+    await _enter(tester, 'Number of welds', '2,5');
+    await _enter(tester, 'Time per weld (min)', '5');
+    expect(find.textContaining('whole number'), findsOneWidget);
+    final copy = find.byKey(const ValueKey('welder-gas-copy'));
+    expect(copy, findsNothing);
+    await _enter(tester, 'Number of welds', '2');
+    expect(copy, findsOneWidget);
+    for (final label in ['Purge Q (L/min)', 'Post-flow', 'Residual reserve']) {
+      await _enter(tester, label, label.startsWith('Purge') ? '10' : ',');
+      expect(copy, findsNothing);
+      expect(find.textContaining('Full cylinders'), findsNothing);
+      await _enter(tester, label, '');
+      expect(copy, findsOneWidget);
+    }
+  });
+
+  testWidgets('1 Pa zachowuje wartość w bar i MPa', (tester) async {
+    await _pump(tester);
+    await _openTab(tester, 'Pressure');
+    await _enter(tester, 'Value', '0,00001');
+    expect(find.text('0.00001'), findsOneWidget);
+    expect(find.text('0.000001'), findsOneWidget);
+    expect(find.text('0.0000'), findsNothing);
+    await _enter(tester, 'Value', ',');
+    expect(find.text('0.000001'), findsNothing);
+    expect(find.text('Check the pressure value.'), findsOneWidget);
+  });
+
+  testWidgets('timer nie startuje ze starą wartością po skasowaniu pola',
+      (tester) async {
+    await _pump(tester);
+    await _openTab(tester, 'Timer');
+    for (final (mode, field, invalid) in [
+      ('Purge', 'Purge time (s)', ['', '0', '86401']),
+      ('Cooldown', 'Cool time (min)', ['', '0', ',', '600,1']),
+    ]) {
+      await tester.tap(find.text(mode));
+      await tester.pumpAndSettle();
+      for (final v in invalid) {
+        await _enter(tester, field, v);
+        expect(
+            tester
+                .widget<ElevatedButton>(
+                    find.widgetWithText(ElevatedButton, 'Start'))
+                .onPressed,
+            isNull);
+        expect(find.byKey(const ValueKey('weld-timer-display')), findsNothing);
+      }
+    }
+    await _enter(tester, 'Cool time (min)', '0,05');
+    await tester.tap(find.text('Start'));
+    await tester.pump();
+    expect(WeldTimerService.instance.running, isTrue);
+    expect(
+        tester.widget<TextField>(_field('Cool time (min)')).readOnly, isTrue);
+    await tester.tap(find.text('Reset'));
+    await tester.pump();
+    expect(
+        tester.widget<TextField>(_field('Cool time (min)')).readOnly, isFalse);
+  });
+
+  testWidgets('odlicza dostępną butlę tylko od palnika i uwzględnia rezerwę',
+      (tester) async {
+    await _pump(tester);
+    await _enter(tester, 'Number of welds', '200');
+    await _enter(tester, 'Time per weld (min)', '5');
+    await _enter(tester, 'Residual reserve', '10');
+    // 10 500 L, dostępne 1000 L, równo jedna nowa butla po 9500 L.
+    await _enter(tester, 'Cylinder gauge now', '30');
+    expect(find.text('1 pcs'), findsOneWidget);
+    expect(find.text('2 pcs'), findsOneWidget);
+    await _enter(tester, 'Cylinder gauge now', '29,9');
+    expect(find.text('2 pcs'), findsNWidgets(2));
+    await _enter(tester, 'Purge Q (L/min)', '10');
+    await _enter(tester, 'Purge time (min)', '2');
+    expect(find.textContaining('Extra cylinders'), findsNothing);
   });
 }

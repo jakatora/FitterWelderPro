@@ -201,10 +201,10 @@ class PwhtPlanExport {
 
   static pw.Widget _chart(PwhtCycle cycle, PwhtTempRange range, bool english) {
     final total = cycle.totalHours;
-    final step = _timeStep(total);
+    final step = pwhtTimeStep(total);
     final xTicks = <double>[];
-    for (var h = 0.0; h < total + step - 1e-9; h += step) {
-      xTicks.add(double.parse(h.toStringAsFixed(2)));
+    for (var i = 0; i <= (total / step).ceil(); i++) {
+      xTicks.add(i * step);
     }
     final yTop =
         (((range.maxC > cycle.holdTempC ? range.maxC : cycle.holdTempC) + 50) /
@@ -254,11 +254,4 @@ class PwhtPlanExport {
     );
   }
 
-  static double _timeStep(double total) {
-    const steps = [0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0];
-    for (final s in steps) {
-      if (total / s <= 8) return s;
-    }
-    return 100;
-  }
 }

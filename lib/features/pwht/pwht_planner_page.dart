@@ -22,6 +22,7 @@ import '../../i18n/app_language.dart';
 import '../../services/pwht_plan_export.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/haptic.dart';
+import '../../utils/clipboard_helper.dart';
 import '../../widgets/number_field.dart';
 import '../../widgets/readout.dart';
 import 'pwht_cycle_chart.dart';
@@ -40,6 +41,22 @@ Future<void> _defaultShareText(String text, String subject) async {
 
 Future<void> _defaultSharePdf(PwhtPlan plan, bool english) =>
     PwhtPlanExport.sharePdf(plan, english: english);
+
+extension _PwhtColors on BuildContext {
+  ColorScheme? get _dark => Theme.of(this).brightness == Brightness.dark
+      ? Theme.of(this).colorScheme
+      : null;
+  Color get _kCard => _dark?.surfaceContainerLow ?? kCard;
+  Color get _kBg => _dark?.surface ?? kBg;
+  Color get _kText => _dark?.onSurface ?? kText;
+  Color get _kTextMut => _dark?.onSurfaceVariant ?? kTextMut;
+  Color get _kTextSec => _dark?.onSurfaceVariant ?? kTextSec;
+  Color get _kBorder => _dark?.outlineVariant ?? kBorder;
+  Color get _kFail => _dark?.error ?? kFail;
+  Color get _kArc => _dark == null ? kArc : const Color(0xFF8EE6D7);
+  Color get _kPass => _dark == null ? kPass : const Color(0xFF98DCAF);
+  Color get _kWarn => _dark == null ? kWarn : const Color(0xFFFFD18B);
+}
 
 class PwhtPlannerPage extends StatefulWidget {
   const PwhtPlannerPage({
@@ -76,7 +93,7 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage> {
   /// Liczba dodatnia z pola albo null (puste / błędne / ≤ 0).
   static double? _positive(TextEditingController c) {
     final v = parseDecimal(c.text);
-    if (v == null || !v.isFinite || v <= 0) return null;
+    if (v == null || !v.isFinite || v <= 0 || v >= 1e12) return null;
     return v;
   }
 
@@ -86,6 +103,11 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage> {
     final v = parseDecimal(text);
     if (v == null || !v.isFinite) {
       return context.tr(pl: 'Nieprawidłowa liczba', en: 'Invalid number');
+    }
+    if (v >= 1e12) {
+      return context.tr(
+          pl: 'Wartość poza zakresem obliczeń. Sprawdź mm.',
+          en: 'Value outside calculation range. Check mm.');
     }
     if (v <= 0) {
       return context.tr(pl: 'Wartość musi być > 0', en: 'Value must be > 0');
@@ -119,32 +141,51 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage> {
     ));
   }
 
-  bool get _hasInvalidOptionalField => _odError != null || _fieldError(_ww) != null;
+  bool get _hasInvalidOptionalField =>
+      _odError != null || _fieldError(_ww) != null;
 
   // ── Udostępnianie ──────────────────────────────────────────────────────
 
-  Future<void> _shareText(PwhtPlan plan) async {
-    final en = context.language == AppLanguage.en;
-    final subject = context.tr(pl: 'Plan PWHT', en: 'PWHT plan');
-    unawaited(Haptic.tap());
-    await widget.shareText(pwhtPlanText(plan, english: en), subject);
-  }
-
-  Future<void> _sharePdf(PwhtPlan plan) async {
-    if (_busy) return;
+  Future<void> _share({required bool pdf}) async {
+    if (!mounted || _busy) return;
+    final plan = _plan;
+    if (plan == null || _hasInvalidOptionalField) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(
+        context.tr(
+            pl: 'Najpierw popraw dane złącza.',
+            en: 'Correct the joint inputs first.'),
+      )));
+      return;
+    }
     final en = context.language == AppLanguage.en;
     setState(() => _busy = true);
     try {
-      await widget.sharePdf(plan, en);
-    } catch (e) {
-      debugPrint('[pwht] pdf export failed: $e');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(context.tr(
-              pl: 'Nie udało się przygotować PDF.',
-              en: 'Could not prepare the PDF.')),
-        ));
+      if (pdf) {
+        await widget.sharePdf(plan, en);
+      } else {
+        unawaited(Haptic.tap());
+        await widget.shareText(pwhtPlanText(plan, english: en),
+            context.tr(pl: 'Plan PWHT', en: 'PWHT plan'));
       }
+    } catch (e) {
+      debugPrint('[pwht] export failed: $e');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          content: Text(pdf
+              ? context.tr(
+                  pl: 'Nie udało się przygotować PDF.',
+                  en: 'Could not prepare the PDF.')
+              : context.tr(
+                  pl: 'Nie udało się udostępnić planu.',
+                  en: 'Could not share the plan.')),
+          action: SnackBarAction(
+            label: context.tr(pl: 'Ponów', en: 'Retry'),
+            onPressed: () => _share(pdf: pdf),
+          ),
+        ));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -157,7 +198,8 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage> {
     final en = context.language == AppLanguage.en;
     final plan = _plan;
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(context.tr(pl: 'Plan PWHT', en: 'PWHT plan')),
         actions: [
           IconButton(
@@ -165,12 +207,15 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage> {
             tooltip: context.tr(pl: 'Udostępnij plan', en: 'Share plan'),
             constraints: const BoxConstraints(
                 minWidth: kMinTapTarget, minHeight: kMinTapTarget),
-            onPressed: plan == null || _hasInvalidOptionalField ? null : () => _shareText(plan),
+            onPressed: _busy || plan == null || _hasInvalidOptionalField
+                ? null
+                : () => _share(pdf: false),
             icon: const Icon(Icons.ios_share),
           ),
         ],
       ),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
@@ -194,8 +239,12 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage> {
           if (plan == null)
             _Hint(
               text: context.tr(
-                  pl: 'Wpisz grubość, żeby zobaczyć plan PWHT.',
-                  en: 'Enter the thickness to see the PWHT plan.'),
+                  pl: _t.text.trim().isEmpty
+                      ? 'Wpisz grubość, żeby zobaczyć plan PWHT.'
+                      : 'Sprawdź grubość i grupę materiału.',
+                  en: _t.text.trim().isEmpty
+                      ? 'Enter the thickness to see the PWHT plan.'
+                      : 'Check thickness and material group.'),
             )
           else
             ..._results(plan, en),
@@ -235,7 +284,7 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage> {
         const SizedBox(height: 8),
         Text(
           en ? _code.scopeEn : _code.scopePl,
-          style: const TextStyle(fontSize: 12, color: kTextMut, height: 1.4),
+          style: TextStyle(fontSize: 12, color: context._kTextMut, height: 1.4),
         ),
       ],
     );
@@ -268,30 +317,32 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage> {
           width: double.infinity,
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
-            color: kBg,
+            color: context._kBg,
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: kBorder),
+            border: Border.all(color: context._kBorder),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
                 '${info.pNo} · ${en ? info.alloyEn : info.alloyPl}',
-                style: const TextStyle(
-                    fontSize: 13, fontWeight: FontWeight.w700, color: kText),
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: context._kText),
               ),
               const SizedBox(height: 4),
               Text(
                 context.tr(
                     pl: 'Typowy odpowiednik EN ISO 15608: gr. ${info.isoGroup}',
                     en: 'Typical EN ISO 15608 equivalent: gr. ${info.isoGroup}'),
-                style: const TextStyle(fontSize: 12, color: kTextSec),
+                style: TextStyle(fontSize: 12, color: context._kTextSec),
               ),
               const SizedBox(height: 2),
               Text(
                 info.grades,
-                style:
-                    const TextStyle(fontSize: 12, color: kTextSec, height: 1.4),
+                style: TextStyle(
+                    fontSize: 12, color: context._kTextSec, height: 1.4),
               ),
               const SizedBox(height: 4),
               Text(
@@ -300,8 +351,8 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage> {
                         'materiału bierz z WPS.',
                     en: 'P-Nos and ISO 15608 groups are not a 1:1 match — take '
                         'the material group from the WPS.'),
-                style:
-                    const TextStyle(fontSize: 11, color: kTextMut, height: 1.4),
+                style: TextStyle(
+                    fontSize: 11, color: context._kTextMut, height: 1.4),
               ),
             ],
           ),
@@ -326,7 +377,7 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage> {
         keyboardType: numberKeyboard(),
         inputFormatters: numberInputFormatters(),
         onChanged: (_) => setState(() {}),
-        style: const TextStyle(color: kText),
+        style: TextStyle(color: context._kText),
         decoration: InputDecoration(
           labelText: fieldLabel,
           suffixText: 'mm',
@@ -390,6 +441,13 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage> {
     final cycle = plan.cycle;
     final holdRule = entry.holdTime;
     return [
+      if (_hasInvalidOptionalField)
+        _Note(
+            icon: Icons.warning_amber_outlined,
+            text: context.tr(
+              pl: 'Plan częściowy. Popraw wymiary złącza przed użyciem wyniku.',
+              en: 'Partial plan. Correct the joint dimensions before using the result.',
+            )),
       _VerdictBanner(plan: plan, english: en),
       if (plan.verdict == PwhtVerdict.exemptIfConditionsMet) ...[
         const SizedBox(height: 8),
@@ -406,14 +464,15 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage> {
                       'WPS lub specyfikacja):',
                   en: 'Parameters if PWHT is performed (e.g. the WPS or the '
                       'specification requires it):'),
-              style:
-                  const TextStyle(fontSize: 12, color: kTextSec, height: 1.4),
+              style: TextStyle(
+                  fontSize: 12, color: context._kTextSec, height: 1.4),
             ),
           ),
         _Section(
           title: context.tr(pl: 'Parametry z tabeli', en: 'Table values'),
           child: _ReadoutGrid(children: [
             Readout(
+              adaptiveSurface: true,
               key: const ValueKey('pwht-readout-temp'),
               label: context.tr(
                   pl: 'Temperatura wytrzymania', en: 'Holding temperature'),
@@ -422,6 +481,7 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage> {
               hot: true,
             ),
             Readout(
+              adaptiveSurface: true,
               key: const ValueKey('pwht-readout-hold'),
               label: context.tr(
                   pl: 'Min. czas wytrzymania', en: 'Min. holding time'),
@@ -432,6 +492,7 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage> {
             ),
             if (rule != null && plan.heatingRateCPerH != null)
               Readout(
+                adaptiveSurface: true,
                 key: const ValueKey('pwht-readout-heat'),
                 label: context.tr(
                     pl: 'Maks. nagrzewanie > ${rule.controlTempC} °C',
@@ -441,6 +502,7 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage> {
               ),
             if (rule != null && plan.coolingRateCPerH != null)
               Readout(
+                adaptiveSurface: true,
                 key: const ValueKey('pwht-readout-cool'),
                 label: context.tr(
                     pl: 'Maks. chłodzenie > ${rule.controlTempC} °C',
@@ -450,6 +512,7 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage> {
               ),
             if (cycle != null)
               Readout(
+                adaptiveSurface: true,
                 key: const ValueKey('pwht-readout-cycle'),
                 label: context.tr(
                     pl: 'Czas cyklu (część kontrolowana)',
@@ -492,24 +555,24 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage> {
                 Text(
                   context.tr(
                     pl: 'Nagrzewanie ${formatPwhtDuration(cycle.rampUpHours)} '
-                        '(${cycle.controlTempC}→${cycle.holdTempC} °C) · '
+                        '(${cycle.controlTempC} do ${cycle.holdTempC} °C) · '
                         'wytrzymanie ${formatPwhtDuration(cycle.holdHours)} · '
                         'chłodzenie ${formatPwhtDuration(cycle.rampDownHours)} '
-                        '(${cycle.holdTempC}→${cycle.controlTempC} °C). '
+                        '(${cycle.holdTempC} do ${cycle.controlTempC} °C). '
                         'Temperatura w planie = środek zakresu z tabeli. '
                         'Nagrzewanie do ${cycle.controlTempC} °C i chłodzenie '
                         'poniżej niej nie są wliczone.',
                     en: 'Heating ${formatPwhtDuration(cycle.rampUpHours)} '
-                        '(${cycle.controlTempC}→${cycle.holdTempC} °C) · '
+                        '(${cycle.controlTempC} to ${cycle.holdTempC} °C) · '
                         'hold ${formatPwhtDuration(cycle.holdHours)} · '
                         'cooling ${formatPwhtDuration(cycle.rampDownHours)} '
-                        '(${cycle.holdTempC}→${cycle.controlTempC} °C). '
+                        '(${cycle.holdTempC} to ${cycle.controlTempC} °C). '
                         'Planned temperature = middle of the table range. '
                         'Heating up to ${cycle.controlTempC} °C and cooling '
                         'below it are not included.',
                   ),
-                  style: const TextStyle(
-                      fontSize: 12, color: kTextSec, height: 1.45),
+                  style: TextStyle(
+                      fontSize: 12, color: context._kTextSec, height: 1.45),
                 ),
               ],
             ),
@@ -553,14 +616,28 @@ class _PwhtPlannerPageState extends State<PwhtPlannerPage> {
         overflowSpacing: 8,
         children: [
           OutlinedButton.icon(
+            key: const ValueKey('pwht-copy'),
+            onPressed: _busy || _hasInvalidOptionalField
+                ? null
+                : () => copyToClipboard(
+                    context, pwhtPlanText(plan, english: en),
+                    label: 'PWHT'),
+            icon: const Icon(Icons.copy_rounded, size: 18),
+            label: Text(context.tr(pl: 'Kopiuj plan', en: 'Copy plan')),
+          ),
+          OutlinedButton.icon(
             key: const ValueKey('pwht-share-text'),
-            onPressed: _hasInvalidOptionalField ? null : () => _shareText(plan),
+            onPressed: _busy || _hasInvalidOptionalField
+                ? null
+                : () => _share(pdf: false),
             icon: const Icon(Icons.ios_share, size: 18),
             label: Text(context.tr(pl: 'Udostępnij', en: 'Share')),
           ),
           OutlinedButton.icon(
             key: const ValueKey('pwht-share-pdf'),
-            onPressed: _busy || _hasInvalidOptionalField ? null : () => _sharePdf(plan),
+            onPressed: _busy || _hasInvalidOptionalField
+                ? null
+                : () => _share(pdf: true),
             icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
             label: const Text('PDF'),
           ),
@@ -595,19 +672,19 @@ class _Section extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: kCard,
+        color: context._kCard,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: kBorder),
+        border: Border.all(color: context._kBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             title,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
-              color: kTextSec,
+              color: context._kTextSec,
             ),
           ),
           const SizedBox(height: 10),
@@ -647,19 +724,20 @@ class _Disclaimer extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: kWarn.withValues(alpha: 0.08),
+        color: context._kWarn.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: kWarn.withValues(alpha: 0.45)),
+        border: Border.all(color: context._kWarn.withValues(alpha: 0.45)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.gavel_outlined, color: kWarn, size: 18),
+          Icon(Icons.gavel_outlined, color: context._kWarn, size: 18),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               text,
-              style: const TextStyle(fontSize: 12, color: kText, height: 1.45),
+              style:
+                  TextStyle(fontSize: 12, color: context._kText, height: 1.45),
             ),
           ),
         ],
@@ -677,7 +755,8 @@ class _Hint extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Text(text,
-          style: const TextStyle(fontSize: 13, color: kTextMut, height: 1.4)),
+          style:
+              TextStyle(fontSize: 13, color: context._kTextMut, height: 1.4)),
     );
   }
 }
@@ -692,12 +771,13 @@ class _Note extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, size: 16, color: kTextMut),
+        Icon(icon, size: 16, color: context._kTextMut),
         const SizedBox(width: 8),
         Expanded(
           child: Text(
             text,
-            style: const TextStyle(fontSize: 12, color: kTextSec, height: 1.45),
+            style:
+                TextStyle(fontSize: 12, color: context._kTextSec, height: 1.45),
           ),
         ),
       ],
@@ -713,10 +793,16 @@ class _VerdictBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (color, icon) = switch (plan.verdict) {
-      PwhtVerdict.required => (kFail, Icons.local_fire_department_outlined),
-      PwhtVerdict.exemptIfConditionsMet => (kWarn, Icons.rule),
-      PwhtVerdict.exempt => (kPass, Icons.check_circle_outline),
-      PwhtVerdict.notRequiredByTable => (kPass, Icons.check_circle_outline),
+      PwhtVerdict.required => (
+          context._kFail,
+          Icons.local_fire_department_outlined
+        ),
+      PwhtVerdict.exemptIfConditionsMet => (context._kWarn, Icons.rule),
+      PwhtVerdict.exempt => (context._kPass, Icons.check_circle_outline),
+      PwhtVerdict.notRequiredByTable => (
+          context._kPass,
+          Icons.check_circle_outline
+        ),
     };
     return Container(
       key: const ValueKey('pwht-verdict'),
@@ -759,9 +845,9 @@ class _ConditionsCard extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: kCard,
+        color: context._kCard,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: kWarn.withValues(alpha: 0.45)),
+        border: Border.all(color: context._kWarn.withValues(alpha: 0.45)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -770,8 +856,10 @@ class _ConditionsCard extends StatelessWidget {
             context.tr(
                 pl: 'Zwolnienie z PWHT — wszystkie warunki muszą być spełnione:',
                 en: 'PWHT exemption — every condition must be met:'),
-            style: const TextStyle(
-                fontSize: 13, fontWeight: FontWeight.w700, color: kText),
+            style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: context._kText),
           ),
           const SizedBox(height: 6),
           for (final c in ex.conditionsFor(plan.input.thicknessMm))
@@ -780,13 +868,13 @@ class _ConditionsCard extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('•  ',
-                      style: TextStyle(fontSize: 13, color: kWarn)),
+                  Text('•  ',
+                      style: TextStyle(fontSize: 13, color: context._kWarn)),
                   Expanded(
                     child: Text(
                       english ? c.text.en : c.text.pl,
-                      style: const TextStyle(
-                          fontSize: 13, color: kTextSec, height: 1.4),
+                      style: TextStyle(
+                          fontSize: 13, color: context._kTextSec, height: 1.4),
                     ),
                   ),
                 ],
@@ -795,7 +883,7 @@ class _ConditionsCard extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             ex.source,
-            style: const TextStyle(fontSize: 11, color: kTextMut),
+            style: TextStyle(fontSize: 11, color: context._kTextMut),
           ),
         ],
       ),
@@ -823,6 +911,7 @@ class _SoakBandCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Readout(
+            adaptiveSurface: true,
             key: const ValueKey('pwht-readout-soak'),
             label:
                 context.tr(pl: 'Min. szerokość pasma', en: 'Min. band width'),
@@ -835,8 +924,8 @@ class _SoakBandCard extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               '${english ? rule.formula.en : rule.formula.pl} · ${rule.source}',
-              style:
-                  const TextStyle(fontSize: 12, color: kTextSec, height: 1.4),
+              style: TextStyle(
+                  fontSize: 12, color: context._kTextSec, height: 1.4),
             ),
           ],
           if (weld != null && weld >= band) ...[
@@ -845,7 +934,8 @@ class _SoakBandCard extends StatelessWidget {
               key: const ValueKey('pwht-soak-weld-warning'),
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(Icons.warning_amber_rounded, size: 16, color: kWarn),
+                Icon(Icons.warning_amber_rounded,
+                    size: 16, color: context._kWarn),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -856,8 +946,8 @@ class _SoakBandCard extends StatelessWidget {
                         en: 'The weld cap (${fmt(weld)} mm) does not fit in '
                             'the code minimum — the band must cover the whole '
                             'weld; use a wider band per the PWHT procedure.'),
-                    style: const TextStyle(
-                        fontSize: 12, color: kText, height: 1.4),
+                    style: TextStyle(
+                        fontSize: 12, color: context._kText, height: 1.4),
                   ),
                 ),
               ],
@@ -884,6 +974,7 @@ class _ZonesCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Readout(
+            adaptiveSurface: true,
             key: const ValueKey('pwht-readout-zones'),
             label: context.tr(
                 pl: 'Strefy regulacji — rura pozioma',
@@ -908,7 +999,8 @@ class _ZonesCard extends StatelessWidget {
                     en: 'Number and locations of thermocouples (control and '
                         'monitoring) — per the figure; vertical pipe — per '
                         'the procedure. ${zones.source}.'),
-            style: const TextStyle(fontSize: 12, color: kTextSec, height: 1.4),
+            style:
+                TextStyle(fontSize: 12, color: context._kTextSec, height: 1.4),
           ),
         ],
       ),
@@ -929,7 +1021,7 @@ class _Legend extends StatelessWidget {
             const SizedBox(width: 6),
             Flexible(
               child: Text(text,
-                  style: const TextStyle(fontSize: 11, color: kTextSec)),
+                  style: TextStyle(fontSize: 11, color: context._kTextSec)),
             ),
           ],
         );
@@ -939,13 +1031,13 @@ class _Legend extends StatelessWidget {
       spacing: 14,
       runSpacing: 6,
       children: [
-        item(bar(kArc.withValues(alpha: 0.35), h: 10),
+        item(bar(context._kArc.withValues(alpha: 0.35), h: 10),
             context.tr(pl: 'Zakres z tabeli', en: 'Table range')),
-        item(bar(kArc), context.tr(pl: 'Wytrzymanie', en: 'Hold')),
-        item(bar(kText, h: 2.5),
+        item(bar(context._kArc), context.tr(pl: 'Wytrzymanie', en: 'Hold')),
+        item(bar(context._kText, h: 2.5),
             context.tr(pl: 'Rampa kontrolowana', en: 'Controlled ramp')),
         item(
-            bar(kTextMut, h: 1.5),
+            bar(context._kTextMut, h: 1.5),
             context.tr(
                 pl: 'Poniżej $controlTempC °C — poza skalą czasu',
                 en: 'Below $controlTempC °C — not to time scale')),

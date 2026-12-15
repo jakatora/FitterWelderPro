@@ -79,8 +79,12 @@ void main() {
     await tester.tap(find.text('Start'));
     await tester.pump(const Duration(seconds: 20));
 
-    await tester.tap(find.widgetWithText(Tab, 'Gas'));
+    final gas = find.widgetWithText(Tab, 'Gas');
+    await tester.ensureVisible(gas);
     await tester.pumpAndSettle();
+    await tester.tap(gas);
+    await tester.pumpAndSettle();
+    expect(_field('Number of welds'), findsOneWidget);
     await tester.pump(const Duration(seconds: 40));
     await tester.tap(find.widgetWithText(Tab, 'Timer'));
     await tester.pumpAndSettle();

@@ -30,26 +30,35 @@ class Readout extends StatelessWidget {
   /// Wynik główny ekranu — jedyny, który świeci bursztynem.
   final bool hot;
 
+  /// Opt in when the enclosing card follows the system theme.
+  final bool adaptiveSurface;
+
   const Readout({
     super.key,
     required this.label,
     required this.value,
     this.unit,
     this.hot = false,
+    this.adaptiveSurface = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    final dark = adaptiveSurface && Theme.of(context).brightness == Brightness.dark
+        ? Theme.of(context).colorScheme
+        : null;
+    final accent = dark == null ? kArc : const Color(0xFF8EE6D7);
+    final line = hot ? accent : dark?.onSurfaceVariant ?? kTextMut;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
           label.toUpperCase(),
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w700,
-            color: kTextMut,
+            color: dark?.onSurfaceVariant ?? kTextMut,
             letterSpacing: 1.4,
           ),
         ),
@@ -64,7 +73,7 @@ class Readout extends StatelessWidget {
               height: 1.0,
               fontWeight: FontWeight.w700,
               letterSpacing: -0.5,
-              color: hot ? kArc : kText,
+              color: hot ? accent : dark?.onSurface ?? kText,
               fontFeatures: const [
                 FontFeature.tabularFigures(),
                 FontFeature.slashedZero(),
@@ -76,10 +85,10 @@ class Readout extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             unit!,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w600,
-              color: kTextSec,
+              color: dark?.onSurfaceVariant ?? kTextSec,
             ),
           ),
         ],
@@ -90,8 +99,8 @@ class Readout extends StatelessWidget {
           decoration: BoxDecoration(
             gradient: LinearGradient(
               colors: [
-                hot ? kArc : kTextMut,
-                (hot ? kArc : kTextMut).withValues(alpha: 0),
+                line,
+                line.withValues(alpha: 0),
               ],
             ),
           ),

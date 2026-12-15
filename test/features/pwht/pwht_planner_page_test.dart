@@ -23,6 +23,8 @@ Future<void> _pump(
   WidgetTester tester, {
   AppLanguage language = AppLanguage.pl,
   _ShareSpy? spy,
+  PwhtShareText? textHandler,
+  PwhtSharePdf? pdfHandler,
   Size size = const Size(900, 3200),
   double textScale = 1.0,
 }) async {
@@ -39,7 +41,8 @@ Future<void> _pump(
             .copyWith(textScaler: TextScaler.linear(textScale)),
         child: child!,
       ),
-      home: PwhtPlannerPage(shareText: s.text, sharePdf: s.pdf),
+      home: PwhtPlannerPage(
+          shareText: textHandler ?? s.text, sharePdf: pdfHandler ?? s.pdf),
     ),
   ));
   await tester.pump();
@@ -90,7 +93,8 @@ void main() {
     expect(find.byKey(const ValueKey('pwht-readout-zones')), findsNothing);
   });
 
-  testWidgets('granice planu, suma etapów oraz poprawienie średnicy', (tester) async {
+  testWidgets('granice planu, suma etapów oraz poprawienie średnicy',
+      (tester) async {
     final spy = _ShareSpy();
     await _pump(tester, spy: spy);
     await _enterThickness(tester, '57');
@@ -99,12 +103,20 @@ void main() {
     await tester.tap(share);
     await tester.pump();
     expect(spy.texts.single.$1, contains('298,56 °C/h'));
-    expect(spy.texts.single.$1, contains('4 h 19 min = nagrzewanie 1 h 02 min + wytrzymanie 2 h 15 min + chłodzenie 1 h 02 min'));
+    expect(
+        spy.texts.single.$1,
+        contains(
+            '4 h 19 min = nagrzewanie 1 h 02 min + wytrzymanie 2 h 15 min + chłodzenie 1 h 02 min'));
     final od = find.byKey(const ValueKey('pwht-od'));
     await tester.enterText(od, '100');
     await tester.pump();
     expect(tester.widget<IconButton>(share).onPressed, isNull);
-    expect(tester.widget<OutlinedButton>(find.byKey(const ValueKey('pwht-share-pdf'))).onPressed, isNull);
+    expect(
+        tester
+            .widget<OutlinedButton>(
+                find.byKey(const ValueKey('pwht-share-pdf')))
+            .onPressed,
+        isNull);
     await tester.enterText(od, '219,15');
     await tester.pump();
     await tester.tap(share);
@@ -265,6 +277,61 @@ void main() {
       final size =
           tester.getSize(find.byKey(ValueKey('pwht-material-${m.name}')));
       expect(size.height, greaterThanOrEqualTo(kMinTapTarget), reason: m.name);
+    }
+  });
+
+  testWidgets(
+      'Ponów odczytuje nowy plan zamiast wysyłać kopię po zmianie grubości',
+      (tester) async {
+    final texts = <String>[];
+    await _pump(tester, textHandler: (text, _) async {
+      texts.add(text);
+      if (texts.length == 1) throw StateError('offline');
+    });
+    await _enterThickness(tester, '25');
+    await tester.tap(find.byKey(const ValueKey('pwht-appbar-share')));
+    await tester.pumpAndSettle();
+    expect(find.text('Ponów'), findsOneWidget);
+    await _enterThickness(tester, '57');
+    await tester.tap(find.text('Ponów'));
+    await tester.pumpAndSettle();
+    expect(texts, hasLength(2));
+    expect(texts.last, contains('298,56 °C/h'));
+    expect(texts.first, isNot(contains('298,56 °C/h')));
+  });
+
+  testWidgets('nie ponawia PDF z błędną średnicą', (tester) async {
+    var calls = 0;
+    await _pump(tester, pdfHandler: (plan, en) async {
+      calls++;
+      throw StateError('offline');
+    });
+    await _enterThickness(tester, '25');
+    final button = find.byKey(const ValueKey('pwht-share-pdf'));
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('pwht-od')), '35');
+    await tester.pump();
+    expect(
+        tester
+            .widget<OutlinedButton>(find.byKey(const ValueKey('pwht-copy')))
+            .onPressed,
+        isNull);
+    expect(find.textContaining('Plan częściowy'), findsOneWidget);
+    await tester.tap(find.text('Ponów'));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(find.text('Najpierw popraw dane złącza.'), findsOneWidget);
+  });
+
+  test('oś wykresu ma ograniczoną liczbę przedziałów dla długiego cyklu', () {
+    for (final hours in [0.2, 1.0, 3.2, 7.0, 1000.0, 1e12, 1e100]) {
+      for (final n in [2, 3, 4, 8]) {
+        final step = pwhtTimeStep(hours, divisions: n);
+        expect(step, greaterThan(0));
+        expect(hours / step, lessThanOrEqualTo(n));
+      }
     }
   });
 }
