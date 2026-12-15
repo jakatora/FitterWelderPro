@@ -7,7 +7,6 @@
 /// dolna — platforma (plik tymczasowy + arkusz udostępniania).
 library;
 
-
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -24,7 +23,11 @@ String hotWorkFileName(HotWorkPermit p, {required bool english}) {
   final date = RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(p.date) ? p.date : '';
   final base = english ? 'Hot_work_record' : 'Prace_pozarowe_protokol';
   final number = cutListFileStem(p.permitNo, fallback: '');
-  return '${[base, if (date.isNotEmpty) date, if (number.isNotEmpty) number].join('_')}.pdf';
+  return '${[
+    base,
+    if (date.isNotEmpty) date,
+    if (number.isNotEmpty) number
+  ].join('_')}.pdf';
 }
 
 String hotWorkSubject({required bool english}) => english
@@ -110,16 +113,19 @@ class HotWorkExport {
     for (final phase in HotWorkPhase.values) {
       final checks = hotWorkChecksIn(phase);
       final done = checks.where(permit.isSettled).length;
+      checklist.add(pw.NewPage(freeSpace: 90));
       checklist.add(heading('${phase.label(en: en)} ($done/${checks.length})'));
-      checklist.add(pw.Table(
-        border: pw.TableBorder.all(color: _kRule, width: 0.5),
-        columnWidths: const {
-          0: pw.FixedColumnWidth(36),
-          1: pw.FlexColumnWidth(),
-        },
-        children: [
-          for (final g in hotWorkGroupsIn(phase)) ...[
+      for (final g in hotWorkGroupsIn(phase)) {
+        checklist.add(pw.NewPage(freeSpace: 60));
+        checklist.add(pw.Table(
+          border: pw.TableBorder.all(color: _kRule, width: 0.5),
+          columnWidths: const {
+            0: pw.FixedColumnWidth(36),
+            1: pw.FlexColumnWidth(),
+          },
+          children: [
             pw.TableRow(
+              repeat: true,
               decoration: pw.BoxDecoration(color: _kHeadFill),
               children: [
                 cell(''),
@@ -135,8 +141,8 @@ class HotWorkExport {
                     : '${c.label(en: en)}  [${c.source}]'),
               ]),
           ],
-        ],
-      ));
+        ));
+      }
     }
 
     doc.addPage(pw.MultiPage(

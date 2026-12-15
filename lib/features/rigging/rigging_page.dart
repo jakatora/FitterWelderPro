@@ -9,6 +9,8 @@
 // kontrolna — nigdy (przed każdym podniesieniem od nowa).
 
 import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/workshop_calculation.dart';
+import '../../widgets/inspection_filter.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -62,7 +64,7 @@ class _RiggingBody extends StatefulWidget {
 
 class _RiggingPageState extends State<_RiggingBody> {
   SlingColour? _referenceColour;
-  bool _referenceTag = false;
+  final bool _referenceTag = false;
   final _scroll = ScrollController();
 
   RiggingStore get _store => widget.store;
@@ -92,6 +94,21 @@ class _RiggingPageState extends State<_RiggingBody> {
   /// Nie zapisywane — przed każdym podniesieniem od nowa.
   LabelState _label = LabelState.unknown;
   final Map<String, CheckMark> _marks = {};
+  bool _onlyPending = false;
+
+  bool _pending(RiggingCheck c) {
+    final mark = _markOf(c);
+    return mark == null || mark == CheckMark.defect;
+  }
+
+  void _reviewSite() {
+    for (final check in riggingChecksFor(_sling)) {
+      if (check.group == RiggingCheckGroup.site &&
+          _marks[check.id] != CheckMark.defect) {
+        _marks.remove(check.id);
+      }
+    }
+  }
 
   /// Monter już coś zmienił — późniejszy odczyt zapisu tego nie nadpisze.
   bool _touched = false;
@@ -297,6 +314,7 @@ class _RiggingPageState extends State<_RiggingBody> {
         _tagRange = null;
       }
       _mode = m;
+      _reviewSite();
     });
   }
 
@@ -360,6 +378,7 @@ class _RiggingPageState extends State<_RiggingBody> {
       _tagRange = null;
       // Inna lista pozycji — oceny innego zawiesia nie przechodzą.
       _marks.clear();
+      _onlyPending = false;
       _label = LabelState.unknown;
     });
   }
@@ -394,6 +413,7 @@ class _RiggingPageState extends State<_RiggingBody> {
     if (!widget.session.isCurrent) return;
     setState(() {
       _marks.clear();
+      _onlyPending = false;
       _label = LabelState.unknown;
     });
   }
@@ -411,15 +431,17 @@ class _RiggingPageState extends State<_RiggingBody> {
         key: key,
         padding: const EdgeInsets.only(top: 6),
         child: Text(text,
-            style:
-                const TextStyle(fontSize: 12, color: kTextMut, height: 1.35)),
+            style: TextStyle(
+                fontSize: 12, color: context.calcTextMut, height: 1.35)),
       );
 
   Widget _label2(String text) => Padding(
         padding: const EdgeInsets.only(top: 12, bottom: 6),
         child: Text(text,
-            style: const TextStyle(
-                fontSize: 13, color: kTextSec, fontWeight: FontWeight.w600)),
+            style: TextStyle(
+                fontSize: 13,
+                color: context.calcTextSec,
+                fontWeight: FontWeight.w600)),
       );
 
   Widget _kv(String k, String v, {Key? key}) => CopyOnLongPress(
@@ -433,15 +455,16 @@ class _RiggingPageState extends State<_RiggingBody> {
             children: [
               Expanded(
                   child: Text(k,
-                      style: const TextStyle(fontSize: 13.5, color: kTextSec))),
+                      style: TextStyle(
+                          fontSize: 13.5, color: context.calcTextSec))),
               const SizedBox(width: 8),
               Flexible(
                 child: Text(v,
                     textAlign: TextAlign.right,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: kText,
+                        color: context.calcText,
                         fontFeatures: [FontFeature.tabularFigures()])),
               ),
             ],
@@ -541,6 +564,11 @@ class _RiggingPageState extends State<_RiggingBody> {
     final list = evaluateChecklist(_sling, _marks, _label);
     return Scaffold(
       appBar: workshopAppBar(context,
+          actions: [
+            CalculationReportButton(
+                session: widget.session,
+                reportBuilder: () => _report(result, list))
+          ],
           title: Text(context.tr(
               pl: 'Zawiesia i podwieszanie', en: 'Slings and rigging'))),
       body: WorkspaceBody(
@@ -568,6 +596,7 @@ class _RiggingPageState extends State<_RiggingBody> {
                         ]))),
           if (_restoreDamaged)
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('rig-restore-damaged'),
               text: context.tr(
                   pl: 'Nie udało się odczytać ostatnich danych kalkulatora — '
@@ -578,6 +607,7 @@ class _RiggingPageState extends State<_RiggingBody> {
             ),
           if (_saveFailed) ...[
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('rig-save-failed'),
               text: context.tr(
                   pl: 'Ustawienia nie zostały zapisane. Bieżące obliczenia używają danych widocznych na ekranie.',
@@ -592,7 +622,7 @@ class _RiggingPageState extends State<_RiggingBody> {
           _loadSection(result),
           _slingSection(result),
           _hitchSection(result),
-          _resultSection(result),
+          _resultSection(result, list),
           _checklistSection(list),
           _readiness(result, list),
           _sourcesSection(),
@@ -607,6 +637,7 @@ class _RiggingPageState extends State<_RiggingBody> {
   Widget _loadSection(RiggingResult r) {
     final massKg = r.massKg;
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Ładunek', en: 'Load'),
       children: [
         _chips<bool>(
@@ -803,6 +834,7 @@ class _RiggingPageState extends State<_RiggingBody> {
         ? colourMatchesWll(c, wll)
         : null;
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Zawiesie', en: 'Sling'),
       children: [
         _chips<SlingType>(
@@ -828,8 +860,9 @@ class _RiggingPageState extends State<_RiggingBody> {
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('rig-label-stop'),
-              color: kFail,
+              color: context.calcFail,
               icon: Icons.block,
               text: context.tr(
                   pl: 'STOP — zawiesia bez czytelnej etykiety nie wolno '
@@ -918,7 +951,7 @@ class _RiggingPageState extends State<_RiggingBody> {
           decoration: BoxDecoration(
             color: Color(s.argb),
             shape: BoxShape.circle,
-            border: Border.all(color: kBorder),
+            border: Border.all(color: context.calcBorder),
           ),
         ),
         onSelected: (s) => _change(() => _colour = _colour == s ? null : s),
@@ -950,6 +983,7 @@ class _RiggingPageState extends State<_RiggingBody> {
         Padding(
           padding: const EdgeInsets.only(top: 10),
           child: QuoteNotice(
+            adaptToDark: true,
             key: const ValueKey('rig-colour-mismatch'),
             icon: Icons.warning_amber_outlined,
             text: context.tr(
@@ -1034,6 +1068,7 @@ class _RiggingPageState extends State<_RiggingBody> {
         : null;
 
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Sposób zawiązania', en: 'Hitch'),
       children: [
         _chips<HitchMode>(
@@ -1049,7 +1084,10 @@ class _RiggingPageState extends State<_RiggingBody> {
             key: const ValueKey('rig-choked-legs'),
             contentPadding: EdgeInsets.zero,
             value: _chokedLegs,
-            onChanged: (v) => _change(() => _chokedLegs = v),
+            onChanged: (v) => _change(() {
+              _chokedLegs = v;
+              _reviewSite();
+            }),
             title: Text(context.tr(
                 pl: 'Cięgna zawiązane na zadusznik (×0,8)',
                 en: 'Legs choked around the load (×0.8)')),
@@ -1058,9 +1096,10 @@ class _RiggingPageState extends State<_RiggingBody> {
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('rig-chain-basket'),
               icon: Icons.info_outline,
-              color: kTextSec,
+              color: context.calcTextSec,
               text: context.tr(
                   pl: 'Łańcuch w koszowym liczony ×1,0 (przyjęte w aplikacji): '
                       'gdy hak cięgna wraca na ogniwo zawieszenia, całość '
@@ -1076,6 +1115,7 @@ class _RiggingPageState extends State<_RiggingBody> {
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('rig-rope-basket'),
               icon: Icons.warning_amber_outlined,
               text: context.tr(
@@ -1155,7 +1195,10 @@ class _RiggingPageState extends State<_RiggingBody> {
           key: const ValueKey('rig-asym'),
           contentPadding: EdgeInsets.zero,
           value: _asymmetric,
-          onChanged: (v) => _change(() => _asymmetric = v),
+          onChanged: (v) => _change(() {
+            _asymmetric = v;
+            _reviewSite();
+          }),
           title: Text(context.tr(
               pl: 'Ładunek niesymetryczny / środek ciężkości poza osią',
               en: 'Asymmetric load / centre of gravity off-axis')),
@@ -1167,7 +1210,7 @@ class _RiggingPageState extends State<_RiggingBody> {
                   en: 'Rated as if one leg carried everything (conservative): '
                       'different leg angles or lengths, rigid load, unknown '
                       'centre of gravity.'),
-              style: const TextStyle(fontSize: 12, color: kTextMut)),
+              style: TextStyle(fontSize: 12, color: context.calcTextMut)),
         ),
       ],
     );
@@ -1238,9 +1281,9 @@ class _RiggingPageState extends State<_RiggingBody> {
   }
 
   (Color, IconData) _look(RiggingVerdict v) => switch (v) {
-        RiggingVerdict.ok => (kPass, Icons.check_circle_outline),
-        RiggingVerdict.incomplete => (kTextSec, Icons.help_outline),
-        _ => (kFail, Icons.dangerous_outlined),
+        RiggingVerdict.ok => (context.calcPass, Icons.check_circle_outline),
+        RiggingVerdict.incomplete => (context.calcTextSec, Icons.help_outline),
+        _ => (context.calcFail, Icons.dangerous_outlined),
       };
 
   /// Jakie WLL jest „potrzebne” — w tej samej podstawie, co wpisane.
@@ -1270,19 +1313,33 @@ class _RiggingPageState extends State<_RiggingBody> {
     return '${parts.join(' · ')}$adopted';
   }
 
-  Widget _resultSection(RiggingResult r) {
-    final (color, icon) = _look(r.verdict);
+  String _calculationTitle(RiggingResult r, ChecklistStatus s) {
+    if (r.verdict == RiggingVerdict.ok &&
+        s.verdict == ChecklistVerdict.rejected) {
+      return context.tr(
+          pl: 'STOP — wada na liście kontrolnej',
+          en: 'STOP — defect on checklist');
+    }
+    return verdictTitle(r.verdict, en: _en);
+  }
+
+  Widget _resultSection(RiggingResult r, ChecklistStatus s) {
+    final (color, icon) = s.verdict == ChecklistVerdict.rejected
+        ? (context.calcFail, Icons.dangerous)
+        : _look(r.verdict);
     final cap = r.capacityKg;
     final t = r.tension;
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Wynik', en: 'Result'),
       children: [
         KeyedSubtree(
           key: ValueKey('rig-verdict-${r.verdict.name}'),
           child: QuoteNotice(
+            adaptToDark: true,
             color: color,
             icon: icon,
-            text: '${verdictTitle(r.verdict, en: _en)}\n${_verdictDetail(r)}',
+            text: '${_calculationTitle(r, s)}\n${_verdictDetail(r)}',
           ),
         ),
         // Zawsze, jednoznacznie w obu jednostkach — „12,500” nie przejdzie
@@ -1295,6 +1352,7 @@ class _RiggingPageState extends State<_RiggingBody> {
         ],
         if (cap != null) ...[
           Readout(
+            adaptiveSurface: true,
             key: const ValueKey('rig-capacity'),
             label: context.tr(
                 pl: 'Nośność układu (w dół)',
@@ -1354,9 +1412,9 @@ class _RiggingPageState extends State<_RiggingBody> {
               key: const ValueKey('rig-tension'),
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: kBg,
+                color: context.calcBg,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: kBorder),
+                border: Border.all(color: context.calcBorder),
               ),
               child: Text(
                 context.tr(
@@ -1372,8 +1430,8 @@ class _RiggingPageState extends State<_RiggingBody> {
                         'per leg.'
                         '${t.perLegIfTwoCarryKg != null ? ' If only 2 legs carry: ≈ ${_kg(t.perLegIfTwoCarryKg!)}.' : ''}'
                         ' The verdict uses the mode factor table.'),
-                style: const TextStyle(
-                    fontSize: 12.5, color: kTextSec, height: 1.4),
+                style: TextStyle(
+                    fontSize: 12.5, color: context.calcTextSec, height: 1.4),
               ),
             ),
           ),
@@ -1396,10 +1454,10 @@ class _RiggingPageState extends State<_RiggingBody> {
   Widget _checkRow(RiggingCheck c) {
     final mark = _markOf(c);
     final color = switch (mark) {
-      CheckMark.ok => kPass,
-      CheckMark.defect => kFail,
-      CheckMark.na => kTextSec,
-      null => kBorder,
+      CheckMark.ok => context.calcPass,
+      CheckMark.defect => context.calcFail,
+      CheckMark.na => context.calcTextSec,
+      null => context.calcBorder,
     };
     String markLabel(CheckMark m) => switch (m) {
           CheckMark.ok => 'OK',
@@ -1412,7 +1470,7 @@ class _RiggingPageState extends State<_RiggingBody> {
       child: Container(
         padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
         decoration: BoxDecoration(
-          color: kBg,
+          color: context.calcBg,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(color: color.withValues(alpha: 0.6)),
         ),
@@ -1420,10 +1478,10 @@ class _RiggingPageState extends State<_RiggingBody> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(c.label(en: _en),
-                style: const TextStyle(
-                    fontSize: 13.5, color: kText, height: 1.35)),
+                style: TextStyle(
+                    fontSize: 13.5, color: context.calcText, height: 1.35)),
             Text(c.source,
-                style: const TextStyle(fontSize: 11.5, color: kTextMut)),
+                style: TextStyle(fontSize: 11.5, color: context.calcTextMut)),
             const SizedBox(height: 6),
             Wrap(
               spacing: 6,
@@ -1436,7 +1494,20 @@ class _RiggingPageState extends State<_RiggingBody> {
                 ])
                   ChoiceChip(
                     key: ValueKey('rig-check-${c.id}-${m.name}'),
-                    label: Text(markLabel(m)),
+                    selectedColor: m == CheckMark.defect
+                        ? Theme.of(context).colorScheme.errorContainer
+                        : null,
+                    checkmarkColor: m == CheckMark.defect
+                        ? Theme.of(context).colorScheme.onErrorContainer
+                        : null,
+                    label: Text(markLabel(m),
+                        style: m == CheckMark.defect && mark == m
+                            ? TextStyle(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onErrorContainer,
+                                fontWeight: FontWeight.w700)
+                            : null),
                     selected: mark == m,
                     onSelected: (_) => _tapMark(c, m),
                   ),
@@ -1450,12 +1521,17 @@ class _RiggingPageState extends State<_RiggingBody> {
 
   Widget _checklistSection(ChecklistStatus s) {
     final checks = riggingChecksFor(_sling);
+    final visible = checks.where((c) => !_onlyPending || _pending(c));
     final (Color color, IconData icon) = switch (s.verdict) {
-      ChecklistVerdict.complete => (kPass, Icons.check_circle_outline),
-      ChecklistVerdict.incomplete => (kWarn, Icons.pending_outlined),
-      ChecklistVerdict.rejected => (kFail, Icons.dangerous_outlined),
+      ChecklistVerdict.complete => (
+          context.calcPass,
+          Icons.check_circle_outline
+        ),
+      ChecklistVerdict.incomplete => (context.calcWarn, Icons.pending_outlined),
+      ChecklistVerdict.rejected => (context.calcFail, Icons.dangerous_outlined),
     };
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(
           pl: 'Lista kontrolna przed podniesieniem', en: 'Pre-lift checklist'),
       subtitle: context.tr(
@@ -1464,16 +1540,23 @@ class _RiggingPageState extends State<_RiggingBody> {
           en: 'Every item needs a mark — an unchecked item is not OK. The list '
               'is not saved: start over before every lift.'),
       children: [
+        InspectionFilter(
+            key: const ValueKey('rig-filter'),
+            total: checks.length,
+            pending: checks.where(_pending).length,
+            selected: _onlyPending,
+            onChanged: (v) => setState(() => _onlyPending = v)),
         for (final g in RiggingCheckGroup.values) ...[
-          if (checks.any((c) => c.group == g))
+          if (visible.any((c) => c.group == g))
             _label2(g.label(en: _en).toUpperCase()),
-          for (final c in checks)
+          for (final c in visible)
             if (c.group == g) _checkRow(c),
         ],
         const SizedBox(height: 4),
         KeyedSubtree(
           key: ValueKey('rig-checklist-${s.verdict.name}'),
           child: QuoteNotice(
+            adaptToDark: true,
             color: color,
             icon: icon,
             text: checklistVerdictText(s, en: _en),
@@ -1494,21 +1577,48 @@ class _RiggingPageState extends State<_RiggingBody> {
     );
   }
 
+  String _report(RiggingResult r, ChecklistStatus s) {
+    final ready = liftReadiness(r, s);
+    final checks = riggingChecksFor(_sling);
+    return [
+      readinessTitle(ready, en: _en),
+      checklistVerdictText(s, en: _en),
+      '',
+      '${slingTypeLabel(_sling, en: _en)} · ${hitchModeLabel(_mode, en: _en)}',
+      if (r.massKg != null)
+        '${context.tr(pl: 'Masa', en: 'Mass')} — ${massForCalcText(r.massKg!, en: _en)}',
+      if (r.betaDeg != null) 'β = ${degText(r.betaDeg!, en: _en)}',
+      if (r.wllKg != null) '${_requiredLabel(r, en: _en)} — ${_kg(r.wllKg!)}',
+      if (r.capacityKg != null)
+        '${context.tr(pl: 'Nośność układu', en: 'System capacity')} — ${_kg(r.capacityKg!)}',
+      '${context.tr(pl: 'Kalkulator', en: 'Calculator')} — ${_calculationTitle(r, s)}',
+      _verdictDetail(r),
+      '',
+      for (final c in checks.where(_pending))
+        '${_markOf(c) == CheckMark.defect ? context.tr(pl: 'WADA', en: 'DEFECT') : context.tr(pl: 'Sprawdź', en: 'Check')} — ${c.label(en: _en)}',
+      '',
+      context.tr(
+          pl: 'Wynik pomocniczy. Sprawdź etykietę, tabelę producenta i plan podnoszenia.',
+          en: 'For reference. Check the tag, manufacturer table and lifting plan.'),
+    ].join('\n');
+  }
+
   Widget _readiness(RiggingResult r, ChecklistStatus s) {
     final ready = liftReadiness(r, s);
     final (Color color, IconData icon) = switch (ready) {
-      LiftReadiness.go => (kPass, Icons.check_circle),
-      LiftReadiness.stop => (kFail, Icons.dangerous),
-      LiftReadiness.notReady => (kWarn, Icons.pending_outlined),
+      LiftReadiness.go => (context.calcPass, Icons.check_circle),
+      LiftReadiness.stop => (context.calcFail, Icons.dangerous),
+      LiftReadiness.notReady => (context.calcWarn, Icons.pending_outlined),
     };
     return KeyedSubtree(
       key: ValueKey('rig-ready-${ready.name}'),
       child: QuoteNotice(
+        adaptToDark: true,
         color: color,
         icon: icon,
         text: '${readinessTitle(ready, en: _en)}\n'
             '${context.tr(pl: 'Kalkulator', en: 'Calculator')}: '
-            '${verdictTitle(r.verdict, en: _en)}\n'
+            '${_calculationTitle(r, s)}\n'
             '${checklistVerdictText(s, en: _en)}',
       ),
     );
@@ -1520,10 +1630,11 @@ class _RiggingPageState extends State<_RiggingBody> {
     Widget item(RiggingSource s) => Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Text('• ${s.label(en: _en)}',
-              style:
-                  const TextStyle(fontSize: 12, color: kTextSec, height: 1.4)),
+              style: TextStyle(
+                  fontSize: 12, color: context.calcTextSec, height: 1.4)),
         );
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('rig-sources'),
       title: context.tr(pl: 'Źródła', en: 'Sources'),
       children: [
@@ -1543,6 +1654,7 @@ class _RiggingPageState extends State<_RiggingBody> {
 
   Widget _disclaimer() {
     return QuoteNotice(
+      adaptToDark: true,
       key: const ValueKey('rig-disclaimer'),
       text: context.tr(
           pl: 'Kalkulator nie zastępuje planu podnoszenia, osoby kierującej '
@@ -1574,21 +1686,23 @@ class _AngleDiagram extends StatelessWidget {
     required this.en,
   });
 
-  Widget _legend(String symbol, String text) => Row(
+  Widget _legend(BuildContext context, String symbol, String text) => Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
             width: 22,
             child: Text(symbol,
                 style: TextStyle(
-                    fontSize: 15, fontWeight: FontWeight.w800, color: kArc)),
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: context.calcArc)),
           ),
           Expanded(
             child: Text(text,
                 style: TextStyle(
                     fontSize: 12.5,
                     height: 1.35,
-                    color: kText,
+                    color: context.calcText,
                     fontWeight: FontWeight.w600)),
           ),
         ],
@@ -1609,20 +1723,27 @@ class _AngleDiagram extends StatelessWidget {
             height: 120,
             width: double.infinity,
             child: CustomPaint(
-              painter: _AnglePainter(betaDeg: betaDeg, kind: kind),
+              painter: _AnglePainter(
+                  betaDeg: betaDeg,
+                  kind: kind,
+                  ink: context.calcText,
+                  muted: context.calcTextMut,
+                  load: context.calcBorder,
+                  arc: context.calcArc),
             ),
           ),
         ),
         const SizedBox(height: 6),
         switch (kind) {
-          AngleKind.fromVertical => _legend(
-              'β', en ? 'From vertical at the hook' : 'Od pionu przy haku'),
+          AngleKind.fromVertical => _legend(context, 'β',
+              en ? 'From vertical at the hook' : 'Od pionu przy haku'),
           AngleKind.included => _legend(
+              context,
               'α',
               en
                   ? 'Between opposite legs at the hook, α = 2β'
                   : 'Między przeciwległymi cięgnami przy haku, α = 2β'),
-          AngleKind.fromHorizontal => _legend('θ',
+          AngleKind.fromHorizontal => _legend(context, 'θ',
               en ? 'From horizontal at the load' : 'Od poziomu przy ładunku'),
         },
       ],
@@ -1634,7 +1755,14 @@ class _AnglePainter extends CustomPainter {
   final double betaDeg;
   final AngleKind kind;
 
-  _AnglePainter({required this.betaDeg, required this.kind});
+  final Color ink, muted, load, arc;
+  _AnglePainter(
+      {required this.betaDeg,
+      required this.kind,
+      required this.ink,
+      required this.muted,
+      required this.load,
+      required this.arc});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1655,11 +1783,11 @@ class _AnglePainter extends CustomPainter {
       RRect.fromRectAndRadius(
           Rect.fromLTRB(left.dx - 10, top + h, right.dx + 10, top + h + 14),
           const Radius.circular(3)),
-      Paint()..color = kBorder,
+      Paint()..color = load,
     );
     // Pion (przerywany).
     final dash = Paint()
-      ..color = kTextMut
+      ..color = muted
       ..strokeWidth = 1.2;
     for (var y = top; y < top + h; y += 8) {
       canvas.drawLine(
@@ -1667,12 +1795,12 @@ class _AnglePainter extends CustomPainter {
     }
     // Cięgna i hak.
     final leg = Paint()
-      ..color = kText
+      ..color = ink
       ..strokeWidth = 2.5
       ..strokeCap = StrokeCap.round;
     canvas.drawLine(hook, left, leg);
     canvas.drawLine(hook, right, leg);
-    canvas.drawCircle(hook, 4.5, Paint()..color = kTextSec);
+    canvas.drawCircle(hook, 4.5, Paint()..color = muted);
 
     final (vertex, start, sweep, radius, symbol) = switch (kind) {
       AngleKind.fromVertical => (
@@ -1707,14 +1835,14 @@ class _AnglePainter extends CustomPainter {
         false,
         Paint()
           ..style = PaintingStyle.stroke
-          ..color = kArc
+          ..color = arc
           ..strokeWidth = 3);
     final label = TextPainter(
       text: TextSpan(
           text: symbol,
-          style: const TextStyle(
+          style: TextStyle(
               fontFamily: kWorkshopFontFamily,
-              color: kArc,
+              color: arc,
               fontSize: 14,
               fontWeight: FontWeight.w800)),
       textDirection: TextDirection.ltr,
@@ -1734,5 +1862,10 @@ class _AnglePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_AnglePainter old) =>
-      old.betaDeg != betaDeg || old.kind != kind;
+      old.betaDeg != betaDeg ||
+      old.kind != kind ||
+      old.ink != ink ||
+      old.muted != muted ||
+      old.load != load ||
+      old.arc != arc;
 }

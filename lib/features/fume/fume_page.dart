@@ -11,6 +11,8 @@
 // (bez listy kontrolnej) w SharedPreferences.
 
 import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/workshop_calculation.dart';
+import '../../widgets/inspection_filter.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -83,6 +85,8 @@ class _FumePageState extends State<_FumeBody> {
   FumeHoodShape _shape = FumeHoodShape.round;
   bool _flanged = false;
   final Map<String, FumeCheckState> _checks = {};
+  bool _onlyOpen = false;
+  bool _recheck = false;
 
   /// Zapis był uszkodzony — pokazujemy informację.
   bool _corrupt = false;
@@ -208,7 +212,15 @@ class _FumePageState extends State<_FumeBody> {
   void _changed(VoidCallback f) {
     if (!widget.session.isCurrent) return;
     _touched = true;
-    setState(f);
+    final previous = (_process, _material, _lev, _rpe);
+    setState(() {
+      f();
+      if (previous != (_process, _material, _lev, _rpe) &&
+          _checks.values.any((v) => v != FumeCheckState.open)) {
+        _checks.clear();
+        _recheck = true;
+      }
+    });
     unawaited(_saveSettings());
   }
 
@@ -301,10 +313,16 @@ class _FumePageState extends State<_FumeBody> {
 
     return Scaffold(
       appBar: workshopAppBar(context,
+          actions: [
+            CalculationReportButton(
+                session: widget.session,
+                reportBuilder: () => _report(assessment))
+          ],
           title: Text(context.tr(
               pl: 'Dymy spawalnicze i odciąg',
               en: 'Welding fume and extraction'))),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         key: const ValueKey('fume-list'),
         controller: _scroll,
         padding: EdgeInsets.fromLTRB(
@@ -330,7 +348,8 @@ class _FumePageState extends State<_FumeBody> {
           KeyedSubtree(
             key: const ValueKey('fume-intro'),
             child: QuoteNotice(
-              color: kFail,
+              adaptToDark: true,
+              color: context.calcFail,
               icon: Icons.warning_amber_outlined,
               text: context.tr(
                   pl: 'Dym spawalniczy — także ze stali węglowej — jest '
@@ -347,6 +366,7 @@ class _FumePageState extends State<_FumeBody> {
           ),
           if (_saveFailed) ...[
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('fume-save-failed'),
               text: context.tr(
                   pl: 'Ustawienia nie zostały zapisane. Bieżąca ocena używa danych widocznych na ekranie.',
@@ -360,6 +380,7 @@ class _FumePageState extends State<_FumeBody> {
           ],
           if (_readFailed) ...[
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('fume-read-failed'),
               text: context.tr(
                   pl: 'Nie udało się odczytać ustawień. Zapis jest wstrzymany do ponownego odczytu.',
@@ -375,7 +396,8 @@ class _FumePageState extends State<_FumeBody> {
             KeyedSubtree(
               key: const ValueKey('fume-store-corrupt'),
               child: QuoteNotice(
-                color: kWarn,
+                adaptToDark: true,
+                color: context.calcWarn,
                 icon: Icons.restore,
                 text: context.tr(
                     pl: 'Zapisane dane były uszkodzone — przywrócono wartości '
@@ -398,11 +420,14 @@ class _FumePageState extends State<_FumeBody> {
     );
   }
 
-  Widget _caption(String text, {Key? key, Color color = kTextMut}) => Padding(
+  Widget _caption(String text, {Key? key, Color? color}) => Padding(
         key: key,
         padding: const EdgeInsets.only(top: 8),
         child: Text(text,
-            style: TextStyle(fontSize: 12, color: color, height: 1.35)),
+            style: TextStyle(
+                fontSize: 12,
+                color: color ?? context.calcTextMut,
+                height: 1.35)),
       );
 
   Widget _chip(String key, String label, bool selected, VoidCallback onTap) =>
@@ -437,10 +462,10 @@ class _FumePageState extends State<_FumeBody> {
       );
 
   Color _levelColor(FumeLevel l) => switch (l) {
-        FumeLevel.ok => kPass,
-        FumeLevel.caution => kWarn,
-        FumeLevel.stop => kFail,
-        FumeLevel.incomplete => kTextSec,
+        FumeLevel.ok => context.calcPass,
+        FumeLevel.caution => context.calcWarn,
+        FumeLevel.stop => context.calcFail,
+        FumeLevel.incomplete => context.calcTextSec,
       };
 
   IconData _levelIcon(FumeLevel l) => switch (l) {
@@ -454,11 +479,12 @@ class _FumePageState extends State<_FumeBody> {
 
   Widget _materialSection() {
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('fume-material-section'),
       title: context.tr(pl: 'Materiał i proces', en: 'Material and process'),
       children: [
         Text(context.tr(pl: 'Materiał', en: 'Material'),
-            style: const TextStyle(fontSize: 13, color: kTextSec)),
+            style: TextStyle(fontSize: 13, color: context.calcTextSec)),
         const SizedBox(height: 6),
         Wrap(spacing: 6, runSpacing: 6, children: [
           for (final m in FumeMaterial.values)
@@ -467,7 +493,7 @@ class _FumePageState extends State<_FumeBody> {
         ]),
         const SizedBox(height: 12),
         Text(context.tr(pl: 'Proces', en: 'Process'),
-            style: const TextStyle(fontSize: 13, color: kTextSec)),
+            style: TextStyle(fontSize: 13, color: context.calcTextSec)),
         const SizedBox(height: 6),
         Wrap(spacing: 6, runSpacing: 6, children: [
           for (final p in FumeProcess.values)
@@ -496,7 +522,8 @@ class _FumePageState extends State<_FumeBody> {
       children.add(KeyedSubtree(
         key: const ValueKey('fume-hazards-prompt'),
         child: QuoteNotice(
-          color: kTextSec,
+          adaptToDark: true,
+          color: context.calcTextSec,
           icon: Icons.edit_outlined,
           text: context.tr(
               pl: 'Wybierz materiał i proces — pokażę, co jest w dymie, '
@@ -522,20 +549,21 @@ class _FumePageState extends State<_FumeBody> {
                   style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w800,
-                      color: h.emphasised ? kFail : kText)),
+                      color:
+                          h.emphasised ? context.calcFail : context.calcText)),
               const SizedBox(height: 4),
               Text(a.effect(en: _en),
-                  style: const TextStyle(
-                      fontSize: 13, color: kTextSec, height: 1.4)),
+                  style: TextStyle(
+                      fontSize: 13, color: context.calcTextSec, height: 1.4)),
               const SizedBox(height: 4),
               CopyOnLongPress(
                 value: _ndsText(a),
                 label: a.title(en: _en),
                 child: Text(_ndsText(a),
                     key: ValueKey('fume-nds-${a.name}'),
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 12.5,
-                        color: kText,
+                        color: context.calcText,
                         fontWeight: FontWeight.w600,
                         height: 1.35)),
               ),
@@ -548,7 +576,8 @@ class _FumePageState extends State<_FumeBody> {
         children.add(KeyedSubtree(
           key: const ValueKey('fume-crvi-note'),
           child: QuoteNotice(
-            color: kWarn,
+            adaptToDark: true,
+            color: context.calcWarn,
             icon: Icons.history_edu_outlined,
             text: context.tr(pl: kFumeCrViNotePl, en: kFumeCrViNoteEn),
           ),
@@ -564,6 +593,7 @@ class _FumePageState extends State<_FumeBody> {
       }
     }
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('fume-hazards'),
       title: context.tr(pl: 'Co jest w dymie', en: 'What is in the fume'),
       subtitle: context.tr(pl: kFumeNdsLegalPl, en: kFumeNdsLegalEn),
@@ -614,7 +644,8 @@ class _FumePageState extends State<_FumeBody> {
       children.add(KeyedSubtree(
         key: const ValueKey('fume-lev-absent-notice'),
         child: QuoteNotice(
-          color: kFail,
+          adaptToDark: true,
+          color: context.calcFail,
           icon: Icons.block,
           text: context.tr(
               pl: 'Bez odciągu u źródła ocena nie będzie zielona. HSE (2019): '
@@ -636,6 +667,7 @@ class _FumePageState extends State<_FumeBody> {
       children.addAll(_calculator(r));
     }
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('fume-lev-section'),
       title: context.tr(pl: 'Odciąg u źródła', en: 'Extraction at source'),
       subtitle: context.tr(
@@ -812,13 +844,12 @@ class _FumePageState extends State<_FumeBody> {
                 pl: 'Prędkość podniesiona do minimum dla tego procesu.',
                 en: 'Velocity raised to the minimum for this process.'),
             key: const ValueKey('fume-vel-raised'),
-            color: kWarn),
+            color: context.calcWarn),
       const SizedBox(height: 12),
       _field(
         _distance,
         context.tr(
-            pl: 'Odległość ssawki od łuku X',
-            en: 'Hood-to-arc distance X'),
+            pl: 'Odległość ssawki od łuku X', en: 'Hood-to-arc distance X'),
         key: const ValueKey('fume-distance'),
         unit: lu,
         helper: context.tr(
@@ -834,7 +865,8 @@ class _FumePageState extends State<_FumeBody> {
       out.add(KeyedSubtree(
         key: const ValueKey('fume-capture-prompt'),
         child: QuoteNotice(
-          color: kTextSec,
+          adaptToDark: true,
+          color: context.calcTextSec,
           icon: Icons.edit_outlined,
           text: context.tr(
               pl: 'Podaj wymiar otworu, prędkość, wydajność i odległość '
@@ -858,7 +890,8 @@ class _FumePageState extends State<_FumeBody> {
       out.add(KeyedSubtree(
         key: const ValueKey('fume-distance-problem'),
         child: QuoteNotice(
-          color: far ? kFail : kWarn,
+          adaptToDark: true,
+          color: far ? context.calcFail : context.calcWarn,
           icon: far ? Icons.block : Icons.edit_outlined,
           text: far
               ? context.tr(
@@ -878,7 +911,8 @@ class _FumePageState extends State<_FumeBody> {
       out.add(KeyedSubtree(
         key: const ValueKey('fume-slot'),
         child: QuoteNotice(
-          color: kWarn,
+          adaptToDark: true,
+          color: context.calcWarn,
           icon: Icons.warning_amber_outlined,
           text: context.tr(
               pl: 'Otwór to szczelina (krótszy bok mniej niż '
@@ -899,7 +933,8 @@ class _FumePageState extends State<_FumeBody> {
         out.add(KeyedSubtree(
           key: const ValueKey('fume-flow-too-low'),
           child: QuoteNotice(
-            color: kFail,
+            adaptToDark: true,
+            color: context.calcFail,
             icon: Icons.block,
             text: context.tr(
                 pl: 'Wydajność za mała — nawet tuż przy ssawce prędkość nie '
@@ -912,6 +947,7 @@ class _FumePageState extends State<_FumeBody> {
         ));
       } else {
         out.add(Readout(
+          adaptiveSurface: true,
           key: const ValueKey('fume-reach'),
           label: context.tr(
               pl: 'Ssawka najdalej od łuku', en: 'Hood at most from the arc'),
@@ -926,7 +962,8 @@ class _FumePageState extends State<_FumeBody> {
           out.add(KeyedSubtree(
             key: const ValueKey('fume-out-of-range'),
             child: QuoteNotice(
-              color: kWarn,
+              adaptToDark: true,
+              color: context.calcWarn,
               icon: Icons.warning_amber_outlined,
               text: context.tr(
                   pl: 'Poza zakresem równania — przyjmij bliżej. Równanie '
@@ -943,7 +980,8 @@ class _FumePageState extends State<_FumeBody> {
           out.add(KeyedSubtree(
             key: const ValueKey('fume-capture-howto'),
             child: QuoteNotice(
-              color: kTextSec,
+              adaptToDark: true,
+              color: context.calcTextSec,
               icon: Icons.info_outline,
               text: context.tr(
                   pl: 'Trzymaj ssawkę nie dalej niż ${r.safeReachCm} cm od '
@@ -970,7 +1008,8 @@ class _FumePageState extends State<_FumeBody> {
           out.add(KeyedSubtree(
             key: const ValueKey('fume-distance-needed'),
             child: QuoteNotice(
-              color: kWarn,
+              adaptToDark: true,
+              color: context.calcWarn,
               icon: Icons.straighten,
               text: context.tr(
                   pl: 'Podaj odległość ssawki od łuku (pole X) — sam zasięg '
@@ -1014,7 +1053,7 @@ class _FumePageState extends State<_FumeBody> {
                     '$limitCm cm) — move the hood closer; the airflow '
                     'needed is only an estimate.'),
             key: const ValueKey('fume-distance-out-of-range'),
-            color: kWarn));
+            color: context.calcWarn));
       }
       final ok = r.flowSufficient;
       if (ok != null) {
@@ -1023,6 +1062,7 @@ class _FumePageState extends State<_FumeBody> {
         out.add(KeyedSubtree(
           key: const ValueKey('fume-capture-verdict'),
           child: QuoteNotice(
+            adaptToDark: true,
             color: _levelColor(level),
             icon: _levelIcon(level),
             text: ok
@@ -1051,7 +1091,8 @@ class _FumePageState extends State<_FumeBody> {
       out.add(KeyedSubtree(
         key: const ValueKey('fume-shield-note'),
         child: QuoteNotice(
-          color: r.shieldDraughtRisk ? kFail : kWarn,
+          adaptToDark: true,
+          color: r.shieldDraughtRisk ? context.calcFail : context.calcWarn,
           icon: Icons.air,
           text: r.shieldDraughtRisk
               ? context.tr(
@@ -1105,8 +1146,8 @@ class _FumePageState extends State<_FumeBody> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Text('${i + 1}. ${_en ? en : pl}',
-                    style: const TextStyle(
-                        fontSize: 13, color: kTextSec, height: 1.4)),
+                    style: TextStyle(
+                        fontSize: 13, color: context.calcTextSec, height: 1.4)),
               ),
           ],
         ),
@@ -1152,11 +1193,12 @@ class _FumePageState extends State<_FumeBody> {
       children.add(KeyedSubtree(
         key: const ValueKey('fume-rpe-min'),
         child: QuoteNotice(
+          adaptToDark: true,
           color: meets == null
-              ? kTextSec
+              ? context.calcTextSec
               : meets
-                  ? kPass
-                  : kFail,
+                  ? context.calcPass
+                  : context.calcFail,
           icon: meets == null
               ? Icons.masks_outlined
               : meets
@@ -1188,7 +1230,7 @@ class _FumePageState extends State<_FumeBody> {
                   'TH1 only 5 and bars it against carcinogens — not enough '
                   'for welding.'),
           key: const ValueKey('fume-low-rpe-note'),
-          color: kWarn));
+          color: context.calcWarn));
     }
     if (_rpe?.tightFitting ?? false) {
       children.add(Padding(
@@ -1198,8 +1240,10 @@ class _FumePageState extends State<_FumeBody> {
                 pl: 'Czas w masce bez przerwy dłuższy niż 1 h?',
                 en: 'More than 1 h in the mask without a break?'),
             key: const ValueKey('fume-wear-question'),
-            style: const TextStyle(
-                fontSize: 13.5, fontWeight: FontWeight.w700, color: kText)),
+            style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: context.calcText)),
       ));
       children.add(Wrap(spacing: 6, runSpacing: 6, children: [
         _chip(
@@ -1218,7 +1262,8 @@ class _FumePageState extends State<_FumeBody> {
         children.add(KeyedSubtree(
           key: const ValueKey('fume-wear-long-notice'),
           child: QuoteNotice(
-            color: kWarn,
+            adaptToDark: true,
+            color: context.calcWarn,
             icon: Icons.timer_outlined,
             text: context.tr(
                 pl: 'HSE: FFP3 / półmaska P3 — do ok. godziny pracy. Na '
@@ -1245,7 +1290,8 @@ class _FumePageState extends State<_FumeBody> {
       children.add(KeyedSubtree(
         key: const ValueKey('fume-gas-note'),
         child: QuoteNotice(
-          color: kWarn,
+          adaptToDark: true,
+          color: context.calcWarn,
           icon: Icons.cloud_outlined,
           text: context.tr(
               pl: 'Ozon, tlenki azotu, CO i opary z powłok to gazy — filtry '
@@ -1267,6 +1313,7 @@ class _FumePageState extends State<_FumeBody> {
     children.add(_caption(context.tr(pl: kFumeApfNotePl, en: kFumeApfNoteEn),
         key: const ValueKey('fume-apf-note')));
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('fume-rpe-section'),
       title: context.tr(
           pl: 'Ochrona dróg oddechowych', en: 'Respiratory protection'),
@@ -1278,11 +1325,11 @@ class _FumePageState extends State<_FumeBody> {
   }
 
   Widget _apfTable() {
-    TextStyle head = const TextStyle(
-        fontSize: 12, fontWeight: FontWeight.w800, color: kTextSec);
-    TextStyle cell = const TextStyle(
+    TextStyle head = TextStyle(
+        fontSize: 12, fontWeight: FontWeight.w800, color: context.calcTextSec);
+    TextStyle cell = TextStyle(
         fontSize: 13,
-        color: kText,
+        color: context.calcText,
         fontFeatures: [FontFeature.tabularFigures()]);
     Widget row(String a, String b, String c, TextStyle s, {Key? key}) =>
         Padding(
@@ -1327,6 +1374,7 @@ class _FumePageState extends State<_FumeBody> {
     final s = fumeCheckState(c, _checks, _checkCtx);
     setState(() {
       _touched = true;
+      _recheck = false;
       _checks[c.id] =
           s == FumeCheckState.done ? FumeCheckState.open : FumeCheckState.done;
     });
@@ -1349,6 +1397,13 @@ class _FumePageState extends State<_FumeBody> {
     final open = fumeOpenChecks(_checks, ctx).length;
     final total = kFumeChecks.length;
     final children = <Widget>[
+      if (_recheck && open > 0)
+        QuoteNotice(
+            adaptToDark: true,
+            key: const ValueKey('fume-recheck'),
+            text: context.tr(
+                pl: 'Zmieniono warunki pracy. Sprawdź listę ponownie.',
+                en: 'Work conditions changed. Review the checklist again.')),
       Text(
         context.tr(
             pl: 'Otwarte: $open z $total. Niezaznaczony punkt to NIE „OK”. '
@@ -1358,20 +1413,31 @@ class _FumePageState extends State<_FumeBody> {
         key: const ValueKey('fume-check-count'),
         style: TextStyle(
             fontSize: 12.5,
-            color: open == 0 ? kPass : kWarn,
+            color: open == 0 ? context.calcPass : context.calcWarn,
             fontWeight: FontWeight.w700,
             height: 1.35),
       ),
       const SizedBox(height: 10),
+      InspectionFilter(
+          key: const ValueKey('fume-filter'),
+          total: total,
+          pending: open,
+          selected: _onlyOpen,
+          onChanged: (v) => setState(() => _onlyOpen = v)),
     ];
     for (final g in FumeCheckGroup.values) {
+      final rows = fumeChecksIn(g).where((c) =>
+          !_onlyOpen || fumeCheckState(c, _checks, ctx) == FumeCheckState.open);
+      if (rows.isEmpty) continue;
       children.add(Padding(
         padding: const EdgeInsets.only(top: 6, bottom: 6),
         child: Text(g.label(en: _en),
-            style: const TextStyle(
-                fontSize: 13.5, fontWeight: FontWeight.w800, color: kText)),
+            style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w800,
+                color: context.calcText)),
       ));
-      for (final c in fumeChecksIn(g)) {
+      for (final c in rows) {
         final s = fumeCheckState(c, _checks, ctx);
         final block = c.naAllowed ? fumeNaBlock(c, ctx) : null;
         children.add(_FumeCheckTile(
@@ -1386,6 +1452,7 @@ class _FumePageState extends State<_FumeBody> {
       }
     }
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('fume-checklist'),
       title: context.tr(
           pl: 'Lista kontrolna stanowiska', en: 'Workplace checklist'),
@@ -1477,7 +1544,7 @@ class _FumePageState extends State<_FumeBody> {
             en: 'Checklist: ${a.openChecks.length} items open.'),
       };
 
-  Widget _verdictSection(FumeAssessment a) {
+  (String, String) _outcome(FumeAssessment a) {
     final level = a.level;
     final title = switch (level) {
       FumeLevel.ok => context.tr(pl: 'OK', en: 'OK'),
@@ -1507,8 +1574,60 @@ class _FumePageState extends State<_FumeBody> {
           pl: 'Brak danych to nie „OK” — uzupełnij.',
           en: 'Missing data is not “OK” — fill it in.'),
     };
+    return (title, summary);
+  }
+
+  String _report(FumeAssessment a) {
+    final (title, summary) = _outcome(a);
+    final setup = [
+      _material?.label(en: _en),
+      _process?.label(en: _en),
+      _rpe?.label(en: _en)
+    ].whereType<String>();
+    final open = fumeOpenChecks(_checks, _checkCtx);
+    final cap = _lev == FumeLevStatus.present
+        ? computeFumeCapture(_captureInput)
+        : null;
+    final need = cap?.requiredFlowDisplay(_flowUnit);
+    return [
+      '${context.tr(pl: 'Ocena stanowiska', en: 'Workplace assessment')} — $title',
+      if (setup.isNotEmpty) setup.join(' · '),
+      if (_lev != null)
+        '${context.tr(pl: 'Odciąg', en: 'Extraction')} — ${_lev == FumeLevStatus.present ? context.tr(pl: 'jest', en: 'present') : context.tr(pl: 'brak', en: 'absent')}',
+      if (_lev == FumeLevStatus.present) ...[
+        if (_flow.text.isNotEmpty) 'Q = ${_flow.text} ${_flowUnit.symbol}',
+        if (_shape == FumeHoodShape.round && _diameter.text.isNotEmpty)
+          'Ø ${_diameter.text} ${_lengthUnit.symbol}',
+        if (_shape != FumeHoodShape.round &&
+            _width.text.isNotEmpty &&
+            _height.text.isNotEmpty)
+          '${_width.text} × ${_height.text} ${_lengthUnit.symbol}',
+        if (cap?.distanceWithinValidity == true && need != null)
+          '${context.tr(pl: 'Obliczony wymagany przepływ', en: 'Calculated flow required')} ≥ $need ${_flowUnit.symbol}',
+        if (_distance.text.isNotEmpty)
+          '${context.tr(pl: 'Odległość', en: 'Distance')} — ${_distance.text} ${_lengthUnit.symbol}',
+      ],
+      '',
+      summary,
+      for (final reason in a.reasons) '• ${_reasonText(reason, a)}',
+      '',
+      context.tr(
+          pl: 'Pozostało do sprawdzenia (${open.length})',
+          en: 'Still to check (${open.length})'),
+      for (final c in open) '• ${c.label(en: _en)}',
+      '',
+      context.tr(
+          pl: 'Obliczenia orientacyjne. Skuteczność odciągu potwierdź pomiarem na stanowisku.',
+          en: 'Estimates only. Verify extraction with measurements at the workplace.'),
+    ].join('\n');
+  }
+
+  Widget _verdictSection(FumeAssessment a) {
+    final level = a.level;
+    final (title, summary) = _outcome(a);
     final color = _levelColor(level);
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('fume-verdict'),
       title: context.tr(pl: 'Ocena stanowiska', en: 'Workplace assessment'),
       children: [
@@ -1525,7 +1644,8 @@ class _FumePageState extends State<_FumeBody> {
         const SizedBox(height: 6),
         Text(summary,
             key: const ValueKey('fume-verdict-summary'),
-            style: const TextStyle(fontSize: 13, color: kTextSec, height: 1.4)),
+            style: TextStyle(
+                fontSize: 13, color: context.calcTextSec, height: 1.4)),
         const SizedBox(height: 8),
         for (final r in a.reasons)
           Padding(
@@ -1539,8 +1659,8 @@ class _FumePageState extends State<_FumeBody> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(_reasonText(r, a),
-                      style: const TextStyle(
-                          fontSize: 13, color: kText, height: 1.35)),
+                      style: TextStyle(
+                          fontSize: 13, color: context.calcText, height: 1.35)),
                 ),
               ],
             ),
@@ -1558,18 +1678,21 @@ class _FumePageState extends State<_FumeBody> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(title,
-                style: const TextStyle(
-                    fontSize: 14, fontWeight: FontWeight.w800, color: kText)),
+                style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: context.calcText)),
             const SizedBox(height: 4),
             Text(body,
-                style: const TextStyle(
-                    fontSize: 13, color: kTextSec, height: 1.4)),
+                style: TextStyle(
+                    fontSize: 13, color: context.calcTextSec, height: 1.4)),
           ],
         ),
       );
 
   Widget _notesSection() {
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('fume-notes'),
       title: context.tr(pl: 'Ważne', en: 'Important'),
       children: [
@@ -1617,6 +1740,7 @@ class _FumePageState extends State<_FumeBody> {
 
   Widget _sourcesSection() {
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('fume-sources'),
       title: context.tr(pl: 'Źródła', en: 'Sources'),
       subtitle: context.tr(
@@ -1630,8 +1754,8 @@ class _FumePageState extends State<_FumeBody> {
             key: ValueKey('fume-source-$i'),
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(s.label(en: _en),
-                style: const TextStyle(
-                    fontSize: 12, color: kTextSec, height: 1.4)),
+                style: TextStyle(
+                    fontSize: 12, color: context.calcTextSec, height: 1.4)),
           ),
       ],
     );
@@ -1647,16 +1771,17 @@ class _FumePageState extends State<_FumeBody> {
             children: [
               Expanded(
                   child: Text(k,
-                      style: const TextStyle(fontSize: 13.5, color: kTextSec))),
+                      style: TextStyle(
+                          fontSize: 13.5, color: context.calcTextSec))),
               const SizedBox(width: 8),
               Flexible(
                 child: Text(v,
                     key: valueKey == null ? null : ValueKey(valueKey),
                     textAlign: TextAlign.right,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: kText,
+                        color: context.calcText,
                         fontFeatures: [FontFeature.tabularFigures()])),
               ),
             ],
@@ -1692,15 +1817,15 @@ class _FumeCheckTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final borderColor = checked
-        ? kPass.withValues(alpha: 0.6)
+        ? context.calcPass.withValues(alpha: 0.6)
         : na
-            ? kTextMut.withValues(alpha: 0.5)
-            : kBorder;
+            ? context.calcTextMut.withValues(alpha: 0.5)
+            : context.calcBorder;
     final hint = na ? check.naHint(en: en) : naBlockedReason;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
-        color: kBg,
+        color: context.calcBg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
           side: BorderSide(color: borderColor),
@@ -1725,10 +1850,10 @@ class _FumeCheckTile extends StatelessWidget {
                               : Icons.check_box_outline_blank,
                       size: 30,
                       color: checked
-                          ? kPass
+                          ? context.calcPass
                           : na
-                              ? kTextSec
-                              : kTextMut,
+                              ? context.calcTextSec
+                              : context.calcTextMut,
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -1740,7 +1865,9 @@ class _FumeCheckTile extends StatelessWidget {
                             style: TextStyle(
                               fontSize: 14,
                               height: 1.35,
-                              color: checked || na ? kTextSec : kText,
+                              color: checked || na
+                                  ? context.calcTextSec
+                                  : context.calcText,
                               decoration:
                                   na ? TextDecoration.lineThrough : null,
                             ),
@@ -1749,15 +1876,16 @@ class _FumeCheckTile extends StatelessWidget {
                             Padding(
                               padding: const EdgeInsets.only(top: 3),
                               child: Text(hint,
-                                  style: const TextStyle(
-                                      fontSize: 12, color: kTextSec)),
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      color: context.calcTextSec)),
                             ),
                           Padding(
                             padding: const EdgeInsets.only(top: 3),
                             child: Text(
                               check.source,
-                              style: const TextStyle(
-                                  fontSize: 11.5, color: kTextMut),
+                              style: TextStyle(
+                                  fontSize: 11.5, color: context.calcTextMut),
                             ),
                           ),
                         ],
@@ -1769,10 +1897,10 @@ class _FumeCheckTile extends StatelessWidget {
                         style: TextButton.styleFrom(
                           minimumSize: const Size(kMinTapTarget, kMinTapTarget),
                           foregroundColor: naBlockedReason != null
-                              ? kTextMut.withValues(alpha: 0.6)
+                              ? context.calcTextMut.withValues(alpha: 0.6)
                               : na
                                   ? kArc
-                                  : kTextSec,
+                                  : context.calcTextSec,
                         ),
                         // Zablokowane „n/d” nadal przejmuje dotknięcie
                         // (wyłączony przycisk przepuściłby je do wiersza

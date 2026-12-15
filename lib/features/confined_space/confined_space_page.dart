@@ -7,6 +7,7 @@
 // Uszkodzony zapis nie znika po cichu: baner + kopia surowego tekstu.
 
 import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/workshop_calculation.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -84,7 +85,6 @@ class _ConfinedSpaceBody extends StatefulWidget {
 enum _ItemAction { duplicate, delete }
 
 class _ConfinedSpacePageState extends State<_ConfinedSpaceBody> {
-
   List<ConfinedSpaceRecord>? _items;
   bool _loadFailed = false;
 
@@ -303,21 +303,25 @@ class _ConfinedSpacePageState extends State<_ConfinedSpaceBody> {
     final items = _items;
     final damage = _damage;
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(context.tr(
             pl: 'Przestrzeń zamknięta: wejście i spawanie',
             en: 'Confined space: entry and welding')),
       ),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         key: const ValueKey('cs-list'),
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
           if (items != null && items.length >= ConfinedSpaceStore.warnAt)
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('cs-store-warn'),
-              color:
-                  items.length >= ConfinedSpaceStore.maxEntries ? kFail : kWarn,
+              color: items.length >= ConfinedSpaceStore.maxEntries
+                  ? context.calcFail
+                  : context.calcWarn,
               icon: Icons.inventory_2_outlined,
               text: context.tr(
                 pl: 'Historia: ${items.length}/${ConfinedSpaceStore.maxEntries} '
@@ -330,8 +334,9 @@ class _ConfinedSpacePageState extends State<_ConfinedSpaceBody> {
             ),
           if (damage != null)
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('cs-load-damaged'),
-              color: kFail,
+              color: context.calcFail,
               icon: Icons.report_gmailerrorred_outlined,
               text: damage.readFailed
                   ? context.tr(
@@ -364,10 +369,12 @@ class _ConfinedSpacePageState extends State<_ConfinedSpaceBody> {
                                   'A raw copy is kept on the phone.'),
             ),
           QuoteNotice(
+            adaptToDark: true,
             icon: Icons.gavel_outlined,
             text: confinedSpacePermitSummary(en: en),
           ),
           QuoteSection(
+            adaptToDark: true,
             title: context.tr(pl: 'Nowe wejście', en: 'New entry'),
             subtitle: context.tr(
               pl: 'Lista przed wejściem, pomiary O₂, gazów palnych, CO i H₂S '
@@ -410,12 +417,15 @@ class _ConfinedSpacePageState extends State<_ConfinedSpaceBody> {
           ExpansionTile(
             key: const ValueKey('cs-permit-rules'),
             leading: const Icon(Icons.gavel_outlined),
-            title: Text(context.tr(pl: 'Wymagania i podstawa prawna', en: 'Requirements and legal basis')),
+            title: Text(context.tr(
+                pl: 'Wymagania i podstawa prawna',
+                en: 'Requirements and legal basis')),
             expandedCrossAxisAlignment: CrossAxisAlignment.start,
             childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             children: [Text(confinedSpaceDisclaimer(en: en))],
           ),
           QuoteSection(
+            adaptToDark: true,
             title: context.tr(
                 pl: 'Historia (${items?.length ?? 0})',
                 en: 'History (${items?.length ?? 0})'),
@@ -435,7 +445,7 @@ class _ConfinedSpacePageState extends State<_ConfinedSpaceBody> {
                           pl: 'Brak zapisanych protokołów.',
                           en: 'No saved records yet.'),
                   key: const ValueKey('cs-empty'),
-                  style: const TextStyle(color: kTextSec, fontSize: 13.5),
+                  style: TextStyle(color: context.calcTextSec, fontSize: 13.5),
                 )
               else
                 for (final (i, r) in items.indexed)
@@ -485,7 +495,7 @@ class _HistoryTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final a = record.assess(now: now);
-    final color = confinedSpaceReadinessColor(a);
+    final color = confinedSpaceReadinessColor(context, a);
     final processes = [
       for (final p in CsProcess.values)
         if (record.processes.contains(p)) p.label(en: en),
@@ -500,10 +510,10 @@ class _HistoryTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
-        color: kBg,
+        color: context.calcBg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
-          side: const BorderSide(color: kBorder),
+          side: BorderSide(color: context.calcBorder),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -524,14 +534,14 @@ class _HistoryTile extends StatelessWidget {
                         Text(title,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                color: kText,
+                            style: TextStyle(
+                                color: context.calcText,
                                 fontSize: 15,
                                 fontWeight: FontWeight.w700)),
                         const SizedBox(height: 2),
                         Text(sub,
-                            style: const TextStyle(
-                                color: kTextSec, fontSize: 12.5)),
+                            style: TextStyle(
+                                color: context.calcTextSec, fontSize: 12.5)),
                         const SizedBox(height: 2),
                         Text(confinedSpaceReadinessShort(a, en: en),
                             key: ValueKey('cs-item-status-$index'),
@@ -545,7 +555,7 @@ class _HistoryTile extends StatelessWidget {
                   PopupMenuButton<_ItemAction>(
                     key: ValueKey('cs-menu-$index'),
                     tooltip: en ? 'More' : 'Więcej',
-                    icon: const Icon(Icons.more_vert, color: kTextSec),
+                    icon: Icon(Icons.more_vert, color: context.calcTextSec),
                     onSelected: onAction,
                     itemBuilder: (_) => [
                       PopupMenuItem(

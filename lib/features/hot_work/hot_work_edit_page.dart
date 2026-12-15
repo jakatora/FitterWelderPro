@@ -8,6 +8,8 @@
 // górze i na dole, że wiążące jest zezwolenie zakładu.
 
 import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/workshop_calculation.dart';
+import '../../widgets/inspection_filter.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -65,11 +67,11 @@ Future<TimeOfDay?> hotWorkDefaultPickTime(
 
 /// Kolor stanu: czerwony tylko „STOP”, zielony tylko gotowe / zamknięte
 /// DZIŚ; protokół z innego dnia — szary (nigdy zielony).
-Color hotWorkReadinessColor(HotWorkAssessment a) {
-  if (a.readiness == HotWorkReadiness.overLimit) return kFail;
-  if (a.otherDay) return kTextSec;
-  if (a.readyToStart || a.closed) return kPass;
-  return kWarn;
+Color hotWorkReadinessColor(BuildContext context, HotWorkAssessment a) {
+  if (a.readiness == HotWorkReadiness.overLimit) return context.calcFail;
+  if (a.otherDay) return context.calcTextSec;
+  if (a.readyToStart || a.closed) return context.calcPass;
+  return context.calcWarn;
 }
 
 IconData hotWorkReadinessIcon(HotWorkAssessment a) {
@@ -188,20 +190,37 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
     if (!mounted || !_session.isCurrent) return;
     setState(() => _p =
         change(_p).copyWith(updatedAt: widget.now().millisecondsSinceEpoch));
-    final snapshot = _p;
-    unawaited(_store.upsert(snapshot).catchError((Object e) {
-      debugPrint('[hot_work] save failed: $e');
-      _reportSaveFailure(full: e is HotWorkStoreFull);
-    }));
+    unawaited(_save());
   }
 
-  bool _saveFailureShown = false;
+  bool _saveFailed = false;
+  bool _full = false;
+  int _revision = 0;
+  final _pendingPhases = <HotWorkPhase>{};
 
-  /// Raz na ekran: protokół bezpieczeństwa, który się nie zapisuje, nie może
-  /// tego robić po cichu.
-  void _reportSaveFailure({bool full = false}) {
-    if (!mounted || !_session.isCurrent || _saveFailureShown) return;
-    _saveFailureShown = true;
+  Future<void> _save() async {
+    if (!mounted || !_session.isCurrent) return;
+    final revision = ++_revision;
+    try {
+      await _store.upsert(_p);
+      if (!mounted || !_session.isCurrent || revision != _revision) return;
+      if (_saveFailed) {
+        setState(() => _saveFailed = false);
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      }
+    } catch (e) {
+      if (!mounted || !_session.isCurrent || revision != _revision) return;
+      final full = e is HotWorkStoreFull;
+      if (_saveFailed && _full == full) return;
+      setState(() {
+        _saveFailed = true;
+        _full = full;
+      });
+      _reportSaveFailure(full: full);
+    }
+  }
+
+  void _reportSaveFailure({required bool full}) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       key: ValueKey(full ? 'hw-store-full' : 'hw-save-failed'),
       content: Text(full
@@ -226,7 +245,9 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
     final willCheck = !_p.isChecked(c);
     _set((p) => p.toggleChecked(c.id));
     if (willCheck) unawaited(Haptic.tap());
-    if (!wasReady && _assess().readyToStart) unawaited(Haptic.saved());
+    if (!_pendingInput && !wasReady && _assess().readyToStart) {
+      unawaited(Haptic.saved());
+    }
   }
 
   void _toggleNa(HotWorkCheck c) => _set((p) => p.toggleNa(c.id));
@@ -282,7 +303,10 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
       setState(() {});
       return;
     }
-    if (v == _p.measurementMaxAgeMin) return;
+    if (v == _p.measurementMaxAgeMin) {
+      setState(() {});
+      return;
+    }
     _set((p) => p.copyWith(measurementMaxAgeMin: v));
   }
 
@@ -483,16 +507,34 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
 
   // ── Udostępnianie ──────────────────────────────────────────────────────
 
+  bool get _pendingInput =>
+      _maxAgeError(false) != null ||
+      _measDgw.text.trim().isNotEmpty ||
+      _limitError(_limit.text) != null;
+
+  String _protocol(bool en) =>
+      hotWorkProtocolText(_p, en: en, now: widget.now());
+
   Future<void> _shareText() async {
-    if (!_session.isCurrent) return;
+    if (_busy || !_session.isCurrent || _pendingInput) return;
     final en = context.language == AppLanguage.en;
     unawaited(Haptic.tap());
-    await widget.shareText(hotWorkProtocolText(_p, en: en, now: widget.now()),
-        hotWorkSubject(english: en));
+    setState(() => _busy = true);
+    try {
+      await widget.shareText(_protocol(en), hotWorkSubject(english: en));
+    } catch (_) {
+      if (!mounted || !_session.isCurrent) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(context.tr(
+              pl: 'Nie udało się udostępnić. Skopiuj protokół z podglądu.',
+              en: 'Could not share. Copy the record from the preview.'))));
+    } finally {
+      if (mounted && _session.isCurrent) setState(() => _busy = false);
+    }
   }
 
   Future<void> _sharePdf() async {
-    if (_busy || !_session.isCurrent) return;
+    if (_busy || !_session.isCurrent || _pendingInput) return;
     final en = context.language == AppLanguage.en;
     setState(() => _busy = true);
     try {
@@ -518,17 +560,25 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
     final en = context.language == AppLanguage.en;
     final a = _assess();
     final today = hotWorkDate(widget.now());
+    final pending = _pendingInput;
+    final warning = context.tr(
+        pl: 'Ocena wstrzymana. Dodaj rozpoczęty pomiar lub wyczyść pola. Popraw błędne wartości przed eksportem.',
+        en: 'Assessment paused. Add or clear the pending reading. Correct invalid values before exporting.');
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(
             context.tr(pl: 'Protokół prac pożarowych', en: 'Hot work record')),
         actions: [
+          CalculationReportButton(
+              session: _session,
+              reportBuilder: pending ? null : () => _protocol(en)),
           IconButton(
             key: const ValueKey('hw-share-text'),
             tooltip: context.tr(pl: 'Udostępnij tekst', en: 'Share as text'),
             constraints: const BoxConstraints(
                 minWidth: kMinTapTarget, minHeight: kMinTapTarget),
-            onPressed: _shareText,
+            onPressed: _busy || _pendingInput ? null : _shareText,
             icon: const Icon(Icons.ios_share),
           ),
           IconButton(
@@ -536,20 +586,52 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
             tooltip: context.tr(pl: 'PDF protokołu', en: 'Record PDF'),
             constraints: const BoxConstraints(
                 minWidth: kMinTapTarget, minHeight: kMinTapTarget),
-            onPressed: _busy ? null : _sharePdf,
+            onPressed: _busy || _pendingInput ? null : _sharePdf,
             icon: const Icon(Icons.picture_as_pdf_outlined),
           ),
         ],
       ),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         key: const ValueKey('hw-edit-list'),
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
-          _StatusCard(assessment: a, en: en),
-          const SizedBox(height: 12),
+          Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (_saveFailed) ...[
+              QuoteNotice(
+                  adaptToDark: true,
+                  key: const ValueKey('hw-unsaved'),
+                  color: context.calcFail,
+                  text: _full
+                      ? context.tr(
+                          pl:
+                              'Historia pełna. Zachowaj kopię protokołu przed wyjściem.',
+                          en:
+                              'History full. Keep a copy of the record before leaving.')
+                      : context.tr(
+                          pl: 'Protokół niezapisany. Ponów zapis lub zachowaj kopię przed wyjściem.',
+                          en: 'Unsaved record. Retry or keep a copy before leaving.')),
+              OutlinedButton.icon(
+                  key: const ValueKey('hw-retry-save'),
+                  onPressed: _save,
+                  icon: const Icon(Icons.refresh),
+                  label: Text(context.tr(pl: 'Ponów zapis', en: 'Retry save'))),
+              const SizedBox(height: 8),
+            ],
+            if (pending)
+              QuoteNotice(
+                  adaptToDark: true,
+                  key: const ValueKey('hw-pending'),
+                  color: context.calcWarn,
+                  text: warning),
+            if (!pending || !(a.readyToStart || a.closed))
+              _StatusCard(assessment: a, en: en),
+            const SizedBox(height: 12),
+          ]),
           if (_p.date != today)
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('hw-old-notice'),
               icon: Icons.history,
               text: context.tr(
@@ -563,8 +645,9 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
             ),
           if (_p.droppedOnLoad > 0)
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('hw-damaged-notice'),
-              color: kFail,
+              color: context.calcFail,
               icon: Icons.report_gmailerrorred_outlined,
               text: context.tr(
                 pl: 'W zapisie tego protokołu było ${_p.droppedOnLoad} '
@@ -576,6 +659,7 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
               ),
             ),
           QuoteNotice(
+            adaptToDark: true,
             icon: Icons.gavel_outlined,
             text: hotWorkPermitSummary(en: en),
           ),
@@ -607,13 +691,15 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
                 onChanged: (t) {
                   final v = int.tryParse(t.trim());
                   _set(
-                    (p) => p.copyWith(fireWatchAfterMin: v != null && v >= 0 ? v : null),
+                    (p) => p.copyWith(
+                        fireWatchAfterMin: v != null && v >= 0 ? v : null),
                   );
                 },
               ),
             ),
           ]),
           QuoteSection(
+            adaptToDark: true,
             title: context.tr(pl: 'Uwagi', en: 'Notes'),
             children: [
               FieldCaption(
@@ -634,9 +720,11 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
             ],
           ),
           _sourcesSection(en),
+          if (pending) QuoteNotice(adaptToDark: true, text: warning),
           _shareButtons(),
           const SizedBox(height: 12),
           QuoteNotice(
+            adaptToDark: true,
             icon: Icons.gavel_outlined,
             text: hotWorkDisclaimer(en: en),
           ),
@@ -667,6 +755,7 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
 
   Widget _permitSection(bool en) {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Zezwolenie', en: 'Permit'),
       subtitle: context.tr(
           pl: 'Dane z zezwolenia zakładu. Protokół zapisuje się sam.',
@@ -773,7 +862,10 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
       {List<Widget> extra = const []}) {
     final checks = hotWorkChecksIn(phase);
     final done = checks.where(_p.isSettled).length;
+    final pending = _pendingPhases.contains(phase);
+    bool visible(HotWorkCheck c) => !pending || !_p.isSettled(c);
     return QuoteSection(
+      adaptToDark: true,
       key: ValueKey('hw-phase-${phase.name}'),
       title: phase.label(en: en),
       trailing: Text(
@@ -781,23 +873,36 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
         style: TextStyle(
           fontSize: 15,
           fontWeight: FontWeight.w800,
-          color: done == checks.length ? kPass : kArc,
+          color: done == checks.length ? context.calcPass : context.calcArc,
           fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
       children: [
-        for (final g in hotWorkGroupsIn(phase)) ...[
-          if (hotWorkGroupsIn(phase).length > 1) _GroupLabel(g.label(en: en)),
-          for (final c in hotWorkChecksInGroup(g))
-            _CheckTile(
-              check: c,
-              checked: _p.isChecked(c),
-              na: _p.isNa(c),
-              en: en,
-              onToggle: () => _toggle(c),
-              onNa: () => _toggleNa(c),
-            ),
-        ],
+        InspectionFilter(
+            key: ValueKey('hw-filter-${phase.name}'),
+            total: checks.length,
+            pending: checks.length - done,
+            selected: pending,
+            onChanged: (v) => setState(() {
+                  if (v) {
+                    _pendingPhases.add(phase);
+                  } else {
+                    _pendingPhases.remove(phase);
+                  }
+                })),
+        for (final g in hotWorkGroupsIn(phase))
+          if (hotWorkChecksInGroup(g).any(visible)) ...[
+            if (hotWorkGroupsIn(phase).length > 1) _GroupLabel(g.label(en: en)),
+            for (final c in hotWorkChecksInGroup(g).where(visible))
+              _CheckTile(
+                check: c,
+                checked: _p.isChecked(c),
+                na: _p.isNa(c),
+                en: en,
+                onToggle: () => _toggle(c),
+                onNa: () => _toggleNa(c),
+              ),
+          ],
         ...extra,
       ],
     );
@@ -808,6 +913,7 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
     final newValue = _pct(_measDgw.text);
     final unit = en ? '% LEL' : '% DGW';
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('hw-gas'),
       title: context.tr(pl: 'Pomiar atmosfery', en: 'Gas test'),
       subtitle: context.tr(
@@ -824,12 +930,10 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
             en: 'Permitted per the permit',
           ),
           helper: context.tr(
-            pl:
-                'Wynik nie może przekraczać tej wartości. Przepis: nie '
+            pl: 'Wynik nie może przekraczać tej wartości. Przepis: nie '
                 'więcej niż 10 % DGW (§ 36 ust. 2 rozp. MSWiA); zakład '
                 'może wymagać mniej (0–5 %).',
-            en:
-                'Readings must not exceed this value. Polish regulation: '
+            en: 'Readings must not exceed this value. Polish regulation: '
                 'not above 10 % LEL (§ 36(2)); sites may require less '
                 '(0–5 %).',
           ),
@@ -847,7 +951,8 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
               helperMaxLines: 4,
               errorText: _limitError(_limit.text),
             ),
-            onChanged: (t) => _set((p) => p.copyWith(dgwLimitPct: _limitPct(t))),
+            onChanged: (t) =>
+                _set((p) => p.copyWith(dgwLimitPct: _limitPct(t))),
           ),
         ),
         const SizedBox(height: 12),
@@ -860,20 +965,21 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
                   pl: 'Brak pomiaru — bez wyniku stan nie będzie zielony.',
                   en: 'No reading — without one the status cannot turn '
                       'green.'),
-              style: const TextStyle(
-                  color: kWarn, fontSize: 13, fontWeight: FontWeight.w600),
+              style: TextStyle(
+                  color: context.calcWarn,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600),
             ),
           ),
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: FieldCaption(
-            label: context.tr(pl: 'Pomiar ważny przez', en: 'Gas test valid for'),
+            label:
+                context.tr(pl: 'Pomiar ważny przez', en: 'Gas test valid for'),
             helper: context.tr(
-              pl:
-                  'Puste = $kHotWorkMeasurementMaxAgeMin min (wartość '
+              pl: 'Puste = $kHotWorkMeasurementMaxAgeMin min (wartość '
                   'przyjęta w aplikacji). Starszy pomiar = brak pomiaru.',
-              en:
-                  'Empty = $kHotWorkMeasurementMaxAgeMin min (value '
+              en: 'Empty = $kHotWorkMeasurementMaxAgeMin min (value '
                   'adopted by the app). An older reading counts as none.',
             ),
             builder: (fieldLabel, fieldHelper) => TextField(
@@ -900,8 +1006,8 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
             text: hotWorkMeasurementLine(m, limit, en: en, recordDate: _p.date),
             color: hotWorkMeasurementOk(
                     m.dgwPct, limit ?? kHotWorkDefaultDgwLimitPct)
-                ? (limit == null ? kTextSec : kPass)
-                : kFail,
+                ? (limit == null ? context.calcTextSec : context.calcPass)
+                : context.calcFail,
             deleteKey: ValueKey('hw-meas-del-$i'),
             deleteTooltip: context.tr(pl: 'Usuń pomiar', en: 'Remove reading'),
             onDelete: () => _removeMeasurement(m),
@@ -959,12 +1065,19 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
           icon: const Icon(Icons.add),
           label: Text(context.tr(pl: 'Dodaj pomiar', en: 'Add reading')),
         ),
+        if (_pendingInput)
+          QuoteNotice(
+              adaptToDark: true,
+              text: context.tr(
+                  pl: 'Dodaj pomiar lub popraw pola. Ocena i eksport są wstrzymane.',
+                  en: 'Add the reading or correct the fields. Assessment and export are paused.')),
       ],
     );
   }
 
   Widget _sourcesSection(bool en) {
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('hw-sources'),
       title: context.tr(
           pl: 'Źródła i wartości odniesienia',
@@ -978,8 +1091,8 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(
               '• ${s.label(en: en)}',
-              style:
-                  const TextStyle(fontSize: 12.5, color: kTextSec, height: 1.4),
+              style: TextStyle(
+                  fontSize: 12.5, color: context.calcTextSec, height: 1.4),
             ),
           ),
       ],
@@ -994,7 +1107,7 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
             key: const ValueKey('hw-share-text-btn'),
             style: OutlinedButton.styleFrom(
                 minimumSize: const Size(0, kMinTapTarget)),
-            onPressed: _shareText,
+            onPressed: _busy || _pendingInput ? null : _shareText,
             icon: const Icon(Icons.ios_share),
             label: Text(context.tr(pl: 'Tekst', en: 'Text')),
           ),
@@ -1005,7 +1118,7 @@ class _HotWorkEditPageState extends State<HotWorkEditPage> {
             key: const ValueKey('hw-share-pdf-btn'),
             style: FilledButton.styleFrom(
                 minimumSize: const Size(0, kMinTapTarget)),
-            onPressed: _busy ? null : _sharePdf,
+            onPressed: _busy || _pendingInput ? null : _sharePdf,
             icon: const Icon(Icons.picture_as_pdf_outlined),
             label: Text(context.tr(pl: 'PDF dla nadzoru', en: 'PDF')),
           ),
@@ -1026,7 +1139,7 @@ class _StatusCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final a = assessment;
-    final color = hotWorkReadinessColor(a);
+    final color = hotWorkReadinessColor(context, a);
     final total = {
       for (final p in HotWorkPhase.values) p: hotWorkChecksIn(p).length,
     };
@@ -1092,8 +1205,8 @@ class _StatusCard extends StatelessWidget {
                       key: const ValueKey('hw-tie'),
                       padding: const EdgeInsets.only(top: 6),
                       child: Text('⚠ ${hotWorkTieText(a, en: en)}',
-                          style: const TextStyle(
-                              color: kWarn,
+                          style: TextStyle(
+                              color: context.calcWarn,
                               fontSize: 13,
                               height: 1.35,
                               fontWeight: FontWeight.w600)),
@@ -1102,13 +1215,17 @@ class _StatusCard extends StatelessWidget {
                     const SizedBox(height: 6),
                     for (final b in blockers)
                       Text('• $b',
-                          style: const TextStyle(
-                              color: kText, fontSize: 13, height: 1.35)),
+                          style: TextStyle(
+                              color: context.calcText,
+                              fontSize: 13,
+                              height: 1.35)),
                   ],
                   const SizedBox(height: 6),
                   Text(counts,
-                      style: const TextStyle(
-                          color: kTextSec, fontSize: 12.5, height: 1.3)),
+                      style: TextStyle(
+                          color: context.calcTextSec,
+                          fontSize: 12.5,
+                          height: 1.3)),
                 ],
               ),
             ),
@@ -1129,8 +1246,8 @@ class _GroupLabel extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(2, 6, 2, 6),
       child: Text(
         text,
-        style: const TextStyle(
-            color: kArc,
+        style: TextStyle(
+            color: context.calcArc,
             fontSize: 12.5,
             fontWeight: FontWeight.w800,
             letterSpacing: 0.3),
@@ -1162,14 +1279,14 @@ class _CheckTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final borderColor = checked
-        ? kPass.withValues(alpha: 0.6)
+        ? context.calcPass.withValues(alpha: 0.6)
         : na
-            ? kTextMut.withValues(alpha: 0.5)
-            : kBorder;
+            ? context.calcTextMut.withValues(alpha: 0.5)
+            : context.calcBorder;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
-        color: kBg,
+        color: context.calcBg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
           side: BorderSide(color: borderColor),
@@ -1194,10 +1311,10 @@ class _CheckTile extends StatelessWidget {
                               : Icons.check_box_outline_blank,
                       size: 30,
                       color: checked
-                          ? kPass
+                          ? context.calcPass
                           : na
-                              ? kTextSec
-                              : kTextMut,
+                              ? context.calcTextSec
+                              : context.calcTextMut,
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -1209,7 +1326,9 @@ class _CheckTile extends StatelessWidget {
                             style: TextStyle(
                               fontSize: 14.5,
                               height: 1.35,
-                              color: checked || na ? kTextSec : kText,
+                              color: checked || na
+                                  ? context.calcTextSec
+                                  : context.calcText,
                               decoration:
                                   na ? TextDecoration.lineThrough : null,
                             ),
@@ -1219,8 +1338,8 @@ class _CheckTile extends StatelessWidget {
                               padding: const EdgeInsets.only(top: 3),
                               child: Text(
                                 check.source!,
-                                style: const TextStyle(
-                                    fontSize: 11.5, color: kTextMut),
+                                style: TextStyle(
+                                    fontSize: 11.5, color: context.calcTextMut),
                               ),
                             ),
                         ],
@@ -1231,7 +1350,7 @@ class _CheckTile extends StatelessWidget {
                         key: ValueKey('hw-na-${check.id}'),
                         style: TextButton.styleFrom(
                           minimumSize: const Size(kMinTapTarget, kMinTapTarget),
-                          foregroundColor: na ? kArc : kTextSec,
+                          foregroundColor: na ? kArc : context.calcTextSec,
                         ),
                         onPressed: onNa,
                         child: Text(en ? 'n/a' : 'n/d'),
@@ -1270,7 +1389,7 @@ class _MeasurementRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Material(
-        color: kBg,
+        color: context.calcBg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
           side: BorderSide(color: color.withValues(alpha: 0.6)),
@@ -1284,7 +1403,9 @@ class _MeasurementRow extends StatelessWidget {
               Expanded(
                 child: Text(text,
                     style: TextStyle(
-                        color: color == kTextSec ? kText : color,
+                        color: color == context.calcTextSec
+                            ? context.calcText
+                            : color,
                         fontSize: 14,
                         fontWeight: FontWeight.w600)),
               ),
@@ -1294,7 +1415,7 @@ class _MeasurementRow extends StatelessWidget {
                 constraints: const BoxConstraints(
                     minWidth: kMinTapTarget, minHeight: kMinTapTarget),
                 onPressed: onDelete,
-                icon: const Icon(Icons.delete_outline, color: kTextSec),
+                icon: Icon(Icons.delete_outline, color: context.calcTextSec),
               ),
             ],
           ),
@@ -1326,13 +1447,13 @@ class _PickButton extends StatelessWidget {
         minimumSize: const Size(0, 56),
         alignment: Alignment.centerLeft,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        foregroundColor: kText,
-        side: const BorderSide(color: kBorder),
+        foregroundColor: context.calcText,
+        side: BorderSide(color: context.calcBorder),
       ),
       onPressed: onTap,
       child: Row(
         children: [
-          Icon(icon, size: 20, color: kTextSec),
+          Icon(icon, size: 20, color: context.calcTextSec),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
@@ -1340,12 +1461,13 @@ class _PickButton extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(label,
-                    style: const TextStyle(fontSize: 11.5, color: kTextMut)),
+                    style:
+                        TextStyle(fontSize: 11.5, color: context.calcTextMut)),
                 Text(value,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: kText)),
+                        color: context.calcText)),
               ],
             ),
           ),

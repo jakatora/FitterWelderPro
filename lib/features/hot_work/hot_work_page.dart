@@ -7,6 +7,7 @@
 // wystawione przez zakład (zastrzeżenie na górze ekranu).
 
 import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/workshop_calculation.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -83,7 +84,6 @@ class _HotWorkBody extends StatefulWidget {
 enum _ItemAction { duplicate, delete }
 
 class _HotWorkPageState extends State<_HotWorkBody> {
-
   List<HotWorkPermit>? _items;
   bool _loadFailed = false;
 
@@ -302,19 +302,24 @@ class _HotWorkPageState extends State<_HotWorkBody> {
     final items = _items;
     final damage = _damage;
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(context.tr(
             pl: 'Prace pożarowo niebezpieczne', en: 'Hot work permit')),
       ),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         key: const ValueKey('hw-list'),
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
           if (items != null && items.length >= HotWorkStore.warnAt)
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('hw-store-warn'),
-              color: items.length >= HotWorkStore.maxEntries ? kFail : kWarn,
+              color: items.length >= HotWorkStore.maxEntries
+                  ? context.calcFail
+                  : context.calcWarn,
               icon: Icons.inventory_2_outlined,
               text: context.tr(
                 pl: 'Historia: ${items.length}/${HotWorkStore.maxEntries} '
@@ -327,8 +332,9 @@ class _HotWorkPageState extends State<_HotWorkBody> {
             ),
           if (damage != null)
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('hw-load-damaged'),
-              color: kFail,
+              color: context.calcFail,
               icon: Icons.report_gmailerrorred_outlined,
               text: damage.backupFailed
                   ? context.tr(
@@ -353,10 +359,12 @@ class _HotWorkPageState extends State<_HotWorkBody> {
                               'skipped. A raw copy is kept on the phone.'),
             ),
           QuoteNotice(
+            adaptToDark: true,
             icon: Icons.gavel_outlined,
             text: hotWorkPermitSummary(en: en),
           ),
           QuoteSection(
+            adaptToDark: true,
             title: context.tr(pl: 'Nowa praca', en: 'New job'),
             subtitle: context.tr(
               pl: 'Lista kontrolna przygotowania stanowiska, pomiar '
@@ -396,12 +404,15 @@ class _HotWorkPageState extends State<_HotWorkBody> {
           ExpansionTile(
             key: const ValueKey('hw-permit-rules'),
             leading: const Icon(Icons.gavel_outlined),
-            title: Text(context.tr(pl: 'Wymagania i podstawa prawna', en: 'Requirements and legal basis')),
+            title: Text(context.tr(
+                pl: 'Wymagania i podstawa prawna',
+                en: 'Requirements and legal basis')),
             expandedCrossAxisAlignment: CrossAxisAlignment.start,
             childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             children: [Text(hotWorkDisclaimer(en: en))],
           ),
           QuoteSection(
+            adaptToDark: true,
             title: context.tr(
                 pl: 'Historia (${items?.length ?? 0})',
                 en: 'History (${items?.length ?? 0})'),
@@ -421,7 +432,7 @@ class _HotWorkPageState extends State<_HotWorkBody> {
                           pl: 'Brak zapisanych protokołów.',
                           en: 'No saved records yet.'),
                   key: const ValueKey('hw-empty'),
-                  style: const TextStyle(color: kTextSec, fontSize: 13.5),
+                  style: TextStyle(color: context.calcTextSec, fontSize: 13.5),
                 )
               else
                 for (final (i, p) in items.indexed)
@@ -471,7 +482,7 @@ class _HistoryTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final a = permit.assess(now: now);
-    final color = hotWorkReadinessColor(a);
+    final color = hotWorkReadinessColor(context, a);
     final types = [
       for (final t in HotWorkType.values)
         if (permit.workTypes.contains(t)) t.label(en: en),
@@ -486,10 +497,10 @@ class _HistoryTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
-        color: kBg,
+        color: context.calcBg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
-          side: const BorderSide(color: kBorder),
+          side: BorderSide(color: context.calcBorder),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -510,14 +521,14 @@ class _HistoryTile extends StatelessWidget {
                         Text(title,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                color: kText,
+                            style: TextStyle(
+                                color: context.calcText,
                                 fontSize: 15,
                                 fontWeight: FontWeight.w700)),
                         const SizedBox(height: 2),
                         Text(sub,
-                            style: const TextStyle(
-                                color: kTextSec, fontSize: 12.5)),
+                            style: TextStyle(
+                                color: context.calcTextSec, fontSize: 12.5)),
                         const SizedBox(height: 2),
                         Text(hotWorkReadinessShort(a, en: en),
                             key: ValueKey('hw-item-status-$index'),
@@ -531,7 +542,7 @@ class _HistoryTile extends StatelessWidget {
                   PopupMenuButton<_ItemAction>(
                     key: ValueKey('hw-menu-$index'),
                     tooltip: en ? 'More' : 'Więcej',
-                    icon: const Icon(Icons.more_vert, color: kTextSec),
+                    icon: Icon(Icons.more_vert, color: context.calcTextSec),
                     onSelected: onAction,
                     itemBuilder: (_) => [
                       PopupMenuItem(

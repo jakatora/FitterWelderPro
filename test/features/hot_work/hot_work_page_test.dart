@@ -19,6 +19,18 @@ import 'package:cut_list_app/theme/app_theme.dart';
 
 final _now = DateTime(2026, 10, 17, 7, 30);
 
+class _RetryStore extends HotWorkStore {
+  bool fail = true;
+  HotWorkPermit? saved;
+  @override
+  HotWorkStore withClock(DateTime Function() clock) => this;
+  @override
+  Future<void> upsert(HotWorkPermit entry) async {
+    if (fail) throw StateError('offline');
+    saved = entry;
+  }
+}
+
 class _Spy {
   final List<(String, String)> texts = [];
   final List<(HotWorkPermit, bool)> pdfs = [];
@@ -55,6 +67,7 @@ Future<_Spy> _pump(
   double textScale = 1.0,
   DateTime Function()? now,
   TimeOfDay? Function()? pickTime,
+  bool failText = false,
   HotWorkStore? store,
 }) async {
   tester.view.physicalSize = size;
@@ -75,7 +88,9 @@ Future<_Spy> _pump(
         store: store ?? const HotWorkStore(),
         now: now ?? () => _now,
         newId: () => 'hw-${++n}',
-        shareText: spy.text,
+        shareText: failText
+            ? (text, subject) async => throw StateError('share')
+            : spy.text,
         sharePdf: spy.pdf,
         pickTime: (_, initial) async => pickTime == null ? initial : pickTime(),
       ),
@@ -161,6 +176,59 @@ HotWorkPermit _yesterday() => HotWorkPermit(
     );
 
 void main() {
+  testWidgets('Zapis po awarii ponawia najnowszą wersję i usuwa ostrzeżenie',
+      (tester) async {
+    final store = _RetryStore();
+    await _pump(tester, store: store);
+    await _tapKey(tester, 'hw-new');
+    await _enter(tester, 'hw-f-location', 'T-101');
+    await _enter(tester, 'hw-f-location', 'T-102');
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    await _show(tester, 'hw-unsaved');
+    store.fail = false;
+    await _tapKey(tester, 'hw-retry-save');
+    expect(store.saved?.location, 'T-102');
+    expect(find.byKey(const ValueKey('hw-unsaved')), findsNothing);
+  });
+  testWidgets(
+      'Pomiar w edycji blokuje eksport. Błąd udostępniania zostawia podgląd',
+      (tester) async {
+    await _pump(tester, failText: true);
+    await _tapKey(tester, 'hw-new');
+    await _enter(tester, 'hw-f-location', 'T-101');
+    await _enter(tester, 'hw-meas-dgw', '12');
+    for (final k in ['hw-share-text', 'hw-share-pdf', 'calculation-report']) {
+      expect(
+          tester.widget<IconButton>(find.byKey(ValueKey(k))).onPressed, isNull);
+    }
+    await _show(tester, 'hw-pending');
+    await _enter(tester, 'hw-meas-dgw', '');
+    await tester.tap(find.byKey(const ValueKey('hw-share-text')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Skopiuj protokół z podglądu'), findsOneWidget);
+    expect(
+        tester
+            .widget<IconButton>(
+                find.byKey(const ValueKey('calculation-report')))
+            .onPressed,
+        isNotNull);
+  });
+  testWidgets('Filtr ukrywa wykonane pozycje bez utraty potwierdzenia',
+      (tester) async {
+    await _pump(tester);
+    await _tapKey(tester, 'hw-new');
+    await _tapKey(tester, 'hw-check-comb-remove');
+    final button = await _show(tester, 'hw-filter-before');
+    final chip = find.descendant(of: button, matching: find.byType(FilterChip));
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('hw-check-comb-remove')), findsNothing);
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('hw-check-comb-remove')), findsOneWidget);
+  });
+
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   testWidgets('nowy protokół: odhaczenie punktów, pomiar, zapis i historia',
@@ -596,8 +664,8 @@ void main() {
     expect(find.byKey(const ValueKey('hw-save-failed')), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString(HotWorkStore.key), 'trzecie uszkodzenie');
-    expect(prefs.getString(HotWorkStore.corruptBackupKey),
-        'pierwsze uszkodzenie');
+    expect(
+        prefs.getString(HotWorkStore.corruptBackupKey), 'pierwsze uszkodzenie');
     expect(prefs.getString(HotWorkStore.corruptLastBackupKey),
         'drugie uszkodzenie');
   });

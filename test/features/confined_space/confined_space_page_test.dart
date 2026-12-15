@@ -22,6 +22,18 @@ import 'package:cut_list_app/theme/app_theme.dart';
 
 final _now = DateTime(2026, 10, 17, 7, 30);
 
+class _RetryStore extends ConfinedSpaceStore {
+  bool fail = true;
+  ConfinedSpaceRecord? saved;
+  @override
+  ConfinedSpaceStore withClock(DateTime Function() clock) => this;
+  @override
+  Future<void> upsert(ConfinedSpaceRecord entry) async {
+    if (fail) throw StateError('offline');
+    saved = entry;
+  }
+}
+
 class _Spy {
   final List<(String, String)> texts = [];
   final List<(ConfinedSpaceRecord, bool)> pdfs = [];
@@ -52,6 +64,7 @@ Future<_Spy> _pump(
   double textScale = 1.0,
   DateTime Function()? now,
   TimeOfDay? Function()? pickTime,
+  bool failText = false,
   ConfinedSpaceStore? store,
 }) async {
   tester.view.physicalSize = size;
@@ -72,7 +85,9 @@ Future<_Spy> _pump(
         store: store,
         now: now ?? () => _now,
         newId: () => 'cs-${++n}',
-        shareText: spy.text,
+        shareText: failText
+            ? (text, subject) async => throw StateError('share')
+            : spy.text,
         sharePdf: spy.pdf,
         pickTime: (_, initial) async => pickTime == null ? initial : pickTime(),
       ),
@@ -204,6 +219,59 @@ ConfinedSpaceRecord _yesterday() => ConfinedSpaceRecord(
 Future<ConfinedSpaceLoad> _load() => const ConfinedSpaceStore().load();
 
 void main() {
+  testWidgets('Zapis po awarii ponawia najnowszą wersję i usuwa ostrzeżenie',
+      (tester) async {
+    final store = _RetryStore();
+    await _pump(tester, store: store);
+    await _tapKey(tester, 'cs-new');
+    await _enter(tester, 'cs-f-location', 'T-101');
+    await _enter(tester, 'cs-f-location', 'T-102');
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    await _show(tester, 'cs-unsaved');
+    store.fail = false;
+    await _tapKey(tester, 'cs-retry-save');
+    expect(store.saved?.location, 'T-102');
+    expect(find.byKey(const ValueKey('cs-unsaved')), findsNothing);
+  });
+  testWidgets(
+      'Pomiar w edycji blokuje eksport. Błąd udostępniania zostawia podgląd',
+      (tester) async {
+    await _pump(tester, failText: true);
+    await _tapKey(tester, 'cs-new');
+    await _enter(tester, 'cs-f-location', 'T-101');
+    await _enter(tester, 'cs-meas-o2', '12');
+    for (final k in ['cs-share-text', 'cs-share-pdf', 'calculation-report']) {
+      expect(
+          tester.widget<IconButton>(find.byKey(ValueKey(k))).onPressed, isNull);
+    }
+    await _show(tester, 'cs-pending');
+    await _enter(tester, 'cs-meas-o2', '');
+    await tester.tap(find.byKey(const ValueKey('cs-share-text')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Skopiuj protokół z podglądu'), findsOneWidget);
+    expect(
+        tester
+            .widget<IconButton>(
+                find.byKey(const ValueKey('calculation-report')))
+            .onPressed,
+        isNotNull);
+  });
+  testWidgets('Filtr ukrywa wykonane pozycje bez utraty potwierdzenia',
+      (tester) async {
+    await _pump(tester);
+    await _tapKey(tester, 'cs-new');
+    await _tapKey(tester, 'cs-check-perm-written');
+    final button = await _show(tester, 'cs-filter-before');
+    final chip = find.descendant(of: button, matching: find.byType(FilterChip));
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('cs-check-perm-written')), findsNothing);
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('cs-check-perm-written')), findsOneWidget);
+  });
+
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   testWidgets('nowy protokół: odhaczenie → pomiar → werdykt, zapis i historia',

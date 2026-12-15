@@ -18,6 +18,8 @@
 // * odczyty z tej samej minuty to remis — ekran mówi o nim wprost.
 
 import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/workshop_calculation.dart';
+import '../../widgets/inspection_filter.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -62,11 +64,11 @@ Future<void> confinedSpaceDefaultSharePdf(
 
 /// Kolor stanu: czerwony tylko „STOP”, zielony tylko gotowe / zamknięte
 /// DZIŚ; protokół z innego dnia — szary (nigdy zielony).
-Color confinedSpaceReadinessColor(CsAssessment a) {
-  if (a.readiness == CsReadiness.stop) return kFail;
-  if (a.otherDay) return kTextSec;
-  if (a.readyToEnter || a.closed) return kPass;
-  return kWarn;
+Color confinedSpaceReadinessColor(BuildContext context, CsAssessment a) {
+  if (a.readiness == CsReadiness.stop) return context.calcFail;
+  if (a.otherDay) return context.calcTextSec;
+  if (a.readyToEnter || a.closed) return context.calcPass;
+  return context.calcWarn;
 }
 
 IconData confinedSpaceReadinessIcon(CsAssessment a) {
@@ -77,10 +79,10 @@ IconData confinedSpaceReadinessIcon(CsAssessment a) {
 }
 
 /// Kolor oceny jednego odczytu.
-Color csStateColor(CsReadingState? s) => switch (s) {
-      CsReadingState.ok => kPass,
-      CsReadingState.low || CsReadingState.high => kFail,
-      _ => kTextSec,
+Color csStateColor(BuildContext context, CsReadingState? s) => switch (s) {
+      CsReadingState.ok => context.calcPass,
+      CsReadingState.low || CsReadingState.high => context.calcFail,
+      _ => context.calcTextSec,
     };
 
 /// Wybór godziny — wstrzykiwany w testach (domyślnie zegar Material).
@@ -223,20 +225,37 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
     if (!mounted || !_session.isCurrent) return;
     setState(() => _r =
         change(_r).copyWith(updatedAt: widget.now().millisecondsSinceEpoch));
-    final snapshot = _r;
-    unawaited(_store.upsert(snapshot).catchError((Object e) {
-      debugPrint('[confined_space] save failed: $e');
-      _reportSaveFailure(full: e is ConfinedSpaceStoreFull);
-    }));
+    unawaited(_save());
   }
 
-  bool _saveFailureShown = false;
+  bool _saveFailed = false;
+  bool _full = false;
+  int _revision = 0;
+  final _pendingPhases = <ConfinedSpacePhase>{};
 
-  /// Raz na ekran: protokół bezpieczeństwa, który się nie zapisuje, nie może
-  /// tego robić po cichu.
-  void _reportSaveFailure({bool full = false}) {
-    if (!mounted || !_session.isCurrent || _saveFailureShown) return;
-    _saveFailureShown = true;
+  Future<void> _save() async {
+    if (!mounted || !_session.isCurrent) return;
+    final revision = ++_revision;
+    try {
+      await _store.upsert(_r);
+      if (!mounted || !_session.isCurrent || revision != _revision) return;
+      if (_saveFailed) {
+        setState(() => _saveFailed = false);
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      }
+    } catch (e) {
+      if (!mounted || !_session.isCurrent || revision != _revision) return;
+      final full = e is ConfinedSpaceStoreFull;
+      if (_saveFailed && _full == full) return;
+      setState(() {
+        _saveFailed = true;
+        _full = full;
+      });
+      _reportSaveFailure(full: full);
+    }
+  }
+
+  void _reportSaveFailure({required bool full}) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       key: ValueKey(full ? 'cs-store-full' : 'cs-save-failed'),
       content: Text(full
@@ -264,7 +283,9 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
     final willCheck = !_r.isChecked(c);
     _set((r) => r.toggleChecked(c.id));
     if (willCheck) unawaited(Haptic.tap());
-    if (!wasReady && _assess().readyToEnter) unawaited(Haptic.saved());
+    if (!_pendingInput && !wasReady && _assess().readyToEnter) {
+      unawaited(Haptic.saved());
+    }
   }
 
   void _toggleNa(ConfinedSpaceCheck c) => _set((r) => r.toggleNa(c.id));
@@ -290,7 +311,10 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
       setState(() {});
       return;
     }
-    if (q == _r.limits[b]) return;
+    if (q == _r.limits[b]) {
+      setState(() {});
+      return;
+    }
     _set((r) => r.copyWith(limits: r.limits.withLimit(b, q)));
   }
 
@@ -403,7 +427,10 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
       setState(() {});
       return;
     }
-    if (v == _r.maxAgeMin) return;
+    if (v == _r.maxAgeMin) {
+      setState(() {});
+      return;
+    }
     _set((r) => r.copyWith(maxAgeMin: v));
   }
 
@@ -620,17 +647,34 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
 
   // ── Udostępnianie ──────────────────────────────────────────────────────
 
+  bool get _pendingInput =>
+      _maxAgeError(false) != null ||
+      _meas.values.any((c) => c.text.trim().isNotEmpty) ||
+      CsBound.values.any((b) => _limitError(b, false) != null);
+
+  String _protocol(bool en) =>
+      confinedSpaceProtocolText(_r, en: en, now: widget.now());
+
   Future<void> _shareText() async {
-    if (!_session.isCurrent) return;
+    if (_busy || !_session.isCurrent || _pendingInput) return;
     final en = context.language == AppLanguage.en;
     unawaited(Haptic.tap());
-    await widget.shareText(
-        confinedSpaceProtocolText(_r, en: en, now: widget.now()),
-        confinedSpaceSubject(english: en));
+    setState(() => _busy = true);
+    try {
+      await widget.shareText(_protocol(en), confinedSpaceSubject(english: en));
+    } catch (_) {
+      if (!mounted || !_session.isCurrent) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(context.tr(
+              pl: 'Nie udało się udostępnić. Skopiuj protokół z podglądu.',
+              en: 'Could not share. Copy the record from the preview.'))));
+    } finally {
+      if (mounted && _session.isCurrent) setState(() => _busy = false);
+    }
   }
 
   Future<void> _sharePdf() async {
-    if (_busy || !_session.isCurrent) return;
+    if (_busy || !_session.isCurrent || _pendingInput) return;
     final en = context.language == AppLanguage.en;
     setState(() => _busy = true);
     try {
@@ -656,16 +700,24 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
     final en = context.language == AppLanguage.en;
     final a = _assess();
     final today = hotWorkDate(widget.now());
+    final pending = _pendingInput;
+    final warning = context.tr(
+        pl: 'Ocena wstrzymana. Dodaj rozpoczęty pomiar lub wyczyść pola. Popraw błędne wartości przed eksportem.',
+        en: 'Assessment paused. Add or clear the pending reading. Correct invalid values before exporting.');
     return Scaffold(
-      appBar: workshopAppBar(context,
+      appBar: workshopAppBar(
+        context,
         title: Text(context.tr(pl: 'Protokół wejścia', en: 'Entry record')),
         actions: [
+          CalculationReportButton(
+              session: _session,
+              reportBuilder: pending ? null : () => _protocol(en)),
           IconButton(
             key: const ValueKey('cs-share-text'),
             tooltip: context.tr(pl: 'Udostępnij tekst', en: 'Share as text'),
             constraints: const BoxConstraints(
                 minWidth: kMinTapTarget, minHeight: kMinTapTarget),
-            onPressed: _shareText,
+            onPressed: _busy || _pendingInput ? null : _shareText,
             icon: const Icon(Icons.ios_share),
           ),
           IconButton(
@@ -673,20 +725,52 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
             tooltip: context.tr(pl: 'PDF protokołu', en: 'Record PDF'),
             constraints: const BoxConstraints(
                 minWidth: kMinTapTarget, minHeight: kMinTapTarget),
-            onPressed: _busy ? null : _sharePdf,
+            onPressed: _busy || _pendingInput ? null : _sharePdf,
             icon: const Icon(Icons.picture_as_pdf_outlined),
           ),
         ],
       ),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         key: const ValueKey('cs-edit-list'),
         padding: EdgeInsets.fromLTRB(
             12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
-          _StatusCard(assessment: a, limits: _r.limits, en: en),
-          const SizedBox(height: 12),
+          Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (_saveFailed) ...[
+              QuoteNotice(
+                  adaptToDark: true,
+                  key: const ValueKey('cs-unsaved'),
+                  color: context.calcFail,
+                  text: _full
+                      ? context.tr(
+                          pl:
+                              'Historia pełna. Zachowaj kopię protokołu przed wyjściem.',
+                          en:
+                              'History full. Keep a copy of the record before leaving.')
+                      : context.tr(
+                          pl: 'Protokół niezapisany. Ponów zapis lub zachowaj kopię przed wyjściem.',
+                          en: 'Unsaved record. Retry or keep a copy before leaving.')),
+              OutlinedButton.icon(
+                  key: const ValueKey('cs-retry-save'),
+                  onPressed: _save,
+                  icon: const Icon(Icons.refresh),
+                  label: Text(context.tr(pl: 'Ponów zapis', en: 'Retry save'))),
+              const SizedBox(height: 8),
+            ],
+            if (pending)
+              QuoteNotice(
+                  adaptToDark: true,
+                  key: const ValueKey('cs-pending'),
+                  color: context.calcWarn,
+                  text: warning),
+            if (!pending || !(a.readyToEnter || a.closed))
+              _StatusCard(assessment: a, limits: _r.limits, en: en),
+            const SizedBox(height: 12),
+          ]),
           if (_r.date != today)
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('cs-old-notice'),
               icon: Icons.history,
               text: context.tr(
@@ -700,8 +784,9 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
             ),
           if (_r.droppedOnLoad > 0)
             QuoteNotice(
+              adaptToDark: true,
               key: const ValueKey('cs-damaged-notice'),
-              color: kFail,
+              color: context.calcFail,
               icon: Icons.report_gmailerrorred_outlined,
               text: context.tr(
                 pl: 'W zapisie tego protokołu było ${_r.droppedOnLoad} '
@@ -713,6 +798,7 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
               ),
             ),
           QuoteNotice(
+            adaptToDark: true,
             icon: Icons.gavel_outlined,
             text: confinedSpacePermitSummary(en: en),
           ),
@@ -723,6 +809,7 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
           _phaseSection(ConfinedSpacePhase.during, en),
           _phaseSection(ConfinedSpacePhase.after, en),
           QuoteSection(
+            adaptToDark: true,
             title: context.tr(pl: 'Uwagi', en: 'Notes'),
             children: [
               FieldCaption(
@@ -743,9 +830,11 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
             ],
           ),
           _sourcesSection(en),
+          if (pending) QuoteNotice(adaptToDark: true, text: warning),
           _shareButtons(),
           const SizedBox(height: 12),
           QuoteNotice(
+            adaptToDark: true,
             icon: Icons.gavel_outlined,
             text: confinedSpaceDisclaimer(en: en),
           ),
@@ -782,6 +871,7 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
 
   Widget _permitSection(bool en) {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Pozwolenie', en: 'Permit'),
       subtitle: context.tr(
           pl: 'Dane z pisemnego pozwolenia. Protokół zapisuje się sam.',
@@ -799,7 +889,9 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
                 pl: 'Przestrzeń i miejsce wejścia',
                 en: 'Space and entry point'),
             (t) => _set((r) => r.copyWith(location: t)),
-            helper: context.tr(pl: 'Np. zbiornik T-101, właz górny.', en: 'For example, tank T-101, top manway.')),
+            helper: context.tr(
+                pl: 'Np. zbiornik T-101, właz górny.',
+                en: 'For example, tank T-101, top manway.')),
         _text(
             'description',
             _description,
@@ -810,7 +902,7 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
           padding: const EdgeInsets.only(bottom: 4),
           child: Text(
             context.tr(pl: 'Rodzaj pracy w środku', en: 'Work inside'),
-            style: const TextStyle(color: kTextSec, fontSize: 12.5),
+            style: TextStyle(color: context.calcTextSec, fontSize: 12.5),
           ),
         ),
         Wrap(
@@ -888,11 +980,11 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
         _text(
             'rescue',
             _rescue,
-            context.tr(
-                pl: 'Plan ratunkowy',
-                en: 'Rescue plan'),
+            context.tr(pl: 'Plan ratunkowy', en: 'Rescue plan'),
             (t) => _set((r) => r.copyWith(rescue: t)),
-            helper: context.tr(pl: 'Kto prowadzi ratunek, jakim sprzętem i pod jakim numerem wezwać pomoc?', en: 'Who leads the rescue, what equipment is available and what number should be called?'),
+            helper: context.tr(
+                pl: 'Kto prowadzi ratunek, jakim sprzętem i pod jakim numerem wezwać pomoc?',
+                en: 'Who leads the rescue, what equipment is available and what number should be called?'),
             maxLines: 3),
       ],
     );
@@ -901,6 +993,7 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
   Widget _warningsSection(bool en) {
     final warnings = confinedSpaceWarnings(_r.processes);
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('cs-warnings'),
       title: context.tr(
           pl: 'Ostrzeżenia dla spawacza', en: 'Warnings for the welder'),
@@ -918,20 +1011,23 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(Icons.warning_amber_rounded, color: kWarn, size: 20),
+                Icon(Icons.warning_amber_rounded,
+                    color: context.calcWarn, size: 20),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(w.label(en: en),
-                          style: const TextStyle(
-                              color: kText, fontSize: 13.5, height: 1.35)),
+                          style: TextStyle(
+                              color: context.calcText,
+                              fontSize: 13.5,
+                              height: 1.35)),
                       Padding(
                         padding: const EdgeInsets.only(top: 2),
                         child: Text(w.source,
-                            style: const TextStyle(
-                                fontSize: 11.5, color: kTextMut)),
+                            style: TextStyle(
+                                fontSize: 11.5, color: context.calcTextMut)),
                       ),
                     ],
                   ),
@@ -946,8 +1042,11 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
   Widget _phaseSection(ConfinedSpacePhase phase, bool en) {
     final checks = confinedSpaceChecksIn(phase);
     final done = checks.where(_r.isSettled).length;
+    final pending = _pendingPhases.contains(phase);
+    bool visible(ConfinedSpaceCheck c) => !pending || !_r.isSettled(c);
     final groups = confinedSpaceGroupsIn(phase);
     return QuoteSection(
+      adaptToDark: true,
       key: ValueKey('cs-phase-${phase.name}'),
       title: phase.label(en: en),
       trailing: Text(
@@ -955,23 +1054,36 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
         style: TextStyle(
           fontSize: 15,
           fontWeight: FontWeight.w800,
-          color: done == checks.length ? kPass : kArc,
+          color: done == checks.length ? context.calcPass : context.calcArc,
           fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
       children: [
-        for (final g in groups) ...[
-          if (groups.length > 1) _GroupLabel(g.label(en: en)),
-          for (final c in confinedSpaceChecksInGroup(g))
-            _CheckTile(
-              check: c,
-              checked: _r.isChecked(c),
-              na: _r.isNa(c),
-              en: en,
-              onToggle: () => _toggle(c),
-              onNa: () => _toggleNa(c),
-            ),
-        ],
+        InspectionFilter(
+            key: ValueKey('cs-filter-${phase.name}'),
+            total: checks.length,
+            pending: checks.length - done,
+            selected: pending,
+            onChanged: (v) => setState(() {
+                  if (v) {
+                    _pendingPhases.add(phase);
+                  } else {
+                    _pendingPhases.remove(phase);
+                  }
+                })),
+        for (final g in groups)
+          if (confinedSpaceChecksInGroup(g).any(visible)) ...[
+            if (groups.length > 1) _GroupLabel(g.label(en: en)),
+            for (final c in confinedSpaceChecksInGroup(g).where(visible))
+              _CheckTile(
+                check: c,
+                checked: _r.isChecked(c),
+                na: _r.isNa(c),
+                en: en,
+                onToggle: () => _toggle(c),
+                onNa: () => _toggleNa(c),
+              ),
+          ],
       ],
     );
   }
@@ -982,8 +1094,8 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
       style: OutlinedButton.styleFrom(
         minimumSize: const Size(kMinTapTarget + 16, 56),
         padding: const EdgeInsets.symmetric(horizontal: 8),
-        foregroundColor: kArc,
-        side: const BorderSide(color: kBorder),
+        foregroundColor: context.calcArc,
+        side: BorderSide(color: context.calcBorder),
       ),
       onPressed: onTap,
       child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
@@ -1074,6 +1186,7 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
     final canAdd = _formValues() != null;
     final ms = _r.measurementsChrono;
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('cs-gas'),
       title: context.tr(pl: 'Pomiary atmosfery', en: 'Gas readings'),
       subtitle: context.tr(
@@ -1107,13 +1220,12 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: FieldCaption(
-            label: context.tr(pl: 'Pomiar ważny przez', en: 'Reading valid for'),
+            label:
+                context.tr(pl: 'Pomiar ważny przez', en: 'Reading valid for'),
             helper: context.tr(
-              pl:
-                  'Puste = $kCsMeasurementMaxAgeMin min (wartość '
+              pl: 'Puste = $kCsMeasurementMaxAgeMin min (wartość '
                   'przyjęta w aplikacji). Starszy pomiar = brak pomiaru.',
-              en:
-                  'Empty = $kCsMeasurementMaxAgeMin min (value adopted by '
+              en: 'Empty = $kCsMeasurementMaxAgeMin min (value adopted by '
                   'the app). An older reading counts as none.',
             ),
             builder: (fieldLabel, fieldHelper) => TextField(
@@ -1144,13 +1256,13 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
               context.tr(
                   pl: '${g.label(en: false)}: odczyt wymagany',
                   en: '${g.label(en: true)}: reading required'),
-              style: const TextStyle(fontSize: 14, color: kText),
+              style: TextStyle(fontSize: 14, color: context.calcText),
             ),
             subtitle: Text(
               context.tr(
                   pl: 'Wyłącz tylko, gdy pozwolenie tego gazu nie wymaga.',
                   en: 'Switch off only if the permit does not require it.'),
-              style: const TextStyle(fontSize: 12, color: kTextMut),
+              style: TextStyle(fontSize: 12, color: context.calcTextMut),
             ),
           ),
         const SizedBox(height: 6),
@@ -1164,8 +1276,10 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
                   pl: 'Brak pomiaru — bez odczytów stan nie będzie zielony.',
                   en: 'No reading — without readings the status cannot turn '
                       'green.'),
-              style: const TextStyle(
-                  color: kWarn, fontSize: 13, fontWeight: FontWeight.w600),
+              style: TextStyle(
+                  color: context.calcWarn,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600),
             ),
           ),
         for (final (i, m) in ms.indexed)
@@ -1220,6 +1334,12 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
           icon: const Icon(Icons.add),
           label: Text(context.tr(pl: 'Dodaj pomiar', en: 'Add reading')),
         ),
+        if (_pendingInput)
+          QuoteNotice(
+              adaptToDark: true,
+              text: context.tr(
+                  pl: 'Dodaj pomiar lub popraw pola. Ocena i eksport są wstrzymane.',
+                  en: 'Add the reading or correct the fields. Assessment and export are paused.')),
       ],
     );
   }
@@ -1229,13 +1349,14 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
       for (final g in CsGas.values)
         if (m[g] != null) csReadingState(g, m[g]!, limits),
     ];
-    if (states.any((s) => s.stop)) return kFail;
-    if (states.every((s) => s == CsReadingState.ok)) return kPass;
-    return kTextSec;
+    if (states.any((s) => s.stop)) return context.calcFail;
+    if (states.every((s) => s == CsReadingState.ok)) return context.calcPass;
+    return context.calcTextSec;
   }
 
   Widget _sourcesSection(bool en) {
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('cs-sources'),
       title: context.tr(
           pl: 'Źródła i wartości odniesienia',
@@ -1249,8 +1370,8 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(
               '• ${s.label(en: en)}',
-              style:
-                  const TextStyle(fontSize: 12.5, color: kTextSec, height: 1.4),
+              style: TextStyle(
+                  fontSize: 12.5, color: context.calcTextSec, height: 1.4),
             ),
           ),
       ],
@@ -1265,7 +1386,7 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
             key: const ValueKey('cs-share-text-btn'),
             style: OutlinedButton.styleFrom(
                 minimumSize: const Size(0, kMinTapTarget)),
-            onPressed: _shareText,
+            onPressed: _busy || _pendingInput ? null : _shareText,
             icon: const Icon(Icons.ios_share),
             label: Text(context.tr(pl: 'Tekst', en: 'Text')),
           ),
@@ -1276,7 +1397,7 @@ class _ConfinedSpaceEditPageState extends State<ConfinedSpaceEditPage> {
             key: const ValueKey('cs-share-pdf-btn'),
             style: FilledButton.styleFrom(
                 minimumSize: const Size(0, kMinTapTarget)),
-            onPressed: _busy ? null : _sharePdf,
+            onPressed: _busy || _pendingInput ? null : _sharePdf,
             icon: const Icon(Icons.picture_as_pdf_outlined),
             label: Text(context.tr(pl: 'PDF dla nadzoru', en: 'PDF')),
           ),
@@ -1299,7 +1420,7 @@ class _StatusCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final a = assessment;
-    final color = confinedSpaceReadinessColor(a);
+    final color = confinedSpaceReadinessColor(context, a);
     final total = {
       for (final p in ConfinedSpacePhase.values)
         p: confinedSpaceChecksIn(p).length,
@@ -1368,24 +1489,28 @@ class _StatusCard extends StatelessWidget {
                     const SizedBox(height: 6),
                     for (final b in blockers)
                       Text('• $b',
-                          style: const TextStyle(
-                              color: kText, fontSize: 13, height: 1.35)),
+                          style: TextStyle(
+                              color: context.calcText,
+                              fontSize: 13,
+                              height: 1.35)),
                   ],
                   for (final v in a.ties)
                     Padding(
                       key: ValueKey('cs-tie-${v.gas.name}'),
                       padding: const EdgeInsets.only(top: 6),
                       child: Text('⚠ ${csTieText(v, en: en)}',
-                          style: const TextStyle(
-                              color: kWarn,
+                          style: TextStyle(
+                              color: context.calcWarn,
                               fontSize: 13,
                               height: 1.35,
                               fontWeight: FontWeight.w600)),
                     ),
                   const SizedBox(height: 6),
                   Text(counts,
-                      style: const TextStyle(
-                          color: kTextSec, fontSize: 12.5, height: 1.3)),
+                      style: TextStyle(
+                          color: context.calcTextSec,
+                          fontSize: 12.5,
+                          height: 1.3)),
                 ],
               ),
             ),
@@ -1418,7 +1543,7 @@ class _GasSummary extends StatelessWidget {
       value = v.isRequired
           ? (en ? 'no reading — required' : 'brak odczytu — wymagany')
           : (en ? 'no reading — not required' : 'brak odczytu — niewymagany');
-      color = v.isRequired ? kWarn : kTextSec;
+      color = v.isRequired ? context.calcWarn : context.calcTextSec;
     } else {
       final state = csStateLabel(v.state!, v.gas, en: en);
       final stale = v.stale && !v.stop
@@ -1430,8 +1555,8 @@ class _GasSummary extends StatelessWidget {
           '${en ? 'at' : 'o'} ${csMeasurementTime(v.decisive!, recordDate)} — '
           '$state$stale';
       color = stale.isNotEmpty
-          ? (v.isRequired ? kWarn : kTextSec)
-          : csStateColor(v.state);
+          ? (v.isRequired ? context.calcWarn : context.calcTextSec)
+          : csStateColor(context, v.state);
     }
     return Padding(
       key: ValueKey('cs-gas-${v.gas.name}'),
@@ -1442,8 +1567,8 @@ class _GasSummary extends StatelessWidget {
           SizedBox(
             width: 86,
             child: Text(v.gas.label(en: en),
-                style: const TextStyle(
-                    color: kTextSec,
+                style: TextStyle(
+                    color: context.calcTextSec,
                     fontSize: 13,
                     fontWeight: FontWeight.w700)),
           ),
@@ -1460,7 +1585,7 @@ class _GasSummary extends StatelessWidget {
                 Text(
                     '${en ? 'limit' : 'próg'}: '
                     '${formatCsGasLimit(v.gas, limits, en: en)}',
-                    style: const TextStyle(color: kTextMut, fontSize: 12)),
+                    style: TextStyle(color: context.calcTextMut, fontSize: 12)),
               ],
             ),
           ),
@@ -1480,8 +1605,8 @@ class _SubHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(2, 8, 2, 8),
       child: Text(
         text,
-        style: const TextStyle(
-            color: kArc,
+        style: TextStyle(
+            color: context.calcArc,
             fontSize: 12.5,
             fontWeight: FontWeight.w800,
             letterSpacing: 0.3),
@@ -1500,8 +1625,8 @@ class _GroupLabel extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(2, 6, 2, 6),
       child: Text(
         text,
-        style: const TextStyle(
-            color: kArc,
+        style: TextStyle(
+            color: context.calcArc,
             fontSize: 12.5,
             fontWeight: FontWeight.w800,
             letterSpacing: 0.3),
@@ -1533,14 +1658,14 @@ class _CheckTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final borderColor = checked
-        ? kPass.withValues(alpha: 0.6)
+        ? context.calcPass.withValues(alpha: 0.6)
         : na
-            ? kTextMut.withValues(alpha: 0.5)
-            : kBorder;
+            ? context.calcTextMut.withValues(alpha: 0.5)
+            : context.calcBorder;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
-        color: kBg,
+        color: context.calcBg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
           side: BorderSide(color: borderColor),
@@ -1565,10 +1690,10 @@ class _CheckTile extends StatelessWidget {
                               : Icons.check_box_outline_blank,
                       size: 30,
                       color: checked
-                          ? kPass
+                          ? context.calcPass
                           : na
-                              ? kTextSec
-                              : kTextMut,
+                              ? context.calcTextSec
+                              : context.calcTextMut,
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -1580,7 +1705,9 @@ class _CheckTile extends StatelessWidget {
                             style: TextStyle(
                               fontSize: 14.5,
                               height: 1.35,
-                              color: checked || na ? kTextSec : kText,
+                              color: checked || na
+                                  ? context.calcTextSec
+                                  : context.calcText,
                               decoration:
                                   na ? TextDecoration.lineThrough : null,
                             ),
@@ -1589,8 +1716,8 @@ class _CheckTile extends StatelessWidget {
                             padding: const EdgeInsets.only(top: 3),
                             child: Text(
                               check.source,
-                              style: const TextStyle(
-                                  fontSize: 11.5, color: kTextMut),
+                              style: TextStyle(
+                                  fontSize: 11.5, color: context.calcTextMut),
                             ),
                           ),
                         ],
@@ -1601,7 +1728,7 @@ class _CheckTile extends StatelessWidget {
                         key: ValueKey('cs-na-${check.id}'),
                         style: TextButton.styleFrom(
                           minimumSize: const Size(kMinTapTarget, kMinTapTarget),
-                          foregroundColor: na ? kArc : kTextSec,
+                          foregroundColor: na ? kArc : context.calcTextSec,
                         ),
                         onPressed: onNa,
                         child: Text(en ? 'n/a' : 'n/d'),
@@ -1640,7 +1767,7 @@ class _MeasurementRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Material(
-        color: kBg,
+        color: context.calcBg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
           side: BorderSide(color: color.withValues(alpha: 0.6)),
@@ -1656,7 +1783,9 @@ class _MeasurementRow extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Text(text,
                       style: TextStyle(
-                          color: color == kTextSec ? kText : color,
+                          color: color == context.calcTextSec
+                              ? context.calcText
+                              : color,
                           fontSize: 14,
                           fontWeight: FontWeight.w600)),
                 ),
@@ -1667,7 +1796,7 @@ class _MeasurementRow extends StatelessWidget {
                 constraints: const BoxConstraints(
                     minWidth: kMinTapTarget, minHeight: kMinTapTarget),
                 onPressed: onDelete,
-                icon: const Icon(Icons.delete_outline, color: kTextSec),
+                icon: Icon(Icons.delete_outline, color: context.calcTextSec),
               ),
             ],
           ),
@@ -1699,13 +1828,13 @@ class _PickButton extends StatelessWidget {
         minimumSize: const Size(0, 56),
         alignment: Alignment.centerLeft,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        foregroundColor: kText,
-        side: const BorderSide(color: kBorder),
+        foregroundColor: context.calcText,
+        side: BorderSide(color: context.calcBorder),
       ),
       onPressed: onTap,
       child: Row(
         children: [
-          Icon(icon, size: 20, color: kTextSec),
+          Icon(icon, size: 20, color: context.calcTextSec),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
@@ -1713,12 +1842,13 @@ class _PickButton extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(label,
-                    style: const TextStyle(fontSize: 11.5, color: kTextMut)),
+                    style:
+                        TextStyle(fontSize: 11.5, color: context.calcTextMut)),
                 Text(value,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: kText)),
+                        color: context.calcText)),
               ],
             ),
           ),

@@ -172,6 +172,23 @@ class _DelayedStore extends FumeInputStore {
 }
 
 void main() {
+  testWidgets('Zmiana procesu otwiera ponownie sprawdzone punkty w filtrze',
+      (tester) async {
+    await _pump(tester);
+    await _goodSetup(tester);
+    await _tap(tester, 'fume-check-lev-close');
+    await _reveal(tester, 'fume-filter');
+    await tester.tap(find.descendant(
+        of: _key('fume-filter'), matching: find.byType(FilterChip)));
+    await tester.pumpAndSettle();
+    expect(_key('fume-check-lev-close'), findsNothing);
+    await _tap(tester, 'fume-proc-tig');
+    await _reveal(tester, 'fume-recheck');
+    expect(_key('fume-check-lev-close'), findsOneWidget);
+    expect(_text(tester, 'fume-check-count'),
+        startsWith('Otwarte: ${kFumeChecks.length} z ${kFumeChecks.length}'));
+  });
+
   testWidgets('awaria zapisu: ostrzeżenie i ponowienie bieżących danych',
       (tester) async {
     final store = _FailingSettingsStore()..saveFails = true;
@@ -430,6 +447,8 @@ void main() {
     await _tap(tester, 'fume-rpe-th2');
     expect(await _verdict(tester), 'STOP');
     await _tap(tester, 'fume-rpe-th3');
+    expect(await _verdict(tester), isNot('OK'));
+    await _tickAll(tester);
     expect(await _verdict(tester), 'OK');
   });
 
@@ -457,6 +476,8 @@ void main() {
     // Plazma na stali węglowej: NOx i CO — ta sama zasada.
     await _tap(tester, 'fume-mat-carbonSteel');
     await _tap(tester, 'fume-proc-cutting');
+    expect(await _verdict(tester), 'OSTROŻNIE');
+    await _tickAll(tester);
     expect(await _verdict(tester), 'OK');
     await _tap(tester, 'fume-check-$kFumeCheckGasId');
     expect(await _verdict(tester), 'OSTROŻNIE');
@@ -485,7 +506,7 @@ void main() {
     expect(await _verdict(tester), isNot('OK'));
     // FFP3 + „nie dotyczy: nawiew” przy dopasowaniu.
     await _tap(tester, 'fume-mat-carbonSteel');
-    await _tap(tester, 'fume-check-$kFumeCheckCoatingsId');
+    await _tickAllBut(tester, {kFumeCheckFitId});
     await _tap(tester, 'fume-na-$kFumeCheckFitId');
     expect(await _verdict(tester), 'OK');
     await _tap(tester, 'fume-rpe-p3');
@@ -495,7 +516,7 @@ void main() {
     expect(find.textContaining('to nie przyłbica z nawiewem'), findsOneWidget);
     await _tap(tester, 'fume-na-$kFumeCheckFitId');
     expect(await _verdict(tester), 'UZUPEŁNIJ');
-    await _tap(tester, 'fume-check-$kFumeCheckFitId');
+    await _tickAll(tester);
     expect(await _verdict(tester), 'OK');
   });
 
@@ -518,6 +539,8 @@ void main() {
     // Nawiew — pytania nie ma.
     await _tap(tester, 'fume-rpe-th3');
     expect(_key('fume-wear-question'), findsNothing);
+    expect(await _verdict(tester), 'UZUPEŁNIJ');
+    await _tickAll(tester);
     expect(await _verdict(tester), 'OK');
   });
 

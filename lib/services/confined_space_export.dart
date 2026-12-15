@@ -7,7 +7,6 @@
 /// dokumentu), dolna — platforma (plik tymczasowy + arkusz udostępniania).
 library;
 
-
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -25,7 +24,11 @@ String confinedSpaceFileName(ConfinedSpaceRecord r, {required bool english}) {
   final base =
       english ? 'Confined_space_record' : 'Przestrzen_zamknieta_protokol';
   final number = cutListFileStem(r.permitNo, fallback: '');
-  return '${[base, if (date.isNotEmpty) date, if (number.isNotEmpty) number].join('_')}.pdf';
+  return '${[
+    base,
+    if (date.isNotEmpty) date,
+    if (number.isNotEmpty) number
+  ].join('_')}.pdf';
 }
 
 String confinedSpaceSubject({required bool english}) => english
@@ -139,16 +142,19 @@ class ConfinedSpaceExport {
     for (final phase in ConfinedSpacePhase.values) {
       final checks = confinedSpaceChecksIn(phase);
       final done = checks.where(r.isSettled).length;
+      checklist.add(pw.NewPage(freeSpace: 90));
       checklist.add(heading('${phase.label(en: en)} ($done/${checks.length})'));
-      checklist.add(pw.Table(
-        border: pw.TableBorder.all(color: _kRule, width: 0.5),
-        columnWidths: const {
-          0: pw.FixedColumnWidth(36),
-          1: pw.FlexColumnWidth(),
-        },
-        children: [
-          for (final g in confinedSpaceGroupsIn(phase)) ...[
+      for (final g in confinedSpaceGroupsIn(phase)) {
+        checklist.add(pw.NewPage(freeSpace: 60));
+        checklist.add(pw.Table(
+          border: pw.TableBorder.all(color: _kRule, width: 0.5),
+          columnWidths: const {
+            0: pw.FixedColumnWidth(36),
+            1: pw.FlexColumnWidth(),
+          },
+          children: [
             pw.TableRow(
+              repeat: true,
               decoration: pw.BoxDecoration(color: _kHeadFill),
               children: [
                 cell(''),
@@ -162,8 +168,8 @@ class ConfinedSpaceExport {
                 cell('${c.label(en: en)}  [${c.source}]'),
               ]),
           ],
-        ],
-      ));
+        ));
+      }
     }
 
     final warnings = confinedSpaceWarnings(r.processes);

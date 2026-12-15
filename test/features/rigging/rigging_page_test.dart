@@ -121,6 +121,26 @@ String _verdictText(WidgetTester tester, RiggingVerdict v) => tester
     .join('\n');
 
 void main() {
+  testWidgets('Filtr nie ukrywa wady. Zmiana podwieszenia wymaga oceny miejsca',
+      (tester) async {
+    await _pump(tester);
+    await _greenSling(tester, '1600', perLeg: true);
+    await _enter(tester, 'rig-angle', '60');
+    await _tap(tester, 'rig-check-site-cog-ok');
+    await _tap(tester, 'rig-check-site-edges-defect');
+    await tester.tap(find.descendant(
+        of: _k('rig-filter'), matching: find.byType(FilterChip)));
+    await tester.pumpAndSettle();
+    expect(_k('rig-check-site-cog'), findsNothing);
+    expect(_verdictText(tester, RiggingVerdict.ok),
+        contains('STOP — wada na liście kontrolnej'));
+    expect(_k('rig-check-site-edges'), findsOneWidget);
+    await _tap(tester, 'rig-mode-straight');
+    expect(_k('rig-check-site-cog'), findsOneWidget);
+    expect(_selected(tester, 'rig-check-site-edges-defect'), isTrue);
+    expect(_k('rig-ready-stop'), findsOneWidget);
+  });
+
   setUpAll(loadWorkshopFonts);
   testWidgets('czytnik ekranu trafia w pole kąta, niezależnie od karty',
       (tester) async {
@@ -128,9 +148,11 @@ void main() {
     await _tap(tester, 'rig-mode-twoLeg');
     await _show(tester, 'rig-angle');
     final field = _k('rig-angle');
-    final editable = find.descendant(of: field, matching: find.byType(EditableText));
+    final editable =
+        find.descendant(of: field, matching: find.byType(EditableText));
     final node = tester.getSemantics(editable);
-    expect(node.rect.height, lessThanOrEqualTo(tester.getSize(field).height + 1));
+    expect(
+        node.rect.height, lessThanOrEqualTo(tester.getSize(field).height + 1));
   });
 
   testWidgets('błąd zapisu ustawień i skuteczne ponowienie', (tester) async {
