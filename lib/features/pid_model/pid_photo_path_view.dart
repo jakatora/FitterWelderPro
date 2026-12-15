@@ -8,6 +8,7 @@ import 'pid_info.dart';
 import 'pid_location.dart';
 import 'pid_mesh.dart';
 import 'pid_photo_path.dart';
+import 'pid_pipe_flow_mark.dart';
 import 'pid_reader.dart';
 
 class PidPhotoPathView extends StatefulWidget {
@@ -63,7 +64,7 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
   }
   String breakDescription(PidPathBreak reason) => switch (reason) {
     PidPathBreak.crossing => tr('Nie wiadomo, które odcinki są połączone', 'Unclear which sections connect'),
-    PidPathBreak.arrows => tr('Strzałki wskazują różne kierunki przepływu', 'Flow arrows disagree at this point'),
+    PidPathBreak.arrows => tr('Sprzeczne kierunki przepływu', 'Conflicting flow directions'),
     PidPathBreak.fluid => tr('Różne kody medium', 'Different fluid codes'),
     PidPathBreak.diameter => tr('Zmiana DN bez potwierdzonej redukcji', 'DN changes without a confirmed reducer'),
     PidPathBreak.route => tr('Inny numer linii', 'Different line number'),
@@ -115,6 +116,103 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
     });
   }
 
+  String _letter(int index) => index == 0 ? 'A' : 'B';
+
+  Offset _arrowDelta(PipeTrace section) {
+    var delta = Offset(section.x2 - section.x1, section.y2 - section.y1);
+    for (var n = 0; n < widget.turns % 4; n++) {
+      delta = Offset(-delta.dy, delta.dx);
+    }
+    return delta;
+  }
+
+  String _arrowTitle(PipeTrace section, int index) {
+    final direction = section.info.flowMark!.direction(Offset.zero, _arrowDelta(section), pl);
+    return '${_letter(index)} · $direction';
+  }
+
+  Rect _arrowBox(PipeTrace section) {
+    final mark = section.info.flowMark!;
+    final a = Offset(section.x1, section.y1);
+    final b = Offset(section.x2, section.y2);
+    return mark.evidence ?? Rect.fromCircle(center: mark.position(a,b), radius: 7);
+  }
+
+  void _zoomArrow(PipeTrace section, int index) {
+    showOwnerBoundDialog<void>(
+      context: context,
+      builder: (_) => PidPartLocation(
+        drawing: widget.drawing, region: _arrowBox(section), turns: widget.turns,
+        title: _arrowTitle(section, index), zoomOnOpen: true, area: true, minVisibleSpan: 72,
+      ),
+    );
+  }
+
+  Widget arrowButton(PipeTrace section, int number) {
+    final mark = section.info.flowMark!;
+    final source = mark.source == PidFlowSource.user
+        ? tr('Wpis użytkownika', 'User entry')
+        : tr('Odczyt z rysunku', 'From drawing');
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: OutlinedButton(
+        key: ValueKey('photo-path-arrow-$number'),
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        ),
+        onPressed: () => _zoomArrow(section, number - 1),
+        child: Row(children: [
+          Transform.rotate(
+            angle: mark.axis(Offset.zero, _arrowDelta(section)).direction,
+            child: const Icon(Icons.arrow_forward_rounded),
+          ),
+          const SizedBox(width: 8),
+          Expanded(child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(_arrowTitle(section, number - 1), style: const TextStyle(fontWeight: FontWeight.w700)),
+              Text(source, style: Theme.of(context).textTheme.bodySmall),
+            ],
+          )),
+          const Icon(Icons.zoom_in, size: 20),
+        ]),
+      ),
+    );
+  }
+
+  Widget _arrowMap(PidPhotoEnd end, PipeTrace current) {
+    // Frame both observations even when one lies beyond the stopped path.
+    // Only the verified side gets a highlight. A and B open the same two
+    // locations as the controls in the comparison below the map.
+    final points = [
+      for (final section in end.disputed)
+        _arrowPin(_arrowBox(section)),
+    ];
+    final area = PidPhotoPath.bounds(
+        [...path.strokes, ...points],
+        Size(widget.drawing.width.toDouble(), widget.drawing.height.toDouble()));
+    return PidConnectionMap(
+      // A zoom on the original pipe would crop one or both arrows.
+      key: ValueKey((end.last, end.position)),
+      drawing: widget.drawing, turns: widget.turns, current: current,
+      parts: points, strokes: path.strokes, arrows: const [],
+      emphasized: path.to(end), frame: area,
+      badge: _letter,
+      name: (p) {
+        final index = points.indexOf(p);
+        return _arrowTitle(end.disputed[index], index);
+      },
+      go: (p) {
+        final index = points.indexOf(p);
+        _zoomArrow(end.disputed[index], index);
+      },
+    );
+  }
+
+  PipeTrace _arrowPin(Rect box) => PipeTrace(
+      box.center.dx, box.center.dy, box.center.dx, box.center.dy,
+      TraceInk.symbol, PidInfo(kind: PidKind.drawingMark, evidence: box));
+
   Widget compare(PidPhotoEnd end) {
     final theme = Theme.of(context);
     return Container(
@@ -123,6 +221,20 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
       decoration: BoxDecoration(color:theme.colorScheme.surfaceContainerHigh,
           borderRadius:BorderRadius.circular(14)),
       child: Column(crossAxisAlignment:CrossAxisAlignment.stretch, children:[
+        if (end.disputed.isNotEmpty) ...[
+          Text(tr('Porównaj kierunki', 'Compare directions'), style:theme.textTheme.titleMedium),
+          const SizedBox(height: 4),
+          Text(tr('Sprawdź A i B na zdjęciu. Kierunek między nimi jest niepewny.',
+              'Check A and B on the photo. Flow between them is uncertain.')),
+          for (final (i, section) in end.disputed.indexed)
+            arrowButton(section, i + 1),
+          TextButton.icon(
+            key: const ValueKey('photo-path-back-ends'),
+            onPressed: () => setState(() => selected = null),
+            icon: const Icon(Icons.route_outlined),
+            label: Text(tr('Pokaż końce rury', 'Show pipe ends')),
+          ),
+        ] else ...[
         Text(tr('Porównaj odcinki','Compare sections'), style:theme.textTheme.titleMedium),
         const SizedBox(height:4),
         Text(neighbourLabel(end,end.last, current:true),
@@ -139,6 +251,7 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
             title:tr('Punkt na arkuszu','Point on sheet'),zoomOnOpen:true,area:true,
             turns:widget.turns,minVisibleSpan:72)),
           icon:const Icon(Icons.zoom_in), label:Text(tr('Powiększ punkt','Zoom to point'))),
+        ],
       ]),
     );
   }
@@ -164,6 +277,8 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
   @override
   Widget build(BuildContext context) {
     final i=selected,end=i==null?null:path.ends[i],current=i==null?widget.initial:pins[i];
+    final conflictIndex = path.ends.indexWhere((e) => e.reason == PidPathBreak.arrows);
+    final conflict = conflictIndex >= 0;
     final marks=path.strokes.where((p)=>p.info.flowMark?.visible==true).length;
     final info = widget.initial.info;
     final verified = path.strokes.every((p) => !p.info.needsReview &&
@@ -176,6 +291,7 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
       if (info.dn.isNotEmpty && info.dnOrigin != 'conflict') 'DN ${info.dn}',
     ].where((s) => s.isNotEmpty).join(' ');
     final map=model?PidPathModel(startInPerspective:true,mesh:mesh,pins:pins,current:current,frame:frame,turns:widget.turns,pl:pl,select:pick):
+        end != null && end.disputed.isNotEmpty ? _arrowMap(end, current) :
         PidConnectionMap(drawing:widget.drawing,turns:widget.turns,current:current,parts:pins,strokes:path.strokes,
             arrows:const [],emphasized:end==null?const []:path.to(end),frame:frame,go:pick,name:describe);
     final list=SingleChildScrollView(padding:const EdgeInsets.fromLTRB(16,16,16,20),
@@ -183,10 +299,28 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
       Text(title,style:Theme.of(context).textTheme.titleLarge),
       if (info.pipeFluidCode.isNotEmpty)
         Text('${tr('Kod medium', 'Fluid code')} · ${info.pipeFluidCode} (${info.fluidSource(pl)})'),
-      if (marks == 0)
+      if (conflict && !model)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: FilledButton.tonalIcon(
+            key: const ValueKey('photo-path-dispute'),
+            style: FilledButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.onErrorContainer,
+              backgroundColor: Theme.of(context).colorScheme.errorContainer,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            ),
+            onPressed: () => selectEnd(end?.disputed.isNotEmpty == true ? i! : conflictIndex),
+            icon: const Icon(Icons.compare_arrows),
+            label: Text(tr('Sprzeczne strzałki · porównaj', 'Arrows disagree · compare')),
+          ),
+        )
+      else if (marks == 0)
         Text(tr('Kierunek do sprawdzenia na rysunku.', 'Check the direction on the drawing.')),
       const SizedBox(height:4),
-      Text(tr('Odcinki rur · ${path.strokes.length}    Strzałki · $marks','Pipe sections · ${path.strokes.length}    Arrows · $marks')),
+      if (conflict)
+        Text(tr('Zaznaczone odcinki · ${path.strokes.length}', 'Highlighted sections · ${path.strokes.length}'))
+      else
+        Text(tr('Odcinki rur · ${path.strokes.length}    Strzałki · $marks','Pipe sections · ${path.strokes.length}    Arrows · $marks')),
       if(!verified)Padding(padding:const EdgeInsets.only(top:6),child:Text(
           tr('Przebieg odczytany ze zdjęcia. Porównaj zaznaczenie z linią na papierze.',
              'Path read from the photo. Check the highlight against the printed line.'))),
@@ -204,7 +338,13 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
           if(e.reason case final reason?) breakDescription(reason)
           else if(e.junction)tr('Porównaj odgałęzienia na rysunku','Check the branches on the drawing')
         ].join(' · ')),trailing:Icon(i==n?Icons.my_location:Icons.chevron_right),
-        onTap:()=>selectEnd(n)),
+        onTap: () {
+          if (i == n && e.disputed.isNotEmpty) {
+            setState(() => selected = null);
+          } else {
+            selectEnd(n);
+          }
+        }),
       if(i == n && end!=null)...[
         if (end.nearby.isNotEmpty && !model) KeyedSubtree(key:_comparison,child:compare(end))
         else const Divider(),

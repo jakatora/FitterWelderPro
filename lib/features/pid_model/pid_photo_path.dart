@@ -5,7 +5,8 @@ import 'pid_reader.dart';
 
 enum PidPathBreak { conflict, diameter, route, fluid, missing, review, colour, crossing, arrows }
 
-typedef PidPhotoEnd=({Offset position,PipeTrace last,PipeTrace? component,bool junction,PidPathBreak? reason,List<PipeTrace> nearby});
+typedef PidPhotoEnd=({Offset position,PipeTrace last,PipeTrace? component,bool junction,PidPathBreak? reason,List<PipeTrace> nearby,List<PipeTrace> disputed});
+typedef _Endpoint = (PipeTrace, bool);
 typedef _Tip=({int index,bool first,Offset p});
 
 /// Follows the geometry already drawn on a photographed sheet. Separate runs
@@ -76,10 +77,13 @@ class PidPhotoPath {
     }
     bool checkedLine(PidInfo info) => !info.needsReview && !info.localRoute &&
         info.route.trim().isNotEmpty && !RegExp(r'^L-\d+$').hasMatch(info.route);
-    final queue=[start],parents=<PipeTrace,PipeTrace?>{start:null},ends=<PidPhotoEnd>[];
+    // First collect possible joins. Validate the two directions of each
+    // join before choosing which part of the drawing can be highlighted.
+    final queue = [start], seen = {start};
+    final links = <_Endpoint, _Endpoint>{};
+    final ends = <PidPhotoEnd>[];
     void stop(Offset p,PipeTrace t,PipeTrace? device,bool junction,[PidPathBreak? reason, Iterable<PipeTrace> nearby=const []]){
-      if(ends.any((e)=>(e.position-p).distance<.6 && e.component==device))return;
-      ends.add((position:p,last:t,component:device,junction:junction,reason:reason,nearby:List<PipeTrace>.unmodifiable(nearby)));
+      ends.add((position:p,last:t,component:device,junction:junction,reason:reason,nearby:List<PipeTrace>.unmodifiable(nearby),disputed:const <PipeTrace>[]));
     }
     for(var index=0;index<queue.length;index++){
       final t=queue[index];
@@ -126,7 +130,7 @@ class PidPhotoPath {
           stop(p,t,matching.length==1?matching.single:null,matching.length>1);
           continue;
         }
-        final options=<PipeTrace>{};
+        final options=<_Endpoint>{};
         final neighbours = <PipeTrace>{};
         final straight = <PipeTrace>{};
         PidPathBreak? reason;
@@ -146,27 +150,18 @@ class PidPhotoPath {
             }
             final d=tip.p-p;
             if(dot<-.93 && (d.dx*v.dy-d.dy*v.dx).abs()>.5)continue;
-            // At a shared tip, two visible arrows both entering or both
-            // leaving cannot establish a single through-flow. Do not infer
-            // flow for any intervening stroke without its own marking.
-            final a = t.info.flowMark, b = other.info.flowMark;
-            if (a != null && a.visible && b != null && b.visible &&
-                (a.forward == first) == (b.forward == tip.first)) {
-              reason = PidPathBreak.arrows;
-              continue;
-            }
             if (dot < -.93) straight.add(other);
-            options.add(other);
+            options.add((other,tip.first));
           }
         }
-        if (neighbours.length > 1) {
+        if (neighbours.length > 1 || options.length > 1) {
           // A repeated line number is not evidence of a tee. Pass only
           // straight across a separately identified line. Never turn onto
           // a branch, or let an app-generated label resolve a crossing.
           final clear = checkedLine(t.info) && options.length == 1 &&
-              straight.contains(options.single) &&
+              straight.contains(options.single.$1) &&
               neighbours.every((p) => checkedLine(p.info) &&
-                  (p == options.single || p.info.route.trim() != t.info.route.trim()));
+                  (p == options.single.$1 || p.info.route.trim() != t.info.route.trim()));
           if (!clear) {
             stop(p, t, null, true, PidPathBreak.crossing, neighbours);
             continue;
@@ -176,12 +171,40 @@ class PidPhotoPath {
           stop(p,t,null,neighbours.isNotEmpty,reason,neighbours);
           continue;
         }
-        for(final next in options){
-          if(parents.containsKey(next))continue;
-          parents[next]=t;queue.add(next);
-        }
+        final next = options.single;
+        links[(t,first)] = next;
+        if (seen.add(next.$1)) queue.add(next.$1);
       }
     }
+
+    final disputed = _opposingMarks(links);
+    final parents = <PipeTrace,PipeTrace?>{start:null};
+    final connected = [start];
+    for (var i = 0; i < connected.length; i++) {
+      final t = connected[i];
+      for (final first in [true,false]) {
+        final tip = (t, first);
+        final next = links[tip];
+        if (next == null) continue;
+        final other = next.$1;
+        if (links[next] != tip) {
+          // A nearby device or another arm may block the reverse route.
+          stop(at(t,first), t, null, true, PidPathBreak.crossing, [other]);
+          continue;
+        }
+        final arrows = disputed[tip];
+        if (arrows != null) {
+          ends.add((position:at(t,first), last:t, component:null,
+              junction:true, reason:PidPathBreak.arrows, nearby:[other],
+              disputed:arrows));
+          continue;
+        }
+        if (parents.containsKey(other)) continue;
+        parents[other] = t;
+        connected.add(other);
+      }
+    }
+    ends.removeWhere((e) => !parents.containsKey(e.last));
     ends.sort((a,b){
       if((a.component==null)!=(b.component==null))return a.component!=null?-1:1;
       final aNozzle=a.component?.info.kind==PidKind.nozzle,bNozzle=b.component?.info.kind==PidKind.nozzle;
@@ -189,7 +212,41 @@ class PidPhotoPath {
       final x=a.position.dx.compareTo(b.position.dx);
       return x!=0?x:a.position.dy.compareTo(b.position.dy);
     });
-    return PidPhotoPath._(queue,ends,parents);
+    return PidPhotoPath._(connected,ends,parents);
+  }
+
+  /// An unmarked interval is not evidence for either flow direction.
+  /// Walk from each visible arrow up to the next visible arrow. Compare
+  /// their physical tips, never x/y or storage order. When they disagree,
+  /// the two walks isolate both borders of the interval. From inside the
+  /// interval neither marked section is chosen on the fitter's behalf.
+  static Map<_Endpoint, List<PipeTrace>> _opposingMarks(
+      Map<_Endpoint, _Endpoint> links) {
+    final blocked = <_Endpoint, List<PipeTrace>>{};
+    for (final join in links.entries) {
+      final (start, first) = join.key;
+      final arrow = start.info.flowMark;
+      if (arrow == null || !arrow.visible) continue;
+      var tip = join.key;
+      // Reciprocal links give at most one continuation per tip, so each
+      // unmarked stroke is walked at most once in each direction.
+      while (true) {
+        final next = links[tip];
+        if (next == null || links[next] != tip) break;
+        final (other, entry) = next;
+        if (other == start) break;
+        final mark = other.info.flowMark;
+        if (mark != null && mark.visible) {
+          if ((arrow.forward == first) == (mark.forward == entry)) {
+            blocked[join.key] = [start, other];
+            if (join.value.$1 != other) blocked[join.value] = [start, other];
+          }
+          break;
+        }
+        tip = (other, !entry);
+      }
+    }
+    return blocked;
   }
 
   static Rect bounds(Iterable<PipeTrace> traces, Size page) {

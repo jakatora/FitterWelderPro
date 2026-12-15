@@ -7,6 +7,9 @@ import 'package:cut_list_app/features/pid_model/pid_location.dart';
 import 'package:cut_list_app/features/pid_model/pid_pipe_flow_mark.dart';
 import 'package:cut_list_app/features/pid_model/pid_reader.dart';
 import 'package:cut_list_app/features/pid_model/pid_photo_path.dart';
+import 'package:cut_list_app/features/pid_model/pid_pipe_verification.dart';
+import 'package:cut_list_app/features/pid_model/pid_connection_view.dart'
+    show PidConnectionMap;
 import 'package:cut_list_app/features/pid_model/pid_photo_path_view.dart';
 import 'dart:io';
 import 'package:cut_list_app/database/local_record_owner.dart';
@@ -210,6 +213,295 @@ void main() {
     ]) {
       for (final start in line) {
         expect(PidPhotoPath.trace(start, parts).strokes, unorderedEquals(line));
+      }
+    }
+  });
+
+  test(
+      'opposing arrows isolate the unmarked interval regardless of where tracing starts',
+      () {
+    for (final forward in [true, false]) {
+      for (final count in [1, 2, 9]) {
+        final a = section(0,
+            flow: PidPipeFlowMark(.2, forward, PidFlowSource.drawing));
+        final gap = [for (var i = 1; i <= count; i++) section(i)];
+        final b = section(count + 1,
+            flow: PidPipeFlowMark(.8, !forward, PidFlowSource.user));
+        final parts = [a, ...gap, b];
+        for (final order in [parts, parts.reversed.toList()]) {
+          for (final start in parts) {
+            final result = PidPhotoPath.trace(start, order);
+            final inside = gap.contains(start);
+            expect(result.strokes, unorderedEquals(inside ? gap : [start]));
+            expect(result.ends, hasLength(2));
+            expect(
+                result.ends.where((end) => end.reason == PidPathBreak.arrows),
+                hasLength(inside ? 2 : 1));
+            expect(result.parent.keys, unorderedEquals(result.strokes));
+            for (final end in result.ends) {
+              expect(result.to(end).first, same(start));
+              expect(result.to(end).last, same(end.last));
+            }
+          }
+        }
+        expect(gap.map((p) => p.info.flowMark), everyElement(isNull));
+      }
+    }
+  });
+
+  test(
+      'bends and reversed coordinates compare the physical arrows, not the paper axes',
+      () {
+    for (final source in PidFlowSource.values) {
+      for (final reverse in [true, false]) {
+        final a = section(0,
+            flow: const PidPipeFlowMark(.3, true, PidFlowSource.drawing));
+        final gap = PipeTrace(
+            80,
+            45,
+            80,
+            105,
+            TraceInk.red,
+            section(1,
+                    flow: const PidPipeFlowMark(
+                        .4, true, PidFlowSource.suggestion))
+                .info);
+        final b = PipeTrace(20, 45, 80, 45, TraceInk.red,
+            section(2, flow: PidPipeFlowMark(.6, reverse, source)).info);
+        final parts = [a, gap, b];
+        final conflict = reverse && b.info.flowMark!.visible;
+        for (final start in parts) {
+          final result = PidPhotoPath.trace(start, parts);
+          expect(result.strokes, unorderedEquals(conflict ? [start] : parts));
+          expect(result.ends.any((e) => e.reason == PidPathBreak.arrows),
+              conflict);
+        }
+      }
+    }
+  });
+
+  test('a change of medium breaks the route before the far arrow', () {
+    final a = section(0,
+        flow: const PidPipeFlowMark(.5, true, PidFlowSource.drawing));
+    final b = section(1);
+    final c = section(2,
+        fluid: 'Q11',
+        flow: const PidPipeFlowMark(.5, false, PidFlowSource.user));
+    final path = PidPhotoPath.trace(b, [c, b, a]);
+    expect(path.strokes, unorderedEquals([a, b]));
+    expect(path.ends.singleWhere((e) => e.junction).reason, PidPathBreak.fluid);
+  });
+
+  test('opposing marks on a closed loop cannot imply one circular flow', () {
+    final top = section(0,
+        flow: const PidPipeFlowMark(.5, true, PidFlowSource.drawing));
+    final right = PipeTrace(80, 105, 80, 165, TraceInk.red, section(1).info);
+    final bottom = PipeTrace(20, 165, 80, 165, TraceInk.red, top.info);
+    final left = PipeTrace(20, 165, 20, 105, TraceInk.red, section(2).info);
+    final loop = [top, right, bottom, left];
+    for (final start in loop) {
+      final path = PidPhotoPath.trace(start, loop);
+      expect(path.strokes, [start]);
+      expect(path.ends, hasLength(2));
+      expect(path.ends.map((e) => e.reason), everyElement(PidPathBreak.arrows));
+    }
+  });
+
+  test('checked crossing retains its other line and never borrows its arrows',
+      () {
+    final a = section(0,
+        flow: const PidPipeFlowMark(.3, true, PidFlowSource.drawing));
+    final gap = section(1);
+    final b =
+        section(2, flow: const PidPipeFlowMark(.6, false, PidFlowSource.user));
+    final info = section(3,
+            route: 'B',
+            flow: const PidPipeFlowMark(.3, true, PidFlowSource.drawing))
+        .info;
+    final c = PipeTrace(80, 45, 80, 105, TraceInk.red, info);
+    final d = PipeTrace(80, 105, 80, 165, TraceInk.red, info);
+    final parts = [a, b, gap, c, d];
+    for (final start in [a, gap, b]) {
+      final path = PidPhotoPath.trace(start, parts);
+      expect(path.strokes, [start]);
+      for (final end
+          in path.ends.where((e) => e.reason == PidPathBreak.arrows)) {
+        expect(end.disputed, unorderedEquals([a, b]));
+        expect(end.nearby, isNot(contains(c)));
+        expect(end.nearby, isNot(contains(d)));
+      }
+    }
+    for (final start in [c, d]) {
+      final path = PidPhotoPath.trace(start, parts);
+      expect(path.strokes, unorderedEquals([c, d]));
+      expect(path.ends.every((e) => e.disputed.isEmpty), isTrue);
+    }
+  });
+
+  test('a single arrow on a loop does not imply a conflict or a second arrow',
+      () {
+    final top = section(0,
+        flow: const PidPipeFlowMark(.5, true, PidFlowSource.drawing));
+    final right = PipeTrace(80, 105, 80, 165, TraceInk.red, section(1).info);
+    final bottom = PipeTrace(20, 165, 80, 165, TraceInk.red, section(2).info);
+    final left = PipeTrace(20, 165, 20, 105, TraceInk.red, section(3).info);
+    final loop = [top, left, right, bottom];
+    for (final start in loop) {
+      final path = PidPhotoPath.trace(start, loop);
+      expect(path.strokes, unorderedEquals(loop));
+      expect(path.ends, isEmpty);
+      expect(path.strokes.where((p) => p.info.flowMark != null), [top]);
+    }
+  });
+
+  testWidgets(
+      'compare both actual arrow locations across a gap in four sheet orientations',
+      (t) async {
+    final a = section(0,
+        flow: const PidPipeFlowMark(.3, true, PidFlowSource.drawing,
+            evidence: Rect.fromLTWH(34, 99, 10, 12)));
+    final b =
+        section(2, flow: const PidPipeFlowMark(.6, false, PidFlowSource.user));
+    final gap = section(1);
+    final sheet = PidDrawing(300, 225,
+        img.encodePng(img.Image(width: 300, height: 225)), [a, gap, b]);
+    final before = sheet.traces.map((s) => s.info.toJson()).toList();
+    Future<void> tap(String key) async {
+      final f = find.byKey(ValueKey(key));
+      await t.ensureVisible(f);
+      await t.pumpAndSettle();
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+
+    const directions = ['w prawo', 'w dół', 'w lewo', 'w górę'];
+    for (var turns = 0; turns < 4; turns++) {
+      await t.pumpWidget(AppLanguageScope(
+          controller: AppLanguageController(AppLanguage.pl),
+          child: MaterialApp(
+              home: PidPhotoPathView(
+                  key: ValueKey(turns),
+                  drawing: sheet,
+                  initial: gap,
+                  parts: sheet.traces,
+                  industry: PidIndustry.general,
+                  radius: 1,
+                  bores: PidBoreScale.schematic,
+                  turns: turns,
+                  allowModel: false))));
+      await t.pumpAndSettle();
+      expect(find.text('Sprzeczne kierunki przepływu'), findsNWidgets(2));
+      // A user can arrive from a zoomed-in view of the selected pipe.
+      // Its transform must not be inherited by the wider comparison.
+      final viewer = find.byType(InteractiveViewer);
+      final center = t.getCenter(viewer);
+      final left =
+          await t.startGesture(center - const Offset(14, 0), pointer: 5);
+      final right =
+          await t.startGesture(center + const Offset(14, 0), pointer: 6);
+      for (var n = 0; n < 6; n++) {
+        await left.moveBy(const Offset(-8, 0));
+        await right.moveBy(const Offset(8, 0));
+        await t.pump(const Duration(milliseconds: 30));
+      }
+      await left.up();
+      await right.up();
+      await t.pumpAndSettle();
+      await tap('photo-path-dispute');
+      expect(find.text('A').hitTestable(), findsOneWidget);
+      expect(find.text('B').hitTestable(), findsOneWidget);
+      final map = t.widget<PidConnectionMap>(find.byType(PidConnectionMap));
+      expect(map.strokes, [gap]);
+      expect(map.frame.contains(const Offset(39, 105)), isTrue);
+      expect(map.frame.contains(const Offset(176, 105)), isTrue);
+      await t.tap(find.text('A'));
+      await t.pumpAndSettle();
+      expect(
+          t.widget<PidPartLocation>(find.byType(PidPartLocation)).region.center,
+          const Offset(39, 105));
+      await t.tap(find.byType(CloseButton).last);
+      await t.pumpAndSettle();
+      expect(find.text('A · ${directions[turns]}'), findsOneWidget);
+      expect(find.text('B · ${directions[(turns + 2) % 4]}'), findsOneWidget);
+      expect(find.text('Odczyt z rysunku'), findsOneWidget);
+      expect(find.text('Wpis użytkownika'), findsOneWidget);
+      for (final i in [1, 2]) {
+        await tap('photo-path-arrow-$i');
+        final location =
+            t.widget<PidPartLocation>(find.byType(PidPartLocation));
+        expect(location.turns, turns);
+        expect(location.region.center,
+            i == 1 ? const Offset(39, 105) : const Offset(176, 105));
+        expect(location.zoomOnOpen, isTrue);
+        await t.tap(find.byType(CloseButton).last);
+        await t.pumpAndSettle();
+        expect(find.text('Porównaj kierunki'), findsOneWidget);
+      }
+      await tap('photo-path-back-ends');
+      expect(find.text('A'), findsNothing);
+      expect(find.byKey(const Key('photo-path-compare')), findsNothing);
+      await tap('photo-path-end-1');
+      expect(find.text('A · ${directions[(turns + 2) % 4]}'), findsOneWidget);
+    }
+    expect(sheet.traces.map((s) => s.info.toJson()).toList(), before);
+  });
+
+  test(
+      'editing DN and fluid on one span cannot override a flow conflict on reopening',
+      () async {
+    const id = 'arrow-reopen';
+    final owner = await LocalRecordOwner.capture();
+    final bytes = img.encodePng(img.Image(width: 300, height: 225));
+    PipeTrace pipe(int n, PidInfo info) {
+      final s = section(n);
+      return PipeTrace(s.x1, s.y1, s.x2, s.y2, s.ink, info);
+    }
+
+    final parts = [
+      for (final n in [0, 1, 2])
+        pipe(
+            n,
+            verifyPhotoPipe(
+                PidInfo(
+                    flowMark: n == 1
+                        ? null
+                        : PidPipeFlowMark(.5, n == 0, PidFlowSource.drawing)),
+                'A-10',
+                n == 1 ? '50' : '15',
+                'Q10')!),
+    ];
+    await PidStore.put(
+        PidProject(
+            id, 'QA flow', PidDrawing(300, 225, bytes, parts), [], 'photo'),
+        owner);
+    Future<List<PipeTrace>> reopen() async {
+      final drawing = (await PidStore.get(id, owner))!.drawing;
+      expect(drawing.preview, bytes);
+      return drawing.traces;
+    }
+
+    final previous = await reopen();
+    for (final (dn, code, reason) in [
+      ('50', 'Q10', PidPathBreak.diameter),
+      ('15', '', PidPathBreak.missing),
+      ('15', 'Q11', PidPathBreak.fluid),
+      ('15', 'Q10', PidPathBreak.arrows),
+    ]) {
+      final before = await reopen();
+      final after = [...before]..[1] =
+          pipe(1, verifyPhotoPipe(before[1].info, 'A-10', dn, code)!);
+      expect(await PidStore.applyReference(id, before, after, owner), isTrue);
+      final read = await reopen();
+      expect(read[1].info.flowMark, isNull);
+      for (final i in [0, 2]) {
+        expect(read[i].toJson(), previous[i].toJson());
+      }
+      for (final start in read) {
+        final p = PidPhotoPath.trace(start, read);
+        expect(p.strokes, [start]);
+        final stops = p.ends.where((e) => e.junction);
+        expect(stops, hasLength(start == read[1] ? 2 : 1));
+        expect(stops.map((end) => end.reason), everyElement(reason));
       }
     }
   });

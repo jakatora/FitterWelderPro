@@ -325,6 +325,7 @@ Rect _region(PipeTrace p) {
 class PidConnectionMap extends StatelessWidget {
   const PidConnectionMap(
       {super.key,
+      this.badge,
       required this.drawing,
       required this.turns,
       required this.current,
@@ -344,6 +345,7 @@ class PidConnectionMap extends StatelessWidget {
   final Rect frame;
   final ValueChanged<PipeTrace> go;
   final String Function(PipeTrace) name;
+  final String Function(int)? badge;
 
   @override
   Widget build(BuildContext context) {
@@ -417,7 +419,14 @@ class PidConnectionMap extends StatelessWidget {
                                     : common.width * common.height;
                               }
 
-                              final score = (badge.center - anchor).distance +
+                              // A clamped badge at the edge can cover the
+                              // arrowhead itself. Keep both comparison
+                              // markers clear of the two source locations.
+                              final covered = this.badge == null ? 0.0 :
+                                  others.fold<double>(0, (cost, point) =>
+                                      cost + math.max(0.0, 27 -
+                                          (badge.center - at(point.pos)).distance));
+                              final score = covered * 100 + (badge.center - anchor).distance +
                                   overlap(selected) +
                                   badges.fold<double>(
                                       0, (sum, rect) => sum + overlap(rect));
@@ -501,7 +510,9 @@ class PidConnectionMap extends StatelessWidget {
                                                                       border: Border.all(
                                                                           color: Colors.white,
                                                                           width: 1.5)),
-                                                                  child: Text('${pin.index + 1}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)))))))))
+                                                                  child: FittedBox(
+                                                                      fit: BoxFit.scaleDown,
+                                                                      child: Text(badge?.call(pin.index) ?? '${pin.index + 1}', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700))))))))))
                                   ]));
                         }))))));
   }
