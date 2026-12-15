@@ -116,6 +116,48 @@ void main() {
     await db.delete(IsoDrawingDao.table);
   });
 
+  testWidgets('Trzeci odcinek pozostawia miejsce na CUT i ISO przy dolnej krawędzi', (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(360, 640);
+    addTearDown(t.view.reset);
+    final items = representativeIsoSketch()['items'] as List;
+    final start = [64.0, 3 * isoRow4];
+    final joint = [192.0, 3 * isoRow4];
+    final tip = [256.0, 2 * isoRow4];
+    final route = [
+      for (final (a, b, iso) in [(start, joint, '1500'), (joint, tip, '800')])
+        {
+          ...items[0] as Map,
+          'a': a, 'b': b,
+          'calc': {'iso': iso, 'ref': 'centreToCentre', 'deducts': []},
+        },
+      {
+        ...items[3] as Map,
+        'pos': joint, 'label': '', 'dir': 3, 'dir2': 1,
+        'cteMm': 100, 'dn': null,
+      },
+    ];
+    await IsoDrawingDao().upsert(IsoDrawingRecord(
+      id: 'framing', name: 'R3',
+      json: jsonEncode({'format': 1, 'name': 'R3', 'items': route}),
+      createdAt: 1000, updatedAt: 1000,
+    ));
+    await t.pumpWidget(_launcher(1.5));
+    await t.tap(find.text(_openButton));
+    await t.pumpAndSettle();
+    final controller = IsoNotebookController.active!;
+    await controller.ready;
+    final report = await controller.draw(
+      const [IsoPipe(dir: IsoDir.up)], stepDelay: Duration.zero,
+    );
+    expect(report.problem, isNull);
+    await t.pumpAndSettle();
+    expect(controller.summary!.pipeCount, 3);
+    // 16 units to the dimension line + 2 lines of text and breathing room.
+    expect(controller.debugVisibleWorld!.bottom - start.last, greaterThanOrEqualTo(48));
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('Pomiar ISO z klawiaturą pokazuje brak odniesienia i niewyliczony CUT', (t) async {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = const Size(360, 640);

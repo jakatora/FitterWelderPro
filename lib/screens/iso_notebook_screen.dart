@@ -1883,17 +1883,24 @@ class _IsoState extends State<_IsoNotebookContent> {
     final size = _canvasSize;
     final visible = _visibleWorld;
     if (size == null || visible == null || _disposing || !mounted) return;
-    const margin = 40.0;
-    final inner = visible.deflate(margin / _viewScale);
+    // A CUT and the ISO caption are painted in drawing coordinates. A
+    // fixed 40 dp inset alone could hide the lower line after auto-zoom.
+    const screenMargin = 40.0;
+    const labelMargin = 52.0;
+    final inner = visible.deflate(math.max(screenMargin / _viewScale, labelMargin));
     bool shows(Rect r) =>
         r.left >= inner.left &&
         r.top >= inner.top &&
         r.right <= inner.right &&
         r.bottom <= inner.bottom;
     if (shows(rect)) return;
+    double fitAxis(double extent, double span) => math.min(
+          math.max(extent - 2 * screenMargin, 1) / math.max(span, 1),
+          extent / (span + 2 * labelMargin),
+        );
     double fit(Rect r) => math.min(
-          math.max(size.width - 2 * margin, 1) / math.max(r.width, 1),
-          math.max(size.height - 2 * margin, 1) / math.max(r.height, 1),
+          fitAxis(size.width, r.width),
+          fitAxis(size.height, r.height),
         );
     var target = rect;
     var scale = math.min(_viewScale, fit(rect));
@@ -5703,7 +5710,7 @@ class _IsoState extends State<_IsoNotebookContent> {
       items: _items, version: _version, dragA: null, dragB: null, tool: _tool, s: _s,
       cs: const ColorScheme.light(primary: Color(0xFF184A70), secondary: Color(0xFF39566D)),
       mapping: _currentMapping, projectName: _projectName, cutBySeg: cuts, doubtful: doubtful, hasUnconfirmedCuts: hasUnconfirmedCuts,
-      missingDimLabel: _tr('brak wymiaru', 'no dimension'),
+      english: !_isPl,
       paperMode: true, printMode: true, showStatusBox: false, showColorLegend: false,
       viewScale: scale, viewOffset: size.center(Offset.zero) - drawing.center * scale,
     );
@@ -7205,7 +7212,7 @@ class _IsoState extends State<_IsoNotebookContent> {
                                   cutBySeg: cutBySeg,
                                   doubtful: doubtful,
                                   hasUnconfirmedCuts: hasUnconfirmedCuts,
-                                  missingDimLabel: _tr('brak wymiaru', 'no dimension'),
+                                  english: !_isPl,
                                   // Ghost extension shows which iso axis the snap is
                                   // locked to — only meaningful for the pipe tool with
                                   // axis-lock on. Other line tools fall back to free
@@ -7888,6 +7895,29 @@ class _GhostPainter extends CustomPainter {
       primary != old.primary;
 }
 
+/// Avoid attaching a catalogue radius to a custom or unconfirmed take-out.
+int? isoMatchedElbowRadiusMm(int dn, String subtype, int? cteMm) {
+  if (cteMm == null || cteMm <= 0 ||
+      cteMm != isoStandardElbowCteMm(dn, subtype)) {
+    return null;
+  }
+  final family = subtype == 'lr90' || subtype == 'lr45' ? 'lr90' : 'sr90';
+  final radius = isoStandardElbowCteMm(dn, family);
+  return radius > 0 ? radius : null;
+}
+
+/// A manual CTE is sufficient to calculate the cut even without DN. Distinguish
+/// missing identification from missing take-out data in the sketch and PDF.
+String? isoElbowWarning({required int? dn, required int? cteMm, required bool english}) {
+  final hasSize = dn != null && dn > 0;
+  if (cteMm == null || cteMm <= 0) {
+    if (hasSize) return english ? 'Missing CTE' : 'Brak CTE';
+    return english ? 'Missing DN and CTE' : 'Brak DN i CTE';
+  }
+  if (hasSize) return null;
+  return english ? 'Missing DN' : 'Brak DN';
+}
+
 /// A dimension can still intersect a corner panel when every candidate
 /// location is occupied. Prefer hiding that panel to hiding a digit of CUT.
 bool isoOverlayObscuresLabels(
@@ -7962,9 +7992,7 @@ class _Painter extends CustomPainter {
   final Set<_Seg> doubtful;
   final bool hasUnconfirmedCuts;
 
-  /// Localised "no dimension" tag for a fitting whose take-out is unknown.
-  /// Painters have no BuildContext, so the string is resolved by the caller.
-  final String missingDimLabel;
+  final bool english;
 
   const _Painter({
     required this.items,
@@ -7979,7 +8007,7 @@ class _Painter extends CustomPainter {
     required this.cutBySeg,
     this.doubtful = const {},
     this.hasUnconfirmedCuts = false,
-    required this.missingDimLabel,
+    required this.english,
     this.axisLock = false,
     this.showStatusBox = true,
     this.showColorLegend = true,
@@ -8399,7 +8427,7 @@ class _Painter extends CustomPainter {
       if (it is _Comp) {
         _drawComp(canvas, it);
         if (it.label.isNotEmpty) _drawCompLabel(canvas, it);
-        if (it.isElbow && it.dn != null) {
+        if (it.isElbow && (it.dn ?? 0) > 0) {
           _drawElbowSpecLabel(canvas, it, viewport, occupied);
         }
         _drawMissingDataRing(canvas, it, viewport, occupied);
@@ -10099,8 +10127,10 @@ class _Painter extends CustomPainter {
   /// an elbow without DN, or a physical fitting without a recorded length.
   /// Surfaces missing data visually so the fitter notices it before BOM export.
   void _drawMissingDataRing(Canvas canvas, _Comp c, Rect viewport, List<Rect> occupied) {
-    bool missing = false;
-    if (c.isElbow && c.dn == null) missing = true;
+    final elbowWarning = c.isElbow
+        ? isoElbowWarning(dn: c.dn, cteMm: c.cteMm, english: english)
+        : null;
+    bool missing = elbowWarning != null;
     // Tee / olet: no take-out means it contributed 0 mm to every cut around
     // it. Previously nothing on the canvas said so — the fitting looked as
     // finished as a fully specced elbow while quietly leaving its CTE out of
@@ -10135,11 +10165,20 @@ class _Painter extends CustomPainter {
     for (int i = 0; i < n; i++) {
       canvas.drawArc(rect, i * sweepStep, sweepOn, false, paint);
     }
-    // A dashed ring alone reads as "selected" to a fitter who has not learnt
-    // the convention. Spell the reason out under the symbol.
+    // If DN is known, the elbow spec already names the missing CTE.
+    if (c.isElbow && (c.dn ?? 0) > 0) return;
+    // Keep an entered CTE separate from the missing DN warning.
+    final cte = c.isElbow ? _axialTakeoutOf(c) : null;
     final tp = TextPainter(
       text: TextSpan(
-        text: missingDimLabel,
+        text: elbowWarning ?? (english ? 'no dimension' : 'brak wymiaru'),
+        children: [
+          if (cte != null)
+            TextSpan(
+              text: '\nCTE $cte mm',
+              style: TextStyle(color: cs.tertiary),
+            ),
+        ],
         style: TextStyle(fontFamily: kWorkshopFontFamily, 
           color: cs.error,
           fontSize: 8.5,
@@ -10157,6 +10196,14 @@ class _Painter extends CustomPainter {
             height: tp.height + 2,
           );
     occupied.add(chip);
+    if (c.isElbow) {
+      final delta = chip.center - c.pos;
+      canvas.drawLine(
+        c.pos + delta * (radius / delta.distance),
+        chip.center,
+        Paint()..color = cs.error.withValues(alpha: 0.6)..strokeWidth = 0.9,
+      );
+    }
     canvas.drawRect(
       chip,
       Paint()..color = _bgColor.withValues(alpha: 0.92),
@@ -10212,7 +10259,9 @@ class _Painter extends CustomPainter {
     final row = elbowTakeoutForDn(dn);
     final subtype = c.elbowSubtype ??
         (c.t == _Tool.elbow45 ? _ElbowSubtype.lr45 : _ElbowSubtype.lr90);
-    final cte = c.cteMm ?? _stdCte(dn, subtype);
+    // The automatic cut only uses a confirmed take-out. A catalogue suggestion
+    // belongs in the editor and must not read like an applied deduction here.
+    final cte = _axialTakeoutOf(c) ?? 0;
 
     final line1 = TextSpan(
       text: row == null ? 'DN$dn' : 'DN$dn  ${row.nps}"',
@@ -10232,9 +10281,11 @@ class _Painter extends CustomPainter {
           ),
         ),
         TextSpan(
-          text: cte > 0 ? '$cte mm' : 'CTE ?',
-          style: TextStyle(fontFamily: kWorkshopFontFamily, 
-            color: cs.tertiary,
+          text: cte > 0
+              ? 'CTE $cte mm'
+              : isoElbowWarning(dn: dn, cteMm: cte, english: english),
+          style: TextStyle(fontFamily: kWorkshopFontFamily,
+            color: cte > 0 ? cs.tertiary : cs.error,
             fontSize: 9.5,
             fontWeight: FontWeight.w900,
           ),
@@ -10245,10 +10296,9 @@ class _Painter extends CustomPainter {
     // Bend radius of a B16.9 elbow = the 90° centre-to-end A of its family
     // (LR: 1.5 × NPS, SR: 1 × NPS) — NOT 1.5 × DN in millimetres, which put
     // DN100 at 150 instead of 152 and DN20 at 30 instead of 38.
-    final radiusMm =
-        _stdCte(dn, isLR ? _ElbowSubtype.lr90 : _ElbowSubtype.sr90);
+    final radiusMm = isoMatchedElbowRadiusMm(dn, subtype.name, cte);
     final line3 = TextSpan(
-      text: radiusMm <= 0
+      text: radiusMm == null
           ? 'R ?'
           : isLR
               ? 'R=1.5D · R=$radiusMm mm'
@@ -10764,9 +10814,8 @@ class _Painter extends CustomPainter {
   @override
   bool shouldRepaint(_Painter old) =>
       version != old.version ||
-      // Language switch changes only this string; without it the canvas kept
-      // the old "brak wymiaru" tag until the next drawing edit.
-      missingDimLabel != old.missingDimLabel ||
+      english != old.english ||
+      cs != old.cs ||
       dragA != old.dragA ||
       dragB != old.dragB ||
       tool != old.tool ||

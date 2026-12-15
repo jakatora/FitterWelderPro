@@ -4,6 +4,27 @@ import 'package:cut_list_app/screens/iso_notebook_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('Catalogue radius requires a consistent recorded elbow take-out', () {
+    expect(isoMatchedElbowRadiusMm(50, 'lr90', 76), 76);
+    expect(isoMatchedElbowRadiusMm(50, 'lr90', 100), isNull);
+    expect(isoMatchedElbowRadiusMm(50, 'lr90', null), isNull);
+    expect(isoMatchedElbowRadiusMm(50, 'sr45', 0), isNull);
+    final cte45 = isoStandardElbowCteMm(100, 'lr45');
+    expect(isoMatchedElbowRadiusMm(100, 'lr45', cte45), 152);
+  });
+
+  test('Elbow warning distinguishes a missing DN from a missing take-out', () {
+    String? warning(int? dn, int? cte, {bool en = false}) =>
+        isoElbowWarning(dn: dn, cteMm: cte, english: en);
+    expect(warning(null, 100), 'Brak DN');
+    expect(warning(null, 100, en: true), 'Missing DN');
+    expect(warning(null, null), 'Brak DN i CTE');
+    expect(warning(null, 0, en: true), 'Missing DN and CTE');
+    expect(warning(50, null), 'Brak CTE');
+    expect(warning(50, -1, en: true), 'Missing CTE');
+    expect(warning(50, 76), isNull);
+  });
+
   test('Keep pipe ends and crossings clear of fixed panels after pan and zoom', () {
     const panel = Rect.fromLTWH(0, 180, 184, 110);
     bool covered(Offset a, Offset b, {double scale = 1,
