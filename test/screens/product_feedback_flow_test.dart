@@ -11,6 +11,43 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  for (final lang in AppLanguage.values) {
+    testWidgets('Unsent feedback survives Back until discarded ($lang)',
+        (tester) async {
+      FeedbackStore.instance.resetForTest();
+      SharedPreferences.setMockInitialValues({});
+      final pl = lang == AppLanguage.pl;
+      await tester.pumpWidget(AppLanguageScope(
+          controller: AppLanguageController(lang),
+          child: const MaterialApp(home: Scaffold(body: ProductFeedbackTile()))));
+      Future<void> tap(Finder target) async {
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byType(ProductFeedbackTile));
+      final field = find.byType(TextFormField);
+      await tester.enterText(field, 'FN 30,5');
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tap(find.text(pl ? 'Pisz dalej' : 'Keep writing'));
+      expect(find.text('FN 30,5'), findsOneWidget);
+      await tap(find.byType(BackButton));
+      await tap(find.text(pl ? 'Porzuć' : 'Discard'));
+      expect(find.byType(ProductFeedbackTile), findsOneWidget);
+      await tap(find.byType(ProductFeedbackTile));
+      expect(find.text('FN 30,5'), findsNothing);
+      await tester.enterText(field, '   ');
+      await tester.pumpAndSettle();
+      await tap(find.byType(BackButton));
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(ProductFeedbackTile), findsOneWidget);
+      expect(await FeedbackStore.instance.list(), isEmpty);
+    });
+  }
+
   testWidgets(
       'module feedback includes its name once and keeps the mail category on retry',
       (tester) async {

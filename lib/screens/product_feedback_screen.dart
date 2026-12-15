@@ -38,6 +38,47 @@ class ProductFeedbackScreen extends StatefulWidget {
 
 class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
   final _text = TextEditingController();
+  bool _confirmingExit = false;
+
+  Future<void> _confirmExit() async {
+    if (_confirmingExit || _busy || _text.text.trim().isEmpty) return;
+    _confirmingExit = true;
+    _focus.unfocus();
+    try {
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          scrollable: true,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+          title: Text(dialog.tr(
+              pl: 'Porzucić zgłoszenie?', en: 'Discard feedback?')),
+          content: Text(dialog.tr(
+              pl: 'Po wyjściu stracisz niewysłaną treść.',
+              en: 'Leaving will erase your unsent text.')),
+          actions: [
+            TextButton(
+              style: TextButton.styleFrom(
+                  foregroundColor: Theme.of(dialog).colorScheme.error),
+              onPressed: () => Navigator.pop(dialog, true),
+              child: Text(dialog.tr(pl: 'Porzuć', en: 'Discard')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: Text(dialog.tr(pl: 'Pisz dalej', en: 'Keep writing')),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+      if (discard == true) {
+        Navigator.of(context).pop();
+      } else {
+        _focus.requestFocus();
+      }
+    } finally {
+      _confirmingExit = false;
+    }
+  }
   final _focus = FocusNode();
   final _statusAnchor = GlobalKey();
   final _scroll = ScrollController();
@@ -254,7 +295,7 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
     final retry = _pending
         .where((item) => item.id == _retryId && !_blocked.contains(item.id))
         .firstOrNull;
-    return Scaffold(
+    final page = Scaffold(
       appBar: workshopAppBar(context,
           title: Text(tr(pl: 'Pomysł lub problem', en: 'Ideas and issues'))),
       body: SafeArea(
@@ -498,6 +539,18 @@ class _ProductFeedbackScreenState extends State<ProductFeedbackScreen> {
                                             _busy ? null : () => _send(item))),
                         ]
                       ])))),
+    );
+    // Protect only unsaved input. Queued reports are already on the device.
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _text,
+      child: page,
+      builder: (context, value, child) => PopScope<Object?>(
+        canPop: value.text.trim().isEmpty,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _confirmExit();
+        },
+        child: child!,
+      ),
     );
   }
 }
