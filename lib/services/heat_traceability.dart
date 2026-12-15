@@ -17,16 +17,31 @@ class TracePoint {
   const TracePoint({
     required this.segment,
     required this.side,
-    this.joinedNext,
+    this.shared = const [],
   });
 
   final Segment segment;
   final TraceSide side;
 
-  /// For an END fitting that is ALSO the start of the next segment (the same
-  /// piece of steel, see [MaterialListBuilder.isSameFittingAtJoint]): that
-  /// next segment. Its START has no place of its own then.
-  final Segment? joinedNext;
+  /// Other ends touching this physical fitting. A tee may have two
+  /// additional legs, either way round, separated by unrelated segments.
+  final List<(Segment, TraceSide)> shared;
+  Iterable<(Segment, TraceSide)> get locations sync* {
+    yield (segment, side);
+    yield* shared;
+  }
+
+  Segment? get joinedNext => shared.length == 1 &&
+          side == TraceSide.end &&
+          shared.single.$2 == TraceSide.start
+      ? shared.single.$1
+      : null;
+
+  IsoFitting? get symbol => side == TraceSide.pipe
+      ? null
+      : segment
+          .fittingsAt(side == TraceSide.start ? IsoSide.start : IsoSide.end)
+          .singleOrNull;
 
   String get key => '${segment.id}|${side.code}';
 
@@ -45,6 +60,9 @@ class TracePoint {
 
   /// `S03`, `S03 → S04` for a fitting shared by two segments.
   String get segmentsLabel {
+    if (shared.isNotEmpty && symbol != null) {
+      return locations.map((l) => segmentLabel(l.$1)).join(' / ');
+    }
     final next = joinedNext;
     final own = segmentLabel(segment);
     return next == null ? own : '$own → ${segmentLabel(next)}';
@@ -84,16 +102,35 @@ List<TracePoint> traceabilityPoints(
 }) {
   final ordered = [...segments]..sort((a, b) => a.seqNo.compareTo(b.seqNo));
   final out = <TracePoint>[];
+  final bySymbol = <(String, int), List<(Segment, TraceSide)>>{};
+  final sidePairs = {
+    TraceSide.start: IsoSide.start,
+    TraceSide.end: IsoSide.end
+  };
+  for (final s in ordered) {
+    for (final entry in sidePairs.entries) {
+      final fitting = s.fittingsAt(entry.value).singleOrNull;
+      if (fitting != null) {
+        (bySymbol[(s.projectId, fitting.index)] ??= []).add((s, entry.key));
+      }
+    }
+  }
+
   bool joined(int i) {
-    if (i + 1 >= ordered.length) return false;
+    if (i + 1 >= ordered.length) {
+      return false;
+    }
     final left = ordered[i].fittingsAt(IsoSide.end);
-    final right = ordered[i+1].fittingsAt(IsoSide.start);
-    if (left.isNotEmpty || right.isNotEmpty) {
-      return left.length == 1 && right.length == 1 &&
-          left.single.index == right.single.index;
+    final right = ordered[i + 1].fittingsAt(IsoSide.start);
+    if (left.isNotEmpty ||
+        right.isNotEmpty ||
+        ordered[i].projectId != ordered[i + 1].projectId) {
+      return false;
     }
     final end = _fittingAt(ordered[i], TraceSide.end);
-    if (end == null) return false;
+    if (end == null) {
+      return false;
+    }
     return MaterialListBuilder.isSameFittingAtJoint(
       end,
       _fittingAt(ordered[i + 1], TraceSide.start),
@@ -101,19 +138,30 @@ List<TracePoint> traceabilityPoints(
     );
   }
 
-  for (var i = 0; i < ordered.length; i++) {
+  void addEnd(int i, TraceSide side) {
     final s = ordered[i];
-    if (_fittingAt(s, TraceSide.start) != null && !(i > 0 && joined(i - 1))) {
-      out.add(TracePoint(segment: s, side: TraceSide.start));
-    }
-    out.add(TracePoint(segment: s, side: TraceSide.pipe));
-    if (_fittingAt(s, TraceSide.end) != null) {
+    final symbols = s.fittingsAt(sidePairs[side]!);
+    if (symbols.isNotEmpty) {
+      // More than one symbol on the same side cannot be distinguished
+      // by the stored (segment, side). Never guess which is certified.
+      if (symbols.length != 1) return;
+      final legs = bySymbol[(s.projectId, symbols.single.index)]!;
+      if (legs.first != (s, side)) return;
       out.add(TracePoint(
-        segment: s,
-        side: TraceSide.end,
-        joinedNext: joined(i) ? ordered[i + 1] : null,
-      ));
+          segment: s, side: side, shared: List.unmodifiable(legs.skip(1))));
+      return;
     }
+    if (_fittingAt(s, side) == null) return;
+    if (side == TraceSide.start && i > 0 && joined(i - 1)) return;
+    out.add(TracePoint(segment: s, side: side, shared: [
+      if (side == TraceSide.end && joined(i)) (ordered[i + 1], TraceSide.start),
+    ]));
+  }
+
+  for (var i = 0; i < ordered.length; i++) {
+    addEnd(i, TraceSide.start);
+    out.add(TracePoint(segment: ordered[i], side: TraceSide.pipe));
+    addEnd(i, TraceSide.end);
   }
   return out;
 }
@@ -138,25 +186,19 @@ class HeatIndex {
   List<ComponentHeat> at(String segmentId, TraceSide side) =>
       _byPlace['$segmentId|${side.code}'] ?? const [];
 
-  /// Heats of [p] — for a joint also those written on the next segment's
-  /// START (the same fitting).
-  List<ComponentHeat> forPoint(TracePoint p) {
-    final next = p.joinedNext;
-    return [
-      ...at(p.segment.id, p.side),
-      if (next != null) ...at(next.id, TraceSide.start),
-    ];
-  }
+  /// A certificate may have been entered from any leg, including
+  /// the branch of a tee. Show each stored entry once.
+  List<ComponentHeat> forPoint(TracePoint p) => [
+        for (final (segment, side) in p.locations) ...at(segment.id, side),
+      ];
 
   /// Entries that match no place of [points]: rows migrated from a deleted
   /// segment (no segment id), or a place that no longer exists (the segment
   /// was deleted, its end turned into an open end). Shown, never dropped.
   List<ComponentHeat> unplaced(List<TracePoint> points) {
     final shown = <String>{
-      for (final p in points) ...[
-        p.key,
-        if (p.joinedNext != null) '${p.joinedNext!.id}|${TraceSide.start.code}',
-      ],
+      for (final p in points)
+        for (final (s, side) in p.locations) '${s.id}|${side.code}',
     };
     return [
       ..._unplaced,
@@ -196,16 +238,14 @@ Map<String, SegmentHeats> segmentHeats(
   List<String> nums(TracePoint p) =>
       [for (final h in index.forPoint(p)) h.heatNo];
   for (final p in points) {
-    switch (p.side) {
-      case TraceSide.start:
-        start[p.segment.id] = nums(p);
-      case TraceSide.pipe:
-        pipe[p.segment.id] = nums(p);
-      case TraceSide.end:
-        final n = nums(p);
-        end[p.segment.id] = n;
-        final next = p.joinedNext;
-        if (next != null) start[next.id] = n;
+    final numbers = nums(p);
+    for (final (s, side) in p.locations) {
+      final map = switch (side) {
+        TraceSide.start => start,
+        TraceSide.pipe => pipe,
+        TraceSide.end => end,
+      };
+      map[s.id] = numbers;
     }
   }
   final ids = {...start.keys, ...pipe.keys, ...end.keys};
@@ -261,7 +301,9 @@ List<HeatReportRow> heatReportRows(
   for (final h in index.unplaced(points)) {
     rows.add(HeatReportRow(
       segments: '—',
-      place: english ? 'no place (segment deleted)' : 'bez miejsca (segment usunięty)',
+      place: english
+          ? 'unassigned (check component)'
+          : 'bez miejsca (sprawdź element)',
       heats: h.heatNo,
     ));
   }
@@ -286,8 +328,11 @@ String tracePlaceLabel(
   final side = p.side == TraceSide.start
       ? (english ? 'start' : 'początek')
       : (english ? 'end' : 'koniec');
-  final fitting = s.fittingsAt(p.side == TraceSide.start ? IsoSide.start : IsoSide.end).singleOrNull;
-  if (fitting != null) return '${fitting.describe(english)} · $side';
+  final fitting = p.symbol;
+  if (fitting != null) {
+    final description = fitting.describe(english);
+    return p.shared.isEmpty ? '$description · $side' : description;
+  }
   final id = p.libraryId;
   final type = id == null ? null : typeOf(id);
   final String what;
@@ -331,12 +376,17 @@ Future<HeatTrace> loadHeatTrace(
   ComponentHeatDao? heats,
   ComponentLibraryDao? library,
 }) async {
+  if (segments.any((s) => s.projectId != projectId)) {
+    throw StateError('Heat trace cannot combine projects');
+  }
   final heatDao = heats ?? ComponentHeatDao();
   final libDao = library ?? ComponentLibraryDao();
   final lib = <String, LibraryComponent?>{};
   for (final s in segments) {
     for (final id in [s.startLibraryId, s.endLibraryId]) {
-      if (id != null && !lib.containsKey(id)) lib[id] = await libDao.getById(id);
+      if (id != null && !lib.containsKey(id)) {
+        lib[id] = await libDao.getById(id);
+      }
     }
   }
   final points = traceabilityPoints(

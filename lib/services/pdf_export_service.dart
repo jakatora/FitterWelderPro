@@ -305,7 +305,7 @@ class PdfExportService {
     final netMm = g.netPipeMm;
     final offcuts = formatCutMm(g.offcutMm);
     final kerf = formatCutMm(g.sawLossMm(project.stockLengthMm));
-    final pieceCount = g.cutsMm.length;
+    final pieceCount = g.plans.fold<int>(0, (n, bar) => n + bar.pieces.length);
     final barCount = g.plans.length;
     final title = 'Ø${decimalInputText(g.diameterMm)} × '
         '${decimalInputText(g.wallMm)} mm  ·  '
@@ -467,7 +467,7 @@ class PdfExportService {
             children: [
               _head('Segment'),
               _head(t('Element', 'Item')),
-              _head('Heat'),
+              _head(t('Wytop', 'Heat')),
             ],
           ),
           for (final r in rows)

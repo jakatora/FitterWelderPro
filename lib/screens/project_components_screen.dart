@@ -122,6 +122,7 @@ class _ProjectComponentsScreenState extends State<_ProjectComponentsBody> {
     try {
       await _heatDao.add(
         projectId: p.id, segmentId: point.segment.id, side: point.side,
+        expectedSegment: point.segment,
         heatNo: result.heatNo, imagePath: storedPath, note: result.note,
       );
     } catch (error) {
@@ -168,6 +169,83 @@ class _ProjectComponentsScreenState extends State<_ProjectComponentsBody> {
     if (mounted && session.isCurrent) await _load();
   }
 
+  String _place(TracePoint point, HeatTrace trace) =>
+      '${point.segmentsLabel} • ${tracePlaceLabel(point, english: _english, typeOf: trace.typeOf)}';
+
+  Future<void> _assign(ComponentHeat heat, HeatTrace trace) async {
+    final session = widget.session;
+    if (!session.isCurrent) return;
+    final target = await showModalBottomSheet<TracePoint>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (context) => LocalRecordScope(
+        originSession: session, restartOnAccountChange: false,
+        builder: (context, _) => SafeArea(
+          child: FractionallySizedBox(
+            heightFactor: .85,
+            child: ListView.builder(
+              padding: const EdgeInsets.all(12),
+              itemCount: trace.points.length + 1,
+              itemBuilder: (context, index) {
+                if (index == 0) {
+                  return Row(children: [
+                    Expanded(child: Text(context.tr(
+                      pl: 'Wybierz element dla ${heat.heatNo}',
+                      en: 'Choose a component for ${heat.heatNo}',
+                    ), style: Theme.of(context).textTheme.titleMedium)),
+                    CloseButton(onPressed: () => Navigator.pop(context)),
+                  ]);
+                }
+                final point = trace.points[index - 1];
+                return ListTile(
+                  key: ValueKey('assign-to-${point.key}'),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                  leading: _leading(point,trace),
+                  title: Text(_place(point,trace)),
+                  onTap: () => Navigator.pop(context, point),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    if (target == null || !mounted || !session.isCurrent) return;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => LocalRecordScope(
+        originSession: session, restartOnAccountChange: false,
+        builder: (context, _) => AlertDialog(
+          scrollable: true,
+          insetPadding: const EdgeInsets.all(16),
+          title: Text(context.tr(pl: 'Przypisać wytop?', en: 'Assign heat number?')),
+          content: Text('${heat.heatNo}\n\n${_place(target,trace)}'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context),
+              child: Text(context.tr(pl: 'Anuluj', en: 'Cancel'))),
+            FilledButton(onPressed: () => Navigator.pop(context,true),
+              child: Text(context.tr(pl: 'Przypisz', en: 'Assign'))),
+          ],
+        ),
+      ),
+    );
+    if (accepted != true || !mounted || !session.isCurrent) return;
+    try {
+      final count = await _heatDao.reassign(heat.id, segmentId: target.segment.id,
+          side: target.side, expectedSegment: target.segment, expected: heat);
+      if (count == 0 && mounted && session.isCurrent) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.tr(
+          pl: 'Dane zmieniły się. Sprawdź element i wybierz ponownie.',
+          en: 'Details changed. Check the component and select it again.',
+        ))));
+      }
+    } catch (error) {
+      _showSaveError(error);
+    }
+    if (mounted && session.isCurrent) await _load();
+  }
+
   void _showSaveError(Object error) {
     debugPrint('Project heat write: ${error.runtimeType}');
     if (!mounted || !widget.session.isCurrent) return;
@@ -181,6 +259,10 @@ class _ProjectComponentsScreenState extends State<_ProjectComponentsBody> {
     if (point.side == TraceSide.pipe) {
       return const Icon(Icons.straighten);
     }
+    final category = point.symbol?.category;
+    if (category != null) {
+      return ComponentIcon(type: category == 'RED' ? 'REDUCER' : category);
+    }
     final id = point.libraryId;
     final type = id == null ? null : trace.typeOf(id);
     if (type != null) return ComponentIcon(type: type);
@@ -191,11 +273,11 @@ class _ProjectComponentsScreenState extends State<_ProjectComponentsBody> {
   Widget build(BuildContext context) {
     final p = _project;
     final trace = _trace;
-    final english = _english;
+    final unassigned = trace?.index.unplaced(trace.points) ?? const <ComponentHeat>[];
 
     return Scaffold(
       appBar: workshopAppBar(context,
-        title: Text(context.tr(pl: 'Numery wytopów (heat)', en: 'Heat numbers')),
+        title: Text(context.tr(pl: 'Numery wytopów', en: 'Heat numbers')),
         actions: [HelpButton(help: kHelpProjectComponents)],
       ),
       body: WorkspaceBody(child: _loading
@@ -220,43 +302,48 @@ class _ProjectComponentsScreenState extends State<_ProjectComponentsBody> {
                   : ListView(
                       padding: EdgeInsets.fromLTRB(12, 12, 12, 12 + MediaQuery.viewPaddingOf(context).bottom),
                       children: [
+                        if (unassigned.isNotEmpty)
+                          Card(
+                            margin: const EdgeInsets.only(bottom: 12),
+                            color: Theme.of(context).colorScheme.secondaryContainer,
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Text(context.tr(pl: 'Do sprawdzenia', en: 'Needs review'),
+                                    style: Theme.of(context).textTheme.titleMedium),
+                                Text(context.tr(
+                                  pl: 'Element zmieniono lub usunięto. Sprawdź atest przed przypisaniem wytopu.',
+                                  en: 'Component changed or removed. Check the certificate before assigning the heat.',
+                                )),
+                                for (final h in unassigned)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 8),
+                                    child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                                      _HeatChip(heat: h, onTap: () => _editHeat(h)),
+                                      if (trace.points.isNotEmpty)
+                                        OutlinedButton(
+                                          key: ValueKey('assign-${h.id}'),
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor: Theme.of(context).colorScheme.onSecondaryContainer,
+                                            minimumSize: const Size(48, 48),
+                                          ),
+                                          onPressed: () => _assign(h,trace),
+                                          child: Text(context.tr(pl: 'Przypisz', en: 'Assign')),
+                                        ),
+                                    ]),
+                                  ),
+                              ]),
+                            ),
+                          ),
                         for (final point in trace.points)
                           _PlaceTile(
                             key: ValueKey('trace-${point.key}'),
                             leading: _leading(point, trace),
-                            title: '${point.segmentsLabel} • '
-                                '${tracePlaceLabel(point, english: english, typeOf: trace.typeOf)}',
+                            title: _place(point, trace),
                             heats: trace.index.forPoint(point),
                             onAdd: () => _addHeat(point),
                             onEdit: _editHeat,
                           ),
-                        ...() {
-                          final orphans = trace.index.unplaced(trace.points);
-                          if (orphans.isEmpty) return const <Widget>[];
-                          return [
-                            const Divider(height: 24),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: Text(
-                                context.tr(
-                                  pl: 'Bez miejsca — segment usunięty lub zmieniony. '
-                                      'Wpisy zostają; popraw albo usuń.',
-                                  en: 'No place — segment deleted or changed. '
-                                      'The entries are kept; correct or delete them.',
-                                ),
-                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                              ),
-                            ),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                for (final h in orphans)
-                                  _HeatChip(heat: h, onTap: () => _editHeat(h)),
-                              ],
-                            ),
-                          ];
-                        }(),
                       ],
                     )),
     );
@@ -303,7 +390,7 @@ class _PlaceTile extends StatelessWidget {
                   if (heats.isEmpty)
                     Text(
                       context.tr(pl: 'brak numeru wytopu', en: 'no heat number'),
-                      style: const TextStyle(fontSize: 13, color: Color(0xFF41594F)),
+                      style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.onSurfaceVariant),
                     )
                   else
                     Wrap(
@@ -337,19 +424,30 @@ class _HeatChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ActionChip(
-      key: ValueKey('heat-${heat.id}'),
-      materialTapTargetSize: MaterialTapTargetSize.padded,
-      avatar: Icon(
-        heat.imagePath == null ? Icons.local_fire_department_outlined : Icons.photo_outlined,
-        size: 18,
+    final colors = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: context.tr(pl: 'Popraw lub usuń', en: 'Edit or delete'),
+      child: OutlinedButton(
+        key: ValueKey('heat-${heat.id}'),
+        onPressed: onTap,
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          backgroundColor: colors.surface,
+          foregroundColor: colors.onSurface,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(heat.imagePath == null ? Icons.local_fire_department_outlined : Icons.photo_outlined,
+              size: 18, color: colors.primary),
+          const SizedBox(width: 6),
+          Flexible(child: Text(
+            heat.note == null ? heat.heatNo : '${heat.heatNo} · ${heat.note}',
+            textAlign: TextAlign.start,
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+          )),
+        ]),
       ),
-      label: Text(
-        heat.note == null ? heat.heatNo : '${heat.heatNo} · ${heat.note}',
-        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-      ),
-      tooltip: context.tr(pl: 'Popraw lub usuń', en: 'Edit or delete'),
-      onPressed: onTap,
     );
   }
 }

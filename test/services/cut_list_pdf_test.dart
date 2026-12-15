@@ -149,6 +149,7 @@ void main() {
       final text = _pdfText(bytes);
       expect(text, contains(en ? 'X = cut 2 / 4' : 'X = ucięte 2 / 4'));
       expect(text, contains('2026-12-15 11:24'));
+      expect(text, contains(en ? '4 pieces' : '4 odcinki'));
       expect(text, contains('X S01 (2/2): 1000'));
       expect(text, contains('X S03: 1000'));
       expect(text, isNot(contains('X S02:')));

@@ -1,4 +1,7 @@
 import 'package:uuid/uuid.dart';
+import 'package:sqflite/sqflite.dart' show DatabaseExecutor;
+import '../models/segment.dart';
+import '../models/iso_fitting.dart';
 
 import '../models/component_heat.dart';
 import 'local_record_owner.dart';
@@ -18,12 +21,56 @@ class ComponentHeatDao {
   /// not rewritten); a blank one is refused — it would prove nothing.
   static String normalizeHeatNo(String raw) => raw.trim();
 
+  // The dialog may have been open while the segment was replaced. Compare
+  // its physical definition in the same transaction that writes the heat.
+  static Future<bool> _validPlace(DatabaseExecutor txn, String projectId,
+      String segmentId, TraceSide side, Segment? expected) async {
+    final rows = await txn.query('segments',
+        where: 'id = ? AND project_id = ?', whereArgs: [segmentId, projectId]);
+    if (rows.isEmpty) {
+      return false;
+    }
+    final s = Segment.fromRow(rows.single);
+    if (expected != null &&
+        (s.id != expected.id ||
+            s.projectId != expected.projectId ||
+            s.createdAt != expected.createdAt ||
+            s.diameterMm != expected.diameterMm ||
+            s.wallThicknessMm != expected.wallThicknessMm ||
+            s.cutMm != expected.cutMm ||
+            s.seqNo != expected.seqNo ||
+            s.label != expected.label)) {
+      return false;
+    }
+    if (side == TraceSide.pipe) return true;
+    final start = side == TraceSide.start;
+    final end = start ? IsoSide.start : IsoSide.end;
+    final symbols = s.fittingsAt(end);
+    if (symbols.length > 1 ||
+        (symbols.isEmpty && (start ? s.startKind : s.endKind) == 'logical')) {
+      return false;
+    }
+    if (expected == null) return true;
+    if (IsoFitting.encode(symbols) !=
+        IsoFitting.encode(expected.fittingsAt(end))) {
+      return false;
+    }
+    return start
+        ? s.startKind == expected.startKind &&
+            s.startLibraryId == expected.startLibraryId &&
+            s.startValueMm == expected.startValueMm
+        : s.endKind == expected.endKind &&
+            s.endLibraryId == expected.endLibraryId &&
+            s.endValueMm == expected.endValueMm;
+  }
+
   /// Adds a heat number for [side] of segment [segmentId]; returns its id.
   Future<String> add({
     required String projectId,
     required String segmentId,
     required TraceSide side,
     required String heatNo,
+    Segment? expectedSegment,
     String? imagePath,
     String? note,
   }) async {
@@ -34,6 +81,11 @@ class ComponentHeatDao {
     await db.transaction((txn) async {
       owner.requireCurrent();
       await _projects.requireProject(txn, projectId, owner);
+      if (!await _validPlace(
+          txn, projectId, segmentId, side, expectedSegment)) {
+        throw StateError('Heat location no longer valid');
+      }
+      owner.requireCurrent();
       await txn.insert('component_heats', {
         'id': id,
         'project_id': projectId,
@@ -65,19 +117,56 @@ class ComponentHeatDao {
     return n;
   }
 
-  /// Puts a legacy entry that lost its place (segment deleted) on [side] of
-  /// [segmentId].
+  /// Reattach an unassigned certificate only within its original project.
+  /// If undo restored its previous segment while the picker was open,
+  /// the old assignment wins and the user must reopen the screen.
   Future<int> reassign(String id,
-      {required String segmentId, required TraceSide side}) async {
+      {required String segmentId,
+      required TraceSide side,
+      Segment? expectedSegment,
+      ComponentHeat? expected}) async {
     final (owner, db) = await _projects.ownerAndDb();
-    final n = await db.update(
-      'component_heats',
-      {'segment_id': segmentId, 'side': side.code},
-      where: 'id = ? AND $_owned',
-      whereArgs: [id, owner.key],
-    );
-    owner.requireCurrent();
-    return n;
+    return db.transaction((txn) async {
+      owner.requireCurrent();
+      final rows = await txn.query('component_heats',
+          where: 'id = ? AND $_owned', whereArgs: [id, owner.key]);
+      if (rows.isEmpty) {
+        return 0;
+      }
+      final h = ComponentHeat.fromMap(rows.single);
+      if (expected != null &&
+          (h.id != expected.id ||
+              h.projectId != expected.projectId ||
+              h.heatNo != expected.heatNo ||
+              h.segmentId != expected.segmentId ||
+              h.side != expected.side ||
+              h.createdAt != expected.createdAt ||
+              h.note != expected.note ||
+              h.imagePath != expected.imagePath)) {
+        return 0;
+      }
+      if (h.segmentId != null &&
+          h.side != null &&
+          await _validPlace(txn, h.projectId, h.segmentId!, h.side!, null)) {
+        return 0;
+      }
+      if (!await _validPlace(
+          txn, h.projectId, segmentId, side, expectedSegment)) {
+        return 0;
+      }
+      owner.requireCurrent();
+      final n = await txn.update(
+          'component_heats',
+          {
+            'segment_id': segmentId,
+            'side': side.code,
+            'component_key': '${segmentId}_${side.code}'
+          },
+          where: 'id = ? AND project_id = ? AND $_owned',
+          whereArgs: [id, h.projectId, owner.key]);
+      owner.requireCurrent();
+      return n;
+    });
   }
 
   Future<void> deleteById(String id) async {

@@ -320,8 +320,8 @@ void main() {
       await tester.tap(find.text('Save'));
       // Numer widać na liście (dawniej tylko licznik „Heat: 1”).
       await _pumpUntil(
-          tester, () => find.widgetWithText(ActionChip, 'H-77821').evaluate().isNotEmpty);
-      expect(find.widgetWithText(ActionChip, 'H-77821'), findsOneWidget);
+          tester, () => find.widgetWithText(OutlinedButton, 'H-77821').evaluate().isNotEmpty);
+      expect(find.widgetWithText(OutlinedButton, 'H-77821'), findsOneWidget);
 
       final heats = await tester
           .runAsync(() => ComponentHeatDao().listForProject(_projectId));
@@ -332,13 +332,13 @@ void main() {
       expect(p.isWithin(heatDir.path, heat.imagePath!), isTrue);
 
       // Poprawka numeru: dotknięcie chipu → edycja.
-      await tester.tap(find.widgetWithText(ActionChip, 'H-77821'));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'H-77821'));
       await tester.pumpAndSettle();
       await tester.enterText(
           find.byKey(const ValueKey('heat-number-field')), 'H-77822');
       await tester.tap(find.text('Save'));
       await _pumpUntil(
-          tester, () => find.widgetWithText(ActionChip, 'H-77822').evaluate().isNotEmpty);
+          tester, () => find.widgetWithText(OutlinedButton, 'H-77822').evaluate().isNotEmpty);
       final fixed = await tester
           .runAsync(() => ComponentHeatDao().listForProject(_projectId));
       expect(fixed!.single.heatNo, 'H-77822');

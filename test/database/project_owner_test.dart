@@ -138,6 +138,26 @@ void main() {
     expect(await CutMarkDao().forProject('pa'), {'sa|1': 1000});
   });
 
+  test('tylko właściciel może przypisać ponownie osierocony wytop', () async {
+    await signIn('a');
+    await ProjectDao().insert(_project('pa'));
+    await SegmentDao().insert(_segment('sa', 'pa', 1));
+    final dao = ComponentHeatDao();
+    final h = await dao.add(projectId: 'pa', segmentId: 'sa',
+        side: TraceSide.pipe, heatNo: 'H-OWN');
+    await SegmentDao().update({'id': 'sa', 'wall_thickness_mm': 9.5});
+    final orphan = (await dao.listForProject('pa')).single;
+    expect(orphan.segmentId, isNull);
+    await signIn('b');
+    expect(await dao.reassign(h, segmentId: 'sa', side: TraceSide.pipe,
+        expected: orphan), 0);
+    await signIn('a');
+    expect((await dao.listForProject('pa')).single.segmentId, isNull);
+    expect(await dao.reassign(h, segmentId: 'sa', side: TraceSide.pipe,
+        expected: orphan), 1);
+    expect((await dao.listForProject('pa')).single.segmentId, 'sa');
+  });
+
   test('projekt i jego dzieci: konto B nie widzi, nie dopisuje, nie zmienia',
       () async {
     await signIn('a');

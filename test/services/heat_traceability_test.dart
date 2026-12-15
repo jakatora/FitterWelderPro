@@ -161,7 +161,7 @@ void main() {
       expect(rows.map((r) => r.line), [
         'S01 → S02 · ELB90 Ø114.3 · koniec: H-1, H-2',
         'S02 · Rura Ø114.3 × 3.05: P-9',
-        '— · bez miejsca (segment usunięty): H-LEGACY',
+        '— · bez miejsca (sprawdź element): H-LEGACY',
       ]);
     });
   });
@@ -174,6 +174,12 @@ void main() {
       final db = await AppDatabase.get();
       await db.delete('component_heats');
       await insertTestProject('p');
+      await db.rawInsert(
+        'INSERT OR IGNORE INTO segments (id,project_id,seq_no,diameter_mm,wall_thickness_mm,'
+        'start_kind,start_value_mm,end_kind,end_value_mm,iso_expr,iso_mm,cut_mm,created_at,updated_at) '
+        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        ['seg-a','p',1,114.3,3.05,'logical',0,'logical',0,'1000',1000,1000,1,1]);
+
     });
 
     test('dodaj → lista → popraw → usuń; pusty numer odrzucony', () async {

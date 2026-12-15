@@ -101,15 +101,31 @@ class SegmentDao {
       final projectId = before['project_id'];
       bool resized(String key) => values.containsKey(key) &&
           ((values[key] as num) - (before[key] as num)).abs() > 1e-8;
+      bool changed(String field) => values.containsKey(field) && values[field] != before[field];
+      bool replaced(String end) => resized('diameter_mm') ||
+          changed('${end}_kind') || changed('${end}_library_id') ||
+          changed('${end}_value_mm');
+      // Keep the original certificate and photo for manual verification.
+      // A replacement at the same end must not inherit its predecessor's heat.
+      final detached = [
+        if (replaced('start')) 'START',
+        if (resized('diameter_mm') || resized('wall_thickness_mm')) 'PIPE',
+        if (replaced('end')) 'END',
+      ];
+      if (detached.isNotEmpty) {
+        await txn.rawUpdate(
+          "UPDATE component_heats SET segment_id = NULL, side = NULL, "
+          "component_key = 'unassigned:' || id "
+          "WHERE project_id = ? AND segment_id = ? AND side IN (${List.filled(detached.length, '?').join(',')})",
+          [projectId, id, ...detached],
+        );
+      }
       if (before['iso_fittings'] != null) {
-        bool changed(String field) => values.containsKey(field) && values[field] != before[field];
         final fittings = IsoFitting.decode(before['iso_fittings']);
         values['iso_fittings'] = IsoFitting.encode(fittings.where((f) {
           if (resized('diameter_mm')) return false;
           if (f.side == IsoSide.inside) return true;
-          final end = f.side.name;
-          return !changed('${end}_kind') && !changed('${end}_library_id') &&
-              !changed('${end}_value_mm');
+          return !replaced(f.side.name);
         }));
       }
       if (resized('diameter_mm') || resized('wall_thickness_mm') ||

@@ -72,8 +72,8 @@ class _ComponentPainter extends CustomPainter {
 
       case 'TEE':
         // trójnik (T)
-        canvas.drawLine(o(m, h * 0.50), o(w - m, h * 0.50), p);
-        canvas.drawLine(o(w * 0.55, h * 0.20), o(w * 0.55, h - m), p);
+        canvas.drawLine(o(m, m), o(w - m, m), p);
+        canvas.drawLine(o(w * 0.50, m), o(w * 0.50, h - m), p);
         break;
 
       case 'REDUCER':
