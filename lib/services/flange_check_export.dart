@@ -78,13 +78,17 @@ String _tolerancesNote(FlangeCheck c, {required bool en}) => c.tolerances.isPcc1
     : _t(en, 'Tolerancje: własne (specyfikacja zakładu), nie PCC-1.',
         'Tolerances: custom (plant specification), not PCC-1.');
 
-String _unitNote(FlangeCheck c, {required bool en}) => c.unit == LengthUnit.mm
-    ? _t(en, 'Pomiary w mm.', 'Measured in mm.')
-    : _t(en, 'Pomiary w calach.', 'Measured in inches.');
+String _unitNote(FlangeCheck c, {required bool en}) => c.unknownUnit
+    ? _t(en, 'Jednostka pomiaru nieznana. Wartości pokazano w mm.',
+        'Measurement unit unknown. Values shown in mm.')
+    : c.unit == LengthUnit.mm
+        ? _t(en, 'Pomiary w mm.', 'Measured in mm.')
+        : _t(en, 'Pomiary w calach.', 'Measured in inches.');
 
 /// Odczyty szczeliny: „0°: 3,1 · 90°: 3,4 · …” w jednostce protokołu.
 String flangeGapReadings(FlangeCheck c, {required bool en}) {
   final gaps = c.measurements.gapsMm;
+  if (!c.measurements.knownLayout) return unplacedReadings(c, en: en);
   return [
     for (final (i, g) in gaps.indexed)
       '${fmtNum(gapPointAngle(i, gaps.length), decimals: 0, en: en)}°: '
@@ -175,6 +179,7 @@ PdfColor _checkInk(CheckVerdict v) => switch (v) {
       CheckVerdict.ok => _kOkInk,
       CheckVerdict.fail => _kNokInk,
       CheckVerdict.missing => _kInkMuted,
+      CheckVerdict.unassessed => _kWarnInk,
     };
 
 /// Najdłuższy tekst pola danych połączenia w PDF (wiersz tabeli nie dzieli

@@ -39,6 +39,31 @@ ByteData _font(String f) =>
     ByteData.sublistView(File('assets/fonts/$f').readAsBytesSync());
 
 void main() {
+  test('raport z nieznaną jednostką odróżnia zapisane odczyty od braków', () {
+    final c = _protocol().copyWith(unknownUnit: true);
+    final pl = buildFlangeCheckText(c, en: false);
+    final en = buildFlangeCheckText(c, en: true);
+    expect(pl, contains('1,2 mm — Bez oceny'));
+    expect(en, contains('1.2 mm — Not assessed'));
+    expect(pl, isNot(contains('Pomiary w mm.')));
+    expect(en, isNot(contains('Measured in mm.')));
+    expect(en, isNot(contains('missing measurements: 4')));
+  });
+
+  test(
+      'eksport uszkodzonej siatki nie wymyśla kątów i zachowuje ostatni odczyt',
+      () {
+    final c = _protocol().copyWith(
+        measurements:
+            const FlangeMeasurements(gapsMm: [3, 3, 3, 3, 3, 3, 3, 3, 13]));
+    for (final en in [false, true]) {
+      final readings = flangeGapReadings(c, en: en);
+      expect(readings, isNot(contains('°')));
+      expect(readings, contains('13'));
+      expect(buildFlangeCheckText(c, en: en), isNot(contains('°')));
+    }
+  });
+
   test('raport zachowuje liczbę ręczną i zaznacza różnicę względem tabeli', () {
     final c = _protocol();
     final manual = c.copyWith(joint: c.joint.copyWith(boltCount: () => 16));

@@ -136,7 +136,10 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
       (
         'gap',
         Icons.pie_chart_outline,
-        '${context.tr(pl: 'Szczelina', en: 'Gap')}  ${_draft.measurements.enteredGaps.length}/${_draft.measurements.gapPointCount}'
+        _draft.measurements.knownLayout
+            ? '${context.tr(pl: 'Szczelina', en: 'Gap')}  ${_draft.measurements.enteredGaps.length}/${_draft.measurements.gapPointCount}'
+            : context.tr(
+                pl: 'Szczelina · sprawdź punkty', en: 'Gap · review positions')
       ),
       (
         'tolerances',
@@ -240,9 +243,10 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
       measurements: FlangeMeasurements.empty(),
       unit: latest?.unit ?? LengthUnit.mm,
       // Nieważnych (np. uszkodzonych w zapisie) tolerancji nie przenosimy.
-      tolerances: latest != null && latest.tolerances.isValid
-          ? latest.tolerances
-          : FlangeTolerances.pcc1,
+      tolerances:
+          latest != null && !latest.unknownUnit && latest.tolerances.isValid
+              ? latest.tolerances
+              : FlangeTolerances.pcc1,
       createdAt: now,
       updatedAt: now,
     );
@@ -373,6 +377,27 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
   /// werdyktu (np. 1,55 mm „poza” → 0,061" „OK”).
   Future<void> _setUnit(LengthUnit u) async {
     if (!widget.session.isCurrent) return;
+    if (_draft.unknownUnit) {
+      final label =
+          u == LengthUnit.mm ? 'mm' : context.tr(pl: 'cale', en: 'inches');
+      final confirmed = await _confirm(
+        title: context.tr(
+            pl: 'Jednostka pomiaru: $label?', en: 'Measured in $label?'),
+        body: context.tr(
+            pl: 'Potwierdź jednostkę z oryginalnego protokołu. Zachowamy odczyty i zastosujemy właściwe granice.',
+            en: 'Check the original record. We will keep the readings and apply the limits for that unit.'),
+        confirmLabel: context.tr(pl: 'Potwierdź', en: 'Confirm'),
+        confirmKey: const ValueKey('flange-restore-unit'),
+      );
+      if (!confirmed || !mounted || !widget.session.isCurrent) return;
+      setState(() {
+        _draft = _draft.copyWith(unit: u, unknownUnit: false);
+        _dirty = true;
+        _bindLengths();
+      });
+      if (!_draft.measurements.knownLayout) _jump('gap');
+      return;
+    }
     if (u == _draft.unit) return;
     if (_draft.measurements.hasLengthReadings) {
       final ok = await _confirm(
@@ -401,6 +426,18 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
   /// 8 → 4 punkty usuwa odczyty z 45°, 135°… — tylko za zgodą.
   Future<void> _setGapPoints(int n) async {
     if (!widget.session.isCurrent) return;
+    if (!_draft.measurements.knownLayout) {
+      final confirmed = await _confirm(
+        title: context.tr(
+            pl: 'Nowy pomiar szczeliny?', en: 'Start a new gap check?'),
+        body: context.tr(
+            pl: 'Nie można ustalić kątów. Wyczyścić tylko szczeliny i przygotować $n pól do pomiaru?',
+            en: 'The positions are unknown. Clear just the gap readings and prepare $n new fields?'),
+        confirmLabel: context.tr(pl: 'Zacznij pomiar', en: 'Start measuring'),
+        confirmKey: const ValueKey('flange-restore-points'),
+      );
+      if (!confirmed || !mounted || !widget.session.isCurrent) return;
+    }
     final lost = _draft.measurements.readingsLostBy(n);
     if (lost.isNotEmpty) {
       final en = _en;
@@ -446,7 +483,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
     setState(() {
       var m = _draft.measurements;
       // Bez odczytów szczeliny: liczba punktów idzie za średnicą.
-      if (m.gapsMm.every((g) => g == null)) {
+      if (m.knownLayout && m.gapsMm.every((g) => g == null)) {
         m = m.withGapPoints(recommendedGapPoints(dn));
       }
       _draft = _draft.copyWith(
@@ -568,6 +605,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
         restartOnAccountChange: false,
         originSession: widget.session,
         builder: (_, __) => AlertDialog(
+          scrollable: true,
           title: Text(title),
           content: Text(body),
           actions: [
@@ -809,6 +847,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
       TextField(
         key: key,
         controller: c,
+        readOnly: _draft.unknownUnit && decimal,
         keyboardType: numberKeyboard(decimal: decimal),
         inputFormatters: numberInputFormatters(decimal: decimal),
         onChanged: onChanged,
@@ -833,9 +872,26 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
       padding: _pagePadding,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         section('summary', FlangeVerdictBanner(evaluation: e)),
+        if (_draft.unknownUnit || !_draft.measurements.knownLayout)
+          Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: OutlinedButton.icon(
+                key: const ValueKey('flange-recover'),
+                icon: const Icon(Icons.arrow_downward),
+                label: Text(_draft.unknownUnit
+                    ? context.tr(pl: 'Wybierz jednostkę', en: 'Select unit')
+                    : context.tr(pl: 'Sprawdź punkty', en: 'Review points')),
+                onPressed: () => _jump(_draft.unknownUnit ? 'measure' : 'gap'),
+              )),
         section('joint', _jointSection()),
         section('measure', _alignmentSection(e, en)),
-        section('tolerances', _tolerancesSection(en)),
+        section(
+            'tolerances',
+            _draft.unknownUnit
+                ? Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(problemLabel(FlangeDataProblem.unit, en: en)))
+                : _tolerancesSection(en)),
         section('checklist', _checklistSection(e, en)),
         section(
             'notes',
@@ -1060,6 +1116,19 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
           pl: 'Przed skręceniem, kołnierze w spoczynku. $kPcc1Edition zał. E. Sprawdź wymagania projektu, zwłaszcza przy pompach i sztywnych rurociągach.',
           en: 'Before bolting up, flanges at rest. $kPcc1Edition Appendix E. Check project requirements, especially at pumps and on stiff piping.'),
       children: [
+        if (_draft.unknownUnit)
+          Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Text(
+                  context.tr(
+                      pl:
+                          'Wybierz jednostkę z protokołu. Odczyty pokazano w mm, bez oceny.',
+                      en:
+                          'Select the original unit. Readings are shown in mm without assessment.'),
+                  key: const ValueKey('flange-unknown-unit'),
+                  style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                      fontWeight: FontWeight.w600))),
         SegmentedButton<LengthUnit>(
           showSelectedIcon: false,
           segments: [
@@ -1071,7 +1140,8 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
                 label: Text(context.tr(pl: 'cale', en: 'inches'),
                     key: const ValueKey('flange-unit-inch'))),
           ],
-          selected: {u},
+          selected: _draft.unknownUnit ? <LengthUnit>{} : {u},
+          emptySelectionAllowed: _draft.unknownUnit,
           onSelectionChanged: (s) => unawaited(_setUnit(s.first)),
         ),
         const SizedBox(height: 14),
@@ -1110,38 +1180,76 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
               color: context.flangeColor(kText)),
         ),
         const SizedBox(height: 8),
-        SegmentedButton<int>(
-          showSelectedIcon: false,
-          segments: [
-            for (final n in kGapPointCounts)
-              ButtonSegment(
-                  value: n,
-                  label: Text(context.tr(pl: '$n punktów', en: '$n points'),
-                      key: ValueKey('flange-points-$n'))),
-          ],
-          selected: {m.gapPointCount},
-          onSelectionChanged: (s) => unawaited(_setGapPoints(s.first)),
-        ),
-        Padding(
-          padding: const EdgeInsets.only(top: 4, bottom: 8),
-          child: Text(
-            context.tr(
-                pl: '0° = góra (godz. 12), dalej zgodnie z zegarem. Dla DN ≥ '
-                    '$kEightPointMinDn — 8 punktów (PCC-1 §11.3: przy '
-                    'dokręcaniu ≥ 8 miejsc).',
-                en: '0° = top (12 o’clock), then clockwise. For DN ≥ '
-                    '$kEightPointMinDn — 8 points (PCC-1 §11.3: ≥ 8 places '
-                    'while tightening).'),
-            style: TextStyle(
-                fontSize: 12,
-                color: context.flangeColor(kTextMut),
-                height: 1.35),
+        if (!m.knownLayout)
+          Padding(
+              key: _sections['gap'],
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Text(
+                  _draft.unknownUnit
+                      ? context.tr(
+                          pl:
+                              'Położenie punktów jest nieznane. Najpierw potwierdź jednostkę.',
+                          en: 'Positions unknown. Confirm the unit first.')
+                      : context.tr(
+                          pl:
+                              'Liczba pozycji w zapisie: ${m.gapPointCount}. Wybierz 4 lub 8 punktów i zmierz ponownie.',
+                          en:
+                              '${m.gapPointCount} positions saved. Select 4 or 8 points and measure again.'),
+                  key: const ValueKey('flange-unknown-layout'),
+                  style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                      fontWeight: FontWeight.w600))),
+        if (_draft.unknownUnit)
+          OutlinedButton.icon(
+              key: const ValueKey('flange-recover-from-gap'),
+              icon: const Icon(Icons.arrow_upward),
+              label:
+                  Text(context.tr(pl: 'Wybierz jednostkę', en: 'Select unit')),
+              onPressed: () => _jump('measure'))
+        else
+          SegmentedButton<int>(
+            showSelectedIcon: false,
+            segments: [
+              for (final n in kGapPointCounts)
+                ButtonSegment(
+                    value: n,
+                    label: Text(
+                        context.tr(
+                            pl: n == 4 ? '4 punkty' : '8 punktów',
+                            en: '$n points'),
+                        key: ValueKey('flange-points-$n'))),
+            ],
+            selected: m.knownLayout ? {m.gapPointCount} : <int>{},
+            emptySelectionAllowed: !m.knownLayout,
+            onSelectionChanged: (s) => unawaited(_setGapPoints(s.first)),
           ),
-        ),
-        Padding(
-            key: _sections['gap'],
-            padding: const EdgeInsets.only(top: 8),
-            child: _gapGrid(m)),
+        if (!m.knownLayout)
+          Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text('${unplacedReadings(_draft, en: en)} ($_unitSuffix)',
+                  key: const ValueKey('flange-unplaced-gaps')))
+        else ...[
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 8),
+            child: Text(
+              context.tr(
+                  pl: '0° = góra (godz. 12), dalej zgodnie z zegarem. Dla DN ≥ '
+                      '$kEightPointMinDn — 8 punktów (PCC-1 §11.3: przy '
+                      'dokręcaniu ≥ 8 miejsc).',
+                  en: '0° = top (12 o’clock), then clockwise. For DN ≥ '
+                      '$kEightPointMinDn — 8 points (PCC-1 §11.3: ≥ 8 places '
+                      'while tightening).'),
+              style: TextStyle(
+                  fontSize: 12,
+                  color: context.flangeColor(kTextMut),
+                  height: 1.35),
+            ),
+          ),
+          Padding(
+              key: _sections['gap'],
+              padding: const EdgeInsets.only(top: 8),
+              child: _gapGrid(m)),
+        ],
         if (gapSummary(_draft, en: en) case final summary?)
           Container(
             margin: const EdgeInsets.only(top: 10),

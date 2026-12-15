@@ -141,6 +141,62 @@ Future<void> _select150(WidgetTester t) async {
 }
 
 void main() {
+  testWidgets(
+      'naprawa jednostki i siatki zachowuje oryginał, odczyt 9 i pomiary osi',
+      (t) async {
+    final row = _saved('orphan', 'FL-09', 1)
+        .copyWith(
+            measurements: const FlangeMeasurements(
+                centerlineMm: 1.55,
+                rotationMm: 1.5,
+                gapsMm: [3, 3, 3, 3, 3, 3, 3, 3, 13]))
+        .toJson();
+    row['unit'] = '?';
+    (row['measurements'] as Map).remove('unknownLayout');
+    final raw = jsonEncode({
+      'v': 1,
+      'checks': [row]
+    });
+    await _pump(t, prefs: {FlangeCheckStore.key: raw});
+    await _tap(t, 'flange-tab-history');
+    await t.tap(find.text('FL-09'));
+    await t.pumpAndSettle();
+    expect(_pill('centerline', 'Bez oceny'), findsOneWidget);
+    expect(_key('flange-gap-0'), findsNothing);
+    expect(_verdict(t), 'Niekompletny');
+    await _tap(t, 'flange-unit-inch');
+    await t.tap(find.text('Anuluj'));
+    await t.pumpAndSettle();
+    expect(_key('flange-unknown-unit'), findsOneWidget);
+    await _tap(t, 'flange-unit-inch');
+    await _tap(t, 'flange-restore-unit');
+    expect(_pill('centerline', 'OK'), findsOneWidget);
+    expect(_pill('parallelism', 'Poza tolerancją'), findsOneWidget);
+    await _tap(t, 'flange-points-8');
+    await t.tap(find.text('Anuluj'));
+    await t.pumpAndSettle();
+    await _tap(t, 'flange-save');
+    await _drainSnackBars(t);
+    expect(
+        (await SharedPreferences.getInstance())
+            .getString(FlangeCheckStore.corruptKey),
+        raw);
+    final first = (await const FlangeCheckStore().load()).single;
+    expect(first.unit, LengthUnit.inch);
+    expect(first.measurements.gapsMm.last, 13);
+    expect(first.measurements.gapsMm, hasLength(9));
+    await _tap(t, 'flange-points-8');
+    await _tap(t, 'flange-restore-points');
+    expect(_field(t, 'flange-gap-7'), isEmpty);
+    await _tap(t, 'flange-save');
+    await _drainSnackBars(t);
+    final fixed = (await const FlangeCheckStore().load()).single;
+    expect(fixed.measurements.centerlineMm, 1.55);
+    expect(fixed.measurements.rotationMm, 1.5);
+    expect(fixed.measurements.gapsMm, List<double?>.filled(8, null));
+    expect(fixed.evaluate().verdict, ProtocolVerdict.incomplete);
+  });
+
   for (final manual in [false, true]) {
     testWidgets('otwarcie z historii i zmiana klasy, ręczne = $manual',
         (t) async {

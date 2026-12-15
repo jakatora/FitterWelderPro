@@ -51,6 +51,47 @@ FlangeCheck _allOk() => _check(
     );
 
 void main() {
+  test('brak jednostki nie daje oceny na podstawie domyślnego mm', () {
+    for (final value in ['furlong', null, 7]) {
+      final row = _allOk().toJson()..['unit'] = value;
+      final decoded = decodeFlangeChecksReport(jsonEncode({
+        'v': 1,
+        'checks': [row]
+      }));
+      expect(decoded.intact, isFalse);
+      final check = decoded.checks.single;
+      expect(check.evaluate().verdict, ProtocolVerdict.incomplete);
+      expect(_v(check, FlangeCriterion.centerline), CheckVerdict.unassessed);
+      expect(check.evaluate().count(CheckVerdict.unassessed), 4);
+      final again = decodeFlangeChecksReport(encodeFlangeChecks([check]));
+      expect(again.intact, isTrue);
+      expect(
+          again.checks.single.evaluate().verdict, ProtocolVerdict.incomplete);
+      expect(
+          again.checks.single.measurements.gapsMm, check.measurements.gapsMm);
+    }
+  });
+
+  for (final count in [3, 5, 9, 15]) {
+    test('zachowaj $count odczytów, bez przypisywania im kątów', () {
+      final check = _allOk();
+      final readings = List<double?>.filled(count, 3)..last = 13;
+      final json = encodeFlangeChecks([
+        check.copyWith(
+            measurements: check.measurements.copyWith(gapsMm: readings))
+      ]);
+      final c = decodeFlangeChecks(json).single;
+      expect(c.measurements.gapsMm, readings);
+      expect(c.evaluate().verdict, ProtocolVerdict.rejected);
+      expect(c.evaluate().of(FlangeCriterion.parallelism).valueMm, 10);
+      expect(c.evaluate().of(FlangeCriterion.spacing).valueMm, 13);
+      expect(c.measurements.withGapPoints(4).gapsMm, [null, null, null, null]);
+      final quiet =
+          c.copyWith(measurements: c.measurements.withGap(count - 1, 3));
+      expect(quiet.evaluate().verdict, ProtocolVerdict.incomplete);
+    });
+  }
+
   for (final field in ['dn', 'boltCount']) {
     test(
         'uszkodzone $field nie daje zielonego werdyktu nawet po ponownym zapisie',
@@ -453,7 +494,9 @@ void main() {
       final c = list.single;
       expect(c.id, 'a');
       expect(c.joint.tag, '');
-      expect(c.measurements.gapsMm, [1, null, null, null]);
+      // Do not turn a damaged 3-entry list into 4 known positions.
+      expect(c.measurements.gapsMm, [1, null, null]);
+      expect(c.problems, contains(FlangeDataProblem.gapLayout));
       expect(c.measurements.centerlineMm, isNull);
       expect(c.measurements.force, isNull);
       expect(c.checked, {FlangeChecklistItem.faces});

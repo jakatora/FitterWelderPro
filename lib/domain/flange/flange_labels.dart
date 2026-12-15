@@ -121,6 +121,7 @@ String checkVerdictLabel(CheckVerdict v, {required bool en}) => switch (v) {
       CheckVerdict.ok => 'OK',
       CheckVerdict.fail => _t(en, 'Poza tolerancją', 'Out of tolerance'),
       CheckVerdict.missing => _t(en, 'Brak pomiaru', 'Not measured'),
+      CheckVerdict.unassessed => _t(en, 'Bez oceny', 'Not assessed'),
     };
 
 String protocolVerdictLabel(ProtocolVerdict v, {required bool en}) =>
@@ -133,6 +134,14 @@ String protocolVerdictLabel(ProtocolVerdict v, {required bool en}) =>
     };
 
 String problemLabel(FlangeDataProblem p, {required bool en}) => switch (p) {
+      FlangeDataProblem.unit => _t(
+          en,
+          'Potwierdź jednostkę pomiaru w sekcji osiowania.',
+          'Confirm the measurement unit in Alignment checks.'),
+      FlangeDataProblem.gapLayout => _t(
+          en,
+          'Nieznane położenie punktów. Powtórz pomiar szczeliny.',
+          'Unknown positions. Measure the gap again.'),
       FlangeDataProblem.dn => _t(
           en,
           'Nieprawidłowe DN. Wybierz średnicę ponownie.',
@@ -173,9 +182,11 @@ String? looserWarning(List<FlangeCriterion> looser, {required bool en}) {
 /// Co brakuje do zielonego: „brak 2 pomiarów · 3 punkty listy”.
 String missingSummary(FlangeEvaluation e, {required bool en}) {
   final m = e.count(CheckVerdict.missing);
+  final pending = e.count(CheckVerdict.unassessed);
   final c = e.checklistTotal - e.checkedCount;
   return [
     if (m > 0) _t(en, 'brak pomiarów: $m', 'missing measurements: $m'),
+    if (pending > 0) _t(en, 'bez oceny: $pending', 'not assessed: $pending'),
     if (c > 0)
       _t(en, 'nieodhaczone punkty listy: $c', 'unchecked list items: $c'),
     if (e.problems.isNotEmpty)
@@ -192,6 +203,9 @@ String? gapSummary(FlangeCheck check, {required bool en}) {
   if (values.length < 2) return null;
   final low = values.reduce((a, b) => a < b ? a : b);
   final high = values.reduce((a, b) => a > b ? a : b);
+  if (!check.measurements.knownLayout) {
+    return 'Min ${formatLength(low, check.unit, en: en)} · Max ${formatLength(high, check.unit, en: en)}';
+  }
   String point(double v) {
     final angles = [
       for (final (i, g) in gaps.indexed)
@@ -217,6 +231,7 @@ String criterionValueLine(FlangeCheck check, CriterionResult r,
     return f == null ? '—' : forceLabel(f, en: en);
   }
   final value = r.valueMm == null ? '—' : formatLength(r.valueMm!, u, en: en);
+  if (check.unknownUnit || r.verdict == CheckVerdict.unassessed) return value;
   final tol = check.tolerances;
   String lim(DualLimit l) => l.isValid
       ? formatLimit(l, u, en: en)
@@ -247,4 +262,16 @@ String _spacingLimit(FlangeCheck check, {required bool en}) {
   final u = check.unit;
   return '$factor × ${formatLength(t, u, en: en)} = '
       '${formatLength(check.tolerances.gapFactor * t, u, en: en)}';
+}
+
+/// Display the original order, never invented angular positions. Bound long
+/// reports but keep all values in storage and in the minimum/maximum check.
+String unplacedReadings(FlangeCheck check, {required bool en}) {
+  final gaps = check.measurements.gapsMm;
+  final preview = [
+    for (final g in gaps.take(12))
+      g == null ? '—' : fieldText(g, check.unit, en: en),
+    if (gaps.length > 12) '… (+${gaps.length - 12})',
+  ].join(' · ');
+  return _t(en, 'Bez kątów: $preview', 'Angles unknown: $preview');
 }

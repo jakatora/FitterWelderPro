@@ -29,6 +29,7 @@ Color checkVerdictColor(CheckVerdict v) => switch (v) {
       CheckVerdict.ok => kPass,
       CheckVerdict.fail => kFail,
       CheckVerdict.missing => kTextMut,
+      CheckVerdict.unassessed => kWarn,
     };
 
 Color protocolVerdictColor(ProtocolVerdict v) => switch (v) {

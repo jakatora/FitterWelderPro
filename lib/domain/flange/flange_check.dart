@@ -464,6 +464,7 @@ class FlangeMeasurements {
       gapsMm: List<double?>.filled(_validPoints(points), null));
 
   int get gapPointCount => gapsMm.length;
+  bool get knownLayout => kGapPointCounts.contains(gapPointCount);
 
   bool get isEmpty =>
       centerlineMm == null &&
@@ -477,8 +478,7 @@ class FlangeMeasurements {
       ];
 
   bool get allGapsEntered =>
-      kGapPointCounts.contains(gapPointCount) &&
-      gapsMm.every((g) => g != null && g.isFinite && g >= 0);
+      knownLayout && gapsMm.every((g) => g != null && g.isFinite && g >= 0);
 
   /// Jest choć jeden pomiar długości (przesunięcia, szczelina). Zależą od
   /// nich werdykty liczone w jednostce protokołu — patrz
@@ -497,7 +497,7 @@ class FlangeMeasurements {
   /// 4 → 8 niczego nie gubi.
   List<(double, double)> readingsLostBy(int points) {
     final n = _validPoints(points);
-    if (n >= gapPointCount) return const [];
+    if (!knownLayout || n >= gapPointCount) return const [];
     final step = 360 / n;
     return [
       for (final (i, g) in gapsMm.indexed)
@@ -526,6 +526,7 @@ class FlangeMeasurements {
   FlangeMeasurements withGapPoints(int points) {
     final n = _validPoints(points);
     if (n == gapPointCount) return this;
+    if (!knownLayout) return copyWith(gapsMm: List<double?>.filled(n, null));
     final out = List<double?>.filled(n, null);
     for (var i = 0; i < n; i++) {
       final angle = 360 / n * i;
@@ -547,6 +548,8 @@ class FlangeMeasurements {
         'centerlineMm': centerlineMm,
         'rotationMm': rotationMm,
         'gapsMm': gapsMm,
+        // A changed schema triggers the store's lossless backup on first save.
+        if (!knownLayout) 'unknownLayout': true,
         'force': force?.name,
       };
 
@@ -557,13 +560,11 @@ class FlangeMeasurements {
       if (raw is List)
         for (final g in raw) _nonNegative(_num(g))
     ];
-    final n = gaps.length <= 4 ? 4 : 8;
-    final fixed =
-        List<double?>.generate(n, (i) => i < gaps.length ? gaps[i] : null);
+    // Never truncate an outlying reading or infer angles from a damaged list.
     return FlangeMeasurements(
       centerlineMm: _nonNegative(_num(json['centerlineMm'])),
       rotationMm: _nonNegative(_num(json['rotationMm'])),
-      gapsMm: fixed,
+      gapsMm: gaps.isEmpty ? const [null, null, null, null] : gaps,
       force: AlignmentForce.values
           .where((f) => f.name == json['force'])
           .firstOrNull,
@@ -610,7 +611,7 @@ enum FlangeChecklistItem {
 
 enum FlangeCriterion { centerline, parallelism, rotation, spacing, force }
 
-enum CheckVerdict { ok, fail, missing }
+enum CheckVerdict { ok, fail, missing, unassessed }
 
 enum ProtocolVerdict {
   /// Wszystko zmierzone w granicach i odhaczone — zielony.
@@ -625,6 +626,8 @@ enum ProtocolVerdict {
 
 /// Błędy danych, które blokują zielony werdykt.
 enum FlangeDataProblem {
+  unit,
+  gapLayout,
   dn,
   unreadableBoltCount,
   boltCount,
@@ -709,6 +712,8 @@ class FlangeCheck {
   /// Jednostka, w której mierzono — decyduje, którą wersję granicy PCC-1
   /// (mm czy cale) bierzemy do oceny.
   final LengthUnit unit;
+  // Readings are stored in mm. The measurement unit selects the limits.
+  final bool unknownUnit;
   final FlangeTolerances tolerances;
   final String notes;
   final int createdAt;
@@ -720,6 +725,7 @@ class FlangeCheck {
     this.measurements = const FlangeMeasurements(),
     this.checked = const {},
     this.unit = LengthUnit.mm,
+    this.unknownUnit = false,
     this.tolerances = FlangeTolerances.pcc1,
     this.notes = '',
     this.createdAt = 0,
@@ -732,6 +738,7 @@ class FlangeCheck {
     FlangeMeasurements? measurements,
     Set<FlangeChecklistItem>? checked,
     LengthUnit? unit,
+    bool? unknownUnit,
     FlangeTolerances? tolerances,
     String? notes,
     int? createdAt,
@@ -743,6 +750,7 @@ class FlangeCheck {
         measurements: measurements ?? this.measurements,
         checked: checked ?? this.checked,
         unit: unit ?? this.unit,
+        unknownUnit: unknownUnit ?? this.unknownUnit,
         tolerances: tolerances ?? this.tolerances,
         notes: notes ?? this.notes,
         createdAt: createdAt ?? this.createdAt,
@@ -753,6 +761,8 @@ class FlangeCheck {
     final bolts = joint.boltCount;
     final t = joint.gasketThicknessMm;
     return [
+      if (unknownUnit) FlangeDataProblem.unit,
+      if (!measurements.knownLayout) FlangeDataProblem.gapLayout,
       if (joint.unreadableDn) FlangeDataProblem.dn,
       if (joint.unreadableBoltCount)
         FlangeDataProblem.unreadableBoltCount
@@ -769,6 +779,7 @@ class FlangeCheck {
   FlangeEvaluation evaluate() {
     final m = measurements;
     final tol = tolerances;
+    double? limitFor(DualLimit pair) => unknownUnit ? null : _limit(pair, unit);
     final gaps = m.enteredGaps;
     final spread =
         gaps.length >= 2 ? gaps.reduce(math.max) - gaps.reduce(math.min) : null;
@@ -778,6 +789,12 @@ class FlangeCheck {
     // „poza tolerancją” (max − min i max mogą już tylko rosnąć), nigdy „OK”.
     CriterionResult partial(FlangeCriterion c, double? value, double? limit) {
       final v = _against(value, limit);
+      if ((unknownUnit || !m.knownLayout) &&
+          value != null &&
+          v != CheckVerdict.fail) {
+        return CriterionResult(c, CheckVerdict.unassessed,
+            valueMm: value, limitMm: limit);
+      }
       if (m.allGapsEntered || v == CheckVerdict.fail) {
         return CriterionResult(c, v, valueMm: value, limitMm: limit);
       }
@@ -786,26 +803,32 @@ class FlangeCheck {
     }
 
     final t = joint.gasketThicknessMm;
-    final spacingLimit =
-        t != null && t > 0 && tol.gapFactorValid && (tol.gapFactor * t).isFinite
-            ? tol.gapFactor * t
-            : null;
+    final spacingLimit = !unknownUnit &&
+            t != null &&
+            t > 0 &&
+            tol.gapFactorValid &&
+            (tol.gapFactor * t).isFinite
+        ? tol.gapFactor * t
+        : null;
 
     return FlangeEvaluation(
       criteria: [
         CriterionResult(
           FlangeCriterion.centerline,
-          _against(m.centerlineMm, _limit(tol.centerline, unit)),
+          unknownUnit && m.centerlineMm != null
+              ? CheckVerdict.unassessed
+              : _against(m.centerlineMm, limitFor(tol.centerline)),
           valueMm: m.centerlineMm,
-          limitMm: _limit(tol.centerline, unit),
+          limitMm: limitFor(tol.centerline),
         ),
-        partial(
-            FlangeCriterion.parallelism, spread, _limit(tol.parallelism, unit)),
+        partial(FlangeCriterion.parallelism, spread, limitFor(tol.parallelism)),
         CriterionResult(
           FlangeCriterion.rotation,
-          _against(m.rotationMm, _limit(tol.rotation, unit)),
+          unknownUnit && m.rotationMm != null
+              ? CheckVerdict.unassessed
+              : _against(m.rotationMm, limitFor(tol.rotation)),
           valueMm: m.rotationMm,
-          limitMm: _limit(tol.rotation, unit),
+          limitMm: limitFor(tol.rotation),
         ),
         partial(FlangeCriterion.spacing, maxGap, spacingLimit),
         CriterionResult(
@@ -819,7 +842,7 @@ class FlangeCheck {
       ],
       checked: checked,
       problems: problems,
-      looserThanPcc1: tol.looserThanPcc1(unit),
+      looserThanPcc1: unknownUnit ? const [] : tol.looserThanPcc1(unit),
     );
   }
 
@@ -846,6 +869,7 @@ class FlangeCheck {
             FlangeMeasurements.empty(points: measurements.gapPointCount),
         checked: const {},
         unit: unit,
+        unknownUnit: unknownUnit,
         tolerances: tolerances,
         notes: '',
         createdAt: now,
@@ -861,6 +885,7 @@ class FlangeCheck {
             if (checked.contains(i)) i.name
         ],
         'unit': unit.name,
+        if (unknownUnit) 'unknownUnit': true,
         'tolerances': tolerances.toJson(),
         'notes': notes,
         'createdAt': createdAt,
@@ -883,6 +908,8 @@ class FlangeCheck {
           for (final c in rawChecked)
             ...FlangeChecklistItem.values.where((i) => i.name == c),
       },
+      unknownUnit: json['unknownUnit'] == true ||
+          !LengthUnit.values.any((u) => u.name == json['unit']),
       unit: json['unit'] == LengthUnit.inch.name
           ? LengthUnit.inch
           : LengthUnit.mm,
