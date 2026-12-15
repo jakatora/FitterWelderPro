@@ -14,6 +14,7 @@ import '../domain/welding/preheat.dart';
 import '../domain/wps/wps_record.dart';
 import '../features/wps/wps_picker_sheet.dart';
 import '../i18n/app_language.dart';
+import '../services/calculation_history.dart';
 import '../services/material_catalog.dart';
 import '../theme/app_theme.dart' show kTextMut;
 import '../utils/clipboard_helper.dart';
@@ -68,7 +69,9 @@ class HeatInputScreen extends StatefulWidget {
 
   final Future<void> Function(String text, String subject)? shareText;
 
-  const HeatInputScreen({super.key, this.wpsLoader, this.shareText});
+  final Map<String, String>? history;
+  const HeatInputScreen(
+      {super.key, this.wpsLoader, this.shareText, this.history});
 
   @override
   State<HeatInputScreen> createState() => _HeatInputScreenState();
@@ -123,6 +126,8 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   late final AccountService _account;
   late int _accountRevision;
 
+  late final CalculationRecorder _recorder;
+  bool _fromHistory = false;
   bool _sharing = false;
   int _pipeRevision = 0;
 
@@ -386,6 +391,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
     _forgetPipe();
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     setState(() {
+      _fromHistory = false;
       _voltsCtrl.text = '22';
       _ampsCtrl.text = '110';
       _travelCtrl.text = '200';
@@ -512,6 +518,30 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   @override
   void initState() {
     super.initState();
+    final initial = _historyInputs();
+    _recorder = CalculationRecorder(() {
+      final current = _historyInputs();
+      if (!_fromHistory &&
+          current.entries.every((e) => initial[e.key] == e.value)) {
+        return null;
+      }
+      return CalculationRecord.create('heat_input', current);
+    });
+    final f = widget.history;
+    if (f != null) {
+      _fromHistory = true;
+      _process = f['process']!;
+      _standard = HeatInputStandard.values.byName(f['standard']!);
+      _unit = HeatInputUnit.values.byName(f['unit']!);
+      _voltsCtrl.text = f['volts']!;
+      _ampsCtrl.text = f['amps']!;
+      _etaCtrl.text = f['eta']!;
+      _travelCtrl.text = f['speed']!;
+      _beadLenCtrl.text = f['bead']!;
+      _arcTimeCtrl.text = f['arc']!;
+      _useMeasuredSpeed = f['speed']!.isEmpty;
+      _syncMeasuredSpeed();
+    }
     _account = AccountService.instance;
     _accountRevision = _account.sessionRevision;
     _account.addListener(_onAccountChanged);
@@ -521,8 +551,23 @@ class _HeatInputScreenState extends State<HeatInputScreen>
     _restorePipeSize();
   }
 
+  // The actual measurement defines the speed. Storing only its rounded
+  // display value could change the result at a WPS limit.
+  Map<String, String> _historyInputs() => {
+    'process': _process,
+    'standard': _standard.name,
+    'unit': _unit.name,
+    'volts': _voltsCtrl.text,
+    'amps': _ampsCtrl.text,
+    'eta': _etaCtrl.text,
+    'speed': _useMeasuredSpeed ? '' : _travelCtrl.text,
+    'bead': _useMeasuredSpeed ? _beadLenCtrl.text : '',
+    'arc': _useMeasuredSpeed ? _arcTimeCtrl.text : '',
+  };
+
   @override
   void dispose() {
+    _recorder.dispose();
     _account.removeListener(_onAccountChanged);
     _tabs.dispose();
     _voltsCtrl.dispose();
@@ -969,6 +1014,15 @@ class _HeatInputScreenState extends State<HeatInputScreen>
           title: context.tr(pl: 'Parametry łuku', en: 'Arc parameters'),
           child: Column(
             children: [
+              if (_fromHistory && _wpsSource == null &&
+                  _wpsMinKjMm == null && _wpsMaxKjMm == null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(context.tr(
+                    pl: 'Parametry z historii. Do porównania wybierz aktualną WPS lub wpisz jej zakres.',
+                    en: 'Parameters from history. Select the current WPS or enter its limits to compare.',
+                  ), style: TextStyle(color: context._kTextSec)),
+                ),
               _ProcessSelector(
                 value: _process,
                 efficiency: _efficiency,

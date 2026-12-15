@@ -158,7 +158,14 @@ enum HeatInputUnit {
 
   double fromKjPerMm(double v) => v * factor;
   double toKjPerMm(double v) => v / factor;
-  String format(double kjPerMm) => fromKjPerMm(kjPerMm).toStringAsFixed(decimals);
+  String format(double kjPerMm) {
+    final value = fromKjPerMm(kjPerMm);
+    final rounded = value.toStringAsFixed(decimals);
+    // Keep a small non-zero result visible in the calculator, history and copy.
+    return value != 0 && double.tryParse(rounded) == 0
+        ? value.toStringAsPrecision(4)
+        : rounded;
+  }
 }
 
 /// Prędkość spawania z długości ściegu i czasu jarzenia łuku:

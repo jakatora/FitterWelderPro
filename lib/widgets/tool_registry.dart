@@ -2826,6 +2826,17 @@ Future<void> openTool(BuildContext context, ToolSpec tool,
       restartOnAccountChange:
           origin == null && (tool.id != 'saddle_template' || fields.isEmpty),
       builder: (context, _) => switch (tool.id) {
+        'heat_input' when calculation != null =>
+          HeatInputScreen(history: calculation.fields),
+        'welder_calculators' when calculation != null =>
+          WelderToolsScreen(
+            initialTab: switch (calculation.fields['tab']) {
+              'purge' => WelderToolsScreen.tabPurge,
+              'pressure' => WelderToolsScreen.tabPressure,
+              _ => WelderToolsScreen.tabGas,
+            },
+            history: calculation.fields,
+          ),
         'pipe_slope' when calculation != null =>
           PipeSlopeScreen(history: calculation.fields),
         'pipe_weight' || 'elbow_cut' when calculation != null =>

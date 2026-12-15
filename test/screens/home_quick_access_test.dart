@@ -8,6 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:cut_list_app/app.dart';
+import 'package:cut_list_app/services/calculation_history.dart';
+import 'package:cut_list_app/widgets/local_record_scope.dart';
+import 'package:cut_list_app/widgets/recent_calculations.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/screens/chat_screen.dart';
 import 'package:cut_list_app/screens/dn_mm_screen.dart';
@@ -56,6 +59,32 @@ void main() {
     await tester.binding.handlePopRoute();
     await settle(tester);
   }
+
+  testWidgets('historia narzędzi po ponownym starcie otwiera tę samą zakładkę i jednostkę', (tester) async {
+    seedFreshInstall();
+    await boot(tester);
+    final session = LocalRecordSession.capture();
+    final item = CalculationRecord.create('welder_calculators',
+        {'tab': 'pressure', 'from': 'MPa', 'value': '0,25'})!;
+    await CalculationHistory.remember(session, item);
+    await settle(tester);
+    final prefs = await SharedPreferences.getInstance();
+    const key = 'calculation_history_v1.guest';
+    final stored = prefs.getStringList(key)!;
+    await tester.pumpWidget(const SizedBox());
+    await settle(tester);
+    seedFreshInstall(extra: {key: stored});
+    await boot(tester);
+    final pressure = find.descendant(of: find.byType(RecentCalculations),
+        matching: find.text('Ciśnienie'));
+    await tester.ensureVisible(pressure);
+    await tester.tap(pressure);
+    await settle(tester);
+    expect(find.text('2,5000'), findsOneWidget);
+    expect(find.text('0,25'), findsOneWidget);
+    await back(tester);
+    expect(pressure, findsOneWidget);
+  });
 
   group('start bez bramki', () {
     testWidgets('ostatni zapisany projekt otwiera właściwą listę cięć', (tester) async {

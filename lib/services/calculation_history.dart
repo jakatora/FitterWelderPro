@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../domain/fitter/fitter_calcs.dart';
 import '../domain/fitter/pipe_slope.dart';
 import '../domain/fitter/pipe_weight.dart';
+import '../domain/welding/recent_weld_calculation.dart';
 import '../utils/decimal_parse.dart';
 import '../widgets/local_record_scope.dart';
 
@@ -18,7 +19,10 @@ class CalculationRecord {
   String get encoded => jsonEncode([tool, fields]);
 
   static CalculationRecord? create(String tool, Map<String, String> input) {
-    if (input.values.any((v) => v.length > 48)) return null;
+    if (input.values.any((v) => v.length > 48) ||
+        input.keys.any((key) => key.contains(' '))) {
+      return null;
+    }
     final f = {
       for (final k in input.keys.toList()..sort()) k: input[k]!.trim()
     };
@@ -32,6 +36,11 @@ class CalculationRecord {
         CalculationRecord._(tool, Map.unmodifiable(f),
             (polish ?? text).replaceAll('.', ','), text.replaceAll(',', '.'));
     switch (tool) {
+      case 'welder_calculators':
+      case 'heat_input':
+        final preview =
+            tool == 'heat_input' ? heatPreview(f) : welderPreview(f);
+        return preview == null ? null : record(preview.en, preview.pl);
       case 'pipe_slope':
         if (f.keys.join(' ') != 'down length mode rise slope start' ||
             !{'1', '0'}.contains(f['down']) ||
@@ -186,13 +195,13 @@ class CalculationHistory {
 /// state when leaving a tab or putting the app in the background.
 class CalculationRecorder {
   CalculationRecorder(this.snapshot) {
-    _listener = AppLifecycleListener(onHide: _save, onPause: _save);
+    _listener = AppLifecycleListener(onHide: save, onPause: save);
   }
   final CalculationRecord? Function() snapshot;
   final _session = LocalRecordSession.capture();
   late final AppLifecycleListener _listener;
   String? _last;
-  void _save() {
+  void save() {
     if (!_session.isCurrent) return;
     final item = snapshot();
     if (item == null || item.encoded == _last) return;
@@ -205,6 +214,6 @@ class CalculationRecorder {
 
   void dispose() {
     _listener.dispose();
-    _save();
+    save();
   }
 }

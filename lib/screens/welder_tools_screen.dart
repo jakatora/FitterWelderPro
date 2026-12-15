@@ -7,6 +7,7 @@ import '../widgets/field_pair.dart';
 import '../domain/welding/pressure_conversion.dart';
 import '../domain/welding/shielding_gas.dart';
 import '../i18n/app_language.dart';
+import '../services/calculation_history.dart';
 import '../services/weld_timer_service.dart';
 import '../theme/app_theme.dart' show kTextMut;
 import '../utils/clipboard_helper.dart';
@@ -48,10 +49,59 @@ String _precise(double value, {int places = 6}) {
 double? _num(TextEditingController c) =>
     parseDecimal(c.text);
 
+/// Keep-alive tabs can be disposed in a different order than they were
+/// visited. Save on leaving a tab so the last calculation stays on top.
+mixin _WelderHistory<T extends StatefulWidget> on State<T> {
+  late final CalculationRecorder _recorder;
+  TabController? _tabs;
+  bool _active = false;
+  int get historyTab;
+  void _tabChanged() {
+    final active = _tabs?.index == historyTab;
+    if (_active && !active) _recorder.save();
+    _active = active;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final tabs = DefaultTabController.maybeOf(context);
+    if (_tabs == tabs) return;
+    _tabs?.removeListener(_tabChanged);
+    _tabs = tabs;
+    _tabs?.addListener(_tabChanged);
+    _tabChanged();
+  }
+
+  void _startHistory(String tab, Map<String, TextEditingController> fields,
+      Map<String, String>? history, VoidCallback calculate,
+      {Map<String, String> Function()? extra}) {
+    _recorder = CalculationRecorder(() =>
+        CalculationRecord.create('welder_calculators', {
+          'tab': tab,
+          for (final entry in fields.entries) entry.key: entry.value.text,
+          ...?extra?.call(),
+        }));
+    if (history == null) return;
+    for (final entry in fields.entries) {
+      entry.value.text = history[entry.key]!;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) calculate();
+    });
+  }
+
+  void _closeHistory() {
+    _tabs?.removeListener(_tabChanged);
+    _recorder.dispose();
+  }
+}
+
 class WelderToolsScreen extends StatefulWidget {
   /// Zakładka otwierana na starcie (jak `FitterToolsScreen(initialTab:)`).
   final int initialTab;
-  const WelderToolsScreen({super.key, this.initialTab = tabGas});
+  final Map<String, String>? history;
+  const WelderToolsScreen({super.key, this.initialTab = tabGas, this.history});
 
   static const int tabGas = 0;
   static const int tabPurge = 1;
@@ -65,6 +115,8 @@ class WelderToolsScreen extends StatefulWidget {
 
 class _WelderToolsScreenState extends State<WelderToolsScreen> {
   final GlobalKey<_WeldTimerTabState> _timerKey = GlobalKey<_WeldTimerTabState>();
+  Map<String, String>? _history(String tab) =>
+      widget.history?['tab'] == tab ? widget.history : null;
   final _purgeFlow = TextEditingController();
   final _purgeMinutes = TextEditingController();
   final _purgeSeconds = TextEditingController();
@@ -143,11 +195,11 @@ class _WelderToolsScreenState extends State<WelderToolsScreen> {
             ),
           ),
           body: WorkspaceBody(child: TabBarView(children: [
-            _GasConsumptionTab(key: _gasKey, flow: _purgeFlow,
+            _GasConsumptionTab(key: _gasKey, history: _history('gas'), flow: _purgeFlow,
                 minutes: _purgeMinutes, seconds: _purgeSeconds),
-            _O2PurgeTab(key: _purgeKey, onUse: (q, s) => _usePurge(tabContext, q, s)),
+            _O2PurgeTab(key: _purgeKey, history: _history('purge'), onUse: (q, s) => _usePurge(tabContext, q, s)),
             _WeldTimerTab(key: _timerKey),
-            _PressureConverterTab(key: _pressureKey),
+            _PressureConverterTab(key: _pressureKey, history: _history('pressure')),
           ])),
         );
       }),
@@ -330,12 +382,14 @@ class _SecLabel extends StatelessWidget {
 // ═══════════════════════════════════════════════════════════════════════════
 class _O2PurgeTab extends StatefulWidget {
   final void Function(String, double) onUse;
-  const _O2PurgeTab({super.key, required this.onUse});
+  final Map<String, String>? history;
+  const _O2PurgeTab({super.key, this.history, required this.onUse});
   @override
   State<_O2PurgeTab> createState() => _O2PurgeTabState();
 }
 
-class _O2PurgeTabState extends State<_O2PurgeTab> with AutomaticKeepAliveClientMixin {
+class _O2PurgeTabState extends State<_O2PurgeTab>
+    with AutomaticKeepAliveClientMixin, _WelderHistory<_O2PurgeTab> {
   @override
   bool get wantKeepAlive => true;
 
@@ -354,7 +408,24 @@ class _O2PurgeTabState extends State<_O2PurgeTab> with AutomaticKeepAliveClientM
 
   String _tr(String pl, String en) => context.tr(pl: pl, en: en);
   @override
+  int get historyTab => WelderToolsScreen.tabPurge;
+
+  @override
+  void initState() {
+    super.initState();
+    _startHistory('purge', {
+      'od_mm': _odCtrl,
+      'wall_mm': _tCtrl,
+      'length_mm': _lCtrl,
+      'flow_lpm': _qCtrl,
+      'initial_ppm': _c0Ctrl,
+      'target_ppm': _targetCtrl,
+    }, widget.history, _calc);
+  }
+
+  @override
   void dispose() {
+    _closeHistory();
     for (final c in [_odCtrl, _tCtrl, _lCtrl, _qCtrl, _c0Ctrl, _targetCtrl]) {
       c.dispose();
     }
@@ -429,12 +500,12 @@ class _O2PurgeTabState extends State<_O2PurgeTab> with AutomaticKeepAliveClientM
     padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewPaddingOf(context).bottom),
     children: [
       _InfoBox(_tr(
-        'Model wykładniczy: C(t) = C₀ × e^(−Q×t/V)\n'
-        'Przykładowe cele: pharma < 20 ppm O₂, przemysł < 100 ppm O₂ — '
-        'to nie progi normy; wiąże specyfikacja projektu / WPS.',
-        'Exponential model: C(t) = C₀ × e^(−Q×t/V)\n'
-        'Example targets: pharma < 20 ppm O₂, industry < 100 ppm O₂ — '
-        'not code limits; the project specification / WPS is binding.',
+        'C(t) = C0 × e^(−Q×t/V)\n'
+        'Cel w ppm odczytaj z WPS lub specyfikacji projektu. '
+        'Czas jest szacunkowy. Sprawdź stężenie analizatorem tlenu.',
+        'C(t) = C0 × e^(−Q×t/V)\n'
+        'Use the ppm target from the WPS or project specification. '
+        'Time is an estimate. Verify with an oxygen analyser.',
       )),
       FieldPair(
         left: _NumField(ctrl: _odCtrl, label: 'OD (mm)', hint: '60.3', unit: 'mm', onChanged: _calc),
@@ -519,7 +590,8 @@ class _O2PurgeTabState extends State<_O2PurgeTab> with AutomaticKeepAliveClientM
 // ═══════════════════════════════════════════════════════════════════════════
 class _GasConsumptionTab extends StatefulWidget {
   final TextEditingController flow, minutes, seconds;
-  const _GasConsumptionTab({super.key, required this.flow,
+  final Map<String, String>? history;
+  const _GasConsumptionTab({super.key, this.history, required this.flow,
       required this.minutes, required this.seconds});
   @override
   State<_GasConsumptionTab> createState() => _GasConsumptionTabState();
@@ -527,7 +599,8 @@ class _GasConsumptionTab extends StatefulWidget {
 
 bool _malformed(TextEditingController c) => c.text.trim().isNotEmpty && _num(c) == null;
 
-class _GasConsumptionTabState extends State<_GasConsumptionTab> with AutomaticKeepAliveClientMixin {
+class _GasConsumptionTabState extends State<_GasConsumptionTab>
+    with AutomaticKeepAliveClientMixin, _WelderHistory<_GasConsumptionTab> {
   @override
   bool get wantKeepAlive => true;
 
@@ -560,7 +633,29 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab> with AutomaticKe
 
   String _tr(String pl, String en) => context.tr(pl: pl, en: en);
   @override
+  int get historyTab => WelderToolsScreen.tabGas;
+
+  @override
+  void initState() {
+    super.initState();
+    _startHistory('gas', {
+      'welds': _nCtrl,
+      'weld_minutes': _tCtrl,
+      'torch_lpm': _torchCtrl,
+      'pre_flow_s': _preCtrl,
+      'post_flow_s': _postCtrl,
+      'purge_lpm': _purgeCtrl,
+      'purge_minutes': _purgeTCtrl,
+      'purge_seconds': _purgeSCtrl,
+      'water_l': _waterCtrl,
+      'fill_bar': _pressureCtrl,
+      'reserve_bar': _reserveCtrl,
+    }, widget.history, _calc);
+  }
+
+  @override
   void dispose() {
+    _closeHistory();
     for (final c in [_nCtrl, _tCtrl, _torchCtrl, _preCtrl, _postCtrl, _waterCtrl, _pressureCtrl, _reserveCtrl, _nowCtrl]) {
       c.dispose();
     }
@@ -754,10 +849,13 @@ class _GasConsumptionTabState extends State<_GasConsumptionTab> with AutomaticKe
         ]),
         if (_error != null) _ErrBox(_error!),
         _SecLabel(_tr('Na ile starczy tej butli?', 'How long will this cylinder last?')),
+        if (widget.history != null && _nowCtrl.text.isEmpty)
+          _NoteText(_tr('Wpisz aktualny odczyt. Historia nie zapisuje stanu manometru.',
+              'Enter a fresh reading. Gauge readings are not saved in history.')),
         _NumField(
           ctrl: _nowCtrl,
           label: _tr('Manometr butli teraz', 'Cylinder gauge now'),
-          hint: '60',
+          hint: _tr('Wpisz odczyt', 'Enter reading'),
           unit: 'bar',
           helper: _tr('Pojemność, rezerwa i przepływ palnika — z pól powyżej.',
                       'Capacity, reserve and torch flow — from the fields above.'),
@@ -1242,11 +1340,13 @@ class _ModeButton extends StatelessWidget {
 // ZAKŁADKA: PRZELICZNIK CIŚNIENIA
 // ═══════════════════════════════════════════════════════════════════════════
 class _PressureConverterTab extends StatefulWidget {
-  const _PressureConverterTab({super.key});
+  final Map<String, String>? history;
+  const _PressureConverterTab({super.key, this.history});
   @override State<_PressureConverterTab> createState() => _PressureConverterTabState();
 }
 
-class _PressureConverterTabState extends State<_PressureConverterTab> with AutomaticKeepAliveClientMixin {
+class _PressureConverterTabState extends State<_PressureConverterTab>
+    with AutomaticKeepAliveClientMixin, _WelderHistory<_PressureConverterTab> {
   @override
   bool get wantKeepAlive => true;
   final _valCtrl = TextEditingController();
@@ -1259,7 +1359,24 @@ class _PressureConverterTabState extends State<_PressureConverterTab> with Autom
 
   Map<String, String>? _results;
   String _tr(String pl, String en) => context.tr(pl: pl, en: en);
-  @override void dispose() { _valCtrl.dispose(); super.dispose(); }
+  @override
+  int get historyTab => WelderToolsScreen.tabPressure;
+
+  @override
+  void initState() {
+    super.initState();
+    _fromUnit = widget.history?['from'] ?? _fromUnit;
+    _startHistory('pressure', {
+      'value': _valCtrl,
+    }, widget.history, _calc, extra: () => {'from': _fromUnit});
+  }
+
+  @override
+  void dispose() {
+    _closeHistory();
+    _valCtrl.dispose();
+    super.dispose();
+  }
 
   void _calc() {
     setState(() {

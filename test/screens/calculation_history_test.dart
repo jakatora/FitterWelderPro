@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -30,6 +31,49 @@ CalculationRecord weight() => CalculationRecord.create('pipe_weight', {
       'qty': '2',
       'material': 'ss316'
     })!;
+String visibleSummary(String text) => text.replaceAllMapped(
+    RegExp(r'(\d) (kg|mm|m)\b'), (m) => '${m[1]}\u00a0${m[2]}');
+
+CalculationRecord heat() => CalculationRecord.create('heat_input', {
+      'process': 'SMAW',
+      'standard': 'en1011',
+      'unit': 'jPerIn',
+      'volts': '22',
+      'amps': '110',
+      'eta': '',
+      'speed': '',
+      'bead': '300',
+      'arc': '180',
+    })!;
+CalculationRecord gas() => CalculationRecord.create('welder_calculators', {
+      'tab': 'gas',
+      'welds': '6',
+      'weld_minutes': '5',
+      'torch_lpm': '10',
+      'pre_flow_s': '5',
+      'post_flow_s': '10',
+      'water_l': '50',
+      'fill_bar': '200',
+      'reserve_bar': '10',
+      'purge_lpm': '10',
+      'purge_minutes': '2',
+      'purge_seconds': '19',
+    })!;
+CalculationRecord purge() => CalculationRecord.create('welder_calculators', {
+      'tab': 'purge',
+      'od_mm': '60,3',
+      'wall_mm': '2',
+      'length_mm': '1000',
+      'flow_lpm': '10',
+      'initial_ppm': '210000',
+      'target_ppm': '20',
+    })!;
+CalculationRecord pressure() => CalculationRecord.create('welder_calculators', {
+      'tab': 'pressure',
+      'from': 'MPa',
+      'value': '0,25',
+    })!;
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late AccountService account;
@@ -158,6 +202,64 @@ void main() {
     expect(await CalculationHistory.read(session), isEmpty);
   });
 
+  test(
+      'welder previews match independent calculations and reject ambiguous or incomplete entries',
+      () {
+    // (5 + 15/60) * 6 * 10 + (2 + 19/60) * 6 * 10 = 454 L.
+    expect(gas().pl, endsWith('454 L z formowaniem'));
+    expect(purge().en, endsWith('~139 s'));
+    expect(pressure().en, '0.25 MPa ≈ 2.5 bar');
+    expect(heat().en, endsWith('29505 J/in'));
+    final tig = {
+      ...heat().fields,
+      'process': 'GTAW',
+      'volts': '12',
+      'amps': '100',
+      'speed': '90',
+      'bead': '',
+      'arc': '',
+      'unit': 'kjPerMm'
+    };
+    expect(CalculationRecord.create('heat_input', tig)!.en,
+        endsWith('0.48 kJ/mm'));
+    expect(
+        CalculationRecord.create('heat_input', {...tig, 'standard': 'asmeIx'})!
+            .en,
+        endsWith('0.80 kJ/mm'));
+    for (final changes in [
+      {'eta': '0'},
+      {'eta': '1.1'},
+      {'arc': '5'},
+      {'process': 'unknown'},
+      {'unit': 'J'},
+      {'wps': 'private'}
+    ]) {
+      expect(
+          CalculationRecord.create('heat_input', {...tig, ...changes}), isNull);
+    }
+    for (final changes in [
+      {'current_bar': '35'},
+      {'purge_seconds': '60'},
+      {'welds': '3,1'},
+      {'water_l': ''},
+      {'purge_lpm': ''},
+      {'reserve_bar': '200'}
+    ]) {
+      expect(
+          CalculationRecord.create(
+              'welder_calculators', {...gas().fields, ...changes}),
+          isNull);
+    }
+    expect(
+        CalculationRecord.create(
+            'welder_calculators', {...purge().fields, 'target_ppm': '0'}),
+        isNull);
+    expect(
+        CalculationRecord.create(
+            'welder_calculators', {...pressure().fields, 'from': 'unknown'}),
+        isNull);
+  });
+
   Future<void> mount(WidgetTester t) async {
     await t.runAsync(account.load);
     t.view.devicePixelRatio = 1;
@@ -200,8 +302,8 @@ void main() {
     expect(find.text('11.08 kg'), findsOneWidget);
     await t.pageBack();
     await t.pumpAndSettle();
-    expect(find.text(weight().pl), findsOneWidget);
-    await tap(t, weight().pl);
+    expect(find.text(visibleSummary(weight().pl)), findsOneWidget);
+    await tap(t, visibleSummary(weight().pl));
     expect(t.widget<TextField>(field('OD (mm)')).controller!.text, '60,3');
     expect(find.text('11.08 kg'), findsOneWidget);
     await t.pageBack();
@@ -209,7 +311,7 @@ void main() {
     await tap(t, 'Ostatnie obliczenia');
     await tap(t, 'Wyczyść historię');
     await tap(t, 'Anuluj');
-    expect(find.text(weight().pl), findsOneWidget);
+    expect(find.text(visibleSummary(weight().pl)), findsOneWidget);
     await tap(t, 'Wyczyść historię');
     await tap(t, 'Wyczyść');
     expect(find.text('Ostatnie obliczenia'), findsNothing);
@@ -224,7 +326,7 @@ void main() {
       await CalculationHistory.remember(LocalRecordSession.capture(), slope());
     });
     await mount(t);
-    await tap(t, slope().pl);
+    await tap(t, visibleSummary(slope().pl));
     expect(t.widget<TextField>(field('Nachylenie')).controller!.text, '1:150');
     expect(find.textContaining('12,290'), findsOneWidget);
     await t.runAsync(() => account.signIn('B', 'fixture-password'));
@@ -235,5 +337,69 @@ void main() {
     expect(find.text('Ostatnie obliczenia'), findsNothing);
     expect(
         await CalculationHistory.read(LocalRecordSession.capture()), isEmpty);
+  });
+  testWidgets(
+      'restored measured speed follows edits without reviving an obsolete WPS',
+      (t) async {
+    await t.runAsync(account.load);
+    final session = LocalRecordSession.capture();
+    await CalculationHistory.remember(session, heat());
+    await mount(t);
+    await tap(t, 'Energia liniowa');
+    expect(find.text('29505'), findsOneWidget);
+    expect(find.textContaining('Parametry z historii'), findsOneWidget);
+    expect(t.widget<TextField>(field('Czas jarzenia')).controller!.text, '180');
+    await t.enterText(field('Max'), '30000');
+    await t.enterText(field('Czas jarzenia'), '90');
+    await t.pumpAndSettle();
+    expect(find.text('14752'), findsOneWidget);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    final rows = await CalculationHistory.read(session);
+    expect(rows, hasLength(2));
+    expect(rows.first.fields['arc'], '90');
+    expect(rows.first.encoded, isNot(contains('30000')));
+    await tap(t, 'Energia liniowa');
+    expect(find.text('14752'), findsOneWidget);
+    expect(t.widget<TextField>(field('Max')).controller!.text, isEmpty);
+    await t.pageBack();
+    await t.pumpAndSettle();
+  });
+  testWidgets(
+      'restore gas, copy changed breakdown and leave the gauge empty on reopening',
+      (t) async {
+    await t.runAsync(account.load);
+    final session = LocalRecordSession.capture();
+    await CalculationHistory.remember(session, gas());
+    await mount(t);
+    await tap(t, 'Zużycie gazu');
+    expect(find.text('454 L'), findsOneWidget);
+    await t.enterText(field('Manometr butli teraz'), '71');
+    await t.enterText(field('Czas purge (min)'), '');
+    await t.pumpAndSettle();
+    expect(find.text('334 L'), findsOneWidget);
+    String? copy;
+    final messenger = t.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copy = call.arguments['text'];
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await t.tap(find.byKey(const ValueKey('welder-gas-copy')));
+    await t.pumpAndSettle();
+    expect(copy, contains('334 L'));
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect((await CalculationHistory.read(session)).first.encoded,
+        isNot(contains('71')));
+    await tap(t, 'Zużycie gazu');
+    expect(t.widget<TextField>(field('Manometr butli teraz')).controller!.text,
+        isEmpty);
+    expect(
+        t.widget<TextField>(field('Dodatkowe sekundy')).controller!.text, '19');
+    expect(find.text('334 L'), findsOneWidget);
+    await t.pageBack();
+    await t.pumpAndSettle();
   });
 }

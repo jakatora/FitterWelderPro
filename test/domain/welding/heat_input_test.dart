@@ -195,6 +195,9 @@ void main() {
       expect(HeatInputUnit.jPerIn.format(0.80), '20320');
       expect(HeatInputUnit.kjPerIn.format(0.5808), '14.8');
       expect(HeatInputUnit.kjPerMm.format(0.5808), '0.58');
+      expect(HeatInputUnit.kjPerMm.format(0.00048), '0.0004800');
+      expect(HeatInputUnit.jPerIn.format(0.00001), '0.2540');
+      expect(HeatInputUnit.kjPerMm.format(0), '0.00');
     });
     test('powrót do kJ/mm', () {
       expect(HeatInputUnit.jPerIn.toKjPerMm(25400), closeTo(1.0, 1e-12));

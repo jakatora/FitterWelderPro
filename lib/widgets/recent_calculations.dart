@@ -85,6 +85,17 @@ class _PanelState extends State<_Panel> {
   Widget _entry(CalculationRecord row) {
     final tool = toolById(row.tool)!;
     final theme = Theme.of(context);
+    final title = switch (row.fields['tab']) {
+      'purge' => context.tr(pl: 'Formowanie rur', en: 'Pipe purge'),
+      'pressure' => context.tr(pl: 'Ciśnienie', en: 'Pressure'),
+      'gas' => context.tr(pl: 'Zużycie gazu', en: 'Gas consumption'),
+      _ when row.tool == 'heat_input' =>
+        context.tr(pl: 'Energia liniowa', en: 'Heat input'),
+      _ => tool.title(context),
+    };
+    final summary = context.tr(pl: row.pl, en: row.en).replaceAllMapped(
+        RegExp(r'(\d) (kg|mm|m|L|s|V|A|kJ|J|bar|ppm|psi)\b'),
+        (m) => '${m[1]}\u00a0${m[2]}');
     return InkWell(
         onTap: () {
           if (widget.session.isCurrent) {
@@ -98,11 +109,9 @@ class _PanelState extends State<_Panel> {
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                    Text(tool.title(context),
-                        style: theme.textTheme.titleSmall),
+                    Text(title, style: theme.textTheme.titleSmall),
                     const SizedBox(height: 4),
-                    Text(context.tr(pl: row.pl, en: row.en),
-                        style: theme.textTheme.bodyMedium),
+                    Text(summary, style: theme.textTheme.bodyMedium),
                   ])),
               const Icon(Icons.chevron_right),
             ])));
