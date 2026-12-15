@@ -45,12 +45,24 @@ class GuideEntry {
       (pl ? namePl : nameEn) ??
       labels.map((v) => translatePid(v, pl) ?? v).join(' · ');
   String body(bool pl) => pl ? bodyPl : bodyEn;
+  // A compound label identifies a variant only when all qualifiers are
+  // present. E.g. an angle cap valve alone must not pick a spindle length.
+  late final Set<String> names = {
+    original,
+    if (source == 'legend') ...[
+      if (labels.length == 1) ...pidLabelNames(original)
+      else if (labels.every((s) => pidLabelNames(s).isNotEmpty))
+        for (final index in [0, 1])
+          labels.map((s) => pidLabelNames(s)[index]).join(' '),
+    ],
+  };
+  late final _keys = names.map(_nameKey).toSet();
+  late final _searchText =
+      _nameKey([...names, title(true), title(false), bodyPl, bodyEn].join(' '));
+
   bool matches(String input) {
-    final query = foldGuide(input).trim();
-    return query.isEmpty ||
-        foldGuide(
-                [original, title(true), title(false), bodyPl, bodyEn].join(' '))
-            .contains(query);
+    final query = _nameKey(input);
+    return query.isEmpty || _searchText.contains(query);
   }
 
   static Future<List<GuideEntry>>? _cache;
@@ -80,10 +92,35 @@ String foldGuide(String s) {
   return out;
 }
 
+String _nameKey(String text) => foldGuide(text)
+    .replaceAll('\u00ad', '')
+    .replaceAll(RegExp(r'-\s+'), '-')
+    .replaceAll(RegExp(r'[\s·]+'), ' ')
+    .trim();
+
+/// One lookup per printed label, without expanding instrument tags into
+/// words. The same names are available in either interface language.
+Iterable<String> Function(String) legendNameLookup(List<GuideEntry> entries) {
+  final index = <String, Set<String>>{};
+  for (final entry in entries.where((e) => e.source == 'legend')) {
+    for (final key in entry._keys) {
+      if (index.containsKey(key)) {
+        index[key] = const {};
+      } else {
+        index[key] = entry.names;
+      }
+    }
+  }
+  return (text) => index[_nameKey(text)] ?? pidLabelNames(text);
+}
+
 /// Only complete instrument tags receive letter-based explanations. For other
 /// drawings, project-specific reference numbers cannot identify equipment.
 GuideEntry? guideForMark(String raw, List<GuideEntry> entries) {
   final label = raw.trim();
+  if (label.isEmpty) return null;
+  final key = _nameKey(label);
+  GuideEntry? legend;
   final tag =
       RegExp(r'^([A-Za-z]{1,5})(?:\s*[- ]?\s*\d+(?:[.-]\d+)*[A-Za-z]?)?$')
           .firstMatch(label);
@@ -96,9 +133,9 @@ GuideEntry? guideForMark(String raw, List<GuideEntry> entries) {
         entry.original.split(' / ').contains(tag[1]!.toUpperCase())) {
       return entry;
     }
-    if (entry.source == 'legend' &&
-        foldGuide(entry.original) == foldGuide(label)) {
-      return entry;
+    if (entry.source == 'legend' && entry._keys.contains(key)) {
+      if (legend != null) return null;
+      legend = entry;
     }
     if (entry.original.startsWith('EVRB') &&
         RegExp(r'^EVRB(?:\s|$)', caseSensitive: false).hasMatch(label)) {
@@ -109,7 +146,7 @@ GuideEntry? guideForMark(String raw, List<GuideEntry> entries) {
       return entry;
     }
   }
-  return null;
+  return legend;
 }
 
 /// Type-level explanations stay separate from a manufacturer's part number.
@@ -118,6 +155,8 @@ GuideEntry? guideForPart(PidInfo? info, List<GuideEntry> entries) {
   final name = switch (info.kind) {
     PidKind.pump => 'Pumpe allg.',
     PidKind.fan => 'Ventilator',
+    PidKind.shellPlate => 'Shell / Plate Wärmeaustauscher',
+    PidKind.plug => 'Verschlußstopfen',
     PidKind.plateExchanger => 'Platten-Wärmeaustauscher',
     PidKind.tubeExchanger => 'Rohrbündel-Wärmeaustauscher',
     PidKind.oilSeparator => 'Ölabscheider',
@@ -167,8 +206,57 @@ class _PidGuidePageState extends State<PidGuidePage> {
     }
   }
 
+  Widget _item(GuideEntry entry, bool selected, bool pl, bool narrow) {
+    final symbol = entry.image == null
+        ? null
+        : Image.asset(
+            'assets/pid/guide/${entry.image}',
+            width: narrow ? 78 : 58,
+            height: 42,
+            fit: BoxFit.contain,
+            excludeFromSemantics: true,
+          );
+    final source = _sources[entry.source];
+    final inset = narrow ? 4.0 : 16.0;
+    return ExpansionTile(
+      key: ValueKey((entry.original, selected)),
+      initiallyExpanded: selected,
+      tilePadding: EdgeInsets.symmetric(horizontal: inset),
+      leading: narrow ? null : symbol,
+      title: narrow && symbol != null
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [symbol, Text(entry.title(pl))],
+            )
+          : Text(entry.title(pl)),
+      subtitle: Text(entry.original),
+      childrenPadding: EdgeInsets.fromLTRB(inset, 0, inset, 14),
+      expandedAlignment: Alignment.centerLeft,
+      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(entry.body(pl)),
+        const SizedBox(height: 6),
+        if (source != null)
+          TextButton(
+            onPressed: () => openSource(entry.source),
+            child: Text(source.$1),
+          )
+        else
+          Text(
+            entry.source == 'legend'
+                ? tr('Przykład z niemieckiej legendy R&I',
+                    'Example from the German R&I legend')
+                : tr('Przykład projektowy', 'Project example'),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final narrow = MediaQuery.sizeOf(context).width <
+        360 * (MediaQuery.textScalerOf(context).scale(16) / 16);
     final pl = context.language == AppLanguage.pl;
     final groups = {
       'instrument': tr('Aparatura i litery', 'Instruments and letters'),
@@ -262,52 +350,7 @@ class _PidGuidePageState extends State<PidGuidePage> {
                                             children: [
                                               for (final e in rows.where(
                                                   (r) => r.group == group.key))
-                                                ExpansionTile(
-                                                    key: ValueKey((e.original, e == exact)),
-                                                    initiallyExpanded: e == exact,
-                                                    title: Text(e.title(pl)),
-                                                    subtitle: Text(e.original),
-                                                    leading: e.image == null
-                                                        ? null
-                                                        : Image.asset(
-                                                            'assets/pid/guide/${e.image}',
-                                                            width: 54,
-                                                            height: 42,
-                                                            fit:
-                                                                BoxFit.contain),
-                                                    childrenPadding:
-                                                        const EdgeInsets
-                                                            .fromLTRB(
-                                                            16, 0, 16, 14),
-                                                    expandedCrossAxisAlignment:
-                                                        CrossAxisAlignment
-                                                            .start,
-                                                    children: [
-                                                      Text(e.body(pl)),
-                                                      const SizedBox(height: 6),
-                                                      if (_sources.containsKey(
-                                                          e.source))
-                                                        TextButton(
-                                                            onPressed: () =>
-                                                                openSource(
-                                                                    e.source),
-                                                            child: Text(_sources[
-                                                                    e.source]!
-                                                                .$1))
-                                                      else
-                                                        Text(
-                                                            e.source == 'legend'
-                                                                ? tr(
-                                                                    'Przykład z niemieckiej legendy R&I',
-                                                                    'Example from the German R&I legend')
-                                                                : tr(
-                                                                    'Przykład projektowy',
-                                                                    'Project example'),
-                                                            style: Theme.of(
-                                                                    context)
-                                                                .textTheme
-                                                                .bodySmall)
-                                                    ])
+                                                _item(e, e == exact, pl, narrow),
                                             ])
                                   ]);
                             })

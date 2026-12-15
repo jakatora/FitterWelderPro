@@ -621,6 +621,28 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                                   'Unidentified mark'),
                           style: Theme.of(context).textTheme.titleMedium),
                       if (showGuideTitle) Text(entry.title(pl)),
+                      if (entry?.source == 'legend' && entry?.image != null)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 10,
+                            runSpacing: 4,
+                            children: [
+                              Image.asset(
+                                'assets/pid/guide/${entry!.image}',
+                                width: 82,
+                                height: 48,
+                                fit: BoxFit.contain,
+                                semanticLabel: entry.title(pl),
+                              ),
+                              Text(
+                                tr('Przykład z legendy R&I', 'R&I legend example'),
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
                       if (p != null && !_isLine(p) && n == null &&
                           p.info.tag.isEmpty && p.info.route.isNotEmpty &&
                           !p.info.routeConflict && code == null)

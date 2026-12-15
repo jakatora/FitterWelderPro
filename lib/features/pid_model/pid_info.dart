@@ -517,18 +517,10 @@ String _fold(String s) => s
     .replaceAll('\u00ad', '')
     .replaceAll(RegExp(r'-\s+'), '-')
     .replaceAll(RegExp(r'\s+'), ' ');
-final _terms = <String, (String, String)>{
-  for (final term in kWeldingGlossary)
-    for (final name in [
-      term.pl,
-      term.en,
-      term.de,
-      term.nl,
-      term.no,
-      ...term.synonyms.values.expand((v) => v)
-    ])
-      _fold(name): (term.pl, term.en),
-  for (final row in [
+
+// Keep exact names separate from the broader welding glossary and the
+// OCR spelling fallback. Neither can identify a particular legend symbol.
+const _pidNames = <List<String>>[
     ['Ogrzewanie', 'Heating', 'Heizung', 'Verwarming', 'Chauffage'],
     [
       'Temperatura pomieszczenia',
@@ -561,18 +553,18 @@ final _terms = <String, (String, String)>{
     ['Kolumna procesowa', 'Process column', 'Kolonne', 'Processkolom'],
     ['Półki zaworowe', 'Valve trays', 'Ventilböden'],
     ['Z płytą odbojową', 'With impingement plate', 'Mit Prallblech'],
-    ['Oddzielacz oleju', 'Oil separator', 'Ölabscheider'],
-    ['Sprężarka tłokowa', 'Reciprocating compressor', 'Kolbenverdichter'],
-    ['Sprężarka śrubowa', 'Screw compressor', 'Schraubenverdichter'],
+    ['Oddzielacz oleju', 'Oil separator', 'Ölabscheider', 'Olieafscheider'],
+    ['Sprężarka tłokowa', 'Reciprocating compressor', 'Kolbenverdichter', 'Zuigercompressor'],
+    ['Sprężarka śrubowa', 'Screw compressor', 'Schraubenverdichter', 'Schroefcompressor'],
     ['Wyłącznik pływakowy', 'Float switch', 'Schwimmerschalter'],
-    ['Naczynie wzbiorcze', 'Expansion vessel', 'Ausdehnungsgefäß'],
-    ['Wymiennik płytowy', 'Plate heat exchanger', 'Platten-Wärmeaustauscher'],
+    ['Naczynie wzbiorcze', 'Expansion vessel', 'Ausdehnungsgefäß', 'Expansievat'],
+    ['Wymiennik płytowy', 'Plate heat exchanger', 'Platten-Wärmeaustauscher', 'Platenwarmtewisselaar'],
     ['Wymiennik płaszczowo-rurowy', 'Shell-and-tube heat exchanger', 'Rohrbündel-Wärmeaustauscher'],
-    ['Wziernik', 'Sight glass', 'Schauglas'],
+    ['Wziernik', 'Sight glass', 'Schauglas', 'Kijkglas'],
     ['Odwadniacz', 'Condensate trap', 'Kondensatableiter'],
-    ['Zawór bezpieczeństwa', 'Safety relief valve', 'Sicherheitsventil'],
+    ['Zawór bezpieczeństwa', 'Safety relief valve', 'Sicherheitsventil', 'Veiligheidsklep'],
     ['Zawór odcinający', 'Shut-off valve', 'Absperrventil'],
-    ['Filtr osuszacz', 'Filter drier', 'Filtertrockner'],
+    ['Filtr osuszacz', 'Filter drier', 'Filtertrockner', 'Filterdroger'],
     ['Połączenie kołnierzowe', 'Flanged connection', 'Verbindung geflanscht'],
     ['Połączenie gwintowane', 'Threaded connection', 'Verbindung geschraubt'],
     ['Połączenie spawane', 'Welded connection', 'Verbindung geschweißt'],
@@ -590,7 +582,8 @@ final _terms = <String, (String, String)>{
     [
       'Wymiennik płaszczowo-płytowy',
       'Shell-and-plate heat exchanger',
-      'Shell / Plate Wärmeaustauscher'
+      'Shell / Plate Wärmeaustauscher',
+      'Plate and shell exchanger'
     ],
     [
       'Przepustnica z kołnierzami gwintowanymi',
@@ -638,7 +631,27 @@ final _terms = <String, (String, String)>{
     ['Kondensat', 'Condensate', 'Kondensat'],
     ['Ścieki', 'Wastewater', 'Schmutzwasser'],
     ['Spust', 'Drain', 'Entleerung', 'Vidange'],
-  ])
+  ];
+final _exactNames = {
+  for (final row in _pidNames)
+    for (final name in row) _fold(name): row,
+};
+
+List<String> pidLabelNames(String source) =>
+    _exactNames[_fold(source)] ?? const [];
+
+final _terms = <String, (String, String)>{
+  for (final term in kWeldingGlossary)
+    for (final name in [
+      term.pl,
+      term.en,
+      term.de,
+      term.nl,
+      term.no,
+      ...term.synonyms.values.expand((v) => v)
+    ])
+      _fold(name): (term.pl, term.en),
+  for (final row in _pidNames)
     for (final v in row) _fold(v): (row[0], row[1]),
 };
 String? translatePid(String source, bool pl) {

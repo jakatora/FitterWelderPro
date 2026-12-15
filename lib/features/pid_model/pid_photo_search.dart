@@ -81,6 +81,7 @@ class _PhotoHit {
 List<_PhotoHit> _photoHits(PidDrawing drawing, List<PidNote> notes,
     List<PipeTrace> parts, bool pl, List<GuideEntry> guide) {
   final hits = <_PhotoHit>[];
+  final names = legendNameLookup(guide);
   String aliases(PidInfo info) {
     final code = info.instrumentCode;
     final entry = guideForPart(info, guide) ??
@@ -96,7 +97,7 @@ List<_PhotoHit> _photoHits(PidDrawing drawing, List<PidNote> notes,
       if (entry != null) ...[
         entry.title(true),
         entry.title(false),
-        entry.original
+        ...entry.names,
       ],
     ].join(' ');
   }
@@ -121,7 +122,11 @@ List<_PhotoHit> _photoHits(PidDrawing drawing, List<PidNote> notes,
         _partForLabel(n, byTag[tag] ?? const []);
     final area = n.box.intersect(sheet);
     hits.add(_PhotoHit((note: n, part: part), n.text.trim(), area,
-        [n.caption(pl) ?? '', if (part != null) aliases(part.info)].join(' ')));
+        [
+          n.caption(pl) ?? '',
+          ...names(n.text),
+          if (part != null) aliases(part.info),
+        ].join(' ')));
     if (part != null && part.info.evidence?.overlaps(area) == true) {
       represented.add(part);
     }
@@ -210,6 +215,11 @@ class _PhotoSearchState extends State<_PhotoSearch> {
       if (hit.mark.part?.info.pipeFluidCode case final code? when code.isNotEmpty)
         normalizeForSearch(code).replaceAll(' ', ''),
   };
+  late final variants = {
+    for (final entry in widget.guide)
+      if (entry.source == 'legend' && entry.labels.length > 1)
+        for (final name in entry.names) normalizeForSearch(name),
+  };
   late final instruments = {
     for (final entry in widget.guide)
       if (entry.group == 'instrument')
@@ -254,6 +264,11 @@ class _PhotoSearchState extends State<_PhotoSearch> {
       if (exactFluid) return hit.code == code;
       if (instrument) return hit.hasInstrument(prefix, code);
       if (numbered) return hit.hasNumber(code, numeric);
+      // A search for a complete variant must not match 'with' inside
+      // 'without', or 'z' inside 'bez'. Partial names still list both.
+      if (variants.contains(remainder)) {
+        return ' ${hit.words} '.contains(' $remainder ');
+      }
       return hit.code.contains(code) || words.every(hit.words.contains);
     }
     final found = normalized.isEmpty
