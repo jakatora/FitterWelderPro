@@ -2606,7 +2606,7 @@ class _IsoState extends State<_IsoNotebookContent> {
     final details = [
       if (elbow.dn != null) 'DN${elbow.dn}',
       if (elbow.cteMm != null) 'CTE ${elbow.cteMm} mm',
-      if (_gapMm > 0) _tr('Szczelina ${_fmtMm(_gapMm)} mm', 'Gap ${_fmtMm(_gapMm)} mm'),
+      if (_gapMm > 0) _tr('Szczelina ${sketchGapText(_gapMm)} mm', 'Gap ${sketchGapText(_gapMm)} mm'),
     ];
     return Container(
       key: const ValueKey('iso-end-preview'),
@@ -5268,7 +5268,7 @@ class _IsoState extends State<_IsoNotebookContent> {
         }
         if (gapSum > 0) {
           lines.add('       − ${isPl ? "szczelina spoin" : "weld gap"}: '
-              '$welds × ${_fmtMm(_gapMm)} mm');
+              '$welds × ${sketchGapText(_gapMm)} mm');
         }
         lines.add('     CUT: $cutStr');
       } else {
@@ -6557,8 +6557,8 @@ class _IsoState extends State<_IsoNotebookContent> {
             const Icon(Icons.compare_arrows, size: 20),
             const SizedBox(width: 8),
             Flexible(
-              child: Text(_tr('Szczelina spoiny: ${_fmtMm(_gapMm)} mm…',
-                  'Weld gap: ${_fmtMm(_gapMm)} mm…')),
+              child: Text(_tr('Szczelina spoiny: ${sketchGapText(_gapMm)} mm…',
+                  'Weld gap: ${sketchGapText(_gapMm)} mm…')),
             ),
           ]),
         ),

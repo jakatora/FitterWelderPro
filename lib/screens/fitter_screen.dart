@@ -423,9 +423,9 @@ class _FitterScreenState extends State<_FitterBody> {
     }
     switch (kind) {
       case 'axial':
-        return context.tr(pl: 'Kształtka (skan)', en: 'Fitting (scan)');
+        return context.tr(pl: 'Kształtka', en: 'Fitting');
       case 'nonAxial':
-        return context.tr(pl: 'Element (skan)', en: 'Component (scan)');
+        return context.tr(pl: 'Element', en: 'Component');
       default:
         return context.tr(pl: 'Koniec otwarty', en: 'Open end');
     }
@@ -483,7 +483,10 @@ class _FitterScreenState extends State<_FitterBody> {
                     Card(
                       margin: const EdgeInsets.all(12),
                       child: ListTile(
-                        title: Text('Ø${decimalInputText(p.diameterMm)} | t=${decimalInputText(p.wallThicknessMm)} | gap ${decimalInputText(p.gapMm)}'),
+                        title: Text(
+                          'Ø${decimalInputText(p.diameterMm)} × t=${decimalInputText(p.wallThicknessMm)} mm\n'
+                          '${context.tr(pl: 'Szczelina', en: 'Gap')} ${decimalInputText(p.gapMm)} mm',
+                        ),
                         subtitle: Text(_routeLabel(context, _route)),
                       ),
                     ),
@@ -537,17 +540,25 @@ class _FitterScreenState extends State<_FitterBody> {
                                     builder: (_) {
                                       final startLbl = _compLabel(s.startLibraryId, s.startKind);
                                       final endLbl = _compLabel(s.endLibraryId, s.endKind);
+                                      final expression = s.isoExpr.trim();
+                                      final iso = expression.isEmpty || parseDecimal(expression) == s.isoMm
+                                          ? decimalInputText(s.isoMm)
+                                          : '$expression = ${decimalInputText(s.isoMm)}';
                                       return ListTile(
                                         leading: CircleAvatar(
-                                          backgroundColor: const Color(0xFF09695E).withValues(alpha: 0.15),
-                                          child: Text('${s.seqNo}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF09695E))),
+                                          backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+                                          foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
+                                          child: Text('${s.seqNo}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
                                         ),
                                         title: Text(
                                           '${context.tr(pl: 'Segment', en: 'Seg.')} ${s.seqNo}${s.label == null ? '' : ' · ${s.label}'}  •  Ø${decimalInputText(s.diameterMm)} × t${decimalInputText(s.wallThicknessMm)}',
                                           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                                         ),
                                         subtitle: Text(
-                                          '$startLbl → $endLbl\nISO: ${s.isoExpr} = ${s.isoMm.toStringAsFixed(1)} mm  |  CUT: ${s.cutMm.toStringAsFixed(1)} mm',
+                                          '${context.tr(pl: 'Początek', en: 'Start')} · $startLbl\n'
+                                          '${context.tr(pl: 'Koniec', en: 'End')} · $endLbl\n'
+                                          'ISO: $iso mm\n'
+                                          'CUT: ${s.cutMm.toStringAsFixed(1)} mm',
                                           style: const TextStyle(fontSize: 12, height: 1.4),
                                         ),
                                         isThreeLine: true,

@@ -27,6 +27,16 @@ String formatCutMm(double mm) {
   return s.endsWith('.0') ? s.substring(0, s.length - 2) : s;
 }
 
+/// Net pipe in metres, retaining the 0.1 mm resolution of the cut list.
+/// Use at least two decimal places, adding digits only when needed.
+String formatNetMetres(double mm) {
+  if (!mm.isFinite) return '—';
+  final metres = ((mm * 10).round() / 10000).toStringAsFixed(4);
+  if (metres.endsWith('00')) return metres.substring(0, metres.length - 2);
+  if (metres.endsWith('0')) return metres.substring(0, metres.length - 1);
+  return metres;
+}
+
 const kMaxCutPlanPieces = 10000;
 
 /// A mobile plan must remain bounded; never return a silently truncated plan.

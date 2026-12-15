@@ -173,6 +173,8 @@ void main() {
       expect(text, contains('1.25 mm'));
       expect(text, contains('6.02'));
       expect(text, contains('4764.5 mm'));
+      final net = english ? '1.2345 m' : '1,2345 m';
+      expect(net.allMatches(text), hasLength(2));
     }
   });
 
@@ -327,6 +329,7 @@ void main() {
       generatedAt: DateTime(2026, 9, 24, 13, 5),
     );
     final text = _pdfText(bytes);
+    expect(text, contains('Szczelina projektu 3 mm'));
     expect(text, contains('S01 (2/2): 997'));
     expect(text, contains('6000 + 997 mm (odjęto gap 3 mm'));
     // Jedna reguła zaokrąglenia: 1234.5 na sztandze i w tabeli segmentów.

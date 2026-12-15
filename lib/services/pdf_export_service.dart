@@ -105,6 +105,15 @@ class PdfExportService {
       ),
       build: (ctx) => [
         _buildSummaryBlock(project, summary, t),
+        if (project.gapMm > 0)
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(top: 5),
+            child: pw.Text(
+              '${t("Szczelina projektu", "Project weld gap")} '
+              '${decimalInputText(project.gapMm).replaceFirst(RegExp(r'\.0$'), '')} mm',
+              style: pw.TextStyle(fontSize: 9, color: _kInkMuted),
+            ),
+          ),
         if (summary.splitCuts.isNotEmpty) ...[
           pw.SizedBox(height: 10),
           for (final piece in summary.splitCuts)
@@ -219,7 +228,7 @@ class PdfExportService {
           _summaryCell(t('Segmenty', 'Segments'), '${summary.segmentCount}'),
           _summaryCell(t('Sztangi', 'Bars'), '${summary.totalBars}'),
           _summaryCell(t('Rura netto', 'Net pipe'),
-              '${(summary.totalNetMm / 1000).toStringAsFixed(2)} m'),
+              t.netMetres(summary.totalNetMm)),
           _summaryCell(
               t('Pozostało', 'Offcuts'), '${summary.wastePct.toStringAsFixed(1)}%'),
         ],
@@ -321,9 +330,9 @@ class PdfExportService {
       pw.SizedBox(height: 4),
       pw.Text(
         t(
-          'Netto: ${(netMm / 1000).toStringAsFixed(3).replaceAll('.', ',')} m  ·  '
+          'Netto: ${t.netMetres(netMm)}  ·  '
               'Pozostało: $offcuts mm  ·  Rzaz łącznie: $kerf mm',
-          'Net: ${(netMm / 1000).toStringAsFixed(3)} m  ·  '
+          'Net: ${t.netMetres(netMm)}  ·  '
               'Offcuts: $offcuts mm  ·  Saw loss: $kerf mm',
         ),
         style: pw.TextStyle(fontSize: 9, color: _kInkMuted),
@@ -535,6 +544,12 @@ class _Tr {
   const _Tr(this.english);
 
   String call(String pl, String en) => english ? en : pl;
+
+  // Keep the 0.1 mm resolution of the cut list in both totals.
+  String netMetres(double mm) {
+    final text = formatNetMetres(mm);
+    return '${english ? text : text.replaceAll('.', ',')} m';
+  }
 
   String pieces(int n) => english
       ? (n == 1 ? '1 piece' : '$n pieces')

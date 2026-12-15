@@ -12,7 +12,7 @@
 //
 // Dwie średnice: 3293, 2500, 1200 (DN100) + 700 (DN50):
 //   odpad 201 + 4797 + 5297 = 10 295 mm z 18 000 mm = 57,19 % → „57.2%”
-//   netto 7693 mm = „7.69 m”
+//   netto 7693 mm = „7.693 m”
 
 import 'dart:io';
 
@@ -101,7 +101,7 @@ void main() {
     expect(offline.connectionAttempts, 0);
   });
 
-  testWidgets('dwie średnice: sumy z obu grup, 7.69 m i 57.2% odpadu',
+  testWidgets('dwie średnice: sumy z obu grup, 7.693 m i 57.2% odpadu',
       (tester) async {
     final summary = summarizeCutList(
       segments: [
@@ -118,7 +118,7 @@ void main() {
     await tester.pump();
 
     expect(find.text('3'), findsOneWidget);
-    expect(find.text('7.69 m'), findsOneWidget);
+    expect(find.text('7.693 m'), findsOneWidget);
     expect(find.text('57.2%'), findsOneWidget);
     expect(offline.connectionAttempts, 0);
   });

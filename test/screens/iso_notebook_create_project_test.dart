@@ -175,7 +175,7 @@ void main() {
     await tester.tap(find.text('Utwórz projekt CUT…'));
     await tester.pumpAndSettle();
     expect(find.text('Utwórz projekt CUT ze szkicu'), findsOneWidget);
-    expect(find.textContaining('S01 ← R1'), findsOneWidget);
+    expect(find.textContaining('S01 · R1'), findsOneWidget);
     expect(find.textContaining('CUT 1690.0 mm'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('sketch-project-create')));
@@ -193,6 +193,59 @@ void main() {
     expect(segs, hasLength(1));
     expect(segs.single.cutMm, 1690);
     expect(segs.single.isoExpr, '2000');
+    expect(find.byType(FitterScreen), findsOneWidget);
+  });
+
+  testWidgets('Szczelina 2,25 mm nie zmienia się po otwarciu i zatwierdzeniu',
+      (tester) async {
+    await boot(tester, _sketch());
+    await openSketchMenu(tester);
+    await tester.tap(find.text('Szczelina spoiny: 3 mm…'));
+    await tester.pumpAndSettle();
+    final gap = find.byKey(const ValueKey('sketch-gap-field'));
+    final save = find.byKey(const ValueKey('sketch-gap-save'));
+    await tester.enterText(gap, '2,25');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.text('Suma CUT: 1691.5 mm'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(_openButton));
+    await tester.pumpAndSettle();
+    await openSketchMenu(tester);
+    await tester.tap(find.textContaining('Szczelina spoiny:'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(gap).controller!.text, '2.25');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.text('Suma CUT: 1691.5 mm'), findsOneWidget);
+
+    await tester.tap(find.text('Lista cięć'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Do cięcia 1691.5 mm'), findsOneWidget);
+    await tester.tap(find.text('Utwórz projekt CUT'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Szczelina spoiny: 2.25 mm'), findsOneWidget);
+    tester.view.physicalSize = const Size(360, 710);
+    await tester.pumpAndSettle();
+    final wall = find.byKey(const ValueKey('sketch-project-wall'));
+    await tester.ensureVisible(wall);
+    final create = find.byKey(const ValueKey('sketch-project-create'));
+    await tester.enterText(wall, '60');
+    await tester.tap(create);
+    await tester.pumpAndSettle();
+    expect(await ProjectDao().listAll(), isEmpty);
+    expect(find.textContaining('Podaj grubość ścianki').hitTestable(), findsOneWidget);
+    await tester.enterText(wall, '6,02');
+    await tester.tap(create);
+    await tester.pumpAndSettle();
+    final project = (await ProjectDao().listAll()).single;
+    expect(project.gapMm, 2.25);
+    final segment = (await SegmentDao().listForProject(project.id)).single;
+    expect(segment.wallThicknessMm, 6.02);
+    expect(segment.diameterMm, 114.3);
+    expect(segment.cutMm, 2000 - 2 * 152 - 2 * 2.25);
+    expect(segment.label, 'R1');
     expect(find.byType(FitterScreen), findsOneWidget);
   });
 

@@ -54,7 +54,8 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
       }
       await tester.pumpAndSettle();
-      expect(find.text('Ø60.325 | t=2.77 | gap 0.25'), findsOneWidget);
+      final gap = lang == AppLanguage.pl ? 'Szczelina' : 'Gap';
+      expect(find.text('Ø60.325 × t=2.77 mm\n$gap 0.25 mm'), findsOneWidget);
       expect(find.textContaining('Ø60.325 × t 2.77'), findsOneWidget);
       expect(find.textContaining('Ø60.325 × t2.77'), findsOneWidget);
       expect(find.textContaining('t=2.8'), findsNothing);

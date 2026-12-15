@@ -83,7 +83,7 @@ void main() {
         tester, () => find.textContaining('Seg. 2').evaluate().isNotEmpty);
 
     expect(find.textContaining('OPEN END'), findsNothing);
-    expect(find.textContaining('Fitting (scan) → Component (scan)'),
+    expect(find.textContaining('Start · Fitting\nEnd · Component'),
         findsNWidgets(2));
 
     await tester.drag(find.textContaining('Seg. 2'), const Offset(-600, 0));

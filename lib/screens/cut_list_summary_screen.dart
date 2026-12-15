@@ -76,8 +76,8 @@ const _kMuted  = kTextMut;
 // brand accent so the extra-weld warning does not read as decoration.
 const _kWarn   = Color(0xFF805100);
 const _kText   = Color(0xFF203039);
-// Segment tag on a dark chip: light enough for sunlight, quieter than the mm.
-const _kTag    = Color(0xFFAAB4C8);
+// Both the chip and the bar card are light, even on a dark canvas.
+const _kTag    = _kBlue;
 
 /// What the share/copy menu in the AppBar can do.
 enum _ShareAction { csvFile, text, copyCsv, copyText }
@@ -778,7 +778,7 @@ class CutListGlobalSummary extends StatelessWidget {
     ];
     final cutCount = isCut == null ? 0 : pieces.where(isCut!).length;
     final totalBars = summary.totalBars;
-    final totalCutMm = summary.totalNetMm;
+    final net = formatNetMetres(summary.totalNetMm);
     final wastePct = summary.wastePct;
 
     return Container(
@@ -811,7 +811,7 @@ class CutListGlobalSummary extends StatelessWidget {
                   icon: Icons.horizontal_rule,
                   stacked: stacked),
               _SummaryStatBox(
-                  value: context.tr(pl: '${(totalCutMm / 1000).toStringAsFixed(2).replaceAll('.', ',')} m', en: '${(totalCutMm / 1000).toStringAsFixed(2)} m'),
+                  value: context.tr(pl: "${net.replaceAll('.', ',')} m", en: '$net m'),
                   label: context.tr(pl: 'Rura netto', en: 'Net pipe'),
                   color: _kBlue,
                   icon: Icons.straighten,
@@ -840,7 +840,7 @@ class CutListGlobalSummary extends StatelessWidget {
                 pl: 'Po rozkroju pozostaje ${formatCutMm(summary.totalWasteMm)} mm. Na rzaz przypada ${formatCutMm(summary.totalSawLossMm)} mm.',
                 en: 'Offcuts total ${formatCutMm(summary.totalWasteMm)} mm. Saw loss is ${formatCutMm(summary.totalSawLossMm)} mm.',
               ),
-              style: Theme.of(context).textTheme.bodySmall,
+              style: const TextStyle(fontSize: 12, color: _kMuted),
             ),
           ],
           if (isCut != null && pieces.isNotEmpty) ...[
@@ -1030,8 +1030,10 @@ class CutListPipeGroup extends StatelessWidget {
         : [for (final c in cuts) CutRequest(c)];
     final offcuts = formatCutMm(group.offcutMm);
     final kerf = formatCutMm(group.sawLossMm(stockLengthMm));
-    final net = (group.netPipeMm / 1000).toStringAsFixed(3);
+    final net = formatNetMetres(group.netPipeMm);
 
+    final colors = Theme.of(context).colorScheme;
+    final accent = colors.brightness == Brightness.dark ? colors.primary : _kOrange;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1041,10 +1043,10 @@ class CutListPipeGroup extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: _kOrange.withValues(alpha: 0.1),
+                color: accent.withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: const Icon(Icons.oil_barrel_outlined, size: 18, color: _kOrange),
+              child: Icon(Icons.oil_barrel_outlined, size: 18, color: accent),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -1056,7 +1058,7 @@ class CutListPipeGroup extends StatelessWidget {
                       pl: 'Rura  Ø${decimalInputText(group.diameterMm)} × ${decimalInputText(group.wallMm)} mm',
                       en: 'Pipe  Ø${decimalInputText(group.diameterMm)} × ${decimalInputText(group.wallMm)} mm',
                     ),
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: _kText),
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: colors.onSurface),
                   ),
                   const SizedBox(height: 4),
                   // Under the title (not beside it): with 12 px text the
@@ -1088,7 +1090,7 @@ class CutListPipeGroup extends StatelessWidget {
                         // P1-38: pluralBars centralises the PL `1/2-4/5+`
                         // rule; EN cleanly toggles bar/bars.
                         pluralBars(plans.length, context),
-                        style: const TextStyle(fontSize: 12, color: _kOrange, fontWeight: FontWeight.w600),
+                        style: TextStyle(fontSize: 12, color: accent, fontWeight: FontWeight.w600),
                       ),
                     ],
                   ),

@@ -46,7 +46,7 @@ class _GapDialog extends StatefulWidget {
 
 class _GapDialogState extends State<_GapDialog> {
   late final TextEditingController _ctrl =
-      TextEditingController(text: _fmt(widget.current));
+      TextEditingController(text: sketchGapText(widget.current));
   String? _error;
 
   @override
@@ -172,7 +172,17 @@ class _ProjectDialogState extends State<_ProjectDialog> {
   int? _dn;
   String _schedule = '40';
   String _material = 'SS';
+  final _errorKey = GlobalKey();
+  TextEditingController? _invalid;
   String? _error;
+
+  void _clearError() {
+    if (_invalid == null) return;
+    setState(() {
+      _invalid = null;
+      _error = null;
+    });
+  }
 
   PipeRow? _row(int? dn) {
     if (dn == null) return null;
@@ -229,19 +239,31 @@ class _ProjectDialogState extends State<_ProjectDialog> {
     final stock = parseDecimal(_stock.text);
     final kerf = parseDecimal(_kerf.text);
     String? err;
+    TextEditingController? invalid;
     if (od == null || od <= 0) {
+      invalid = _od;
       err = t('Podaj średnicę zewnętrzną (OD).', 'Enter the outside diameter (OD).');
     } else if (wall == null || wall <= 0 || wall * 2 >= od) {
+      invalid = _wall;
       err = t('Podaj grubość ścianki (mniejszą niż połowa OD).',
           'Enter the wall thickness (less than half the OD).');
     } else if (stock == null || stock <= 0) {
+      invalid = _stock;
       err = t('Podaj długość sztangi.', 'Enter the stock length.');
     } else if (kerf == null || kerf < 0 || kerf >= stock) {
-      err = t('Podaj szerokość rzazu (0 lub więcej).',
-          'Enter the saw kerf (0 or more).');
+      invalid = _kerf;
+      err = t('Rzaz musi być nieujemny i krótszy od sztangi.',
+          'Kerf must be at least zero and shorter than the stock.');
     }
     if (err != null) {
-      setState(() => _error = err);
+      setState(() {
+        _invalid = invalid;
+        _error = err;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final error = _errorKey.currentContext;
+        if (error != null) Scrollable.ensureVisible(error, alignment: 0.7);
+      });
       return;
     }
     final typed = _name.text.trim();
@@ -265,11 +287,19 @@ class _ProjectDialogState extends State<_ProjectDialog> {
     return TextField(
       key: ValueKey(key),
       controller: c,
+      onChanged: (_) {
+        if (_invalid == c ||
+            (_invalid == _kerf && c == _stock) ||
+            (_invalid == _wall && c == _od)) {
+          _clearError();
+        }
+      },
       keyboardType: numberKeyboard(),
       inputFormatters: numberInputFormatters(),
       decoration: InputDecoration(
         labelText: label,
         suffixText: suffix,
+        error: _invalid == c ? Text(_error!, key: _errorKey) : null,
         isDense: true,
       ),
     );
@@ -281,6 +311,21 @@ class _ProjectDialogState extends State<_ProjectDialog> {
     final pl = context.language == AppLanguage.pl;
     String t(String p, String e) => pl ? p : e;
     final plan = widget.plan;
+    final narrow = MediaQuery.sizeOf(context).width < 380 ||
+        MediaQuery.textScalerOf(context).scale(16) > 18;
+    Widget pair(Widget left, Widget right) => narrow
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [left, const SizedBox(height: 12), right],
+          )
+        : Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: left),
+              const SizedBox(width: 8),
+              Expanded(child: right),
+            ],
+          );
     final small = TextStyle(fontSize: 12, color: cs.onSurfaceVariant);
     final header = TextStyle(
       fontSize: 11,
@@ -290,11 +335,13 @@ class _ProjectDialogState extends State<_ProjectDialog> {
     );
 
     return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
       title: Text(t('Utwórz projekt CUT ze szkicu',
           'Create a CUT project from the sketch')),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 480),
         child: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 8),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -309,75 +356,64 @@ class _ProjectDialogState extends State<_ProjectDialog> {
                   isDense: true,
                 ),
               ),
-              Row(
-                children: [
-                  Expanded(
-                    child: DropdownButtonFormField<int?>(
-                      key: const ValueKey('sketch-project-dn'),
-                      initialValue: _dn,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                          labelText: 'DN', isDense: true),
-                      items: [
-                        const DropdownMenuItem<int?>(
-                            value: null, child: Text('—')),
-                        for (final r in kPipeWalls)
-                          DropdownMenuItem<int?>(
-                            value: r.dn,
-                            child: Text('DN${r.dn} (${r.nps}")'),
-                          ),
-                      ],
-                      onChanged: (v) => setState(() => _setDn(v)),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      key: const ValueKey('sketch-project-schedule'),
-                      initialValue: _schedule,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                          labelText: 'Schedule', isDense: true),
-                      items: [
-                        for (final s in kSchedules)
-                          DropdownMenuItem<String>(value: s, child: Text(s)),
-                      ],
-                      onChanged: (v) => setState(() {
-                        if (v == null) return;
-                        _schedule = v;
-                        final row = _row(_dn);
-                        if (row != null) _fillWall(row);
-                      }),
-                    ),
-                  ),
-                ],
+              const SizedBox(height: 6),
+              pair(
+                DropdownButtonFormField<int?>(
+                  key: const ValueKey('sketch-project-dn'),
+                  initialValue: _dn,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                      labelText: 'DN', isDense: true),
+                  items: [
+                    const DropdownMenuItem<int?>(
+                        value: null, child: Text('—')),
+                    for (final r in kPipeWalls)
+                      DropdownMenuItem<int?>(
+                        value: r.dn,
+                        child: Text('DN${r.dn} (${r.nps}")'),
+                      ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null && (_invalid == _wall || _invalid == _od)) {
+                      _clearError();
+                    }
+                    setState(() => _setDn(v));
+                  },
+                ),
+                DropdownButtonFormField<String>(
+                  key: const ValueKey('sketch-project-schedule'),
+                  initialValue: _schedule,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                      labelText: 'Schedule', isDense: true),
+                  items: [
+                    for (final s in kSchedules)
+                      DropdownMenuItem<String>(value: s, child: Text(s)),
+                  ],
+                  onChanged: (v) {
+                    if (v == null) return;
+                    final row = _row(_dn);
+                    if (row != null && _invalid == _wall) _clearError();
+                    setState(() {
+                      _schedule = v;
+                      if (row != null) _fillWall(row);
+                    });
+                  },
+                ),
               ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                      child: _numberField(
-                          _od, t('Średnica OD', 'OD'), 'sketch-project-od')),
-                  const SizedBox(width: 8),
-                  Expanded(
-                      child: _numberField(_wall, t('Ścianka', 'Wall'),
-                          'sketch-project-wall')),
-                ],
+              const SizedBox(height: 12),
+              pair(
+                _numberField(_od, t('Średnica OD', 'OD'), 'sketch-project-od'),
+                _numberField(_wall, t('Ścianka', 'Wall'), 'sketch-project-wall'),
               ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                      child: _numberField(_stock, t('Sztanga', 'Stock length'),
-                          'sketch-project-stock')),
-                  const SizedBox(width: 8),
-                  Expanded(
-                      child: _numberField(_kerf, t('Rzaz piły', 'Saw kerf'),
-                          'sketch-project-kerf')),
-                ],
+              const SizedBox(height: 12),
+              pair(
+                _numberField(_stock, t('Sztanga', 'Stock length'), 'sketch-project-stock'),
+                _numberField(_kerf, t('Rzaz piły', 'Saw kerf'), 'sketch-project-kerf'),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
               SegmentedButton<String>(
+                direction: narrow ? Axis.vertical : Axis.horizontal,
                 segments: [
                   ButtonSegment(
                       value: 'SS', label: Text(t('Nierdzewna SS', 'Stainless SS'))),
@@ -389,9 +425,9 @@ class _ProjectDialogState extends State<_ProjectDialog> {
               ),
               const SizedBox(height: 10),
               Text(
-                t('Szczelina spoiny: ${_fmt(plan.gapMm)} mm — ze szkicu, ta '
+                t('Szczelina spoiny: ${sketchGapText(plan.gapMm)} mm — ze szkicu, ta '
                     'sama co w CUT zeszytu (zmienisz ją w menu Szkice).',
-                    'Weld gap: ${_fmt(plan.gapMm)} mm — from the sketch, the '
+                    'Weld gap: ${sketchGapText(plan.gapMm)} mm — from the sketch, the '
                     'same as in the notebook CUT (change it in the Sketches '
                     'menu).'),
                 style: small,
@@ -413,7 +449,7 @@ class _ProjectDialogState extends State<_ProjectDialog> {
                 ),
               for (final s in plan.segments) ...[
                 Text(
-                  'S${s.seqNo.toString().padLeft(2, '0')} ← ${s.label}'
+                  'S${s.seqNo.toString().padLeft(2, '0')} · ${s.label}'
                   '${s.dn != null ? ' · DN${s.dn}' : ''}'
                   ' · ISO ${s.isoExpr} · CUT ${s.cutMm.toStringAsFixed(1)} mm',
                   style: const TextStyle(fontSize: 13),
@@ -454,10 +490,6 @@ class _ProjectDialogState extends State<_ProjectDialog> {
                     'which pipe.'),
                 style: small,
               ),
-              if (_error != null) ...[
-                const SizedBox(height: 8),
-                Text(_error!, style: TextStyle(color: cs.error)),
-              ],
             ],
           ),
         ),
@@ -470,7 +502,9 @@ class _ProjectDialogState extends State<_ProjectDialog> {
         ElevatedButton(
           key: const ValueKey('sketch-project-create'),
           onPressed: plan.canCreate ? _create : null,
-          child: Text(t('Utwórz projekt', 'Create project')),
+          child: Text(narrow
+              ? t('Utwórz', 'Create')
+              : t('Utwórz projekt', 'Create project')),
         ),
       ],
     );
