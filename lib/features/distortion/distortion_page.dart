@@ -27,6 +27,7 @@ import '../../utils/clipboard_helper.dart';
 import '../../utils/haptic.dart';
 import '../../widgets/number_field.dart';
 import '../../widgets/readout.dart';
+import '../../widgets/workshop_calculation.dart';
 import '../flange_check/flange_check_page.dart';
 import '../quotes/quote_widgets.dart';
 import '../../widgets/workspace_body.dart';
@@ -50,7 +51,6 @@ class DistortionPage extends StatefulWidget {
 }
 
 class _DistortionPageState extends State<DistortionPage> {
-
   // Blacha 10 mm, rowek V 60°, d 2, c 1,5 — typowy start.
   ButtGroove _groove = ButtGroove.v;
   final _t = TextEditingController(text: '10');
@@ -66,6 +66,32 @@ class _DistortionPageState extends State<DistortionPage> {
 
   /// true — skurcz na spoinę czołową z pomiaru na próbie, nie z szacunku.
   bool _measuredMode = false;
+  bool _fromPair = false;
+  final _before = TextEditingController();
+  final _after = TextEditingController();
+
+  // Subtract in micrometres so 501.10 - 500.00 cannot round up to 1.11.
+  int? _microns(TextEditingController c) {
+    final v = _val(c);
+    if (!v.isFinite ||
+        v <= 0 ||
+        v > kMaxFinalLengthMm ||
+        !RegExp(r'^\d+(?:[.,]\d{1,3})?$').hasMatch(c.text.trim())) {
+      return null;
+    }
+    return (v * 1000).round();
+  }
+
+  String _measuredText(TextEditingController field) => _en
+      ? field.text.trim().replaceAll(',', '.')
+      : field.text.trim().replaceAll('.', ',');
+
+  double get _difference {
+    final before = _microns(_before);
+    final after = _microns(_after);
+    if (before == null || after == null) return double.nan;
+    return (before - after) / 1000;
+  }
 
   DistortionElement _element = DistortionElement.plateButt;
   DistortionKind _kind = DistortionKind.angular;
@@ -83,6 +109,8 @@ class _DistortionPageState extends State<DistortionPage> {
       _buttCount,
       _filletCount,
       _measured,
+      _before,
+      _after,
     ]) {
       c.dispose();
     }
@@ -109,7 +137,7 @@ class _DistortionPageState extends State<DistortionPage> {
         finalLengthMm: _val(_final),
         buttWelds: _val(_buttCount),
         shrinkagePerButtMm: _measuredMode
-            ? _val(_measured)
+            ? (_fromPair ? _difference : _val(_measured))
             : (s?.shrinkageAllowanceMm ?? double.nan),
         filletWelds: _val(_filletCount),
       );
@@ -150,6 +178,16 @@ class _DistortionPageState extends State<DistortionPage> {
         PreWeldProblem.noWelds => context.tr(
             pl: 'W łańcuchu nie ma spoin — wymiar się nie zmienia.',
             en: 'There are no welds in the chain — the dimension does not change.'),
+        PreWeldProblem.shrinkagePerButt when _measuredMode && _fromPair =>
+          _difference < 0
+              ? context.tr(
+                  pl:
+                      'Po spawaniu wymiar wzrósł. Sprawdź kolejność pomiarów. Kalkulator uwzględnia tylko skurcz.',
+                  en:
+                      'The dimension increased. Check the order of the measurements. Only shrinkage is supported.')
+              : context.tr(
+                  pl: 'Podaj dwa dodatnie wymiary do ${_n(kMaxFinalLengthMm)} mm, maks. 3 miejsca po przecinku. Skurcz do ${_n(kMaxShrinkagePerWeldMm)} mm.',
+                  en: 'Use two positive dimensions up to ${_n(kMaxFinalLengthMm)} mm with up to 3 decimals. Maximum shrinkage ${_n(kMaxShrinkagePerWeldMm)} mm.'),
         PreWeldProblem.shrinkagePerButt => _measuredMode
             ? context.tr(
                 pl: 'Wpisz zmierzony skurcz jednej spoiny (od 0 do '
@@ -181,20 +219,31 @@ class _DistortionPageState extends State<DistortionPage> {
     ));
   }
 
+  String _report(ButtShrinkageResult? s, PreWeldResult? p,
+      List<DistortionMeasure> measures) {
+    final text = distortionShareText(
+      en: _en,
+      shrinkage: !_measuredMode && p != null && p.buttWelds > 0 ? s : null,
+      preWeld: p,
+      measuredShrinkage: _measuredMode,
+      element: _element,
+      kind: _kind,
+      measures: measures,
+    );
+    if (!_fromPair || !_measuredMode || p == null || p.buttWelds == 0) {
+      return text;
+    }
+    final label =
+        context.tr(pl: 'Po sczepieniu → po ostygnięciu', en: 'Tacked → cooled');
+    return '$label: ${_measuredText(_before)} → ${_measuredText(_after)} mm\n\n$text';
+  }
+
   Future<void> _share(ButtShrinkageResult? s, PreWeldResult? p,
       List<DistortionMeasure> measures) async {
     if (_sharing) return;
     setState(() => _sharing = true);
     try {
-      final text = distortionShareText(
-        en: _en,
-        shrinkage: s,
-        preWeld: p,
-        measuredShrinkage: _measuredMode,
-        element: _element,
-        kind: _kind,
-        measures: measures,
-      );
+      final text = _report(s, p, measures);
       unawaited(Haptic.tap());
       await widget.shareText(
           text,
@@ -224,9 +273,15 @@ class _DistortionPageState extends State<DistortionPage> {
 
     return Scaffold(
       appBar: workshopAppBar(context,
+          actions: [
+            CalculationReportButton(
+                reportBuilder:
+                    pre == null ? null : () => _report(shrink, pre, measures))
+          ],
           title: Text(context.tr(
               pl: 'Odkształcenia spawalnicze', en: 'Welding distortion'))),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         key: const ValueKey('dist-list'),
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -243,7 +298,7 @@ class _DistortionPageState extends State<DistortionPage> {
                 backgroundColor: kArc,
                 foregroundColor: kOnArc,
               ),
-              onPressed: _sharing
+              onPressed: _sharing || pre == null
                   ? null
                   : () => unawaited(_share(shrink, pre, measures)),
               icon: const Icon(Icons.share_outlined),
@@ -257,6 +312,7 @@ class _DistortionPageState extends State<DistortionPage> {
           KeyedSubtree(
             key: const ValueKey('dist-disclaimer'),
             child: QuoteNotice(
+              adaptToDark: true,
               color: kWarn,
               icon: Icons.engineering_outlined,
               text: distortionDisclaimer(en: _en),
@@ -299,16 +355,16 @@ class _DistortionPageState extends State<DistortionPage> {
 
   Widget _label(String text) => Padding(
         padding: const EdgeInsets.only(bottom: 6),
-        child:
-            Text(text, style: const TextStyle(color: kTextSec, fontSize: 13)),
+        child: Text(text,
+            style: TextStyle(color: context.calcTextSec, fontSize: 13)),
       );
 
   Widget _note(String text, {Key? key}) => Padding(
         key: key,
         padding: const EdgeInsets.only(top: 8),
         child: Text(text,
-            style:
-                const TextStyle(fontSize: 12, color: kTextMut, height: 1.35)),
+            style: TextStyle(
+                fontSize: 12, color: context.calcTextMut, height: 1.35)),
       );
 
   Widget _chips(List<Widget> chips) => Padding(
@@ -335,13 +391,16 @@ class _DistortionPageState extends State<DistortionPage> {
             children: [
               Expanded(
                   child: Text(k,
-                      style: const TextStyle(fontSize: 13.5, color: kTextSec))),
+                      style: TextStyle(
+                          fontSize: 13.5, color: context.calcTextSec))),
               const SizedBox(width: 8),
-              Text(v,
-                  style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: [FontFeature.tabularFigures()])),
+              Flexible(
+                  child: Text(v,
+                      textAlign: TextAlign.end,
+                      style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: [FontFeature.tabularFigures()]))),
             ],
           ),
         ),
@@ -352,10 +411,10 @@ class _DistortionPageState extends State<DistortionPage> {
   Widget _shrinkSection(
       List<ShrinkageProblem> problems, ButtShrinkageResult? r) {
     final halfV = _groove == ButtGroove.halfV;
-    final warnings = r == null
-        ? const <ShrinkageWarning>[]
-        : shrinkageWarnings(r.input);
+    final warnings =
+        r == null ? const <ShrinkageWarning>[] : shrinkageWarnings(r.input);
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(
           pl: 'Skurcz poprzeczny spoiny czołowej',
           en: 'Transverse shrinkage of a butt weld'),
@@ -378,8 +437,7 @@ class _DistortionPageState extends State<DistortionPage> {
         _field(_rootFace, context.tr(pl: 'Próg c', en: 'Root face c'),
             key: const ValueKey('dist-rootface'), unit: 'mm'),
         if (halfV)
-          _field(_bevel,
-              context.tr(pl: 'Kąt fazy β', en: 'Bevel angle β'),
+          _field(_bevel, context.tr(pl: 'Kąt fazy β', en: 'Bevel angle β'),
               key: const ValueKey('dist-bevel'),
               unit: '°',
               helper: context.tr(
@@ -404,6 +462,7 @@ class _DistortionPageState extends State<DistortionPage> {
           KeyedSubtree(
             key: const ValueKey('dist-shrink-problems'),
             child: QuoteNotice(
+              adaptToDark: true,
               color: kFail,
               icon: Icons.error_outline,
               text: problems.map(_shrinkProblem).join('\n'),
@@ -414,6 +473,7 @@ class _DistortionPageState extends State<DistortionPage> {
           KeyedSubtree(
             key: const ValueKey('dist-shrinkage'),
             child: Readout(
+              adaptiveSurface: true,
               label: context.tr(
                   pl: 'Skurcz poprzeczny — szacunek',
                   en: 'Transverse shrinkage — estimate'),
@@ -427,15 +487,11 @@ class _DistortionPageState extends State<DistortionPage> {
           _kv(context.tr(pl: 'Pole rowka A_w', en: 'Groove area A_w'),
               '${_f(r.areaMm2, 1)} mm²',
               key: const ValueKey('dist-area')),
-          _kv(
-              context.tr(
-                  pl: 'Średnia szerokość A_w/t', en: 'Mean width A_w/t'),
+          _kv(context.tr(pl: 'Średnia szerokość A_w/t', en: 'Mean width A_w/t'),
               '${_f(r.meanWidthMm, 2)} mm'),
           _kv('${_n(kSeAreaCoef)} · A_w/t', '${_f(r.areaTermMm, 3)} mm'),
           _kv('${_n(kSeGapCoef)} · d', '${_f(r.gapTermMm, 3)} mm'),
-          _kv(
-              context.tr(
-                  pl: 'S przed zaokrągleniem', en: 'S before rounding'),
+          _kv(context.tr(pl: 'S przed zaokrągleniem', en: 'S before rounding'),
               '${_f(r.shrinkageMm, 3)} mm',
               key: const ValueKey('dist-shrinkage-raw')),
           if (warnings.isNotEmpty) ...[
@@ -443,6 +499,7 @@ class _DistortionPageState extends State<DistortionPage> {
             KeyedSubtree(
               key: const ValueKey('dist-shrink-warnings'),
               child: QuoteNotice(
+                adaptToDark: true,
                 color: kWarn,
                 icon: Icons.warning_amber_rounded,
                 text: warnings
@@ -470,6 +527,7 @@ class _DistortionPageState extends State<DistortionPage> {
             en: 'Estimate ${_f(shrink.shrinkageAllowanceMm, 1)} mm');
     final fillet = _n(kTwiFilletTransverseMm);
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(
           pl: 'Wymiar przed spawaniem', en: 'Dimension before welding'),
       subtitle: context.tr(
@@ -488,8 +546,7 @@ class _DistortionPageState extends State<DistortionPage> {
         _field(
             _buttCount,
             context.tr(
-                pl: 'Spoiny czołowe w łańcuchu',
-                en: 'Butt welds in the chain'),
+                pl: 'Spoiny czołowe w łańcuchu', en: 'Butt welds in the chain'),
             key: const ValueKey('dist-butt-count'),
             decimal: false),
         _label(context.tr(
@@ -501,10 +558,38 @@ class _DistortionPageState extends State<DistortionPage> {
           _choice(
               'dist-src-measured',
               context.tr(pl: 'Mój pomiar', en: 'My measurement'),
-              _measuredMode,
-              () => _measuredMode = true),
+              _measuredMode && !_fromPair, () {
+            _measuredMode = true;
+            _fromPair = false;
+          }),
+          _choice(
+              'dist-src-pair',
+              context.tr(pl: 'Przed i po', en: 'Before and after'),
+              _measuredMode && _fromPair, () {
+            _measuredMode = true;
+            _fromPair = true;
+          }),
         ]),
-        if (_measuredMode)
+        if (_measuredMode && _fromPair) ...[
+          _field(_before, context.tr(pl: 'Po sczepieniu', en: 'After tacking'),
+              key: const ValueKey('dist-before'),
+              unit: 'mm',
+              helper: context.tr(
+                  pl: 'Zmierz między tymi samymi punktami na jednym złączu.',
+                  en: 'Use the same reference points across one joint.')),
+          _field(
+              _after,
+              context.tr(
+                  pl: 'Po spawaniu i ostygnięciu',
+                  en: 'After welding and cooling'),
+              key: const ValueKey('dist-after'),
+              unit: 'mm'),
+          if (r != null && r.buttWelds > 0)
+            _kv(context.tr(pl: 'Skurcz na złącze', en: 'Shrinkage per joint'),
+                '${_n(r.perButtMm)} mm',
+                key: const ValueKey('dist-difference')),
+        ],
+        if (_measuredMode && !_fromPair)
           _field(
               _measured,
               context.tr(
@@ -533,6 +618,7 @@ class _DistortionPageState extends State<DistortionPage> {
           KeyedSubtree(
             key: const ValueKey('dist-preweld-problems'),
             child: QuoteNotice(
+              adaptToDark: true,
               color: kFail,
               icon: Icons.error_outline,
               text: problems.map(_preWeldProblem).join('\n'),
@@ -543,6 +629,7 @@ class _DistortionPageState extends State<DistortionPage> {
           KeyedSubtree(
             key: const ValueKey('dist-preweld'),
             child: Readout(
+              adaptiveSurface: true,
               label: context.tr(
                   pl: 'Zestaw przed spawaniem', en: 'Set up before welding'),
               value: _f(r.preWeldLengthMm, 1),
@@ -590,6 +677,7 @@ class _DistortionPageState extends State<DistortionPage> {
 
   Widget _preventSection(List<DistortionMeasure> measures) {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Jak zapobiegać', en: 'How to prevent it'),
       subtitle: context.tr(
           pl: 'Wybierz element i odkształcenie — środki z uzasadnieniem '
@@ -609,9 +697,9 @@ class _DistortionPageState extends State<DistortionPage> {
             _choice('dist-kind-${k.name}', k.label(en: _en), _kind == k,
                 () => _kind = k),
         ]),
-        const Divider(height: 8, color: kBorder),
+        Divider(height: 8, color: context.calcBorder),
         for (final (i, m) in measures.indexed) ...[
-          if (i > 0) const Divider(height: 20, color: kBorder),
+          if (i > 0) Divider(height: 20, color: context.calcBorder),
           _measureTile(i + 1, m),
         ],
       ],
@@ -626,23 +714,29 @@ class _DistortionPageState extends State<DistortionPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text('$n. ${m.title(en: _en)}',
-              style: const TextStyle(
-                  fontSize: 14.5, fontWeight: FontWeight.w800, color: kText)),
+              style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w800,
+                  color: context.calcText)),
           if (m.correction)
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Text(
                   context.tr(
-                      pl: 'KOREKTA PO SPAWANIU', en: 'CORRECTION AFTER WELDING'),
-                  style: const TextStyle(
+                      pl: 'KOREKTA PO SPAWANIU',
+                      en: 'CORRECTION AFTER WELDING'),
+                  style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 1.1,
-                      color: kWarn)),
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? Colors.amber.shade200
+                          : kWarn)),
             ),
           const SizedBox(height: 4),
           Text(m.how(en: _en),
-              style: const TextStyle(fontSize: 13.5, color: kText, height: 1.4)),
+              style: TextStyle(
+                  fontSize: 13.5, color: context.calcText, height: 1.4)),
           const SizedBox(height: 4),
           Text.rich(
             TextSpan(children: [
@@ -651,12 +745,13 @@ class _DistortionPageState extends State<DistortionPage> {
                   style: const TextStyle(fontWeight: FontWeight.w700)),
               TextSpan(text: m.why(en: _en)),
             ]),
-            style: const TextStyle(fontSize: 13, color: kTextSec, height: 1.4),
+            style: TextStyle(
+                fontSize: 13, color: context.calcTextSec, height: 1.4),
           ),
           const SizedBox(height: 4),
           Text('${context.tr(pl: 'Źródło', en: 'Source')}: ${m.source}',
-              style: const TextStyle(
-                  fontSize: 11.5, color: kTextMut, height: 1.3)),
+              style: TextStyle(
+                  fontSize: 11.5, color: context.calcTextMut, height: 1.3)),
           if (m.link != null) ...[
             const SizedBox(height: 8),
             _linkButton(m.link!),
@@ -677,8 +772,7 @@ class _DistortionPageState extends State<DistortionPage> {
       MeasureLink.flangeCheck => (
           'dist-open-flange-check',
           context.tr(
-              pl: 'Odbiór połączenia kołnierzowego',
-              en: 'Flange joint check'),
+              pl: 'Odbiór połączenia kołnierzowego', en: 'Flange joint check'),
           Icons.adjust,
         ),
     };
@@ -687,8 +781,8 @@ class _DistortionPageState extends State<DistortionPage> {
       child: OutlinedButton.icon(
         key: ValueKey(key),
         style: OutlinedButton.styleFrom(
-          foregroundColor: kArc,
-          side: BorderSide(color: kArc.withValues(alpha: 0.7)),
+          foregroundColor: context.calcArc,
+          side: BorderSide(color: context.calcArc.withValues(alpha: 0.7)),
           minimumSize: const Size(kMinTapTarget, kMinTapTarget),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           tapTargetSize: MaterialTapTargetSize.padded,

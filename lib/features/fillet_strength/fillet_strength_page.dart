@@ -22,6 +22,7 @@ import '../../utils/clipboard_helper.dart';
 import '../../utils/haptic.dart';
 import '../../widgets/number_field.dart';
 import '../../widgets/readout.dart';
+import '../../widgets/workshop_calculation.dart';
 import '../quotes/quote_widgets.dart';
 import '../../widgets/workspace_body.dart';
 import '../../widgets/field_caption.dart';
@@ -46,7 +47,6 @@ class FilletStrengthPage extends StatefulWidget {
 }
 
 class _FilletStrengthPageState extends State<FilletStrengthPage> {
-
   // Wspornik z blachy 10 mm na dwie spoiny a4 po 100 mm — typowy start.
   final _size = TextEditingController(text: '4');
   final _t = TextEditingController(text: '10');
@@ -88,7 +88,41 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
   /// przełączeń. NaN — pole puste albo nieczytelne.
   double _throatMm = 4;
 
+  int _sizeRevision = 0;
+
+  void _tryThroat(int mm) {
+    final previous = (_legMode, _throatMm, _size.text);
+    final revision = ++_sizeRevision;
+    setState(() {
+      _legMode = false;
+      _throatMm = mm.toDouble();
+      _size.text = mm.toString();
+    });
+    final result = computeFilletWeld(_input);
+    final force = designForceKn(parseDecimal(_force.text) ?? 0, _forceKind);
+    final figures = result == null
+        ? null
+        : FilletFigures(result, en: _en, designForceKn: force);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+          content: Text(figures == null
+              ? context.tr(pl: 'Sprawdź dane', en: 'Check inputs')
+              : 'a$mm · F_Rd ${figures.resistance} kN'),
+          action: SnackBarAction(
+              label: context.tr(pl: 'Cofnij', en: 'Undo'),
+              onPressed: () {
+                if (!mounted || revision != _sizeRevision) return;
+                setState(() {
+                  _legMode = previous.$1;
+                  _throatMm = previous.$2;
+                  _size.text = previous.$3;
+                });
+              })));
+  }
+
   void _onSizeChanged(String text) {
+    _sizeRevision++;
     final x = parseDecimal(text) ?? double.nan;
     setState(() => _throatMm = _legMode ? x / math.sqrt2 : x);
   }
@@ -116,6 +150,7 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
   /// pola nie wraca do obliczeń, dopóki użytkownik go nie edytuje.
   /// Programowa zmiana tekstu nie woła onChanged. Wołane wewnątrz setState.
   void _setLegMode(bool leg) {
+    _sizeRevision++;
     if (leg == _legMode) return;
     if (_throatMm.isFinite && _throatMm > 0) {
       _size.text = sizeFieldText(_throatMm, leg: leg, en: _en);
@@ -206,23 +241,24 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
 
   // ── Udostępnianie ──────────────────────────────────────────────────────
 
-  Future<void> _share(FilletWeldResult r, double? force) async {
-    if (_sharing) return;
-    setState(() => _sharing = true);
-    try {
-      final text = filletShareText(
+  String _report(FilletWeldResult r, double? force) => filletShareText(
         result: r,
         en: _en,
         forceInput: force,
         forceKind: _forceKind,
         legInput: _legMode,
       );
+
+  Future<void> _share(FilletWeldResult r, double? force) async {
+    if (_sharing) return;
+    setState(() => _sharing = true);
+    try {
+      final text = _report(r, force);
       unawaited(Haptic.tap());
       await widget.shareText(
           text,
           context.tr(
-              pl: 'Nośność spoiny pachwinowej',
-              en: 'Fillet weld resistance'));
+              pl: 'Nośność spoiny pachwinowej', en: 'Fillet weld resistance'));
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -248,7 +284,10 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
     final forceText = _force.text.trim();
     final forceParsed = parseDecimal(forceText);
     final forceEmpty = forceText.isEmpty;
-    final forceValid = forceParsed != null && forceParsed.isFinite && forceParsed > 0;
+    final forceValid = forceParsed != null &&
+        forceParsed.isFinite &&
+        forceParsed > 0 &&
+        designForceKn(forceParsed, _forceKind)?.isFinite == true;
     final fEd = forceValid ? designForceKn(forceParsed, _forceKind) : null;
     // Liczby wyniku — te same na ekranie i w tekście do udostępnienia.
     final figures = result == null
@@ -257,10 +296,16 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
 
     return Scaffold(
       appBar: workshopAppBar(context,
+          actions: [
+            CalculationReportButton(
+                reportBuilder: result == null || (!forceEmpty && !forceValid)
+                    ? null
+                    : () => _report(result, forceValid ? forceParsed : null))
+          ],
           title: Text(context.tr(
-              pl: 'Nośność spoiny pachwinowej',
-              en: 'Fillet weld resistance'))),
-      body: WorkspaceBody(child: ListView(
+              pl: 'Nośność spoiny pachwinowej', en: 'Fillet weld resistance'))),
+      body: WorkspaceBody(
+          child: ListView(
         key: const ValueKey('fillet-list'),
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
@@ -282,6 +327,7 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
             KeyedSubtree(
               key: const ValueKey('fillet-problems'),
               child: QuoteNotice(
+                adaptToDark: true,
                 color: kFail,
                 icon: Icons.error_outline,
                 text: problems.map((p) => _problemText(p, input)).join('\n'),
@@ -302,18 +348,23 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
                 ),
                 onPressed: _sharing || (!forceEmpty && !forceValid)
                     ? null
-                    : () => unawaited(_share(result, forceValid ? forceParsed : null)),
+                    : () => unawaited(
+                        _share(result, forceValid ? forceParsed : null)),
                 icon: const Icon(Icons.share_outlined),
                 label: Text(
                     !forceEmpty && !forceValid
-                        ? context.tr(pl: 'Popraw lub wyczyść siłę', en: 'Correct or clear the force')
-                        : context.tr(pl: 'Udostępnij wynik', en: 'Share the result'),
+                        ? context.tr(
+                            pl: 'Popraw lub wyczyść siłę',
+                            en: 'Correct or clear the force')
+                        : context.tr(
+                            pl: 'Udostępnij wynik', en: 'Share the result'),
                     style: const TextStyle(fontWeight: FontWeight.w800)),
               ),
             ),
           KeyedSubtree(
             key: const ValueKey('fillet-disclaimer'),
             child: QuoteNotice(
+              adaptToDark: true,
               color: kWarn,
               icon: Icons.engineering_outlined,
               text: filletDisclaimer(en: _en),
@@ -356,12 +407,14 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
         key: key,
         padding: const EdgeInsets.only(top: 6),
         child: Text(text,
-            style: const TextStyle(fontSize: 12, color: kTextMut, height: 1.35)),
+            style: TextStyle(
+                fontSize: 12, color: context.calcTextMut, height: 1.35)),
       );
 
   Widget _label(String text) => Padding(
         padding: const EdgeInsets.only(bottom: 6),
-        child: Text(text, style: const TextStyle(color: kTextSec, fontSize: 13)),
+        child: Text(text,
+            style: TextStyle(color: context.calcTextSec, fontSize: 13)),
       );
 
   Widget _chips(List<Widget> chips) =>
@@ -380,6 +433,7 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
   Widget _materialSection() {
     final s = _steel;
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Stal', en: 'Steel'),
       subtitle: context.tr(
           pl: 'Gatunek słabszej z łączonych części.',
@@ -432,12 +486,12 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
         : math.pi * input.tubeOdMm;
     final leffOk = leff.isFinite && leff > 0;
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Spoina', en: 'Weld'),
       children: [
         _chips([
-          _choice('fillet-size-a',
-              context.tr(pl: 'Grubość a', en: 'Throat a'), !_legMode,
-              () => _setLegMode(false)),
+          _choice('fillet-size-a', context.tr(pl: 'Grubość a', en: 'Throat a'),
+              !_legMode, () => _setLegMode(false)),
           _choice('fillet-size-z', context.tr(pl: 'Bok z', en: 'Leg z'),
               _legMode, () => _setLegMode(true)),
         ]),
@@ -474,7 +528,9 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
               () => _layout = WeldLayout.linear),
           _choice(
               'fillet-layout-circumferential',
-              context.tr(pl: 'Obwodowa: rura do blachy', en: 'All round: tube to plate'),
+              context.tr(
+                  pl: 'Obwodowa: rura do blachy',
+                  en: 'All round: tube to plate'),
               _layout == WeldLayout.circumferential,
               () => _layout = WeldLayout.circumferential),
         ]),
@@ -482,22 +538,26 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
         if (_layout == WeldLayout.linear) ...[
           _field(
             _length,
-            context.tr(pl: 'Długość jednej spoiny l', en: 'Length of one weld l'),
+            context.tr(
+                pl: 'Długość jednej spoiny l', en: 'Length of one weld l'),
             key: const ValueKey('fillet-length'),
             unit: 'mm',
           ),
           const SizedBox(height: 12),
           _label(context.tr(pl: 'Liczba spoin', en: 'Number of welds')),
           _chips([
-            _choice('fillet-welds-1',
+            _choice(
+                'fillet-welds-1',
                 context.tr(pl: '1 — jednostronna', en: '1 — one side'),
-                _welds == 1, () => _welds = 1),
-            _choice('fillet-welds-2',
+                _welds == 1,
+                () => _welds = 1),
+            _choice(
+                'fillet-welds-2',
                 context.tr(pl: '2 — obustronna', en: '2 — both sides'),
-                _welds == 2, () => _welds = 2),
-            _choice('fillet-welds-4',
-                context.tr(pl: '4 spoiny', en: '4 welds'), _welds == 4,
-                () => _welds = 4),
+                _welds == 2,
+                () => _welds = 2),
+            _choice('fillet-welds-4', context.tr(pl: '4 spoiny', en: '4 welds'),
+                _welds == 4, () => _welds = 4),
           ]),
           _caption(context.tr(
               pl: 'l_eff = l − 2a${leffOk ? ' = ${formatDown(leff, 1, en: _en)} mm' : ''} '
@@ -510,7 +570,8 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
           _field(
             _tube,
             context.tr(
-                pl: 'Średnica zewnętrzna rury D', en: 'Tube outside diameter D'),
+                pl: 'Średnica zewnętrzna rury D',
+                en: 'Tube outside diameter D'),
             key: const ValueKey('fillet-tube'),
             unit: 'mm',
           ),
@@ -532,6 +593,7 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
   Widget _methodSection() {
     final circ = _layout == WeldLayout.circumferential;
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Metoda', en: 'Method'),
       children: [
         _chips([
@@ -584,9 +646,12 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
           ]),
           if (_direction == _Direction.angle) ...[
             const SizedBox(height: 10),
-            _field(_angle,
-                context.tr(pl: 'Kąt θ do osi spoiny', en: 'Angle θ to the weld axis'),
-                key: const ValueKey('fillet-angle'), unit: '°'),
+            _field(
+                _angle,
+                context.tr(
+                    pl: 'Kąt θ do osi spoiny', en: 'Angle θ to the weld axis'),
+                key: const ValueKey('fillet-angle'),
+                unit: '°'),
           ],
           _caption(context.tr(
               pl: 'Siła w płaszczyźnie jednej ze ścianek (np. wspornik ciągnięty '
@@ -613,6 +678,7 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
             pl: 'Wpisz liczbę większą od 0.',
             en: 'Enter a number greater than 0.');
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Siła na spoinę', en: 'Force on the weld'),
       subtitle: context.tr(
           pl: 'Opcjonalnie — do wykorzystania i wymaganego a.',
@@ -676,9 +742,11 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
     final i = r.input;
     final directional = i.method == FilletMethod.directional;
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Nośność spoiny', en: 'Weld resistance'),
       children: [
         Readout(
+          adaptiveSurface: true,
           key: const ValueKey('fillet-result'),
           label: 'F_w,Rd',
           value: f.resistance,
@@ -715,7 +783,9 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
               valueKey: 'fillet-kv-leff')
         else
           _kv('l = π·D', '${f.weldLength} mm', valueKey: 'fillet-kv-leff'),
-        _kv(context.tr(pl: 'Przekrój obliczeniowy a·Σl', en: 'Throat area a·Σl'),
+        _kv(
+            context.tr(
+                pl: 'Przekrój obliczeniowy a·Σl', en: 'Throat area a·Σl'),
             '${f.throatArea} mm²',
             valueKey: 'fillet-kv-area'),
         if (r.longJointApplied)
@@ -743,6 +813,7 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
     return KeyedSubtree(
       key: ValueKey(c.ok ? 'fillet-verdict-ok' : 'fillet-verdict-fail'),
       child: QuoteNotice(
+        adaptToDark: true,
         color: c.ok ? kPass : kFail,
         icon: c.ok ? Icons.check_circle_outline : Icons.error_outline,
         text: text,
@@ -762,6 +833,7 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
         final a = '≥ ${rf!.throat}';
         final z = '≥ ${rf.leg}';
         children.add(Readout(
+          adaptiveSurface: true,
           key: const ValueKey('fillet-required'),
           label: _legMode
               ? context.tr(pl: 'Wymagany bok z', en: 'Required leg z')
@@ -775,6 +847,17 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
               context.tr(pl: 'Przyjmij (całe mm)', en: 'Use (whole mm)'),
               'a${rf.whole} · z ≥ ${rf.wholeLeg} mm',
               valueKey: 'fillet-kv-whole'));
+          final mm = req.wholeMm;
+          if (mm != null && (!_throatMm.isFinite || mm > _throatMm)) {
+            children.add(OutlinedButton.icon(
+              key: const ValueKey('fillet-apply'),
+              icon: const Icon(Icons.calculate_outlined),
+              label: Text(context.tr(
+                  pl: 'Sprawdź a$mm w kalkulatorze',
+                  en: 'Check a$mm in calculator')),
+              onPressed: () => _tryThroat(mm),
+            ));
+          }
         } else {
           children.add(_caption(context.tr(
               pl: 'Całe a w górę nie mieści się w warunku l_eff ≥ 6a — wydłuż '
@@ -792,6 +875,7 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
         children.add(KeyedSubtree(
           key: const ValueKey('fillet-required-none'),
           child: QuoteNotice(
+            adaptToDark: true,
             color: kFail,
             icon: Icons.straighten,
             text: context.tr(
@@ -808,6 +892,7 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
         children.add(KeyedSubtree(
           key: const ValueKey('fillet-required-none'),
           child: QuoteNotice(
+            adaptToDark: true,
             color: kFail,
             icon: Icons.straighten,
             text: context.tr(
@@ -818,6 +903,7 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
     }
     final fed = _fedText(fEd, figures);
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Jaka spoina wystarczy', en: 'What weld is enough'),
       subtitle: context.tr(
           pl: 'Dla F_Ed $fed kN, tej długości i metody. '
@@ -836,6 +922,7 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
         KeyedSubtree(
           key: const ValueKey('fillet-warn-single'),
           child: QuoteNotice(
+            adaptToDark: true,
             text: context.tr(
                 pl: 'Pojedyncza spoina jednostronna: siła odrywająca albo '
                     'moment rozciągają grań — EN 1993-1-8 p. 4.12 każe ten '
@@ -851,6 +938,7 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
         KeyedSubtree(
           key: const ValueKey('fillet-warn-long'),
           child: QuoteNotice(
+            adaptToDark: true,
             text: context.tr(
                 pl: 'Spoina dłuższa niż 150·a: nośność zmniejszona '
                     'βLw = 1,2 − 0,2·l/(150a) = ${f.longJointFactor} '
@@ -875,16 +963,17 @@ class _FilletStrengthPageState extends State<FilletStrengthPage> {
             children: [
               Expanded(
                   child: Text(k,
-                      style: const TextStyle(fontSize: 13.5, color: kTextSec))),
+                      style: TextStyle(
+                          fontSize: 13.5, color: context.calcTextSec))),
               const SizedBox(width: 8),
               Flexible(
                 child: Text(v,
                     key: valueKey == null ? null : ValueKey(valueKey),
                     textAlign: TextAlign.right,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: kText,
+                        color: context.calcText,
                         fontFeatures: [FontFeature.tabularFigures()])),
               ),
             ],

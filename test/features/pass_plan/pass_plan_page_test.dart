@@ -52,6 +52,15 @@ class _SlowStore extends PassPlanStore {
   }
 }
 
+class _ReadRetry extends _SlowStore {
+  bool fail = true;
+  @override
+  Future<({Map<String, String> form, bool lossy})?> load() async {
+    if (fail) throw StateError('read');
+    return super.load();
+  }
+}
+
 class _FailingSaveStore extends PassPlanStore {
   bool fail = true;
 
@@ -144,6 +153,32 @@ String _fieldText(WidgetTester tester, String key) =>
     tester.widget<TextField>(_key(key)).controller!.text;
 
 void main() {
+  for (final retry in [false, true]) {
+    testWidgets('zachowaj liczbę złączy podczas zmiany OD, ponów odczyt $retry',
+        (tester) async {
+      final store = retry ? _ReadRetry() : _SlowStore();
+      await _pump(tester, store: store, prefs: {
+        kPassPlanPrefsKey: encodePassPlanForm(
+            {...passPlanDefaultForm(), PassPlanField.count: '22'})
+      });
+      await _enter(tester, 'pp-od', '114,3');
+      expect(store.saves, isEmpty);
+      expect(tester.widget<IconButton>(_key('calculation-report')).onPressed,
+          isNull);
+      store.gate.complete();
+      if (store is _ReadRetry) {
+        store.fail = false;
+        await _tap(tester, 'pp-reload');
+      }
+      await tester.pumpAndSettle();
+      expect(store.saves.single[PassPlanField.count], '22');
+      expect(store.saves.single[PassPlanField.od], '114,3');
+      expect(store.saves.single[PassPlanField.dn], '100');
+      expect(tester.widget<IconButton>(_key('calculation-report')).onPressed,
+          isNotNull);
+    });
+  }
+
   testWidgets(
       'przykład 8 × 168,3 × 7,11: 4 ściegi, 25 / 39 elektrod, weź 8 × Ø2,5 '
       'i 12 × Ø3,2', (tester) async {

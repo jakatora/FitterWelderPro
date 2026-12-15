@@ -17,6 +17,7 @@
 //  • kierunkowa w poprzek: 360/√2 · 736 = 187,355 kN → „187,3”.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:cut_list_app/domain/welding/fillet_weld_strength.dart';
@@ -99,6 +100,62 @@ Color _noticeColor(WidgetTester tester, String key) => tester
     .color;
 
 void main() {
+  testWidgets('odmowa dostępu do schowka umożliwia ponowienie', (tester) async {
+    await _pump(tester);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var reject = true;
+    String? copied;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        if (reject) throw PlatformException(code: 'denied');
+        copied = call.arguments['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.tap(_key('calculation-report'));
+    await tester.pumpAndSettle();
+    await tester.tap(_key('calculation-copy'));
+    await tester.pumpAndSettle();
+    expect(find.text('Nie skopiowano. Ponów'), findsOneWidget);
+    expect(copied, isNull);
+    reject = false;
+    await tester.tap(_key('calculation-copy'));
+    await tester.pumpAndSettle();
+    expect(copied, contains('152,9 kN'));
+    expect(find.text('Skopiowano'), findsOneWidget);
+  });
+  testWidgets('a5 przelicza nośność, cofnięcie przywraca a4', (tester) async {
+    await _pump(tester);
+    await _enter(tester, 'fillet-force', '160');
+    await _tap(tester, 'fillet-apply');
+    await _reveal(tester, 'fillet-result');
+    expect(_readout(tester, 'fillet-result'), '187,0');
+    expect(_key('fillet-verdict-ok'), findsOneWidget);
+    await tester.tap(find.text('Cofnij'));
+    await tester.pumpAndSettle();
+    expect(_readout(tester, 'fillet-result'), '152,9');
+    expect(_key('fillet-verdict-fail'), findsOneWidget);
+  });
+
+  testWidgets('podgląd i udostępnienie mają identyczne dane', (tester) async {
+    final spy = _ShareSpy();
+    await _pump(tester, spy: spy);
+    await _enter(tester, 'fillet-force', '160');
+    await tester.tap(_key('calculation-report'));
+    await tester.pumpAndSettle();
+    final preview =
+        tester.widget<SelectableText>(find.byType(SelectableText)).data;
+    await tester.tap(_key('calculation-close'));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'fillet-share');
+    expect(spy.calls.single.$1, preview);
+    await _enter(tester, 'fillet-force', '0');
+    expect(tester.widget<IconButton>(_key('calculation-report')).onPressed,
+        isNull);
+  });
+
   testWidgets('dane → wynik; siła poniżej nośności → zielony', (tester) async {
     await _pump(tester);
     expect(_readout(tester, 'fillet-result'), '152,9');
@@ -112,7 +169,8 @@ void main() {
     expect(_key('fillet-verdict-ok'), findsOneWidget);
     expect(_noticeColor(tester, 'fillet-verdict-ok'), kPass);
     expect(find.textContaining('wykorzystanie 65,4 %'), findsOneWidget);
-    expect(find.textContaining('F_Ed 100,0 kN ≤ F_Rd 152,9 kN'), findsOneWidget);
+    expect(
+        find.textContaining('F_Ed 100,0 kN ≤ F_Rd 152,9 kN'), findsOneWidget);
   });
 
   testWidgets('wykorzystanie > 100 % → czerwony; wymagane a w górę',
@@ -123,7 +181,8 @@ void main() {
     expect(_key('fillet-verdict-ok'), findsNothing);
     expect(_noticeColor(tester, 'fillet-verdict-fail'), kFail);
     expect(find.textContaining('wykorzystanie 104,6 %'), findsOneWidget);
-    expect(find.textContaining('F_Ed 160,0 kN > F_Rd 152,9 kN'), findsOneWidget);
+    expect(
+        find.textContaining('F_Ed 160,0 kN > F_Rd 152,9 kN'), findsOneWidget);
     await _reveal(tester, 'fillet-required');
     expect(_readout(tester, 'fillet-required'), '≥ 4,3');
     expect(find.text('a5 · z ≥ 7,1 mm'), findsOneWidget);
@@ -137,12 +196,14 @@ void main() {
     expect(_key('fillet-verdict-fail'), findsOneWidget);
     expect(find.textContaining('wykorzystanie 100,1 %'), findsOneWidget);
     // Liczby obok werdyktu nie przeczą kolorowi.
-    expect(find.textContaining('F_Ed 153,0 kN > F_Rd 152,9 kN'), findsOneWidget);
+    expect(
+        find.textContaining('F_Ed 153,0 kN > F_Rd 152,9 kN'), findsOneWidget);
     // 152,97 kN — 99,998 %, zielony: wykorzystanie i para sił z 2 miejscami.
     await _enter(tester, 'fillet-force', '152,97');
     expect(_key('fillet-verdict-ok'), findsOneWidget);
     expect(find.textContaining('wykorzystanie 100,0 %'), findsOneWidget);
-    expect(find.textContaining('F_Ed 152,97 kN ≤ F_Rd 152,97 kN'), findsOneWidget);
+    expect(
+        find.textContaining('F_Ed 152,97 kN ≤ F_Rd 152,97 kN'), findsOneWidget);
   });
 
   testWidgets('siła charakterystyczna × 1,5', (tester) async {
@@ -185,7 +246,8 @@ void main() {
     }
   });
 
-  testWidgets('z wpisane ręcznie: a = z/√2; przełączenie nie nadpisuje wartości',
+  testWidgets(
+      'z wpisane ręcznie: a = z/√2; przełączenie nie nadpisuje wartości',
       (tester) async {
     await _pump(tester);
     await _tap(tester, 'fillet-size-z');
@@ -227,7 +289,8 @@ void main() {
       for (final k in kvKeys) {
         expect(text, contains(kv(k)), reason: k);
       }
-      expect(text, contains('F_w,Rd = ${_readout(tester, 'fillet-result')} kN'));
+      expect(
+          text, contains('F_w,Rd = ${_readout(tester, 'fillet-result')} kN'));
       final v = verdictText();
       final pct = RegExp(r'wykorzystanie ([\d,]+) %').firstMatch(v)!.group(1);
       final ed = RegExp(r'F_Ed ([\d,]+) kN').firstMatch(v)!.group(1);
@@ -235,8 +298,8 @@ void main() {
       expect(text, contains('Wykorzystanie $pct %'));
       expect(text, contains('F_Ed = $ed kN'));
       expect(rd, _readout(tester, 'fillet-result'));
-      expect(
-          text, contains('Wymagane a ${_readout(tester, 'fillet-required')} mm'));
+      expect(text,
+          contains('Wymagane a ${_readout(tester, 'fillet-required')} mm'));
     }
 
     // S275, a 3,37, 2 × l 640, uproszczona, F_Ed 900 kN.
@@ -377,7 +440,8 @@ void main() {
     expect(text, contains(filletDisclaimer(en: false)));
   });
 
-  testWidgets('błędna siła blokuje wysyłkę do czasu poprawy lub wyczyszczenia', (t) async {
+  testWidgets('błędna siła blokuje wysyłkę do czasu poprawy lub wyczyszczenia',
+      (t) async {
     final spy = _ShareSpy();
     await _pump(t, spy: spy);
     await _enter(t, 'fillet-force', '0');
@@ -397,8 +461,8 @@ void main() {
     expect(find.text('Fillet weld resistance'), findsOneWidget);
     expect(_readout(tester, 'fillet-result'), '152.9');
     await _enter(tester, 'fillet-force', '100');
-    expect(find.textContaining('Sufficient — utilisation 65.4 %'),
-        findsOneWidget);
+    expect(
+        find.textContaining('Sufficient — utilisation 65.4 %'), findsOneWidget);
     await _reveal(tester, 'fillet-disclaimer');
     expect(find.text(filletDisclaimer(en: true)), findsOneWidget);
     await _tap(tester, 'fillet-share');

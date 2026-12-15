@@ -442,6 +442,9 @@ String passPlanShareText(PassPlanResult r, {required bool en}) {
           '${minutesText(r.workMinJob)}'
       : 'Czas łuku ${minutesText(r.arcMinJob)}, czas pracy '
           '${minutesText(r.workMinJob)}');
+  b.writeln(en
+      ? 'Totals use unrounded values. Leftover filler of the same type carries over to the next weld.'
+      : 'Sumy liczymy przed zaokrągleniem. Pozostałe spoiwo tego samego rodzaju przechodzi na kolejną spoinę.');
   final e = r.exposure;
   if (e != null) {
     b

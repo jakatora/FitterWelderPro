@@ -26,6 +26,7 @@ import '../../utils/haptic.dart';
 import '../../widgets/local_record_scope.dart';
 import '../../widgets/number_field.dart';
 import '../../widgets/readout.dart';
+import '../../widgets/workshop_calculation.dart';
 import '../quotes/quote_widgets.dart';
 import 'power_source_plate_store.dart';
 import '../../widgets/workspace_body.dart';
@@ -76,8 +77,6 @@ class _PowerSourceBody extends StatefulWidget {
 }
 
 class _PowerSourcePageState extends State<_PowerSourceBody> {
-
-
   final _plateI = List.generate(kPlateRows, (_) => TextEditingController());
   final _plateX = List.generate(kPlateRows, (_) => TextEditingController());
   final _current = TextEditingController(text: '150');
@@ -128,12 +127,17 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
   /// Liczba z pola; puste albo nieczytelne → NaN (domena zgłosi problem).
   double _val(TextEditingController c) => parseDecimal(c.text) ?? double.nan;
 
+  String _plateText(double value) {
+    final raw = value.toString().replaceFirst(RegExp(r'\.0$'), '');
+    return _en ? raw : raw.replaceAll('.', ',');
+  }
+
   void _fillPlate(List<PlatePoint> points) {
     _shownPlateRows = points.length.clamp(1, kPlateRows);
     for (var k = 0; k < kPlateRows; k++) {
       final p = k < points.length ? points[k] : null;
-      _plateI[k].text = p == null ? '' : numText(p.currentA);
-      _plateX[k].text = p == null ? '' : numText(p.dutyPct);
+      _plateI[k].text = p == null ? '' : _plateText(p.currentA);
+      _plateX[k].text = p == null ? '' : _plateText(p.dutyPct);
     }
   }
 
@@ -143,7 +147,9 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
     try {
       saved = await widget.plateStore.load();
     } catch (_) {
-      if (mounted && widget.session.isCurrent) setState(() => _plateLoadFailed = true);
+      if (mounted && widget.session.isCurrent) {
+        setState(() => _plateLoadFailed = true);
+      }
       return;
     }
     if (!mounted || !widget.session.isCurrent) return;
@@ -152,16 +158,18 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
         if (!_plateEdited) {
           final shownBeforeRead = _shownPlateRows;
           _fillPlate(saved);
-          if (shownBeforeRead > _shownPlateRows) _shownPlateRows = shownBeforeRead;
+          if (shownBeforeRead > _shownPlateRows) {
+            _shownPlateRows = shownBeforeRead;
+          }
         } else if (_editedPlateCells.isNotEmpty) {
           if (saved.length > _shownPlateRows) _shownPlateRows = saved.length;
           for (var k = 0; k < kPlateRows; k++) {
             final point = k < saved.length ? saved[k] : null;
             if (!_editedPlateCells.contains((k, true))) {
-              _plateI[k].text = point == null ? '' : numText(point.currentA);
+              _plateI[k].text = point == null ? '' : _plateText(point.currentA);
             }
             if (!_editedPlateCells.contains((k, false))) {
-              _plateX[k].text = point == null ? '' : numText(point.dutyPct);
+              _plateX[k].text = point == null ? '' : _plateText(point.dutyPct);
             }
           }
         }
@@ -183,9 +191,12 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
     final rows = _plateRows;
     if (rows.isNotEmpty && plateProblems(rows).isNotEmpty) return;
     final points = validPlatePoints(rows);
+    final session = widget.session;
+    final store = widget.plateStore;
     _plateSaveChain = _plateSaveChain.then((_) async {
+      if (!session.isCurrent) return;
       try {
-        await widget.plateStore.save(points);
+        await store.save(points);
         if (mounted && widget.session.isCurrent && _plateSaveFailed) {
           setState(() => _plateSaveFailed = false);
         }
@@ -286,13 +297,51 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
 
   // ── Akcje ──────────────────────────────────────────────────────────────
 
+  String? _compareDuty(DutyCycleResult? duty) {
+    final planned = _val(_cableDuty);
+    final limit = duty?.dutyPct;
+    if (limit == null ||
+        !planned.isFinite ||
+        planned < kMinDutyPct ||
+        planned > kMaxDutyPct ||
+        planned == limit) {
+      return null;
+    }
+    final value = _plateText(planned);
+    if (planned > limit) {
+      return context.tr(
+          pl: 'Dla przewodu wpisano $value %. Cykl spawarki przy tym prądzie wynosi $limit %. Sprawdź planowany czas łuku.',
+          en: 'The cable check assumes $value %. The welder duty cycle at this current is $limit %. Check the planned arc time.');
+    }
+    return context.tr(
+        pl: 'Dla przewodu wpisano $value %. Dla pełnego cyklu spawarki sprawdź też $limit %.',
+        en: 'Cable duty set to $value %. For the full welder duty cycle also check $limit %.');
+  }
+
+  String _report(DutyCycleResult? duty, CableCheckResult? cable,
+      CableSizingResult? sizing) {
+    final report =
+        powerSourceShareText(en: _en, duty: duty, cable: cable, sizing: sizing);
+    if (duty == null) {
+      return context.tr(
+              pl: 'Brak wyniku cyklu pracy.\n', en: 'No duty cycle result.\n') +
+          report;
+    }
+    if (cable == null) {
+      return context.tr(
+              pl: 'Brak sprawdzenia przewodu.\n', en: 'No cable check.\n') +
+          report;
+    }
+    final note = _compareDuty(duty);
+    return note == null ? report : '$note\n\n$report';
+  }
+
   Future<void> _share(DutyCycleResult? duty, CableCheckResult? cable,
       CableSizingResult? sizing) async {
     if (!widget.session.isCurrent || _sharing) return;
     setState(() => _sharing = true);
     try {
-      final text = powerSourceShareText(
-          en: _en, duty: duty, cable: cable, sizing: sizing);
+      final text = _report(duty, cable, sizing);
       unawaited(Haptic.tap());
       await widget.shareText(
           text,
@@ -320,19 +369,27 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
     final cableProblemList = cableProblems(cableInput);
     final cable = checkCable(cableInput);
     final sizing = sizeCable(cableInput);
+    final canReport = duty != null || cable != null || sizing != null;
 
     return Scaffold(
       appBar: workshopAppBar(context,
+          actions: [
+            CalculationReportButton(
+                session: widget.session,
+                reportBuilder:
+                    !canReport ? null : () => _report(duty, cable, sizing))
+          ],
           title: Text(context.tr(
               pl: 'Spawarka: cykl pracy i przewody',
               en: 'Welder: duty cycle and cables'))),
-      body: WorkspaceBody(child: ListView(
+      body: WorkspaceBody(
+          child: ListView(
         key: const ValueKey('ps-list'),
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
           _dutySection(dutyProblemList, duty),
-          _cableSection(cableProblemList, cable),
+          _cableSection(cableProblemList, cable, duty),
           _sizingSection(sizing),
           _tipsSection(),
           Padding(
@@ -344,7 +401,7 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
                 backgroundColor: kArc,
                 foregroundColor: kOnArc,
               ),
-              onPressed: _sharing
+              onPressed: _sharing || !canReport
                   ? null
                   : () => unawaited(_share(duty, cable, sizing)),
               icon: const Icon(Icons.share_outlined),
@@ -356,6 +413,7 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
           KeyedSubtree(
             key: const ValueKey('ps-disclaimer'),
             child: QuoteNotice(
+              adaptToDark: true,
               color: kWarn,
               icon: Icons.engineering_outlined,
               text: powerSourceDisclaimer(en: _en),
@@ -405,16 +463,16 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
 
   Widget _label(String text) => Padding(
         padding: const EdgeInsets.only(bottom: 6),
-        child:
-            Text(text, style: const TextStyle(color: kTextSec, fontSize: 13)),
+        child: Text(text,
+            style: TextStyle(color: context.calcTextSec, fontSize: 13)),
       );
 
   Widget _note(String text, {Key? key}) => Padding(
         key: key,
         padding: const EdgeInsets.only(top: 8),
         child: Text(text,
-            style:
-                const TextStyle(fontSize: 12, color: kTextMut, height: 1.35)),
+            style: TextStyle(
+                fontSize: 12, color: context.calcTextMut, height: 1.35)),
       );
 
   Widget _chips(List<Widget> chips) => Padding(
@@ -441,7 +499,8 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
             children: [
               Expanded(
                   child: Text(k,
-                      style: const TextStyle(fontSize: 13.5, color: kTextSec))),
+                      style: TextStyle(
+                          fontSize: 13.5, color: context.calcTextSec))),
               const SizedBox(width: 8),
               // Flexible: długa wartość („szacunek z 200 A / 35 %”) zawija
               // się na wąskim ekranie zamiast wychodzić poza kartę.
@@ -461,6 +520,7 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
   Widget _verdict(String key, bool ok, String text) => KeyedSubtree(
         key: ValueKey(key),
         child: QuoteNotice(
+          adaptToDark: true,
           color: ok ? kPass : kFail,
           icon: ok ? Icons.check_circle_outline : Icons.error_outline,
           text: text,
@@ -470,8 +530,10 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
   // ── Sekcja 1: cykl pracy ───────────────────────────────────────────────
 
   Widget _dutySection(List<DutyProblem> problems, DutyCycleResult? r) {
-    final needsPlate = problems.length == 1 && problems.first.kind == DutyProblemKind.noPlate;
+    final needsPlate =
+        problems.length == 1 && problems.first.kind == DutyProblemKind.noPlate;
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(
           pl: 'Cykl pracy z tabliczki', en: 'Duty cycle from the plate'),
       subtitle: context.tr(
@@ -480,9 +542,12 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
           en: 'How many minutes in every 10 you can weld at a given current '
               'before the welder overheats.'),
       children: [
-        _field(_current,
-            context.tr(pl: 'Prąd ustawiony na spawarce', en: 'Set welding current'),
-            key: const ValueKey('ps-current'), unit: 'A'),
+        _field(
+            _current,
+            context.tr(
+                pl: 'Prąd ustawiony na spawarce', en: 'Set welding current'),
+            key: const ValueKey('ps-current'),
+            unit: 'A'),
         _label(context.tr(
             pl: 'Z tabliczki spawarki przepisz I₂ (A) i X (%) z tej samej kolumny.',
             en: 'Copy I₂ (A) and X (%) from the same column on the rating plate.')),
@@ -490,23 +555,23 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: FieldPair(
-                     left: _field(
-                    _plateI[k],
-                    context.tr(pl: 'Prąd ${k + 1}', en: 'Current ${k + 1}'),
-                    key: ValueKey('ps-plate-i-${k + 1}'),
-                    unit: 'A',
-                    onChanged: () => _plateChanged(k, true),
-                    padding: EdgeInsets.zero,
-                  ),
-                     right: _field(
-                    _plateX[k],
-                    context.tr(pl: 'Cykl ${k + 1}', en: 'Duty ${k + 1}'),
-                    key: ValueKey('ps-plate-x-${k + 1}'),
-                    unit: '%',
-                    onChanged: () => _plateChanged(k, false),
-                    padding: EdgeInsets.zero,
-                  ),
-                   ),
+              left: _field(
+                _plateI[k],
+                context.tr(pl: 'Prąd ${k + 1}', en: 'Current ${k + 1}'),
+                key: ValueKey('ps-plate-i-${k + 1}'),
+                unit: 'A',
+                onChanged: () => _plateChanged(k, true),
+                padding: EdgeInsets.zero,
+              ),
+              right: _field(
+                _plateX[k],
+                context.tr(pl: 'Cykl ${k + 1}', en: 'Duty ${k + 1}'),
+                key: ValueKey('ps-plate-x-${k + 1}'),
+                unit: '%',
+                onChanged: () => _plateChanged(k, false),
+                padding: EdgeInsets.zero,
+              ),
+            ),
           ),
         if (_shownPlateRows < kPlateRows)
           Align(
@@ -515,7 +580,8 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
               key: const ValueKey('ps-add-plate-row'),
               onPressed: () => setState(() => _shownPlateRows++),
               icon: const Icon(Icons.add),
-              label: Text(context.tr(pl: 'Dodaj punkt z tabliczki', en: 'Add a plate point')),
+              label: Text(context.tr(
+                  pl: 'Dodaj punkt z tabliczki', en: 'Add a plate point')),
             ),
           ),
         _note(context.tr(
@@ -525,7 +591,8 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
                 'One pair for your process is enough. Your plate is saved on this device.')),
         const SizedBox(height: 8),
         if (_plateLoadFailed) ...[
-          _note(context.tr(pl: 'Nie udało się odczytać zapisanej tabliczki.',
+          _note(context.tr(
+              pl: 'Nie udało się odczytać zapisanej tabliczki.',
               en: 'Could not read the saved rating plate.')),
           TextButton.icon(
             onPressed: _loadPlate,
@@ -533,8 +600,9 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
             label: Text(context.tr(pl: 'Ponów odczyt', en: 'Retry loading')),
           ),
         ],
-        if (_plateSaveFailed)
+        if (_plateSaveFailed) ...[
           QuoteNotice(
+            adaptToDark: true,
             color: kWarn,
             icon: Icons.save_outlined,
             text: context.tr(
@@ -543,10 +611,19 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
                 en: 'The rating plate could not be saved. The previous '
                     'record is unchanged; check the data and try again.'),
           ),
+          TextButton.icon(
+              key: const ValueKey('ps-save-retry'),
+              onPressed: _plateRows.isEmpty || plateProblems(_plateRows).isEmpty
+                  ? _persistPlate
+                  : null,
+              icon: const Icon(Icons.refresh),
+              label: Text(context.tr(pl: 'Ponów zapis', en: 'Retry saving'))),
+        ],
         if (problems.isNotEmpty)
           KeyedSubtree(
             key: const ValueKey('ps-duty-problems'),
             child: QuoteNotice(
+              adaptToDark: true,
               color: needsPlate ? Theme.of(context).colorScheme.primary : kFail,
               icon: needsPlate ? Icons.info_outline : Icons.error_outline,
               text: problems.map(_dutyProblem).join('\n'),
@@ -557,6 +634,7 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
             KeyedSubtree(
               key: const ValueKey('ps-out-of-range'),
               child: QuoteNotice(
+                adaptToDark: true,
                 color: kFail,
                 icon: Icons.block,
                 text: context.tr(
@@ -575,9 +653,14 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
             KeyedSubtree(
               key: const ValueKey('ps-duty'),
               child: Readout(
+                adaptiveSurface: true,
                 label: context.tr(
-                    pl: r.fromPlate ? 'Cykl pracy z tabliczki' : 'Szacowany cykl pracy',
-                    en: r.fromPlate ? 'Duty cycle from the plate' : 'Estimated duty cycle'),
+                    pl: r.fromPlate
+                        ? 'Cykl pracy z tabliczki'
+                        : 'Szacowany cykl pracy',
+                    en: r.fromPlate
+                        ? 'Duty cycle from the plate'
+                        : 'Estimated duty cycle'),
                 value: '${r.dutyPct}',
                 unit: context.tr(
                     pl: '% · przy ${_n(r.weldCurrentA)} A · w dół do 1 %',
@@ -610,8 +693,12 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
           ],
           _kv(
               context.tr(
-                  pl: r.i100FromPlate ? 'Praca ciągła z tabliczki' : 'Szacowany prąd ciągły',
-                  en: r.i100FromPlate ? 'Continuous current from plate' : 'Estimated continuous current'),
+                  pl: r.i100FromPlate
+                      ? 'Praca ciągła z tabliczki'
+                      : 'Szacowany prąd ciągły',
+                  en: r.i100FromPlate
+                      ? 'Continuous current from plate'
+                      : 'Estimated continuous current'),
               '${r.i100A} A',
               key: const ValueKey('ps-i100')),
           _kv(
@@ -622,9 +709,12 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
         ],
         ExpansionTile(
           tilePadding: EdgeInsets.zero,
-          title: Text(context.tr(pl: 'Jak obliczamy cykl pracy?', en: 'How is duty cycle calculated?')),
+          title: Text(context.tr(
+              pl: 'Jak obliczamy cykl pracy?',
+              en: 'How is duty cycle calculated?')),
           children: [
-            _note(dutyFormulaNote(en: _en), key: const ValueKey('ps-duty-formula')),
+            _note(dutyFormulaNote(en: _en),
+                key: const ValueKey('ps-duty-formula')),
             _note(dutyAmbientNote(en: _en)),
           ],
         ),
@@ -634,7 +724,7 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
 
   // ── Sekcja 2: przewody ─────────────────────────────────────────────────
 
-  Widget _cableInputs() {
+  Widget _cableInputs(DutyCycleResult? duty) {
     final loop = _val(_leadWeld) + _val(_leadReturn);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -676,6 +766,23 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
             helper: context.tr(
                 pl: '6 min łuku na 10 min = 60 %.',
                 en: '6 min of arc in 10 min = 60 %.')),
+        if (_compareDuty(duty) case final String note) ...[
+          QuoteNotice(
+              key: const ValueKey('ps-compare-duty'),
+              adaptToDark: true,
+              icon: Icons.timer_outlined,
+              color:
+                  _val(_cableDuty) > duty!.dutyPct! ? kWarn : context.calcArc,
+              text: note),
+          TextButton.icon(
+              key: const ValueKey('ps-use-duty'),
+              label: Text(context.tr(
+                  pl: 'Przelicz dla ${duty.dutyPct} %',
+                  en: 'Recheck at ${duty.dutyPct} %')),
+              onPressed: () =>
+                  setState(() => _cableDuty.text = duty.dutyPct.toString()),
+              icon: const Icon(Icons.sync)),
+        ],
         _label(
             context.tr(pl: 'Temperatura otoczenia', en: 'Ambient temperature')),
         _chips([
@@ -690,9 +797,11 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
     );
   }
 
-  Widget _cableSection(List<CableProblem> problems, CableCheckResult? r) {
+  Widget _cableSection(
+      List<CableProblem> problems, CableCheckResult? r, DutyCycleResult? duty) {
     final limit = r == null ? '' : _n(r.input.dropLimitV);
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(
           pl: 'Przewody: spadek napięcia i nagrzewanie',
           en: 'Cables: voltage drop and heating'),
@@ -702,11 +811,12 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
           en: 'A weak arc and a sticking electrode at the end of a long lead '
               '— that is the voltage drop over the whole loop.'),
       children: [
-        _cableInputs(),
+        _cableInputs(duty),
         if (problems.isNotEmpty)
           KeyedSubtree(
             key: const ValueKey('ps-cable-problems'),
             child: QuoteNotice(
+              adaptToDark: true,
               color: kFail,
               icon: Icons.error_outline,
               text: problems.map(_cableProblem).join('\n'),
@@ -717,6 +827,7 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
           KeyedSubtree(
             key: const ValueKey('ps-drop'),
             child: Readout(
+              adaptiveSurface: true,
               label: context.tr(
                   pl: 'Spadek napięcia na przewodach',
                   en: 'Voltage drop in the leads'),
@@ -800,6 +911,7 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
   Widget _sizingSection(CableSizingResult? s) {
     final check = s?.check;
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Jaki przekrój kupić', en: 'Which size to buy'),
       subtitle: context.tr(
           pl: 'Najmniejszy przekrój z typoszeregu 16–95 mm² dla tego prądu, '
@@ -812,11 +924,12 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
               context.tr(
                   pl: 'Popraw dane przewodów wyżej.',
                   en: 'Correct the cable data above.'),
-              style: const TextStyle(fontSize: 13, color: kTextMut))
+              style: TextStyle(fontSize: 13, color: context.calcTextMut))
         else if (s.sectionMm2 == null)
           KeyedSubtree(
             key: const ValueKey('ps-min-none'),
             child: QuoteNotice(
+              adaptToDark: true,
               color: kFail,
               icon: Icons.error_outline,
               text: context.tr(
@@ -832,6 +945,7 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
           KeyedSubtree(
             key: const ValueKey('ps-min-section'),
             child: Readout(
+              adaptiveSurface: true,
               label:
                   context.tr(pl: 'Najmniejszy przekrój', en: 'Smallest size'),
               value: '${s.sectionMm2}',
@@ -856,6 +970,31 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
           _kv(context.tr(pl: 'Obciążalność', en: 'Rating'),
               '${check.ampacityA} A',
               key: const ValueKey('ps-min-ampacity')),
+          if (_section != null && s.sectionMm2! > _section!)
+            OutlinedButton.icon(
+                key: const ValueKey('ps-apply-section'),
+                icon: const Icon(Icons.calculate_outlined),
+                label: Text(context.tr(
+                    pl: 'Przelicz dla ${s.sectionMm2} mm²',
+                    en: 'Check ${s.sectionMm2} mm²')),
+                onPressed: () {
+                  final before = _section;
+                  setState(() => _section = s.sectionMm2);
+                  ScaffoldMessenger.of(context)
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(SnackBar(
+                        content: Text(
+                            '${s.sectionMm2} mm² · ΔU ${_f(check.dropV, 1)} V'),
+                        action: SnackBarAction(
+                            label: context.tr(pl: 'Cofnij', en: 'Undo'),
+                            onPressed: () {
+                              if (mounted &&
+                                  widget.session.isCurrent &&
+                                  _section == s.sectionMm2) {
+                                setState(() => _section = before);
+                              }
+                            })));
+                }),
         ],
       ],
     );
@@ -865,27 +1004,28 @@ class _PowerSourcePageState extends State<_PowerSourceBody> {
 
   Widget _tipsSection() {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Szybkie wskazówki', en: 'Quick tips'),
       children: [
         for (final (i, t) in kPowerSourceTips.indexed) ...[
-          if (i > 0) const Divider(height: 20, color: kBorder),
+          if (i > 0) Divider(height: 20, color: context.calcBorder),
           Column(
             key: ValueKey('ps-tip-${t.id}'),
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(t.title(en: _en),
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 14.5,
                       fontWeight: FontWeight.w800,
-                      color: kText)),
+                      color: context.calcText)),
               const SizedBox(height: 4),
               Text(t.text(en: _en),
-                  style: const TextStyle(
-                      fontSize: 13.5, color: kText, height: 1.4)),
+                  style: TextStyle(
+                      fontSize: 13.5, color: context.calcText, height: 1.4)),
               const SizedBox(height: 4),
               Text('${context.tr(pl: 'Źródło', en: 'Source')}: ${t.source}',
-                  style: const TextStyle(
-                      fontSize: 11.5, color: kTextMut, height: 1.3)),
+                  style: TextStyle(
+                      fontSize: 11.5, color: context.calcTextMut, height: 1.3)),
             ],
           ),
         ],

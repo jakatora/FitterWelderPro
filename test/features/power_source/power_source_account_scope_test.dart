@@ -87,7 +87,8 @@ void main() {
     await account.signIn('a@example.test', 'test-password');
   });
 
-  testWidgets('ponowny odczyt chroni starą tabliczkę i łączy wpisane pole', (t) async {
+  testWidgets('ponowny odczyt chroni starą tabliczkę i łączy wpisane pole',
+      (t) async {
     final store = _RetryReadStore();
     t.view.physicalSize = const Size(900, 6000);
     t.view.devicePixelRatio = 1;
@@ -104,7 +105,8 @@ void main() {
     expect(store.saved, isEmpty);
     await t.tap(find.text('Ponów odczyt'));
     await t.pumpAndSettle();
-    expect(store.saved.single, const [PlatePoint(350,40),PlatePoint(260,60)]);
+    expect(
+        store.saved.single, const [PlatePoint(350, 40), PlatePoint(260, 60)]);
     expect(find.text('Ponów odczyt'), findsNothing);
   });
   testWidgets('otwarta tabliczka i szkic A znikają po zmianie na B',
@@ -124,8 +126,15 @@ void main() {
     await tester.enterText(lead, '40');
     await tester.pumpAndSettle();
 
+    await tester.tap(find.byKey(const ValueKey('calculation-report')));
+    await tester.pumpAndSettle();
+    expect(find.byType(SelectableText), findsOneWidget);
     await tester
         .runAsync(() => account.signIn('b@example.test', 'test-password'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SelectableText), findsNothing);
+    expect(find.byKey(const ValueKey('calculation-copy')), findsNothing);
+    await tester.tap(find.text('Zamknij'));
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(plate).controller!.text, '300');
     expect(tester.widget<TextField>(lead).controller!.text, '25');

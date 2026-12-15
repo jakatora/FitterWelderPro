@@ -31,20 +31,13 @@ class PassPlanStore {
   static Future<void>? _tail;
   static int _inFlight = 0;
 
-  /// Zapisany formularz; `null` — nic nie zapisano albo prefs niedostępne.
+  /// Zapisany formularz; `null` — brak zapisu. Błąd odczytu musi wstrzymać autozapis.
   Future<({Map<String, String> form, bool lossy})?> load() async {
-    final SharedPreferences prefs;
-    final Object? raw;
-    try {
-      final pending = _inFlight > 0 ? _tail : null;
-      if (pending != null) await pending;
-      prefs = await OwnedPrefs.instance(captureOwner);
-      await prefs.reload();
-      // `get`, nie `getString`: pod kluczem może leżeć inny typ.
-      raw = prefs.get(key);
-    } catch (_) {
-      return null;
-    }
+    final pending = _inFlight > 0 ? _tail : null;
+    if (pending != null) await pending;
+    final prefs = await OwnedPrefs.instance(captureOwner);
+    await prefs.reload();
+    final raw = prefs.get(key);
     if (raw == null) return null;
     if (raw is! String) {
       await _backup(prefs, _describe(raw));

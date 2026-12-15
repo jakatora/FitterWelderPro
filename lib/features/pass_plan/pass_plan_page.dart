@@ -33,6 +33,7 @@ import '../../utils/haptic.dart';
 import '../../widgets/local_record_scope.dart';
 import '../../widgets/number_field.dart';
 import '../../widgets/readout.dart';
+import '../../widgets/workshop_calculation.dart';
 import '../quotes/quote_widgets.dart';
 import 'pass_plan_store.dart';
 import '../../widgets/workspace_body.dart';
@@ -100,7 +101,6 @@ class _PassPlanBody extends StatefulWidget {
 }
 
 class _PassPlanPageState extends State<_PassPlanBody> {
-
   final Map<String, TextEditingController> _c = {
     for (final k in PassPlanField.numeric) k: TextEditingController(),
   };
@@ -108,7 +108,8 @@ class _PassPlanPageState extends State<_PassPlanBody> {
   /// Pola wyboru (rodzaj, rowek, spoiwa…) jako tekst formularza.
   final Map<String, String> _choices = {};
 
-  bool _edited = false;
+  final _pendingFields = <String>{};
+  bool _loadFailed = false;
 
   /// Odczyt zapisu zakończony — do tego czasu nic nie zapisujemy.
   bool _loaded = false;
@@ -158,26 +159,34 @@ class _PassPlanPageState extends State<_PassPlanBody> {
       };
 
   Future<void> _load() async {
-    ({Map<String, String> form, bool lossy})? saved;
+    if (!widget.session.isCurrent) return;
+    if (_loadFailed) setState(() => _loadFailed = false);
+    final ({Map<String, String> form, bool lossy})? saved;
     try {
       saved = await widget.store.load();
     } catch (_) {
-      saved = null;
-    }
-    if (!mounted || !widget.session.isCurrent) return;
-    // Dopiero teraz wolno zapisywać: odczyt zdążył zachować kopię
-    // uszkodzonego zapisu, a zapis nie nadpisze go wartościami domyślnymi.
-    _loaded = true;
-    if (_edited) {
-      // Spawacz zaczął pisać, zanim zapis się wczytał — jego wpisy wygrywają.
-      _save();
+      if (mounted && widget.session.isCurrent) {
+        setState(() => _loadFailed = true);
+      }
       return;
     }
-    if (saved == null) return;
+    if (!mounted || !widget.session.isCurrent) return;
+    // Merge only untouched fields. Slow reads must not replace fresh input
+    // or wipe the rest of the saved settings with the initial defaults.
     setState(() {
-      _applyForm(saved!.form);
-      _loadLossy = saved.lossy;
+      _loaded = true;
+      if (saved != null) {
+        _applyForm(Map.of(saved.form)
+          ..removeWhere((key, _) => _pendingFields.contains(key)));
+        if (_pendingFields.contains(PassPlanField.od) ||
+            _pendingFields.contains(PassPlanField.wall)) {
+          _syncPipePick();
+        }
+        _loadLossy = saved.lossy;
+      }
     });
+    if (_pendingFields.isNotEmpty) _save();
+    _pendingFields.clear();
   }
 
   void _save() {
@@ -205,16 +214,16 @@ class _PassPlanPageState extends State<_PassPlanBody> {
     }
   }
 
-  void _changed() {
+  void _changed(List<String> fields) {
     if (!mounted || !widget.session.isCurrent) return;
-    _edited = true;
+    if (!_loaded) _pendingFields.addAll(fields);
     setState(() {});
     if (_loaded) _save();
   }
 
   void _choose(String key, String value) {
     _choices[key] = value;
-    _changed();
+    _changed([key]);
   }
 
   String _choice(String key) => _choices[key] ?? passPlanDefaultForm()[key]!;
@@ -250,7 +259,12 @@ class _PassPlanPageState extends State<_PassPlanBody> {
     _choices[PassPlanField.sch] = sch;
     final wall = row.walls[sch];
     if (wall != null) _setNumber(PassPlanField.wall, wall);
-    _changed();
+    _changed([
+      PassPlanField.dn,
+      PassPlanField.od,
+      PassPlanField.sch,
+      PassPlanField.wall
+    ]);
   }
 
   void _pickSch(String sch) {
@@ -258,7 +272,7 @@ class _PassPlanPageState extends State<_PassPlanBody> {
     if (wall == null) return;
     _choices[PassPlanField.sch] = sch;
     _setNumber(PassPlanField.wall, wall);
-    _changed();
+    _changed([PassPlanField.sch, PassPlanField.wall]);
   }
 
   /// Ręczna zmiana OD / ścianki: lista DN i Sch pokazują tylko to, co
@@ -287,7 +301,12 @@ class _PassPlanPageState extends State<_PassPlanBody> {
     _setNumber(PassPlanField.angle, b.angle);
     _setNumber(PassPlanField.rootFace, b.rootFace);
     _setNumber(PassPlanField.gap, b.gap);
-    _changed();
+    _changed([
+      PassPlanField.groove,
+      PassPlanField.angle,
+      PassPlanField.rootFace,
+      PassPlanField.gap
+    ]);
   }
 
   void _resetAssumptions() {
@@ -300,7 +319,10 @@ class _PassPlanPageState extends State<_PassPlanBody> {
       final k = PassPlanField.arcOn(p);
       _c[k]!.text = _display(d[k]!);
     }
-    _changed();
+    _changed([
+      for (final c in PassConsumable.values) PassPlanField.bead(c),
+      for (final p in kPassPlanProcesses) PassPlanField.arcOn(p)
+    ]);
   }
 
   // ── Akcje ──────────────────────────────────────────────────────────────
@@ -331,12 +353,36 @@ class _PassPlanPageState extends State<_PassPlanBody> {
     final r = problems.isEmpty ? planPasses(input) : null;
 
     return Scaffold(
-      appBar: workshopAppBar(context,title: Text(passPlanTitle(en: _en))),
-      body: WorkspaceBody(child: ListView(
+      appBar: workshopAppBar(context,
+          actions: [
+            CalculationReportButton(
+                session: widget.session,
+                reportBuilder: r == null || !_loaded
+                    ? null
+                    : () => passPlanShareText(r, en: _en))
+          ],
+          title: Text(passPlanTitle(en: _en))),
+      body: WorkspaceBody(
+          child: ListView(
         key: const ValueKey('pp-list'),
         padding: EdgeInsets.fromLTRB(
             16, 12, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
+          if (_loadFailed) ...[
+            QuoteNotice(
+                adaptToDark: true,
+                color: kWarn,
+                icon: Icons.warning_amber,
+                text: context.tr(
+                    pl: 'Nie udało się odczytać planu. Wstrzymano zapis. Ponów odczyt przed wyjściem, aby zachować zmiany.',
+                    en: 'Cannot read the plan. Saving is paused. Retry before leaving to keep your changes.')),
+            TextButton.icon(
+                key: const ValueKey('pp-reload'),
+                onPressed: _load,
+                icon: const Icon(Icons.refresh),
+                label:
+                    Text(context.tr(pl: 'Ponów odczyt', en: 'Retry loading'))),
+          ],
           if (_saveFailed)
             KeyedSubtree(
               key: const ValueKey('pp-save-error'),
@@ -344,6 +390,7 @@ class _PassPlanPageState extends State<_PassPlanBody> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   QuoteNotice(
+                    adaptToDark: true,
                     color: kFail,
                     icon: Icons.save_outlined,
                     text: context.tr(
@@ -367,6 +414,7 @@ class _PassPlanPageState extends State<_PassPlanBody> {
             KeyedSubtree(
               key: const ValueKey('pp-load-notice'),
               child: QuoteNotice(
+                adaptToDark: true,
                 color: kWarn,
                 icon: Icons.restore,
                 text: context.tr(
@@ -385,6 +433,7 @@ class _PassPlanPageState extends State<_PassPlanBody> {
             KeyedSubtree(
               key: const ValueKey('pp-problems'),
               child: QuoteNotice(
+                adaptToDark: true,
                 color: kFail,
                 icon: Icons.error_outline,
                 text: problems
@@ -405,7 +454,8 @@ class _PassPlanPageState extends State<_PassPlanBody> {
                   backgroundColor: kArc,
                   foregroundColor: kOnArc,
                 ),
-                onPressed: _sharing ? null : () => unawaited(_share(r)),
+                onPressed:
+                    _sharing || !_loaded ? null : () => unawaited(_share(r)),
                 icon: const Icon(Icons.share_outlined),
                 label: Text(
                     context.tr(pl: 'Udostępnij plan', en: 'Share the plan'),
@@ -417,6 +467,7 @@ class _PassPlanPageState extends State<_PassPlanBody> {
           KeyedSubtree(
             key: const ValueKey('pp-disclaimer'),
             child: QuoteNotice(
+              adaptToDark: true,
               color: kWarn,
               icon: Icons.engineering_outlined,
               text: passPlanDisclaimer(en: _en),
@@ -447,7 +498,7 @@ class _PassPlanPageState extends State<_PassPlanBody> {
             inputFormatters: numberInputFormatters(decimal: decimal),
             onChanged: (_) {
               after?.call();
-              _changed();
+              _changed([key]);
             },
             decoration: InputDecoration(
               labelText: fieldLabel,
@@ -474,16 +525,16 @@ class _PassPlanPageState extends State<_PassPlanBody> {
 
   Widget _label(String text) => Padding(
         padding: const EdgeInsets.only(bottom: 6),
-        child:
-            Text(text, style: const TextStyle(color: kTextSec, fontSize: 13)),
+        child: Text(text,
+            style: TextStyle(color: context.calcTextSec, fontSize: 13)),
       );
 
   Widget _note(String text, {Key? key}) => Padding(
         key: key,
         padding: const EdgeInsets.only(top: 4, bottom: 6),
         child: Text(text,
-            style:
-                const TextStyle(fontSize: 12, color: kTextMut, height: 1.35)),
+            style: TextStyle(
+                fontSize: 12, color: context.calcTextMut, height: 1.35)),
       );
 
   Widget _chips(List<Widget> chips) => Padding(
@@ -513,7 +564,8 @@ class _PassPlanPageState extends State<_PassPlanBody> {
             children: [
               Expanded(
                   child: Text(k,
-                      style: const TextStyle(fontSize: 13.5, color: kTextSec))),
+                      style: TextStyle(
+                          fontSize: 13.5, color: context.calcTextSec))),
               const SizedBox(width: 8),
               Flexible(
                 child: Text(v,
@@ -521,7 +573,7 @@ class _PassPlanPageState extends State<_PassPlanBody> {
                     style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: strong ? kArc : kText,
+                        color: strong ? context.calcArc : context.calcText,
                         fontFeatures: const [FontFeature.tabularFigures()])),
               ),
             ],
@@ -535,6 +587,7 @@ class _PassPlanPageState extends State<_PassPlanBody> {
     final kind = i.kind;
     final row = _row;
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Złącze', en: 'Joint'),
       children: [
         _chips([
@@ -546,7 +599,8 @@ class _PassPlanPageState extends State<_PassPlanBody> {
               if (k.onPipe && i.groove == GrooveType.x) {
                 _choices[PassPlanField.groove] = GrooveType.v.code;
               }
-              _changed();
+              _changed(
+                  [PassPlanField.kind, if (k.onPipe) PassPlanField.groove]);
             }),
         ]),
         if (kind.onPipe) ...[
@@ -634,6 +688,7 @@ class _PassPlanPageState extends State<_PassPlanBody> {
     ];
     final square = i.groove == GrooveType.square;
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Rowek', en: 'Groove'),
       subtitle: context.tr(
           pl: 'Kąt CAŁKOWITY rowka (faza 30° na obu elementach = 60°).',
@@ -701,6 +756,7 @@ class _PassPlanPageState extends State<_PassPlanBody> {
     final longOk = i.layerConsumables
         .any((c) => c == PassConsumable.mma32 || c == PassConsumable.mma40);
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Warstwy i spoiwa', en: 'Layers and fillers'),
       subtitle: context.tr(
           pl: 'Elektrody zasadowe wg karty ESAB OK 48.00. Grań do 3 mm '
@@ -789,6 +845,7 @@ class _PassPlanPageState extends State<_PassPlanBody> {
   Widget _exposureInputSection(PassPlanInput i) {
     if (!i.usesElectrodes) {
       return QuoteSection(
+        adaptToDark: true,
         title: context.tr(
             pl: 'Elektrody poza suszarką', en: 'Electrodes out of the oven'),
         children: [
@@ -805,6 +862,7 @@ class _PassPlanPageState extends State<_PassPlanBody> {
     final cls = i.electrodeClass;
     final tableLimit = cls == null ? null : defaultLimitMinutes(cls, i.source);
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(
           pl: 'Elektrody poza suszarką', en: 'Electrodes out of the oven'),
       subtitle: context.tr(
@@ -824,7 +882,8 @@ class _PassPlanPageState extends State<_PassPlanBody> {
                   : kMinInteractiveDimension,
               // Klucz z wartością: odczyt zapisu po pierwszej klatce podmienia
               // wybór (initialValue działa tylko przy tworzeniu pola).
-              key: ValueKey('pp-class-${_choice(PassPlanField.electrodeClass)}'),
+              key:
+                  ValueKey('pp-class-${_choice(PassPlanField.electrodeClass)}'),
               initialValue: _choice(PassPlanField.electrodeClass),
               isExpanded: true,
               decoration: InputDecoration(
@@ -902,14 +961,14 @@ class _PassPlanPageState extends State<_PassPlanBody> {
                           '(potwierdzam)',
                       en: 'The WPS / manufacturer’s data sheet allows longer '
                           '(I confirm)'),
-                  style: const TextStyle(fontSize: 13.5, color: kText)),
+                  style: TextStyle(fontSize: 13.5, color: context.calcText)),
               subtitle: Text(
                   context.tr(
                       pl: 'Bez potwierdzenia liczę z tabeli: '
                           '${formatSpan(Duration(minutes: tableLimit))}.',
                       en: 'Without the confirmation the table is used: '
                           '${formatSpan(Duration(minutes: tableLimit))}.'),
-                  style: const TextStyle(fontSize: 12, color: kTextMut)),
+                  style: TextStyle(fontSize: 12, color: context.calcTextMut)),
             ),
         ],
         if (i.rootsFirstAvailable) ...[
@@ -966,6 +1025,7 @@ class _PassPlanPageState extends State<_PassPlanBody> {
 
   Widget _assumptionsSection(PassPlanInput i) {
     return QuoteSection(
+      adaptToDark: true,
       title:
           context.tr(pl: 'Założenia do korekty', en: 'Adjustable assumptions'),
       subtitle: context.tr(
@@ -1016,39 +1076,46 @@ class _PassPlanPageState extends State<_PassPlanBody> {
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: kBg,
+        color: context.calcBg,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: kBorder),
+        border: Border.all(color: context.calcBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          Flex(
+            direction: FieldCaption.expandedFor(context)
+                ? Axis.vertical
+                : Axis.horizontal,
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
+              Flexible(
+                fit: FieldCaption.expandedFor(context)
+                    ? FlexFit.loose
+                    : FlexFit.tight,
                 child: Text(
                   '${layerName(l.layer, en: _en)} · '
                   '${layerConsumableText(l, i, en: _en)}',
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 14.5,
                       fontWeight: FontWeight.w800,
-                      color: kText),
+                      color: context.calcText),
                 ),
               ),
               const SizedBox(width: 8),
               Text(passesText(l.passes, en: _en),
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 14.5,
                       fontWeight: FontWeight.w800,
-                      color: kArc,
+                      color: context.calcArc,
                       fontFeatures: [FontFeature.tabularFigures()])),
             ],
           ),
           const SizedBox(height: 4),
           Text(facts.join(' · '),
-              style:
-                  const TextStyle(fontSize: 13, color: kTextSec, height: 1.35)),
+              style: TextStyle(
+                  fontSize: 13, color: context.calcTextSec, height: 1.35)),
         ],
       ),
     );
@@ -1056,12 +1123,14 @@ class _PassPlanPageState extends State<_PassPlanBody> {
 
   Widget _jointResultSection(PassPlanResult r) {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Plan na jedno złącze', en: 'Plan per joint'),
       subtitle: jointDescription(r.input, en: _en),
       children: [
         KeyedSubtree(
           key: const ValueKey('pp-passes'),
           child: Readout(
+            adaptiveSurface: true,
             label: context.tr(pl: 'Ściegi na złącze', en: 'Passes per joint'),
             value: '${r.passesPerJoint}',
             unit: context.tr(
@@ -1105,6 +1174,7 @@ class _PassPlanPageState extends State<_PassPlanBody> {
 
   Widget _jobSection(PassPlanResult r) {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(
           pl: 'Na całość — ${jointsText(r.jointCount, en: false)}',
           en: 'Whole job — ${jointsText(r.jointCount, en: true)}'),
@@ -1132,6 +1202,7 @@ class _PassPlanPageState extends State<_PassPlanBody> {
 
   Widget _takeSection(ExposurePlan e) {
     return QuoteSection(
+      adaptToDark: true,
       title: context.tr(pl: 'Weź z suszarki', en: 'Take from the oven'),
       subtitle: e.hasLimit
           ? '${electrodeClassText(e.electrodeClass, en: _en)} · '
@@ -1142,6 +1213,7 @@ class _PassPlanPageState extends State<_PassPlanBody> {
         KeyedSubtree(
           key: const ValueKey('pp-take'),
           child: Readout(
+            adaptiveSurface: true,
             label: context.tr(pl: 'Naraz najwyżej', en: 'At most at once'),
             value: '${e.totalTakeNow}',
             unit: context.tr(pl: 'szt. elektrod', en: 'electrodes'),
@@ -1158,6 +1230,7 @@ class _PassPlanPageState extends State<_PassPlanBody> {
           KeyedSubtree(
             key: const ValueKey('pp-limit-ignored'),
             child: QuoteNotice(
+              adaptToDark: true,
               color: kFail,
               icon: Icons.error_outline,
               text: exposureLimitNoteText(e, en: _en)!,
@@ -1167,6 +1240,7 @@ class _PassPlanPageState extends State<_PassPlanBody> {
           KeyedSubtree(
             key: const ValueKey('pp-limit-confirmed'),
             child: QuoteNotice(
+              adaptToDark: true,
               color: kWarn,
               icon: Icons.verified_outlined,
               text: exposureLimitNoteText(e, en: _en)!,
@@ -1176,6 +1250,7 @@ class _PassPlanPageState extends State<_PassPlanBody> {
           KeyedSubtree(
             key: const ValueKey('pp-below-one'),
             child: QuoteNotice(
+              adaptToDark: true,
               color: kFail,
               icon: Icons.warning_amber_outlined,
               text: text,
@@ -1184,7 +1259,8 @@ class _PassPlanPageState extends State<_PassPlanBody> {
         KeyedSubtree(
           key: const ValueKey('pp-exposure-rule'),
           child: QuoteNotice(
-            color: e.hasLimit ? kArc : kTextSec,
+            adaptToDark: true,
+            color: e.hasLimit ? context.calcArc : context.calcTextSec,
             icon: e.hasLimit ? Icons.hourglass_bottom : Icons.info_outline,
             text: exposureRuleText(e, en: _en),
           ),
@@ -1201,16 +1277,17 @@ class _PassPlanPageState extends State<_PassPlanBody> {
 
   Widget _sourcesSection() {
     return QuoteSection(
+      adaptToDark: true,
       key: const ValueKey('pp-sources'),
       title:
           context.tr(pl: 'Źródła i założenia', en: 'Sources and assumptions'),
       children: [
         for (final (n, s) in kPassPlanSources.indexed) ...[
-          if (n > 0) const Divider(height: 16, color: kBorder),
+          if (n > 0) Divider(height: 16, color: context.calcBorder),
           Text(s.text(en: _en),
               key: ValueKey('pp-source-${s.id}'),
-              style:
-                  const TextStyle(fontSize: 12.5, color: kText, height: 1.4)),
+              style: TextStyle(
+                  fontSize: 12.5, color: context.calcText, height: 1.4)),
         ],
         _note(context.tr(
             pl: 'Karta: $kCardElectrodeName.',

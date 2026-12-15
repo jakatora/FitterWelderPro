@@ -19,8 +19,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:cut_list_app/domain/welding/power_source.dart';
 import 'package:cut_list_app/features/power_source/power_source_page.dart';
+import 'package:cut_list_app/features/power_source/power_source_plate_store.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/theme/app_theme.dart';
+
+class _RetryStore extends PowerSourcePlateStore {
+  int calls = 0;
+  @override
+  Future<void> save(List<PlatePoint> points) async {
+    if (++calls == 1) throw StateError('write');
+    return super.save(points);
+  }
+}
 
 class _ShareSpy {
   final List<(String, String)> calls = [];
@@ -32,17 +42,22 @@ Future<void> _pump(
   WidgetTester tester, {
   AppLanguage language = AppLanguage.pl,
   _ShareSpy? spy,
+  PowerSourcePlateStore? store,
   Size size = const Size(1080, 2400),
   double textScale = 1.0,
   Map<String, Object>? prefs = const {},
 }) async {
   // prefs == null — zostaw to, co zapisał poprzedni ekran.
   if (prefs != null) {
-    SharedPreferences.setMockInitialValues(prefs.isEmpty ? {
-      kPowerSourcePlatePrefsKey: encodePlate(const [
-        PlatePoint(200, 35), PlatePoint(160, 60), PlatePoint(130, 100),
-      ]),
-    } : prefs);
+    SharedPreferences.setMockInitialValues(prefs.isEmpty
+        ? {
+            kPowerSourcePlatePrefsKey: encodePlate(const [
+              PlatePoint(200, 35),
+              PlatePoint(160, 60),
+              PlatePoint(130, 100),
+            ]),
+          }
+        : prefs);
   }
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -58,7 +73,8 @@ Future<void> _pump(
         child: child!,
       ),
       // UniqueKey: kolejne _pump w jednym teście = świeży stan ekranu.
-      home: PowerSourcePage(key: UniqueKey(), shareText: s.call),
+      home: PowerSourcePage(
+          key: UniqueKey(), shareText: s.call, plateStore: store),
     ),
   ));
   await tester.pumpAndSettle();
@@ -109,7 +125,43 @@ String _fieldText(WidgetTester tester, String key) =>
     tester.widget<TextField>(_key(key)).controller!.text;
 
 void main() {
-  testWidgets('pierwsze otwarcie czeka na własną tabliczkę I₂ i X', (tester) async {
+  testWidgets('planowany czas łuku i cykl źródła porównywane też w raporcie',
+      (tester) async {
+    final spy = _ShareSpy();
+    await _pump(tester, spy: spy);
+    await _enter(tester, 'ps-current', '200');
+    await _reveal(tester, 'ps-compare-duty');
+    expect(_inContaining('ps-compare-duty', 'wynosi 35 %'), findsOneWidget);
+    await _tap(tester, 'ps-share');
+    expect(spy.calls.single.$1, contains('wynosi 35 %'));
+    await _tap(tester, 'ps-use-duty');
+    expect(_fieldText(tester, 'ps-cable-duty'), '35');
+    expect(_key('ps-compare-duty'), findsNothing);
+  });
+
+  testWidgets('porównanie 35 i 70 mm² bez przepisywania przekroju',
+      (tester) async {
+    await _pump(tester);
+    await _enter(tester, 'ps-current', '200');
+    await _tap(tester, 'ps-apply-section');
+    await _reveal(tester, 'ps-drop');
+    expect(_in('ps-drop', '3,5'), findsOneWidget);
+    expect(_key('ps-apply-section'), findsNothing);
+  });
+  testWidgets('ponowny zapis bez zmiany pola i bez utraty precyzji',
+      (tester) async {
+    final store = _RetryStore();
+    await _pump(tester, store: store);
+    await _enter(tester, 'ps-plate-i-1', '204,125');
+    await _tap(tester, 'ps-save-retry');
+    expect(store.calls, 2);
+    expect(_key('ps-save-retry'), findsNothing);
+    await _pump(tester, prefs: null);
+    expect(_fieldText(tester, 'ps-plate-i-1'), '204,125');
+  });
+
+  testWidgets('pierwsze otwarcie czeka na własną tabliczkę I₂ i X',
+      (tester) async {
     SharedPreferences.setMockInitialValues({});
     await _pump(tester, prefs: null);
     expect(_fieldText(tester, 'ps-plate-i-1'), isEmpty);
@@ -370,7 +422,8 @@ void main() {
     await _tap(tester, 'ps-share');
     final (en, enSubject) = spyEn.calls.single;
     expect(enSubject, 'Welder: duty cycle and cables');
-    expect(en, contains('duty cycle 62 %: 6 min 12 s welding, 3 min 48 s rest'));
+    expect(
+        en, contains('duty cycle 62 %: 6 min 12 s welding, 3 min 48 s rest'));
     expect(en, contains('Continuous welding (100 %): up to 130 A'));
   });
 

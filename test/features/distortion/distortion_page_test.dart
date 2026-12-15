@@ -103,13 +103,33 @@ Future<void> _scrollTop(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('domyślnie: skurcz 1,4 mm (w górę) i wymiar przed spawaniem '
+  testWidgets('różnica wymiarów i ochrona przed zamianą kolejności',
+      (tester) async {
+    final spy = _ShareSpy();
+    await _pump(tester, spy: spy);
+    await _tap(tester, 'dist-src-pair');
+    await _enter(tester, 'dist-before', '500');
+    await _enter(tester, 'dist-after', '501');
+    await _reveal(tester, 'dist-preweld-problems');
+    expect(find.textContaining('wymiar wzrósł'), findsOneWidget);
+    expect(tester.widget<IconButton>(_key('calculation-report')).onPressed,
+        isNull);
+    await _enter(tester, 'dist-after', '498,75');
+    await _reveal(tester, 'dist-preweld');
+    expect(_in('dist-preweld', '1002,5'), findsOneWidget);
+    await _tap(tester, 'dist-share');
+    expect(spy.calls.single.$1, contains('500 → 498,75 mm'));
+    expect(spy.calls.single.$1, isNot(contains('1,334 mm')));
+  });
+
+  testWidgets(
+      'domyślnie: skurcz 1,4 mm (w górę) i wymiar przed spawaniem '
       '1003,0', (tester) async {
     await _pump(tester);
     expect(_in('dist-shrinkage', '1,4'), findsOneWidget);
     expect(_in('dist-shrinkage-raw', '1,334 mm'), findsOneWidget);
-    expect(_in('dist-shrinkage', 'SKURCZ POPRZECZNY — SZACUNEK'),
-        findsOneWidget);
+    expect(
+        _in('dist-shrinkage', 'SKURCZ POPRZECZNY — SZACUNEK'), findsOneWidget);
     expect(_in('dist-area', '61,7 mm²'), findsOneWidget);
     await _reveal(tester, 'dist-preweld');
     expect(_in('dist-preweld', '1003,0'), findsOneWidget);
@@ -124,7 +144,8 @@ void main() {
         findsOneWidget);
   });
 
-  testWidgets('wpisanie grubości i zmiana rowka liczą na żywo; kropka '
+  testWidgets(
+      'wpisanie grubości i zmiana rowka liczą na żywo; kropka '
       'i przecinek', (tester) async {
     await _pump(tester);
     await _enter(tester, 'dist-t', '20');
@@ -242,8 +263,7 @@ void main() {
     expect(find.byType(FlangeCheckPage), findsOneWidget);
   });
 
-  testWidgets('EN: teksty i kropka dziesiętna, te same liczby',
-      (tester) async {
+  testWidgets('EN: teksty i kropka dziesiętna, te same liczby', (tester) async {
     await _pump(tester, language: AppLanguage.en);
     expect(find.text('Welding distortion'), findsOneWidget);
     expect(_in('dist-shrinkage', '1.4'), findsOneWidget);
