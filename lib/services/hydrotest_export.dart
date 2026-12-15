@@ -262,14 +262,13 @@ String? hydrotestStartPressureNote(HydrotestRecord r) {
 /// Bilingual warning when the gauge calibration had expired on the test date,
 /// or `null` when it had not (or either date is missing / not ISO).
 ///
-/// ISO `YYYY-MM-DD` strings compare correctly as text, so no date parsing —
-/// and no time zone — is involved.
+/// Invalid dates are flagged separately without a verdict about expiry.
 String? hydrotestCalibrationNote(HydrotestRecord r) {
   final due = hydrotestMeta(r)?.gaugeCalibrationDue.trim() ?? '';
   final date = r.date.trim();
-  final iso = RegExp(r'^\d{4}-\d{2}-\d{2}$');
-  if (!iso.hasMatch(due) || !iso.hasMatch(date)) return null;
-  if (due.compareTo(date) >= 0) return null;
+  if (GaugeDateCheck.compare(date, due) != GaugeDateCheck.expired) {
+    return null;
+  }
   return 'UWAGA: kalibracja manometru ważna do $due — przed datą próby $date. / '
       'WARNING: gauge calibration expired on $due, before the test date $date.';
 }
@@ -435,6 +434,11 @@ class HydrotestExport {
         hydrotestStartPressureNote(record),
         hydrotestHoldNote(record),
         hydrotestDropNote(record),
+        if (GaugeDateCheck.compare(
+                record.date, meta?.gaugeCalibrationDue ?? '') ==
+            GaugeDateCheck.invalid)
+          'Sprawdź datę próby i termin kalibracji. Nie można ocenić ważności. / '
+              'Check test and calibration dates. Validity could not be assessed.',
         hydrotestCalibrationNote(record),
         hydrotestMissingNote(record),
       ])
@@ -514,6 +518,8 @@ class HydrotestExport {
         pw.SizedBox(height: 10),
         // The calculator snapshot, kept verbatim from the moment of saving —
         // see HydrotestRecord's doc for why it is copied and not recomputed.
+        // Keep the fixed calculation table together on the same page.
+        pw.NewPage(freeSpace: 265),
         _section('OBLICZENIA / CALCULATION', [
           _row('Średnica zewnętrzna — Outside diameter',
               formatHydrotestValue(record.odMm, unit: 'mm')),

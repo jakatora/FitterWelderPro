@@ -65,9 +65,15 @@ void main() {
     final r = _rec(pressureStartBar: 15.5, notes: '$historical\nPodpis QC');
     expect(hydrotestRequiredGaugeBar(r), 15.98);
     expect(hydrotestPassNotCompliant(r), isTrue);
-    expect(hydrotestRequiredGaugeBar(_rec(notes: 'wymagany odczyt ≥ 20.00 bar')), 15);
-    expect(hydrotestRequiredGaugeBar(_rec(notes: historical.replaceFirst('15.98', '99.00'))), 15);
-    final structured = HydrotestRecord.fromRow({...r.toRow(), 'gauge_target_bar': 15.980665});
+    expect(
+        hydrotestRequiredGaugeBar(_rec(notes: 'wymagany odczyt ≥ 20.00 bar')),
+        15);
+    expect(
+        hydrotestRequiredGaugeBar(
+            _rec(notes: historical.replaceFirst('15.98', '99.00'))),
+        15);
+    final structured =
+        HydrotestRecord.fromRow({...r.toRow(), 'gauge_target_bar': 15.980665});
     expect(hydrotestRequiredGaugeBar(structured), 15.980665);
   });
 
@@ -93,8 +99,7 @@ void main() {
     test('pressure prints bar plus both conversions', () {
       // 15 bar = 1.5 MPa = 217.557 psi. The inspector must not have to
       // convert by hand; a hand conversion is a discrepancy waiting to happen.
-      expect(formatHydrotestPressure(15.0),
-          '15.00 bar  (1.500 MPa · 218 psi)');
+      expect(formatHydrotestPressure(15.0), '15.00 bar  (1.500 MPa · 218 psi)');
     });
 
     test('hold time drops a meaningless trailing .0', () {
@@ -127,7 +132,8 @@ void main() {
     });
 
     test('a reading below gauge noise is not a drop either', () {
-      expect(_rec(pressureStartBar: 15.0, pressureEndBar: 14.995).hasPressureDrop,
+      expect(
+          _rec(pressureStartBar: 15.0, pressureEndBar: 14.995).hasPressureDrop,
           isFalse);
       expect(_rec(pressureStartBar: 15.0, pressureEndBar: 14.9).hasPressureDrop,
           isTrue);
@@ -171,8 +177,8 @@ void main() {
 
     test('PASS with a measured pressure drop is flagged', () {
       // The single most common way a filed test falls apart under review.
-      final note = hydrotestDropNote(
-          _rec(pressureStartBar: 15, pressureEndBar: 14.2));
+      final note =
+          hydrotestDropNote(_rec(pressureStartBar: 15, pressureEndBar: 14.2));
       expect(note, isNotNull);
       expect(note, contains('0.80'));
     });
@@ -284,9 +290,7 @@ void main() {
       expect(note, contains('30 min'));
       expect(note, contains('EN 13480-5'));
       expect(
-          hydrotestMeetsMinimumHold(
-              _rec(holdMinutes: 30, meta: meta)),
-          isTrue);
+          hydrotestMeetsMinimumHold(_rec(holdMinutes: 30, meta: meta)), isTrue);
     });
 
     test('ASME VIII-1 has no minimum in the app — no hold note', () {
@@ -295,6 +299,21 @@ void main() {
           meta: const HydrotestProtocolMeta(presetId: 'asme_viii_1_hydro'));
       expect(hydrotestHoldNote(r), isNull);
       expect(hydrotestMeetsMinimumHold(r), isTrue);
+    });
+
+    test('impossible calendar days never imply an expired gauge', () {
+      for (final (testDay, due) in [
+        ('2026-03-01', '2026-02-31'),
+        ('2026-02-31', '2026-02-28'),
+        ('2026-05-01', '2026-04-31'),
+        ('2026-03-01', '2026-00-01'),
+      ]) {
+        final record = _rec(
+            date: testDay,
+            meta: HydrotestProtocolMeta(gaugeCalibrationDue: due));
+        expect(hydrotestCalibrationNote(record), isNull,
+            reason: '$testDay / $due');
+      }
     });
 
     test('an expired gauge calibration is flagged against the test date', () {
@@ -311,8 +330,8 @@ void main() {
       // Not an ISO date → no judgement.
       expect(
           hydrotestCalibrationNote(_rec(
-              meta: const HydrotestProtocolMeta(
-                  gaugeCalibrationDue: '03/2026'))),
+              meta:
+                  const HydrotestProtocolMeta(gaugeCalibrationDue: '03/2026'))),
           isNull);
       expect(hydrotestCalibrationNote(_rec()), isNull);
     });

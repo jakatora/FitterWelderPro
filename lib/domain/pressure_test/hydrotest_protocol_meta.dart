@@ -16,6 +16,32 @@ library;
 
 import 'test_pressure.dart';
 
+/// Reject overflow dates (DateTime.tryParse normalizes 31 February).
+/// Protocol fields are calendar days, never local timestamps.
+bool validProtocolDay(String value) {
+  if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value)) return false;
+  final day = DateTime.tryParse('${value}T00:00:00Z');
+  return day != null && day.year > 0 && day.toIso8601String().startsWith(value);
+}
+
+enum GaugeDateCheck {
+  unknown,
+  invalid,
+  expired,
+  withinDueDate;
+
+  static GaugeDateCheck compare(String testDate, String calibrationDue) {
+    final date = testDate.trim();
+    final due = calibrationDue.trim();
+    if ((date.isNotEmpty && !validProtocolDay(date)) ||
+        (due.isNotEmpty && !validProtocolDay(due))) {
+      return invalid;
+    }
+    if (date.isEmpty || due.isEmpty) return unknown;
+    return due.compareTo(date) < 0 ? expired : withinDueDate;
+  }
+}
+
 class HydrotestProtocolMeta {
   /// Firma wykonująca próbę.
   final String company;

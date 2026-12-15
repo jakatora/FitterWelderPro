@@ -16,6 +16,8 @@ import 'package:flutter_test/flutter_test.dart';
 import '../support/test_database.dart';
 
 import 'package:cut_list_app/database/hydrotest_dao.dart';
+import 'package:cut_list_app/database/instrument_dao.dart';
+import 'package:cut_list_app/domain/instruments/instrument.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/screens/hydrotest_screen.dart';
 import 'package:cut_list_app/services/hydrotest_export.dart';
@@ -59,6 +61,86 @@ Future<void> _tapText(WidgetTester tester, String text) async {
 
 void main() {
   useTestDatabase();
+  testWidgets('Validate calibration against test day and instrument changes',
+      (tester) async {
+    await tester.runAsync(() async {
+      final dao = InstrumentDao();
+      for (final (id, due) in [
+        ('one', '2024-02-29'),
+        ('bad', '2024-02-31'),
+        ('two', '2024-06-30')
+      ]) {
+        await dao.save(Instrument(
+          id: id,
+          name: 'Gauge $id',
+          kind: InstrumentKind.pressureGauge,
+          lastCalibration: '2024-01-11',
+          dueOverride: due,
+          certificateNo: 'QA-$id',
+          createdAt: 0,
+          updatedAt: 0,
+        ));
+      }
+    });
+    await _pump(tester);
+    await _enter(tester, 'Design pressure (bar)', '10');
+    await _tapText(tester, 'Save test');
+    await _enter(tester, 'System / line *', 'QA-GAUGE');
+    await _tapText(tester, 'PASS');
+    Future<void> choose(String id) async {
+      final button = find.byKey(const ValueKey('hydro-gauge-from-register'));
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pump();
+      for (var i = 0; i < 5; i++) {
+        await flushTestDatabase(tester);
+        await tester.pump(const Duration(milliseconds: 80));
+      }
+      await tester.pumpAndSettle();
+      final bad = find.byKey(const ValueKey('hydro-gauge-bad'));
+      expect(tester.widget<ListTile>(bad).onTap, isNull);
+      expect(find.textContaining('Correct or clear'), findsOneWidget);
+      await tester.tap(find.byKey(ValueKey('hydro-gauge-$id')));
+      await tester.pumpAndSettle();
+    }
+
+    const due = 'Calibration due';
+    const name = 'Gauge (no. / certificate)';
+    String read(String label) => _textField(tester, label).controller!.text;
+    bool canSave() =>
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save'))
+            .onPressed !=
+        null;
+    await _enter(tester, 'Test date', '2024-02-29');
+    await choose('one');
+    expect(read(due), '2024-02-29');
+    expect(read(name), 'Gauge one / cert. QA-one');
+    expect(find.textContaining('expired before'), findsNothing);
+    expect(canSave(), isTrue);
+    await _enter(tester, 'Test date', '2024-02-31');
+    expect(find.textContaining('expired before'), findsNothing);
+    expect(canSave(), isFalse);
+    await _enter(tester, 'Test date', '2024-03-01');
+    expect(find.textContaining('expired before'), findsOneWidget);
+    await _enter(tester, 'Gauge range', '0-25 bar');
+    await choose('two');
+    expect(read('Gauge range'), isEmpty);
+    expect(read(name), 'Gauge two / cert. QA-two');
+    expect(read(due), '2024-06-30');
+    expect(find.textContaining('expired before'), findsNothing);
+    await _enter(tester, 'Test date', '2024-01-10');
+    expect(canSave(), isFalse);
+    expect(find.textContaining('2024-01-11'), findsWidgets);
+    await _enter(tester, 'Test date', '2024-01-11');
+    expect(canSave(), isTrue);
+    await _enter(tester, name, 'Other');
+    expect(read(due), isEmpty);
+    await _enter(tester, due, '2024-03-31');
+    await _enter(tester, name, 'Other / 2');
+    expect(read(due), '2024-03-31');
+  });
+
   testWidgets('Converts pressure and copies both elevation corrections',
       (tester) async {
     final messenger = tester.binding.defaultBinaryMessenger;

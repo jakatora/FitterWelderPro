@@ -9,6 +9,8 @@ import '../data/pipe_schedules.dart';
 import '../database/hydrotest_dao.dart';
 import '../database/instrument_dao.dart';
 import '../domain/instruments/instrument.dart';
+import '../domain/qualification/qualification_dates.dart'
+    show parseFlexibleDate;
 import '../domain/pressure_test/hydrotest_protocol_meta.dart';
 import '../domain/pressure_test/test_pressure.dart';
 
@@ -2243,6 +2245,8 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
   /// exactly the kind of default that gets tapped through.
   String? _result;
   bool _gaugeFailed = false;
+  String? _lastCalibration;
+  bool _dueFromRegister = false;
 
   String _tr(String pl, String en) => context.tr(pl: pl, en: en);
 
@@ -2288,8 +2292,6 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
 
   static String _today() => _iso(DateTime.now());
 
-  static final RegExp _isoDate = RegExp(r'^\d{4}-\d{2}-\d{2}$');
-
   double? _num(TextEditingController c) =>
       c.text.trim().isEmpty ? null : parseDecimal(c.text);
 
@@ -2309,9 +2311,17 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
   String? _dateIssue(TextEditingController c) {
     final text = c.text.trim();
     if (text.isEmpty && c == _calDueCtrl) return null;
-    final date = DateTime.tryParse(text);
-    if (!_isoDate.hasMatch(text) || date == null || _iso(date) != text) {
+    if (!validProtocolDay(text)) {
       return _tr('Sprawdź datę RRRR-MM-DD', 'Check date YYYY-MM-DD');
+    }
+    final last = _lastCalibration;
+    if (last != null && text.compareTo(last) < 0) {
+      return c == _dateCtrl
+          ? _tr(
+              'Kalibracja z $last jest późniejsza. Wybierz właściwe świadectwo.',
+              'Calibration on $last is later. Select the applicable certificate.')
+          : _tr('Termin przed kalibracją z $last.',
+              'Due date before calibration on $last.');
     }
     return null;
   }
@@ -2351,7 +2361,66 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
       lastDate: last,
     );
     if (picked == null) return;
-    setState(() => ctrl.text = _iso(picked));
+    setState(() {
+      ctrl.text = _iso(picked);
+      if (ctrl == _calDueCtrl) _dueFromRegister = false;
+    });
+  }
+
+  String? _lastDay(Instrument item) {
+    final last = parseFlexibleDate(item.lastCalibration);
+    return last == null ? null : _iso(last);
+  }
+
+  List<Widget> _gaugeTiles(
+      BuildContext ctx, List<Instrument> gauges, DateTime today, bool en) {
+    final test = _dateCtrl.text.trim();
+    final ready = <Widget>[];
+    final review = <Widget>[];
+    final unavailable = <Widget>[];
+    for (final item in sortForRegister(gauges, today)) {
+      final last = _lastDay(item);
+      final due = item.dueOn(today);
+      final issue = item.issueOn(today);
+      final later =
+          last != null && validProtocolDay(test) && last.compareTo(test) > 0;
+      final expired = due != null &&
+          GaugeDateCheck.compare(test, _iso(due)) == GaugeDateCheck.expired;
+      final allowed = issue == null && !later;
+      final caption = [
+        if (item.certificateNo.trim().isNotEmpty)
+          _tr('Św. ${item.certificateNo.trim()}',
+              'Cert. ${item.certificateNo.trim()}'),
+        if (issue != null)
+          issue.label(english: en)
+        else if (later)
+          _tr('Kalibracja z $last jest późniejsza niż próba.',
+              'Calibrated on $last, after the test.')
+        else if (due == null)
+          _tr('Brak terminu kalibracji', 'No calibration due date')
+        else ...[
+          _tr('Kalibracja do ${_iso(due)}', 'Calibrated until ${_iso(due)}'),
+          if (expired) _tr('Po terminie w dniu próby', 'Expired on test day'),
+        ],
+      ].join(' · ');
+      final group = !allowed
+          ? unavailable
+          : expired || due == null
+              ? review
+              : ready;
+      group.add(ListTile(
+        key: ValueKey('hydro-gauge-${item.id}'),
+        title: Text(item.displayName(en: en),
+            style: TextStyle(
+                color: allowed ? ctx.calcText : ctx.calcTextSec,
+                fontWeight: FontWeight.w600)),
+        subtitle: Text(caption,
+            style: !allowed || expired ? TextStyle(color: ctx.calcFail) : null),
+        enabled: allowed,
+        onTap: allowed ? () => Navigator.pop(ctx, item) : null,
+      ));
+    }
+    return [...ready, ...review, ...unavailable];
   }
 
   /// Manometr z rejestru przyrządów (v27): wypełnia „nr / świadectwo"
@@ -2371,8 +2440,13 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
     setState(() => _gaugeFailed = false);
     final en = context.language == AppLanguage.en;
     final today = DateTime.now();
+    final testDay = _dateCtrl.text.trim();
     final picked = await showModalBottomSheet<Instrument>(
       context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      constraints:
+          BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .85),
       showDragHandle: true,
       builder: (ctx) => LocalRecordScope(
           originSession: origin,
@@ -2390,20 +2464,16 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
                     : ListView(
                         shrinkWrap: true,
                         children: [
-                          for (final g in sortForRegister(gauges, today))
-                            ListTile(
-                              key: ValueKey('hydro-gauge-${g.id}'),
-                              title: Text(g.displayName(en: en)),
-                              subtitle: Text(
-                                g.dueOn(today) == null
-                                    ? _tr('brak terminu kalibracji',
-                                        'no calibration due date')
-                                    : '${_tr('kalibracja do', 'calibrated until')} '
-                                        '${_iso(g.dueOn(today)!)}'
-                                        '${g.statusOn(today) == InstrumentStatus.overdue ? _tr(' — PO TERMINIE', ' — OVERDUE') : ''}',
-                              ),
-                              onTap: () => Navigator.pop(ctx, g),
-                            ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                            child: Text(
+                                validProtocolDay(testDay)
+                                    ? _tr('Manometr do próby z $testDay',
+                                        'Gauge for test on $testDay')
+                                    : _tr('Wybierz manometr', 'Select gauge'),
+                                style: Theme.of(ctx).textTheme.titleMedium),
+                          ),
+                          ..._gaugeTiles(ctx, gauges, today, en),
                         ],
                       ),
               )),
@@ -2415,7 +2485,9 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
         picked.displayName(en: en),
         if (cert.isNotEmpty) _tr('św. $cert', 'cert. $cert'),
       ].join(' / ');
+      _lastCalibration = _lastDay(picked);
       final due = picked.dueOn(today);
+      _dueFromRegister = due != null;
       _calDueCtrl.text = due == null ? '' : _iso(due);
       _gaugeRangeCtrl.clear();
     });
@@ -2473,7 +2545,18 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
         builder: (fieldLabel, _) => TextField(
           controller: ctrl,
           textInputAction: TextInputAction.next,
-          onChanged: rebuild ? (_) => setState(() {}) : null,
+          maxLines: ctrl == _gaugeCtrl ? null : 1,
+          onChanged: !rebuild && ctrl != _gaugeCtrl
+              ? null
+              : (_) => setState(() {
+                    if (ctrl == _calDueCtrl) _dueFromRegister = false;
+                    if (ctrl == _gaugeCtrl) {
+                      // An edited gauge ID must never inherit another gauge's due date.
+                      if (_dueFromRegister) _calDueCtrl.clear();
+                      _dueFromRegister = false;
+                      _lastCalibration = null;
+                    }
+                  }),
           decoration: InputDecoration(
             labelText: fieldLabel,
             hintText: hint,
@@ -2481,7 +2564,7 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
             errorText: ctrl == _dateCtrl || ctrl == _calDueCtrl
                 ? _dateIssue(ctrl)
                 : null,
-            errorMaxLines: 3,
+            errorMaxLines: 6,
           ),
         ),
       );
@@ -2532,9 +2615,9 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
         !gaugeRangeWithinUg102(fullScale, widget.testPressureBar);
     final calDue = _calDueCtrl.text.trim();
     final testDate = _dateCtrl.text.trim();
-    final calibrationExpired = _isoDate.hasMatch(calDue) &&
-        _isoDate.hasMatch(testDate) &&
-        calDue.compareTo(testDate) < 0;
+    final calibrationExpired = _dateIssue(_dateCtrl) == null &&
+        _dateIssue(_calDueCtrl) == null &&
+        GaugeDateCheck.compare(testDate, calDue) == GaugeDateCheck.expired;
     final ratioText = preset.ratioSymbol == null
         ? ''
         : '  ·  ${preset.ratioSymbol} = '
@@ -2767,34 +2850,31 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
             _SectionHeader(
                 _tr('PRZEBIEG PRÓBY — POMIARY', 'TEST RECORD — MEASURED')),
             const SizedBox(height: 8),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: _NumField(
-                    ctrl: _startCtrl, errorText: _numericIssue(_startCtrl),
-                    label: _tr(
-                        'Ciśnienie pocz. ($_unit)', 'Start pressure ($_unit)'),
-                    // Hint, not value: the calculated pressure is the target,
-                    // the field is what the gauge actually showed.
-                    hint: _tr('obl. $calculatedHint', 'calc. $calculatedHint'),
-                    onChanged: () => setState(() {}),
-                    textInputAction: TextInputAction.next,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                _PressureUnitToggle(
-                  value: _unit,
-                  onChanged: (u) {
-                    if (u == _unit) return;
-                    Haptic.tap();
-                    if (_convertPressures(context, _unit, u,
-                        [_startCtrl, _endCtrl, _reliefCtrl])) {
-                      setState(() => _unit = u);
-                    }
-                  },
-                ),
-              ],
+            FieldPair(
+              minColumnWidth: 216,
+              left: _NumField(
+                ctrl: _startCtrl, errorText: _numericIssue(_startCtrl),
+                label:
+                    _tr('Ciśnienie pocz. ($_unit)', 'Start pressure ($_unit)'),
+                // Hint, not value: the calculated pressure is the target,
+                // the field is what the gauge actually showed.
+                hint: _tr('obl. $calculatedHint', 'calc. $calculatedHint'),
+                onChanged: () => setState(() {}),
+                textInputAction: TextInputAction.next,
+              ),
+              right: Align(
+                  alignment: Alignment.centerLeft,
+                  child: _PressureUnitToggle(
+                    value: _unit,
+                    onChanged: (u) {
+                      if (u == _unit) return;
+                      Haptic.tap();
+                      if (_convertPressures(context, _unit, u,
+                          [_startCtrl, _endCtrl, _reliefCtrl])) {
+                        setState(() => _unit = u);
+                      }
+                    },
+                  )),
             ),
             const SizedBox(height: 10),
             _NumField(
@@ -3322,10 +3402,17 @@ class _HydrotestRegisterTile extends StatelessWidget {
     String tr(String pl, String en) => context.tr(pl: pl, en: en);
     final passed = record.passed;
     final pressureWarning = hydrotestPassNotCompliant(record);
+    final calibration = GaugeDateCheck.compare(
+        record.date, hydrotestMeta(record)?.gaugeCalibrationDue ?? '');
+    final checkDates = calibration == GaugeDateCheck.invalid ||
+        calibration == GaugeDateCheck.expired;
     final missingHold = record.holdMinutes == null;
     final shortHold = !missingHold && !hydrotestMeetsMinimumHold(record);
-    final (ink, icon) =
-        switch ((passed, pressureWarning, missingHold || shortHold)) {
+    final (ink, icon) = switch ((
+      passed,
+      pressureWarning,
+      missingHold || shortHold || checkDates
+    )) {
       (false, _, _) => (context.calcFail, Icons.cancel_outlined),
       (true, true, _) => (context.calcFail, Icons.warning_amber_rounded),
       (true, false, true) => (context.calcWarn, Icons.schedule_outlined),
@@ -3433,6 +3520,15 @@ class _HydrotestRegisterTile extends StatelessWidget {
                         ),
                         style:
                             TextStyle(fontSize: 11, color: context.calcTextMut),
+                      ),
+                    if (checkDates)
+                      Text(
+                        calibration == GaugeDateCheck.expired
+                            ? tr('Kalibracja wygasła przed próbą',
+                                'Calibration expired before the test')
+                            : tr('Sprawdź daty próby i kalibracji',
+                                'Check test and calibration dates'),
+                        style: TextStyle(fontSize: 12, color: context.calcWarn),
                       ),
                     // A short hold is the most common reason a filed test does not
                     // survive review, so it is flagged in the list too — not only
