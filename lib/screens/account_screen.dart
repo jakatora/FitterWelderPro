@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../i18n/app_language.dart';
 import '../services/account_service.dart';
+import '../services/trade_fields.dart';
 import '../legal/legal_texts.dart';
 import 'legal_screen.dart';
 import '../widgets/number_field.dart';
@@ -49,6 +50,9 @@ class _AccountScreenState extends State<AccountScreen> {
   final stamp = TextEditingController();
   final years = TextEditingController(text: '0');
   final Set<String> processes = {};
+  bool _tradeExpanded = false;
+  final _trade = {for(final f in TradeField.values) f:TextEditingController()};
+  final _shared = <TradeField>{};
   bool acceptedPolicy = false;
   final _policyAnchor = GlobalKey();
   bool _missingPolicy = false;
@@ -92,6 +96,12 @@ class _AccountScreenState extends State<AccountScreen> {
         'qualifications': qualifications.text.trim(),
         'stamp': stamp.text.trim(),
         'publicProfile': publicProfile,
+        if (_profileBaseline?.containsKey('trade') == true)
+          'trade': {
+            for(final f in TradeField.values) f.name:_trade[f]!.text.trim(),
+            'visible':[for(final f in TradeField.values)
+              if(publicProfile && _shared.contains(f) && _trade[f]!.text.trim().isNotEmpty) f.name],
+          },
       };
   bool get _profileDirty =>
       _profileBaseline != null &&
@@ -107,6 +117,7 @@ class _AccountScreenState extends State<AccountScreen> {
       return;
     }
     setState(() {
+      if (changedOwner) _tradeExpanded = false;
       if (changedOwner || !_profileDirty) {
         _fill();
         error = null;
@@ -155,6 +166,10 @@ class _AccountScreenState extends State<AccountScreen> {
             pl: 'Podaj doświadczenie od 0 do 80 lat.',
             en: 'Enter experience from 0 to 80 years.'));
       }
+      if(publicProfile && !supportsTrade(service.account) && stamp.text.trim().isNotEmpty){
+        throw AccountException(context.tr(pl:'Aby chronić numer stempla, usuń go lub ukryj profil na tym serwerze.',
+            en:'To protect your stamp, clear it or hide the profile on this server.'));
+      }
       await _saveProfile();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -178,7 +193,8 @@ class _AccountScreenState extends State<AccountScreen> {
     try {
       await service.saveProfile(_profileDraft());
       if (mounted) _fill();
-    } catch (_) {
+    } catch (e) {
+      if(e is AccountException && e.status==409) _profileConflict=true;
       _profileSaveFailed = true;
       rethrow;
     } finally {
@@ -209,6 +225,12 @@ class _AccountScreenState extends State<AccountScreen> {
     stamp.text = a?['stamp'] as String? ?? '';
     years.text = '${a?['experienceYears'] ?? 0}';
     publicProfile = a?['publicProfile'] == true;
+    final trade = _profileBaseline?['trade'];
+    _shared.clear();
+    for(final f in TradeField.values) {
+      _trade[f]!.text = f.value(trade);
+      if(trade is Map && (trade['visible'] as List).contains(f.name)) _shared.add(f);
+    }
     processes
       ..clear()
       ..addAll((a?['processes'] as List? ?? []).cast<String>());
@@ -273,6 +295,7 @@ class _AccountScreenState extends State<AccountScreen> {
       profession,
       qualifications,
       stamp,
+      ..._trade.values,
       years
     ]) {
       c.dispose();
@@ -313,6 +336,159 @@ class _AccountScreenState extends State<AccountScreen> {
       _fill();
       widget.onAuthenticated?.call();
     });
+  }
+
+  Widget _tradeEditor() {
+    final tr = context.tr;
+    final colors = Theme.of(context).colorScheme;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 16),
+      clipBehavior: Clip.antiAlias,
+      child: ExpansionTile(
+        key: ValueKey('trade-editor-$_sessionRevision'),
+        initiallyExpanded: _tradeExpanded,
+        onExpansionChanged: (value) => _tradeExpanded = value,
+        tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+        childrenPadding: const EdgeInsets.symmetric(horizontal: 14),
+        shape: const Border(),
+        maintainState: true,
+        title: Text(tr(pl: 'Moje doświadczenie', en: 'My experience')),
+        subtitle: Text(
+          tr(
+            pl: 'Materiały, języki, dyspozycyjność i realizacje',
+            en: 'Materials, languages, availability and projects',
+          ),
+        ),
+        children: [
+          Text(
+            tr(
+              pl: 'Wybierz poniżej, co pokazać innym. Pomiń dane klientów i poufne projekty.',
+              en: 'Choose what to share below. Omit client details and confidential projects.',
+            ),
+            style: Theme.of(context).textTheme.bodyMedium
+                ?.copyWith(color: colors.onSurfaceVariant),
+          ),
+          const SizedBox(height: 18),
+          for (final f in TradeField.values)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: FieldCaption(
+                label: tr(pl: f.pl, en: f.en),
+                builder: (label, _) => TextFormField(
+                  key: ValueKey('trade-${f.name}'),
+                  controller: _trade[f],
+                  maxLength: f.limit,
+                  minLines: f == TradeField.portfolio ? 3 : 1,
+                  maxLines: f == TradeField.portfolio ? 8 : 3,
+                  keyboardType: TextInputType.multiline,
+                  textInputAction: f == TradeField.portfolio
+                      ? TextInputAction.newline
+                      : TextInputAction.next,
+                  readOnly: busy || _profileSessionFrozen,
+                  onChanged: (v) => setState(() {
+                    if (v.trim().isEmpty) _shared.remove(f);
+                  }),
+                  decoration: InputDecoration(
+                    labelText: label,
+                    alignLabelWithHint: true,
+                    hintText: f.hint,
+                    hintMaxLines: 2,
+                    counterText: f == TradeField.portfolio ? null : '',
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _privacy(bool extended) {
+    final tr = context.tr;
+    final theme = Theme.of(context);
+    final active = TradeField.values.where(
+      (f) => _trade[f]!.text.trim().isNotEmpty,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SwitchListTile(
+          key: const Key('public-profile'),
+          contentPadding: EdgeInsets.zero,
+          title: Text(tr(pl: 'Profil publiczny', en: 'Public profile')),
+          value: publicProfile,
+          onChanged: (value) {
+            FocusScope.of(context).unfocus();
+            setState(() {
+              publicProfile = value;
+              if (!value) _shared.clear();
+            });
+          },
+        ),
+        Text(
+          publicProfile
+              ? tr(
+                  pl: 'Inni zobaczą podpis, zawód, staż, procesy i kwalifikacje, także przy starszych wpisach.',
+                  en: 'Others can see your name, trade, experience, processes and qualifications, including on earlier posts.',
+                )
+              : tr(
+                  pl: 'Inni widzą tylko Twój podpis. Dane zawodowe pozostają na Twoim koncie.',
+                  en: 'Others only see your display name. Professional details stay in your account.',
+                ),
+          style: theme.textTheme.bodyMedium,
+        ),
+        if (publicProfile && extended && active.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Text(
+            tr(pl: 'Co jeszcze pokazać?', en: 'What else should people see?'),
+            style: theme.textTheme.titleSmall,
+          ),
+          for (final f in active)
+            CheckboxListTile(
+              key: ValueKey('share-${f.name}'),
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: Text(tr(pl: f.pl, en: f.en)),
+              subtitle: Text(_trade[f]!.text.trim()),
+              value: _shared.contains(f),
+              onChanged: (v) => setState(() {
+                if (v == true) {
+                  _shared.add(f);
+                } else {
+                  _shared.remove(f);
+                }
+              }),
+            ),
+        ],
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              Icons.lock_outline,
+              size: 18,
+              color: theme.colorScheme.primary,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                extended
+                    ? tr(
+                        pl: 'E-mail i numer stempla pozostają prywatne.',
+                        en: 'Account email and stamp are private.',
+                      )
+                    : tr(
+                        pl: 'Starsza wersja serwera. Przed upublicznieniem profilu usuń numer stempla.',
+                        en: 'Older server. Clear the stamp before making the profile public.',
+                      ),
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+      ],
+    );
   }
 
   Widget field(TextEditingController c, String pl, String en, {
@@ -601,16 +777,8 @@ class _AccountScreenState extends State<AccountScreen> {
                     'Qualifications',
                     max: 500),
                 field(stamp, 'Numer stempla', 'Welder stamp', max: 40),
-                SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(context.tr(
-                        pl: 'Pokazuj profil zawodowy na czacie',
-                        en: 'Show professional profile in chat')),
-                    value: publicProfile,
-                    onChanged: (v) {
-                      FocusScope.of(context).unfocus();
-                      setState(() => publicProfile = v);
-                    }),
+                if (supportsTrade(a)) _tradeEditor(),
+                _privacy(supportsTrade(a)),
                 FilledButton(
                     onPressed: _submitProfile,
                     child: Text(
@@ -945,6 +1113,7 @@ Map<String, dynamic> _professionalProfileValues(Map<String, dynamic>? account) =
       'qualifications': account?['qualifications'] ?? '',
       'stamp': account?['stamp'] ?? '',
       'publicProfile': account?['publicProfile'] == true,
+      if(supportsTrade(account)) 'trade':tradeValues(account!),
     };
 bool _sameProfessionalProfile(Map<String, dynamic> a, Map<String, dynamic> b) =>
     jsonEncode(a) == jsonEncode(b);

@@ -1,5 +1,6 @@
 import '../legal/legal_version.dart';
 import 'dart:convert';
+import 'trade_fields.dart';
 import 'package:uuid/uuid.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -397,12 +398,20 @@ class AccountService extends ChangeNotifier {
     final revision = _sessionRevision;
     final r = await request('PUT', '/profile', {
       ...profile,
+      if (profile.containsKey('trade')) 'profileTag':account?['profileTag'],
       if (profile['displayName'] is String &&
           (profile['displayName'] as String).trim().isEmpty)
         'displayName': _newNickname(),
     });
     _requireSession(revision);
-    account = _confirmedIdentity(r, expectedOwner: _localOwnerId);
+    final confirmed = _confirmedIdentity(r, expectedOwner: _localOwnerId);
+    if (profile.containsKey('trade') &&
+        (!supportsTrade(confirmed) ||
+            confirmed['publicProfile'] != profile['publicProfile'] ||
+            jsonEncode(tradeValues(confirmed)) != jsonEncode(profile['trade']))) {
+      throw AccountException('Nie potwierdzono ustawień profilu. / Profile settings were not confirmed.');
+    }
+    account = confirmed;
     _profileRevision++;
     notifyListeners();
   }

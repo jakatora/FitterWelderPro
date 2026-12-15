@@ -312,6 +312,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
     final profile = m.professionalProfile;
     final methods = _methods(m);
     final qualifications = profile?['qualifications'];
+    final trade = profile?['trade'];
     final years = profile?['experienceYears'];
     final selected = await Navigator.push<ChatMessage>(context,
         MaterialPageRoute(builder: (c) {
@@ -393,6 +394,17 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                       leading: const Icon(Icons.workspace_premium_outlined),
                       title: Text(tr(pl: 'Kwalifikacje', en: 'Qualifications')),
                       subtitle: Text(qualifications.trim())),
+                for (final f in TradeField.values)
+                  if (f.value(trade).isNotEmpty)
+                    ListTile(
+                      contentPadding:EdgeInsets.zero,
+                      leading:Icon(switch(f){
+                        TradeField.materials=>Icons.layers_outlined,
+                        TradeField.languages=>Icons.translate,
+                        TradeField.availability=>Icons.event_available_outlined,
+                        TradeField.portfolio=>Icons.work_history_outlined,
+                      }),
+                      title:Text(tr(pl:f.pl,en:f.en)),subtitle:Text(f.value(trade))),
                 const Divider(height: 24),
                 Text(tr(pl: 'Wpisy na tablicy', en: 'Board posts'),
                     style: theme.textTheme.titleMedium),
@@ -616,7 +628,9 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
         final profession =
             post == null ? contact!.profession : _profession(post);
         final methods = post == null ? '' : _methods(post).join(' ');
-        if (!_matches('$name $profession $methods')) continue;
+        final details = post?.professionalProfile?['trade'];
+        final additional = TradeField.values.map((f)=>f.value(details)).join(' ');
+        if (!_matches('$name $profession $methods $additional')) continue;
         peopleRows.add((
           name: name,
           profession: profession,

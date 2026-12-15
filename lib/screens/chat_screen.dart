@@ -33,6 +33,7 @@ import 'account_screen.dart';
 import '../services/board_bookmarks.dart';
 import '../database/local_record_owner.dart';
 import '../services/account_service.dart';
+import '../services/trade_fields.dart';
 import '../theme/app_theme.dart' show kMinTapTarget, kTextMut;
 
 part 'community_board_screen.dart';
