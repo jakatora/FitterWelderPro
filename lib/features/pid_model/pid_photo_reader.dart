@@ -31,35 +31,31 @@ PipeTrace? _partForLabel(PidNote note, Iterable<PipeTrace> matches) {
 
 List<PhotoMark> _marksAt(
     Offset at, List<PidNote> notes, List<PipeTrace> parts, double tolerance) {
-  PidNote? label;
-  PipeTrace? symbol;
-  final nearby = <(PipeTrace, double)>[];
-  double labelArea = double.infinity,
-      symbolArea = double.infinity;
+  // The area of an OCR box is not a confidence score. Keep every distinct
+  // printed mark under the pointer, and count a linked symbol only once.
+  final labels = <(String, Rect)>{};
+  final marks = <PhotoMark>[];
+  final represented = <PipeTrace>{};
   for (final n in notes) {
-    if (n.box.contains(at) && n.box.width * n.box.height < labelArea) {
-      label = n;
-      labelArea = n.box.width * n.box.height;
-    }
-  }
-  if (label != null) {
-    final tag = label.text.trim().toUpperCase();
-    final linked = tag.isEmpty
-        ? null
-        : _partForLabel(label, parts.where((p) =>
-            p.info.source != PidSource.candidate &&
-            p.info.tag.trim().toUpperCase() == tag));
-    return [(note: label, part: linked)];
+    if (!n.box.contains(at)) continue;
+    final tag = n.text.trim().toUpperCase();
+    if (tag.isEmpty || !labels.add((tag, n.box))) continue;
+    final linked = _partForLabel(n, parts.where((p) =>
+        p.info.source != PidSource.candidate &&
+        p.info.tag.trim().toUpperCase() == tag));
+    marks.add((note: n, part: linked));
+    if (linked != null) represented.add(linked);
   }
   for (final p in parts) {
-    final box = p.info.evidence;
-    if (box != null &&
-        !_isLine(p) &&
-        box.contains(at) &&
-        box.width * box.height < symbolArea) {
-      symbol = p;
-      symbolArea = box.width * box.height;
+    if (!_isLine(p) && p.info.evidence?.contains(at) == true &&
+        represented.add(p)) {
+      marks.add((note: null, part: p));
     }
+  }
+  if (marks.isNotEmpty) return marks;
+
+  final nearby = <(PipeTrace, double)>[];
+  for (final p in parts) {
     final a = Offset(p.x1, p.y1),
         v = Offset(p.x2 - p.x1, p.y2 - p.y1),
         delta = at - a;
@@ -70,18 +66,16 @@ List<PhotoMark> _marksAt(
     final distance = (at - a - v * t).distance;
     if (distance < tolerance) nearby.add((p, distance));
   }
-  if (symbol != null) return [(note: null, part: symbol)];
   if (nearby.isEmpty) return const [];
   final closest = nearby.reduce((a, b) => a.$2 <= b.$2 ? a : b);
-  if (!_isLine(closest.$1)) return [(note: null, part: closest.$1)];
   // A small fraction of the tap tolerance accounts for photo pixels and finger
   // placement. A distinct nearest line still opens with one tap.
   final limit = closest.$2 + tolerance * .25;
-  final lines = {
+  final targets = {
     for (final (part, distance) in nearby)
-      if (_isLine(part) && distance <= limit) part,
+      if (distance <= limit) part,
   };
-  return [for (final part in lines) (note: null, part: part)];
+  return [for (final part in targets) (note: null, part: part)];
 }
 
 class PidPhotoReader extends StatefulWidget {
@@ -256,21 +250,35 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
     PhotoMark? selected = marks.singleOrNull;
     if (marks.length > 1) {
       final pl = context.language == AppLanguage.pl;
-      final chosen = await showOwnerBoundBottomSheet<PipeTrace>(
+      final session = LocalRecordSession.capture();
+      final linesOnly = marks.every((m) =>
+          m.note == null && m.part != null && _isLine(m.part!));
+      final chosen = await showOwnerBoundBottomSheet<PhotoMark>(
         context: context,
+        isScrollControlled: true,
         builder: (ctx) => SafeArea(
-          child: ListView(shrinkWrap: true, children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: Text(ctx.tr(pl: 'Którą linię chcesz sprawdzić?', en: 'Which line do you want to inspect?'),
-                  style: Theme.of(ctx).textTheme.titleLarge),
-            ),
-            for (final mark in marks)
-              _LineChoice(part: mark.part!, polish: pl),
-          ]),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * .75),
+            child: ListView(shrinkWrap: true, padding: EdgeInsets.zero, children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: Text(linesOnly
+                    ? ctx.tr(pl: 'Którą linię chcesz sprawdzić?', en: 'Which line do you want to inspect?')
+                    : ctx.tr(pl: 'Który element chcesz sprawdzić?', en: 'Which item do you want to inspect?'),
+                    style: Theme.of(ctx).textTheme.titleLarge),
+              ),
+              for (final mark in marks)
+                _MarkChoice(mark: mark, polish: pl, guide: guide),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(ctx.tr(pl: 'Anuluj', en: 'Cancel')),
+              ),
+            ]),
+          ),
         ),
       );
-      if (!mounted || chosen == null || !identical(widget.drawing, drawing) ||
+      if (!mounted || !session.isCurrent || chosen == null ||
+          !identical(widget.drawing, drawing) ||
           !identical(widget.parts, parts) || !identical(widget.notes, notes)) {
         return;
       }
@@ -278,7 +286,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
       final area = Rect.fromCenter(center: point,
           width: drawing.width * .16, height: drawing.height * .16);
       frameRegion(area, minimumZoom: math.max(2.5, currentZoom));
-      selected = (note: null, part: chosen);
+      selected = chosen;
     }
     setState(() {
       selection = null;
@@ -323,8 +331,8 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
     final results = selection;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text(tr(
-          'Wskaż oznaczenie na rysunku. Powiększ rysunek, aby rozdzielić bliskie symbole.',
-          'Point to or tap a mark. Zoom in to separate nearby symbols.')),
+          'Dotknij oznaczenia lub wskaż je kursorem.',
+          'Tap a mark or point to it with the cursor.')),
       const SizedBox(height: 8),
       LayoutBuilder(builder: (context, constraints) {
         // Keep the search controls and the selected bubble on the same
@@ -451,11 +459,16 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                             return const SizedBox.shrink();
                           }
                           final summary = entry?.title(pl) ??
-                              text ??
+                              text?.split(RegExp(r'(?<=[.!?])\s+')).first ??
                               title ??
                               tr('Sprawdź znak w legendzie',
                                   'Check the project legend');
-                          final line = title == null || title == summary
+                          final diameter = p != null && _isLine(p) && n == null
+                              ? _searchableDn(p.info)
+                              : '';
+                          final line = diameter.isNotEmpty
+                              ? '$title · DN $diameter'
+                              : title == null || title == summary
                               ? summary
                               : entry != null && !showGuideTitle
                                   ? title
@@ -557,28 +570,54 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
 }
 
 
-class _LineChoice extends StatelessWidget {
-  const _LineChoice({required this.part, required this.polish});
-  final PipeTrace part;
+class _MarkChoice extends StatelessWidget {
+  const _MarkChoice({required this.mark, required this.polish, required this.guide});
+  final PhotoMark mark;
   final bool polish;
+  final List<GuideEntry> guide;
 
   @override
   Widget build(BuildContext context) {
-    final dx = (part.x2 - part.x1).abs(), dy = (part.y2 - part.y1).abs();
-    final orientation = dx > dy * 2.4 ? (polish ? 'Pozioma' : 'Horizontal')
-        : dy > dx * 2.4 ? (polish ? 'Pionowa' : 'Vertical')
-        : (polish ? 'Ukośna' : 'Diagonal');
-    final info = part.info;
-    final route = info.routeConflict ? '' : info.route.trim();
+    final part = mark.part;
+    final note = mark.note;
+    final info = part?.info;
+    final code = info?.instrumentCode;
+    final line = part != null && _isLine(part);
+    final route = info == null ? '' : _searchableRoute(info);
+    final tag = info?.tag.trim() ?? '';
+    final title = note?.text.trim() ??
+        (line && route.isNotEmpty ? route : [
+          if (code != null && !tag.toUpperCase().startsWith(code)) code,
+          if (tag.isNotEmpty) tag,
+        ].join(' '));
+    final description = guideForPart(info, guide)?.title(polish) ??
+        guideForMark(code ?? note?.text ?? '', guide)?.title(polish) ??
+        info?.noun(polish) ??
+        note?.caption(polish)?.split(RegExp(r'(?<=[.!?])\s+')).first ??
+        (polish ? 'Napis na rysunku' : 'Printed label');
+    var icon = note != null ? Icons.text_fields : Icons.category_outlined;
+    String? orientation;
+    if (line) {
+      final dx = (part.x2 - part.x1).abs(), dy = (part.y2 - part.y1).abs();
+      final horizontal = dx > dy * 2.4, vertical = dy > dx * 2.4;
+      icon = horizontal ? Icons.horizontal_rule
+          : vertical ? Icons.more_vert : Icons.show_chart;
+      orientation = horizontal ? (polish ? 'Pozioma' : 'Horizontal')
+          : vertical ? (polish ? 'Pionowa' : 'Vertical')
+          : (polish ? 'Ukośna' : 'Diagonal');
+    }
+    final details = [
+      if (orientation != null) orientation
+      else if (title.isNotEmpty && title != description) description,
+      if (info != null && _searchableDn(info).isNotEmpty) 'DN ${_searchableDn(info)}',
+      if (route.isNotEmpty && title != route) route,
+      if (info?.needsReview == true) polish ? 'do sprawdzenia' : 'needs review',
+    ];
     return ListTile(
-      leading: Icon(dx > dy * 2.4 ? Icons.horizontal_rule
-          : dy > dx * 2.4 ? Icons.more_vert : Icons.show_chart),
-      title: Text(route.isNotEmpty ? route : info.tag.isNotEmpty ? info.tag : info.label(polish)),
-      subtitle: Text([orientation,
-        if (info.dn.isNotEmpty && info.dnOrigin != 'conflict') 'DN ${info.dn}',
-        if (info.needsReview) polish ? 'do sprawdzenia' : 'needs review',
-      ].join(' · ')),
-      onTap: () => Navigator.pop(context, part),
+      leading: Icon(icon),
+      title: Text(title.isEmpty ? description : title),
+      subtitle: details.isEmpty ? null : Text(details.join(' · ')),
+      onTap: () => Navigator.pop(context, mark),
     );
   }
 }

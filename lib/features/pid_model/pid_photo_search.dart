@@ -5,9 +5,12 @@ typedef _PhotoSelection = ({List<_PhotoHit> hits, int index, String query});
 String _searchableDn(PidInfo info) =>
     info.dnOrigin == 'conflict' ? '' : info.dn.trim();
 
+String _searchableRoute(PidInfo info) =>
+    info.routeConflict ? '' : info.route.trim();
+
 bool _searchablePart(PidInfo info) =>
     info.tag.trim().isNotEmpty ||
-    info.route.trim().isNotEmpty ||
+    _searchableRoute(info).isNotEmpty ||
     info.original.trim().isNotEmpty ||
     _searchableDn(info).isNotEmpty;
 
@@ -27,13 +30,41 @@ class _PhotoHit {
         ? '$instrument$code'
         : code;
     if (printed == query) return true;
-    if (query == 'p') return false;
+    if (query == 'p' || query != prefix) return false;
     return printed.startsWith(query) &&
         printed.length > prefix.length &&
         _digit.hasMatch(printed[prefix.length]);
   }
 
   static final _digit = RegExp(r'[0-9]');
+
+  // A number is an identifier here. Never offer V-120 for V-12, or
+  // 27.04.15 for 27.04.1. Keep the optional instrument prefix searchable.
+  bool hasNumber(String query, bool numeric) {
+    final info = mark.part?.info;
+    bool matches(String value) => value == query ||
+        (numeric && value.replaceFirst(_letters, '') == query);
+    if (matches(code)) return true;
+    if (info == null) return false;
+    final route = normalizeForSearch(_searchableRoute(info));
+    if (matches(normalizeForSearch(info.tag).replaceAll(' ', '')) ||
+        matches(route.replaceAll(' ', ''))) {
+      return true;
+    }
+    // A route may have further fields after the diameter. HV00-32 should
+    // find HV00-32-VA-6 but must never match HV00-320-VA-6.
+    if (!numeric && route.isNotEmpty) {
+      var start = '';
+      for (final field in route.split(' ')) {
+        start += field;
+        if (start == query) return true;
+        if (!query.startsWith(start)) break;
+      }
+    }
+    return false;
+  }
+
+  static final _letters = RegExp(r'^[a-z]+');
 
   bool hasDn(String size) {
     final info = mark.part?.info;
@@ -57,7 +88,7 @@ List<_PhotoHit> _photoHits(PidDrawing drawing, List<PidNote> notes,
       info.noun(true),
       info.noun(false),
       info.original,
-      info.route,
+      _searchableRoute(info),
       info.article,
       if (code != null) code,
       if (_searchableDn(info).isNotEmpty) 'DN ${_searchableDn(info)}',
@@ -79,10 +110,14 @@ List<_PhotoHit> _photoHits(PidDrawing drawing, List<PidNote> notes,
   final sheet =
       Rect.fromLTWH(0, 0, drawing.width.toDouble(), drawing.height.toDouble());
   final represented = <PipeTrace>{};
+  final labels = <(String, Rect)>{};
   for (final n in notes) {
-    if (n.text.trim().isEmpty || !sheet.overlaps(n.box)) continue;
+    final tag = n.text.trim().toUpperCase();
+    if (tag.isEmpty || !sheet.overlaps(n.box) || !labels.add((tag, n.box))) {
+      continue;
+    }
     final part =
-        _partForLabel(n, byTag[n.text.trim().toUpperCase()] ?? const []);
+        _partForLabel(n, byTag[tag] ?? const []);
     final area = n.box.intersect(sheet);
     hits.add(_PhotoHit((note: n, part: part), n.text.trim(), area,
         [n.caption(pl) ?? '', if (part != null) aliases(part.info)].join(' ')));
@@ -95,7 +130,7 @@ List<_PhotoHit> _photoHits(PidDrawing drawing, List<PidNote> notes,
     final info = p.info;
     if (!_searchablePart(info)) continue;
     final tag = info.tag.trim();
-    final route = info.route.trim();
+    final route = _searchableRoute(info);
     final code = info.instrumentCode;
     final title = tag.isNotEmpty
         ? (code != null && !tag.toUpperCase().startsWith(code)
@@ -133,6 +168,7 @@ class _PhotoSearch extends StatefulWidget {
 class _PhotoSearchState extends State<_PhotoSearch> {
   late final text = TextEditingController(text: widget.initialQuery);
   static final _size = RegExp(r'\bdn *(\d+)\b');
+  static final _number = RegExp(r'^\d+[a-z]?$');
   static final _tag = RegExp(r'^([a-z]{1,5})(?:\d+[a-z]?)?$');
   late final instruments = {
     for (final entry in widget.guide)
@@ -157,6 +193,8 @@ class _PhotoSearchState extends State<_PhotoSearch> {
     final code = remainder.replaceAll(' ', '');
     final prefix = _tag.firstMatch(code)?[1];
     final instrument = prefix != null && instruments.containsKey(prefix);
+    final numeric = _number.hasMatch(code);
+    final numbered = numeric || (prefix != null && prefix != code);
     final found = normalized.isEmpty
         ? widget.hits
         : widget.hits
@@ -164,7 +202,9 @@ class _PhotoSearchState extends State<_PhotoSearch> {
                 sizes.every(hit.hasDn) &&
                 (instrument
                     ? hit.hasInstrument(prefix, code)
-                    : hit.code.contains(code) || words.every(hit.words.contains)))
+                    : numbered
+                        ? hit.hasNumber(code, numeric)
+                        : hit.code.contains(code) || words.every(hit.words.contains)))
             .toList();
     // Exact tag first, with repeated labels left in their order on the sheet.
     final exact = code.isEmpty
