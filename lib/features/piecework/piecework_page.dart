@@ -554,6 +554,14 @@ class _PieceworkPageState extends State<_PieceworkBody> {
               labelText: _tr('Spawacz', 'Welder'),
               border: const OutlineInputBorder(),
             ),
+            itemHeight: null,
+            selectedItemBuilder: (context) => [
+              if (me != null)
+                Text('${_tr('Ja', 'Me')} ($me)',
+                    overflow: TextOverflow.ellipsis),
+              Text(_tr('Cała brygada', 'Whole crew')),
+              for (final s in others) Text(s, overflow: TextOverflow.ellipsis),
+            ],
             items: [
               if (me != null)
                 DropdownMenuItem(
@@ -563,10 +571,8 @@ class _PieceworkPageState extends State<_PieceworkBody> {
                 ),
               DropdownMenuItem(
                 value: _kCrew,
-                child: Text(
-                    _tr('Cała brygada (każda spoina raz)',
-                        'Whole crew (each weld once)'),
-                    overflow: TextOverflow.ellipsis),
+                child: Text(_tr('Cała brygada (każda spoina raz)',
+                    'Whole crew (each weld once)')),
               ),
               for (final s in others)
                 DropdownMenuItem(
@@ -648,6 +654,12 @@ class _PieceworkPageState extends State<_PieceworkBody> {
             grosze: r.totalGrosze,
             strong: true,
           ),
+          if (r.lines.isNotEmpty)
+            _WeldBreakdown(
+              key: ValueKey((r.welder, _period, _customFrom, _customTo)),
+              result: r,
+              en: en,
+            ),
           const SizedBox(height: 10),
           _Tiles(children: [
             FactTile(
@@ -768,11 +780,21 @@ class _PieceworkPageState extends State<_PieceworkBody> {
 
   // ─── Stawki ────────────────────────────────────────────────────────────
 
+  String? _precisionError(double? value) =>
+      value != null && toGrosze(value) / 100 != value
+          ? _tr('Maks. 2 miejsca po przecinku', 'Use up to 2 decimal places')
+          : null;
+
+  String? _rateError(double? x) =>
+      x != null && (x < 0 || x > kPieceworkMaxRateGrosze / 100)
+          ? _tr('Od 0 do 100 000 zł', 'From 0 to 100,000 zł')
+          : _precisionError(x);
+
   String? _pctError(double? x, {double max = 1000}) =>
       x != null && (x < 0 || x > max)
           ? _tr('Od 0 do ${progressNum(max, en: false)} %',
               'From 0 to ${progressNum(max, en: true)} %')
-          : null;
+          : _precisionError(x);
 
   Widget _pct(String key, String label, int bp, ValueChanged<int> onBp,
           {double max = 1000, String? helper}) =>
@@ -890,10 +912,7 @@ class _PieceworkPageState extends State<_PieceworkBody> {
           label: _tr('Stawka', 'Rate'),
           unit: pieceworkRateUnit(r.mode, en: en),
           value: r.rateGrosze / 100,
-          validate: (x) =>
-              x != null && (x < 0 || x > kPieceworkMaxRateGrosze / 100)
-                  ? _tr('Od 0 do 100 000 zł', 'From 0 to 100,000 zł')
-                  : null,
+          validate: _rateError,
           onChanged: (x) {
             if (x == null || x < 0) return;
             final g = toGrosze(x);
@@ -1012,10 +1031,7 @@ class _PieceworkPageState extends State<_PieceworkBody> {
                   'jednego spawacza.',
               'A day with welds below the minimum is topped up. One welder '
                   'only.'),
-          validate: (x) =>
-              x != null && (x < 0 || x > kPieceworkMaxRateGrosze / 100)
-                  ? _tr('Od 0 do 100 000 zł', 'From 0 to 100,000 zł')
-                  : null,
+          validate: _rateError,
           onChanged: (x) {
             if (x == null) {
               _setRates(r.copyWith(minDayGrosze: null));
@@ -1092,6 +1108,103 @@ class _PieceworkPageState extends State<_PieceworkBody> {
           ),
         ],
       );
+}
+
+/// The same weld amounts as the PDF, available without exporting anything.
+class _WeldBreakdown extends StatefulWidget {
+  final PieceworkResult result;
+  final bool en;
+  const _WeldBreakdown({required this.result, required this.en, super.key});
+
+  @override
+  State<_WeldBreakdown> createState() => _WeldBreakdownState();
+}
+
+class _WeldBreakdownState extends State<_WeldBreakdown> {
+  static const _batch = 10;
+  int _shown = _batch;
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = widget.result;
+    final en = widget.en;
+    final count = r.lines.length;
+    final extra = count - _shown;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          key: const ValueKey('piecework-details'),
+          icon: Icon(_open ? Icons.expand_less : Icons.expand_more),
+          style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, kMinTapTarget)),
+          onPressed: () => setState(() {
+            _open = !_open;
+            _shown = _batch;
+          }),
+          label: Text(_open
+              ? (en ? 'Hide details' : 'Ukryj szczegóły')
+              : (en ? 'Weld by weld' : 'Spoina po spoinie')),
+        ),
+        if (_open) ...[
+          for (final l in r.lines.take(_shown)) _line(context, l),
+          if (extra > 0)
+            TextButton(
+              key: const ValueKey('piecework-more'),
+              onPressed: () => setState(() => _shown += _batch),
+              child: Text(en
+                  ? 'Show more ($extra left)'
+                  : 'Pokaż więcej (pozostało $extra)'),
+            ),
+          if (r.topUpGrosze > 0)
+            _AmountRow(
+                label: en ? 'Daily top-ups' : 'Dopłaty do minimum',
+                grosze: r.topUpGrosze),
+        ],
+      ],
+    );
+  }
+
+  Widget _line(BuildContext context, PieceworkLine l) {
+    final w = l.weld;
+    final en = widget.en;
+    final info = [
+      w.date.trim(),
+      if (w.pipeName.trim().isNotEmpty) w.pipeName.trim(),
+      if (w.projectName.trim().isNotEmpty) w.projectName.trim(),
+      if (l.splitBetween > 1)
+        en ? 'Share 1/${l.splitBetween}' : 'Udział 1/${l.splitBetween}',
+      if (widget.result.rates.mode == PieceworkMode.di && l.weldDi != null)
+        '${diNumberText(l.weldDi!, en: en, approx: l.diApprox)} DI',
+    ];
+    return Column(
+      key: ValueKey('piecework-line-${w.id}'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _AmountRow(
+            label: w.weldNo.trim().isEmpty
+                ? (en ? 'Weld' : 'Spoina')
+                : w.weldNo.trim(),
+            grosze: l.netGrosze,
+            strong: true),
+        Text(info.join(' · '),
+            style: TextStyle(fontSize: 13, color: context.calcTextSec)),
+        if (l.deductionGrosze > 0 || l.repairPayGrosze > 0)
+          Text(
+              [
+                '${en ? 'Value' : 'Wartość'} ${formatPln(l.valueGrosze)}',
+                if (l.deductionGrosze > 0)
+                  '${en ? 'Deduction' : 'Potrącenie'} ${formatPln(-l.deductionGrosze)}',
+                if (l.repairPayGrosze > 0)
+                  '${en ? 'Repairs' : 'Naprawy'} +${formatPln(l.repairPayGrosze)}',
+              ].join('\n'),
+              style: TextStyle(fontSize: 13, color: context.calcText)),
+        Divider(height: 16, color: context.calcBorder),
+      ],
+    );
+  }
 }
 
 /// Kwota główna ekranu w stylu [Readout] — liczba zmniejsza się, zamiast

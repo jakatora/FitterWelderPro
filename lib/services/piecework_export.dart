@@ -98,17 +98,18 @@ class PieceworkExport {
         PieceworkMaterial.unknown => '?',
       };
 
-  /// Komórki wiersza tabeli „spoina po spoinie": spoina, data, linia, DI
-  /// (z „≈" i „÷n" dla spoiny wspólnej), materiał, pozycja, wartość,
+  /// Komórki wiersza tabeli „spoina po spoinie": spoina z udziałem,
+  /// data, linia, pełne DI (z „≈" dla przybliżenia), materiał, pozycja, wartość,
   /// potrącenie / naprawy, do zapłaty.
   static List<String> weldCells(PieceworkLine l, {required bool en}) => [
-        l.weld.weldNo,
+        l.splitBetween > 1
+            ? '${l.weld.weldNo} (1/${l.splitBetween})'
+            : l.weld.weldNo,
         l.weld.date,
         l.weld.pipeName,
         l.weldDi == null
             ? '—'
-            : '${diNumberText(l.weldDi!, en: en, approx: l.diApprox)}'
-                '${l.splitBetween > 1 ? ' ÷${l.splitBetween}' : ''}',
+            : diNumberText(l.weldDi!, en: en, approx: l.diApprox),
         _material(l.material, en: en),
         payPositionLabel(l.position),
         formatPln(l.valueGrosze, withUnit: false),

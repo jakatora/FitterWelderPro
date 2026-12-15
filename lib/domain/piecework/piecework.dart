@@ -49,10 +49,10 @@ import '../../utils/decimal_math.dart';
 import '../progress/progress_filter.dart' show DayRange;
 import '../progress/progress_report.dart'
     show dayLabel, progressNum, weldsCount;
-import '../progress/weld_progress.dart' show weldDiameterInches;
+import '../progress/weld_progress.dart' show WeldDi, weldDiameterInches;
 import '../progress/work_calendar.dart';
 import '../quotes/quote_calculator.dart'
-    show formatPln, npsInchesForOd, toGrosze;
+    show formatPln, formatQuoteInput, npsInchesForOd, toGrosze;
 import '../weld_journal/weld_dates.dart' show isoDate;
 import '../weld_journal/weld_entry.dart';
 
@@ -840,11 +840,13 @@ class PieceworkResult {
 }
 
 /// Część [i] (0…n−1) kwoty [total] dzielonej na [n] — metoda największej
-/// reszty na liczbach całkowitych: `T·(i+1) ~/ n − T·i ~/ n`. Części sumują
-/// się DOKŁADNIE do [total] (10,00 zł / 3 = 3,33 + 3,33 + 3,34).
+/// reszty. Nadmiarowe grosze dostają ostatnie stemple w kolejności.
+/// Każdy udział rośnie monotonicznie wraz z kwotą (także przy przejściu
+/// przez wielokrotność n). Nie mnożymy kwoty przez indeks spawacza.
 int splitGrosze(int total, int i, int n) {
   assert(n >= 1 && i >= 0 && i < n);
-  return total * (i + 1) ~/ n - total * i ~/ n;
+  final remainder = total.remainder(n);
+  return total ~/ n + (i >= n - remainder.abs() ? remainder.sign : 0);
 }
 
 /// Kwoty CAŁEJ spoiny (jak w widoku brygady), zanim zostaną rozdzielone
@@ -853,6 +855,31 @@ class _WeldAmounts {
   final int base, material, position, wall, deduction, repairPay;
   const _WeldAmounts(this.base, this.material, this.position, this.wall,
       this.deduction, this.repairPay);
+
+  /// Dzielimy saldo po każdym kroku. Różnica udziałów przed krokiem i po
+  /// nim to kwota danej pozycji. Dzięki temu reszty różnych dopłat nie
+  /// kumulują się u jednej osoby, a potrącenie 100% zawsze zeruje saldo.
+  _WeldAmounts share(int index, int count) {
+    if (count == 1) return this;
+    var total = 0;
+    var previous = 0;
+    int add(int amount) {
+      total += amount;
+      final current = splitGrosze(total, index, count);
+      final change = current - previous;
+      previous = current;
+      return change;
+    }
+
+    return _WeldAmounts(
+      add(base),
+      add(material),
+      add(position),
+      add(wall),
+      -add(-deduction),
+      add(repairPay),
+    );
+  }
 }
 
 /// Akord za okres [range] dla spawacza [welder] (null — cała brygada).
@@ -910,14 +937,14 @@ PieceworkResult computePiecework({
       skipped.add(e);
       continue;
     }
-    final whole = _wholeWeld(e, rates, d?.inches);
+    final whole = _wholeWeld(e, rates, d);
     final material = pieceworkMaterialOf(e.material);
     final thick = pieceworkThickWall(e,
         rule: rates.wallRule, wallMm: rates.wallMm, material: material);
     final n = crew ? 1 : stamps.length;
     final order = [for (final s in stamps) s.toLowerCase()]..sort();
     final i = crew ? 0 : order.indexOf(key);
-    int part(int total) => splitGrosze(total, i, n);
+    final part = whole.share(i, n);
     lines.add((
       index,
       PieceworkLine(
@@ -931,12 +958,12 @@ PieceworkResult computePiecework({
         thickWall: rates.wallRule == WallRule.none ? false : thick,
         rejected: pieceworkRejected(e),
         repairs: e.repairs.length,
-        baseGrosze: part(whole.base),
-        materialGrosze: part(whole.material),
-        positionGrosze: part(whole.position),
-        wallGrosze: part(whole.wall),
-        deductionGrosze: part(whole.deduction),
-        repairPayGrosze: part(whole.repairPay),
+        baseGrosze: part.base,
+        materialGrosze: part.material,
+        positionGrosze: part.position,
+        wallGrosze: part.wall,
+        deductionGrosze: part.deduction,
+        repairPayGrosze: part.repairPay,
       ),
     ));
   }
@@ -991,11 +1018,25 @@ PieceworkResult computePiecework({
   );
 }
 
+/// OD spoza tabeli: zaokrąglamy dopiero OD × stawka / 25,4.
+/// 52,9 mm × 1905 gr / 25,4 daje dokładnie 3967,5 gr.
+int _customOdBase(double od, int rateGrosze) {
+  final (coefficient, places) = decimalComponents(od);
+  final tens = BigInt.from(10);
+  final numerator = coefficient *
+      BigInt.from(rateGrosze) *
+      tens.pow(places < 0 ? 1 - places : 1);
+  final denominator = BigInt.from(254) * tens.pow(places > 0 ? places : 0);
+  return ((numerator + denominator ~/ BigInt.two) ~/ denominator).toInt();
+}
+
 /// Składniki całej spoiny: podstawa (DI × stawka albo stawka za spoinę),
 /// dopłaty od podstawy, potrącenie i naprawy od wartości.
-_WeldAmounts _wholeWeld(WeldEntry e, PieceworkRates rates, double? inches) {
+_WeldAmounts _wholeWeld(WeldEntry e, PieceworkRates rates, WeldDi? di) {
   final base = switch (rates.mode) {
-    PieceworkMode.di => roundGrosze(inches! * rates.rateGrosze),
+    PieceworkMode.di => di!.approx
+        ? _customOdBase(parseDecimal(e.od)!, rates.rateGrosze)
+        : roundGrosze(di.inches * rates.rateGrosze),
     PieceworkMode.weld => rates.rateGrosze,
   };
   final material = pieceworkMaterialOf(e.material);
@@ -1188,18 +1229,18 @@ List<PieceworkRow> pieceworkRows(PieceworkResult r, {required bool en}) {
   final rates = r.rates;
   final rate = pieceworkRateText(rates, en: en);
   String welds(int n) => weldsCount(n, en: en);
-  final baseLabel = switch (rates.mode) {
-    PieceworkMode.di => en
-        ? 'Base: ${pieceworkDiText(r, en: en)} × $rate'
-        : 'Podstawa: ${pieceworkDiText(r, en: en)} × $rate',
-    PieceworkMode.weld => r.sharedWelds == 0
-        ? (en
-            ? 'Base: ${welds(r.welds)} × $rate'
-            : 'Podstawa: ${welds(r.welds)} × $rate')
-        : (en
-            ? 'Base: share ${progressNum(r.weldsShare, en: en, decimals: 2)} of ${welds(r.welds)} × $rate'
-            : 'Podstawa: udział ${progressNum(r.weldsShare, en: en, decimals: 2)} z ${welds(r.welds)} × $rate'),
-  };
+  // The actual payouts are rounded per weld. For shared work a rounded
+  // decimal such as 1.83 × rate would not reproduce the sum of the shares.
+  final baseLabel = r.sharedWelds > 0
+      ? (en ? 'Base after splitting ($rate)' : 'Podstawa po podziale ($rate)')
+      : switch (rates.mode) {
+          PieceworkMode.di => en
+              ? 'Base: ${pieceworkDiText(r, en: en)} × $rate'
+              : 'Podstawa: ${pieceworkDiText(r, en: en)} × $rate',
+          PieceworkMode.weld => en
+              ? 'Base: ${welds(r.welds)} × $rate'
+              : 'Podstawa: ${welds(r.welds)} × $rate',
+        };
   final rows = <PieceworkRow>[PieceworkRow('base', baseLabel, r.baseGrosze)];
 
   void add(String id, String label, int grosze) {
@@ -1299,9 +1340,16 @@ List<String> pieceworkNotes(PieceworkResult r, {required bool en}) {
             : '${welds(r.unknownWalls)}: brak grubości ścianki — bez dopłaty za grubość.'));
   }
   if (!r.isCrew && r.sharedWelds > 0) {
+    final counts = r.lines
+        .where((l) => l.splitBetween > 1)
+        .map((l) => l.splitBetween)
+        .toSet()
+        .toList()
+      ..sort();
+    final shares = counts.map((n) => '1/$n').join(en ? ' or ' : ' lub ');
     out.add(en
-        ? '${welds(r.sharedWelds)} shared with another welder (root / cap) — the amount is split equally.'
-        : '${welds(r.sharedWelds)} wspólnych z innym spawaczem (grań / lico) — kwota dzielona po równo.');
+        ? 'Shared welds: ${r.sharedWelds}. Your share is $shares. Each share differs by at most 0.01 zł.'
+        : 'Wspólne spoiny: ${r.sharedWelds}. Twój udział w każdej z nich to $shares. Różnica między udziałami wynosi najwyżej 1 gr.');
   }
   if (r.isCrew && rates.minDayGrosze != null) {
     out.add(en
@@ -1338,7 +1386,7 @@ List<String> pieceworkDefinitions({required bool en}) => en
         'In DI mode a weld without an OD is skipped — the amount does not include it.',
         'Surcharges are % of the weld\'s base and add up (they do not multiply).',
         'Rejected weld = has a repair (R1+) or now NOK. Deduction = % of the weld value (base + surcharges). Repairs and deductions count in the period of the weld.',
-        'A weld with two welders: each gets half. Whole crew: each weld once, in full.',
+        'Split each weld equally among its distinct welder stamps. Count the full weld once for the crew.',
         'Every weld rounded to 1 gr (half away from zero); the total is the sum of the welds. Amounts before tax.',
       ]
     : const [
@@ -1346,7 +1394,7 @@ List<String> pieceworkDefinitions({required bool en}) => en
         'W trybie DI spoina bez OD jest pominięta — kwota jej nie zawiera.',
         'Dopłaty to % podstawy spoiny i sumują się (nie mnożą).',
         'Odrzucona spoina = ma naprawę (R1+) albo teraz NOK. Potrącenie = % wartości spoiny (podstawa + dopłaty). Naprawy i potrącenia liczą się w okresie spoiny.',
-        'Spoina z dwoma spawaczami: każdy dostaje połowę. Cała brygada: każda spoina raz, w całości.',
+        'Wartość spoiny dzielimy po równo między różne stemple. Dla brygady liczymy każdą spoinę raz, w całości.',
         'Każda spoina zaokrąglona do grosza (połówka w górę); suma = suma spoin. Kwoty przed podatkiem.',
       ];
 
@@ -1374,11 +1422,11 @@ String? hourlyCompareText(PieceworkReport r, {required bool en}) {
 String? hoursText(PieceworkReport r, {required bool en}) {
   final h = r.hours;
   if (h.hours == null) return null;
-  final n = progressNum(h.hours!, en: en);
+  final n = formatQuoteInput(h.hours!, en: en);
   return switch (h.source) {
     PieceworkHoursSource.typed => en ? '$n h (entered)' : '$n h (wpisane)',
     PieceworkHoursSource.perDay =>
-      '$n h (${progressNum(r.result.rates.hoursPerDay ?? 0, en: en)} h × '
+      '$n h (${formatQuoteInput(r.result.rates.hoursPerDay ?? 0, en: en)} h × '
           '${daysCount(r.result.daysWorked, en: en)})',
     PieceworkHoursSource.none => null,
   };

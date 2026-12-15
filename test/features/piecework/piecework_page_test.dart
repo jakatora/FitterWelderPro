@@ -166,6 +166,70 @@ Future<void> _pickWelder(WidgetTester tester, String label) async {
 
 void main() {
   useTestDatabase();
+  testWidgets('rozbicie spoin z udziałami i potrąceniem jest dostępne bez PDF',
+      (tester) async {
+    final welds = [
+      for (var i = 1; i <= 12; i++)
+        _w('item$i', 'JK-12', '2026-10-14',
+                od: '', material: '316L', weldNo: 'S-$i')
+            .copyWith(rootWelder: 'AB-03', status: i == 1 ? 'NOK' : 'OK'),
+    ];
+    const rates = PieceworkRates(
+        mode: PieceworkMode.weld,
+        rateGrosze: 1003,
+        stainlessBp: 2000,
+        rejectBp: 10000);
+    await _pump(tester, welds: welds, prefs: _saved(rates));
+    expect(_total('66,22${nb}zł'), findsOneWidget);
+    expect(
+        find.text('Podstawa po podziale (10,03${nb}zł/szt.)'), findsOneWidget);
+    expect(_key('piecework-line-item1'), findsNothing);
+    await _tap(tester, 'piecework-details');
+    expect(find.textContaining('Udział 1/2'), findsNWidgets(10));
+    expect(find.text('Wartość 6,02${nb}zł\nPotrącenie −6,02${nb}zł'),
+        findsOneWidget);
+    expect(_key('piecework-line-item12'), findsNothing);
+    await _tap(tester, 'piecework-more');
+    expect(_key('piecework-line-item12'), findsOneWidget);
+    await _tap(tester, 'piecework-details');
+    expect(_key('piecework-line-item1'), findsNothing);
+    final first = computePiecework(
+            entries: welds,
+            rates: rates,
+            range: pieceworkRange(PieceworkPeriod.today, _clock()),
+            welder: 'JK-12')
+        .lines
+        .first;
+    expect(PieceworkExport.weldCells(first, en: false).first, contains('1/2'));
+  });
+  testWidgets(
+      'nie zaokrągla w tle stawki, minimum ani procentu z nadmiarową precyzją',
+      (tester) async {
+    await _pump(tester, welds: _welds(), prefs: _saved(_rates));
+    for (final key in [
+      'piecework-rate-di',
+      'piecework-min-day',
+      'piecework-ss'
+    ]) {
+      await tester.enterText(_field(key), '12,345');
+      await tester.pumpAndSettle();
+      expect(_key('piecework-total'), findsNothing);
+      expect(find.text('Maks. 2 miejsca po przecinku'), findsOneWidget);
+      expect(
+          tester.widget<OutlinedButton>(_key('piecework-share-pdf')).onPressed,
+          isNull);
+      await tester.enterText(_field(key), '12,34');
+      await tester.pumpAndSettle();
+      expect(_key('piecework-total'), findsOneWidget);
+    }
+    await _waitFor(tester, _key('piecework-rates-saving'), visible: false);
+    final prefs = await SharedPreferences.getInstance();
+    final rates =
+        decodePieceworkRates(prefs.getString(PieceworkRatesStore.key)).rates;
+    expect([rates.rateGrosze, rates.minDayGrosze, rates.stainlessBp],
+        [1234, 1234, 1234]);
+  });
+
   testWidgets(
       'Zmiana stempla czyści godziny, brygada nie dostaje osobistego minimum',
       (tester) async {
@@ -353,7 +417,7 @@ void main() {
 
     await tester.pumpWidget(const SizedBox());
     await _pump(tester, welds: _welds(), prefs: _saved(_rates), identity: null);
-    expect(find.text('Cała brygada (każda spoina raz)'), findsOneWidget);
+    expect(find.text('Cała brygada'), findsOneWidget);
     expect(_total('414,00${nb}zł'), findsOneWidget);
   });
 

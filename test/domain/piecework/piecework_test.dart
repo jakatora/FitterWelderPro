@@ -62,6 +62,121 @@ PieceworkResult run(List<WeldEntry> welds,
         entries: welds, rates: rates, range: range ?? october, welder: welder);
 
 void main() {
+  group('Rozliczenie wspólnej spoiny', () {
+    const rates = PieceworkRates(
+      mode: PieceworkMode.weld,
+      rateGrosze: 1003,
+      stainlessBp: 2000,
+      rejectBp: 10000,
+    );
+
+    test('pełne potrącenie zeruje wypłatę każdej osoby', () {
+      final entries = [
+        oct('nok').copyWith(rootWelder: 'AB-03', status: 'NOK'),
+      ];
+      for (final stamp in ['AB-03', 'JK-12']) {
+        final line = run(entries, rates: rates, welder: stamp).lines.single;
+        expect(line.netGrosze, 0, reason: stamp);
+        expect(line.valueGrosze, 602);
+        expect(line.deductionGrosze, 602);
+      }
+    });
+
+    test('podział 12 zł za spoinę z dopłatą daje każdemu po 4 zł', () {
+      final entries = [
+        oct('3').copyWith(rootWelder: 'AB-03', capWelder: 'ZZ-9'),
+      ];
+      for (final stamp in ['AB-03', 'JK-12', 'ZZ-9']) {
+        expect(
+            run(entries, rates: rates.copyWith(rateGrosze: 1000), welder: stamp)
+                .totalGrosze,
+            400,
+            reason: stamp);
+      }
+    });
+
+    test(
+        'przy naprawach i potrąceniach każda część i saldo różnią się o najwyżej grosz',
+        () {
+      for (final n in [2, 3]) {
+        final stamps = ['AB-03', 'JK-12', if (n == 3) 'ZZ-9'];
+        final entries = [
+          oct('w').copyWith(
+              rootWelder: stamps.first,
+              capWelder: stamps.last,
+              position: '6G',
+              repairs: [repair('w', 1), repair('w', 2)])
+        ];
+        for (final bp in [0, 3333, 5000, 9999, 10000]) {
+          for (var rate = 994; rate <= 1006; rate++) {
+            final chosen = rates.copyWith(
+                rateGrosze: rate,
+                rejectBp: bp,
+                pos6gBp: 1250,
+                wallRule: WallRule.mm,
+                wallMm: 1,
+                wallBp: 1500,
+                repairPaid: true,
+                repairBp: 3333);
+            List<int> amounts(String? stamp) {
+              final line =
+                  run(entries, rates: chosen, welder: stamp).lines.single;
+              return [
+                line.baseGrosze,
+                line.materialGrosze,
+                line.positionGrosze,
+                line.wallGrosze,
+                line.valueGrosze,
+                line.deductionGrosze,
+                line.valueGrosze - line.deductionGrosze,
+                line.repairPayGrosze,
+                line.netGrosze
+              ];
+            }
+
+            final whole = amounts(null);
+            final parts = stamps.map(amounts).toList();
+            for (var k = 0; k < whole.length; k++) {
+              final shares = parts.map((p) => p[k]).toList()..sort();
+              final why = 'n=$n bp=$bp rate=$rate field=$k shares=$shares';
+              expect(shares.first, greaterThanOrEqualTo(0), reason: why);
+              expect(shares.last - shares.first, lessThanOrEqualTo(1),
+                  reason: why);
+              expect(shares.reduce((a, b) => a + b), whole[k], reason: why);
+            }
+          }
+        }
+      }
+    });
+  });
+
+  test('OD spoza tabeli, dokładnie pół grosza zaokrąglane po przemnożeniu', () {
+    // 52,9 / 25,4 × 19,05 zł = 39,675 zł.
+    final r = run([cs('custom', od: '52,9')],
+        rates: const PieceworkRates(rateGrosze: 1905));
+    expect(r.approxWelds, 1);
+    expect(r.totalGrosze, 3968);
+    expect(
+        run([cs('below', od: '52.899999')], rates: r.rates).totalGrosze, 3967);
+  });
+
+  test('raport podaje dokładnie te godziny, z których oblicza stawkę', () {
+    final r = run([cs('a'), cs('b', date: '2026-10-11')],
+        rates: di45.copyWith(hoursPerDay: 7.25));
+    final report = PieceworkReport(
+        result: r,
+        generatedAt: october.to,
+        hours: pieceworkHours(perDay: r.rates.hoursPerDay, days: r.daysWorked));
+    expect(hoursText(report, en: false), '14,5 h (7,25 h × 2 dni)');
+    expect(hoursText(report, en: true), '14.5 h (7.25 h × 2 days)');
+    final typed = PieceworkReport(
+        result: r,
+        generatedAt: october.to,
+        hours: pieceworkHours(typed: 8.125, days: r.daysWorked));
+    expect(buildPieceworkText(typed, en: false), contains('8,125 h (wpisane)'));
+    expect(buildPieceworkText(typed, en: true), contains('8.125 h (entered)'));
+  });
+
   group('DI', () {
     test('DI ze znanych wymiarów: 2" = 2, 4" = 4, ½" = 0,5, 6" (przecinek) = 6',
         () {
@@ -417,7 +532,7 @@ void main() {
           }
         }
       }
-      // +20% przy 3 stemplach, 10,00 zł/szt.: 1000 + 200 → 400 = 133+133+134.
+      // Podstawa 333 + 333 + 334 gr. Dopłata 20% wyrównuje udziały do 400 gr.
       final ss = welds['3 stemple, 316L']!;
       const r20 = PieceworkRates(
           mode: PieceworkMode.weld, rateGrosze: 1000, stainlessBp: 2000);
@@ -425,9 +540,9 @@ void main() {
         for (final s in ['AB-03', 'JK-12', 'ZZ-9'])
           run(ss, rates: r20, welder: s).materialGrosze,
       ], [
-        66,
         67,
-        67
+        67,
+        66
       ]);
       expect(run(ss, rates: r20, welder: null).totalGrosze, 1200);
     });
