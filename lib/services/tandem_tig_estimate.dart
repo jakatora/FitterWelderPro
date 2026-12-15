@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../database/tandem_tig_param_dao.dart';
 import '../domain/welding/tandem_currents.dart';
 import '../models/tandem_tig_param.dart';
@@ -21,6 +23,20 @@ Future<TandemEstimate> estimateTandemFromApproved({
   required double? landMm,
   required double? gapMm,
 }) async {
+  final gap = gapMm ?? 0;
+  final geometryValid = switch (jointType) {
+    'BUTT' => gap == 0,
+    'GAP' => gap.isFinite && gap > 0,
+    'BEVEL' => gap.isFinite &&
+        gap >= 0 &&
+        landMm != null &&
+        landMm > 0 &&
+        landMm < math.min(t1, t2),
+    _ => false,
+  };
+  if (!geometryValid || !const ['HORIZONTAL', 'VERTICAL'].contains(position)) {
+    return TandemEstimate(status: TandemStatus.noData, effMm: math.max(t1, t2));
+  }
   final source = dao ?? TandemTigParamDao();
   Future<List<TandemPoint>> load(String pos) async =>
       (await source.listApprovedFiltered(
@@ -37,7 +53,7 @@ Future<TandemEstimate> estimateTandemFromApproved({
   if (position == 'HORIZONTAL') return estimateTandem(hPts, t1, t2);
   final vPts = await load('VERTICAL');
   final own = estimateTandem(vPts, t1, t2);
-  return own.hasResult
+  return own.hasResult || own.conflicting
       ? own
       : estimateTandemVerticalFromHorizontal(
           horizontal: hPts, vertical: vPts, t1: t1, t2: t2);

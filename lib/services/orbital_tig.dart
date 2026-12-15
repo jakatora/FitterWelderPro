@@ -10,19 +10,22 @@ import 'dart:math' as math;
 /// Heuristics (consistent with weld-head manufacturer schedule guidance):
 ///  • Base (flat / 1G-down) current scales with wall thickness, with a small
 ///    diameter term because a larger mass sinks a little more heat.
-///  • The orbit is split into 4 levels; current tapers as the arc climbs to
-///    the overhead position so the pool does not drop out.
+///  • Four successive current levels compensate for progressive heating.
 ///  • Travel speed is set so heat input stays in the thin-wall band; it eases
 ///    off slightly as the wall gets thicker.
 class OrbitalEstimate {
   final double circumferenceMm;
-  /// Current per orbital level, level 1 = flat-down … level 4 = overhead.
+
+  /// Four starting currents in sequence, relative to the chosen start point.
   final List<double> levelCurrentA;
   final double travelSpeedMmMin;
+
   /// Seconds for one full revolution (≈ arc time of the weld).
   final double weldTimeSec;
+
   /// Suggested number of passes (1 for the thinnest tube).
   final int passes;
+
   /// Approximate heat input, kJ/mm, at the base current (η = 0.6 for TIG).
   final double heatInputKJmm;
 
@@ -34,6 +37,10 @@ class OrbitalEstimate {
     required this.passes,
     required this.heatInputKJmm,
   });
+
+  /// Ideal continuous motion, excluding overlap, ramps and gas times.
+  double get rotationRpm => travelSpeedMmMin / circumferenceMm;
+  double get totalTravelSec => weldTimeSec * passes;
 
   /// Arc energy without η (ASME IX QW-409.1(a)) — the same number an ASME
   /// WPS lists as heat input: HI_EN / 0.6.
@@ -53,12 +60,26 @@ const double kOrbitalMaxWallMm = 3.0;
 /// Base-current ceiling of the model [A] (thin-wall tube heads).
 const double kOrbitalMaxCurrentA = 200;
 
-enum OrbitalRange { ok, wallTooThick, currentTooHigh }
+enum OrbitalRange {
+  ok,
+  invalidGeometry,
+  belowResolution,
+  wallTooThick,
+  currentTooHigh
+}
 
 /// Whether [odMm] × [wallMm] is inside the model's range.
 OrbitalRange checkOrbitalRange({required double odMm, required double wallMm}) {
+  if (!odMm.isFinite ||
+      !wallMm.isFinite ||
+      wallMm <= 0 ||
+      odMm <= 2 * wallMm ||
+      odMm > 1000) {
+    return OrbitalRange.invalidGeometry;
+  }
   if (wallMm > kOrbitalMaxWallMm) return OrbitalRange.wallTooThick;
   final base = 48.0 * wallMm + 0.12 * odMm;
+  if ((base * .78).round() == 0) return OrbitalRange.belowResolution;
   if (base > kOrbitalMaxCurrentA) return OrbitalRange.currentTooHigh;
   return OrbitalRange.ok;
 }
@@ -70,12 +91,20 @@ OrbitalEstimate estimateOrbital({
   required double wallMm,
   double arcVolts = 10,
 }) {
+  if (!arcVolts.isFinite ||
+      arcVolts <= 0 ||
+      !odMm.isFinite ||
+      !wallMm.isFinite ||
+      wallMm <= 0 ||
+      odMm <= 2 * wallMm) {
+    throw ArgumentError('Invalid tube dimensions or voltage');
+  }
   final circ = math.pi * odMm;
 
   // Base flat current: ~48 A per mm of wall, plus a gentle OD term.
   final base = 48.0 * wallMm + 0.12 * odMm;
 
-  // Four-level taper: flat / vertical-down / vertical-up / overhead.
+  // Model taper in order of travel. Sector positions depend on the head program.
   final levels = <double>[
     base,
     base * 0.92,

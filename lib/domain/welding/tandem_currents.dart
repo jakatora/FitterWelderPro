@@ -17,7 +17,14 @@ library;
 
 import 'dart:math' as math;
 
-const double _eps = 1e-4;
+const double _eps = 1e-9;
+
+bool _usable(TandemPoint point) => [
+      point.t1,
+      point.t2,
+      point.outsideA,
+      point.insideA
+    ].every((v) => v.isFinite && v > 0);
 
 class TandemPoint {
   final double t1;
@@ -114,8 +121,25 @@ class _Group {
   final double eff;
   final List<TandemPoint> pts;
   _Group(this.eff, this.pts);
-  double get out => pts.map((p) => p.outsideA).reduce((a, b) => a + b) / pts.length;
-  double get inn => pts.map((p) => p.insideA).reduce((a, b) => a + b) / pts.length;
+  // Exact duplicates with different currents are ambiguous even when this
+  // group serves only as an interpolation endpoint.
+  bool get inconsistentPair {
+    for (final p in pts) {
+      for (final other in pts) {
+        if (p.samePair(other.t1, other.t2) &&
+            ((p.outsideA - other.outsideA).abs() > _eps ||
+                (p.insideA - other.insideA).abs() > _eps)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  double get out =>
+      pts.map((p) => p.outsideA).reduce((a, b) => a + b) / pts.length;
+  double get inn =>
+      pts.map((p) => p.insideA).reduce((a, b) => a + b) / pts.length;
   bool get conflicting => pts.any((p) =>
       (p.outsideA - pts.first.outsideA).abs() > _eps ||
       (p.insideA - pts.first.insideA).abs() > _eps);
@@ -140,22 +164,26 @@ TandemEstimate estimateTandem(List<TandemPoint> points, double t1, double t2) {
   if (!(t1 > 0) || !(t2 > 0) || !eff.isFinite) {
     return TandemEstimate(status: TandemStatus.noData, effMm: eff);
   }
-  if (points.isEmpty) {
+  if (points.isEmpty || !points.every(_usable)) {
     return TandemEstimate(status: TandemStatus.noData, effMm: eff);
   }
 
-  for (final p in points) {
-    if (p.samePair(t1, t2)) {
+  final matches = points.where((p) => p.samePair(t1, t2)).toList();
+  if (matches.isNotEmpty) {
+    final p = matches.first;
+    if (_Group(eff, matches).conflicting) {
       return TandemEstimate(
-        status: TandemStatus.exact,
-        effMm: eff,
-        outsideA: p.outsideA,
-        insideA: p.insideA,
-        low: p,
-        high: p,
-        k: 0,
-      );
+          status: TandemStatus.noData, effMm: eff, conflicting: true);
     }
+    return TandemEstimate(
+      status: TandemStatus.exact,
+      effMm: eff,
+      outsideA: p.outsideA,
+      insideA: p.insideA,
+      low: p,
+      high: p,
+      k: 0,
+    );
   }
 
   final gs = _groups(points);
@@ -168,6 +196,12 @@ TandemEstimate estimateTandem(List<TandemPoint> points, double t1, double t2) {
       minEffMm: minEff,
       maxEffMm: maxEff,
     );
+  }
+
+  // The maximum alone can mask an unsupported thin side, e.g. 0.1/5
+  // would otherwise reuse the 3/5 point as if both walls were covered.
+  if (math.min(t1, t2) < points.map((p) => p.minMm).reduce(math.min) - _eps) {
+    return TandemEstimate(status: TandemStatus.noData, effMm: eff);
   }
 
   // Czy w przedziale(ach) dotykających t_eff prąd maleje z grubością?
@@ -184,7 +218,11 @@ TandemEstimate estimateTandem(List<TandemPoint> points, double t1, double t2) {
   final nonMono = decreasingAround();
 
   for (final g in gs) {
-    if ((g.eff - eff).abs() < _eps) {
+    if (eff >= g.eff - _eps && eff <= g.eff + _eps) {
+      if (g.inconsistentPair) {
+        return TandemEstimate(
+            status: TandemStatus.noData, effMm: eff, conflicting: true);
+      }
       final p = g.pts.first;
       return TandemEstimate(
         status: TandemStatus.sameEffective,
@@ -202,14 +240,21 @@ TandemEstimate estimateTandem(List<TandemPoint> points, double t1, double t2) {
     }
   }
 
-  late _Group lo;
-  late _Group hi;
+  _Group? lo;
+  _Group? hi;
   for (var i = 0; i + 1 < gs.length; i++) {
     if (gs[i].eff < eff && gs[i + 1].eff > eff) {
       lo = gs[i];
       hi = gs[i + 1];
       break;
     }
+  }
+  if (lo == null || hi == null) {
+    return TandemEstimate(status: TandemStatus.noData, effMm: eff);
+  }
+  if (lo.inconsistentPair || hi.inconsistentPair) {
+    return TandemEstimate(
+        status: TandemStatus.noData, effMm: eff, conflicting: true);
   }
   final k = (eff - lo.eff) / (hi.eff - lo.eff);
   return TandemEstimate(
@@ -236,21 +281,11 @@ TandemEstimate estimateTandemVerticalFromHorizontal({
   required double t2,
 }) {
   final eff = math.max(t1, t2);
-  if (!(t1 > 0) || !(t2 > 0)) {
+  if (!(t1 > 0) || !(t2 > 0) || !eff.isFinite || !vertical.every(_usable)) {
     return TandemEstimate(status: TandemStatus.noData, effMm: eff);
   }
-  for (final p in vertical) {
-    if (p.samePair(t1, t2)) {
-      return TandemEstimate(
-        status: TandemStatus.exact,
-        effMm: eff,
-        outsideA: p.outsideA,
-        insideA: p.insideA,
-        low: p,
-        high: p,
-        k: 0,
-      );
-    }
+  if (vertical.any((p) => p.samePair(t1, t2))) {
+    return estimateTandem(vertical, t1, t2);
   }
 
   TandemPoint? vRef;
@@ -269,10 +304,19 @@ TandemEstimate estimateTandemVerticalFromHorizontal({
     return TandemEstimate(status: TandemStatus.noData, effMm: eff);
   }
 
+  final vBase = estimateTandem(vertical, vRef.t1, vRef.t2);
+  final hBase = estimateTandem(horizontal, hRef.t1, hRef.t2);
+  if (!vBase.hasResult || !hBase.hasResult) {
+    return TandemEstimate(
+        status: TandemStatus.noData,
+        effMm: eff,
+        conflicting: vBase.conflicting || hBase.conflicting);
+  }
   final h = estimateTandem(horizontal, t1, t2);
   if (!h.hasResult) {
     return TandemEstimate(
       status: h.status,
+      conflicting: h.conflicting,
       effMm: eff,
       minEffMm: h.minEffMm,
       maxEffMm: h.maxEffMm,

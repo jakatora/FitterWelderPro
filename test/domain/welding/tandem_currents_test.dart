@@ -26,6 +26,50 @@ const _h = [
 ];
 
 void main() {
+  test(
+      'Sprzeczna para odniesienia nie bierze udziału w skalowaniu ani interpolacji',
+      () {
+    const bad = [..._h, TandemPoint(t1: 3, t2: 3, outsideA: 125, insideA: 72)];
+    expect(estimateTandem(bad, 3.25, 3.25).hasResult, isFalse);
+    final vertical = estimateTandemVerticalFromHorizontal(
+      horizontal: bad,
+      vertical: const [TandemPoint(t1: 3, t2: 3, outsideA: 70, insideA: 40)],
+      t1: 4,
+      t2: 4,
+    );
+    expect(vertical.hasResult, isFalse);
+    expect(vertical.conflicting, isTrue);
+  });
+
+  test('Poza zakresem punktów bez odczytu skrajnego ani wyjątku', () {
+    for (final w in [2.9999, 2.99999, 2.999, 5.0001, 5.00001]) {
+      expect(estimateTandem(_h, w, w).status, TandemStatus.outOfRange);
+    }
+    expect(estimateTandem(_h, 0.1, 5).hasResult, isFalse);
+    expect(estimateTandem(_h, 3, 5).hasResult, isTrue);
+  });
+
+  test('Niespójne duplikaty jednej pary nie zwracają losowego pierwszego prądu',
+      () {
+    final points = [
+      ..._h,
+      const TandemPoint(t1: 5, t2: 3, outsideA: 120, insideA: 88)
+    ];
+    for (final order in [points, points.reversed.toList()]) {
+      final result = estimateTandem(order, 3, 5);
+      expect(result.conflicting, isTrue);
+      expect(result.hasResult, isFalse);
+    }
+  });
+
+  test('Uszkodzony punkt nie może wygenerować NaN ani wyniku interpolacji', () {
+    final points = [
+      ..._h,
+      const TandemPoint(t1: 6, t2: 6, outsideA: double.nan, insideA: 100)
+    ];
+    expect(estimateTandem(points, 5.5, 5.5).hasResult, isFalse);
+  });
+
   group('estimateTandem (poziom, na styk)', () {
     test('dokładny wpis (bez względu na kolejność t1/t2)', () {
       final r = estimateTandem(_h, 5, 3);
@@ -67,7 +111,9 @@ void main() {
       expect(r.nonMonotonic, isTrue);
     });
 
-    test('5/5 ma t_eff punktu 3/5, ale mniej prądu niż 4/4 → ostrzeżenie, nie „dokładny”', () {
+    test(
+        '5/5 ma t_eff punktu 3/5, ale mniej prądu niż 4/4 → ostrzeżenie, nie „dokładny”',
+        () {
       final r = estimateTandem(_h, 5, 5);
       expect(r.status, isNot(TandemStatus.exact));
       expect(r.hasResult, isTrue);

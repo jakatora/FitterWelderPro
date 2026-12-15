@@ -1,4 +1,5 @@
 import '../widgets/workshop_app_bar.dart';
+import '../utils/clipboard_helper.dart';
 import 'package:flutter/material.dart';
 
 import '../database/tandem_tig_param_dao.dart';
@@ -27,6 +28,17 @@ class WelderTanksScreen extends StatefulWidget {
 
 class _WelderTanksScreenState extends State<WelderTanksScreen> with SingleTickerProviderStateMixin {
   late final TabController _tab;
+  TandemTigParam? _starter;
+  int _revision = 0;
+
+  void _usePoint(TandemTigParam p) {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _starter = p;
+      _revision++;
+    });
+    _tab.animateTo(0);
+  }
 
   String _tr(String pl, String en) => context.tr(pl: pl, en: en);
 
@@ -65,9 +77,9 @@ class _WelderTanksScreenState extends State<WelderTanksScreen> with SingleTicker
       ),
       body: WorkspaceBody(child: TabBarView(
         controller: _tab,
-        children: const [
-          _TandemTab(),
-          _ApprovedTab(),
+        children: [
+          _TandemTab(key: ValueKey(_revision), starter: _starter),
+          _ApprovedTab(onUse: _usePoint),
         ],
       )),
     );
@@ -75,7 +87,8 @@ class _WelderTanksScreenState extends State<WelderTanksScreen> with SingleTicker
 }
 
 class _TandemTab extends StatefulWidget {
-  const _TandemTab();
+  final TandemTigParam? starter;
+  const _TandemTab({super.key, required this.starter});
 
   @override
   State<_TandemTab> createState() => _TandemTabState();
@@ -93,6 +106,19 @@ class _TandemTabState extends State<_TandemTab> {
 
   final _t1Ctrl = TextEditingController(text: '3.0');
   final _t2Ctrl = TextEditingController(text: '3.0');
+
+  @override
+  void initState() {
+    super.initState();
+    final p = widget.starter;
+    if (p == null) return;
+    _position = p.position;
+    _jointType = p.jointType;
+    _t1Ctrl.text = _fmtMm(p.wallThicknessMm);
+    _t2Ctrl.text = _fmtMm(p.wallThickness2Mm ?? p.wallThicknessMm);
+    _gapCtrl.text = _fmtMm(p.gapMm ?? 0);
+    _land = p.landMm ?? 3;
+  }
 
   double _parseD(String s) => parseDecimal(s) ?? 0.0;
 
@@ -181,16 +207,13 @@ class _TandemTabState extends State<_TandemTab> {
                       ),
                       DropdownMenuItem(
                         value: 'BEVEL',
-                        child: Text(_tr('Fazowane (land)', 'Bevelled (land)')),
+                        child: Text(_tr('Fazowane', 'Bevelled (land)')),
                       ),
                     ],
                     onChanged: (v) => setState(() {
                       _jointType = v ?? 'BUTT';
                       if (_jointType == 'GAP' && _parseD(_gapCtrl.text) <= 0) {
-                        _gapCtrl.text = '3.0';
-                      }
-                      if (_jointType == 'BUTT') {
-                        _gapCtrl.text = '0.0';
+                        _gapCtrl.clear();
                       }
                     }),
                     decoration: InputDecoration(labelText: fieldLabel),
@@ -212,7 +235,7 @@ class _TandemTabState extends State<_TandemTab> {
                 if (_jointType == 'BEVEL') ...[
                   const SizedBox(height: 10),
                   FieldCaption(
-                    label: _tr('Land (mm)', 'Land (mm)'),
+                    label: _tr('Próg fazy (mm)', 'Root face (mm)'),
                     builder: (fieldLabel, _) => DropdownButtonFormField<double>(
                       isDense: !FieldCaption.expandedFor(context),
                       itemHeight: FieldCaption.expandedFor(context)
@@ -221,10 +244,9 @@ class _TandemTabState extends State<_TandemTab> {
                       key: ValueKey('tandem-land-$_land'),
                       initialValue: _land,
                       isExpanded: true,
-                      items: const [
-                        DropdownMenuItem(value: 1.0, child: Text('Land 1 mm')),
-                        DropdownMenuItem(value: 2.0, child: Text('Land 2 mm')),
-                        DropdownMenuItem(value: 3.0, child: Text('Land 3 mm')),
+                      items: [
+                        for (final value in <double>{1, 2, 3, _land})
+                          DropdownMenuItem(value: value, child: Text('${_fmtMm(value)} mm')),
                       ],
                       onChanged: (v) => setState(() => _land = v ?? 3.0),
                       decoration: InputDecoration(labelText: fieldLabel),
@@ -256,6 +278,11 @@ class _TandemTabState extends State<_TandemTab> {
       return _TandemResultCard(result: _TandemResult.none(message));
     }
     final land = _jointType == 'BEVEL' ? _land : null;
+    if (land != null && (land >= t1 || land >= t2)) {
+      return _TandemResultCard(result: _TandemResult.none(_tr(
+          'Próg fazy musi być mniejszy od grubości obu ścianek.',
+          'The root face must be smaller than both wall thicknesses.')));
+    }
     final effectiveGap = _jointType == 'BUTT' ? null : gap;
     final input = (t1, t2, _position, _jointType, land, effectiveGap);
     if (_lastInput != input) {
@@ -290,8 +317,17 @@ class _TandemTabState extends State<_TandemTab> {
           );
         }
         final estimate = snap.requireData;
+        final source = describeTandem(estimate);
+        final position = _position == 'VERTICAL' ? _tr('Pion', 'Vertical') : _tr('Poziom', 'Horizontal');
+        final joint = [
+          if (land != null) _tr('Faza · próg ${_fmtMm(land)} mm', 'Bevel · land ${_fmtMm(land)} mm'),
+          if (effectiveGap == null) _tr('Na styk', 'Butt joint')
+          else _tr('Szczelina ${_fmtMm(effectiveGap)} mm', 'Gap ${_fmtMm(effectiveGap)} mm'),
+        ].join(' · ');
+        final summary = '$position · ${_fmtPair(t1, t2)} · $joint';
         return _TandemResultCard(
-          result: _TandemResult(est: estimate, source: describeTandem(estimate)),
+          result: _TandemResult(est: estimate, source: source),
+          summary: summary,
         );
       },
     );
@@ -301,16 +337,13 @@ class _TandemTabState extends State<_TandemTab> {
 
   static String _fmtPair(double t1, double? t2) {
     final b = (t2 ?? t1);
-    // Locale-aware decimal: PL welders read "3,0" on calipers/drawings, EN keep ".".
-    final dec = AppLanguageController.isEnglish ? '.' : ',';
-    final a = t1.toStringAsFixed(1).replaceAll('.', dec);
-    if ((b - t1).abs() < 0.0001) return '$a/$a mm';
-    return '$a/${b.toStringAsFixed(1).replaceAll('.', dec)} mm';
+    return '${_fmtMm(t1)}/${_fmtMm(b)} mm';
   }
 
   static String _fmtMm(double v) {
     final dec = AppLanguageController.isEnglish ? '.' : ',';
-    return v.toStringAsFixed(1).replaceAll('.', dec);
+    final fixed = v.toStringAsFixed(1);
+    return (double.tryParse(fixed) == v ? fixed : v.toString()).replaceAll('.', dec);
   }
 
   static String _ptLine(TandemPoint p) =>
@@ -348,9 +381,13 @@ class _TandemTabState extends State<_TandemTab> {
           'No data for this thickness: t = max(t1, t2) = ${_fmtMm(e.effMm)} mm, while the starting points cover t = $range. The app does not extrapolate — set the current on a test piece and record it in the WPS.',
         ));
       case TandemStatus.noData:
+        if (e.conflicting) {
+          return _trStatic('Sprzeczne wpisy dla tej samej pary ścianek. Sprawdź WPS.',
+              'Conflicting records for the same wall pair. Check the WPS.');
+        }
         lines.add(_trStatic(
-          'Brak danych dla tej pozycji i złącza. Aplikacja nie zgaduje prądu — ustal go na próbce i wpisz do WPS.',
-          'No data for this position and joint. The app does not guess the current — set it on a test piece and record it in the WPS.',
+          'Brak danych dla tych ścianek i złącza. Porównaj wymiary, pozycję i szczelinę w zakładce „Startowe”.',
+          'No data for these walls and joint. Compare dimensions, position and gap in Starting points.',
         ));
     }
     if (e.hasResult && e.nonMonotonic) {
@@ -370,7 +407,8 @@ class _TandemTabState extends State<_TandemTab> {
 }
 
 class _ApprovedTab extends StatefulWidget {
-  const _ApprovedTab();
+  final ValueChanged<TandemTigParam> onUse;
+  const _ApprovedTab({required this.onUse});
 
   @override
   State<_ApprovedTab> createState() => _ApprovedTabState();
@@ -397,12 +435,22 @@ class _ApprovedTabState extends State<_ApprovedTab> {
         final items = snap.data ?? const <TandemTigParam>[];
         final query = _q.text.trim().toLowerCase();
         final normalizedQuery = query.replaceAll(',', '.');
+        final dims = RegExp(r'^([0-9.]+)\s*[/×x]\s*([0-9.]+)$')
+            .firstMatch(normalizedQuery);
         final filtered = items.where((p) {
+          if (dims != null) {
+            final a = parseDecimal(dims[1]);
+            final b = parseDecimal(dims[2]);
+            final w = p.wallThickness2Mm ?? p.wallThicknessMm;
+            return (a == p.wallThicknessMm && b == w) ||
+                (a == w && b == p.wallThicknessMm);
+          }
           if (query.isEmpty) return true;
           final landTxt = (p.landMm ?? 0).toStringAsFixed(0);
           final gapTxt = (p.gapMm ?? 0).toStringAsFixed(1);
-          final hay = '${_pos(p.position)} ${_jt(p)} ${p.position} ${p.jointType} land=$landTxt gap=$gapTxt ${p.wallThicknessMm} ${p.wallThickness2Mm ?? p.wallThicknessMm} ${p.outsideAmps} ${p.insideAmps} ${p.note ?? ''}'.toLowerCase();
-          return hay.replaceAll(',', '.').contains(normalizedQuery);
+          final hay = '${_pos(p.position)} ${_jt(p)} ${p.position} ${p.jointType} land=$landTxt gap=$gapTxt ${p.wallThicknessMm} ${p.wallThickness2Mm ?? p.wallThicknessMm} ${p.outsideAmps} ${p.insideAmps} ${_note(p)}'.toLowerCase();
+          final text = hay.replaceAll(',', '.');
+          return normalizedQuery.split(RegExp(r'\s+')).every(text.contains);
         }).toList();
 
         return ListView(
@@ -414,6 +462,10 @@ class _ApprovedTabState extends State<_ApprovedTab> {
                 controller: _q,
                 decoration: InputDecoration(
                   prefixIcon: const Icon(Icons.search),
+                  hintText: _tr('Np. 8,7 / 10', 'E.g. 8.7 / 10'),
+                  suffixIcon: query.isEmpty ? null : IconButton(
+                    tooltip: _tr('Wyczyść', 'Clear'), icon: const Icon(Icons.clear),
+                    onPressed: () => setState(_q.clear)),
                   labelText: fieldLabel,
                 ),
                 onChanged: (_) => setState(() {}),
@@ -473,13 +525,30 @@ class _ApprovedTabState extends State<_ApprovedTab> {
                   ),
                 ),
               ),
+            if (filtered.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(_tr('Dotknij pozycji, aby wczytać wymiary i złącze. Wiąże WPS.',
+                    'Tap a row to load the walls and joint. Follow the WPS.'),
+                    style: Theme.of(context).textTheme.bodySmall),
+              ),
             for (final p in filtered)
               Card(
                 child: ListTile(
-                  leading: const Icon(Icons.tune),
-                  title: Text('${_pos(p.position)} | ${_pair(p.wallThicknessMm, p.wallThickness2Mm)} | ${_jt(p)}'),
-                  subtitle: Text('${_tr('Zewn.', 'OUT')} ${p.outsideAmps.toStringAsFixed(0)} A | ${_tr('Wewn.', 'IN')} ${p.insideAmps.toStringAsFixed(0)} A${(p.note ?? '').trim().isNotEmpty ? "\n${p.note}" : ""}'),
-                  isThreeLine: true,
+                  key: ValueKey(p.id),
+                  onTap: () => widget.onUse(p),
+                  trailing: const Icon(Icons.chevron_right),
+                  title: Text('${_pos(p.position)} · ${_TandemTabState._fmtPair(p.wallThicknessMm, p.wallThickness2Mm)}'),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(_jt(p)),
+                      Text('${_tr('Zewn.', 'OUT')} ${p.outsideAmps.toStringAsFixed(0)} A  ·  ${_tr('Wewn.', 'IN')} ${p.insideAmps.toStringAsFixed(0)} A',
+                        style: TextStyle(color: Theme.of(context).colorScheme.primary,
+                            fontWeight: FontWeight.w700)),
+                      if (_note(p).isNotEmpty) Text(_note(p)),
+                    ],
+                  ),
                 ),
               ),
           ],
@@ -490,22 +559,32 @@ class _ApprovedTabState extends State<_ApprovedTab> {
 
   static String _pos(String p) => p == 'VERTICAL' ? (AppLanguageController.isEnglish ? 'Vertical' : 'Pion') : (AppLanguageController.isEnglish ? 'Horizontal' : 'Poziom');
 
-  static String _pair(double t1, double? t2) {
-    final b = (t2 ?? t1);
-    if ((b - t1).abs() < 0.0001) return '${t1.toStringAsFixed(1)}/${t1.toStringAsFixed(1)}';
-    return '${t1.toStringAsFixed(1)}/${b.toStringAsFixed(1)}';
+  static String _note(TandemTigParam p) {
+    final note = p.note?.trim() ?? '';
+    // Legacy seed notes repeat the numbers in Polish and incorrectly imply
+    // procedure approval. Keep the original data and custom notes intact.
+    if (p.id.startsWith('APPROVED_TANDEM_') && note.startsWith('Zatwierdzone:')) {
+      return '';
+    }
+    return note;
   }
 
-  static String _jt(TandemTigParam p) {
-    if (p.jointType == 'BEVEL') return '${AppLanguageController.isEnglish ? 'Bevel' : 'Faza'} land=${(p.landMm ?? 0).toStringAsFixed(0)}';
-    if (p.jointType == 'GAP') return AppLanguageController.isEnglish ? 'Gap' : 'Szczelina';
-    return AppLanguageController.isEnglish ? 'Butt joint' : 'Na styk';
+  String _jt(TandemTigParam p) {
+    final gap = _TandemTabState._fmtMm(p.gapMm ?? 0);
+    if (p.jointType == 'BEVEL') {
+      final land = _TandemTabState._fmtMm(p.landMm ?? 0);
+      return _tr('Faza · próg $land mm · szczelina $gap mm',
+          'Bevel · land $land mm · gap $gap mm');
+    }
+    if (p.jointType == 'GAP') return _tr('Szczelina $gap mm', 'Gap $gap mm');
+    return _tr('Na styk', 'Butt joint');
   }
 }
 
 class _TandemResultCard extends StatelessWidget {
   final _TandemResult result;
-  const _TandemResultCard({required this.result});
+  final String? summary;
+  const _TandemResultCard({required this.result, this.summary});
 
   void _showFormulaInfo(BuildContext context) {
     final isEn = AppLanguageController.isEnglish;
@@ -516,24 +595,20 @@ class _TandemResultCard extends StatelessWidget {
         content: SingleChildScrollView(
           child: Text(
             isEn
-                ? 'Tandem TIG (2 welders) on SS tanks. Units: amps [A], thickness [mm].\n\n'
-                    '1) Effective thickness: t = max(t1, t2).\n'
-                    '2) If a starting point matches exactly (position, joint, t1/t2, land, gap) -> its OUT/IN amps are used as-is.\n'
-                    '3) Otherwise -> linear interpolation by t between the two neighbouring starting points — ONLY inside the range of the data.\n'
-                    '4) Vertical without its own point -> Horizontal first, then scaled by the reference pair that exists in both positions (today 3/3 mm: V 70/40 A, H 140/72 A).\n'
-                    '5) Outside the data range, or with no data for the filter, there is NO number: set the current on a test piece and record it in the WPS.\n'
-                    '6) If the data show the current dropping as thickness grows, the result gets a warning.\n\n'
-                    'OUT = wire-fed outer torch (higher current). IN = inner torch without wire (lower current).\n'
-                    'These are starting values — the WPS is binding.'
-                : 'Tandem TIG (2 spawaczy) na zbiornikach SS. Jednostki: amper [A], grubość [mm].\n\n'
-                    '1) Grubość efektywna: t = max(t1, t2).\n'
-                    '2) Jeśli istnieje punkt startowy dokładnie pasujący (pozycja, złącze, t1/t2, land, szczelina) -> jego prądy OUT/IN używamy wprost.\n'
-                    '3) W przeciwnym razie -> interpolacja liniowa po t między dwoma sąsiednimi punktami — TYLKO w zakresie danych.\n'
-                    '4) Pion bez własnego punktu -> najpierw Poziom, potem skalowanie parą odniesienia obecną w obu pozycjach (dziś 3/3 mm: Pion 70/40 A, Poziom 140/72 A).\n'
-                    '5) Poza zakresem danych albo bez danych dla filtra NIE ma liczby: ustal prąd na próbce i wpisz go do WPS.\n'
-                    '6) Jeśli w danych prąd maleje przy rosnącej grubości, wynik dostaje ostrzeżenie.\n\n'
-                    'Zewn. = palnik zewnętrzny z drutem (większy prąd). Wewn. = palnik wewnętrzny bez drutu (mniejszy).\n'
-                    'To wartości startowe — wiąże WPS.',
+                ? 'The outer torch uses wire. The inner torch runs without wire.\n\n'
+                    'The calculator looks up the wall pair, position, joint, root face and gap. '
+                    'If no exact record exists, the thicker wall sets the reference. '
+                    'The app uses a matching thickness or interpolates between neighbours.\n\n'
+                    'A vertical estimate may use horizontal data scaled by a pair recorded in both positions. '
+                    'Check the source under the result.\n\n'
+                    'A dash means missing or inconsistent data. Follow the WPS.'
+                : 'Palnik zewnętrzny pracuje z drutem, a wewnętrzny bez drutu.\n\n'
+                    'Kalkulator sprawdza obie ścianki, pozycję, typ złącza, próg i szczelinę. '
+                    'Jeśli para nie występuje w tabeli, porównuje grubszą ściankę z wpisami '
+                    'i w razie potrzeby interpoluje między sąsiednimi punktami.\n\n'
+                    'Dla pionu może przeliczyć wynik poziomu na podstawie pary występującej w obu pozycjach. '
+                    'Sposób obliczenia znajdziesz pod wynikiem.\n\n'
+                    'Kreska oznacza brak lub niespójność danych. Wiąże WPS.',
           ),
         ),
         actions: [
@@ -551,7 +626,7 @@ class _TandemResultCard extends StatelessWidget {
     final e = result.est;
     final has = e != null && e.hasResult;
     final warn = e != null && e.hasResult && (e.nonMonotonic || e.conflicting);
-    final alert = (e != null && !has) || warn;
+    final alert = !has || warn;
     final scheme = Theme.of(context).colorScheme;
     return Card(
       child: Padding(
@@ -574,6 +649,11 @@ class _TandemResultCard extends StatelessWidget {
                 ),
               ],
             ),
+            if (summary != null)
+              Padding(
+                padding: const EdgeInsets.only(right: 8, bottom: 10),
+                child: Text(summary!, style: Theme.of(context).textTheme.bodyMedium),
+              ),
             Padding(
               padding: const EdgeInsets.only(right: 8),
               child: FieldPair(
@@ -598,6 +678,7 @@ class _TandemResultCard extends StatelessWidget {
               child: Text(
                 result.source,
                 style: TextStyle(
+                  fontFamilyFallback: const ['Segoe UI', 'Noto Sans'],
                   color: alert ? scheme.error : null,
                   fontWeight: alert ? FontWeight.w600 : null,
                 ),
@@ -608,12 +689,32 @@ class _TandemResultCard extends StatelessWidget {
               padding: const EdgeInsets.only(right: 8),
               child: Text(
                 context.tr(
-                  pl: 'Wartości startowe z danych użytkownika, nie kwalifikacja. Wiąże WPS — sprawdź na próbce.',
-                  en: 'Starting values from user data, not a qualification. The WPS is binding — check on a test piece.',
+                  pl: 'Wartości startowe do próby. Wiąże WPS.',
+                  en: 'Starting values for a test piece. Follow the WPS.',
                 ),
                 style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
               ),
             ),
+            if (has && summary != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 10, right: 8),
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    final outside = e.outsideA!.toStringAsFixed(0);
+                    final inside = e.insideA!.toStringAsFixed(0);
+                    copyToClipboard(context, [
+                      context.tr(pl: 'Tandem TIG · stal nierdzewna · próba · wiąże WPS',
+                          en: 'Tandem TIG · stainless steel · trial · follow the WPS'),
+                      summary!,
+                      context.tr(pl: 'Zewnętrzny z drutem $outside A · Wewnętrzny bez drutu $inside A',
+                          en: 'Outside with wire $outside A · Inside without wire $inside A'),
+                      result.source,
+                    ].join('\n'));
+                  },
+                  icon: const Icon(Icons.copy_outlined),
+                  label: Text(context.tr(pl: 'Kopiuj wynik', en: 'Copy result')),
+                ),
+              ),
           ],
         ),
       ),

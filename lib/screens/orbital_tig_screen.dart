@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 
 import '../i18n/app_language.dart';
 import '../services/orbital_tig.dart';
-import '../theme/app_theme.dart' show kTextMut;
 import '../utils/clipboard_helper.dart';
 import '../widgets/help_button.dart';
 import '../widgets/number_field.dart';
@@ -14,40 +13,38 @@ import '../widgets/workspace_body.dart';
 import '../widgets/field_pair.dart';
 import '../widgets/field_caption.dart';
 
-const _kCard   = Color(0xFFFFFFFF);
-const _kBorder = Color(0xFFD8E3DD);
-const _kOrange = Color(0xFF09695E);
-const _kBlue   = Color(0xFF316781);
-const _kGreen  = Color(0xFF256949);
-const _kRed    = Color(0xFFA63535);
-const _kSec    = Color(0xFF41594F);
-const _kMuted  = kTextMut; // token motywu (kontrast ≥ 4,5:1)
+const _symbols = ['Segoe UI', 'Noto Sans', 'Arial Unicode MS'];
 
-// P1-14: in-screen Help content — wired into AppBar via HelpButton so the
-// welder can glance at what the calc actually estimates (Cunningham band per
-// level, autogenous thin-wall assumption) without leaving the screen.
+/// Fixed minimum number of decimals without changing the entered dimensions.
+String _number(double value, [int digits = 0]) {
+  final fixed = value.toStringAsFixed(digits);
+  return double.tryParse(fixed) == value ? fixed : value.toString();
+}
+
+typedef _Run = ({double od, double wall, double volts, OrbitalEstimate estimate});
+
 final _kHelpOrbital = ScreenHelp(
   titlePl: 'Orbital TIG — parametry startowe',
   titleEn: 'Orbital TIG — starting parameters',
   bodyPl:
-      'Szacuje prąd na 4 poziomach orbity (płasko, w dół, w górę, pułapowo), '
+      'Szacuje prąd w czterech kolejnych sektorach, '
       'prędkość obrotu, czas spoiny i energię liniową dla cienkościennej rury '
       'spawanej autogenicznie (bez drutu). Wartości startowe — produkcja zawsze wg WPS.',
   bodyEn:
-      'Estimates current at 4 orbital levels (flat, down, up, overhead), '
+      'Estimates current in four successive sectors, '
       'travel speed, weld time and heat input for thin-wall autogenous tube '
       '(no filler). Starting values — production parameters always per the WPS.',
   stepsPl: [
     HelpStep('OD', 'Średnica zewnętrzna rury w mm (np. 25.4).'),
     HelpStep('t', 'Grubość ścianki w mm (np. 1.65). Musi być < OD/2.'),
     HelpStep('V', 'Napięcie łuku 6–20 V (typowo 8–12 V dla 316L).'),
-    HelpStep('OK', 'Przed zajarzeniem: przedmuch gazem, O₂ < 50 ppm, fit-up ≈ 0.'),
+    HelpStep('OK', 'Sprawdź przygotowanie złącza i graniczny poziom tlenu w WPS.'),
   ],
   stepsEn: [
     HelpStep('OD', 'Tube outside diameter in mm (e.g. 25.4).'),
     HelpStep('t', 'Wall thickness in mm (e.g. 1.65). Must be < OD/2.'),
     HelpStep('V', 'Arc voltage 6–20 V (typically 8–12 V for 316L).'),
-    HelpStep('OK', 'Before arc start: gas purge, O₂ < 50 ppm, fit-up ≈ 0.'),
+    HelpStep('OK', 'Check joint preparation and the oxygen limit in the WPS.'),
   ],
 );
 
@@ -70,7 +67,7 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen> {
   // avoid adding rows the welder must tap through in gloves.
   final _trace = TextEditingController();
 
-  OrbitalEstimate? _est;
+  _Run? _run;
   String? _error;
   // P1-30: per-field error surfacing — keeps the cross-field banner free for the
   // real-vs-impossible (wall > OD/2) error while parse / range complaints show
@@ -102,6 +99,11 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen> {
   // fires _calc.
   void _scheduleCalc() {
     _debounce?.cancel();
+    // A previous report must not be copied with new dimensions.
+    setState(() {
+      _run = null;
+      _error = _odError = _wallError = _voltsError = null;
+    });
     _debounce = Timer(const Duration(milliseconds: 150), _calc);
   }
 
@@ -109,7 +111,7 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen> {
     if (!mounted) return;
     setState(() {
       _error = null;
-      _est = null;
+      _run = null;
       _odError = null;
       _wallError = null;
       _voltsError = null;
@@ -189,15 +191,20 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen> {
       }
       // P1-19: cross-field "wall > OD/2" only fires when BOTH fields are
       // settled and non-empty (guarded above). No more mid-typing flash.
-      if (wall > od / 2) {
+      if (wall >= od / 2) {
         _error = context.tr(
-            pl: 'Ścianka nie może być większa niż połowa OD',
-            en: 'Wall cannot exceed half the OD');
+            pl: 'Ścianka musi być mniejsza niż połowa OD',
+            en: 'Wall must be less than half the OD');
         return;
       }
       // Model range: autogenous thin-wall tube. Outside it — a message, not
       // an extrapolated number (168 × 6 mm gave 308 A, 273 × 10 mm 513 A).
       switch (checkOrbitalRange(odMm: od, wallMm: wall)) {
+        case OrbitalRange.invalidGeometry:
+        case OrbitalRange.belowResolution:
+          _error = context.tr(pl: 'Wymiary poza zakresem kalkulatora. Sprawdź wartości w mm.',
+              en: 'Dimensions outside calculator range. Check the values in mm.');
+          return;
         case OrbitalRange.wallTooThick:
           _error = context.tr(
               pl: 'Ścianka > ${kOrbitalMaxWallMm.toStringAsFixed(0)} mm — poza zakresem '
@@ -219,7 +226,8 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen> {
         case OrbitalRange.ok:
           break;
       }
-      _est = estimateOrbital(odMm: od, wallMm: wall, arcVolts: v);
+      _run = (od: od, wall: wall, volts: v,
+          estimate: estimateOrbital(odMm: od, wallMm: wall, arcVolts: v));
     });
   }
 
@@ -229,23 +237,26 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen> {
   // default (10 V) so the next calc still has a sane fallback.
   void _clearAll() {
     _debounce?.cancel();
+    FocusScope.of(context).unfocus();
     _od.clear();
     _wall.clear();
     _trace.clear();
     _volts.text = '10';
     setState(() {
-      _est = null;
+      _run = null;
       _error = null;
       _odError = null;
       _wallError = null;
       _voltsError = null;
     });
-    debugPrint('[orbital] cleared inputs');
+
   }
 
   @override
   Widget build(BuildContext context) {
-    final e = _est;
+    final run = _run;
+    final e = run?.estimate;
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: workshopAppBar(context,
         title: Text(context.tr(
@@ -271,16 +282,16 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen> {
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: _kOrange.withValues(alpha: 0.08),
+              color: colors.primary.withValues(alpha: 0.08),
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: _kOrange.withValues(alpha: 0.3)),
+              border: Border.all(color: colors.primary.withValues(alpha: 0.3)),
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const ExcludeSemantics(
+                ExcludeSemantics(
                   child: Icon(Icons.warning_amber_rounded,
-                      color: _kOrange, size: 18),
+                      color: colors.primary, size: 18),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -288,12 +299,12 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen> {
                     label: context.tr(pl: 'Ostrzeżenie', en: 'Warning'),
                     child: Text(
                       context.tr(
-                        pl: 'Wartości STARTOWE do ustawienia kuponu próbnego. '
+                        pl: 'Wartości startowe do próby. '
                             'Parametry produkcyjne zawsze wg WPS i zatwierdzonej spoiny próbnej.',
-                        en: 'STARTING values for setting up a test coupon. '
+                        en: 'Starting values for a test coupon. '
                             'Production parameters always per the WPS and a qualified test weld.',
                       ),
-                      style: const TextStyle(color: _kSec, fontSize: 12, height: 1.4),
+                      style: TextStyle(color: colors.onSurface, fontSize: 12, height: 1.4),
                     ),
                   ),
                 ),
@@ -301,33 +312,28 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen> {
             ),
           ),
           const SizedBox(height: 10),
-          // P1-15: pin BHP / purge / O₂ / fit-up checklist ABOVE the inputs
-          // — these are GO/NO-GO safety prerequisites that have to be true
-          // BEFORE the welder reads the suggested current. Showing them only
-          // after the result card is computed (the prior layout) buried them
-          // exactly when they were most safety-critical.
+          // Joint checks stay ahead of the inputs.
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: _kCard,
+              color: colors.surface,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: _kBorder),
+              border: Border.all(color: colors.outlineVariant),
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(Icons.tips_and_updates_outlined,
-                    color: _kGreen, size: 18),
+                Icon(Icons.tips_and_updates_outlined,
+                    color: colors.primary, size: 18),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     context.tr(
-                      pl: 'Sprawdź: przedmuchanie gazem formującym przed zajarzeniem, '
-                          'O₂ < 50 ppm, szczelina fit-up ≈ 0, elektroda zaostrzona i czysta.',
-                      en: 'Check: backing-gas purge before arc start, O₂ < 50 ppm, '
-                          'fit-up gap ≈ 0, electrode ground sharp and clean.',
+                      pl: 'Sprawdź przygotowanie złącza, elektrodę i przedmuch. Porównaj pomiar O₂ z limitem w WPS lub specyfikacji.',
+                      en: 'Check fit-up, electrode and purge. Compare the measured O₂ with the WPS or project limit.',
                     ),
-                    style: const TextStyle(color: _kSec, fontSize: 12, height: 1.4),
+                    style: TextStyle(color: colors.onSurface, fontFamilyFallback: _symbols,
+                        fontSize: 13, height: 1.4),
                   ),
                 ),
               ],
@@ -354,7 +360,7 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen> {
           _field(
             _volts,
             context.tr(pl: 'Napięcie łuku (V)', en: 'Arc voltage (V)'),
-            hint: '8–12',
+            hint: '10',
             errorText: _voltsError,
           ),
           const SizedBox(height: 10),
@@ -364,6 +370,7 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen> {
               en: 'Welder stamp / WPS (opt.)',
             ),
             builder: (fieldLabel, _) => TextField(
+              key: const ValueKey('orb-trace'),
               controller: _trace,
               textCapitalization: TextCapitalization.characters,
               // P1-13: cap stamp/WPS at 40 chars and deny newlines so the line
@@ -375,7 +382,7 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen> {
               decoration: InputDecoration(
                 labelText: fieldLabel,
                 hintText: context.tr(pl: 'QA-12 · WPS-04', en: 'QA-12 · WPS-04'),
-                hintStyle: const TextStyle(color: _kMuted),
+                hintStyle: TextStyle(color: colors.onSurfaceVariant),
                 counterText: '',
               ),
             ),
@@ -383,9 +390,9 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen> {
           const SizedBox(height: 8),
           Text(
             context.tr(
-                pl: 'Spawanie autogeniczne (bez drutu) — typowe dla cienkościennej rury 316L.',
-                en: 'Autogenous welding (no filler) — typical for thin-wall 316L tube.'),
-            style: const TextStyle(color: _kMuted, fontSize: 11),
+                pl: 'TIG bez drutu · rura ze stali austenitycznej do 3 mm ścianki. Puste pole napięcia oznacza 10 V.',
+                en: 'Autogenous TIG · austenitic stainless tube with wall up to 3 mm. Blank voltage defaults to 10 V.'),
+            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 11),
           ),
           const SizedBox(height: 16),
 
@@ -393,17 +400,20 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
-                color: _kRed.withValues(alpha: 0.1),
+                color: colors.error.withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: _kRed.withValues(alpha: 0.3)),
+                border: Border.all(color: colors.error.withValues(alpha: 0.3)),
               ),
               child: Text(_error!,
-                  style: const TextStyle(color: _kRed, fontSize: 13)),
+                  style: TextStyle(color: colors.error, fontSize: 13)),
             ),
 
-          if (e != null) ...[
+          if (run != null && e != null) ...[
+            Text('Ø${_number(run.od, 1)} × ${_number(run.wall, 2)} mm  ·  ${_number(run.volts)} V',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
             _ResultCard(
-              title: context.tr(pl: 'Prąd wg poziomu orbity', en: 'Current per orbital level'),
+              title: context.tr(pl: 'Prąd w sektorach', en: 'Sector currents'),
               children: [
                 // Levels compensate the tube heating up during the orbit;
                 // which position each sector covers depends on the start
@@ -416,9 +426,9 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen> {
                   padding: const EdgeInsets.only(top: 4),
                   child: Text(
                     context.tr(
-                        pl: 'Poziomy kompensują nagrzewanie rury w trakcie obrotu; które pozycje obejmuje sektor, zależy od punktu startu.',
-                        en: 'Levels compensate the tube heating up during the orbit; which positions a sector covers depends on the start point.'),
-                    style: const TextStyle(color: _kMuted, fontSize: 11),
+                        pl: 'Położenie sektorów zależy od punktu startu i programu głowicy.',
+                        en: 'Sector positions depend on the start point and the weld head program.'),
+                    style: TextStyle(color: colors.onSurfaceVariant, fontSize: 11),
                   ),
                 ),
               ],
@@ -431,8 +441,11 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen> {
                     label: context.tr(pl: 'Obwód spoiny', en: 'Weld circumference'),
                     value: '${e.circumferenceMm.toStringAsFixed(1)} mm'),
                 _DataRow(
-                    label: context.tr(pl: 'Prędkość obrotu', en: 'Travel speed'),
-                    value: '${e.travelSpeedMmMin.toStringAsFixed(0)} mm/min'),
+                    label: context.tr(pl: 'Prędkość liniowa', en: 'Travel speed'),
+                    value: '${_speed(e)} mm/min'),
+                _DataRow(
+                    label: context.tr(pl: 'Obroty głowicy', en: 'Rotation speed'),
+                    value: '${e.rotationRpm.toStringAsFixed(3)} rpm'),
                 _DataRow(
                     label: context.tr(pl: 'Czas spoiny (1 obrót)', en: 'Weld time (1 rev)'),
                     value: '${e.weldTimeSec.toStringAsFixed(1)} s',
@@ -440,6 +453,14 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen> {
                 _DataRow(
                     label: context.tr(pl: 'Liczba przejść', en: 'Passes'),
                     value: '${e.passes}'),
+                if (e.passes > 1)
+                  _DataRow(
+                    label: context.tr(pl: 'Łącznie · ${e.passes} obroty', en: 'Total · ${e.passes} revolutions'),
+                    value: '${e.totalTravelSec.toStringAsFixed(1)} s',
+                    primary: true),
+                Text(_assumptions(context), style: TextStyle(
+                    color: colors.onSurfaceVariant, fontSize: 12, fontFamilyFallback: _symbols)),
+                const Divider(height: 20),
                 _DataRow(
                     label: context.tr(
                         pl: 'Energia liniowa (orient.) — EN 1011-1, η 0,6',
@@ -460,52 +481,18 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen> {
               width: double.infinity,
               child: OutlinedButton.icon(
                 onPressed: () async {
-                  final od = _p(_od.text);
-                  final wall = _p(_wall.text);
-                  final v = _p(_volts.text) ?? 10;
-                  final header = context.tr(
-                      pl: 'Orbital TIG — OD ${od?.toStringAsFixed(1)} x t ${wall?.toStringAsFixed(2)} mm, U=${v.toStringAsFixed(0)} V',
-                      en: 'Orbital TIG — OD ${od?.toStringAsFixed(1)} x t ${wall?.toStringAsFixed(2)} mm, U=${v.toStringAsFixed(0)} V');
-                  final lvl = context.tr(
-                      pl: 'L1 ${e.levelCurrentA[0].toStringAsFixed(0)}A · L2 ${e.levelCurrentA[1].toStringAsFixed(0)}A · L3 ${e.levelCurrentA[2].toStringAsFixed(0)}A · L4 ${e.levelCurrentA[3].toStringAsFixed(0)}A',
-                      en: 'L1 ${e.levelCurrentA[0].toStringAsFixed(0)}A · L2 ${e.levelCurrentA[1].toStringAsFixed(0)}A · L3 ${e.levelCurrentA[2].toStringAsFixed(0)}A · L4 ${e.levelCurrentA[3].toStringAsFixed(0)}A');
-                  final geo = context.tr(
-                      pl: 'Obwód ${e.circumferenceMm.toStringAsFixed(1)} mm · v=${e.travelSpeedMmMin.toStringAsFixed(0)} mm/min · t=${e.weldTimeSec.toStringAsFixed(1)} s · ${e.passes} przejścia · Q=${e.heatInputKJmm.toStringAsFixed(2)} kJ/mm',
-                      en: 'Circ ${e.circumferenceMm.toStringAsFixed(1)} mm · v=${e.travelSpeedMmMin.toStringAsFixed(0)} mm/min · t=${e.weldTimeSec.toStringAsFixed(1)} s · ${e.passes} passes · Q=${e.heatInputKJmm.toStringAsFixed(2)} kJ/mm');
-                  final trace = _trace.text.trim();
-                  final traceLine = trace.isEmpty
-                      ? ''
-                      : '\n${context.tr(pl: 'Stempel/WPS', en: 'Stamp/WPS')}: $trace';
-                  // Guard the platform-channel clipboard call: on some devices
-                  // (locked screens, restricted profiles) Clipboard.setData can
-                  // throw and would otherwise surface as an unhandled async
-                  // error in the gesture handler.
-                  try {
-                    await copyToClipboard(
-                      context,
-                      '$header\n$lvl\n$geo$traceLine',
-                      label: context.tr(pl: 'Parametry', en: 'Parameters'),
-                    );
-                  } catch (_) {
-                    if (!context.mounted) return;
-                    ScaffoldMessenger.of(context)
-                      ..hideCurrentSnackBar()
-                      ..showSnackBar(SnackBar(
-                        content: Text(context.tr(
-                            pl: 'Nie udało się skopiować do schowka',
-                            en: 'Could not copy to clipboard')),
-                        duration: const Duration(milliseconds: 1400),
-                      ));
-                  }
+                  if (_run != run) return;
+                  await copyToClipboard(context, _report(context, run),
+                      label: context.tr(pl: 'Parametry', en: 'Parameters'));
                 },
                 icon: const Icon(Icons.copy_all_outlined, size: 18),
                 label: Text(context.tr(
                     pl: 'Kopiuj wszystkie parametry',
                     en: 'Copy all parameters')),
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: _kBlue,
-                  side: BorderSide(color: _kBlue.withValues(alpha: 0.4)),
-                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  foregroundColor: colors.primary,
+                  side: BorderSide(color: colors.primary.withValues(alpha: 0.4)),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 ),
               ),
             ),
@@ -515,11 +502,42 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen> {
     );
   }
 
+  String _speed(OrbitalEstimate e) =>
+      double.parse(e.travelSpeedMmMin.toStringAsPrecision(12)).toString();
+
+  String _assumptions(BuildContext context) => context.tr(
+      pl: 'Czas przy stałej prędkości, bez zakładki, ramp i gazu. Energia dla prądu bazowego przed zaokrągleniem, nie średnia z całego obrotu.',
+      en: 'Constant speed, excluding overlap, ramps and gas times. Energy uses the unrounded base current, not the average over the orbit.');
+
+  String _report(BuildContext context, _Run run) {
+    final e = run.estimate;
+    final trace = _trace.text.trim();
+    String tr(String pl, String en) => context.tr(pl: pl, en: en);
+    return [
+      tr('Orbital TIG · szacunek do próby · wiąże WPS',
+          'Orbital TIG · test estimate · follow the WPS'),
+      'OD ${_number(run.od, 1)} × t ${_number(run.wall, 2)} mm · U=${_number(run.volts)} V',
+      [for (var i = 0; i < e.levelCurrentA.length; i++)
+        'L${i + 1} ${e.levelCurrentA[i].toStringAsFixed(0)} A'].join(' · '),
+      '${tr('Obwód', 'Circumference')} ${e.circumferenceMm.toStringAsFixed(1)} mm · '
+          '${_speed(e)} mm/min · ${e.rotationRpm.toStringAsFixed(3)} rpm',
+      '${tr('Jeden obrót', 'One revolution')} ${e.weldTimeSec.toStringAsFixed(1)} s · '
+          '${tr('Liczba przejść', 'Passes')} ${e.passes}',
+      if (e.passes > 1) '${tr('Łącznie', 'Total')} ${e.totalTravelSec.toStringAsFixed(1)} s',
+      '${tr('Energia liniowa', 'Heat input')} (η=0.6) ${e.heatInputKJmm.toStringAsFixed(2)} kJ/mm',
+      '${tr('Energia łuku', 'Arc energy')} ${e.arcEnergyKJmm.toStringAsFixed(2)} kJ/mm',
+      _assumptions(context),
+      if (trace.isNotEmpty) '${tr('Stempel/WPS', 'Stamp/WPS')} · $trace',
+    ].join('\n');
+  }
+
   Widget _field(TextEditingController c, String label,
       {String? hint, String? errorText}) {
+    final colors = Theme.of(context).colorScheme;
     return FieldCaption(
       label: label,
       builder: (fieldLabel, _) => TextField(
+        key: ValueKey(c == _od ? 'orb-od' : c == _wall ? 'orb-wall' : 'orb-volts'),
         controller: c,
         keyboardType: numberKeyboard(),
         // P1-30: only digits + decimal separator allowed — no minus sign, so the
@@ -532,11 +550,12 @@ class _OrbitalTigScreenState extends State<OrbitalTigScreen> {
           hintText: hint == null
               ? null
               : context.tr(pl: 'np. $hint', en: 'e.g. $hint'),
-          hintStyle: const TextStyle(color: _kMuted),
+          hintStyle: TextStyle(color: colors.onSurfaceVariant),
           // P1-30: per-field error surfaced inline (parse failure / out-of-band
           // / negative) so the welder sees WHICH field is the problem without
           // hunting through a single cross-field banner.
           errorText: errorText,
+          errorMaxLines: 4,
         ),
         // P1-19: debounced — coalesces a burst of digits into a single calc on
         // the trailing edge so the wall>OD/2 banner can't flash mid-typing.
@@ -552,22 +571,23 @@ class _ResultCard extends StatelessWidget {
   const _ResultCard({required this.title, required this.children});
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: _kCard,
+        color: colors.surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _kBorder),
+        border: Border.all(color: colors.outlineVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(title.toUpperCase(),
-              style: const TextStyle(
-                  color: _kMuted,
-                  fontSize: 10,
+          Text(title,
+              style: TextStyle(
+                  color: colors.onSurfaceVariant,
+                  fontSize: 15,
                   fontWeight: FontWeight.w800,
-                  letterSpacing: 1)),
+                  letterSpacing: .1)),
           const SizedBox(height: 8),
           ...children,
         ],
@@ -583,33 +603,34 @@ class _LevelRow extends StatelessWidget {
   const _LevelRow({required this.level, required this.name, required this.amps});
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         children: [
           Container(
-            width: 22,
-            height: 22,
+            constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+            padding: const EdgeInsets.symmetric(horizontal: 4),
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: _kBlue.withValues(alpha: 0.15),
+              color: colors.primary.withValues(alpha: 0.15),
               borderRadius: BorderRadius.circular(6),
             ),
             child: Text('$level',
-                style: const TextStyle(
-                    color: _kBlue, fontSize: 12, fontWeight: FontWeight.w800)),
+                style: TextStyle(
+                    color: colors.primary, fontSize: 12, fontWeight: FontWeight.w800)),
           ),
           const SizedBox(width: 10),
           Expanded(
             child: Text(name,
-                style: const TextStyle(color: _kSec, fontSize: 13)),
+                style: TextStyle(color: colors.onSurface, fontSize: 13)),
           ),
           CopyOnLongPress(
             value: amps.toStringAsFixed(0),
             label: 'L$level',
             child: Text('${amps.toStringAsFixed(0)} A',
-                style: const TextStyle(
-                    color: _kOrange,
+                style: TextStyle(
+                    color: colors.primary,
                     fontSize: 16,
                     fontWeight: FontWeight.w800)),
           ),
@@ -626,26 +647,24 @@ class _DataRow extends StatelessWidget {
   const _DataRow({required this.label, required this.value, this.primary = false});
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Expanded(
-            child: Text(label,
-                style: const TextStyle(color: _kSec, fontSize: 13)),
-          ),
-          CopyOnLongPress(
-            value: value,
-            label: label,
-            child: Text(value,
-                style: TextStyle(
-                    color: primary ? _kOrange : const Color(0xFF203039),
-                    fontSize: primary ? 18 : 14,
-                    fontWeight: FontWeight.w800)),
-          ),
-        ],
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: LayoutBuilder(builder: (context, box) {
+        final name = Text(label, style: TextStyle(color: colors.onSurfaceVariant,
+            fontSize: 13, fontFamilyFallback: _symbols));
+        final reading = CopyOnLongPress(
+          value: value,
+          label: label,
+          child: Text(value, style: TextStyle(
+              color: primary ? colors.primary : colors.onSurface,
+              fontSize: primary ? 18 : 14, fontWeight: FontWeight.w800)),
+        );
+        if (box.maxWidth < 300 * MediaQuery.textScalerOf(context).scale(14) / 14) {
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [name, reading]);
+        }
+        return Row(children: [Expanded(child: name), const SizedBox(width: 10), reading]);
+      }),
     );
   }
 }

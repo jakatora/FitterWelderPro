@@ -35,21 +35,87 @@ Future<void> _pump(WidgetTester tester) async {
 }
 
 Future<void> _setWalls(WidgetTester tester, String t1, String t2) async {
-  await tester.enterText(find.widgetWithText(TextField, 'Ścianka 1 (t1) [mm]'), t1);
-  await tester.enterText(find.widgetWithText(TextField, 'Ścianka 2 (t2) [mm]'), t2);
+  await tester.enterText(
+      find.widgetWithText(TextField, 'Ścianka 1 (t1) [mm]'), t1);
+  await tester.enterText(
+      find.widgetWithText(TextField, 'Ścianka 2 (t2) [mm]'), t2);
   await _settle(tester);
 }
 
 void expectCurrents(String outside, String inside) {
-  expect(find.descendant(of: find.byKey(const ValueKey('tandem-out')),
-      matching: find.text(outside)), findsOneWidget);
-  expect(find.descendant(of: find.byKey(const ValueKey('tandem-in')),
-      matching: find.text(inside)), findsOneWidget);
+  expect(
+      find.descendant(
+          of: find.byKey(const ValueKey('tandem-out')),
+          matching: find.text(outside)),
+      findsOneWidget);
+  expect(
+      find.descendant(
+          of: find.byKey(const ValueKey('tandem-in')),
+          matching: find.text(inside)),
+      findsOneWidget);
+}
+
+Future<void> _selectPoint(WidgetTester tester, String query) async {
+  await tester.tap(find.text('Startowe'));
+  await _settle(tester);
+  await tester.enterText(find.byType(TextField).first, query);
+  await _settle(tester);
+  expect(find.byType(ListTile), findsOneWidget);
+  expect(find.textContaining('Zatwierdzone:'), findsNothing);
+  await tester.tap(find.byType(ListTile));
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 80));
+    await flushTestDatabase(tester);
+  }
+  await _settle(tester);
 }
 
 void main() {
   useTestDatabase();
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets(
+      'Punkt fazowany ładuje odwróconą parę, próg i szczelinę. Zmiana szczeliny unieważnia wynik',
+      (tester) async {
+    await _pump(tester);
+    await _selectPoint(tester, '10 × 8,7');
+    expect(find.text('8,7'), findsOneWidget);
+    expect(find.text('10,0'), findsOneWidget);
+    expect(find.text('3,0 mm'), findsOneWidget);
+    expectCurrents('175 A', '105 A');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Szczelina [mm]'), '3,1');
+    await _settle(tester);
+    expectCurrents('—', '—');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Szczelina [mm]'), '3');
+    await _setWalls(tester, '3', '10');
+    expectCurrents('—', '—');
+    expect(find.textContaining('Próg fazy musi'), findsOneWidget);
+  });
+
+  testWidgets('Pozycja i prądy pionu z wyszukiwarki wracają do formularza',
+      (tester) async {
+    await _pump(tester);
+    await _selectPoint(tester, 'pion 70');
+    expectCurrents('70 A', '40 A');
+    await _setWalls(tester, '3,0001', '3,0001');
+    expect(find.textContaining('Pion:'), findsOneWidget);
+    await _setWalls(tester, '1', '5');
+    expectCurrents('—', '—');
+  });
+
+  testWidgets('Wybór szczeliny nie wstawia za użytkownika trzech milimetrów',
+      (tester) async {
+    await _pump(tester);
+    await tester.tap(find.text('Na styk (bez szczeliny)'));
+    await _settle(tester);
+    await tester.tap(find.text('Na szczelinę').last);
+    await _settle(tester);
+    expect(find.text('Podaj szczelinę większą od zera.'), findsOneWidget);
+    expect(find.text('Kopiuj wynik'), findsNothing);
+    expectCurrents('—', '—');
+  });
 
   testWidgets('3/3 → punkt startowy 140/72 A i zdanie o WPS', (tester) async {
     await _pump(tester);

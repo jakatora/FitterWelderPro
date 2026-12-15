@@ -3,6 +3,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:cut_list_app/services/orbital_tig.dart';
 
 void main() {
+  test('Obroty i czas łączny dla dwóch przejść', () {
+    final e = estimateOrbital(odMm: 50.85, wallMm: 2.75, arcVolts: 10.55);
+    expect(e.travelSpeedMmMin, closeTo(80.5, 1e-10));
+    expect(e.rotationRpm * e.weldTimeSec, closeTo(60, 1e-10));
+    expect(e.totalTravelSec, closeTo(238.14, 0.02));
+  });
+
+  test('Pręt pełny, przekroczona średnica i zbyt mały prąd są poza modelem',
+      () {
+    for (final v in [4.0, 3.9, double.nan, double.infinity, 1000.1]) {
+      expect(
+          checkOrbitalRange(odMm: v, wallMm: 2), OrbitalRange.invalidGeometry);
+    }
+    expect(checkOrbitalRange(odMm: 0.2, wallMm: 0.001),
+        OrbitalRange.belowResolution);
+    expect(() => estimateOrbital(odMm: 6, wallMm: 3), throwsArgumentError);
+    expect(() => estimateOrbital(odMm: 13, wallMm: 1, arcVolts: double.nan),
+        throwsArgumentError);
+  });
+
   group('estimateOrbital', () {
     test('circumference is π·OD', () {
       final e = estimateOrbital(odMm: 50.8, wallMm: 1.65);
@@ -69,8 +89,8 @@ void main() {
     test('ścianka > 3 mm poza zakresem', () {
       expect(checkOrbitalRange(odMm: 168.3, wallMm: 6.0),
           OrbitalRange.wallTooThick);
-      expect(checkOrbitalRange(odMm: 273, wallMm: 10),
-          OrbitalRange.wallTooThick);
+      expect(
+          checkOrbitalRange(odMm: 273, wallMm: 10), OrbitalRange.wallTooThick);
     });
     test('prąd > 200 A poza zakresem (duże OD)', () {
       // 48·3 + 0,12·500 = 204 A
