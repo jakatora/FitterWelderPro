@@ -34,9 +34,9 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:vibration/vibration.dart';
-import 'package:wakelock_plus/wakelock_plus.dart';
-
 import 'package:flutter_tts/flutter_tts.dart';
+
+import 'screen_awake.dart';
 import '../i18n/app_language.dart';
 
 enum WeldTimerMode {
@@ -641,6 +641,9 @@ class WeldTimerService extends ChangeNotifier with WidgetsBindingObserver {
 /// Platforma: `vibration`, `SystemSound`, `flutter_tts`, `wakelock_plus`,
 /// `flutter_local_notifications`.
 class SystemWeldTimerEffects implements WeldTimerEffects {
+  SystemWeldTimerEffects({ScreenAwake? screen}) : _screen = screen;
+
+  final ScreenAwake? _screen;
   FlutterTts? _speech;
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
@@ -675,15 +678,7 @@ class SystemWeldTimerEffects implements WeldTimerEffects {
 
   @override
   Future<void> setKeepScreenOn(bool on) async {
-    try {
-      if (on) {
-        await WakelockPlus.enable();
-      } else {
-        await WakelockPlus.disable();
-      }
-    } catch (e) {
-      debugPrint('[weld timer] wakelock: $e');
-    }
+    await (_screen ?? ScreenAwake.shared).request(this, on);
   }
 
   @override
