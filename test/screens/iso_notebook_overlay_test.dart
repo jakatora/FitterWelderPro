@@ -4,6 +4,23 @@ import 'package:cut_list_app/screens/iso_notebook_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('Keep pipe ends and crossings clear of fixed panels after pan and zoom', () {
+    const panel = Rect.fromLTWH(0, 180, 184, 110);
+    bool covered(Offset a, Offset b, {double scale = 1,
+        Offset offset = Offset.zero, bool insulated = false}) =>
+        isoOverlayObscuresPipe(panel, a, b, scale: scale, offset: offset,
+            insulated: insulated);
+    expect(covered(const Offset(140, 200), const Offset(224, 200)), isTrue);
+    expect(covered(const Offset(210, 230), const Offset(-25, 230)), isTrue);
+    expect(covered(const Offset(90, 150), const Offset(90, 320)), isTrue);
+    expect(covered(const Offset(140, 100), const Offset(260, 200)), isFalse);
+    expect(covered(const Offset(220, 207), const Offset(220, 207)), isFalse);
+    expect(covered(const Offset(200, 200), const Offset(220, 200),
+        scale: .5, offset: const Offset(5, 85)), isTrue);
+    expect(covered(const Offset(193, 230), const Offset(254, 230)), isFalse);
+    expect(covered(const Offset(193, 230), const Offset(254, 230), insulated:true), isTrue);
+  });
+
   test('The ISO summary cannot cover the leading 1 of 1500', () {
     const panel = Rect.fromLTWH(0, 266, 184, 110);
     const label = Rect.fromLTWH(170, 278, 36, 18);

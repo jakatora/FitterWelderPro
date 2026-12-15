@@ -3021,6 +3021,10 @@ class _IsoState extends State<_IsoNotebookContent> {
       required Offset segB,
       bool newPipe = false}) async {
     final isoCtrl = TextEditingController(text: current?.iso ?? '');
+    final previewAnchor = GlobalKey();
+    final referenceAnchor = GlobalKey();
+    final inputAnchor = GlobalKey();
+    final deductionAnchors = <TextEditingController, GlobalKey>{};
     final slopeCtrl = TextEditingController(text: slope);
     bool insulFlag = insulated;
 
@@ -3194,6 +3198,7 @@ class _IsoState extends State<_IsoNotebookContent> {
           }
 
           Widget buildLiveResultCard() => Container(
+                key: previewAnchor,
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: cs.tertiaryContainer.withValues(alpha: 0.4),
@@ -3258,7 +3263,51 @@ class _IsoState extends State<_IsoNotebookContent> {
                 ),
               );
 
+          // Auto-focusing a number field may scroll the preview above the
+          // keyboard. Keep the current decision visible in the fixed header.
+          final keyboard = MediaQuery.viewInsetsOf(dctx).bottom > 0;
+          final compact = MediaQuery.sizeOf(dctx).width < 400 &&
+              MediaQuery.textScalerOf(dctx).scale(14) > 17;
+          final missingPoints = needsReference && hasDimension && !invalidDimension;
+          final warning = invalidDimension || blockedByRows || missingPoints ||
+              (issue != null && !referenceOnly);
+          final summary = invalidDimension || blockedByRows
+              ? _tr('Sprawdź dane', 'Check inputs')
+              : missingPoints
+                  ? _tr('Wybierz punkty', 'Select endpoints')
+                  : issue != null && !referenceOnly
+                      ? _tr('Brak CUT', 'CUT unavailable')
+                      : cutMm != null
+                          ? 'CUT ${cutMm.toStringAsFixed(1)} mm'
+                          : _tr('Wymiar odcinka', 'Segment dimension');
+          void showDetails() {
+            FocusScope.of(dctx).unfocus();
+            final target = invalidDimension
+                ? inputAnchor
+                : blockedByRows
+                    ? deductionAnchors[rows[badRows.first].$2] ?? previewAnchor
+                    : missingPoints ? referenceAnchor : previewAnchor;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              final anchor = target.currentContext;
+              if (anchor != null) {
+                Scrollable.ensureVisible(anchor,
+                    alignment: blockedByRows || invalidDimension ? .18 : 0);
+              }
+            });
+          }
           return AlertDialog(
+            insetPadding: keyboard || compact
+                ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
+                : null,
+            titlePadding: keyboard
+                ? const EdgeInsets.fromLTRB(12, 4, 12, 0)
+                : null,
+            contentPadding: keyboard
+                ? const EdgeInsets.fromLTRB(16, 6, 16, 6)
+                : null,
+            actionsPadding: keyboard || compact
+                ? const EdgeInsets.fromLTRB(8, 2, 8, 6)
+                : null,
             // P1-18: title gets an icon-only "Usuń" header button with a
             // second-tap confirm — replaces the footer TextButton so the
             // destructive action lives next to the segment label and won't
@@ -3266,8 +3315,29 @@ class _IsoState extends State<_IsoNotebookContent> {
             title: Row(
               children: [
                 Expanded(
-                  child: Text(_tr('Wymiar / cięcie odcinka',
-                      'Segment dimension / cut')),
+                  child: keyboard
+                      ? TextButton(
+                          key: const ValueKey('iso-keyboard-summary'),
+                          onPressed: showDetails,
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            minimumSize: const Size(48, 48),
+                            foregroundColor: warning ? cs.onErrorContainer : cs.onPrimaryContainer,
+                            backgroundColor: warning ? cs.errorContainer : cs.primaryContainer,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
+                          child: Row(children: [
+                            Icon(warning ? Icons.info_outline : Icons.straighten, size: 19),
+                            const SizedBox(width: 8),
+                            Expanded(child: Text(summary)),
+                            const SizedBox(width: 4),
+                            Icon(Icons.keyboard_hide_outlined, size: 20,
+                                semanticLabel: _tr('Ukryj klawiaturę i pokaż szczegóły',
+                                    'Hide keyboard and show details')),
+                          ]),
+                        )
+                      : Text(_tr('Wymiar / cięcie odcinka',
+                          'Segment dimension / cut')),
                 ),
                 if (current != null)
                   _RemoveHeaderButton(
@@ -3291,15 +3361,19 @@ class _IsoState extends State<_IsoNotebookContent> {
 
                     // ── Mode switch ──────────────────────────────────────────
                     SegmentedButton<bool>(
+                      showSelectedIcon: !compact,
+                      style: compact ? SegmentedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          minimumSize: const Size(0, 48)) : null,
                       segments: [
                         ButtonSegment(
                             value: false,
                             label: Text(_tr('Wymiar', 'Dimension')),
-                            icon: const Icon(Icons.straighten)),
+                            icon: compact ? null : const Icon(Icons.straighten)),
                         ButtonSegment(
                             value: true,
                             label: Text(_tr('Oblicz cięcie', 'Cut calc')),
-                            icon: const Icon(Icons.content_cut)),
+                            icon: compact ? null : const Icon(Icons.content_cut)),
                       ],
                       selected: {calcMode},
                       onSelectionChanged: (s) =>
@@ -3308,8 +3382,12 @@ class _IsoState extends State<_IsoNotebookContent> {
                     const SizedBox(height: 14),
 
                     if (chooseReference && !referenceOnly) ...[
-                      Text(_tr('Między którymi punktami mierzysz?', 'Which points are you measuring between?'),
-                          style: Theme.of(dctx).textTheme.labelLarge),
+                      if (!keyboard)
+                        Text(_tr('Między którymi punktami mierzysz?', 'Which points are you measuring between?'),
+                            key: referenceAnchor,
+                            style: Theme.of(dctx).textTheme.labelLarge)
+                      else
+                        SizedBox(key: referenceAnchor),
                       Wrap(
                         spacing: 8,
                         children: [
@@ -3317,6 +3395,12 @@ class _IsoState extends State<_IsoNotebookContent> {
                             ChoiceChip(
                               key: ValueKey('iso-measure-${ref.code}'),
                               label: Text(_tr(ref.labelPl, ref.labelEn)),
+                              showCheckmark: !compact,
+                              side: compact && freeReference == ref
+                                  ? BorderSide(color: cs.primary, width: 2)
+                                  : null,
+                              padding: compact ? const EdgeInsets.symmetric(horizontal: 6) : null,
+                              labelPadding: compact ? const EdgeInsets.symmetric(horizontal: 2) : null,
                               selected: freeReference == ref,
                               onSelected: (_) => setLocal(() => freeReference = ref),
                             ),
@@ -3330,6 +3414,7 @@ class _IsoState extends State<_IsoNotebookContent> {
                           ? _tr('Wymiar ISO segmentu (czoło-czoło / oś-oś)',
                               'ISO dimension (face-to-face / centre-to-centre)')
                           : _tr('Wymiar odcinka', 'Segment dimension'),
+                      key: inputAnchor,
                       style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
@@ -3339,6 +3424,7 @@ class _IsoState extends State<_IsoNotebookContent> {
                     const SizedBox(height: 4),
                     TextField(
                       controller: isoCtrl,
+                      scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 86),
                       autofocus: true,
                       // Decimal pad (with the comma) for the numbers; the
                       // operators come from the key bar right below — the
@@ -3445,7 +3531,9 @@ class _IsoState extends State<_IsoNotebookContent> {
                                     onChanged: (_) => rebuild(),
                                   ),
                                   right: TextField(
+                                    key: deductionAnchors.putIfAbsent(rows[i].$2, () => GlobalKey()),
                                     controller: rows[i].$2,
+                                    scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 86),
                                     keyboardType: numberKeyboard(),
                                     inputFormatters: isoExpressionInputFormatters(),
                                     decoration: InputDecoration(
@@ -6914,11 +7002,13 @@ class _IsoState extends State<_IsoNotebookContent> {
     final defaultTitle = _tr('Zeszyt ISO', 'ISO Notebook');
     final media = MediaQuery.of(context);
     final theme = Theme.of(context);
+    final titleStyle = theme.appBarTheme.titleTextStyle ?? theme.textTheme.titleLarge!;
+    final narrow = media.size.width < 360 && media.textScaler.scale(14) > 17;
+    final labelStyle = narrow
+        ? titleStyle.copyWith(fontSize: math.min(titleStyle.fontSize ?? 18, 18.0))
+        : titleStyle;
     final title = TextPainter(
-      text: TextSpan(
-        text: defaultTitle,
-        style: theme.appBarTheme.titleTextStyle ?? theme.textTheme.titleLarge,
-      ),
+      text: TextSpan(text: defaultTitle, style: labelStyle),
       textScaler: media.textScaler,
       textDirection: Directionality.of(context),
       maxLines: _projectName.isEmpty ? 2 : 1,
@@ -6934,6 +7024,7 @@ class _IsoState extends State<_IsoNotebookContent> {
     title.dispose();
     return AppBar(
         toolbarHeight: height,
+        titleSpacing: narrow ? 8 : null,
         title: Tooltip(
           message: _tr(
               'Dotknij, aby zmienić nazwę projektu',
@@ -6951,6 +7042,7 @@ class _IsoState extends State<_IsoNotebookContent> {
                   Flexible(
                     child: Text(
                       _projectName.isEmpty ? defaultTitle : _projectName,
+                      style: narrow ? labelStyle : null,
                       maxLines: _projectName.isEmpty ? 2 : 1,
                       softWrap: _projectName.isEmpty,
                       overflow: TextOverflow.ellipsis,
@@ -7808,6 +7900,30 @@ bool isoOverlayObscuresLabels(
   return labels.any(worldPanel.inflate(2).overlaps);
 }
 
+/// Checks the stroke, including segments crossing the panel with both
+/// endpoints outside. A diagonal's bounding box alone hides too many panels.
+bool isoOverlayObscuresPipe(Rect panel, Offset a, Offset b, {
+  required double scale,
+  required Offset offset,
+  bool insulated = false,
+}) {
+  final bounds = panel.inflate((insulated ? 11 : 6) * scale);
+  final start = a * scale + offset;
+  final delta = (b - a) * scale;
+  var first = 0.0;
+  var last = 1.0;
+  bool clip(double origin, double step, double low, double high) {
+    if (step == 0) return origin >= low && origin <= high;
+    final t1 = (low - origin) / step;
+    final t2 = (high - origin) / step;
+    first = math.max(first, math.min(t1, t2));
+    last = math.min(last, math.max(t1, t2));
+    return first <= last;
+  }
+  return clip(start.dx, delta.dx, bounds.left, bounds.right) &&
+      clip(start.dy, delta.dy, bounds.top, bounds.bottom);
+}
+
 class _Painter extends CustomPainter {
   final List<_Item> items;
   final int version; // ticks on every mutation so shouldRepaint catches it
@@ -7920,17 +8036,29 @@ class _Painter extends CustomPainter {
     }
   }
 
-  // Let the sketch take priority if a fitting would be hidden under a
+  // Let the sketch take priority if a pipe or fitting would be hidden under a
   // fixed overlay. The summary remains available below the canvas.
-  bool _coversFitting(Rect area) => items.whereType<_Comp>().any((item) =>
-      area.inflate(18 * viewScale).contains(item.pos * viewScale + viewOffset));
+  bool _coversSketch(Rect area) {
+    for (final item in items) {
+      if (item is _Comp && area.inflate(18 * viewScale)
+          .contains(item.pos * viewScale + viewOffset)) {
+        return true;
+      }
+      if (item is _Seg && item.t == _Tool.pipe &&
+          isoOverlayObscuresPipe(area, item.a, item.b,
+              scale: viewScale, offset: viewOffset, insulated: item.insulated)) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   Rect _statusArea(Size size) => Rect.fromLTWH(0, size.height - 110, 184, 110);
   Rect _legendArea(Size size) =>
       Rect.fromLTWH(size.width - 80, size.height - 88, 80, 88);
 
-  bool _statusFits(Size size) => showStatusBox && !_coversFitting(_statusArea(size));
-  bool _legendFits(Size size) => showColorLegend && !_coversFitting(_legendArea(size));
+  bool _statusFits(Size size) => showStatusBox && !_coversSketch(_statusArea(size));
+  bool _legendFits(Size size) => showColorLegend && !_coversSketch(_legendArea(size));
 
   void _drawColorLegend(Canvas canvas, Size size) {
     const boxW = 60.0;

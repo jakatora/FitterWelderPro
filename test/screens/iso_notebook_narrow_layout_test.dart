@@ -116,6 +116,49 @@ void main() {
     await db.delete(IsoDrawingDao.table);
   });
 
+  testWidgets('Pomiar ISO z klawiaturą pokazuje brak odniesienia i niewyliczony CUT', (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(360, 640);
+    addTearDown(t.view.reset);
+    await t.pumpWidget(_launcher(1.5));
+    await t.tap(find.text(_openButton));
+    await t.pumpAndSettle();
+    final shortcut = find.byKey(const ValueKey('iso-keyboard-summary'));
+    final reference = find.byKey(const ValueKey('iso-measure-CTC'));
+    final ok = find.widgetWithText(ElevatedButton, 'OK');
+    Future<void> start(String dir, String value) async {
+      await t.tap(find.text('Dodaj odcinek'));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(ValueKey('iso-direction-$dir')));
+      await t.pumpAndSettle();
+      t.view.viewInsets = const FakeViewPadding(bottom: 270);
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField).first, value);
+      await t.pumpAndSettle();
+      expect(shortcut.hitTestable(), findsOneWidget);
+      expect(ok.hitTestable(), findsOneWidget);
+      expect(t.getBottomLeft(ok).dy, lessThanOrEqualTo(370));
+    }
+    await start('right', '1500');
+    expect(t.widget<ElevatedButton>(ok).onPressed, isNull);
+    expect(find.text('Wybierz punkty'), findsOneWidget);
+    await t.tap(shortcut);
+    t.view.resetViewInsets();
+    await t.pumpAndSettle();
+    expect(reference.hitTestable(), findsOneWidget);
+    await t.tap(reference);
+    await t.pumpAndSettle();
+    await t.tap(ok);
+    await t.pumpAndSettle();
+    await start('up', '800');
+    expect(find.text('Brak CUT'), findsOneWidget);
+    await t.tap(shortcut);
+    t.view.resetViewInsets();
+    await t.pumpAndSettle();
+    expect(find.textContaining('uzupełnij jej specyfikację').hitTestable(), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('monter dodaje dwa odcinki z kolanem i sprawdza listę cięć', (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.devicePixelRatio = 1;
