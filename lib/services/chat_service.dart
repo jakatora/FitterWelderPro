@@ -77,8 +77,11 @@ class ChatMessageBatch {
   final DateTime? retainedSince;
   final bool supportsIdCursor;
   final BoardQuestion? question;
+  final String? visibility;
+  final bool replaceHistory;
   const ChatMessageBatch(this.messages,
-      {this.retainedSince, this.supportsIdCursor = false, this.question});
+      {this.retainedSince, this.supportsIdCursor = false, this.question,
+      this.visibility, this.replaceHistory = false});
 }
 
 class ChatMessage {
@@ -318,7 +321,7 @@ class ChatService {
       (await listMessageBatch(room, sinceIso: sinceIso, limit: limit)).messages;
 
   Future<ChatMessageBatch> listMessageBatch(String room,
-      {String? sinceIso, int? afterId, int? beforeId, int limit = 100}) async {
+      {String? sinceIso, int? afterId, int? beforeId, String? visibility, int limit = 100}) async {
     if (!BackendConfig.chatBackendLive) return const ChatMessageBatch([]);
     final account = AccountService.instance;
     final revision = account.sessionRevision;
@@ -340,6 +343,8 @@ class ChatService {
             'limit': '${math.min(limit, 200)}',
             if (sinceIso != null) 'since': sinceIso,
             if (afterId != null) 'after_id': '$afterId',
+            if (afterId != null && visibility != null && room != 'board')
+              'visibility': visibility,
             if (beforeId != null) 'before_id': '$beforeId',
           },
           headers: headers,
@@ -356,7 +361,19 @@ class ChatService {
     final cutoff = room == 'board' || room.startsWith('thread-')
         ? null
         : body['retained_since'];
+    final marker = body['visibility'];
+    if (marker != null &&
+        (marker is! String || !RegExp(r'^[0-9a-f]{16}$').hasMatch(marker))) {
+      throw const FormatException('Invalid visibility marker');
+    }
+    final replace = body['replace_history'] == true;
+    if (replace && (room == 'board' || afterId == null ||
+        marker == null || body['messages'] is! List)) {
+      throw const FormatException('Invalid history replacement');
+    }
     return ChatMessageBatch(messages,
+        visibility: marker as String?,
+        replaceHistory: replace,
         question: BoardQuestion.parse(body['question'], room),
         retainedSince: cutoff is String ? DateTime.tryParse(cutoff)?.toUtc() : null,
         supportsIdCursor: body['cursor_version'] == 1);
@@ -462,8 +479,8 @@ class ChatService {
   /// Zgłasza wiadomość do moderacji. Rzuca przy niepowodzeniu — ekran mówi
   /// wtedy, że zgłoszenie nie doszło (wcześniej błąd był połykany, a monter
   /// widział „Zgłoszono." także wtedy, gdy nic nie dotarło na serwer).
-  Future<void> report(int messageId) async {
-    if (!BackendConfig.chatBackendLive) return;
+  Future<void> report(int messageId, {String? idempotencyKey}) async {
+    if (!BackendConfig.chatBackendLive) throw StateError('Chat offline');
     final account = AccountService.instance;
     final revision = account.sessionRevision;
     await account.load();
@@ -474,15 +491,16 @@ class ChatService {
     };
     _requireChatSession(account, revision);
     final deviceId = PremiumService.instance.deviceId;
-    await ApiClient.instance
+    final result = await ApiClient.instance
         .postJson(
           BackendConfig.chatReport,
           body: {'id': messageId, 'device_id': deviceId},
-          headers: {...headers, kIdempotencyKeyHeader: newIdempotencyKey()},
+          headers: {...headers, kIdempotencyKeyHeader: idempotencyKey ?? newIdempotencyKey()},
           timeout: const Duration(seconds: 8),
         )
         .catchError((Object error) => _accountError(error, account, revision));
     _requireChatSession(account, revision);
+    if (result['ok'] != true) throw const FormatException('Report not confirmed');
   }
 
   /// Rejestruje sekret instalacji na serwerze — ale TYLKO wtedy, gdy monter

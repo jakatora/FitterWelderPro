@@ -482,12 +482,35 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
   int _lastAppliedMessageRequest = 0;
   bool _pollFailed = false;
   final _postGone = ValueNotifier(false);
+  String? _visibility;
+  // A full snapshot can race with a locally confirmed send. Preserve only
+  // those confirmations, never rows from a superseded poll.
+  final _confirmedDuringRead = <String, int>{};
+  ChatMessage? _dictionarySource;
+  ValueNotifier<bool>? _dictionaryGone;
+
+  bool _stillVisible(ChatMessage original) {
+    bool same(ChatMessage m) => m.id == original.id && m.room == original.room &&
+        m.text == original.text && m.createdAt == original.createdAt;
+    final selected = _pickedReply;
+    return !_postGone.value && (_visibleMessages.any(same) ||
+        (selected != null && same(selected)));
+  }
+
+  void _checkDictionary() {
+    final original = _dictionarySource;
+    if (original != null && !_stillVisible(original)) {
+      _dictionaryGone?.value = true;
+    }
+  }
 
   bool _retireThread(Object error) {
     if (widget.post == null || error is! ApiException || error.statusCode != 404) {
       return false;
     }
     _postGone.value = true;
+    _checkDictionary();
+    _confirmedDuringRead.clear();
     setState(() {
       _lastAppliedMessageRequest = ++_messageRequestSequence;
       _messages.clear();
@@ -536,11 +559,12 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
     setState(() => _choosingAnswer = true);
     try {
       final result = await ChatService.instance.chooseAnswer(post.id, next, expected);
-      if (!mounted || revision != _observedAccountRevision) return;
+      if (!mounted || _postGone.value || revision != _observedAccountRevision) return;
       setState(() {
         _lastAppliedMessageRequest = ++_messageRequestSequence;
         _polling = false;
         _updateQuestion(result);
+        _checkDictionary();
       });
     } catch (error) {
       if (!mounted || revision != _observedAccountRevision) return;
@@ -603,6 +627,9 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
       _pendingAccount = null;
       _pendingRevision = null;
       _lastFetchedId = 0;
+      _visibility = null;
+      _confirmedDuringRead.clear();
+      _dictionaryGone?.value = true;
       _supportsIdCursor = false;
       _retentionConfirmed = false;
       _updateQuestion(null);
@@ -719,45 +746,55 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
     return byTime != 0 ? byTime : a.id.compareTo(b.id);
   }
 
+  bool _applySnapshot(ChatMessageBatch batch, int request) {
+    final cutoff = batch.retainedSince;
+    final msgs = batch.messages.where((m) =>
+        cutoff == null || !m.createdAt.toUtc().isBefore(cutoff)).toList();
+    final firstMessages = _messages.isEmpty && msgs.isNotEmpty;
+    setState(() {
+      final received = msgs.map(_keyOf).toSet();
+      final arrivedDuringRefresh = _messages.where((m) =>
+          (_confirmedDuringRead[_keyOf(m)] ?? -1) >= request &&
+          !received.contains(_keyOf(m)) &&
+          (cutoff == null || !m.createdAt.toUtc().isBefore(cutoff))).toList();
+      _confirmedDuringRead.removeWhere((key, started) =>
+          started < request || received.contains(key));
+      _visibility = batch.visibility;
+      _retentionConfirmed = cutoff != null;
+      _updateQuestion(batch.question);
+      _supportsIdCursor = batch.supportsIdCursor;
+      _lastFetchedId = batch.messages.fold<int>(
+          0, (highest, message) => message.id > highest ? message.id : highest);
+      _messages
+        ..clear()
+        ..addAll(msgs)
+        ..addAll(arrivedDuringRefresh)
+        ..sort(_compareMessages);
+      // P1-42 — rebuild the composite-key seen-set from scratch on full
+      // refresh so we don't grow it unbounded across reconnects.
+      _seenKeys
+        ..clear()
+        ..addAll(_messages.map(_keyOf));
+      _checkDictionary();
+      if (_messages.isEmpty) _hasNewMessages = false;
+      _loading = false;
+      _polling = false;
+      _pollFailed = false;
+      _error = null;
+    });
+    return firstMessages;
+  }
+
   Future<void> _refresh({bool initial = false}) async {
     if (_postGone.value) return;
     final request = ++_messageRequestSequence;
-    final before = _messages.map(_keyOf).toSet();
     if (mounted) setState(() => _polling = true);
     try {
       final batch = await ChatService.instance
           .listMessageBatch(widget.room.id, limit: 100);
-      final cutoff = batch.retainedSince;
-      final msgs = batch.messages.where((m) =>
-          cutoff == null || !m.createdAt.toUtc().isBefore(cutoff)).toList();
       if (!mounted || request < _lastAppliedMessageRequest) return;
       _lastAppliedMessageRequest = request;
-      final firstMessages = _messages.isEmpty && msgs.isNotEmpty;
-      setState(() {
-        final received = msgs.map(_keyOf).toSet();
-        final arrivedDuringRefresh = _messages.where((m) =>
-            !before.contains(_keyOf(m)) && !received.contains(_keyOf(m)) &&
-            (cutoff == null || !m.createdAt.toUtc().isBefore(cutoff))).toList();
-        _retentionConfirmed = cutoff != null;
-        _updateQuestion(batch.question);
-        _supportsIdCursor = batch.supportsIdCursor;
-        _lastFetchedId = batch.messages.fold<int>(
-            0, (highest, message) => message.id > highest ? message.id : highest);
-        _messages
-          ..clear()
-          ..addAll(msgs)
-          ..addAll(arrivedDuringRefresh)
-          ..sort(_compareMessages);
-        // P1-42 — rebuild the composite-key seen-set from scratch on full
-        // refresh so we don't grow it unbounded across reconnects.
-        _seenKeys
-          ..clear()
-          ..addAll(_messages.map(_keyOf));
-        _loading = false;
-        _polling = false;
-        _pollFailed = false;
-        _error = null;
-      });
+      final firstMessages = _applySnapshot(batch, request);
       if (initial || firstMessages) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || !_scroll.hasClients ||
@@ -812,9 +849,29 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
     try {
       final batch = await ChatService.instance.listMessageBatch(widget.room.id,
           sinceIso: last, afterId: _supportsIdCursor ? _lastFetchedId : null,
+          visibility: _visibility,
           limit: 100);
       if (!mounted || request < _lastAppliedMessageRequest) return;
       _lastAppliedMessageRequest = request;
+      if (batch.replaceHistory) {
+        final tail = !_scroll.hasClients || (_scroll.position.extentAfter <= 96 &&
+            !_scroll.position.isScrollingNotifier.value);
+        _applySnapshot(batch, request);
+        if (tail) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _scroll.hasClients &&
+                !_scroll.position.isScrollingNotifier.value) {
+              _scrollToBottom();
+            }
+          });
+        }
+        return;
+      }
+      if (_visibility != batch.visibility) {
+        // Upgrade or failover between API versions. Never merge across revisions.
+        await _refresh();
+        return;
+      }
       final cutoff = batch.retainedSince;
       // A removed selection can mean moderation or deletion. Deltas alone
       // cannot retire a comment that was already on this device.
@@ -858,6 +915,8 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
         _messages.addAll(fresh);
         _messages.sort(_compareMessages);
         _seenKeys.addAll(fresh.map(_keyOf));
+        _confirmedDuringRead.removeWhere((_, started) => started < request);
+        _checkDictionary();
         _polling = false;
         _pollFailed = false;
       });
@@ -1037,6 +1096,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
         // zdążyło już pokazać — drugi raz jej nie dokładamy.
         if (_seenKeys.add(_keyOf(msg))) {
           _messages.add(msg);
+          _confirmedDuringRead[_keyOf(msg)] = _messageRequestSequence;
           _messages.sort(_compareMessages);
           added = true;
           if (movedWhileSending) _hasNewMessages = true;
@@ -1199,9 +1259,17 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
     );
 
     if (!mounted || _postGone.value || action == null || revision != _observedAccountRevision) return;
+    if (!_stillVisible(m)) return;
     if (action == 'translate') {
-      if (_visibleMessages.contains(m) || identical(m, _pickedReply)) {
-        await showMessageGlossary(context, m, unavailable: _postGone);
+      final removed = ValueNotifier(false);
+      _dictionarySource = m;
+      _dictionaryGone = removed;
+      try {
+        await showMessageGlossary(context, m, unavailable: removed);
+      } finally {
+        _dictionarySource = null;
+        _dictionaryGone = null;
+        removed.dispose();
       }
       return;
     }
@@ -1263,7 +1331,7 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
     if (ok != true || !mounted || revision != _observedAccountRevision) return;
     // Nowy backend: author_id (stabilny pseudonim). Stary: device_id.
     final persisted = await BlockedUsers.instance.block(m.blockKey, m.nickname);
-    if (!mounted) return;
+    if (!mounted || revision != _observedAccountRevision) return;
     Haptic.saved();
     setState(() {});
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -1283,12 +1351,10 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
         scrollable: true,
         title: Text(context.tr(pl: 'Zgłoś wiadomość', en: 'Report message')),
         content: Text(context.tr(
-          pl: 'U Ciebie wiadomość zniknie od razu. Zgłoszenie trafia do '
-              'kolejki moderacji, a po 3 zgłoszeniach od różnych osób '
-              'wiadomość znika automatycznie dla wszystkich.',
-          en: 'The message disappears for you right away. The report goes '
-              'to the moderation queue, and after 3 reports from different '
-              'people the message is hidden for everyone automatically.',
+          pl: 'Po przyjęciu zgłoszenia ukryjemy tę wiadomość na urządzeniu. '
+              'Zgłoszenie trafi do kolejki moderacji.',
+          en: 'Once your report is received, the message will be hidden '
+              'on this device and queued for moderation.',
         )),
         actions: [
           TextButton(
@@ -1302,47 +1368,67 @@ class _RoomViewState extends State<_RoomView> with WidgetsBindingObserver {
         ],
       ),
     );
-    if (confirm == true && mounted && revision == _observedAccountRevision) {
-      try {
-        await ChatService.instance.report(m.id);
-        if (!mounted || revision != _observedAccountRevision) return;
-        // Ukrywamy dopiero po przyjęciu zgłoszenia — gdy nie doszło, monter
-        // widzi komunikat i wiadomość, którą może zgłosić jeszcze raz.
-        final hiddenPersisted = await ReportedMessages.instance.add(m.id);
-        if (!mounted) return;
-        setState(() {});
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(hiddenPersisted
-              ? context.tr(
-                  pl: 'Zgłoszono. Ta wiadomość jest już dla Ciebie ukryta.',
-                  en: 'Reported. This message is now hidden for you.')
-              : context.tr(
-                  pl: 'Zgłoszono. Wiadomość ukryta w tej sesji; nie udało się zapisać ukrycia na później.',
-                  en: 'Reported. Hidden for this session; could not save it for later.')),
-        ));
-      } catch (e) {
-        debugPrint('ChatRoom.report error: $e');
-        if (!mounted) return;
-        final failure = classifyChatError(e);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          duration:
-              Duration(seconds: failure == ChatFailure.installSecret ? 10 : 4),
-          content: Text(switch (failure) {
-            ChatFailure.accountRequired => context.tr(
-                pl: 'Zaloguj się ponownie w Profil → Konto.',
-                en: 'Sign in again under Profile → Account.'),
-            ChatFailure.installSecret => _installSecretMessage(context),
-            ChatFailure.rateLimited => context.tr(
-                pl: 'Wyczerpano dzienny limit zgłoszeń. Spróbuj jutro.',
-                en: 'Daily report limit reached. Try tomorrow.',
-              ),
-            _ => context.tr(
-                pl: 'Nie udało się zgłosić. Spróbuj ponownie.',
-                en: 'Report failed. Try again.',
-              ),
-          }),
-        ));
-      }
+    if (confirm == true) {
+      await _sendReport(m, revision, ChatService.newIdempotencyKey());
+    }
+  }
+
+  final _reporting = <(int, int)>{};
+  Future<void> _sendReport(ChatMessage m, int revision, String key) async {
+    if (!mounted || revision != _observedAccountRevision || !_stillVisible(m) ||
+        !_reporting.add((revision, m.id))) {
+      return;
+    }
+    try {
+      await ChatService.instance.report(m.id, idempotencyKey: key);
+      if (!mounted || revision != _observedAccountRevision) return;
+      // Ukrywamy dopiero po przyjęciu zgłoszenia — gdy nie doszło, monter
+      // widzi komunikat i wiadomość, którą może zgłosić jeszcze raz.
+      final hiddenPersisted = await ReportedMessages.instance.add(m.id);
+      if (!mounted || revision != _observedAccountRevision) return;
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(hiddenPersisted
+            ? context.tr(
+                pl: 'Zgłoszono. Ta wiadomość jest już dla Ciebie ukryta.',
+                en: 'Reported. This message is now hidden for you.')
+            : context.tr(
+                pl: 'Zgłoszono. Wiadomość ukryta w tej sesji; nie udało się zapisać ukrycia na później.',
+                en: 'Reported. Hidden for this session; could not save it for later.')),
+      ));
+    } catch (e) {
+      debugPrint('ChatRoom.report error: $e');
+      if (!mounted || revision != _observedAccountRevision) return;
+      final failure = classifyChatError(e);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        duration: const Duration(seconds: 8),
+        action: failure == ChatFailure.offline || failure == ChatFailure.server
+            ? SnackBarAction(
+                label: context.tr(pl: 'Ponów', en: 'Retry'),
+                onPressed: () {
+                  if (mounted && activityRouteActive(context)) {
+                    _sendReport(m, revision, key);
+                  }
+                },
+              )
+            : null,
+        content: Text(switch (failure) {
+          ChatFailure.accountRequired => context.tr(
+              pl: 'Zaloguj się ponownie w Profil → Konto.',
+              en: 'Sign in again under Profile → Account.'),
+          ChatFailure.installSecret => _installSecretMessage(context),
+          ChatFailure.rateLimited => context.tr(
+              pl: 'Wyczerpano dzienny limit zgłoszeń. Spróbuj jutro.',
+              en: 'Daily report limit reached. Try tomorrow.',
+            ),
+          _ => context.tr(
+              pl: 'Nie potwierdzono zgłoszenia.',
+              en: 'Report not confirmed.',
+            ),
+        }),
+      ));
+    } finally {
+      _reporting.remove((revision, m.id));
     }
   }
 
