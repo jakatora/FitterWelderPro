@@ -1,6 +1,7 @@
 import '../widgets/app_language_button.dart';
 import '../widgets/recent_calculations.dart';
 import '../widgets/workshop_app_bar.dart';
+import '../widgets/field_mode_sheet.dart';
 import '../utils/decimal_input_text.dart';
 import 'dart:async';
 
@@ -196,7 +197,10 @@ class _HomeScreenState extends State<_HomeDashboard> {
         backgroundColor: Theme.of(context).colorScheme.surface,
         title: Text(context.tr(pl:'Narzędzia',en:'Tools')),
         actions: [
-          if (MediaQuery.sizeOf(context).width < 360 ||
+          if (FieldModeScope.maybeOf(context) != null)
+            const FieldModeButton(),
+          if (MediaQuery.sizeOf(context).width <
+                  (FieldModeScope.maybeOf(context) == null ? 360 : 390) ||
               (MediaQuery.sizeOf(context).width < 480 && MediaQuery.textScalerOf(context).scale(18) >= 25))
             PopupMenuButton<Widget>(
               tooltip: context.tr(pl: 'Profil i pomoc', en: 'Profile and help'),

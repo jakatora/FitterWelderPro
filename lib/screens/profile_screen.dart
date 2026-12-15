@@ -3,6 +3,7 @@ import '../widgets/trade_avatar.dart';
 import '../services/board_bookmarks.dart';
 import '../services/board_post_draft.dart';
 import '../widgets/workshop_app_bar.dart';
+import '../widgets/field_mode_sheet.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -995,7 +996,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return Scaffold(
       appBar: workshopAppBar(context, feedbackId: 'profile',
           title: Text(context.tr(pl: 'Twój profil', en: 'Your profile')),
-          actions: const [AppLanguageButton(key: ValueKey('profile-language'))]),
+          actions: [
+            if (FieldModeScope.maybeOf(context) != null)
+              const FieldModeButton(),
+            const AppLanguageButton(key: ValueKey('profile-language')),
+          ]),
       body: WorkspaceBody(maxWidth: 744, child: _loading
           ? Center(child: CircularProgressIndicator(color: colors.primary))
           : ListView(

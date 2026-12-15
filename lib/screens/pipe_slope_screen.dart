@@ -1,4 +1,5 @@
 import '../widgets/workshop_app_bar.dart';
+import '../widgets/field_mode_sheet.dart';
 
 import 'package:flutter/material.dart';
 import '../widgets/workspace_body.dart';
@@ -35,6 +36,12 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
   final _elevationStart = TextEditingController();
   bool _downward = true;
   PipeSlopeResult? _lastCalculation;
+  ({String text, bool calculated})? _previousSlope;
+
+  void _editInput() {
+    _previousSlope = null;
+    _clearComputed();
+  }
 
   String _measurement(double value, int decimals) {
     final fixed = value.toStringAsFixed(decimals);
@@ -263,7 +270,11 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
     return Scaffold(
       appBar: workshopAppBar(context,
         title: Text(context.tr(pl: 'Spadek rury', en: 'Pipe slope')),
-        actions: [HelpButton(help: kHelpPipeSlope)],
+        actions: [
+          if (FieldModeScope.maybeOf(context) != null)
+            const FieldModeButton(),
+          HelpButton(help: kHelpPipeSlope),
+        ],
       ),
       body: WorkspaceBody(maxWidth: 740, child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
@@ -294,7 +305,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
             if (_mode != 'slope_from_lr') ...[
               TextField(
                 controller: _slopeController,
-                onChanged: (_) => setState(_clearComputed),
+                onChanged: (_) => setState(_editInput),
                 autocorrect: false,
                 enableSuggestions: false,
                 decoration: InputDecoration(
@@ -407,13 +418,14 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
   void _selectMode(String mode) {
     if (_mode == mode) return;
     setState(() {
-      _clearComputed();
+      _editInput();
       _mode = mode;
       _clearComputed();
     });
   }
 
   Widget _modeSelector() {
+    final large = FieldModeScope.maybeOf(context)?.enhanced == true;
     final cs = Theme.of(context).colorScheme;
     final modes = [
       (
@@ -442,7 +454,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
             borderRadius: BorderRadius.circular(8),
             child: Container(
               margin: const EdgeInsets.only(bottom: 6),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              padding: EdgeInsets.symmetric(horizontal: 14, vertical: large ? 17 : 12),
               decoration: BoxDecoration(
                 color: selected
                     ? cs.primaryContainer.withValues(alpha: 0.4)
@@ -485,6 +497,12 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
   /// on hygienic-piping drawings (1:100 is the common default).
   void _selectPreset(String value) {
     setState(() {
+      if (_slopeController.text != value) {
+        _previousSlope = (
+          text: _slopeController.text,
+          calculated: _lastCalculation != null,
+        );
+      }
       _slopeController.text = value;
       _clearComputed();
     });
@@ -492,8 +510,19 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
     if (source.text.trim().isNotEmpty) _calculate();
   }
 
+  void _undoPreset() {
+    final previous = _previousSlope;
+    if (previous == null) return;
+    setState(() {
+      _slopeController.text = previous.text;
+      _editInput();
+    });
+    if (previous.calculated) _calculate();
+  }
+
   Widget _slopePresets() {
     final cs = Theme.of(context).colorScheme;
+    final large = FieldModeScope.maybeOf(context)?.enhanced == true;
     const presets = pipeSlopePresets;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -518,17 +547,26 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
                 en: 'Apply slope $ratio and recalculate',
               ),
               child: ActionChip(
+                padding: large ? const EdgeInsets.symmetric(horizontal: 8, vertical: 13) : null,
                 label: Text('$ratio  ($displayPercent%)',
-                    style: const TextStyle(fontSize: 12)),
+                    style: TextStyle(fontSize: large ? 15 : 12)),
                 backgroundColor:
                     selected ? cs.primaryContainer : cs.surfaceContainerHigh,
                 side: BorderSide(
-                    color: selected ? cs.primary : cs.outlineVariant),
+                    color: selected ? cs.primary : (large ? cs.outline : cs.outlineVariant),
+                    width: large && selected ? 2 : 1),
                 onPressed: () => _selectPreset(ratio),
               ),
             );
           }).toList(),
         ),
+        if (_previousSlope != null)
+          TextButton.icon(
+            key: const ValueKey('slope-undo-preset'),
+            onPressed: _undoPreset,
+            icon: const Icon(Icons.undo),
+            label: Text(context.tr(pl: 'Cofnij zmianę spadku', en: 'Undo slope change')),
+          ),
       ],
     );
   }
@@ -641,7 +679,7 @@ class _PipeSlopeScreenState extends State<PipeSlopeScreen> {
     return TextField(
       controller: ctrl,
       readOnly: readOnly,
-      onChanged: (_) => setState(_clearComputed),
+      onChanged: (_) => setState(_editInput),
       keyboardType: numberKeyboard(),
       inputFormatters: numberInputFormatters(),
       decoration: InputDecoration(
