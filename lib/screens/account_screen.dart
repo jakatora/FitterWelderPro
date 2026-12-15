@@ -1129,9 +1129,13 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
       'in_progress': context.tr(pl: 'W realizacji', en: 'In progress'),
       'implemented': context.tr(pl: 'Wdrożony', en: 'Implemented'),
     };
-    final date = DateTime.tryParse(row['receivedAt']?.toString() ?? '');
+    final date = DateTime.tryParse(row['receivedAt']?.toString() ?? '')?.toLocal();
+    String pad(int n) => n.toString().padLeft(2, '0');
     final details = [
-      if (date != null) MaterialLocalizations.of(context).formatMediumDate(date.toLocal()),
+      if (date != null)
+        context.tr(
+            pl: '${pad(date.day)}.${pad(date.month)}.${date.year} · ${pad(date.hour)}:${pad(date.minute)}',
+            en: '${date.year}-${pad(date.month)}-${pad(date.day)} · ${pad(date.hour)}:${pad(date.minute)}'),
       for (final key in ['app', 'platform'])
         if (row[key] is String && (row[key] as String).isNotEmpty) row[key] as String,
     ];

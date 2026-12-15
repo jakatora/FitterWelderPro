@@ -145,6 +145,11 @@ LegalDocument privacyPolicy(BuildContext c) => LegalDocument(
             en:'Posts, attached photos and comments are public under your account name. Like counts are public. Notifications and contact invitations appear in your account. Your following list is private. You can unfollow an author on their profile or in People. If you enable phone notifications, the server stores a device token and delivers notifications via Firebase Cloud Messaging. You can select events and turn off phone notifications in notification settings. You can undo a like, report content or block its author. Deleting a post removes its photo and comments. Ideas and issues sends your text, category, app version, platform and reference privately to the owner, including by email via Resend. To remove an already delivered email copy, contact the owner.'),
         ),
         LegalSection(
+          c.tr(pl:'Zdjęcie w prywatnym zgłoszeniu',en:'Photo in a private report'),
+          c.tr(pl:'Możesz dodać jedno zdjęcie. Przed wysłaniem sprawdź podgląd i potwierdź wybór. Aplikacja usuwa metadane, ale napisy i twarze pozostają widoczne. Zdjęcie zobaczy tylko administrator. Nie dołączamy go do e-maila ani do Pomysłów społeczności. Serwer usuwa zdjęcie razem ze zgłoszeniem po 180 dniach lub wcześniej przy usunięciu danych. Administrator może usunąć samo zdjęcie. Bez potwierdzenia odbioru kopia czeka w pamięci podręcznej do ponowienia lub usunięcia. System może wcześniej zwolnić tę pamięć. Gość i każde konto mają osobne kolejki i identyfikatory zgłoszeń. Starsze zgłoszenia urządzenia są przypisane do gościa.',
+            en:'You can add one photo. Check the preview and confirm before sending. The app removes metadata, but text and faces remain visible. Only the admin can view the photo. It stays out of email and Community ideas. The server deletes the photo with the report after 180 days or earlier when you erase the data. The admin can also delete just the photo. Without a receipt, a cached copy waits for you to retry or delete it. The system may clear the cache earlier. Each account and the guest have separate queues and report identifiers. Older device reports belong to the guest.'),
+        ),
+        LegalSection(
           c.tr(pl:'Pomysły społeczności',en:'Community ideas'),
           c.tr(pl:'W „Pomysłach społeczności” serwer łączy zgłoszenia i głosy z kontem. Dopiero po Twojej zgodzie i ocenie administratora treść i liczba głosów są publiczne, bez nazwy konta. Możesz cofnąć głos lub wycofać pomysł. Przy braku potwierdzenia wysyłki kopia pozostaje na urządzeniu do ponowienia lub usunięcia. Usunięcie konta usuwa z serwera jego pomysły i głosy.',
             en:'In Community ideas the server links submissions and votes to your account. Only after your consent and administrator approval are the text and vote count made public without your account name. You can undo a vote or withdraw an idea. If delivery is unconfirmed, a copy stays on this device until you retry or remove it. Deleting your account removes your ideas and votes from the server.'),
@@ -154,19 +159,8 @@ LegalDocument privacyPolicy(BuildContext c) => LegalDocument(
               pl: 'Kiedy aplikacja łączy się z serwerem',
               en: 'When the app contacts the server'),
           c.tr(
-            pl: 'Kalkulatory, projekty i dziennik spoin działają bez serwera. '
-                'Aplikacja przedstawia się serwerowi (identyfikator i sekret '
-                'instalacji) dopiero wtedy, gdy sam użyjesz funkcji, która go '
-                'wymaga: wejdziesz na czat po zaakceptowaniu tych zasad, '
-                'zeskanujesz rysunek po zgodzie w oknie skanera — a przy '
-                'czacie także przy kolejnych uruchomieniach. Wcześniej nic nie '
-                'wysyła.',
-            en: 'Calculators, projects and the weld journal work without the '
-                'server. The app introduces itself to the server (installation '
-                'identifier and secret) only when you use a feature that needs '
-                'it: you open the chat after accepting these rules, scan a '
-                'drawing after agreeing in the scanner — and, for the '
-                'chat, on later launches. Before that it sends nothing.',
+            pl: 'Kalkulatory, projekty i dziennik spoin działają bez serwera. Konto, tablica, czat i Pomysły społeczności korzystają z połączenia, także przy odświeżaniu danych. Analiza zdjęcia izometrii wymaga zgody w skanerze. Prywatne zgłoszenie przekazujemy dopiero wtedy, gdy potwierdzisz wysyłkę. Diagnostyka ma osobną zgodę.',
+            en: 'Calculators, projects and the weld journal work offline. Accounts, the board, chat and Community ideas use a connection, including when refreshing data. Analysing an isometric photo requires consent in the scanner. We send private feedback only when you confirm sending it. Diagnostics require separate consent.',
           ),
         ),
         LegalSection(

@@ -31,9 +31,18 @@ String _all(LegalDocument d) =>
     [d.intro, for (final s in d.sections) '${s.heading}\n${s.body}'].join('\n');
 
 void main() {
+  testWidgets('Prywatny załącznik jest opisany osobno od tablicy w obu językach', (t) async {
+    final pl = _all(await _build(t, AppLanguage.pl, privacyPolicy));
+    final en = _all(await _build(t, AppLanguage.en, privacyPolicy));
+    expect(pl, contains('Zdjęcie zobaczy tylko administrator'));
+    expect(pl, contains('po 180 dniach'));
+    expect(en, contains('It stays out of email and Community ideas'));
+    expect(en, contains('after 180 days'));
+  });
+
   test('wersja i data zasad przekazywanych przy rejestracji', () {
-    expect(kLegalVersion, 7);
-    expect(kLegalUpdated, '2026-12-15');
+    expect(kLegalVersion, 8);
+    expect(kLegalUpdated, '2026-12-16');
   });
 
   testWidgets('polityka PL: skaner rysunków — serwer, Anthropic, bez zapisu',

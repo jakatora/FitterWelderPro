@@ -79,6 +79,65 @@ void main() {
     expect((await store.list()).single.text, 'Guest');
   });
 
+  test(
+      'legacy guest ID and consent stay with guest, each account has its own IDs',
+      () async {
+    await start();
+    const legacy = 'legacy_guest_0123456789abcdef';
+    final consent = FeedbackConsent.instance;
+    seedFeedback({
+      FeedbackConsent.installIdKey: legacy,
+      FeedbackStore.prefsKey: queueJson([report('Old guest report')])
+    });
+    await consent.grant();
+    await login('A');
+    expect(await consent.isGranted(), isFalse);
+    expect(await consent.storedInstallId(), isNull);
+    final a = await consent.installId();
+    expect(a, isNot(legacy));
+    await account.signOut();
+    expect(await consent.storedInstallId(), legacy);
+    expect(await consent.isGranted(), isTrue);
+    expect((await store.list()).single.text, 'Old guest report');
+    await login('B');
+    final b = await consent.installId();
+    expect(b, isNot(anyOf(a, legacy)));
+    await account.signOut();
+    await login('A');
+    expect(await consent.installId(), a);
+  });
+
+  test(
+      'delayed remote deletion of A leaves the queue, consent and ID of B unchanged',
+      () async {
+    await start();
+    final consent = FeedbackConsent.instance;
+    await login('A');
+    await store.add(report('A'));
+    final a = await consent.installId();
+    final started = Completer<String>();
+    final reply = Completer<bool>();
+    final operation = uploader.eraseAll(deleteOnServer: (id) {
+      started.complete(id);
+      return reply.future;
+    });
+    expect(await started.future, a);
+    await account.signOut();
+    await login('B');
+    await store.add(report('B'));
+    final b = await consent.installId();
+    await consent.grant();
+    reply.complete(true);
+    expect(await operation, FeedbackEraseResult.erased);
+    expect((await store.list()).single.text, 'B');
+    expect(await consent.storedInstallId(), b);
+    expect(await consent.isGranted(), isTrue);
+    await account.signOut();
+    await login('A');
+    expect(await consent.storedInstallId(), isNull);
+    expect(await store.list(), isEmpty);
+  });
+
   test('late confirmation cannot remove another account’s report', () async {
     await start();
     await login('A');

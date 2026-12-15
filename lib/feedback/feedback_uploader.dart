@@ -246,11 +246,11 @@ class FeedbackUploader {
       } catch (_) {
         return FeedbackEraseResult.localFailed;
       }
-      await _consent.revoke();
+      await _consent.revoke(owner: owner);
       await waitIdle();
       final String? id;
       try {
-        id = await _consent.storedInstallId();
+        id = await _consent.storedInstallId(owner: owner);
       } catch (e) {
         debugPrint('FeedbackUploader.eraseAll read ID: ${e.runtimeType}');
         return FeedbackEraseResult.localFailed;
@@ -264,10 +264,12 @@ class FeedbackUploader {
           serverOk = false;
         }
       }
-      final localOk = await _store.clearFor(owner);
-      if (!localOk) return FeedbackEraseResult.localFailed;
-      if (!serverOk) return FeedbackEraseResult.serverFailed;
-      if (!await _consent.clearAll()) {
+      if (!serverOk) {
+        return await _store.clearFor(owner)
+            ? FeedbackEraseResult.serverFailed
+            : FeedbackEraseResult.localFailed;
+      }
+      if (!await _consent.clearAll(owner: owner)) {
         return FeedbackEraseResult.localFailed;
       }
       return id == null

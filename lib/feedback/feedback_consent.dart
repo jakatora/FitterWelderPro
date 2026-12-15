@@ -2,8 +2,7 @@
 //
 // - `feedback_consent_v1`: domyślnie BRAK zgody. Przy zgodzie zapisujemy
 //   {"granted":true,"at":<ISO UTC>,"policy":<kLegalUpdated>} — datę polityki,
-//   którą użytkownik widział. Zgoda jest osobna: `kLegalVersion` się nie
-//   zmienia (podniesienie zablokowałoby czat i skaner wszystkim).
+//   którą użytkownik widział. Każde konto i gość mają osobną zgodę oraz ID.
 // - `feedback_install_id`: losowy identyfikator (Random.secure, base64url,
 //   32 znaki) wysyłany jako nagłówek `X-Feedback-Id`. To NIE jest `device_id`
 //   czatu i nie da się go z nim powiązać; służy tylko limitom serwera
@@ -16,6 +15,8 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../database/local_record_owner.dart';
+import '../services/owned_prefs.dart';
 import '../legal/legal_texts.dart';
 import 'feedback_store.dart';
 
@@ -44,9 +45,8 @@ class FeedbackConsent {
   /// Format identyfikatora przyjmowany przez backend.
   static final RegExp installIdFormat = RegExp(r'^[A-Za-z0-9_-]{22,64}$');
 
-  Future<String>? _pendingId;
-  bool _revoked = false;
-  int _consentRevision = 0;
+  // Unscoped legacy keys remain accessible only to the offline guest.
+  final _revoked = <String>{};
   Future<void>? _consentWrites;
 
   Future<T> _serialConsent<T>(Future<T> Function() operation) {
@@ -62,40 +62,49 @@ class FeedbackConsent {
     return result;
   }
 
-  Future<FeedbackConsentState> read() async {
-    if (_revoked) return FeedbackConsentState.none;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.reload();
-      if (_revoked) return FeedbackConsentState.none;
-      final raw = prefs.getString(prefsKey);
-      if (raw == null || raw.isEmpty) return FeedbackConsentState.none;
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map || decoded['granted'] != true) {
+  Future<FeedbackConsentState> read() {
+    final capture = _capture();
+    return _serialConsent(() async {
+      try {
+        final owner = await capture;
+        if (owner == null) return FeedbackConsentState.none;
+        final prefs = await OwnedPrefs.instance(() async => owner);
+        await prefs.reload();
+        prefs.owner.requireCurrent();
+        if (_revoked.contains(prefs.owner.key)) {
+          return FeedbackConsentState.none;
+        }
+        final raw = prefs.getString(prefsKey);
+        if (raw == null || raw.isEmpty) return FeedbackConsentState.none;
+        final decoded = jsonDecode(raw);
+        if (decoded is! Map || decoded['granted'] != true) {
+          return FeedbackConsentState.none;
+        }
+        final at = decoded['at'];
+        final policy = decoded['policy'];
+        return FeedbackConsentState(
+          granted: true,
+          at: at is String ? DateTime.tryParse(at)?.toUtc() : null,
+          policy: policy is String ? policy : null,
+        );
+      } catch (e) {
+        // Nieczytelny zapis = brak zgody (bezpieczna strona).
+        debugPrint('FeedbackConsent.read: ${e.runtimeType}');
         return FeedbackConsentState.none;
       }
-      final at = decoded['at'];
-      final policy = decoded['policy'];
-      return FeedbackConsentState(
-        granted: true,
-        at: at is String ? DateTime.tryParse(at)?.toUtc() : null,
-        policy: policy is String ? policy : null,
-      );
-    } catch (e) {
-      // Nieczytelny zapis = brak zgody (bezpieczna strona).
-      debugPrint('FeedbackConsent.read: ${e.runtimeType}');
-      return FeedbackConsentState.none;
-    }
+    });
   }
 
   Future<bool> isGranted() async => (await read()).granted;
 
   /// Zapisuje zgodę z datą polityki [kLegalUpdated]. false = zapis się nie udał.
   Future<bool> grant({DateTime? now}) {
-    final revision = ++_consentRevision;
+    final capture = _capture();
     return _serialConsent(() async {
       try {
-        final prefs = await SharedPreferences.getInstance();
+        final owner = await capture;
+        if (owner == null) return false;
+        final prefs = await OwnedPrefs.instance(() async => owner);
         final encoded = jsonEncode({
           'granted': true,
           'at': (now ?? DateTime.now()).toUtc().toIso8601String(),
@@ -104,8 +113,8 @@ class FeedbackConsent {
         if (!await prefs.setString(prefsKey, encoded)) return false;
         await prefs.reload();
         final persisted = prefs.getString(prefsKey) == encoded;
-        if (revision != _consentRevision) return false;
-        if (persisted) _revoked = false;
+        owner.requireCurrent();
+        if (persisted) _revoked.remove(owner.key);
         return persisted;
       } catch (e) {
         debugPrint('FeedbackConsent.grant: ${e.runtimeType}');
@@ -116,15 +125,18 @@ class FeedbackConsent {
 
   /// Cofnięcie zgody: od teraz nic nie jest wysyłane. Kolejka i identyfikator
   /// zostają (identyfikator jest potrzebny do skasowania danych na serwerze).
-  Future<bool> revoke() {
-    _revoked = true;
-    _consentRevision++;
+  Future<bool> revoke({LocalRecordOwner? owner}) {
+    final capture = _capture(owner);
     return _serialConsent(() async {
       try {
+        final target = await capture;
+        if (target == null) return false;
+        _revoked.add(target.key);
         final prefs = await SharedPreferences.getInstance();
-        final removed = await prefs.remove(prefsKey);
+        final key = OwnedPrefs.keyFor(prefsKey, target);
+        final removed = await prefs.remove(key);
         await prefs.reload();
-        return removed && !prefs.containsKey(prefsKey);
+        return removed && !prefs.containsKey(key);
       } catch (e) {
         debugPrint('FeedbackConsent.revoke: ${e.runtimeType}');
         return false;
@@ -132,15 +144,29 @@ class FeedbackConsent {
     });
   }
 
-  /// Identyfikator do nagłówka `X-Feedback-Id`; tworzony przy pierwszym użyciu.
+  // Capture before entering the write queue. A session transition while
+  // waiting may abort an operation but can never retarget it.
+  Future<LocalRecordOwner?> _capture([LocalRecordOwner? bound]) async {
+    try {
+      return bound ?? await LocalRecordOwner.capture();
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<String> installId() {
-    return _pendingId ??= _serialConsent(_loadOrCreateId).whenComplete(() {
-      _pendingId = null;
+    final capture = _capture();
+    return _serialConsent(() async {
+      final owner = await capture;
+      if (owner == null) throw StateError('Unknown feedback owner');
+      final prefs = await OwnedPrefs.instance(() async => owner);
+      final result = await _loadOrCreateId(prefs);
+      owner.requireCurrent();
+      return result;
     });
   }
 
-  Future<String> _loadOrCreateId() async {
-    final prefs = await SharedPreferences.getInstance();
+  Future<String> _loadOrCreateId(OwnedPrefs prefs) async {
     await prefs.reload();
     final stored = prefs.getString(installIdKey);
     if (stored != null && installIdFormat.hasMatch(stored)) return stored;
@@ -157,10 +183,12 @@ class FeedbackConsent {
 
   /// Zapisany identyfikator BEZ tworzenia nowego (np. do kasowania na
   /// serwerze: null = ta instalacja nic nie wysłała pod identyfikatorem).
-  Future<String?> storedInstallId() async {
+  Future<String?> storedInstallId({LocalRecordOwner? owner}) async {
+    final target = owner ?? await LocalRecordOwner.capture();
     final prefs = await SharedPreferences.getInstance();
     await prefs.reload();
-    final stored = prefs.get(installIdKey);
+    if (owner == null) target.requireCurrent();
+    final stored = prefs.get(OwnedPrefs.keyFor(installIdKey, target));
     if (stored == null) return null;
     if (stored is! String || !installIdFormat.hasMatch(stored)) {
       throw const FormatException('Invalid stored feedback installation ID');
@@ -173,19 +201,22 @@ class FeedbackConsent {
   /// użyj `eraseAllFeedback` (feedback_uploader.dart), które najpierw czeka na
   /// wysyłkę w toku i kasuje dane na serwerze, a identyfikator usuwa dopiero
   /// po sukcesie.
-  Future<bool> clearAll() {
-    _revoked = true;
-    _consentRevision++;
+  Future<bool> clearAll({LocalRecordOwner? owner}) {
+    final capture = _capture(owner);
     return _serialConsent(() async {
-      if (!await FeedbackStore.instance.clear()) return false;
       try {
+        final target = await capture;
+        if (target == null) return false;
+        _revoked.add(target.key);
+        if (!await FeedbackStore.instance.clearFor(target)) return false;
         final prefs = await SharedPreferences.getInstance();
-        if (!await prefs.remove(prefsKey)) return false;
-        await prefs.reload();
-        if (prefs.containsKey(prefsKey)) return false;
-        if (!await prefs.remove(installIdKey)) return false;
-        await prefs.reload();
-        return !prefs.containsKey(installIdKey);
+        for (final key in [prefsKey, installIdKey]) {
+          final scoped = OwnedPrefs.keyFor(key, target);
+          if (!await prefs.remove(scoped)) return false;
+          await prefs.reload();
+          if (prefs.containsKey(scoped)) return false;
+        }
+        return true;
       } catch (e) {
         debugPrint('FeedbackConsent.clearAll: ${e.runtimeType}');
         return false;
@@ -203,9 +234,7 @@ class FeedbackConsent {
 
   @visibleForTesting
   void resetForTest() {
-    _pendingId = null;
-    _revoked = false;
-    _consentRevision = 0;
+    _revoked.clear();
     _consentWrites = null;
   }
 }
