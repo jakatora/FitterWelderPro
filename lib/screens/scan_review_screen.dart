@@ -386,6 +386,19 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     return (segmentId: id, isFrom: outer.fromId != shared.single);
   }
 
+  String _newEndId(String base) {
+    final used = {
+      for (final c in _scan.components) ...[c.id, ...c.connectedTo],
+      for (final s in _scan.segments) ...[s.id, s.fromId, s.toId],
+      for (final mark in _scan.weldMarks) ...mark.betweenIds,
+    };
+    var id = base;
+    for (var n = 2; used.contains(id); n++) {
+      id = '$base#$n';
+    }
+    return id;
+  }
+
   /// Points one end of a segment at a component of the given type, creating
   /// the component when the drawing did not name one.
   ///
@@ -400,6 +413,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     PlannedSegment segment, {
     required bool isStart,
     required String? type,
+    required List<PlannedSegment> affected,
     String? valveType,
   }) {
     _apply(() {
@@ -409,11 +423,12 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           .where((s) => s.id == ref.segmentId)
           .toList(growable: false);
       if (source.isEmpty) return;
-      _refChoice.remove(segment.sourceId);
       final existingId = ref.isFrom ? source.first.fromId : source.first.toId;
-      if (existingId != null) {
-        _takeouts.remove(
-            ScanFitterInput.takeoutKey(existingId, segment.sourceId));
+      for (final pipe in affected) {
+        _refChoice.remove(pipe.sourceId);
+        if (existingId != null) {
+          _takeouts.remove(ScanFitterInput.takeoutKey(existingId, pipe.sourceId));
+        }
       }
 
       String? targetId;
@@ -422,7 +437,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       if (type != null) {
         targetId = (existingId != null && existingId.isNotEmpty)
             ? existingId
-            : 'fix_${ref.segmentId}_${ref.isFrom ? 'a' : 'b'}';
+            : _newEndId('fix_${ref.segmentId}_${ref.isFrom ? 'a' : 'b'}');
         final previous = components.where((c) => c.id == targetId).toList();
         final keep = previous.isEmpty ? null : previous.first;
         components = [
@@ -980,16 +995,16 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         tr: _tr,
       ),
     );
-    if (picked == null) return;
+    if (picked == null || !mounted || !widget.session.isCurrent) return;
     if (picked.typedValue) {
       final id = endpoint.componentId!;
       final key = ScanFitterInput.takeoutKey(id, seg.sourceId);
       final mm = await _askNumber(
         title: endpoint.isAxial
-            ? _tr('Take-out: ${endpoint.label ?? endpoint.rawType ?? id}',
-                'Take-out: ${endpoint.label ?? endpoint.rawType ?? id}')
-            : _tr('Długość korpusu: ${endpoint.label ?? endpoint.rawType ?? id}',
-                'Body length: ${endpoint.label ?? endpoint.rawType ?? id}'),
+            ? _tr('Od osi do czoła · ${_endpointLabel(endpoint)}',
+                'Centre to face · ${_endpointLabel(endpoint)}')
+            : _tr('Długość korpusu · ${_endpointLabel(endpoint)}',
+                'Body length · ${_endpointLabel(endpoint)}'),
         help: endpoint.missingPl != null && !_isEnglish
             ? endpoint.missingPl!
             : (endpoint.missingEn ??
@@ -998,12 +1013,64 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         initial: _takeouts[key],
         unit: 'mm',
       );
-      if (mm == null) return;
+      if (mm == null || !mounted || !widget.session.isCurrent) return;
       _apply(() => _takeouts[key] = mm);
       return;
     }
+    // Opening one end detaches that pipe only. Replacing a shared
+    // component changes every connected pipe, including merged headers.
+    final id = endpoint.componentId;
+    final affected = <PlannedSegment>[
+      seg,
+      if (id != null && id.isNotEmpty && picked.type != null)
+        for (final pipe in _segments)
+          if (pipe.sourceId != seg.sourceId &&
+              (pipe.start.componentId == id || pipe.end.componentId == id))
+            pipe,
+    ];
+    if (affected.length > 1) {
+      final ok = await showOwnerBoundDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          scrollable: true,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+          title: Text(_tr('Wspólny element', 'Shared fitting')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('$id · ${_tr(picked.pl, picked.en)}',
+                  style: const TextStyle(fontWeight: FontWeight.w800)),
+              const SizedBox(height: 8),
+              Text(_tr('Przeliczę te odcinki. Usunę ręczne odjęcia dla tego elementu i wybrane odniesienia wymiarów.',
+                  'These pipes will be recalculated. This clears manual take-outs for this fitting and the selected dimension references.')),
+              for (final pipe in affected)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text([
+                    '#${pipe.label}',
+                    if (pipe.cutMm != null) _tr('obecny CUT ${_fmt(pipe.cutMm)} mm', 'current CUT ${_fmt(pipe.cutMm)} mm'),
+                    if (_takeouts[ScanFitterInput.takeoutKey(id!, pipe.sourceId)] case final mm?)
+                      _tr('ręcznie ${_fmt(mm)} mm', 'manual ${_fmt(mm)} mm'),
+                  ].join(' · ')),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx,false), child: Text(_tr('Anuluj', 'Cancel'))),
+            FilledButton(
+              key: const Key('scan-confirm-shared'),
+              onPressed: () => Navigator.pop(ctx,true),
+              child: Text(_tr('Zmień i przelicz', 'Apply and recalculate')),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || !widget.session.isCurrent || ok != true) return;
+    }
     _setEndComponent(
       seg,
+      affected: affected,
       isStart: isStart,
       type: picked.type,
       valveType: picked.valveType,
@@ -2833,6 +2900,7 @@ class _NumberDialogState extends State<_NumberDialog> {
     final ok = _value != null;
     return AlertDialog(
       backgroundColor: _ReviewInk(context).card,
+      scrollable: true,
       title: Text(widget.title,
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
       content: Column(
