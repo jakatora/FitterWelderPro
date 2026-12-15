@@ -51,6 +51,47 @@ FlangeCheck _allOk() => _check(
     );
 
 void main() {
+  for (final field in ['dn', 'boltCount']) {
+    test(
+        'uszkodzone $field nie daje zielonego werdyktu nawet po ponownym zapisie',
+        () {
+      for (final bad in [field == 'dn' ? 149.8 : 7.8, '8', false, 1e100]) {
+        final row = _allOk().toJson();
+        (row['joint'] as Map)[field] = bad;
+        final parsed = decodeFlangeChecksReport(jsonEncode({
+          'v': 1,
+          'checks': [row]
+        }));
+        expect(parsed.intact, isFalse);
+        final damaged = parsed.checks.single;
+        expect(damaged.evaluate().verdict, ProtocolVerdict.incomplete,
+            reason: '$field = $bad');
+        expect(
+            field == 'dn' ? damaged.joint.dn : damaged.joint.boltCount, isNull);
+        final next = decodeFlangeChecksReport(encodeFlangeChecks([damaged]));
+        expect(next.intact, isTrue);
+        expect(
+            next.checks.single.evaluate().verdict, ProtocolVerdict.incomplete);
+        final joint = field == 'dn'
+            ? damaged.joint.copyWith(dn: () => 150)
+            : damaged.joint.copyWith(boltCount: () => 8);
+        expect(damaged.copyWith(joint: joint).evaluate().verdict,
+            ProtocolVerdict.accepted);
+      }
+    });
+  }
+  test('uszkodzona liczba pochodząca z tabeli wymaga sprawdzenia', () {
+    final row = _allOk().toJson();
+    (row['joint'] as Map<String, Object?>).addAll(
+        {'rating': 'CL300', 'boltCount': 8, 'boltCountFromTable': true});
+    final parsed = decodeFlangeChecksReport(jsonEncode({
+      'v': 1,
+      'checks': [row]
+    }));
+    expect(parsed.intact, isFalse);
+    expect(parsed.checks.single.evaluate().verdict, ProtocolVerdict.incomplete);
+  });
+
   group('wartości PCC-1-2019 zał. E', () {
     test('1,5 mm (1/16"), 0,8 mm (1/32"), 3 mm (1/8"), 2 × uszczelka', () {
       const t = FlangeTolerances.pcc1;

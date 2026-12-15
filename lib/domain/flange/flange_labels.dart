@@ -133,6 +133,14 @@ String protocolVerdictLabel(ProtocolVerdict v, {required bool en}) =>
     };
 
 String problemLabel(FlangeDataProblem p, {required bool en}) => switch (p) {
+      FlangeDataProblem.dn => _t(
+          en,
+          'Nieprawidłowe DN. Wybierz średnicę ponownie.',
+          'Invalid DN. Select the size again.'),
+      FlangeDataProblem.unreadableBoltCount => _t(
+          en,
+          'Sprawdź i podaj liczbę śrub ponownie.',
+          'Check and re-enter the bolt count.'),
       FlangeDataProblem.boltCount => _t(
           en,
           'Liczba śrub: $kMinBolts–$kMaxBolts, wielokrotność 4.',

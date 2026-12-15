@@ -39,6 +39,24 @@ ByteData _font(String f) =>
     ByteData.sublistView(File('assets/fonts/$f').readAsBytesSync());
 
 void main() {
+  test('raport zachowuje liczbę ręczną i zaznacza różnicę względem tabeli', () {
+    final c = _protocol();
+    final manual = c.copyWith(joint: c.joint.copyWith(boltCount: () => 16));
+    expect(
+        buildFlangeCheckText(manual, en: false),
+        contains(
+            '16 × A193 B7 / A194 2H (sprawdź liczbę śrub, ASME B16.5 podaje 12)'));
+    expect(buildFlangeCheckText(manual, en: true),
+        contains('ASME B16.5 lists 12'));
+    final pn = manual.copyWith(
+        joint: manual.joint.copyWith(rating: 'PN40', boltGrade: ''));
+    expect(buildFlangeCheckText(pn, en: false), contains('16 szt.'));
+    expect(buildFlangeCheckText(pn, en: true), isNot(contains('B16.5')));
+    final auto = c.copyWith(joint: c.joint.copyWith(boltCountFromTable: true));
+    expect(buildFlangeCheckText(auto, en: false),
+        contains('12 × A193 B7 / A194 2H (z tabeli ASME B16.5)'));
+  });
+
   test('Brak potwierdzenia dla niepełnego zestawu i niefizycznego odczytu', () {
     for (final m in [
       const FlangeMeasurements(

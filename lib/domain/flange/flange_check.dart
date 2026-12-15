@@ -16,6 +16,7 @@ library;
 import 'dart:convert';
 import 'dart:math' as math;
 
+import '../../services/flange_catalog.dart';
 import '../quotes/quote_calculator.dart' show formatQty;
 import 'flange_pcc1.dart';
 
@@ -295,6 +296,28 @@ class FlangeJoint {
   final double? gasketThicknessMm;
   final String boltGrade;
   final int? boltCount;
+  // A previously saved number is manual unless its origin was recorded.
+  final bool boltCountFromTable;
+  // Keep bad fields distinct from optional blanks, even after another save.
+  final bool unreadableDn;
+  final bool unreadableBoltCount;
+
+  /// Klasa ASME z pola „Klasa / PN” („300”, „CL300”, „Class 300 #”).
+  int? get asmeClass {
+    final m = RegExp(r'^\s*(?:cl(?:ass)?\.?\s*)?(\d{3,4})\s*(?:#|lb)?\s*$',
+            caseSensitive: false)
+        .firstMatch(rating);
+    final cls = m == null ? null : int.tryParse(m.group(1)!);
+    return cls != null && FlangeCatalog.classes.contains(cls) ? cls : null;
+  }
+
+  /// Liczba śrub z ASME B16.5 dla DN + klasy (gdy jest w katalogu).
+  int? get catalogBolts {
+    final dn = this.dn;
+    final cls = asmeClass;
+    if (dn == null || cls == null) return null;
+    return FlangeCatalog.lookup(dn, cls)?.boltCount;
+  }
 
   /// Miejsce / projekt.
   final String location;
@@ -311,6 +334,9 @@ class FlangeJoint {
     this.gasketThicknessMm,
     this.boltGrade = '',
     this.boltCount,
+    this.boltCountFromTable = false,
+    this.unreadableDn = false,
+    this.unreadableBoltCount = false,
     this.location = '',
     this.fitter = '',
     this.date = '',
@@ -324,6 +350,8 @@ class FlangeJoint {
     double? Function()? gasketThicknessMm,
     String? boltGrade,
     int? Function()? boltCount,
+    bool? boltCountFromTable,
+    bool unreadableBoltCount = false,
     String? location,
     String? fitter,
     String? date,
@@ -338,6 +366,11 @@ class FlangeJoint {
             : this.gasketThicknessMm,
         boltGrade: boltGrade ?? this.boltGrade,
         boltCount: boltCount != null ? boltCount() : this.boltCount,
+        boltCountFromTable: boltCountFromTable ??
+            (boltCount == null && this.boltCountFromTable),
+        unreadableDn: dn == null && unreadableDn,
+        unreadableBoltCount:
+            boltCount == null ? this.unreadableBoltCount : unreadableBoltCount,
         location: location ?? this.location,
         fitter: fitter ?? this.fitter,
         date: date ?? this.date,
@@ -351,6 +384,9 @@ class FlangeJoint {
         'gasketMm': gasketThicknessMm,
         'boltGrade': boltGrade,
         'boltCount': boltCount,
+        if (boltCountFromTable) 'boltCountFromTable': true,
+        if (unreadableDn) 'unreadableDn': true,
+        if (unreadableBoltCount) 'unreadableBoltCount': true,
         'location': location,
         'fitter': fitter,
         'date': date,
@@ -358,20 +394,35 @@ class FlangeJoint {
 
   static FlangeJoint fromJson(Object? json) {
     if (json is! Map) return const FlangeJoint();
-    final dn = _num(json['dn']);
-    final bolts = _num(json['boltCount']);
-    return FlangeJoint(
+    // Never round a damaged count into a plausible catalogue entry.
+    int? integer(Object? raw) =>
+        raw is num && raw.isFinite && raw == raw.toInt() ? raw.toInt() : null;
+    final dn = integer(json['dn']);
+    final bolts = integer(json['boltCount']);
+    final joint = FlangeJoint(
       tag: _str(json['tag']),
-      dn: dn != null && dn > 0 ? dn.round() : null,
+      dn: dn != null && dn > 0 ? dn : null,
+      unreadableDn: json['unreadableDn'] == true ||
+          (json['dn'] != null && (dn == null || dn <= 0)),
       rating: _str(json['rating']),
       gasketType: _str(json['gasketType']),
       gasketThicknessMm: _num(json['gasketMm']),
       boltGrade: _str(json['boltGrade']),
-      boltCount: bolts?.round(),
+      boltCount: bolts,
+      unreadableBoltCount: json['unreadableBoltCount'] == true ||
+          (json['boltCount'] != null && bolts == null),
+      boltCountFromTable: json['boltCountFromTable'] == true,
       location: _str(json['location']),
       fitter: _str(json['fitter']),
       date: _str(json['date']),
     );
+    if (joint.boltCountFromTable &&
+        (bolts == null ||
+            bolts != joint.catalogBolts ||
+            joint.unreadableBoltCount)) {
+      return joint.copyWith(boltCount: () => null, unreadableBoltCount: true);
+    }
+    return joint;
   }
 }
 
@@ -573,7 +624,13 @@ enum ProtocolVerdict {
 }
 
 /// Błędy danych, które blokują zielony werdykt.
-enum FlangeDataProblem { boltCount, gasketThickness, tolerances }
+enum FlangeDataProblem {
+  dn,
+  unreadableBoltCount,
+  boltCount,
+  gasketThickness,
+  tolerances
+}
 
 class CriterionResult {
   final FlangeCriterion criterion;
@@ -696,7 +753,12 @@ class FlangeCheck {
     final bolts = joint.boltCount;
     final t = joint.gasketThicknessMm;
     return [
-      if (bolts != null && !isValidBoltCount(bolts))
+      if (joint.unreadableDn) FlangeDataProblem.dn,
+      if (joint.unreadableBoltCount)
+        FlangeDataProblem.unreadableBoltCount
+      else if ((bolts != null && !isValidBoltCount(bolts)) ||
+          (joint.boltCountFromTable &&
+              (bolts == null || bolts != joint.catalogBolts)))
         FlangeDataProblem.boltCount,
       if (t != null && !(t > 0 && t.isFinite))
         FlangeDataProblem.gasketThickness,

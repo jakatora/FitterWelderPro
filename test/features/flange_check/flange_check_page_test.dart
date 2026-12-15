@@ -141,6 +141,68 @@ Future<void> _select150(WidgetTester t) async {
 }
 
 void main() {
+  for (final manual in [false, true]) {
+    testWidgets('otwarcie z historii i zmiana klasy, ręczne = $manual',
+        (t) async {
+      await _pump(t);
+      await _select150(t);
+      await _enter(t, 'flange-tag', 'FV-69');
+      if (manual) {
+        await _enter(t, 'flange-bolt-count', '16');
+        await _enter(t, 'flange-bolt-count', '8');
+      }
+      await _tap(t, 'flange-save');
+      await _drainSnackBars(t);
+      final raw = (await SharedPreferences.getInstance())
+          .getString(FlangeCheckStore.key)!;
+      await t.pumpWidget(const SizedBox());
+      await _pump(t, prefs: {FlangeCheckStore.key: raw});
+      await _tap(t, 'flange-tab-history');
+      await t.tap(find.text('FV-69'));
+      await t.pumpAndSettle();
+      await _enter(t, 'flange-rating', 'CL300');
+      expect(_field(t, 'flange-bolt-count'), manual ? '8' : '12');
+      await _enter(t, 'flange-rating', 'PN40');
+      expect(_field(t, 'flange-bolt-count'), manual ? '8' : '');
+      await _enter(t, 'flange-rating', 'CL150');
+      expect(_field(t, 'flange-bolt-count'), '8');
+      if (manual) {
+        await _tap(t, 'flange-apply-count');
+        await _enter(t, 'flange-rating', 'CL300');
+        expect(_field(t, 'flange-bolt-count'), '12');
+      }
+    });
+  }
+
+  testWidgets('duplikat pamięta automatyczny dobór po zmianie DN', (t) async {
+    await _pump(t);
+    await _select150(t);
+    await _enter(t, 'flange-tag', 'FL-01');
+    await _tap(t, 'flange-save');
+    await _drainSnackBars(t);
+    await _tap(t, 'flange-tab-history');
+    await t.tap(find.byTooltip('Duplikuj (jak ten)'));
+    await t.pumpAndSettle();
+    await _tap(t, 'flange-dn');
+    await t.tap(find.text('DN50 / 2"').last);
+    await t.pumpAndSettle();
+    expect(_field(t, 'flange-bolt-count'), '4');
+  });
+
+  testWidgets('archiwalne DN spoza listy można otworzyć i poprawić', (t) async {
+    final c = _saved('id', 'OLD-DN', 1);
+    final raw = encodeFlangeChecks(
+        [c.copyWith(joint: c.joint.copyWith(dn: () => 550))]);
+    await _pump(t, prefs: {FlangeCheckStore.key: raw});
+    await _tap(t, 'flange-tab-history');
+    await t.tap(find.text('OLD-DN'));
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    expect(find.text('DN550'), findsWidgets);
+    await _select150(t);
+    expect(_field(t, 'flange-bolt-count'), '8');
+  });
+
   testWidgets(
       'CL150 → CL300 → PN40 usuwa poprzedni automatyczny dobór, zachowuje ręczny',
       (t) async {

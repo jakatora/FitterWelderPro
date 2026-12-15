@@ -52,8 +52,18 @@ List<(String, String)> flangeJointRows(FlangeCheck c, {required bool en}) {
     (
       _t(en, 'Śruby', 'Bolting'),
       [
-        if (j.boltCount != null) '${j.boltCount} ×',
+        if (j.boltCount != null)
+          j.boltGrade.trim().isEmpty
+              ? _t(en, '${j.boltCount} szt.', '${j.boltCount} pcs')
+              : '${j.boltCount} ×',
         j.boltGrade.trim(),
+        if (j.boltCountFromTable)
+          _t(en, '(z tabeli ASME B16.5)', '(ASME B16.5 table)')
+        else if (j.boltCount != null &&
+            j.catalogBolts != null &&
+            j.boltCount != j.catalogBolts)
+          _t(en, '(sprawdź liczbę śrub, ASME B16.5 podaje ${j.catalogBolts})',
+              '(check the bolt count, ASME B16.5 lists ${j.catalogBolts})'),
       ].where((s) => s.isNotEmpty).join(' ')
     ),
     (_t(en, 'Miejsce / projekt', 'Location / project'), j.location),

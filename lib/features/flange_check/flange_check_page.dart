@@ -16,7 +16,6 @@ import '../../domain/flange/flange_check.dart';
 import '../../domain/flange/flange_labels.dart';
 import '../../i18n/app_language.dart';
 import '../../screens/bolt_torque_screen.dart';
-import '../../services/flange_catalog.dart';
 import '../../services/flange_check_export.dart';
 import '../../services/user_profile.dart';
 import '../../theme/app_theme.dart';
@@ -306,7 +305,8 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
     _boltGrade.text = j.boltGrade;
     _boltCount.text = j.boltCount?.toString() ?? '';
     // A saved number may be a deliberate override, even if it matches today.
-    _autoCount = j.boltCount == null;
+    _autoCount =
+        j.boltCountFromTable || (j.boltCount == null && !j.unreadableBoltCount);
     _location.text = j.location;
     _fitter.text = j.fitter;
     _notes.text = d.notes;
@@ -429,29 +429,16 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
     });
   }
 
-  /// Klasa ASME z pola „Klasa / PN” („300”, „CL300”, „Class 300 #”).
-  int? get _asmeClass {
-    final m = RegExp(r'^\s*(?:cl(?:ass)?\.?\s*)?(\d{3,4})\s*(?:#|lb)?\s*$',
-            caseSensitive: false)
-        .firstMatch(_rating.text);
-    final cls = m == null ? null : int.tryParse(m.group(1)!);
-    return cls != null && FlangeCatalog.classes.contains(cls) ? cls : null;
-  }
-
-  /// Liczba śrub z ASME B16.5 dla DN + klasy (gdy jest w katalogu).
-  int? get _catalogBolts {
-    final dn = _draft.joint.dn;
-    final cls = _asmeClass;
-    if (dn == null || cls == null) return null;
-    return FlangeCatalog.lookup(dn, cls)?.boltCount;
-  }
+  int? get _catalogBolts => _draft.joint.catalogBolts;
 
   /// Puste pole liczby śrub dostaje wartość z B16.5 po wyborze DN i klasy.
   void _autofillBolts() {
     if (!_autoCount) return;
     final n = _catalogBolts;
     _boltCount.text = n?.toString() ?? '';
-    _draft = _draft.copyWith(joint: _draft.joint.copyWith(boltCount: () => n));
+    _draft = _draft.copyWith(
+        joint: _draft.joint
+            .copyWith(boltCount: () => n, boltCountFromTable: n != null));
   }
 
   void _setDn(int? dn) {
@@ -715,7 +702,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
             r'^(?:ASTM\s+)?(?:A193\s+)?(B7M|B7|B16)(?:\s*/\s*(?:ASTM\s+)?A194\s+\w+)?$')
         .firstMatch(j.boltGrade.trim().toUpperCase())
         ?.group(1);
-    final cls = _asmeClass;
+    final cls = j.asmeClass;
     unawaited(Navigator.of(context).push(MaterialPageRoute<void>(
         builder: (_) => BoltTorqueScreen.fromJoint(
             dn: matched ? j.dn : null,
@@ -872,9 +859,9 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
 
   Widget _jointSection() {
     final j = _draft.joint;
-    final boltsInvalid =
+    final boltsInvalid = j.unreadableBoltCount ||
         j.boltCount != null && !isValidBoltCount(j.boltCount!) ||
-            (_boltCount.text.trim().isNotEmpty && j.boltCount == null);
+        (_boltCount.text.trim().isNotEmpty && j.boltCount == null);
     final gasketInvalid =
         j.gasketThicknessMm != null && !(j.gasketThicknessMm! > 0);
     final catalog = _catalogBolts;
@@ -884,9 +871,7 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
       children: [
         _textField(
           _tag,
-          context.tr(
-              pl: 'Oznaczenie (nr linii / kołnierza)',
-              en: 'Tag (line / flange no.)'),
+          context.tr(pl: 'Nr linii / kołnierza', en: 'Tag (line / flange no.)'),
           key: const ValueKey('flange-tag'),
           maxLines: 2,
           error: _tagError && j.tag.trim().isEmpty
@@ -903,10 +888,18 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
             key: ValueKey('flange-dn-${_draft.id}-${j.dn ?? 0}'),
             initialValue: j.dn,
             isExpanded: true,
-            decoration: const InputDecoration(
-                labelText: 'DN / NPS', border: OutlineInputBorder()),
+            decoration: InputDecoration(
+                labelText: 'DN / NPS',
+                border: const OutlineInputBorder(),
+                errorMaxLines: 4,
+                errorText: j.unreadableDn
+                    ? problemLabel(FlangeDataProblem.dn, en: _en)
+                    : null),
             items: [
               const DropdownMenuItem<int?>(value: null, child: Text('—')),
+              if (j.dn != null && !kFlangeSizes.any((s) => s.$1 == j.dn))
+                DropdownMenuItem<int?>(
+                    value: j.dn, child: Text(flangeSizeLabel(j.dn!))),
               for (final (dn, _) in kFlangeSizes)
                 DropdownMenuItem<int?>(
                     value: dn, child: Text(flangeSizeLabel(dn))),
@@ -973,19 +966,44 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
               ? context.tr(
                   pl: '$kMinBolts–$kMaxBolts, wielokrotność 4',
                   en: '$kMinBolts–$kMaxBolts, a multiple of 4')
-              : context.tr(
-                  pl: 'ASME B16.5 dla tego DN i klasy: $catalog',
-                  en: 'ASME B16.5 for this DN and class: $catalog'),
+              : j.boltCountFromTable
+                  ? context.tr(
+                      pl: 'Automatycznie z ASME B16.5',
+                      en: 'Automatic from ASME B16.5')
+                  : null,
           error: boltsInvalid
-              ? problemLabel(FlangeDataProblem.boltCount, en: _en)
+              ? problemLabel(
+                  j.unreadableBoltCount
+                      ? FlangeDataProblem.unreadableBoltCount
+                      : FlangeDataProblem.boltCount,
+                  en: _en)
               : null,
           onChanged: (v) {
             _autoCount = v.trim().isEmpty;
-            _updateJoint(
-                _draft.joint.copyWith(boltCount: () => int.tryParse(v)));
+            final n = int.tryParse(v);
+            _updateJoint(_draft.joint.copyWith(
+                boltCount: () => n,
+                unreadableBoltCount: !_autoCount && n == null));
           },
         ),
-        if (catalog != null && catalog != j.boltCount)
+        if (catalog != null && !j.boltCountFromTable) ...[
+          if (!boltsInvalid)
+            Padding(
+                padding: const EdgeInsets.only(top: 18),
+                child: Text(
+                    j.boltCount != null && j.boltCount != catalog
+                        ? context.tr(
+                            pl:
+                                'Sprawdź liczbę śrub. Tabela ASME B16.5 podaje $catalog.',
+                            en:
+                                'Check the bolt count. ASME B16.5 lists $catalog.')
+                        : context.tr(
+                            pl: 'Tabela ASME B16.5 podaje $catalog.',
+                            en: 'ASME B16.5 lists $catalog.'),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w600))),
+          const SizedBox(height: 8),
           OutlinedButton.icon(
             key: const ValueKey('flange-apply-count'),
             onPressed: () => setState(() {
@@ -995,9 +1013,9 @@ class _FlangeCheckPageState extends State<_FlangeCheckBody>
             }),
             icon: const Icon(Icons.refresh),
             label: Text(context.tr(
-                pl: 'Wstaw z tabeli ASME ($catalog)',
-                en: 'Use ASME count ($catalog)')),
+                pl: 'Użyj ASME ($catalog)', en: 'Use ASME count ($catalog)')),
           ),
+        ],
         const SizedBox(height: 12),
         _textField(
           _location,
