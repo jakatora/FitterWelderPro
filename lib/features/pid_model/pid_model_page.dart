@@ -7,6 +7,7 @@ import 'pid_photo_ports.dart';
 import 'pid_legend_index.dart';
 import 'pid_guide.dart';
 import 'pid_photo_reader.dart';
+import 'pid_work_log.dart';
 import 'dart:ui' as ui;
 import 'pid_product_reference.dart';
 import 'dart:convert';
@@ -2808,6 +2809,8 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                       ]),
                                   const SizedBox(height: 12),
                                   PidPhotoReader(key: ValueKey(('photo-reader',project?.id)),drawing:d,notes:project?.notes??const [],parts:traces,onPart:inspectPart,
+                                      work:projectOwner == null || project == null ? null :
+                                          PidWorkLog(project!.id, projectOwner!),
                                       onTrace:busy || project?.origin=='dexpi' ? null : tracePhotoPipe,
                                       onNote:openDrawingNote,onUnknown:inspectUnmodeled),
                                   ExpansionTile(key:ValueKey(('analysis-views',project?.id)),

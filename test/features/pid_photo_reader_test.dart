@@ -1,3 +1,4 @@
+import 'package:image/image.dart' as img;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -85,8 +86,7 @@ void main() {
 
   testWidgets('powtórzony napis na zdjęciu bez geometrii wskazuje wybrane wystąpienie',
       (t) async {
-    final bytes = base64Decode(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=');
+    final bytes = img.encodePng(img.Image(width: 300, height: 225));
     final notes = [
       PidNote('P-17', const Rect.fromLTWH(10, 10, 20, 10)),
       PidNote('P-17', const Rect.fromLTWH(225, 160, 20, 10)),
@@ -121,8 +121,7 @@ void main() {
         PidInfo(dn: '15', dnOrigin: 'conflict', route: 'HV00-15', source: PidSource.reviewed));
     const second = PipeTrace(120, 160, 235, 160, TraceInk.red,
         PidInfo(dn: '15', route: 'B-10', source: PidSource.reviewed));
-    final bytes = base64Decode(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=');
+    final bytes = img.encodePng(img.Image(width: 300, height: 225));
     PipeTrace? opened;
     await t.pumpWidget(AppLanguageScope(controller: AppLanguageController(),
         child: MaterialApp(home: Scaffold(body: ListView(children: [

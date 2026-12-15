@@ -158,6 +158,38 @@ List<_PhotoHit> _photoHits(PidDrawing drawing, List<PidNote> notes,
   return hits;
 }
 
+String _sheetPlace(Offset point, PidDrawing drawing, bool pl) {
+  final column = (point.dx * 3 / drawing.width)
+      .floor()
+      .clamp(0, 2);
+  final row = (point.dy * 3 / drawing.height)
+      .floor()
+      .clamp(0, 2);
+  return (pl
+      ? const [
+          'góra po lewej',
+          'góra pośrodku',
+          'góra po prawej',
+          'środek po lewej',
+          'środek arkusza',
+          'środek po prawej',
+          'dół po lewej',
+          'dół pośrodku',
+          'dół po prawej'
+        ]
+      : const [
+          'top left',
+          'top centre',
+          'top right',
+          'centre left',
+          'sheet centre',
+          'centre right',
+          'bottom left',
+          'bottom centre',
+          'bottom right'
+        ])[row * 3 + column];
+}
+
 class _PhotoSearch extends StatefulWidget {
   const _PhotoSearch(this.hits, this.drawing, this.initialQuery, this.guide);
   final List<GuideEntry> guide;
@@ -291,36 +323,7 @@ class _PhotoSearchState extends State<_PhotoSearch> {
                     itemBuilder: (_, i) {
                       final hit = matches[i];
                       final pl = context.language == AppLanguage.pl;
-                      final point = hit.region.center;
-                      final column = (point.dx * 3 / widget.drawing.width)
-                          .floor()
-                          .clamp(0, 2);
-                      final row = (point.dy * 3 / widget.drawing.height)
-                          .floor()
-                          .clamp(0, 2);
-                      final place = (pl
-                          ? const [
-                              'góra po lewej',
-                              'góra pośrodku',
-                              'góra po prawej',
-                              'środek po lewej',
-                              'środek arkusza',
-                              'środek po prawej',
-                              'dół po lewej',
-                              'dół pośrodku',
-                              'dół po prawej'
-                            ]
-                          : const [
-                              'top left',
-                              'top centre',
-                              'top right',
-                              'centre left',
-                              'sheet centre',
-                              'centre right',
-                              'bottom left',
-                              'bottom centre',
-                              'bottom right'
-                            ])[row * 3 + column];
+                      final place = _sheetPlace(hit.region.center, widget.drawing, pl);
                       final info = hit.mark.part?.info;
                       final description = hit.mark.note?.caption(pl) ??
                           (info == null

@@ -8,10 +8,12 @@ import '../../services/help_search.dart' show normalizeForSearch;
 import 'pid_guide.dart';
 import 'pid_info.dart';
 import 'pid_project.dart';
+import 'pid_work_log.dart';
 import 'pid_reader.dart';
 import 'pid_viewport.dart' show drawingRect;
 
 part 'pid_photo_search.dart';
+part 'pid_work_ui.dart';
 
 typedef PhotoMark = ({PidNote? note, PipeTrace? part});
 
@@ -86,6 +88,7 @@ class PidPhotoReader extends StatefulWidget {
       required this.parts,
       required this.onPart,
       this.onTrace,
+      this.work,
       required this.onNote,
       required this.onUnknown});
   final PidDrawing drawing;
@@ -93,6 +96,7 @@ class PidPhotoReader extends StatefulWidget {
   final List<PipeTrace> parts;
   final ValueChanged<PipeTrace> onPart;
   final ValueChanged<PipeTrace>? onTrace;
+  final PidWorkLog? work;
   final ValueChanged<PidNote> onNote;
   final ValueChanged<Offset> onUnknown;
   @override
@@ -108,9 +112,72 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
   PhotoMark? pinned, hover;
   _PhotoSelection? selection;
   Offset? unknown;
+  Map<String,PidWorkEntry>? workEntries;
+  bool workError = false;
+  int _loadId = 0;
+  late _WorkTargets targets;
+  Future<void> readWork() async {
+    final log = widget.work;
+    final id = ++_loadId;
+    if(log == null) return;
+    try {
+      final entries = await log.read();
+      if (mounted && id == _loadId && log.owner.isCurrent) {
+        setState(() {
+          workEntries = entries;
+          workError = false;
+        });
+      }
+    } catch (_) {
+      if (mounted && id == _loadId && log.owner.isCurrent) {
+        setState(() => workError = true);
+      }
+    }
+  }
+
+  Future<void> editWork(String anchor, String label) async {
+    final log = widget.work;
+    if (log == null || !log.owner.isCurrent || workEntries == null) return;
+    final changed = await showOwnerBoundDialog<bool>(
+      context:context,
+      barrierDismissible: false,
+      builder:(_) => _WorkEditor(log,anchor,label,workEntries![anchor]),
+    );
+    if (mounted && log.owner.isCurrent && changed == true) await readWork();
+  }
+
+  Future<void> showWork() async {
+    final log = widget.work;
+    final entries = workEntries;
+    if (log == null || entries == null || !log.owner.isCurrent) return;
+    final pl = context.language == AppLanguage.pl;
+    final selected = await showOwnerBoundBottomSheet<PidWorkEntry>(
+      context:context, isScrollControlled:true,
+      builder:(_) => _WorkList(entries.values, targets, pl),
+    );
+    if (!mounted || selected == null || !log.owner.isCurrent ||
+        widget.work?.sheet != log.sheet) {
+      return;
+    }
+    final mark = targets.lookup(selected.anchor);
+    if (mark == null) {
+      await editWork(selected.anchor, selected.label);
+      return;
+    }
+    frameRegion(_workRegion(mark));
+    setState(() {
+      pinned=mark;
+      selection=null;
+      unknown=null;
+      hover=null;
+    });
+  }
+
   @override
   void initState() {
     super.initState();
+    targets = _WorkTargets(widget);
+    readWork();
     _guideLoad = GuideEntry.load().onError((Object error, StackTrace stack) => <GuideEntry>[]);
     _guideLoad.then((items) {
       if (mounted) setState(() => guide = items);
@@ -120,6 +187,12 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
   @override
   void didUpdateWidget(PidPhotoReader old) {
     super.didUpdateWidget(old);
+    if (old.work?.sheet != widget.work?.sheet ||
+        !identical(old.work?.owner, widget.work?.owner)) {
+      workEntries = null;
+      workError = false;
+      readWork();
+    }
     if (!identical(old.drawing, widget.drawing) ||
         !identical(old.parts, widget.parts) ||
         !identical(old.notes, widget.notes)) {
@@ -128,6 +201,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
         _lastViewSize = null;
         transform.value = Matrix4.identity();
       }
+      targets = _WorkTargets(widget);
       pinned = null;
       selection = null;
       hover = null;
@@ -305,6 +379,8 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
         n = mark?.note,
         p = mark?.part,
         info = p?.info;
+    final workKey = mark == null || widget.work == null ? null : targets.keyOf(mark);
+    final work = workEntries?[workKey];
     final raw = n?.text ?? info?.original ?? '';
     final code = info?.instrumentCode;
     final entry = guideForPart(info, guide) ?? guideForMark(code ?? raw, guide);
@@ -378,6 +454,13 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                 icon: const Icon(Icons.search),
                 label: Text(tr('Szukaj na rysunku', 'Search drawing')),
               ),
+            if (workError)
+              TextButton.icon(onPressed:readWork, icon:const Icon(Icons.refresh),
+                  label:Text(tr('Ponów odczyt notatek','Retry loading notes')))
+            else if (workEntries != null && workEntries!.isNotEmpty)
+              TextButton.icon(key:const ValueKey('pid-work-list'), onPressed:showWork,
+                  icon:const Icon(Icons.checklist),
+                  label:Text('${tr('Moje prace','My work')} · ${workEntries!.values.where((e)=>e.state == PidWorkState.done).length}/${workEntries!.length}')),
             ListenableBuilder(listenable: transform, builder: (context, _) {
               if (transform.value.getMaxScaleOnAxis() < 1.01) return const SizedBox.shrink();
               return TextButton.icon(
@@ -472,7 +555,9 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                               ? '$title · DN $diameter'
                               : title == null || title == summary
                               ? summary
-                              : entry != null && !showGuideTitle
+                              : entry != null && (!showGuideTitle ||
+                                  (info != null && n == null && info.tag.isNotEmpty &&
+                                   title.startsWith(info.noun(pl))))
                                   ? title
                                   : '$title · $summary';
                           return IgnorePointer(
@@ -555,6 +640,8 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                           label: Text(tr('Pokaż przebieg rury', 'Trace pipe')),
                           onPressed: () => widget.onTrace!(p),
                         ),
+                      if (mark != null && workKey != null && workEntries != null && !workError)
+                        _WorkButton(work, () => editWork(workKey, _workTitle(mark, pl))),
                       Wrap(spacing: 8, children: [
                         if (mark != null)
                           TextButton(

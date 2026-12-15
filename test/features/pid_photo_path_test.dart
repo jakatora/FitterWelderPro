@@ -1,3 +1,4 @@
+import 'package:image/image.dart' as img;
 import 'dart:convert';
 import 'package:cut_list_app/features/pid_model/pid_dexpi.dart';
 import 'package:cut_list_app/features/pid_model/pid_info.dart';
@@ -50,8 +51,7 @@ void main() {
     await databaseFactory.setDatabasesPath(folder.path);
 
     guestDatabase = await PidStore.db();
-    final bytes = base64Decode(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=');
+    final bytes = img.encodePng(img.Image(width: 300, height: 225));
     final sheet = PidDrawing(300, 225, bytes, [
       section(0, flow: const PidPipeFlowMark(.5, true, PidFlowSource.drawing)),
       const PipeTrace(

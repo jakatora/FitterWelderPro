@@ -1,3 +1,4 @@
+import 'package:image/image.dart' as img;
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -76,8 +77,7 @@ void main() {
       await GuideEntry.load();
     });
     final events = <Object>[];
-    final bytes = base64Decode(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=');
+    final bytes = img.encodePng(img.Image(width: 300, height: 225));
     await t.pumpWidget(AppLanguageScope(
         controller: AppLanguageController(pl ? AppLanguage.pl : AppLanguage.en),
         child: MaterialApp(

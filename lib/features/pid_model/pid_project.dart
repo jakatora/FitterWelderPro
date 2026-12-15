@@ -126,6 +126,13 @@ class PidStore {
           'CREATE TABLE IF NOT EXISTS part_schedules(drawing TEXT NOT NULL, file TEXT NOT NULL COLLATE NOCASE, data TEXT NOT NULL, PRIMARY KEY(drawing,file))');
       await db.execute(
           "CREATE TABLE IF NOT EXISTS pdf_symbol_geometry(drawing TEXT PRIMARY KEY, turns INTEGER NOT NULL, anchors TEXT NOT NULL, applied TEXT NOT NULL DEFAULT '{}', revision INTEGER NOT NULL DEFAULT 2)");
+      await db.execute('CREATE TABLE IF NOT EXISTS field_work('
+          'drawing TEXT NOT NULL, anchor TEXT NOT NULL, label TEXT NOT NULL, '
+          'state TEXT NOT NULL, memo TEXT NOT NULL, revision INTEGER NOT NULL, '
+          'PRIMARY KEY(drawing,anchor))');
+      await db.execute('CREATE TRIGGER IF NOT EXISTS delete_field_work '
+          'AFTER DELETE ON drawings BEGIN '
+          'DELETE FROM field_work WHERE drawing=OLD.id; END');
       final geometryFields = await db.rawQuery('PRAGMA table_info(pdf_symbol_geometry)');
       if (!geometryFields.any((f) => f['name'] == 'revision')) {
         await db.execute(
@@ -1149,7 +1156,9 @@ List<Map> crosswisePidLabels(Map pass, int target, int width, int height) {
     for (final row in (reading['notes'] as List).cast<Map>()) {
       final note = PidNote.read(row), s = note.text.trim();
       if (printedLineId(s) == null && !_metricLabel.hasMatch(s) &&
-          !_dottedPosition.hasMatch(s) && !_valveCode.hasMatch(s)) continue;
+          !_dottedPosition.hasMatch(s) && !_valveCode.hasMatch(s)) {
+        continue;
+      }
       var box = note.box;
       if (box.isEmpty || box.width < box.height * 1.7) continue;
       var upright = turns;
@@ -1309,8 +1318,10 @@ Future<Map?> readPidWords(Uint8List bytes, PidDrawing drawing) async {
     groups.add(tags);
   }
   for(final pass in passes.nonNulls) {
-    if(pass['turns']==q) record([...(pass['notes'] as List).cast<Map>(),
-      ...crosswisePidLabels(pass,q,source.$2,source.$3)]);
+    if (pass['turns'] == q) {
+      record([...(pass['notes'] as List).cast<Map>(),
+        ...crosswisePidLabels(pass,q,source.$2,source.$3)]);
+    }
   }
   for(final group in extras) {record(group);}
   int votes(Map item) {
