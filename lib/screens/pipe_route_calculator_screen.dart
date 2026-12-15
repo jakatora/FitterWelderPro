@@ -82,6 +82,14 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
   final FocusNode _yFocus  = FocusNode();
   final FocusNode _rFocus  = FocusNode();
 
+  String get _decimalSeparator => switch (_decimalSeparatorPref) {
+    'dot' => '.',
+    'comma' => ',',
+    _ => AppLanguageController.isEnglish ? '.' : ',',
+  };
+
+  late final _heights = Listenable.merge([_h1Controller, _h2Controller]);
+
   double? _parseOrNull(String v) =>
       v.trim().isEmpty ? null : parseDecimal(v);
 
@@ -195,12 +203,7 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
     // P1-22: decimal separator follows the user's `prefs_decimal_separator`
     // pref. 'auto' falls back to PL/EN locale; explicit 'dot'/'comma' overrides
     // regardless of UI language so spreadsheet/clipboard interop stays sane.
-    final String dec;
-    switch (_decimalSeparatorPref) {
-      case 'dot':   dec = '.'; break;
-      case 'comma': dec = ','; break;
-      default:      dec = AppLanguageController.isEnglish ? '.' : ',';
-    }
+    final dec = _decimalSeparator;
     final digits = _routeDecimals.clamp(0, 2);
     _seg1Controller.text  = seg1.toStringAsFixed(digits).replaceAll('.', dec);
     _seg2Controller.text  = seg2.toStringAsFixed(digits).replaceAll('.', dec);
@@ -429,6 +432,8 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
           // P1-33: narrow phones (< 380 dp) get a single-column stack so the
           // 168-dp labelText "X – bieg poziomy 1" doesn't ellipsize mid-edit.
           final bool narrow = constraints.maxWidth < 380 || constraints.maxWidth < MediaQuery.textScalerOf(context).scale(390);
+          final manualR = context.tr(pl: 'Wpiszę R ręcznie', en: 'Enter R manually');
+          final compactDn = constraints.maxWidth < MediaQuery.textScalerOf(context).scale(296);
           final h1Field = _field(_h1Controller,
               focusNode: _h1Focus, signed:true,
               label: context.tr(pl: 'H1 – wys. startu', en: 'H1 – start height'), suffix: 'mm');
@@ -444,12 +449,16 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // P1-33: small sketch above inputs showing what H1/H2/X/Y/R mean.
-              // Welders on first launch couldn't tell which segment was X vs Y
-              // without leaving the screen to consult help.
-              _RouteSketch(
-                tooltipPl: 'H1/H2 = wysokości startu/końca · X/Y = biegi poziome · R = takeout kolanka',
-                tooltipEn: 'H1/H2 = start/end heights · X/Y = horizontal runs · R = elbow takeout',
+              ListenableBuilder(
+                listenable: _heights,
+                builder: (context, _) {
+                  final start = _parseOrNull(_h1Controller.text);
+                  final end = _parseOrNull(_h2Controller.text);
+                  return _RouteSketch(
+                    change: start == null || end == null ? null : end - start,
+                    separator: _decimalSeparator,
+                  );
+                },
               ),
               const SizedBox(height: 12),
               _sectionLabel(context.tr(pl: 'DANE WEJŚCIOWE', en: 'INPUT DATA')),
@@ -478,31 +487,42 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
               ],
               const SizedBox(height: 12),
 
-              DropdownButtonFormField<int?>(
-                initialValue: _dn,
-                isExpanded: true,
-                decoration: InputDecoration(
-                  labelText: context.tr(
-                      pl: 'Kolana ASME B16.9 LR 90° — DN',
-                      en: 'ASME B16.9 LR 90° elbows — DN'),
-                  border: const OutlineInputBorder(),
-                ),
-                items: [
-                  DropdownMenuItem<int?>(
-                    value: null,
-                    child: Text(
-                      context.tr(pl: '— wpiszę R ręcznie', en: '— I will type R'),
-                      overflow: TextOverflow.ellipsis,
-                    ),
+              FieldCaption(
+                label: context.tr(
+                    pl: 'Kolana ASME B16.9 LR 90° — DN',
+                    en: 'ASME B16.9 LR 90° elbows — DN'),
+                builder: (caption, _) => DropdownButtonFormField<int?>(
+                  initialValue: _dn,
+                  isExpanded: true,
+                  itemHeight: null,
+                  // The full takeout is already shown in the next field. Keep
+                  // DN and NPS visible even when the closed control is narrow.
+                  selectedItemBuilder: compactDn
+                      ? (_) => [
+                          Text(manualR),
+                          for (final e in kElbowTakeouts)
+                            Text('DN${e.dn} (${e.nps}")'),
+                        ]
+                      : null,
+                  decoration: InputDecoration(
+                    labelText: caption,
+                    border: const OutlineInputBorder(),
                   ),
-                  for (final e in kElbowTakeouts)
+                  items: [
                     DropdownMenuItem<int?>(
-                      value: e.dn,
-                      child: Text('DN${e.dn} (${e.nps}") — R = ${e.lr90} mm',
-                          overflow: TextOverflow.ellipsis),
+                      value: null,
+                      child: Text(manualR),
                     ),
-                ],
-                onChanged: _pickDn,
+                    for (final e in kElbowTakeouts)
+                      DropdownMenuItem<int?>(
+                        value: e.dn,
+                        child: Text(compactDn
+                            ? 'DN${e.dn} (${e.nps}") · R ${e.lr90} mm'
+                            : 'DN${e.dn} (${e.nps}") — R = ${e.lr90} mm'),
+                      ),
+                  ],
+                  onChanged: _pickDn,
+                ),
               ),
               const SizedBox(height: 12),
               _field(_rController,
@@ -842,22 +862,26 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
       FocusNode? focusNode,
       ValueChanged<String>? onChanged,
       bool signed = false}) {
-    return TextField(
-      controller: ctrl,
-      focusNode: focusNode,
-      onChanged: (value) {
-        _touched = true;
-        if (_last != null) setState(_invalidateResults);
-        onChanged?.call(value);
-      },
-      keyboardType: numberKeyboard(signed: signed),
-      inputFormatters: numberInputFormatters(signed: signed),
-      decoration: InputDecoration(
-        labelText: label,
-        suffixText: suffix,
-        helperText: helper,
-        helperMaxLines: 5,
-        border: const OutlineInputBorder(),
+    return FieldCaption(
+      label: label,
+      helper: helper,
+      builder: (caption, hint) => TextField(
+        controller: ctrl,
+        focusNode: focusNode,
+        onChanged: (value) {
+          _touched = true;
+          if (_last != null) setState(_invalidateResults);
+          onChanged?.call(value);
+        },
+        keyboardType: numberKeyboard(signed: signed),
+        inputFormatters: numberInputFormatters(signed: signed),
+        decoration: InputDecoration(
+          labelText: caption,
+          suffixText: suffix,
+          helperText: hint,
+          helperMaxLines: 5,
+          border: const OutlineInputBorder(),
+        ),
       ),
     );
   }
@@ -897,35 +921,72 @@ class _PipeRouteCalculatorScreenState extends State<PipeRouteCalculatorScreen>
   }
 }
 
-// P1-33: tiny inline route sketch. Two 90° elbows connecting two horizontal
-// runs (X, Y) at different heights (H1, H2). Labels show which dimension is
-// which so a first-time user can map the input fields to the physical route
-// without leaving the screen for help.
+/// H1 and H2 are elevations, not pipe lengths. Never infer a slope or flow
+/// from their signs. Only their difference sets the orientation of this sketch.
 class _RouteSketch extends StatelessWidget {
-  const _RouteSketch({required this.tooltipPl, required this.tooltipEn});
-  final String tooltipPl;
-  final String tooltipEn;
+  const _RouteSketch({required this.change, required this.separator});
+
+  final double? change;
+  final String separator;
+
+  String _caption(BuildContext context, double? delta) {
+    if (delta == null) {
+      return context.tr(pl: 'Przykład · 2 × 90°', en: 'Example · 2 × 90°');
+    }
+    if (delta.abs() < 1e-9) {
+      return context.tr(pl: 'H1 = H2 · brak pionu', en: 'H1 = H2 · no vertical leg');
+    }
+    // Avoid precision artefacts from subtracting fractional heights. A small
+    // but non-zero change should never be labelled as a rise/drop of zero.
+    final value = double.parse(delta.abs().toStringAsPrecision(12))
+        .toString().replaceFirst(RegExp(r'\.0$'), '').replaceAll('.', separator);
+    return delta > 0
+        ? context.tr(pl: 'W górę o $value mm', en: 'Rise of $value mm')
+        : context.tr(pl: 'W dół o $value mm', en: 'Drop of $value mm');
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final delta = change?.isFinite == true ? change : null;
+    final level = delta != null && delta.abs() < 1e-9;
+    final scale = MediaQuery.textScalerOf(context).scale(12).clamp(12.0, 17.0);
     return Tooltip(
-      message: context.tr(pl: tooltipPl, en: tooltipEn),
+      message: context.tr(
+        pl: 'H1 i H2 to wysokości startu i końca. X i Y to biegi poziome. R to wymiar kolana od osi do czoła. Schemat bez skali.',
+        en: 'H1 and H2 are start and end heights. X and Y are horizontal runs. R is the elbow centre-to-face dimension. Not to scale.',
+      ),
       child: Container(
-        height: 110,
         decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: theme.colorScheme.outlineVariant),
+          color: colors.surfaceContainerHighest.withValues(alpha: 0.4),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: colors.outlineVariant),
         ),
         padding: const EdgeInsets.all(8),
-        child: CustomPaint(
-          painter: _RouteSketchPainter(
-            pipeColor: theme.colorScheme.primary,
-            labelColor: theme.colorScheme.onSurface,
-            dimColor: theme.colorScheme.outline,
-          ),
-          child: const SizedBox.expand(),
+        child: Column(
+          children: [
+            Text(
+              _caption(context, delta),
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: level ? colors.error : colors.onSurface,
+              ),
+            ),
+            SizedBox(
+              width: double.infinity,
+              height: 68 + 3 * scale,
+              child: CustomPaint(
+                painter: _RouteSketchPainter(
+                  rising: delta != null && delta > 0,
+                  level: level,
+                  pipeColor: colors.primary,
+                  labelColor: colors.onSurface,
+                  fontSize: scale,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -934,85 +995,86 @@ class _RouteSketch extends StatelessWidget {
 
 class _RouteSketchPainter extends CustomPainter {
   _RouteSketchPainter({
+    required this.rising,
+    required this.level,
     required this.pipeColor,
     required this.labelColor,
-    required this.dimColor,
+    required this.fontSize,
   });
+  final bool rising;
+  final bool level;
   final Color pipeColor;
   final Color labelColor;
-  final Color dimColor;
+  final double fontSize;
 
   @override
   void paint(Canvas canvas, Size size) {
     final pipe = Paint()
       ..color = pipeColor
-      ..strokeWidth = 3
+      ..strokeWidth = 4
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
-    final dim = Paint()
-      ..color = dimColor
-      ..strokeWidth = 1
-      ..style = PaintingStyle.stroke;
+    final tick = Paint()
+      ..color = labelColor
+      ..strokeWidth = 1.6;
 
-    // Route geometry inside the box (left to right):
-    //   X horizontal at H1 (top), drop |H1-H2|, then Y horizontal at H2.
-    final w = size.width;
-    final h = size.height;
-    final padX = 18.0;
-    final padTop = 14.0;
-    final padBot = 18.0;
-    final topY = padTop;
-    final botY = h - padBot;
-    final xStart = padX;
-    final corner1X = w * 0.40; // both elbows sit on this vertical
-    final yEnd = w - padX;
-    final r = 8.0; // visual elbow radius
-
-    final path = Path()
-      ..moveTo(xStart, topY)
-      ..lineTo(corner1X - r, topY)
-      ..quadraticBezierTo(corner1X, topY, corner1X, topY + r)
-      ..lineTo(corner1X, botY - r)
-      ..quadraticBezierTo(corner1X, botY, corner1X + r, botY)
-      // Across top (X) → down (|H1−H2|) → across bottom (Y): two 90° elbows,
-      // matching the segment formulas.
-      ..lineTo(yEnd, botY);
-    canvas.drawPath(path, pipe);
-
-    // Dimension ticks (very small)
-    canvas.drawLine(Offset(xStart, topY - 6), Offset(xStart, topY + 6), dim);
-    canvas.drawLine(Offset(corner1X, topY - 6), Offset(corner1X, topY + 6), dim);
-    canvas.drawLine(Offset(corner1X, botY - 6), Offset(corner1X, botY + 6), dim);
-    canvas.drawLine(Offset(yEnd, botY - 6), Offset(yEnd, botY + 6), dim);
-
-    // Labels
-    void label(String text, Offset pos) {
+    void label(String text, double x, double y) {
       final tp = TextPainter(
         text: TextSpan(
           text: text,
-          style: TextStyle(fontFamily: kWorkshopFontFamily, color: labelColor, fontSize: 10, fontWeight: FontWeight.w600),
+          style: TextStyle(fontFamily: kWorkshopFontFamily, color: labelColor,
+              fontSize: fontSize, fontWeight: FontWeight.w600),
         ),
-        textAlign: TextAlign.center,
         textDirection: TextDirection.ltr,
       )..layout();
-      tp.paint(canvas, pos - Offset(tp.width / 2, tp.height / 2));
+      tp.paint(canvas, Offset(x - tp.width / 2, y - tp.height / 2));
+      tp.dispose();
     }
 
-    // X spans top horizontal
-    label('X', Offset((xStart + corner1X) / 2, topY - 8));
-    // |H1-H2| spans vertical drop
-    label('|H1−H2|', Offset(corner1X + 22, (topY + botY) / 2));
-    // Y spans bottom horizontal
-    label('Y', Offset((corner1X + yEnd) / 2, botY + 8));
-    // H1 at start, H2 at end
-    label('H1', Offset(xStart, topY + 12));
-    label('H2', Offset(yEnd, botY - 12));
-    // R near the two elbows
-    label('R', Offset(corner1X - 12, topY + 12));
-    label('R', Offset(corner1X + 12, botY - 12));
+    final middle = size.height / 2;
+    final x = size.width * 0.46;
+    const left = 18.0;
+    final right = size.width - left;
+    if (level) {
+      canvas.drawLine(Offset(left, middle), Offset(right, middle), pipe);
+      label('H1', left, middle - fontSize);
+      label('H2', right, middle - fontSize);
+      return;
+    }
+
+    // Only reflect the path in Y. Text stays upright and X remains at H1.
+    final dir = rising ? -1.0 : 1.0;
+    final y1 = middle - dir * 32;
+    final y2 = middle + dir * 32;
+    const r = 16.0;
+    const weight = 0.7071067811865476; // cos(90° / 2) for circular arcs
+    final path = Path()
+      ..moveTo(left, y1)
+      ..lineTo(x - r, y1)
+      ..conicTo(x, y1, x, y1 + dir * r, weight)
+      ..lineTo(x, y2 - dir * r)
+      ..conicTo(x, y2, x + r, y2, weight)
+      ..lineTo(right, y2);
+    canvas.drawPath(path, pipe);
+    // Mark all four elbow faces, not the imaginary sharp corners.
+    for (final face in [Offset(x - r, y1), Offset(x + r, y2)]) {
+      canvas.drawLine(face - const Offset(0, 6), face + const Offset(0, 6), tick);
+    }
+    for (final y in [y1 + dir * r, y2 - dir * r]) {
+      canvas.drawLine(Offset(x - 6, y), Offset(x + 6, y), tick);
+    }
+    final shift = dir * (fontSize + 1);
+    label('X', (left + x) / 2, y1 - shift);
+    label('Y', (right + x) / 2, y2 + shift);
+    label('|H1−H2|', x + 25 + fontSize * 2.8, middle);
+    label('H1', left, y1 + shift);
+    label('H2', right, y2 - shift);
+    label('R', x - r - 5, y1 + shift);
+    label('R', x + r + 5, y2 - shift);
   }
 
   @override
   bool shouldRepaint(covariant _RouteSketchPainter old) =>
-      old.pipeColor != pipeColor || old.labelColor != labelColor || old.dimColor != dimColor;
+      old.rising != rising || old.level != level || old.fontSize != fontSize ||
+      old.pipeColor != pipeColor || old.labelColor != labelColor;
 }

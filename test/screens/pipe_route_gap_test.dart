@@ -13,6 +13,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -82,6 +83,97 @@ void main() {
     await calculate();
     expect(find.textContaining('odcinek wyszedłby'), findsOneWidget);
     expect(find.text('2668,0 mm'), findsNothing);
+  });
+
+  testWidgets('kierunek, spoiny i cięcia po przywróceniu oraz odwróceniu trasy',
+      (tester) async {
+    await _big(tester);
+    String? copied;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = call.arguments['text'];
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    Future<void> open() async {
+      await tester.pumpWidget(_app());
+      await tester.pumpAndSettle();
+    }
+    Future<void> checkCuts() async {
+      await tester.tap(find.text('OBLICZ'));
+      await tester.pumpAndSettle();
+      expect(_text(tester, 'Odcinek 1 (poziomy, X−R−2g)'), '895,5');
+      expect(_text(tester, 'Odcinek 2 (pionowy, |H1−H2|−2R−2g)'), '695,5');
+      expect(_text(tester, 'Odcinek 3 (poziomy, Y−R−2g)'), '695,5');
+      expect(find.text('2286,5 mm'), findsOneWidget);
+    }
+
+    await open();
+    expect(find.text('Przykład · 2 × 90°'), findsOneWidget);
+    await _fill(tester, h1: '-200', h2: '700');
+    await tester.enterText(_field(_rLabel), '100');
+    await tester.enterText(_field('Szczelina spoiny g'), '2,25');
+    await tester.tap(find.text('Spoiny także na obu końcach trasy'));
+    await tester.pumpAndSettle();
+    expect(find.text('W górę o 900 mm'), findsOneWidget);
+    await checkCuts();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await open();
+    expect(find.text('W górę o 900 mm'), findsOneWidget);
+    expect(_text(tester, 'Szczelina spoiny g'), '2,25');
+    await checkCuts();
+    await tester.tap(find.byTooltip('Kopiuj').at(1));
+    await tester.pumpAndSettle();
+    expect(copied, '695.5');
+    await tester.enterText(_field('H2 – wys. końca'), '-200');
+    await tester.pumpAndSettle();
+    expect(find.text('H1 = H2 · brak pionu'), findsOneWidget);
+    expect(find.byTooltip('Kopiuj'), findsNothing);
+    await tester.enterText(_field('H2 – wys. końca'), '-1100');
+    await tester.pumpAndSettle();
+    expect(find.text('W dół o 900 mm'), findsOneWidget);
+    await checkCuts();
+    await tester.tap(find.byTooltip('Wyczyść'));
+    await tester.pumpAndSettle();
+    expect(find.text('Przykład · 2 × 90°'), findsOneWidget);
+    expect(find.text('W dół o 900 mm'), findsNothing);
+  });
+
+  testWidgets('320 dp przy 150% pokazuje cały DN i odłącza go po zmianie R',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 740);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+    final menu = find.byWidgetPredicate((w) => w is DropdownButtonFormField);
+    await Scrollable.ensureVisible(tester.element(menu), alignment: 0.2);
+    await tester.pumpAndSettle();
+    expect(find.text(_rLabel), findsOneWidget);
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    final item = find.textContaining('DN100 (4")');
+    await tester.scrollUntilVisible(
+      item,
+      160,
+      scrollable: find.descendant(
+        of: find.byType(ListView),
+        matching: find.byType(Scrollable),
+      ).last,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(item);
+    await tester.pumpAndSettle();
+    expect(find.text('DN100 (4")'), findsOneWidget);
+    final takeout = find.byType(TextField).at(4);
+    expect(tester.widget<TextField>(takeout).controller!.text, '152');
+    await tester.enterText(takeout, '163');
+    await tester.pumpAndSettle();
+    expect(find.text('Wpiszę R ręcznie'), findsOneWidget);
+    expect(find.text('DN100 (4")'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   group('computePipeRoute ze szczeliną', () {
