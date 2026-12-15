@@ -132,6 +132,10 @@ class QuoteNumberField extends StatefulWidget {
   /// Distinguish invalid pasted or partial text from an empty optional field.
   final VoidCallback? onInvalidInput;
 
+  /// Keep an unfinished edit when a form recycles a field off-screen.
+  final String? invalidDraft;
+  final ValueChanged<String>? onInvalidDraft;
+
   const QuoteNumberField({
     super.key,
     required this.label,
@@ -145,6 +149,8 @@ class QuoteNumberField extends StatefulWidget {
     this.allowEmpty = false,
     this.preservePrecision = false,
     this.onInvalidInput,
+    this.invalidDraft,
+    this.onInvalidDraft,
   });
 
   @override
@@ -156,8 +162,8 @@ class _QuoteNumberFieldState extends State<QuoteNumberField> {
       ? formatQuoteInput(value, en: AppLanguageController.isEnglish)
       : numText(value, decimals: widget.decimals);
 
-  late final TextEditingController _c =
-      TextEditingController(text: _formatted(widget.value));
+  late final TextEditingController _c = TextEditingController(
+      text: widget.invalidDraft ?? _formatted(widget.value));
   final FocusNode _focus = FocusNode();
 
   @override
@@ -168,6 +174,7 @@ class _QuoteNumberFieldState extends State<QuoteNumberField> {
       if (!_focus.hasFocus &&
           !widget.allowEmpty &&
           widget.onInvalidInput == null &&
+          widget.onInvalidDraft == null &&
           _c.text.trim().isEmpty) {
         setState(() => _c.text = _formatted(widget.value));
       }
@@ -215,11 +222,13 @@ class _QuoteNumberFieldState extends State<QuoteNumberField> {
         onChanged: (t) {
           setState(() {});
           final value = parseDecimal(t);
-          if (widget.onInvalidInput != null &&
+          if ((widget.onInvalidInput != null ||
+                  widget.onInvalidDraft != null) &&
               (value == null
                   ? (!widget.allowEmpty || t.trim().isNotEmpty)
                   : widget.validate?.call(value) != null)) {
-            widget.onInvalidInput!();
+            widget.onInvalidInput?.call();
+            widget.onInvalidDraft?.call(t);
           } else {
             widget.onChanged(value);
           }

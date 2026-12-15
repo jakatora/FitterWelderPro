@@ -24,6 +24,7 @@ import '../domain/quotes/quote_calculator.dart';
 import '../domain/quotes/quote_labels.dart';
 import '../domain/quotes/quote_process.dart';
 import '../domain/quotes/weld_quote.dart';
+import '../domain/quotes/quote_validity.dart';
 import 'quote_settings.dart';
 
 final PdfColor _kAccent = PdfColor.fromHex('#F5A623');
@@ -32,10 +33,9 @@ final PdfColor _kInkMuted = PdfColor.fromHex('#5A6478');
 final PdfColor _kRule = PdfColor.fromHex('#B9C0CC');
 final PdfColor _kHeadFill = PdfColor.fromHex('#EDEFF3');
 
-String _date(DateTime d) {
-  String two(int v) => v.toString().padLeft(2, '0');
-  return '${d.year}-${two(d.month)}-${two(d.day)}';
-}
+DateTime _expiry(WeldQuote quote, DateTime issued) =>
+    quoteExpiryDate(issued, quote.validityDays) ??
+    (throw const FormatException('Invalid quote validity'));
 
 /// Nazwa pliku: „Oferta_WYC-2026-007.pdf" / „Kosztorys_WYC-2026-007.pdf".
 String quoteFileName(WeldQuote q, {required bool internal, required bool en}) {
@@ -43,7 +43,7 @@ String quoteFileName(WeldQuote q, {required bool internal, required bool en}) {
       ? (en ? 'Cost_estimate' : 'Kosztorys')
       : (en ? 'Quotation' : 'Oferta');
   final no = q.number.trim().isEmpty
-      ? _date(DateTime.fromMillisecondsSinceEpoch(q.createdAt))
+      ? quoteDate(DateTime.fromMillisecondsSinceEpoch(q.createdAt))
       : q.number.trim().replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '-');
   return '${kind}_$no.pdf';
 }
@@ -54,7 +54,9 @@ String buildQuoteShareText({
   required QuoteResult result,
   required QuoteSettings settings,
   required bool en,
+  DateTime? generatedAt,
 }) {
+  final expiry = quoteDate(_expiry(quote, generatedAt ?? DateTime.now()));
   final b = StringBuffer();
   final no = quote.number.trim();
   b.writeln(en
@@ -86,9 +88,10 @@ String buildQuoteShareText({
     final time = formatQuoteLeadTime(result.workingDays, en: en);
     b.writeln(en ? 'Estimated lead time: $time' : 'Szacowany czas realizacji: $time');
   }
+  final days = quote.validityDays;
   b.writeln(en
-      ? 'Valid for ${quote.validityDays} days.'
-      : 'Oferta ważna ${quote.validityDays} dni.');
+      ? 'Valid until $expiry ($days ${days == 1 ? 'day' : 'days'}).'
+      : 'Oferta ważna do $expiry ($days ${days == 1 ? 'dzień' : 'dni'}).');
   final c = settings.company;
   final sign = [c.person, c.name, c.phone].where((s) => s.trim().isNotEmpty);
   if (sign.isNotEmpty) {
@@ -172,7 +175,7 @@ class QuoteExport {
     // wyceny — poprawiona i wysłana po 20 dniach oferta nie może być
     // „ważna jeszcze 10 dni".
     final created = generatedAt;
-    final validUntil = DateTime(created.year, created.month, created.day + quote.validityDays);
+    final validUntil = _expiry(quote, created);
     final valid = result.joints.where((j) => j.isValid).toList();
     final methods = valid.map((row) => row.scheme.label).toSet();
 
@@ -240,10 +243,10 @@ class QuoteExport {
                   style: st(14, b: true)),
               if (quote.number.trim().isNotEmpty)
                 pw.Text(quote.number.trim(), style: st(10, b: true)),
-              pw.Text('${t('Data', 'Date')}: ${_date(created)}',
+              pw.Text('${t('Data', 'Date')}: ${quoteDate(created)}',
                   style: st(8, color: _kInkMuted)),
               if (!internal)
-                pw.Text('${t('Ważna do', 'Valid until')}: ${_date(validUntil)}',
+                pw.Text('${t('Ważna do', 'Valid until')}: ${quoteDate(validUntil)}',
                     style: st(8, color: _kInkMuted)),
             ],
           ),

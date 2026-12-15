@@ -16,6 +16,7 @@ import 'owned_prefs.dart';
 import '../domain/quotes/hourly_rate.dart';
 import '../domain/quotes/quote_process.dart';
 import '../domain/quotes/weld_quote.dart';
+import '../domain/quotes/quote_validity.dart';
 
 /// Dane kalkulatora „Ile muszę brać za godzinę?" (`hourly_rate_v1`).
 class HourlyRateStore {
@@ -256,7 +257,7 @@ class QuoteSettingsStore {
     }
 
     if (!preserved(decoded, settings.toJson()) ||
-        settings.validityDays < 1 ||
+        quoteExpiryDate(DateTime.now(), settings.validityDays) == null ||
         settings.baseRates.profiles.values.any((p) => !p.isValid)) {
       throw const FormatException('Lossy quote template');
     }
@@ -264,6 +265,9 @@ class QuoteSettingsStore {
   }
 
   Future<void> save(QuoteSettings s) async {
+    if (quoteExpiryDate(DateTime.now(), s.validityDays) == null) {
+      throw const FormatException('Invalid quote validity');
+    }
     final prefs = await OwnedPrefs.instance();
     if (!await prefs.setString(key, jsonEncode(s.toJson()))) {
       throw StateError('Preferences write failed');

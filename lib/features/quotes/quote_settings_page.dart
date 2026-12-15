@@ -15,6 +15,8 @@ import '../../theme/app_theme.dart';
 import '../../utils/haptic.dart';
 import 'hourly_rate_page.dart';
 import 'quote_widgets.dart';
+import 'quote_validity_field.dart';
+import '../../domain/quotes/quote_validity.dart';
 
 class QuoteSettingsPage extends StatefulWidget {
   final QuoteSettings settings;
@@ -39,6 +41,8 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
   late final _email = TextEditingController(text: _s.company.email);
   late final _person = TextEditingController(text: _s.company.person);
   late final _terms = TextEditingController(text: _s.terms);
+  late final _validity = TextEditingController(text: '${_s.validityDays}');
+  final _invalidRates = <String, ({String text, String label})>{};
   bool _dirty = false;
   bool _saving = false;
 
@@ -48,6 +52,7 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
 
   @override
   void dispose() {
+    _validity.dispose();
     for (final c in [_name, _nip, _addr, _phone, _email, _person, _terms]) {
       c.dispose();
     }
@@ -64,9 +69,15 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
   void _rates(QuoteRates r) => _set(_s.copyWith(baseRates: r));
 
   Future<void> _save() async {
-    if (_saving) return;
+    if (!mounted || _saving || _invalidRates.isNotEmpty) return;
+    final days = parseQuoteValidity(_validity.text, DateTime.now());
+    if (days == null) {
+      setState(() {});
+      return;
+    }
     setState(() => _saving = true);
     final s = _s.copyWith(
+      validityDays: days,
       company: QuoteCompany(
         name: _name.text.trim(),
         taxId: _nip.text.trim(),
@@ -115,23 +126,37 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
       );
 
   Widget _num(String id, String label, double value, ValueChanged<double> set,
-          {String? unit, double max = 1e9}) =>
+          {String? unit, double max = 1e9, String? group}) =>
       QuoteNumberField(
         key: ValueKey('set-$id-$_gen'),
         label: label,
         value: value,
         unit: unit,
+        preservePrecision: true,
+        invalidDraft: _invalidRates[id]?.text,
+        onInvalidDraft: (text) => setState(() {
+          _dirty = true;
+          _invalidRates[id] =
+              (text: text, label: group == null ? label : '$group · $label');
+        }),
         validate: (v) => v != null && (v < 0 || v > max)
             ? context.tr(pl: 'Poza zakresem', en: 'Out of range')
             : null,
         onChanged: (v) {
-          if (v != null && v >= 0 && v <= max) set(v);
+          if (v != null && v >= 0 && v <= max) {
+            _invalidRates.remove(id);
+            set(v);
+          }
         },
       );
 
   @override
   Widget build(BuildContext context) {
     final en = context.language == AppLanguage.en;
+    final invalidLabels = _invalidRates.values.map((r) => r.label).join(', ');
+    final canSave = !_saving &&
+        _invalidRates.isEmpty &&
+        parseQuoteValidity(_validity.text, DateTime.now()) != null;
     return PopScope(
       canPop: !_dirty,
       onPopInvokedWithResult: (didPop, _) async {
@@ -163,10 +188,11 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
           actions: [
             TextButton(
               key: const ValueKey('settings-save'),
-              onPressed: _saving ? null : _save,
+              onPressed: canSave ? _save : null,
               child: Text(context.tr(pl: 'Zapisz', en: 'Save'),
                   style: TextStyle(
-                      color: context.calcArc, fontWeight: FontWeight.w800)),
+                      color: canSave ? context.calcArc : null,
+                      fontWeight: FontWeight.w800)),
             ),
           ],
         ),
@@ -194,11 +220,7 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
                 _text(_phone, context.tr(pl: 'Telefon', en: 'Phone'),
                     type: TextInputType.phone),
                 _text(_email, 'E-mail', type: TextInputType.emailAddress),
-                _text(
-                    _person,
-                    context.tr(
-                        pl: 'Osoba kontaktowa / wystawił',
-                        en: 'Contact / issued by')),
+                _text(_person, context.tr(pl: 'Wystawił', en: 'Issued by')),
               ],
             ),
             QuoteSection(
@@ -225,6 +247,7 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
                                 const HourlyRatePage(pickMode: true)),
                       );
                       if (rate == null || !mounted) return;
+                      _invalidRates.remove('welder');
                       _gen++;
                       _rates(_r.copyWith(welderRate: rate));
                     },
@@ -290,6 +313,7 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
                               ..._s.ratesFor(m).fillerPrices,
                               p: v,
                             })),
+                            group: en ? m.labelEn : m.labelPl,
                             unit: 'zł/kg',
                           ),
                         ),
@@ -367,25 +391,25 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
                   children: [
                     for (final st in QuoteSite.values)
                       ChoiceChip(
-                        label: Text(en ? st.labelEn : st.labelPl),
+                        tooltip: en ? st.labelEn : st.labelPl,
+                        label: Text(switch (st) {
+                          QuoteSite.shop =>
+                            context.tr(pl: 'Warsztat', en: 'Shop'),
+                          QuoteSite.field =>
+                            context.tr(pl: 'Na obiekcie', en: 'On site'),
+                          QuoteSite.difficult => context.tr(
+                              pl: 'Trudny dostęp', en: 'Difficult access'),
+                        }),
                         selected: _s.site == st,
                         onSelected: (_) => _set(_s.copyWith(site: st)),
                       ),
                   ],
                 ),
                 const SizedBox(height: 12),
-                QuoteNumberField(
+                QuoteValidityField(
                   key: const ValueKey('set-validity'),
-                  label: context.tr(pl: 'Ważność oferty', en: 'Quote validity'),
-                  unit: context.tr(pl: 'dni', en: 'days'),
-                  value: _s.validityDays.toDouble(),
-                  decimal: false,
-                  decimals: 0,
-                  onChanged: (v) {
-                    if (v != null && v >= 1) {
-                      _set(_s.copyWith(validityDays: v.round()));
-                    }
-                  },
+                  controller: _validity,
+                  onChanged: (_) => setState(() => _dirty = true),
                 ),
               ],
             ),
@@ -396,20 +420,28 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
               children: [
                 _text(
                   _terms,
-                  context.tr(
-                      pl: 'Np. płatność 14 dni od faktury; zaliczka 30%; materiał po stronie zamawiającego',
-                      en: 'E.g. payment 14 days from invoice; 30% advance; material supplied by the client'),
+                  context.tr(pl: 'Ustalenia', en: 'Terms'),
                   maxLines: 6,
                 ),
               ],
             ),
+            if (_invalidRates.isNotEmpty)
+              QuoteNotice(
+                adaptToDark: true,
+                icon: Icons.error_outline,
+                color: context.calcFail,
+                text: context.tr(
+                  pl: 'Popraw pola przed zapisem · $invalidLabels',
+                  en: 'Correct these fields before saving · $invalidLabels',
+                ),
+              ),
             FilledButton.icon(
               style: FilledButton.styleFrom(
                 minimumSize: const Size.fromHeight(52),
                 backgroundColor: kArc,
                 foregroundColor: kOnArc,
               ),
-              onPressed: _saving ? null : _save,
+              onPressed: canSave ? _save : null,
               icon: const Icon(Icons.check),
               label: Text(context.tr(pl: 'Zapisz', en: 'Save'),
                   style: const TextStyle(fontWeight: FontWeight.w800)),

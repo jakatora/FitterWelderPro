@@ -25,6 +25,8 @@ import 'quote_help.dart';
 import 'quote_scope_tab.dart';
 import 'quote_summary_tab.dart';
 import 'quote_widgets.dart';
+import 'quote_validity_field.dart';
+import '../../domain/quotes/quote_validity.dart';
 import '../../widgets/local_record_scope.dart';
 
 typedef QuoteChanged = void Function(WeldQuote q);
@@ -96,6 +98,9 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
   Timer? _saveTimer;
   bool _dirty = false;
   bool _invalidCrew = false;
+  late final _validity = TextEditingController(text: '${_q.validityDays}');
+  bool get _invalidValidity =>
+      parseQuoteValidity(_validity.text, DateTime.now()) != _q.validityDays;
   bool _saving = false;
   bool _saveFailed = false;
   late bool _persisted = !widget.isNew;
@@ -117,6 +122,7 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
     _saveTimer?.cancel();
     // Bez setState — element już schodzi ze sceny.
     if (_dirty) unawaited(_enqueueSave(silent: true));
+    _validity.dispose();
     _tabs.dispose();
     super.dispose();
   }
@@ -274,6 +280,14 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
               quote: _q,
               settings: _settings,
               onChanged: _change,
+              validity: _validity,
+              onValidityChanged: (days) {
+                if (days == null || days == _q.validityDays) {
+                  setState(() {});
+                } else {
+                  _change(_q.copyWith(validityDays: days));
+                }
+              },
               invalidCrew: _invalidCrew,
               onCrewError: (invalid) => setState(() => _invalidCrew = invalid),
             ),
@@ -290,23 +304,31 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
               onChanged: _change,
               onSettingsChanged: _settingsChanged,
             ),
-            if (_invalidCrew)
+            if (_invalidValidity || _invalidCrew)
               ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
                   QuoteNotice(
                     adaptToDark: true,
                     color: context.calcFail,
-                    icon: Icons.groups_outlined,
-                    text: context.tr(
-                      pl: 'Podaj liczbę osób w brygadzie (1–${WeldQuote.maxCrew}), aby obliczyć czas realizacji.',
-                      en: 'Enter the crew size (1–${WeldQuote.maxCrew}) to calculate the lead time.',
-                    ),
+                    icon: _invalidValidity
+                        ? Icons.event_busy_outlined
+                        : Icons.groups_outlined,
+                    text: _invalidValidity
+                        ? context.tr(
+                            pl: 'Popraw liczbę dni ważności oferty w zakładce Dane.',
+                            en: 'Correct the validity period in days on the Details tab.')
+                        : context.tr(
+                            pl: 'Podaj liczbę osób w brygadzie (1–${WeldQuote.maxCrew}), aby obliczyć czas realizacji.',
+                            en: 'Enter the crew size (1–${WeldQuote.maxCrew}) to calculate the lead time.',
+                          ),
                   ),
                   FilledButton(
                     onPressed: () => _tabs.animateTo(0),
-                    child: Text(context.tr(
-                        pl: 'Popraw liczbę osób', en: 'Fix crew size')),
+                    child: Text(_invalidValidity
+                        ? context.tr(pl: 'Popraw ważność', en: 'Fix validity')
+                        : context.tr(
+                            pl: 'Popraw liczbę osób', en: 'Fix crew size')),
                   ),
                 ],
               )
@@ -319,7 +341,8 @@ class _QuoteEditPageState extends State<_QuoteEditBody>
                 onUpdate: _update,
                 beforeExport: () async {
                   await _saveNow();
-                  if (_invalidCrew ||
+                  if (_invalidValidity ||
+                      _invalidCrew ||
                       _saveFailed ||
                       _dirty ||
                       !identical(snapshot, _q)) {
@@ -428,6 +451,8 @@ class _DetailsTab extends StatefulWidget {
   final WeldQuote quote;
   final QuoteSettings settings;
   final QuoteChanged onChanged;
+  final TextEditingController validity;
+  final ValueChanged<int?> onValidityChanged;
   final bool invalidCrew;
   final ValueChanged<bool> onCrewError;
 
@@ -435,6 +460,8 @@ class _DetailsTab extends StatefulWidget {
     required this.quote,
     required this.settings,
     required this.onChanged,
+    required this.validity,
+    required this.onValidityChanged,
     required this.invalidCrew,
     required this.onCrewError,
   });
@@ -449,8 +476,6 @@ class _DetailsTabState extends State<_DetailsTab>
   late final _title = TextEditingController(text: widget.quote.title);
   late final _client = TextEditingController(text: widget.quote.client);
   late final _notes = TextEditingController(text: widget.quote.notes);
-  late final _validity =
-      TextEditingController(text: '${widget.quote.validityDays}');
   late final _crew = TextEditingController(text: '${widget.quote.crew}');
 
   @override
@@ -458,7 +483,7 @@ class _DetailsTabState extends State<_DetailsTab>
 
   @override
   void dispose() {
-    for (final c in [_number, _title, _client, _notes, _validity, _crew]) {
+    for (final c in [_number, _title, _client, _notes, _crew]) {
       c.dispose();
     }
     super.dispose();
@@ -559,18 +584,10 @@ class _DetailsTabState extends State<_DetailsTab>
                 onChanged: (v) =>
                     widget.onChanged(q.copyWith(number: v.trim())),
               ),
-              right: TextField(
-                controller: _validity,
-                keyboardType: numberKeyboard(decimal: false),
-                inputFormatters: numberInputFormatters(decimal: false),
-                decoration:
-                    _dec(context.tr(pl: 'Ważna (dni)', en: 'Valid (days)')),
-                onChanged: (v) {
-                  final d = int.tryParse(v.trim());
-                  if (d != null && d > 0) {
-                    widget.onChanged(q.copyWith(validityDays: d));
-                  }
-                },
+              right: QuoteValidityField(
+                key: const ValueKey('quote-validity'),
+                controller: widget.validity,
+                onChanged: widget.onValidityChanged,
               ),
             ),
             const SizedBox(height: 12),
