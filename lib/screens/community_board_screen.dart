@@ -1048,6 +1048,9 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
   bool _loading = true, _choosingExit = false, _stale = false;
   LocalRecordOwner? _owner;
   BoardPostDraft? _saved;
+  DamagedBoardDraft? _damaged;
+  bool _recoveryFailed = false;
+  Uint8List? _unreadablePhoto;
   bool get _current =>
       identical(_account, AccountService.instance) &&
       _account.sessionRevision == revision;
@@ -1083,6 +1086,7 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
       if (!mounted || !_current || !owner.isCurrent) return;
       _owner = owner;
       _saved = draft;
+      _damaged = null;
       _stale = false;
       error = null;
       if (draft == null) {
@@ -1096,14 +1100,40 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
         key = draft.requestId;
         sentText = draft.text.trim();
       }
+    } on DamagedBoardDraft catch (damage) {
+      if (!mounted || !_current) return;
+      _damaged = damage;
+      _recoveryFailed = false;
     } catch (_) {
       if (!mounted || !_current) return;
+      if (_damaged != null) {
+        _recoveryFailed = true;
+        return;
+      }
       error = context.tr(
         pl: 'Nie udało się odczytać szkicu. Możesz napisać nowy wpis.',
         en: 'Could not load the draft. You can still write a new post.',
       );
     } finally {
       if (mounted && _current) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _resolveDamage({bool? recover}) async {
+    final damaged = _damaged;
+    if (busy || _loading || !_current || damaged == null) return;
+    setState(() => busy = true);
+    try {
+      if (recover == true) {
+        await damaged.recover(ChatService.newIdempotencyKey());
+      } else if (recover == false) {
+        await damaged.discard();
+      }
+      if (mounted && _current) await _restoreDraft();
+    } catch (_) {
+      if (mounted && _current) setState(() => _recoveryFailed = true);
+    } finally {
+      if (mounted) setState(() => busy = false);
     }
   }
 
@@ -1281,6 +1311,13 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
     if (busy || !_current || _loading) return;
     FocusScope.of(context).unfocus();
     final value = text.text.trim();
+    if (photo != null && identical(photo, _unreadablePhoto)) {
+      setState(() => error = context.tr(
+            pl: 'Usuń zdjęcie lub wybierz inne przed publikacją.',
+            en: 'Remove or replace the photo before publishing.',
+          ));
+      return;
+    }
     if (value.isEmpty && photo == null) {
       setState(() => error = context.tr(
             pl: 'Dodaj zdjęcie lub wpisz treść.',
@@ -1516,6 +1553,23 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
         ),
       );
     }
+    final damaged = _damaged;
+    if (damaged != null) {
+      return BoardDraftRecovery(
+        key: ObjectKey(damaged),
+        draft: damaged,
+        busy: busy,
+        failed: _recoveryFailed,
+        onPhotoError: () {
+          if (mounted && _current && identical(damaged, _damaged)) {
+            setState(() => _damaged = damaged.withoutPhoto());
+          }
+        },
+        onRecover: () => _resolveDamage(recover: true),
+        onDelete: () => _resolveDamage(recover: false),
+        onReload: () => _resolveDamage(),
+      );
+    }
     return PopScope<Object?>(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -1605,6 +1659,13 @@ class _BoardPostComposerState extends State<BoardPostComposer> {
                                   photo!,
                                   height: 180,
                                   fit: BoxFit.contain,
+                                  errorBuilder: (context, _, __) {
+                                    _unreadablePhoto = photo;
+                                    return Text(tr(
+                                      pl: 'Nie udało się odczytać zdjęcia.',
+                                      en: 'Could not read the photo.',
+                                    ));
+                                  },
                                 ),
                               ),
                             ],
