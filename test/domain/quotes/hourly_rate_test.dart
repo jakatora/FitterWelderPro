@@ -28,6 +28,42 @@ HourlyRateInput _input({
 
 void main() {
   group('stawka godzinowa', () {
+    test('dokładny próg 110 zł przy rezerwie 10% pozostaje na granicy', () {
+      const i = HourlyRateInput(
+          netIncome: 7450,
+          workDaysPerMonth: 20,
+          hoursPerDay: 5,
+          weeksOff: 0,
+          utilizationPct: 100,
+          taxPct: 0,
+          reservePct: 10);
+      final result = computeHourlyRate(i);
+      expect(result.recommendedRate, 110);
+      expect(result.quoteRate, 110);
+      expect(result.availableHours, 100);
+      expect(
+          computeHourlyRate(i.copyWith(netIncome: 7450.01)).quoteRate, 110.5);
+      expect(computeHourlyRate(i.copyWith(netIncome: 7450.01)).recommendedRate,
+          greaterThan(110));
+    });
+    test(
+        'nieskończone koszty, ujemne godziny i nadmierna stawka nie dają wyniku',
+        () {
+      for (final i in [
+        _input().copyWith(netIncome: double.nan),
+        _input().copyWith(utilizationPct: 101),
+        _input().copyWith(hoursPerDay: 25),
+        _input().copyWith(weeksOff: -1),
+        _input().copyWith(workDaysPerMonth: 32),
+        _input().copyWith(hoursPerDay: -1, workDaysPerMonth: -1),
+        _input().copyWith(costs: const [FixedCost('a', 'a', double.infinity)]),
+        _input().copyWith(utilizationPct: 0.00000000001),
+      ]) {
+        expect(computeHourlyRate(i).problem, isNotNull,
+            reason: i.toJson().toString());
+      }
+    });
+
     test('godziny fakturowane = dni · h · wykorzystanie · tygodnie pracy', () {
       final r = computeHourlyRate(_input());
       expect(r.billableHours, closeTo(20 * 8 * 0.75, 1e-9));

@@ -20,6 +20,9 @@
 /// Czysty Dart.
 library;
 
+import '../../utils/decimal_math.dart' show decimalComponents;
+import 'weld_quote.dart' show QuoteRates;
+
 enum TaxBase {
   /// Skala / podatek liniowy — podatek od dochodu (przychód − koszty).
   income('INCOME'),
@@ -176,6 +179,10 @@ class HourlyRateResult {
   final double breakEvenRate;
   final double recommendedRate;
 
+  /// Stawka do wyceny zaokrąglona w górę do 50 gr.
+  final double quoteRate;
+  final double availableHours;
+
   /// `null` = da się policzyć; inaczej powód.
   final HourlyRateProblem? problem;
 
@@ -186,6 +193,8 @@ class HourlyRateResult {
     required this.tax,
     required this.breakEvenRate,
     required this.recommendedRate,
+    this.quoteRate = 0,
+    this.availableHours = 0,
     this.problem,
     this.hoursPerDay = 8,
   });
@@ -196,50 +205,121 @@ class HourlyRateResult {
   double get dayRate => recommendedRate * hoursPerDay;
 }
 
-enum HourlyRateProblem { noHours, taxTooHigh, negative }
+enum HourlyRateProblem {
+  noHours,
+  taxTooHigh,
+  negative,
+  outOfRange,
+  rateTooHigh
+}
+
+/// Keep decimal inputs exact until rounding to the next half-zloty.
+/// For example 100 × 1.10 as a double may be 110.00000000000001.
+class _Ratio {
+  final BigInt n, d;
+  _Ratio._(this.n, this.d);
+  factory _Ratio(BigInt n, BigInt d) {
+    final common = n.gcd(d);
+    return _Ratio._(n ~/ common, d ~/ common);
+  }
+
+  factory _Ratio.of(num value) {
+    final (c, scale) = decimalComponents(value);
+    final ten = BigInt.from(10);
+    return scale < 0
+        ? _Ratio(c * ten.pow(-scale), BigInt.one)
+        : _Ratio(c, ten.pow(scale));
+  }
+
+  _Ratio operator +(_Ratio other) =>
+      _Ratio(n * other.d + other.n * d, d * other.d);
+  _Ratio operator -(_Ratio other) =>
+      _Ratio(n * other.d - other.n * d, d * other.d);
+  _Ratio operator *(_Ratio other) => _Ratio(n * other.n, d * other.d);
+  _Ratio operator /(_Ratio other) => _Ratio(n * other.d, d * other.n);
+  double get value => n / d;
+  double get nextHalf =>
+      ((n * BigInt.two + d - BigInt.one) ~/ d).toDouble() / 2;
+}
 
 HourlyRateResult computeHourlyRate(HourlyRateInput i) {
-  final fixed = i.costs.fold(0.0, (s, c) => s + c.monthly);
-  final weeks = (52 - i.weeksOff).clamp(0, 52) / 52;
-  final hours =
-      i.workDaysPerMonth * i.hoursPerDay * (i.utilizationPct / 100) * weeks;
+  var fixed = 0.0, hours = 0.0;
   HourlyRateResult fail(HourlyRateProblem p) => HourlyRateResult(
-        billableHours: hours > 0 ? hours : 0,
+        billableHours: hours.isFinite && hours > 0 ? hours : 0,
         fixedCosts: fixed,
         requiredRevenue: 0,
         tax: 0,
         breakEvenRate: 0,
         recommendedRate: 0,
         problem: p,
-        hoursPerDay: i.hoursPerDay,
+        hoursPerDay: i.hoursPerDay.isFinite ? i.hoursPerDay : 0,
       );
-  if (i.netIncome < 0 ||
-      fixed < 0 ||
-      i.taxPct < 0 ||
-      i.reservePct < 0 ||
-      i.costs.any((c) => c.monthly < 0)) {
-    return fail(HourlyRateProblem.negative);
+
+  final money = [i.netIncome, for (final cost in i.costs) cost.monthly];
+  final values = [
+    ...money,
+    i.workDaysPerMonth,
+    i.hoursPerDay,
+    i.utilizationPct,
+    i.weeksOff,
+    i.taxPct,
+    i.reservePct
+  ];
+  if (values.any((v) => !v.isFinite)) return fail(HourlyRateProblem.outOfRange);
+  if (values.any((v) => v < 0)) return fail(HourlyRateProblem.negative);
+  if (money.any((v) => v > QuoteRates.maxUnitRate) ||
+      i.workDaysPerMonth > 31 ||
+      i.hoursPerDay > 24 ||
+      i.utilizationPct > 100 ||
+      i.weeksOff > 52 ||
+      i.reservePct > 200) {
+    return fail(HourlyRateProblem.outOfRange);
+  }
+
+  final number = _Ratio.of;
+  final hundred = number(100);
+  final weeks = number(52);
+  final costs = i.costs.fold(number(0), (sum, c) => sum + number(c.monthly));
+  fixed = costs.value;
+  final capacity = number(i.workDaysPerMonth) *
+      number(i.hoursPerDay) *
+      (weeks - number(i.weeksOff)) /
+      weeks;
+  final billable = capacity * number(i.utilizationPct) / hundred;
+  hours = billable.value;
+  if (!fixed.isFinite || !hours.isFinite) {
+    fixed = 0;
+    return fail(HourlyRateProblem.outOfRange);
   }
   if (!(hours > 0)) return fail(HourlyRateProblem.noHours);
-  final r = i.taxPct / 100;
-  if (r >= 1) return fail(HourlyRateProblem.taxTooHigh);
+  if (i.taxPct >= 100) return fail(HourlyRateProblem.taxTooHigh);
 
+  final kept = (hundred - number(i.taxPct)) / hundred;
+  final target = number(i.netIncome);
   final revenue = switch (i.taxBase) {
-    TaxBase.income => fixed + i.netIncome / (1 - r),
-    TaxBase.revenue => (i.netIncome + fixed) / (1 - r),
+    TaxBase.income => costs + target / kept,
+    TaxBase.revenue => (target + costs) / kept,
   };
-  final tax = switch (i.taxBase) {
-    TaxBase.income => (revenue - fixed) * r,
-    TaxBase.revenue => revenue * r,
-  };
-  final base = revenue / hours;
+  final tax = revenue - costs - target;
+  final base = revenue / billable;
+  final rate = base * (hundred + number(i.reservePct)) / hundred;
+  final quote = rate.nextHalf;
+  if (quote > QuoteRates.maxUnitRate) {
+    return fail(HourlyRateProblem.rateTooHigh);
+  }
+  if (![revenue.value, tax.value, base.value, rate.value, capacity.value]
+      .every((v) => v.isFinite)) {
+    return fail(HourlyRateProblem.outOfRange);
+  }
   return HourlyRateResult(
     billableHours: hours,
+    availableHours: capacity.value,
     fixedCosts: fixed,
-    requiredRevenue: revenue,
-    tax: tax,
-    breakEvenRate: base,
-    recommendedRate: base * (1 + i.reservePct / 100),
+    requiredRevenue: revenue.value,
+    tax: tax.value,
+    breakEvenRate: base.value,
+    recommendedRate: rate.value,
+    quoteRate: quote,
     hoursPerDay: i.hoursPerDay,
   );
 }

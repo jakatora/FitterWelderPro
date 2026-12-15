@@ -1,6 +1,9 @@
 // Ekran „Ile brać za godzinę?": przeliczanie na żywo i zwrot stawki do
 // wyceny.
 
+import 'dart:convert';
+import 'package:cut_list_app/features/piecework/piecework_store.dart'
+    show loadSavedHourlyMinimum;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -32,6 +35,100 @@ void main() {
     ));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('pełny próg 110 zł trafia do wyceny bez dodatkowych 50 groszy',
+      (t) async {
+    const i = HourlyRateInput(
+        netIncome: 7450,
+        workDaysPerMonth: 20,
+        hoursPerDay: 5,
+        weeksOff: 0,
+        utilizationPct: 100,
+        taxPct: 0,
+        reservePct: 10);
+    SharedPreferences.setMockInitialValues(
+        {HourlyRateStore.key: jsonEncode(i.toJson())});
+    await pump(t, const HourlyRatePage(pickMode: true));
+    expect(find.text('Użyj 110 zł/h w wycenie'), findsOneWidget);
+    expect(await loadSavedHourlyMinimum(), 11000);
+  });
+
+  testWidgets('zmiana podstawy i powrót zachowują własne stopy', (t) async {
+    await pump(t, const HourlyRatePage());
+    final field = find.widgetWithText(TextField, 'Stopa podatku');
+    Future<void> tapBase(String name) async {
+      final f = find.byKey(ValueKey('hr-tax-$name'));
+      await t.ensureVisible(f);
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+
+    await t.enterText(field, '17,25');
+    await t.pump();
+    await tapBase('income');
+    expect(t.widget<TextField>(field).controller!.text.replaceAll('.', ','),
+        '17,25');
+    await tapBase('revenue');
+    await t.enterText(field, '9,35');
+    await t.pump();
+    await tapBase('income');
+    expect(t.widget<TextField>(field).controller!.text.replaceAll('.', ','),
+        '17,25');
+    await tapBase('revenue');
+    expect(t.widget<TextField>(field).controller!.text.replaceAll('.', ','),
+        '9,35');
+    await t.pump(const Duration(seconds: 1));
+    expect((await const HourlyRateStore().load()).taxPct, 9.35);
+  });
+
+  testWidgets(
+      'nierealna stawka nie podmienia zapisu ani nie przechodzi do wyceny',
+      (t) async {
+    const initial = HourlyRateInput(netIncome: 11234);
+    SharedPreferences.setMockInitialValues(
+        {HourlyRateStore.key: jsonEncode(initial.toJson())});
+    await pump(t, const HourlyRatePage(pickMode: true));
+    await t.enterText(find.byKey(const ValueKey('hr-util-1')), '0,00000000001');
+    await t.pump(const Duration(seconds: 1));
+    expect(find.byKey(const ValueKey('hr-apply')), findsNothing);
+    expect((await const HourlyRateStore().load()).utilizationPct, 75);
+  });
+
+  test('uszkodzony zapis nie podstawia do Akordu stawki z przykładu', () async {
+    final valid = const HourlyRateInput().toJson();
+    for (final value in [
+      '{',
+      '{}',
+      '[]',
+      jsonEncode({...valid, 'tax': 'UNKNOWN'}),
+      jsonEncode({...valid, 'util': 140}),
+      jsonEncode({...valid, 'net': 'x'}),
+      jsonEncode({
+        ...valid,
+        'costs': [100]
+      })
+    ]) {
+      SharedPreferences.setMockInitialValues({HourlyRateStore.key: value});
+      expect(await loadSavedHourlyMinimum(), isNull, reason: value);
+    }
+  });
+
+  testWidgets(
+      'odzyskanie po błędzie pamięci zachowuje uszkodzone dane aż do poprawnego zapisu',
+      (t) async {
+    const broken = '{"net":';
+    SharedPreferences.setMockInitialValues({HourlyRateStore.key: broken});
+    await pump(t, const HourlyRatePage());
+    expect(find.byKey(const ValueKey('hr-damaged')), findsOneWidget);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString(HourlyRateStore.key), broken);
+    await t.enterText(find.byKey(const ValueKey('hr-net-1')), '10100');
+    await t.pump(const Duration(seconds: 1));
+    await t.pumpAndSettle();
+    expect(prefs.getString('hourly_rate_v1_corrupt'), broken);
+    expect((await const HourlyRateStore().load()).netIncome, 10100);
+    expect(find.byKey(const ValueKey('hr-damaged')), findsNothing);
+  });
 
   testWidgets('Dniówka i stawka zachowują godziny i grosze po ponownym wejściu',
       (tester) async {

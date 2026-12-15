@@ -276,7 +276,7 @@ class _QuoteSettingsPageState extends State<QuoteSettingsPage> {
                   left: _num('argon', 'Argon', _r.argonPrice,
                       (v) => _rates(_r.copyWith(argonPrice: v)),
                       unit: 'zł/m³'),
-                  right: _num('mix', 'M21 / CO₂', _r.mixPrice,
+                  right: _num('mix', 'M21 / CO2', _r.mixPrice,
                       (v) => _rates(_r.copyWith(mixPrice: v)),
                       unit: 'zł/m³'),
                 ),

@@ -28,7 +28,7 @@ class OwnedPrefs implements SharedPreferences {
 
   /// Prefs bieżącego właściciela. [captureOwner] — np. sesja ekranu
   /// ([LocalRecordSession.captureOwner]); domyślnie bieżące konto.
-  static Future<SharedPreferences> instance(
+  static Future<OwnedPrefs> instance(
       [Future<LocalRecordOwner> Function()? captureOwner]) async {
     final owner = await (captureOwner ?? LocalRecordOwner.capture)();
     final prefs = await SharedPreferences.getInstance();

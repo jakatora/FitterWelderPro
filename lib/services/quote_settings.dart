@@ -24,22 +24,80 @@ class HourlyRateStore {
 
   const HourlyRateStore();
 
-  Future<HourlyRateInput> load() async {
-    final prefs = await OwnedPrefs.instance();
-    final raw = prefs.getString(key);
-    if (raw == null || raw.isEmpty) return const HourlyRateInput();
-    try {
-      return HourlyRateInput.fromJson(jsonDecode(raw));
-    } on FormatException {
-      return const HourlyRateInput();
+  // A missing record starts the calculator with example values. A damaged
+  // record must never look like the user's saved minimum in Piecework.
+  static HourlyRateInput _decode(Object raw) {
+    if (raw is! String) throw const FormatException('Invalid hourly rate');
+    final decoded = jsonDecode(raw);
+    bool numeric(Object? value) => value is num && value.isFinite;
+    if (decoded is! Map ||
+        !const ['net', 'taxPct', 'days', 'hours', 'util', 'off', 'reserve']
+            .every((field) => numeric(decoded[field])) ||
+        !TaxBase.values.any((base) => base.code == decoded['tax'])) {
+      throw const FormatException('Invalid hourly inputs');
     }
+    final costs = decoded['costs'];
+    if (costs is! List ||
+        costs.length != kDefaultFixedCosts.length ||
+        !costs.every(numeric)) {
+      throw const FormatException('Invalid hourly costs');
+    }
+    final input = HourlyRateInput.fromJson(decoded);
+    if (computeHourlyRate(input).problem != null) {
+      throw const FormatException('Hourly rate cannot be calculated');
+    }
+    return input;
   }
 
-  Future<void> save(HourlyRateInput i) async {
+  Future<HourlyRateInput?> loadSaved() async {
     final prefs = await OwnedPrefs.instance();
-    if (!await prefs.setString(key, jsonEncode(i.toJson()))) {
+    await prefs.reload();
+    prefs.owner.requireCurrent();
+    final raw = prefs.get(key);
+    return raw == null ? null : _decode(raw);
+  }
+
+  Future<HourlyRateInput> load() async =>
+      await loadSaved() ?? const HourlyRateInput();
+
+  Future<void> save(HourlyRateInput i) async {
+    if (i.costs.length != kDefaultFixedCosts.length ||
+        computeHourlyRate(i).problem != null) {
+      throw const FormatException('Invalid hourly rate');
+    }
+    final prefs = await OwnedPrefs.instance();
+    await prefs.reload();
+    prefs.owner.requireCurrent();
+    final raw = prefs.get(key);
+    if (raw != null) {
+      try {
+        _decode(raw);
+      } on FormatException {
+        await _preserve(prefs, raw);
+      }
+    }
+    final encoded = jsonEncode(i.toJson());
+    if (!await prefs.setString(key, encoded)) {
       throw StateError('Preferences write failed');
     }
+    await prefs.reload();
+    prefs.owner.requireCurrent();
+    if (prefs.get(key) != encoded) throw StateError('Hourly rate not saved');
+  }
+
+  static Future<void> _preserve(OwnedPrefs prefs, Object raw) async {
+    final text = raw is String ? raw : raw.toString();
+    for (final name in const ['${key}_corrupt', '${key}_corrupt_2']) {
+      final current = prefs.get(name);
+      if (current == text) return;
+      if (current != null) continue;
+      if (!await prefs.setString(name, text)) throw StateError('Backup failed');
+      await prefs.reload();
+      prefs.owner.requireCurrent();
+      if (prefs.get(name) != text) throw StateError('Backup not saved');
+      return;
+    }
+    throw StateError('No free hourly backup slot');
   }
 }
 

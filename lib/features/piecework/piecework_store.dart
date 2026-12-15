@@ -132,13 +132,13 @@ class PieceworkRatesStore {
 /// policzyć; inaczej null. Nigdy nie rzuca.
 Future<int?> loadSavedHourlyMinimum() async {
   try {
-    final prefs = await OwnedPrefs.instance();
-    await prefs.reload();
-    final raw = prefs.getString(HourlyRateStore.key);
-    if (raw == null || raw.trim().isEmpty) return null;
-    final r = computeHourlyRate(await const HourlyRateStore().load());
+    final input = await const HourlyRateStore().loadSaved();
+    if (input == null) return null;
+    final r = computeHourlyRate(input);
     if (r.problem != null || !(r.recommendedRate > 0)) return null;
     return toGrosze(r.recommendedRate);
+  } on FormatException {
+    return null;
   } catch (e) {
     debugPrint('[piecework] read hourly rate failed: $e');
     return null;

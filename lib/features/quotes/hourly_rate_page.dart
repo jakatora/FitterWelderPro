@@ -55,6 +55,15 @@ class _HourlyRatePageState extends State<_HourlyRateForm> {
   HourlyRateInput _in = const HourlyRateInput();
   bool _loading = true;
   bool _loadFailed = false;
+  bool _damaged = false;
+  final _anchors = <String, GlobalKey>{};
+  final _taxByBase = <TaxBase, double>{};
+  void _switchTaxBase(TaxBase base) {
+    if (_in.taxBase == base) return;
+    _taxByBase[_in.taxBase] = _in.taxPct;
+    _taxPreset(base, _taxByBase[base] ?? (base == TaxBase.income ? 19 : 8.5));
+  }
+
   int _revision = 0;
   int _enqueued = 0;
   Future<void> _writes = Future.value();
@@ -88,7 +97,7 @@ class _HourlyRatePageState extends State<_HourlyRateForm> {
       return;
     }
     Haptic.saved();
-    Navigator.of(context).pop(_rounded(rate));
+    Navigator.of(context).pop(rate);
   }
 
   @override
@@ -106,10 +115,18 @@ class _HourlyRatePageState extends State<_HourlyRateForm> {
 
   Future<void> _load() async {
     try {
-      final value = await widget.store.load();
+      HourlyRateInput value;
+      var damaged = false;
+      try {
+        value = await widget.store.load();
+      } on FormatException {
+        value = const HourlyRateInput();
+        damaged = true;
+      }
       if (!mounted || !widget.session.isCurrent) return;
       setState(() {
         _in = value;
+        _damaged = damaged;
         _loading = false;
         _loadFailed = false;
         _gen++;
@@ -139,6 +156,9 @@ class _HourlyRatePageState extends State<_HourlyRateForm> {
       }
       try {
         await store.save(value);
+        if (mounted && session.isCurrent && _damaged) {
+          setState(() => _damaged = false);
+        }
       } catch (_) {
         if (!mounted || !session.isCurrent || revision != _revision) return;
         _enqueued = -1;
@@ -170,30 +190,58 @@ class _HourlyRatePageState extends State<_HourlyRateForm> {
 
   Widget _num(String id, String label, double value, ValueChanged<double> set,
           {String? unit, String? helper, double max = 1e9, int decimals = 2}) =>
-      QuoteNumberField(
-        key: _k(id),
-        label: label,
-        value: value,
-        unit: unit,
-        helper: helper,
-        decimals: decimals,
-        preservePrecision: true,
-        onInvalidInput: () {
-          _save?.cancel();
-          setState(() => _invalid[id] = label);
-        },
-        validate: (v) => v != null && (v < 0 || v > max)
-            ? context.tr(pl: 'Poza zakresem', en: 'Out of range')
-            : null,
-        onChanged: (v) {
-          if (v == null || v < 0 || v > max) return;
-          _invalid.remove(id);
-          set(v);
-        },
-      );
+      KeyedSubtree(
+          key: _anchors.putIfAbsent(id, () => GlobalKey()),
+          child: QuoteNumberField(
+            key: _k(id),
+            label: label,
+            value: value,
+            unit: unit,
+            helper: helper,
+            decimals: decimals,
+            preservePrecision: true,
+            onInvalidInput: () {
+              _save?.cancel();
+              setState(() => _invalid[id] = label);
+            },
+            validate: (v) {
+              if (v == null) return null;
+              if (id == 'tax' && v >= 100) {
+                return context.tr(
+                    pl: 'Wpisz mniej niż 100%', en: 'Enter less than 100%');
+              }
+              if (id == 'off' && v >= 52) {
+                return context.tr(
+                    pl: 'Wpisz mniej niż 52 tygodnie',
+                    en: 'Enter less than 52 weeks');
+              }
+              if (v <= 0 && const {'hours', 'util', 'days'}.contains(id)) {
+                return context.tr(
+                    pl: 'Wpisz wartość większą od zera',
+                    en: 'Enter a value above zero');
+              }
+              return v < 0 || v > max
+                  ? context.tr(
+                      pl: 'Zakres od 0 do ${formatQty(max)}',
+                      en: 'Enter 0 to ${formatQty(max, english: true)}')
+                  : null;
+            },
+            onChanged: (v) {
+              if (v == null || v < 0 || v > max) return;
+              _invalid.remove(id);
+              set(v);
+            },
+          ));
 
-  /// Stawka do wyceny: w górę do pełnych 50 groszy.
-  double _rounded(double rate) => (rate * 2).ceil() / 2;
+  void _showField(String? id) {
+    FocusScope.of(context).unfocus();
+    final target = _anchors[id]?.currentContext ?? _summary.currentContext;
+    if (target != null) {
+      Scrollable.ensureVisible(target,
+          alignment: id == null ? 0 : .18,
+          duration: const Duration(milliseconds: 260));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -229,6 +277,17 @@ class _HourlyRatePageState extends State<_HourlyRateForm> {
     final r = computeHourlyRate(_in);
     final ok = r.problem == null && _invalid.isEmpty;
     final dayHours = formatQuoteInput(_in.hoursPerDay, en: en);
+    final dayUnit = MediaQuery.textScalerOf(context).scale(14) > 18
+        ? '$dayHours\u00a0h'
+        : '$dayHours h';
+    String hours(double v) => v > 0 && v < .005
+        ? (en ? '< 0.01' : '< 0,01')
+        : formatQty(v, english: en);
+    final paid = hours(r.billableHours);
+    final available = hours(r.availableHours);
+    final unpaid = hours(r.availableHours - r.billableHours);
+    final reserve = formatQuoteInput(_in.reservePct, en: en);
+    final firstError = _invalid.keys.firstOrNull;
     final fieldError = _invalid.isEmpty
         ? null
         : context.tr(
@@ -257,7 +316,15 @@ class _HourlyRatePageState extends State<_HourlyRateForm> {
                         key: _summary,
                         title: context.tr(pl: 'Wynik', en: 'Result'),
                         children: [
-                          if (!ok)
+                          if (_damaged)
+                            QuoteNotice(
+                              key: const ValueKey('hr-damaged'),
+                              adaptToDark: true,
+                              text: context.tr(
+                                  pl: 'Zapis jest uszkodzony. Widać dane przykładowe. Sprawdź je przed użyciem. Przy zapisie zachowamy kopię poprzednich danych.',
+                                  en: 'The saved data is damaged. Check these example values before use. Saving will keep a copy of the old data.'),
+                            ),
+                          if (!ok) ...[
                             QuoteNotice(
                               adaptToDark: true,
                               color: context.calcFail,
@@ -270,12 +337,25 @@ class _HourlyRatePageState extends State<_HourlyRateForm> {
                                     HourlyRateProblem.taxTooHigh => context.tr(
                                         pl: 'Stopa podatku musi być poniżej 100%.',
                                         en: 'The tax rate must be below 100%.'),
+                                    HourlyRateProblem.rateTooHigh => context.tr(
+                                        pl: 'Stawka przekracza limit wyceny. Sprawdź liczbę godzin płatnych i koszty.',
+                                        en: 'The rate exceeds the quote limit. Check billable hours and costs.'),
+                                    HourlyRateProblem.outOfRange => context.tr(
+                                        pl: 'Dane poza zakresem. Sprawdź czas pracy i koszty.',
+                                        en: 'Inputs out of range. Check working time and costs.'),
                                     HourlyRateProblem.negative => context.tr(
                                         pl: 'Kwoty nie mogą być ujemne.',
                                         en: 'Amounts cannot be negative.'),
                                   },
-                            )
-                          else ...[
+                            ),
+                            TextButton.icon(
+                                key: const ValueKey('hr-fix'),
+                                onPressed: () =>
+                                    _showField(firstError ?? 'util'),
+                                icon: const Icon(Icons.edit_outlined),
+                                label: Text(context.tr(
+                                    pl: 'Przejdź do pola', en: 'Go to field'))),
+                          ] else ...[
                             Readout(
                               adaptiveSurface: true,
                               label: context.tr(
@@ -283,8 +363,8 @@ class _HourlyRatePageState extends State<_HourlyRateForm> {
                               value: formatPln(toGrosze(r.recommendedRate),
                                   withUnit: false, english: en),
                               unit: context.tr(
-                                  pl: 'zł / h netto · z rezerwą ${formatQty(_in.reservePct)}%',
-                                  en: 'zł / h net · incl. ${formatQty(_in.reservePct)}% reserve'),
+                                  pl: 'zł / h netto · z rezerwą $reserve%',
+                                  en: 'zł / h net · incl. $reserve% reserve'),
                               hot: true,
                             ),
                             const SizedBox(height: 12),
@@ -293,7 +373,7 @@ class _HourlyRatePageState extends State<_HourlyRateForm> {
                               english: en,
                               alignAmountEnd: true,
                               label: context.tr(
-                                  pl: 'Próg bez rezerwy (zero zapasu)',
+                                  pl: 'Próg bez rezerwy',
                                   en: 'Break-even (no reserve)'),
                               grosze: toGrosze(r.breakEvenRate),
                             ),
@@ -302,8 +382,8 @@ class _HourlyRatePageState extends State<_HourlyRateForm> {
                               english: en,
                               alignAmountEnd: true,
                               label: context.tr(
-                                  pl: 'Dniówka ($dayHours h)',
-                                  en: 'Day rate ($dayHours h)'),
+                                  pl: 'Dniówka ($dayUnit)',
+                                  en: 'Day rate ($dayUnit)'),
                               grosze: toGrosze(r.dayRate),
                             ),
                             MoneyRow(
@@ -332,11 +412,39 @@ class _HourlyRatePageState extends State<_HourlyRateForm> {
                                   pl: 'w tym podatek', en: 'of which tax'),
                               grosze: toGrosze(r.tax),
                             ),
-                            const SizedBox(height: 6),
+                            const SizedBox(height: 14),
+                            Text(
+                                context.tr(
+                                    pl: 'Godziny płatne w miesiącu',
+                                    en: 'Monthly billable hours'),
+                                style: TextStyle(
+                                    color: context.calcTextSec,
+                                    fontWeight: FontWeight.w600)),
+                            const SizedBox(height: 4),
+                            Text(
+                                context.tr(
+                                    pl: '$paid z $available h',
+                                    en: '$paid of $available h'),
+                                key: const ValueKey('hr-paid'),
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 18,
+                                    color: context.calcArc)),
+                            const SizedBox(height: 8),
+                            LinearProgressIndicator(
+                                value: _in.utilizationPct / 100,
+                                minHeight: 7,
+                                borderRadius: BorderRadius.circular(4),
+                                color: context.calcArc,
+                                backgroundColor: context.calcBorder,
+                                semanticsLabel: context.tr(
+                                    pl: 'Udział płatnych godzin',
+                                    en: 'Billable share')),
+                            const SizedBox(height: 8),
                             Text(
                               context.tr(
-                                  pl: 'Średnio ${formatQty(r.billableHours)} h miesięcznie do zafakturowania. Próg bez rezerwy pokrywa koszty, podatek i zakładany dochód.',
-                                  en: '${formatQty(r.billableHours).replaceAll(',', '.')} billable hours per month on average. Break-even covers costs, tax and your target income.'),
+                                  pl: 'Średnio $unpaid h poza fakturą. Próg bez rezerwy pokrywa koszty, podatek i zakładany dochód.',
+                                  en: '$unpaid h unbilled on average. Break-even covers costs, tax and your target income.'),
                               style: TextStyle(
                                   fontSize: 12.5,
                                   color: context.calcTextSec,
@@ -347,18 +455,21 @@ class _HourlyRatePageState extends State<_HourlyRateForm> {
                               FilledButton.icon(
                                 key: const ValueKey('hr-apply'),
                                 style: FilledButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                      vertical: 10, horizontal: 14),
                                   minimumSize: const Size.fromHeight(52),
                                   backgroundColor: kArc,
                                   foregroundColor: kOnArc,
                                 ),
                                 onPressed: _applying
                                     ? null
-                                    : () => _apply(r.recommendedRate),
+                                    : () => _apply(r.quoteRate),
                                 icon: const Icon(Icons.check),
                                 label: Text(
                                   context.tr(
-                                      pl: 'Użyj ${formatQty(_rounded(r.recommendedRate))} zł/h w wycenie',
-                                      en: 'Use ${formatQuoteInput(_rounded(r.recommendedRate), en: true)} zł/h in the quote'),
+                                      pl: 'Użyj ${formatQty(r.quoteRate)} zł/h w wycenie',
+                                      en: 'Use ${formatQuoteInput(r.quoteRate, en: true)} zł/h in the quote'),
+                                  textAlign: TextAlign.center,
                                   style: const TextStyle(
                                       fontWeight: FontWeight.w800),
                                 ),
@@ -411,6 +522,15 @@ class _HourlyRatePageState extends State<_HourlyRateForm> {
                         adaptToDark: true,
                         title: context.tr(
                             pl: 'Podatek dochodowy', en: 'Income tax'),
+                        subtitle: _in.taxBase == TaxBase.income
+                            ? context.tr(
+                                pl:
+                                    'Skala lub podatek liniowy. Liczymy od przychodu pomniejszonego o koszty.',
+                                en:
+                                    'Progressive or flat tax. Calculated on revenue minus costs.')
+                            : context.tr(
+                                pl: 'Ryczałt. Liczymy od całego przychodu.',
+                                en: 'Lump sum. Calculated on total revenue.'),
                         children: [
                           Wrap(
                             spacing: 6,
@@ -419,21 +539,19 @@ class _HourlyRatePageState extends State<_HourlyRateForm> {
                               ChoiceChip(
                                 key: const ValueKey('hr-tax-income'),
                                 label: Text(context.tr(
-                                    pl: 'Od dochodu (skala, liniowy)',
-                                    en: 'On profit (scale, flat)')),
+                                    pl: 'Od dochodu', en: 'On profit')),
                                 selected: _in.taxBase == TaxBase.income,
                                 onSelected: (_) {
-                                  _taxPreset(TaxBase.income, 19);
+                                  _switchTaxBase(TaxBase.income);
                                 },
                               ),
                               ChoiceChip(
                                 key: const ValueKey('hr-tax-revenue'),
                                 label: Text(context.tr(
-                                    pl: 'Od przychodu (ryczałt)',
-                                    en: 'On revenue (lump sum)')),
+                                    pl: 'Od przychodu', en: 'On revenue')),
                                 selected: _in.taxBase == TaxBase.revenue,
                                 onSelected: (_) {
-                                  _taxPreset(TaxBase.revenue, 8.5);
+                                  _switchTaxBase(TaxBase.revenue);
                                 },
                               ),
                             ],
@@ -445,14 +563,14 @@ class _HourlyRatePageState extends State<_HourlyRateForm> {
                               _in.taxPct,
                               (v) => _set(_in.copyWith(taxPct: v)),
                               unit: '%',
-                              max: 99),
+                              max: 100),
                           const SizedBox(height: 8),
                           Wrap(
                             spacing: 6,
                             children: [
                               for (final p in presets)
                                 ActionChip(
-                                  label: Text('${formatQty(p)}%'),
+                                  label: Text('${formatQty(p, english: en)}%'),
                                   onPressed: () {
                                     _taxPreset(_in.taxBase, p);
                                   },
@@ -548,11 +666,7 @@ class _HourlyRatePageState extends State<_HourlyRateForm> {
                       const SizedBox(height: 12),
                       OutlinedButton.icon(
                         key: const ValueKey('hr-show-result'),
-                        onPressed: () {
-                          FocusScope.of(context).unfocus();
-                          Scrollable.ensureVisible(_summary.currentContext!,
-                              duration: const Duration(milliseconds: 260));
-                        },
+                        onPressed: () => _showField(firstError),
                         icon: const Icon(Icons.arrow_upward),
                         label: Text(ok
                             ? context.tr(
