@@ -9,10 +9,12 @@ class WeldJournalImport {
       required List<String> skipped,
       required List<String> repeated,
       required List<String> unlinked,
+      List<String> excluded = const [],
       List<String> pendingSpools = const [],
       List<String> pendingSizes = const []})
       : toInsert = List.unmodifiable(toInsert),
         skipped = List.unmodifiable(skipped),
+        excluded = List.unmodifiable(excluded),
         repeated = List.unmodifiable(repeated),
         unlinked = List.unmodifiable(unlinked),
         pendingSpools = List.unmodifiable(pendingSpools),
@@ -21,6 +23,8 @@ class WeldJournalImport {
   final String drawingOrProject;
   final List<WeldEntry> toInsert;
   final List<String> skipped;
+  /// Readings explicitly omitted by the fitter, separate from existing rows.
+  final List<String> excluded;
   final List<String> repeated;
   final List<String> unlinked;
   final List<String> pendingSpools;
@@ -28,6 +32,7 @@ class WeldJournalImport {
 
   int get omittedCount =>
       skipped.length +
+      excluded.length +
       repeated.length +
       unlinked.length +
       {...pendingSpools, ...pendingSizes}.length;

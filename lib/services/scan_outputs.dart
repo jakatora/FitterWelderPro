@@ -194,6 +194,7 @@ class PlannedWeld {
 
   /// True when [number] was given by the app, not printed.
   final bool numberAssigned;
+  final String? reviewedFrom;
 
   /// `shop`, `field`, or null when the drawing does not say.
   final String? location;
@@ -225,13 +226,14 @@ class PlannedWeld {
   final String? position;
   final AiConfidence confidence;
 
-  bool get needsNumberCheck => source == WeldSource.drawing &&
+  bool get needsNumberCheck => reviewedFrom == null && source == WeldSource.drawing &&
       (confidence == AiConfidence.low || confidence == AiConfidence.unknown);
 
   const PlannedWeld({
     required this.number,
     required this.source,
     this.numberAssigned = false,
+    this.reviewedFrom,
     this.location,
     this.jointType = '',
     this.segmentIds = const [],
@@ -248,6 +250,28 @@ class PlannedWeld {
     this.position,
     this.confidence = AiConfidence.unknown,
   });
+
+  PlannedWeld withNumber(String value, {bool automatic = false}) => PlannedWeld(
+        number: value,
+        source: source,
+        numberAssigned: automatic,
+        reviewedFrom: automatic ? null : number,
+        location: location,
+        jointType: jointType,
+        segmentIds: segmentIds,
+        componentId: componentId,
+        spoolId: spoolId,
+        spoolReview: spoolReview,
+        sizeReviewKey: sizeReviewKey,
+        sizeSegmentId: sizeSegmentId,
+        dn: dn,
+        odMm: odMm,
+        wallMm: wallMm,
+        nde: nde,
+        pwht: pwht,
+        position: position,
+        confidence: confidence,
+      );
 
   bool get isField => location == 'field';
 }
@@ -507,26 +531,7 @@ List<PlannedWeld> _numberMissing(List<PlannedWeld> welds) {
     for (final w in welds)
       w.number.isNotEmpty
           ? w
-          : PlannedWeld(
-              number: next(),
-              source: w.source,
-              numberAssigned: true,
-              location: w.location,
-              jointType: w.jointType,
-              segmentIds: w.segmentIds,
-              componentId: w.componentId,
-              spoolId: w.spoolId,
-              spoolReview: w.spoolReview,
-              sizeReviewKey: w.sizeReviewKey,
-              sizeSegmentId: w.sizeSegmentId,
-              dn: w.dn,
-              odMm: w.odMm,
-              wallMm: w.wallMm,
-              nde: w.nde,
-              pwht: w.pwht,
-              position: w.position,
-              confidence: w.confidence,
-            ),
+          : w.withNumber(next(), automatic: true),
   ];
 }
 
@@ -987,6 +992,7 @@ String _fmtMm(double? v) {
 /// weld itself ([spoolLabels] maps its id to the printed form).
 WeldJournalImport weldJournalEntries({
   required List<PlannedWeld> welds,
+  List<String> excluded = const [],
   required AiScanResult scan,
   required String projectId,
   required String projectName,
@@ -1068,10 +1074,16 @@ WeldJournalImport weldJournalEntries({
       method: '',
       welder: '',
       date: '',
-      notes: !w.numberAssigned && w.source == WeldSource.drawing
-          ? 'Ze skanu ISO${w.dn == null ? '' : ' · DN${w.dn}'}'
-          : 'Ze skanu ISO · numer nadany automatycznie'
-              '${w.dn == null ? '' : ' · DN${w.dn}'}',
+      notes: [
+        'Ze skanu ISO',
+        if (w.reviewedFrom != null)
+          w.reviewedFrom == w.number
+              ? 'numer potwierdzony'
+              : 'odczyt ${w.reviewedFrom}, po korekcie ${w.number}'
+        else if (w.numberAssigned || w.source != WeldSource.drawing)
+          'numer nadany automatycznie',
+        if (w.dn != null) 'DN${w.dn}',
+      ].join(' · '),
       status: WeldStatus.pending,
       pwhtRequired: w.pwht,
       ndt: nde,
@@ -1080,6 +1092,7 @@ WeldJournalImport weldJournalEntries({
   return WeldJournalImport(keyBase,
       toInsert: out,
       skipped: skipped,
+      excluded: excluded,
       repeated: repeated,
       unlinked: unlinked,
       pendingSpools: pendingSpools,

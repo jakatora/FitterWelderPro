@@ -44,6 +44,8 @@ import '../i18n/app_language.dart';
 import '../models/project.dart';
 import '../services/iso_scanner_ai.dart';
 import '../services/scan_outputs.dart';
+import '../services/scan_weld_numbers.dart';
+import '../widgets/scan_weld_number_editor.dart';
 import '../services/scan_to_project.dart';
 import '../services/iso_parser.dart';
 import '../services/unit_parser.dart';
@@ -192,7 +194,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   late ScanPlan _plan;
   late List<PlannedSegment> _segments;
   late ScanReviewGate _gate;
-  late List<PlannedWeld> _welds;
+  late ScanWeldNumbers _numbers;
+  Map<String, WeldNumbers> _numberChoices = {};
+  List<PlannedWeld> get _welds => _numbers.active;
   late List<BomLine> _bom;
   late List<ScanSpoolSummary> _spools;
 
@@ -318,11 +322,13 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         (_view == _CutView.pending && !_segments.any(_needsReview))) {
       _view = _CutView.all;
     }
-    _welds = buildWeldMap(_scan, _segments,
+    final rawWelds = buildWeldMap(_scan, _segments,
         spoolChoices: _weldSpool, sizeChoices: _weldSize);
-    final sizes = {for (final w in _welds) w.sizeReviewKey};
+    _numbers = ScanWeldNumbers(rawWelds, _numberChoices);
+    _numberChoices = _numbers.choices;
+    final sizes = {for (final w in rawWelds) w.sizeReviewKey};
     _weldSize.removeWhere((key, _) => !sizes.contains(key));
-    final checks = {for (final w in _welds) w.spoolReview?.key};
+    final checks = {for (final w in rawWelds) w.spoolReview?.key};
     _weldSpool.removeWhere((key, _) => !checks.contains(key));
     _bom = compareBom(_scan, _segments);
     _spools = buildSpools(_scan, _segments, _welds);
@@ -559,6 +565,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         if (!mounted || !session.isCurrent) return;
         journal = weldJournalEntries(
           welds: _welds,
+          excluded: _numbers.excluded.map(_numberLabel).toList(),
           scan: _scan,
           projectId: projectId,
           projectName: name,
@@ -716,11 +723,17 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       for (final w in _welds)
         if (w.sizeSegmentId != null) w.number: _segmentById(w.sizeSegmentId),
     };
+    final reviewed = {
+      for (final w in _welds)
+        if (w.reviewedFrom != null) w.number: _numberLabel(w)
+    };
     final labels = [
       for (final entry in journal.toInsert)
         [
-          entry.weldNo,
-          if (entry.spool.isNotEmpty) entry.spool,
+          reviewed[entry.weldNo] ?? entry.weldNo,
+          if (entry.spool.isNotEmpty &&
+              !(reviewed[entry.weldNo]?.contains(' · ${entry.spool}/') ?? false))
+            entry.spool,
           if (chosenSizes[entry.weldNo] case final pipe?) _sizeLabel(pipe),
         ].join(' · '),
     ];
@@ -763,6 +776,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       if (journal.skipped.isNotEmpty)
         notice(
             _tr('Już w dzienniku', 'Already in the journal'), journal.skipped),
+      if (journal.excluded.isNotEmpty)
+        notice(_tr('Pominięto ręcznie', 'Skipped by choice'), journal.excluded),
       if (journal.repeated.isNotEmpty)
         notice(_tr('Powtórzone numery', 'Repeated numbers'), journal.repeated),
       if (journal.unlinked.isNotEmpty)
@@ -2393,9 +2408,70 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         ),
       );
 
+  String _numberLabel(PlannedWeld w) => [
+        if (w.reviewedFrom != null && w.reviewedFrom != w.number)
+          _tr('${w.number} (odczyt ${w.reviewedFrom})',
+              '${w.number} (read as ${w.reviewedFrom})')
+        else
+          w.number,
+        for (final id in w.segmentIds) _segmentById(id)?.label ?? id,
+      ].join(' · ');
+
+  String _jointContext(PlannedWeld w) => [
+        for (final id in w.segmentIds)
+          if (_segmentById(id) case final s?)
+            [s.label, if (s.dn != null) 'DN${s.dn}',
+              if (s.isoMm != null) 'ISO ${_fmt(s.isoMm!)} mm',
+              if (s.cutMm != null) 'CUT ${_fmt(s.cutMm!)} mm'].join(' · ')
+          else
+            id,
+        if (w.componentId != null) w.componentId!,
+        if (w.jointType.isNotEmpty) w.jointType,
+        if (w.isField) _tr('montażowa', 'field'),
+        if (w.location == 'shop') _tr('warsztatowa', 'shop'),
+      ].join(' · ');
+
+  Future<void> _editNumbers(WeldNumberGroup group) async {
+    if (_saving || !widget.session.isCurrent) return;
+    final result = await Navigator.of(context).push(
+        ownerBoundPageRoute<WeldNumbers>(
+            builder: (_) => ScanWeldNumberEditor(
+                path: widget.imagePath,
+                group: group,
+                labels: group.rows.map(_jointContext).toList(),
+                previous: _numberChoices[group.id],
+                reserved: _numbers.reservedFor(group))));
+    if (!mounted || !widget.session.isCurrent || result == null) return;
+    _apply(() {
+      if (result.isEmpty) {
+        _numberChoices = {..._numberChoices}..remove(group.id);
+      } else {
+        _numberChoices = {..._numberChoices, group.id: result};
+      }
+    });
+  }
+
+  Widget _numberButton(WeldNumberGroup group, {bool spools = false}) {
+    final checked = _numberChoices[group.id];
+    final label = checked == null
+        ? _tr('Sprawdź numer', 'Check number')
+        : _tr('Zmień numery', 'Edit numbers');
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: OutlinedButton.icon(
+        key: ValueKey('scan-${spools ? 'spools' : 'weld'}-numbers-${group.mark}'),
+        onPressed: () => _editNumbers(group),
+        icon: Icon(checked == null ? Icons.warning_amber_rounded : Icons.edit_outlined),
+        label: Text(checked == null
+            ? '$label · ${group.mark} (×${group.rows.length})'
+            : '$label · ${checked.map((n) => n ?? _tr('pominięto', 'skipped')).join(' / ')}'),
+      ),
+    );
+  }
+
   Widget _weldsTab() {
     final field = _welds.where((w) => w.isField).length;
-    final pending = _welds.where((w) => w.needsReview);
+    final pending = _welds.where(_numbers.pending);
     final derived =
         _welds.isNotEmpty && _welds.first.source == WeldSource.derived;
     return ListView(
@@ -2408,10 +2484,10 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
             'Mapa spoin: ${_welds.length} (montażowych: $field). '
                 '${derived ? 'Rysunek nie oznacza spoin — po jednej na każdym '
                     'połączeniu rury z kształtką, numery W-001… nadane przez '
-                    'aplikację.' : 'Numery i typ z rysunku.'}',
+                    'aplikację.' : _numberChoices.isEmpty ? 'Numery i typ z rysunku.' : 'Po weryfikacji numerów.'}',
             'Weld map: ${_welds.length} (field: $field). '
                 '${derived ? 'The drawing marks no welds — one per pipe-to-'
-                    'fitting joint, numbered W-001… by the app.' : 'Numbers and '
+                    'fitting joint, numbered W-001… by the app.' : _numberChoices.isNotEmpty ? 'Numbers reviewed.' : 'Numbers and '
                     'type from the drawing.'}',
           ),
           style: TextStyle(fontSize: 13, color: _ReviewInk(context).secondary),
@@ -2434,6 +2510,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                   fontWeight: FontWeight.w600)),
           const SizedBox(height: 8),
         ],
+        for (final group in _numbers.groups) _numberButton(group),
         for (final w in _welds) _weldCard(w),
         if (_welds.isEmpty)
           Text(_tr('Brak spoin do pokazania.', 'No welds to show.'),
@@ -2462,7 +2539,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       decoration: BoxDecoration(
         color: _ReviewInk(context).card,
         border: Border.all(
-            color: unsure || w.needsReview
+            color: unsure || _numbers.pending(w)
                 ? _ReviewInk(context).amber
                 : _ReviewInk(context).border),
         borderRadius: BorderRadius.circular(8),
@@ -2653,6 +2730,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                   fontSize: 12.5, color: _ReviewInk(context).secondary),
             ),
           ),
+        for (final group in _numbers.groups) _numberButton(group, spools: true),
         for (final w in _welds) ...[
           if (w.needsSizeCheck)
             Padding(
@@ -2757,7 +2835,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   Widget _bottomBar() {
     final withJournal =
         (_tabs.index == 1 || _tabs.index == 3) && _welds.isNotEmpty;
-    final pending = _welds.where((w) => w.needsReview).length;
+    final pending = _welds.where(_numbers.pending).length;
     final projectBlocked = _gate.projectGaps.length;
     final blockedCuts = _gate.blocked.length;
     final String status;
