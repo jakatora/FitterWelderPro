@@ -29,12 +29,14 @@ class PipeTrace {
 
 class PidDrawing {
   const PidDrawing(this.width, this.height, this.preview, this.traces,
-      [this.detail, this.unconfirmedLines = const []]);
+      [this.detail, this.unconfirmedLines = const [], this.requireLineEvidence = false]);
   final int width, height;
   final Uint8List preview;
   final List<PipeTrace> traces;
   final Uint8List? detail;
   final List<PipeTrace> unconfirmedLines;
+  // Transient only, during photo analysis. Manual and saved marks are unchanged.
+  final bool requireLineEvidence;
   Uint8List get displayImage => detail ?? preview;
 }
 
@@ -71,10 +73,11 @@ PidDrawing readPidDrawing(Uint8List bytes) {
   final rgb = image.convert(format: img.Format.uint8, numChannels: 4);
   final w = rgb.width, h = rgb.height;
   final mask = Uint8List(w * h);
-  var colored = 0, dark = 0;
+  var colored = 0, dark = 0, darkInk = 0;
   for (final p in rgb) {
     if (p.a < 180) continue;
-    if (p.r < 120 && p.g < 120 && p.b < 120) dark++;
+    final dim = p.r < 120 && p.g < 120 && p.b < 120;
+    if (dim) dark++;
     final rg = p.r - p.g, gb = p.g - p.b;
     if (rg >= 21 && rg > gb * 1.7) {
       mask[p.y * w + p.x] = TraceInk.red.index + 1;
@@ -87,8 +90,15 @@ PidDrawing readPidDrawing(Uint8List bytes) {
     } else if (p.g - p.r >= 33 && p.g - p.b >= 13) {
       mask[p.y * w + p.x] = TraceInk.green.index + 1;
     }
-    if (mask[p.y * w + p.x] != 0) colored++;
+    if (mask[p.y * w + p.x] != 0) {
+      colored++;
+      if (dim) darkInk++;
+    }
   }
+  // In a dark, heavily tinted scene the colour detector classifies the
+  // background itself as ink. Defer those edges to the label pass. A warm
+  // sheet or a grey scan alone does not meet both conditions.
+  final requireEvidence = colored > w * h * .50 && darkInk > w * h * .35;
   final monochrome = colored < math.max(w, h) * .35 && dark > 0 && dark < w * h * .30;
   if (monochrome) {
     for (final p in rgb) {
@@ -253,5 +263,9 @@ PidDrawing readPidDrawing(Uint8List bytes) {
     (anchored.contains(line) || supported(line) ? confirmed : isolated).add(line);
   }
   confirmed.addAll(diagonals);
+  if (requireEvidence) {
+    return PidDrawing(w, h, img.encodePng(rgb), const [], null,
+        [...confirmed, ...isolated], true);
+  }
   return PidDrawing(w, h, img.encodePng(rgb), confirmed, null, isolated);
 }

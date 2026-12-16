@@ -1042,9 +1042,14 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
       if (!focused)
         Padding(
           padding: const EdgeInsets.only(top: 8),
-          child: Text(tr(
-              'Dotknij oznaczenia lub wskaż je kursorem.',
-              'Tap a mark or point to it with the cursor.'),
+          child: Text(
+              widget.parts.isEmpty && widget.notes.isEmpty
+                  ? tr(
+                      'Nie rozpoznano oznaczeń. Zrób jaśniejsze zdjęcie z bliska lub dotknij symbolu, by sprawdzić go ręcznie.',
+                      'No markings detected. Take a brighter close-up or tap a symbol to check it manually.')
+                  : tr(
+                      'Dotknij oznaczenia lub wskaż je kursorem.',
+                      'Tap a mark or point to it with the cursor.'),
               style: Theme.of(context).textTheme.bodyMedium),
         ),
       if (focused)

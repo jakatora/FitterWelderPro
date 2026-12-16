@@ -176,12 +176,24 @@ List<PipeTrace> interpretDrawing(PidDrawing d, List<PidNote> observations, {List
   for(final anchored in _valvePortRuns(raster,symbols,tables,exchangers:exchangers)){
     confirmed.addAll(newPidPipeSpans(anchored,confirmed));
   }
+  final requireEvidence = d.requireLineEvidence;
   final isolated=[for(final line in d.unconfirmedLines) ...tables.outside(line)];
+  // Faded colour bands are subject to the same evidence rule as solid
+  // strokes. A unique nearby DN or line label can still recover a section.
+  final labels = notes.where((n) =>
+      _pipeDn.hasMatch(n.text) ||
+      printedLineId(n.text) != null ||
+      _pipeDimensions.hasMatch(n.text));
+  if (requireEvidence && labels.isNotEmpty) {
+    for (final faint in _fadedProcessRuns(raster, tables, [
+      for (final e in exchangers) e.frame,
+    ])) {
+      isolated.addAll(newPidPipeSpans(faint, [...confirmed, ...isolated]));
+    }
+  }
   d=PidDrawing(d.width,d.height,d.preview,confirmed,d.detail,isolated);
   final traces = [...d.traces];
   if (d.unconfirmedLines.isNotEmpty) {
-    final labels = notes.where(
-        (n) => _pipeDn.hasMatch(n.text) || printedLineId(n.text) != null || _pipeDimensions.hasMatch(n.text));
     final all = [...traces, ...d.unconfirmedLines];
     final accepted = <PipeTrace>{};
     for (final n in labels) {
@@ -551,8 +563,10 @@ List<PipeTrace> interpretDrawing(PidDrawing d, List<PidNote> observations, {List
   final bodies=[for(final s in symbols) if(s.info.evidence case final box?)box,
       for(final e in exchangers)e.frame,for(final f in framed) f.frame];
   final originalCount=traces.length;
-  for(final faint in _fadedProcessRuns(raster,tables,bodies)) {
-    traces.addAll(newPidPipeSpans(faint,traces));
+  if (!requireEvidence) {
+    for (final faint in _fadedProcessRuns(raster, tables, bodies)) {
+      traces.addAll(newPidPipeSpans(faint, traces));
+    }
   }
   if(traces.length>originalCount)_readPipeLabels(traces,notes,first:originalCount);
   final linked = withInlinePumps(
