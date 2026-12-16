@@ -3496,6 +3496,14 @@ bool _isClass150(String? pipeClass) {
 // Project header inference
 // ─────────────────────────────────────────────────────────────────────────
 
+/// Drawing material for comparison only. Never change quote rates from
+/// inferred text, which may describe only one of several pipe materials.
+({String? text, String? group}) scanMaterialForReview(AiScanResult scan) {
+  final text = _clean(scan.titleBlock.material) ??
+      _clean(_pipeBomItem(scan.billOfMaterials)?.material);
+  return (text: text, group: _materialGroup(text));
+}
+
 ScanProjectDraft _inferProject(
   AiScanResult scan, {
   required double? callerDiameterMm,
@@ -3563,8 +3571,9 @@ ScanProjectDraft _inferProject(
   }
 
   // ── Material group ───────────────────────────────────────────────────
-  final materialText = _clean(tb.material) ?? _clean(pipeBom?.material);
-  final materialGroup = _materialGroup(materialText);
+  final material = scanMaterialForReview(scan);
+  final materialText = material.text;
+  final materialGroup = material.group;
 
   return ScanProjectDraft(
     name: _clean(tb.lineNumber) ?? _clean(tb.drawingNumber),
@@ -3683,6 +3692,17 @@ int? _dnForInches(double? inches) {
     if (nps == inches) return row.dn;
   }
   return null;
+}
+
+/// For a pricing label only use a printed schedule. Even if two series
+/// share the same wall, the quote material must not rename the series.
+Map<String, String> scanScheduleLabels(AiScanResult scan) {
+  final heading = _clean(scan.titleBlock.schedule) ??
+      _clean(_pipeBomItem(scan.billOfMaterials)?.schedule);
+  return {
+    for (final run in scan.segments)
+      run.id: _normaliseSchedule(_clean(run.schedule) ?? heading) ?? '',
+  };
 }
 
 /// Normalises a schedule callout to a key of [kSchedules], or null when it is

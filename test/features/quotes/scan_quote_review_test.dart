@@ -14,6 +14,8 @@ import 'package:cut_list_app/database/weld_journal_dao.dart';
 import 'package:cut_list_app/database/weld_quote_dao.dart';
 import 'package:cut_list_app/domain/quotes/quote_import.dart';
 import 'package:cut_list_app/services/scan_quote_import.dart';
+import 'package:cut_list_app/services/scan_outputs.dart';
+import 'package:cut_list_app/services/scan_weld_numbers.dart';
 import 'package:cut_list_app/services/scan_to_project.dart';
 import 'package:cut_list_app/services/iso_scanner_ai.dart';
 import 'package:cut_list_app/database/project_dao.dart';
@@ -120,6 +122,16 @@ IsoScanRecord repeatedScan() {
       createdAt: DateTime(2026, 12, 16, 7, 30).millisecondsSinceEpoch);
 }
 
+Future<void> fixSheetMarks({String? second = 'FW-018'}) async {
+  final row = repeatedScan();
+  final dao = IsoScanDao();
+  final scan = AiScanResult.fromEnvelope(row.envelope!);
+  final group = ScanWeldNumbers(weldMapOfScan(scan).welds, {}).groups.single;
+  await dao.saveNumbers(await dao.readNumbers(row.projectRef), {
+    group.id: ['FW1', second],
+  });
+}
+
 Future<void> seedQuoteScan() async {
   await _clean();
   final db = await AppDatabase.get();
@@ -186,6 +198,149 @@ void main() {
   useTestDatabase();
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  for (final skip in [true, false]) {
+    testWidgets('quote reviewed numbers without a CUT, omit=$skip', (t) async {
+      await t.runAsync(() async {
+        await _clean();
+        await IsoScanDao().insert(repeatedScan());
+        await fixSheetMarks(second: skip ? null : 'FW-018');
+      });
+      await _openEditor(t, _quote(QuoteSite.shop));
+      await pressQuote(t, 'import-joints');
+      await pressQuote(t, 'import-source-scan');
+      expect(qKey('import-reviewed-sheet'), findsOneWidget);
+      await pressQuote(t, 'import-scan-sheet');
+      expect(find.text('4×'), findsOneWidget);
+      await pressQuote(t, 'import-back');
+      await pressQuote(t, 'import-reviewed-sheet');
+      expect(qKey('import-duplicate-number'), findsNothing);
+      expect(find.text(skip ? '5×' : '6×'), findsOneWidget);
+      expect(qKey('import-scan-material'), findsOneWidget);
+      expect(find.textContaining('A312 TP316L'), findsOneWidget);
+      expect(find.textContaining('Stal węglowa'), findsOneWidget);
+      expect(find.textContaining('FW-018'), skip ? findsNothing : findsWidgets);
+      await pressQuote(t, 'import-confirm');
+      final joint = (await _savedJoints(t)).single;
+      expect(
+          (joint.count, joint.odMm, joint.wallMm), (skip ? 5 : 6, 114.3, 6.02));
+      await t.pump(const Duration(seconds: 5));
+    });
+  }
+
+  testWidgets('a changed duplicate decision invalidates a reviewed preview',
+      (t) async {
+    await t.runAsync(() async {
+      await seedQuoteScan();
+      await fixSheetMarks();
+    });
+    await _openEditor(t, _quote(QuoteSite.shop));
+    await pressQuote(t, 'import-joints');
+    await pressQuote(t, 'import-source-scan');
+    await pressQuote(t, 'import-reviewed-sheet');
+    expect(find.text('6×'), findsOneWidget);
+    await t.runAsync(() => fixSheetMarks(second: null));
+    await pressQuote(t, 'import-confirm');
+    expect(find.textContaining('Skan lub spoiny zmieniły się'), findsOneWidget);
+    expect(qKey('import-confirm'), findsNothing);
+    await t.tap(find.text('Spróbuj ponownie'));
+    await _settle(t);
+    await t.pumpAndSettle();
+    await pressQuote(t, 'import-reviewed-sheet');
+    expect(find.text('5×'), findsOneWidget);
+    await pressQuote(t, 'import-confirm');
+    final joint = (await _savedJoints(t)).single;
+    expect(joint.count, 5);
+    expect(joint.scanOrigin!.marks, ['1', '2', 'FW1', '3', '4']);
+    await pressQuote(t, 'import-joints');
+    await pressQuote(t, 'import-source-scan');
+    await pressQuote(t, 'import-reviewed-sheet');
+    expect(qKey('import-scan-used'), findsOneWidget);
+    expect(qKey('import-confirm'), findsNothing);
+    for (final source in ['import-linked-cut', 'import-scan-sheet']) {
+      await pressQuote(t, 'import-back');
+      await pressQuote(t, source);
+      expect(qKey('import-scan-conflict'), findsOneWidget);
+      expect(qKey('import-confirm'), findsNothing);
+    }
+    await t.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('invalid edits leave the raw scan and project journal available',
+      (t) async {
+    await t.runAsync(() async {
+      await seedQuoteScan();
+      await (await AppDatabase.get())
+          .update('iso_scans', {'weld_numbers': 'broken'});
+    });
+    await _openEditor(t, _quote(QuoteSite.shop));
+    await pressQuote(t, 'import-joints');
+    await pressQuote(t, 'import-source-scan');
+    expect(qKey('import-invalid-sheet'), findsOneWidget);
+    expect(qKey('import-reviewed-sheet'), findsNothing);
+    await pressQuote(t, 'import-scan-sheet');
+    expect(find.text('4×'), findsOneWidget);
+    await pressQuote(t, 'import-back');
+    await pressQuote(t, 'import-linked-cut');
+    expect(find.text('2×'), findsOneWidget);
+    await t.pump(const Duration(seconds: 5));
+  });
+
+  test('partial quote reload keeps refs independent of labels and quantities',
+      () async {
+    await seedQuoteScan();
+    await fixSheetMarks();
+    final numbers = (await IsoScanDao().quoteSources()).single.numbers;
+    final original = scanPricingRevision(numbers, reviewed: true);
+    final plan = planQuoteImport([
+      const ImportWeld(ref: 'F-1', odMm: 114.3, wallMm: 6.02),
+      const ImportWeld(ref: 'F-2', odMm: 88.9, wallMm: 5.49),
+    ], defaultPosition: WeldPosition.pa);
+    final selected = plan.groups.singleWhere((g) => g.odMm == 88.9);
+    final joint = quoteJointsFromImport(plan,
+        selected: {selected.key},
+        newId: () => 'a',
+        scan: (sheet: numbers.sheet, revision: original)).single;
+    final restored =
+        QuoteJoint.fromJson(joint.copyWith(count: 5, label: 'Other').toJson());
+    expect(restored.scanOrigin!.marks, ['F-2']);
+    expect(restored.scanOrigin!.sheet, numbers.sheet);
+    expect(restored.scanOrigin!.revision, original);
+    expect(
+        QuoteJoint.fromJson({
+          'scanOrigin': {
+            'marks': [null]
+          }
+        }).scanOrigin,
+        isNull);
+    expect(await readScanPricingRevisions({numbers.sheet}),
+        contains((numbers.sheet, original)));
+    await fixSheetMarks(second: null);
+    expect(await readScanPricingRevisions({numbers.sheet}),
+        isNot(contains((numbers.sheet, original))));
+  });
+
+  test(
+      'ISO labels preserve printed Sch 40 on stainless and hide conflicting series',
+      () {
+    final scan = AiScanResult.fromEnvelope(repeatedScan().envelope!);
+    expect(
+        planQuoteImport(importWeldsFromScan(scan),
+                stainless: true, defaultPosition: WeldPosition.pa)
+            .groups
+            .single
+            .sizeLabel,
+        'DN100 Sch 40');
+    for (final s in ['40S', '', '80']) {
+      final result = planQuoteImport([
+        for (final schedule in ['40', s])
+          ImportWeld(odMm: 114.3, wallMm: 6.02, sourceSchedule: schedule)
+      ], defaultPosition: WeldPosition.pa);
+      expect(result.groups.single.sizeLabel, 'DN100');
+    }
+    expect(pipeSizeLabel(114.3, 6.02, sourceSchedule: '80'), 'DN100');
+    expect(pipeSizeLabel(114.3, 6.02, sourceSchedule: '40S'), 'DN100 Sch 40S');
+  });
 
   test('two readings of one weld number are not two billable welds', () {
     final scan = AiScanResult.fromEnvelope(repeatedScan().envelope!);
@@ -328,7 +483,8 @@ void main() {
     await t.runAsync(() async {
       await seedQuoteScan();
       final db = await AppDatabase.get();
-      await db.update('weld_journal', {'joint_type': 'BR', 'header_od': '114.3'},
+      await db.update(
+          'weld_journal', {'joint_type': 'BR', 'header_od': '114.3'},
           where: 'project_id = ?', whereArgs: ['cut']);
     });
     await _openEditor(t, _quote(QuoteSite.shop));

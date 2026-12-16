@@ -212,6 +212,27 @@ class CutOrigin {
   }
 }
 
+/// Source of a group imported via the ISO sheet picker. Keep it independent
+/// of editable labels, quantities, local row ids and remapped backup ids.
+class ScanOrigin {
+  final String sheet;
+  final String revision;
+  final List<String> marks;
+  const ScanOrigin(this.sheet, this.revision, this.marks);
+
+  Map<String, Object?> toJson() =>
+      {'sheet': sheet, 'revision': revision, 'marks': marks};
+
+  static ScanOrigin? read(Object? raw) {
+    if (raw case {'sheet': String sheet, 'revision': String rev, 'marks': List marks}
+        when sheet.isNotEmpty && rev.isNotEmpty && marks.isNotEmpty &&
+            marks.every((m) => m is String)) {
+      return ScanOrigin(sheet, rev, List<String>.unmodifiable(marks));
+    }
+    return null;
+  }
+}
+
 /// Jedna pozycja złącza w wycenie: „12 × spoina doczołowa DN100 Sch40".
 class QuoteJoint {
   final String id;
@@ -259,9 +280,11 @@ class QuoteJoint {
   final double? prepMinutes;
 
   final CutOrigin? cutOrigin;
+  final ScanOrigin? scanOrigin;
 
   const QuoteJoint({
     this.cutOrigin,
+    this.scanOrigin,
     required this.id,
     required this.kind,
     this.label = '',
@@ -283,6 +306,7 @@ class QuoteJoint {
 
   QuoteJoint copyWith({
     CutOrigin? Function()? cutOrigin,
+    ScanOrigin? Function()? scanOrigin,
     String? id,
     JointKind? kind,
     String? label,
@@ -303,6 +327,7 @@ class QuoteJoint {
   }) =>
       QuoteJoint(
         cutOrigin: cutOrigin != null ? cutOrigin() : this.cutOrigin,
+        scanOrigin: scanOrigin != null ? scanOrigin() : this.scanOrigin,
         id: id ?? this.id,
         kind: kind ?? this.kind,
         label: label ?? this.label,
@@ -372,6 +397,7 @@ class QuoteJoint {
   Map<String, Object?> toJson() => {
         'id': id,
         if (cutOrigin != null) 'cutOrigin': cutOrigin!.toJson(),
+        if (scanOrigin != null) 'scanOrigin': scanOrigin!.toJson(),
         'kind': kind.code,
         'label': label,
         'size': sizeLabel,
@@ -392,6 +418,7 @@ class QuoteJoint {
 
   static QuoteJoint fromJson(Map<String, Object?> j) => QuoteJoint(
         cutOrigin: CutOrigin.read(j['cutOrigin']),
+        scanOrigin: ScanOrigin.read(j['scanOrigin']),
         id: _str(j['id']),
         kind: JointKind.fromCode(_strOrNull(j['kind'])),
         label: _str(j['label']),

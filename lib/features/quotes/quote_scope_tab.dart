@@ -88,7 +88,7 @@ class QuoteScopeTab extends StatelessWidget {
     final list = [...quote.joints];
     final i = list.indexWhere((x) => x.id == j.id);
     list.insert(
-        i + 1, j.copyWith(id: const Uuid().v4(), cutOrigin: () => null));
+        i + 1, j.copyWith(id: const Uuid().v4(), cutOrigin: () => null, scanOrigin: () => null));
     onChanged(quote.copyWith(joints: list));
   }
 
@@ -186,7 +186,7 @@ class QuoteScopeTab extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
-        if (quote.joints.any((j) => j.cutOrigin != null)) QuoteCutStatus(quote),
+        if (quote.joints.any((j) => j.cutOrigin != null || j.scanOrigin != null)) QuoteCutStatus(quote),
         if (invalid > 0)
           QuoteNotice(
             adaptToDark: true,
@@ -332,17 +332,17 @@ class _JointCard extends StatelessWidget {
     final en = context.language == AppLanguage.en;
     final r = result;
     final bad = r == null || !r.isValid;
-    // Ink zamiast dekoracji Containera — fala dotknięcia ma być widoczna.
+    // Keep the border and ripple attached to this row when an asynchronous
+    // source warning changes the height of the preceding list item.
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: Ink(
-        decoration: BoxDecoration(
-          color: context.calcCard,
+      child: Material(
+        color: context.calcCard,
+        shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-              color: bad
-                  ? context.calcFail.withValues(alpha: 0.6)
-                  : context.calcBorder),
+          side: BorderSide(color: bad
+              ? context.calcFail.withValues(alpha: 0.6)
+              : context.calcBorder),
         ),
         child: InkWell(
           onTap: onEdit,
@@ -360,11 +360,14 @@ class _JointCard extends StatelessWidget {
                     color: context.calcArc.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Text('${joint.count}×',
-                      style: TextStyle(
-                          color: context.calcArc,
-                          fontWeight: FontWeight.w900,
-                          fontSize: 15)),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text('${joint.count}×',
+                        style: TextStyle(
+                            color: context.calcArc,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 15)),
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -381,6 +384,21 @@ class _JointCard extends StatelessWidget {
                         Text(joint.label.trim(),
                             style: TextStyle(
                                 fontSize: 12.5, color: context.calcTextSec)),
+                      if (joint.scanOrigin case final origin?) ...[
+                        const SizedBox(height: 4),
+                        Text([
+                          if (origin.revision.startsWith('marks-'))
+                            context.tr(pl: 'ISO po korekcie numerów', en: 'ISO with edited numbers')
+                          else if (origin.revision.startsWith('journal-'))
+                            context.tr(pl: 'Dziennik ISO', en: 'ISO journal')
+                          else
+                            context.tr(pl: 'Oryginalny skan ISO', en: 'Original ISO scan'),
+                          origin.marks.where((mark) => mark.isNotEmpty).join(', '),
+                        ].where((part) => part.isNotEmpty).join(' · '),
+                            maxLines: 3, overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12.5, color: context.calcArc,
+                                fontWeight: FontWeight.w600)),
+                      ],
                       const SizedBox(height: 4),
                       if (bad)
                         Text(

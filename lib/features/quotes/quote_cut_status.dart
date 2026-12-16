@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../domain/quotes/weld_quote.dart';
 import '../../i18n/app_language.dart';
 import '../../services/cut_quote_import.dart';
+import '../../services/scan_quote_import.dart';
 import '../../widgets/account_session_popup.dart';
 import '../../widgets/local_record_scope.dart';
 import 'quote_widgets.dart';
@@ -13,23 +14,44 @@ Set<(String, String)> _sources(WeldQuote quote) => {
         if (j.cutOrigin case final origin?) (origin.projectId, origin.revision),
     };
 
+Set<(String, String)> _scanSources(WeldQuote quote) => {
+      for (final j in quote.joints)
+        if (j.scanOrigin case final origin?) (origin.sheet, origin.revision),
+    };
+
 class _Review {
   final Map<String, String> revisions;
   final bool failed;
-  const _Review(this.revisions, {this.failed = false});
+  final Set<(String, String)> scans;
+  const _Review(this.revisions, this.scans, {this.failed = false});
 
   static Future<_Review> read(WeldQuote quote) async {
     final ids = _sources(quote).map((e) => e.$1).toSet();
+    final sheets = _scanSources(quote).map((e) => e.$1).toSet();
+    Map<String, String> cuts = {};
+    Set<(String, String)> scans = {};
+    bool failed = false;
     try {
-      return _Review(await readCutRevisions(ids));
+      if (ids.isNotEmpty) cuts = await readCutRevisions(ids);
     } catch (_) {
-      return const _Review({}, failed: true);
+      failed = true;
     }
+    try {
+      scans = await readScanPricingRevisions(sheets);
+    } catch (_) {
+      failed = true;
+    }
+    return _Review(cuts, scans, failed: failed);
   }
 
   String? warning(BuildContext context, WeldQuote quote) {
     final changed = <String>{}, missing = <String>{};
+    final staleScans = <String>{};
     for (final j in quote.joints) {
+      final scan = j.scanOrigin;
+      if (scan != null && !scans.contains((scan.sheet, scan.revision))) {
+        staleScans.add(j.label.trim().isEmpty ? 'Ø${j.odMm} mm' : j.label.trim());
+      }
       final origin = j.cutOrigin;
       if (origin == null) continue;
       final latest = revisions[origin.projectId];
@@ -37,8 +59,12 @@ class _Review {
       final label = j.label.trim().isEmpty ? 'Ø${j.odMm} mm' : j.label.trim();
       (latest == null ? missing : changed).add(label);
     }
-    if (changed.isEmpty && missing.isEmpty) return null;
+    if (changed.isEmpty && missing.isEmpty && staleScans.isEmpty) return null;
     return [
+      if (staleScans.isNotEmpty)
+        context.tr(
+            pl: 'Zmieniono dane ISO lub nie można ich sprawdzić dla pozycji: ${staleScans.join(', ')}.',
+            en: 'ISO data changed or cannot be verified for: ${staleScans.join(', ')}.'),
       if (changed.isNotEmpty)
         context.tr(
             pl: 'Zmieniono projekt CUT dla pozycji: ${changed.join(', ')}.',
@@ -57,7 +83,7 @@ class _Review {
 /// Never use a previous screen check to approve a new export.
 Future<bool> confirmQuoteCut(
     BuildContext context, WeldQuote quote, LocalRecordSession session) async {
-  if (!quote.joints.any((j) => j.cutOrigin != null)) return true;
+  if (!quote.joints.any((j) => j.cutOrigin != null || j.scanOrigin != null)) return true;
   final review = await _Review.read(quote);
   if (!context.mounted ||
       !session.isCurrent ||
@@ -92,11 +118,12 @@ Future<bool> confirmQuoteCut(
   final current = await _Review.read(quote);
   if (!context.mounted || !session.isCurrent) return false;
   if (current.failed != review.failed ||
+      !setEquals(current.scans, review.scans) ||
       !mapEquals(current.revisions, review.revisions)) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(context.tr(
-      pl: 'Dane CUT zmieniły się podczas potwierdzania. Sprawdź wycenę ponownie.',
-      en: 'CUT data changed during confirmation. Review the quote again.',
+      pl: 'Dane źródłowe zmieniły się podczas potwierdzania. Sprawdź wycenę ponownie.',
+      en: 'Source data changed during confirmation. Review the quote again.',
     ))));
     return false;
   }
@@ -139,7 +166,8 @@ class _QuoteCutStatusState extends State<QuoteCutStatus>
   @override
   void didUpdateWidget(QuoteCutStatus oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!setEquals(_sources(oldWidget.quote), _sources(widget.quote))) {
+    if (!setEquals(_sources(oldWidget.quote), _sources(widget.quote)) ||
+        !setEquals(_scanSources(oldWidget.quote), _scanSources(widget.quote))) {
       _review = _Review.read(widget.quote);
     }
   }

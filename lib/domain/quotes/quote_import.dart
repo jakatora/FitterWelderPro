@@ -70,8 +70,13 @@ class ImportWeld {
 
   final String? cutSlot;
 
+  /// Null keeps legacy label inference. An empty value means the source
+  /// does not specify a unique schedule, so display only DN and dimensions.
+  final String? sourceSchedule;
+
   const ImportWeld({
     this.cutSlot,
+    this.sourceSchedule,
     this.ref = '',
     this.jointType = '',
     this.odMm,
@@ -166,7 +171,8 @@ const List<String> _kStainlessLabelOrder = [
 
 /// Etykieta rozmiaru jak w oknie pozycji: „DN100 Sch 40", „DN100" (OD
 /// z tabeli, ścianka spoza niej) albo pusta (OD spoza tabeli).
-String pipeSizeLabel(double odMm, double wallMm, {bool stainless = false}) {
+String pipeSizeLabel(double odMm, double wallMm,
+    {bool stainless = false, String? sourceSchedule}) {
   PipeRow? row;
   for (final r in kPipeWalls) {
     if ((r.od - odMm).abs() <= 0.05) {
@@ -175,6 +181,13 @@ String pipeSizeLabel(double odMm, double wallMm, {bool stainless = false}) {
     }
   }
   if (row == null) return '';
+  if (sourceSchedule != null) {
+    final thickness = row.walls[sourceSchedule];
+    if (thickness != null && (thickness - wallMm).abs() < 0.005) {
+      return 'DN${row.dn} Sch $sourceSchedule';
+    }
+    return 'DN${row.dn}';
+  }
   for (final s in stainless ? _kStainlessLabelOrder : _kCarbonLabelOrder) {
     final w = row.walls[s];
     if (w != null && (w - wallMm).abs() < 0.005) return 'DN${row.dn} Sch $s';
@@ -319,6 +332,7 @@ class _GroupBuilder {
   int count = 0, shop = 0, field = 0, kindAssumed = 0, positionAssumed = 0;
   final List<String> refs = [];
   final List<String> cutSlots = [];
+  final schedules = <String?>{};
 
   _GroupBuilder(this.key, this.kind, this.od, this.wall, this.throat,
       this.header, this.position);
@@ -370,6 +384,7 @@ QuoteImportPlan planQuoteImport(
     final g = groups[key] ??=
         _GroupBuilder(key, kind, od, wall, throat, header, position);
     g.count++;
+    g.schedules.add(w.sourceSchedule);
     if (w.cutSlot != null) g.cutSlots.add(w.cutSlot!);
     if (w.location == ImportLocation.shop) g.shop++;
     if (w.location == ImportLocation.field) g.field++;
@@ -400,7 +415,8 @@ QuoteImportPlan planQuoteImport(
           wallMm: g.wall,
           throatMm: g.throat,
           headerOdMm: g.header,
-          sizeLabel: pipeSizeLabel(g.od, g.wall, stainless: stainless),
+          sizeLabel: pipeSizeLabel(g.od, g.wall, stainless: stainless,
+              sourceSchedule: g.schedules.length == 1 ? g.schedules.single : ''),
           position: g.position,
           count: g.count,
           shopCount: g.shop,
@@ -428,6 +444,7 @@ List<QuoteJoint> quoteJointsFromImport(
   String label = '',
   required String Function() newId,
   ({String project, String revision, double gap})? cut,
+  ({String sheet, String revision})? scan,
 }) {
   var l = label.trim();
   if (l.length > kImportLabelMaxLength) {
@@ -437,6 +454,10 @@ List<QuoteJoint> quoteJointsFromImport(
     for (final g in plan.groups)
       if (selected.contains(g.key))
         g.toJoint(id: newId(), label: l, position: positions[g.key]).copyWith(
+          scanOrigin: () => scan == null ? null : ScanOrigin(scan.sheet, scan.revision, [
+            for (final ref in g.refs) ref.trim(),
+            if (g.refs.length < g.count) '',
+          ]),
           cutOrigin: () => cut == null || g.cutSlots.isEmpty ? null :
               CutOrigin(cut.project, cut.revision, g.cutSlots),
           gapMm: g.kind == JointKind.pipeButt ? cut?.gap : null,
@@ -448,7 +469,8 @@ List<QuoteJoint> quoteJointsFromImport(
 
 /// BR stores branch OD and wall separately from header OD since v41.
 /// Legacy rows with no header keep the existing manual review warning.
-ImportWeld importWeldFromJournal(WeldEntry e) => ImportWeld(
+ImportWeld importWeldFromJournal(WeldEntry e, {bool linkedScan = false}) => ImportWeld(
+      sourceSchedule: linkedScan ? '' : null,
       ref: e.weldNo,
       jointType: e.jointType,
       odMm: parseJournalDimensionMm(e.od),

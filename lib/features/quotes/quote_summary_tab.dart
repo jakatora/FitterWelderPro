@@ -387,7 +387,7 @@ class QuoteSummaryTab extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(
           16, 16, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
       children: [
-        if (quote.joints.any((j) => j.cutOrigin != null))
+        if (quote.joints.any((j) => j.cutOrigin != null || j.scanOrigin != null))
           QuoteCutStatus(quote),
         if (r.invalidJointCount > 0)
           QuoteNotice(

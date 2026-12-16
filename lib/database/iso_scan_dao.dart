@@ -32,6 +32,7 @@ typedef ScanJournalSource = ({
 
 typedef ScanQuoteSource = ({
   IsoScanRecord record,
+  ScanNumberDraft numbers,
   List<ScanJournalSource> journals,
 });
 
@@ -106,6 +107,10 @@ class ScanNumberDraft {
   const ScanNumberDraft._(this.ref, this._profile, this._stored);
 
   String get _stamp => jsonEncode((jsonDecode(ref) as List).sublist(1));
+
+  bool get hasEdits => _stored != null;
+  String get sheet => sha256.convert(utf8.encode(_stamp)).toString();
+  String get revision => sha256.convert(utf8.encode(_stored ?? '')).toString();
 
   Map<String, List<String?>> get choices {
     if (_stored == null) return const {};
@@ -262,12 +267,16 @@ class IsoScanDao {
           orderBy: 'created_at DESC, id DESC',
           limit: keep);
       if (rows.isEmpty) return <ScanQuoteSource>[];
-      final scans = rows.map(IsoScanRecord.fromRow);
-      final sources = {
-        for (final scan in scans) scan.projectRef: (
-          record: scan, journals: <ScanJournalSource>[]
-        )
-      };
+      final sources = <String, ScanQuoteSource>{};
+      for (final row in rows) {
+        final scan = IsoScanRecord.fromRow(row);
+        final ref = scan.projectRef;
+        sources[ref] = (
+          record: scan,
+          numbers: ScanNumberDraft._(ref, owner.key, row['weld_numbers'] as String?),
+          journals: <ScanJournalSource>[],
+        );
+      }
       final entries = await txn.rawQuery(
           'SELECT w.id, w.weld_no, w.project_id, w.joint_type, w.od, w.t, w.header_od, '
           'w.position, w.shop_field, w.iso_drawing, w.iso_rev, w.spool, '

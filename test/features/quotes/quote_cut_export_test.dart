@@ -1,5 +1,8 @@
 import 'dart:io';
 import 'package:cut_list_app/database/db.dart';
+import 'package:cut_list_app/database/iso_scan_dao.dart';
+import 'package:cut_list_app/services/scan_quote_import.dart';
+import 'scan_quote_review_test.dart' show seedQuoteScan, fixSheetMarks;
 import 'package:cut_list_app/domain/quotes/quote_calculator.dart';
 import 'package:cut_list_app/domain/quotes/weld_geometry.dart';
 import 'package:cut_list_app/domain/quotes/weld_quote.dart';
@@ -132,6 +135,42 @@ void main() {
                         beforeExport: () async {})))));
     await settle(t);
   }
+
+  testWidgets('ISO checks the saved number decision again before export', (t) async {
+    final quote = (await t.runAsync(() async {
+      await seedQuoteScan();
+      await fixSheetMarks();
+      final draft = (await IsoScanDao().quoteSources()).single.numbers;
+      final base = linked('');
+      return base.copyWith(joints: [
+        base.joints.single.copyWith(
+            cutOrigin: () => null,
+            scanOrigin: () => ScanOrigin(draft.sheet,
+                scanPricingRevision(draft, reviewed: true), ['FW1', 'FW-018', '3'])),
+      ]);
+    }))!;
+    await open(t, quote);
+    expect(k('quote-cut-outdated'), findsNothing);
+    await t.runAsync(() => fixSheetMarks(second: null));
+    await t.tap(k('share-text'));
+    await settle(t);
+    expect(sends, isEmpty);
+    expect(k('cut-export-warning'), findsOneWidget);
+    expect(find.textContaining('Zmieniono dane ISO'), findsWidgets);
+    await t.tap(k('cut-export-back'));
+    await settle(t);
+    expect(sends, isEmpty);
+    expect(changes, isEmpty);
+    await t.tap(k('share-text'));
+    await settle(t);
+    await t.runAsync(() => fixSheetMarks(second: 'FW-019'));
+    await t.tap(k('cut-export-continue'));
+    await settle(t);
+    expect(sends, isEmpty);
+    expect(changes, isEmpty);
+    expect(find.textContaining('Dane źródłowe zmieniły się'), findsOneWidget);
+    await t.pump(const Duration(seconds: 5));
+  });
 
   testWidgets(
       'Wynik otwarty bez zakładki Spoiny ponownie sprawdza CUT po wznowieniu',
