@@ -78,6 +78,12 @@ class _PidEditorState extends State<PidEditor> {
             'Outside diameter [mm]',
             'Wall thickness [mm]'
           ];
+    InputDecoration decoration(String name) => InputDecoration(
+      labelText: name,
+      floatingLabelBehavior: FloatingLabelBehavior.always,
+      errorMaxLines: 5,
+      counterText: '',
+    );
     return AlertDialog(
         insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
         title: Text(tr('Dane elementu', 'Element details')),
@@ -147,20 +153,19 @@ class _PidEditorState extends State<PidEditor> {
                             ],
                             onChanged: (v) => setState(() => drive = v!)),
                       if (kind != PidKind.pipe && kind != PidKind.drawingMark)
-                        TextFormField(
+                        Padding(
+                          padding: const EdgeInsets.only(top: 10),
+                          child: TextFormField(
                             controller: article,
                             maxLength: 80,
-                            decoration: InputDecoration(
-                                labelText:
-                                    tr('Numer katalogowy producenta', 'Manufacturer part number'),
-                                counterText: '')),
+                            decoration: decoration(tr('Numer katalogowy', 'Part number')))),
                       for (var i = 0; i < (kind == PidKind.pipe ? fields.length : 6); i++)
                         Padding(
                             padding: const EdgeInsets.only(top: 10),
                             child: TextFormField(
                                 controller: fields[i],
                                 maxLength: 96,
-                                decoration: InputDecoration(labelText: labels[i], counterText: ''),
+                                decoration: decoration(labels[i]),
                                 validator: (v) {
                                   if (i >= 6 && (v ?? '').trim().isNotEmpty) {
                                     final n = parseDecimal(v);
@@ -187,7 +192,17 @@ class _PidEditorState extends State<PidEditor> {
           TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Anuluj', 'Cancel'))),
           FilledButton(
               onPressed: () {
-                if (!form.currentState!.validate()) return;
+                final invalid = form.currentState!.validateGranularly();
+                if (invalid.isNotEmpty) {
+                  final field = invalid.first;
+                  FocusScope.of(context).unfocus();
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (!field.mounted || !field.hasError) return;
+                    Scrollable.ensureVisible(field.context, alignment: .4,
+                        duration: const Duration(milliseconds: 220));
+                  });
+                  return;
+                }
                 final s = fields.map((c) => c.text.trim()).toList();
                 final samePart = kind == widget.info.kind && s[0] == widget.info.tag;
                 final sameReference = samePart &&
