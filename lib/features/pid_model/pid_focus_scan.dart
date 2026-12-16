@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 import 'pid_info.dart';
 import 'pid_project.dart';
+import 'pid_printed_arrow.dart';
 import 'pid_reader.dart';
 
 typedef PidFocusCrop = ({Uint8List bytes, Rect fraction});
@@ -19,8 +20,9 @@ PidFocusCrop cropForPidRecognition((Uint8List, Rect) input) {
   if (w < 24 || h < 24) throw const FormatException('selection');
   final cropped = img.copyCrop(source, x: x, y: y, width: w, height: h);
   var bytes = img.encodePng(cropped);
-  if (bytes.length > maxDrawingBytes)
+  if (bytes.length > maxDrawingBytes) {
     bytes = img.encodeJpg(cropped, quality: 96);
+  }
   return (
     bytes: bytes,
     fraction: Rect.fromLTRB(x / source.width, y / source.height,
@@ -72,7 +74,7 @@ List<PipeTrace> placeFocusedParts(
     final box = t.info.evidence ?? Rect.fromPoints(first, last).inflate(2.5);
     // A symbol cut off by the crop boundary cannot be placed reliably.
     if (!bounds.deflate(1).contains(box.topLeft) ||
-        !bounds.deflate(1).contains(box.bottomRight)) continue;
+        !bounds.deflate(1).contains(box.bottomRight)) { continue; }
     final a = map(first), b = map(last), evidence = _mapBox(box, map);
     final json = t.info.toJson()
       ..['source'] = PidSource.candidate.name
@@ -102,7 +104,7 @@ PipeTrace? existingForFocusedPart(PipeTrace part, List<PipeTrace> parts) {
     if (delta > tolerance * (sameTag ? 1.4 : 1) || delta >= distance) continue;
     if (!sameTag &&
         !box.inflate(2).contains(center) &&
-        p.info.evidence?.inflate(2).contains(pos) != true) continue;
+        p.info.evidence?.inflate(2).contains(pos) != true) { continue; }
     best = p;
     distance = delta;
   }
@@ -137,7 +139,7 @@ Future<List<PipeTrace>> readFocusedPidArea(
           (p.pdfText ||
               (p.text == n.text &&
                   (p.box.center - n.box.center).distance <
-                      math.max(3.0, n.box.shortestSide))))) continue;
+                      math.max(3.0, n.box.shortestSide))))) { continue; }
       notes.add(n);
     }
   }
@@ -150,12 +152,28 @@ Rect pidFocusBounds(PipeTrace t) => t.info.evidence ??
 
 /// Only additions are offered. In particular a manually labelled pipe may
 /// overlap one end of a longer newly detected run.
-List<PipeTrace> newPidSheetParts(List<PipeTrace> detected,List<PipeTrace> existing) {
+List<PipeTrace> newPidSheetParts(List<PipeTrace> detected,List<PipeTrace> existing,
+    {Uint8List? preview}) {
+  img.Image? page;
+  // Older readings may end on both sides of an arrow. A narrow uncovered
+  // patch at that spot is not another pipe. Keep both saved sides intact.
+  bool arrowFragment(PipeTrace whole, PipeTrace span) {
+    if (preview == null || span.length > 36 ||
+        (Offset(span.x1,span.y1) - Offset(whole.x1,whole.y1)).distance < 24 ||
+        (Offset(span.x2,span.y2) - Offset(whole.x2,whole.y2)).distance < 24) {
+      return false;
+    }
+    final raster = page ??= img.decodePng(preview);
+    if (raster == null) return false;
+    final mark = printedPipeArrowOnRaster(raster, span, const []);
+    return mark != null && mark.fraction > 0 && mark.fraction < 1;
+  }
+
   final kept = [...existing], result = <PipeTrace>[];
   for(final t in detected) {
     if(t.length<2) continue;
     if(t.info.kind == PidKind.pipe) {
-      final additions=newPidPipeSpans(t,kept);
+      final additions=newPidPipeSpans(t,kept).where((p) => !arrowFragment(t, p)).toList();
       kept.addAll(additions);
       result.addAll(additions);
       continue;
@@ -163,7 +181,7 @@ List<PipeTrace> newPidSheetParts(List<PipeTrace> detected,List<PipeTrace> existi
     if(!_hardware(t.info.kind) && t.info.kind!=PidKind.nozzle) continue;
     if(t.info.evidence==null || existingForFocusedPart(t,kept)!=null) continue;
     if(t.info.tag.isNotEmpty && kept.any((p) => p.info.kind==t.info.kind && p.info.tag==t.info.tag &&
-        (t.info.kind!=PidKind.nozzle || t.info.to==p.info.to))) continue;
+        (t.info.kind!=PidKind.nozzle || t.info.to==p.info.to))) { continue; }
     result.add(t);
     kept.add(t);
   }
@@ -180,5 +198,9 @@ PidDrawing _reopenSheet(PidDrawing sheet) {
 Future<List<PipeTrace>> readPidSheetAdditions(PidDrawing sheet,List<PidNote> notes,List<PipeTrace> parts) async {
   final raw = await compute(_reopenSheet, sheet);
   final found = await readPidPhotographicParts(raw, notes, sheet.displayImage, 0);
-  return newPidSheetParts(found, parts);
+  return compute(_filterAdditions, (found, parts, raw.preview));
+}
+
+List<PipeTrace> _filterAdditions((List<PipeTrace>, List<PipeTrace>, Uint8List) job) {
+  return newPidSheetParts(job.$1, job.$2, preview: job.$3);
 }

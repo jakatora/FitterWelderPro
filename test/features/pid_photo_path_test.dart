@@ -1,4 +1,6 @@
 import 'package:image/image.dart' as img;
+import 'package:cut_list_app/theme/app_theme.dart';
+import '../support/workshop_fonts.dart';
 import 'dart:convert';
 import 'package:cut_list_app/features/pid_model/pid_dexpi.dart';
 import 'package:cut_list_app/features/pid_model/pid_info.dart';
@@ -666,6 +668,45 @@ void main() {
       await t.tap(find.byType(CloseButton).last);
       await t.pumpAndSettle();
     }
+  });
+
+  testWidgets('on a small phone inspect a suggested arrow before committing it', (t) async {
+    await t.runAsync(loadWorkshopFonts);
+    const pipe = PipeTrace(404, 563, 688, 564, TraceInk.red,
+        PidInfo(route: 'L-4', localRoute: true, dn: '40'));
+    final sheet = PidDrawing(768, 1024, img.encodePng(img.Image(width: 768, height: 1024)), [pipe]);
+    Rect? frame;
+    t.view.physicalSize = const Size(320, 690);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(
+            theme: buildAppTheme(),
+            builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(1.5)),
+                child: child!),
+            home: PidPipeDirectionView(
+              pipe: pipe, drawing: sheet,
+              crop: (r, w, h) {
+                frame = r;
+                return SizedBox(width: w, height: h);
+              },
+              suggest: () async => const PidPipeFlowMark(.53, false, PidFlowSource.suggestion,
+                  evidence: Rect.fromLTRB(541, 551, 567, 577)),
+            ))));
+    await t.pumpAndSettle();
+    final findArrow = find.text('Znajdź strzałkę na rurze').hitTestable();
+    expect(findArrow, findsOneWidget);
+    await t.tap(findArrow);
+    await t.pumpAndSettle();
+    expect(find.textContaining('w lewo').hitTestable(), findsOneWidget);
+    expect(frame!.contains(const Offset(554, 564)), isTrue);
+    expect(frame!.width, lessThan(90));
+    expect(t.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
+    await t.tap(find.text('W lewo'));
+    await t.pumpAndSettle();
+    expect(t.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNotNull);
   });
 
   testWidgets('a split stroke keeps the complete adjacent arrowhead in view', (t) async {

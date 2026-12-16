@@ -1,24 +1,58 @@
 part of 'pid_project.dart';
 
+// The detector may fit the two halves on adjacent pixel rows. Compare
+// the darkest part of the actual stroke on either side of the tip rather
+// than treating its fitted row or colour class as a medium identifier.
+bool _sameFadedShaft(img.Image page, Offset tip, Offset root,
+    Offset axis, Offset side) {
+  img.Pixel? darkest(Offset p) {
+    img.Pixel? best;
+    for (final shift in [-1.0, 0.0, 1.0]) {
+      final at = p + side * shift;
+      final x = at.dx.round(), y = at.dy.round();
+      if (!page.isBoundsSafe(x, y)) return null;
+      final sample = page.getPixel(x, y);
+      if (sample.aNormalized < .7) return null;
+      if (best == null || sample.g < best.g) best = sample;
+    }
+    return best;
+  }
+
+  // Stay outside the two JPEG blocks touched by the wings.
+  for (final distance in [16.0, 19.0, 22.0]) {
+    final a = darkest(tip - axis * distance);
+    final b = darkest(root + axis * distance);
+    if (a == null || b == null ||
+        (a.g - b.g).abs() > 8 ||
+        (a.r - a.g - (b.r - b.g)).abs() > 3 ||
+        (a.g - a.b - (b.g - b.b)).abs() > 3 ||
+        math.min(a.r - a.b, b.r - b.b) < 6) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /// JPEG can lose a few levels of chroma under a black arrow. Reconstruct
 /// only a single printed stroke, before applying labels or linking routes.
 /// Never carry flow, metadata or user edits across a pair of line ends.
 void _recoverPrintedShaft(img.Image page, _RasterTables tables,
-    List<PipeTrace> lines, List<Rect> blocked) {
+    List<PipeTrace> lines, List<Rect> blocked, {int? firstFaded}) {
+  final candidates = firstFaded == null ? lines : lines.sublist(firstFaded);
   bool raw(PipeTrace p) =>
       (p.ink == TraceInk.ochre || p.ink == TraceInk.red) &&
       identical(p.info, const PidInfo()) && p.length >= 24;
 
   final starts = <PipeTrace, PipeTrace>{};
   final ends = <PipeTrace>{};
-  for (final a in lines.where(raw)) {
+  for (final a in candidates.where(raw)) {
     final vertical = (a.y2 - a.y1).abs() > (a.x2 - a.x1).abs();
     final tip = Offset(a.x2, a.y2);
     final axis = (tip - Offset(a.x1, a.y1)) / a.length;
     final side = Offset(-axis.dy, axis.dx);
     double dot(Offset u, Offset v) => u.dx * v.dx + u.dy * v.dy;
-    for (final b in lines) {
-      if (a == b || a.ink != b.ink || !raw(b)) continue;
+    for (final b in candidates) {
+      if (a == b || (firstFaded == null && a.ink != b.ink) || !raw(b)) continue;
       final root = Offset(b.x1, b.y1);
       final gap = root - tip;
       final along = dot(gap, axis);
@@ -58,6 +92,9 @@ void _recoverPrintedShaft(img.Image page, _RasterTables tables,
       }
 
       if (!continuous()) continue;
+      if (firstFaded != null && !_sameFadedShaft(page, tip, root, axis, side)) {
+        continue;
+      }
       final probe = PipeTrace(tip.dx, tip.dy, root.dx, root.dy, a.ink);
       final arrow = printedPipeArrowOnRaster(page, probe, const []);
       if (arrow == null || !area.contains(arrow.evidence!.center)) continue;

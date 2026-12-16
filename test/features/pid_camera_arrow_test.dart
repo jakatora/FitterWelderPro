@@ -1,4 +1,5 @@
 import 'package:cut_list_app/features/pid_model/pid_info.dart';
+import 'package:cut_list_app/features/pid_model/pid_focus_scan.dart';
 import 'package:cut_list_app/features/pid_model/pid_pipe_flow_mark.dart';
 import 'package:cut_list_app/features/pid_model/pid_printed_arrow.dart';
 import 'package:cut_list_app/features/pid_model/pid_project.dart';
@@ -40,7 +41,121 @@ PidDrawing photo({int turns = 0, String obstacle = ''}) {
   return readPidDrawing(img.encodePng(rotated));
 }
 
+// A faint shaft, with different chroma on adjacent rows. Both rows
+// belong to the same stroke. The black tip interrupts the colour mask.
+PidDrawing paleShaft({int turns = 0, String obstacle = ''}) {
+  final page = img.Image(width: 300, height: 164);
+  final paper = img.ColorRgb8(172, 172, 172);
+  final black = img.ColorRgb8(29, 30, 29);
+  img.fill(page, color: paper);
+  for (var x = 20; x < 280; x++) {
+    final right = x >= 154;
+    final change = right && obstacle == 'ink';
+    page.setPixelRgb(x, 81, change ? 144 : 153, 146, change ? 129 : 142);
+    page.setPixelRgb(x, 82, change ? 144 : 151, 141, change ? 126 : 136);
+    page.setPixelRgb(x, 83, 142, 143, 136);
+    if (x >= 147 && x <= 157) {
+      for (var y = 81; y <= 83; y++) {
+        page.setPixelRgb(x, y, 146, 146, 146);
+      }
+    }
+  }
+  if (obstacle != 'no tip') {
+    for (final dy in [-9, 9]) {
+      img.drawLine(page,
+          x1: 148, y1: 82, x2: 159, y2: 82 + dy, color: black, thickness: 2);
+    }
+  }
+  if (obstacle == 'gap') {
+    img.drawLine(page, x1: 155, y1: 80, x2: 155, y2: 84, color: paper);
+  }
+  if (obstacle == 'cross') {
+    img.drawLine(page,
+        x1: 154,
+        y1: 32,
+        x2: 154,
+        y2: 130,
+        color: img.ColorRgb8(200, 88, 77),
+        thickness: 3);
+  }
+  final raster = img.copyRotate(page, angle: turns * 90);
+  return PidDrawing(
+      raster.width, raster.height, img.encodePng(raster), const []);
+}
+
 void main() {
+  test('an old pair of checked pipes does not gain a third pipe at the arrow',
+      () {
+    const checked = [
+      PipeTrace(
+          20,
+          82,
+          146,
+          82,
+          TraceInk.manual,
+          PidInfo(
+              source: PidSource.reviewed,
+              dn: '40',
+              userFluid: 'CW',
+              flowMark: PidPipeFlowMark(.2, true, PidFlowSource.user))),
+      PipeTrace(
+          158,
+          82,
+          279,
+          82,
+          TraceInk.ochre,
+          PidInfo(
+              source: PidSource.reviewed,
+              dn: '25',
+              userFluid: 'A',
+              flowMark: PidPipeFlowMark(.3, false, PidFlowSource.user))),
+    ];
+    const found = [PipeTrace(20, 82, 279, 82, TraceInk.ochre)];
+    final page = paleShaft();
+    expect(newPidSheetParts(found, checked, preview: page.preview), isEmpty);
+    expect(checked.first.info.flowMark!.forward, isTrue);
+    expect(checked.last.info.flowMark!.forward, isFalse);
+    final actualGap = newPidSheetParts(found, checked,
+        preview: paleShaft(obstacle: 'no tip').preview);
+    expect(actualGap.single.length, closeTo(12, .01));
+    expect(
+        newPidSheetParts(found, [checked.first], preview: page.preview)
+            .single
+            .length,
+        closeTo(133, .01));
+  });
+  for (final q in [0, 1, 2, 3]) {
+    test(
+        'an arrow on one faint photographed line is offered only once, turn $q',
+        () async {
+      final sheet = paleShaft(turns: q);
+      final parts = interpretDrawing(sheet, []);
+      final runs = parts.where((p) => p.info.kind == PidKind.pipe);
+      expect(runs, hasLength(1),
+          reason: runs.map((p) => '${p.toJson()["line"]} ${p.ink}').join(' '));
+      expect(runs.single.length, closeTo(259, 2));
+      expect(runs.single.info.flowMark, isNull);
+      expect(runs.single.info.dn, isEmpty);
+      expect(runs.single.info.userFluid, isEmpty);
+      final mark = await readLocalPipeArrow(sheet, runs.single, parts);
+      expect(mark?.source, PidFlowSource.suggestion);
+      expect(mark?.forward, q == 2 || q == 3);
+      expect(mark?.fraction, closeTo(.5, .05));
+    });
+  }
+  for (final reason in ['gap', 'ink', 'no tip', 'cross', 'tag']) {
+    test('preserve separate faint sections near a $reason', () {
+      final sheet = paleShaft(obstacle: reason);
+      final runs = interpretDrawing(sheet, [
+        if (reason == 'tag')
+          PidNote('V-42', const Rect.fromLTRB(146, 78, 162, 94))
+      ]).where((p) => p.info.kind == PidKind.pipe && (p.x2 - p.x1).abs() > 75);
+      expect(runs.where((p) => p.x1 < 90 && p.x2 > 190), isEmpty);
+      expect(runs.any((p) => p.x1 < 70), isTrue);
+      expect(runs.any((p) => p.x2 > 210), isTrue);
+    });
+  }
+
   for (var turns = 0; turns < 4; turns++) {
     test('continuous faded run around the printed tip, quarter turns $turns',
         () async {

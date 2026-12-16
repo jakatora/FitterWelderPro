@@ -46,7 +46,7 @@ class _PidPipeDirectionViewState extends State<PidPipeDirectionView> {
     setState(()=>busy=true);
     PidPipeFlowMark? found;
     try {found=await widget.suggest!();} catch (_) {}
-    if(mounted)setState((){busy=false;looked=true;if(found!=null)mark=found;});
+    if(mounted)setState((){busy=false;looked=true;if(found!=null){mark=found;showDetail=false;}});
   }
   @override
   Widget build(BuildContext context) {
@@ -93,7 +93,23 @@ class _PidPipeDirectionViewState extends State<PidPipeDirectionView> {
           if(showDetail) Padding(padding:const EdgeInsets.only(top:8),
             child:Text(tr('Kierunek poniżej odnosi się do ułożenia rury na arkuszu.','The direction below follows the pipe as drawn on the sheet.'))),
           const SizedBox(height:12),
-          Text(tr('Kierunek na schemacie','Direction on the drawing'),style:Theme.of(context).textTheme.titleMedium),
+          if (!changed && observed?.source == PidFlowSource.suggestion)
+            Text(
+              tr('Sprawdź, czy grot wskazuje ${observed!.direction(a,b,true,turns:widget.turns)}.',
+                  'Check if the arrow points ${observed.direction(a,b,false,turns:widget.turns)}.'),
+              style: Theme.of(context).textTheme.titleMedium,
+            )
+          else if (!changed && looked)
+            Text(tr('Nie znaleziono wyraźnego grotu na tym odcinku.', 'No clear arrowhead was found on this pipe.'))
+          else if (!changed && widget.suggest != null && observed?.visible != true)
+            Align(alignment: Alignment.centerLeft, child: TextButton.icon(
+              onPressed: busy ? null : find,
+              icon: const Icon(Icons.document_scanner_outlined),
+              label: Text(busy ? tr('Sprawdzanie zdjęcia…', 'Checking photo…')
+                  : tr('Znajdź strzałkę na rurze', 'Find an arrow on the pipe')),
+            ))
+          else
+            Text(tr('Kierunek na schemacie','Direction on the drawing'),style:Theme.of(context).textTheme.titleMedium),
           const SizedBox(height:6),
           Wrap(spacing:8,runSpacing:6,children:[for(final dir in [false,true]) ChoiceChip(
             label:Text(name(dir)),selected:forward==dir,onSelected:busy?null:(_)=>setState((){forward=dir;changed=true;})),
@@ -119,12 +135,7 @@ class _PidPipeDirectionViewState extends State<PidPipeDirectionView> {
             label:Text(tr('Miejsce na całym arkuszu','Locate on full sheet')),onPressed:()=>showOwnerBoundDialog<void>(context:context,
                 builder:(_)=>PidPartLocation(drawing:widget.drawing,turns:widget.turns,region:observed?.evidence??Rect.fromPoints(a,b).inflate(2),title:pipe.info.label(pl))))),
           if(!changed && observed?.source==PidFlowSource.drawing) Text(tr('Kierunek sprawdzono na oznaczeniu z rysunku.','Direction verified from the drawing mark.')),
-          if(!changed && observed?.source==PidFlowSource.suggestion) Text(tr('Odczyt ze zdjęcia sugeruje kierunek ${observed!.direction(a,b,true,turns:widget.turns)}. Sprawdź grot i wybierz kierunek.', 'The photo suggests flow ${observed.direction(a,b,false,turns:widget.turns)}. Check the arrowhead and choose a direction.')),
-          if(!changed && widget.suggest!=null && observed?.visible!=true && !looked)
-            Align(alignment:Alignment.centerLeft,child:TextButton.icon(
-              onPressed:busy?null:find,icon:const Icon(Icons.document_scanner_outlined),
-              label:Text(busy?tr('Sprawdzanie zdjęcia…','Checking photo…'):tr('Znajdź strzałkę na rurze','Find an arrow on the pipe')))),
-          if(!changed && looked && mark?.source!=PidFlowSource.suggestion)Text(tr('Nie znaleziono wyraźnego grotu na tym odcinku.','No clear arrowhead was found on this pipe.')),
+
         ]))))));
   }
 }

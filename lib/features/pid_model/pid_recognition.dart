@@ -199,14 +199,16 @@ List<PipeTrace> interpretDrawing(PidDrawing d, List<PidNote> observations, {List
   final exchangers=printedPlateExchangers(raster).where((e)=>
       !tables.at(e.frame.center.dx,e.frame.center.dy) && !inPidTable(e.frame,raster)).toList();
   final confirmed=[for(final line in d.traces) ...tables.outside(line)];
+  final arrowObstacles = [
+      for (final n in notes)
+        // OCR may interpret a printed tip as a lone V.
+        if (!const {'V', 'v', '<', '>', '^'}.contains(n.text.trim())) n.box,
+  ];
   if (!d.requireLineEvidence) {
     _recoverPrintedShaft(raster, tables, confirmed, [
       for (final s in symbols) s.info.evidence!,
       for (final e in exchangers) e.frame,
-      // OCR sometimes reads a printed tip as a lone V. Only the
-      // independent raster check below can establish an arrow.
-      for (final n in notes)
-        if (!const {'V', 'v', '<', '>', '^'}.contains(n.text.trim())) n.box,
+      ...arrowObstacles,
     ]);
   }
   for(final anchored in _valvePortRuns(raster,symbols,tables,exchangers:exchangers)){
@@ -615,6 +617,12 @@ List<PipeTrace> interpretDrawing(PidDrawing d, List<PidNote> observations, {List
         continue;
       }
       traces.addAll(extra);
+    }
+    // Only the newly detected, unlabelled spans may be joined. Earlier
+    // strokes still block a join at crossings, including manual edits.
+    if (traces.length > originalCount + 1) {
+      _recoverPrintedShaft(raster, tables, traces, [...bodies, ...arrowObstacles],
+          firstFaded: originalCount);
     }
   }
   if(traces.length>originalCount)_readPipeLabels(traces,notes,first:originalCount);
