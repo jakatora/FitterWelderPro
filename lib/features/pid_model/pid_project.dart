@@ -82,6 +82,36 @@ class PidProject {
   final String id, name, origin;
   final PidDrawing drawing;
   final List<PidNote> notes;
+
+  bool get canReadLabels => notes.isEmpty && (origin == 'image' || origin == 'ocr') &&
+      !id.contains('-dexpi-');
+}
+
+/// OCR chooses its own orientation. Keep the saved sheet, arrows, photos
+/// and work anchors fixed and transform only the new text boxes back.
+List<PidNote> labelsOnSavedSheet(PidDrawing drawing, Map? result) {
+  if (result == null || result['turns'] is! int || result['notes'] is! List) return [];
+  final q = (result['turns'] as int) % 4;
+  final sheet = Rect.fromLTWH(0, 0, drawing.width.toDouble(), drawing.height.toDouble());
+  final labels = <PidNote>[];
+  for (final item in (result['notes'] as List).whereType<Map>()) {
+    final text = item['text'], bounds = item['box'];
+    if (text is! String || text.trim().isEmpty || bounds is! List || bounds.length != 4 ||
+        bounds.any((v) => v is! num || !v.isFinite)) {
+      continue;
+    }
+    final b = bounds.cast<num>();
+    var box = Rect.fromLTRB(b[0].toDouble(), b[1].toDouble(), b[2].toDouble(), b[3].toDouble());
+    for (var turn = q; turn > 0; turn--) {
+      final width = turn.isOdd ? sheet.height : sheet.width;
+      box = Rect.fromLTRB(box.top, width - box.right, box.bottom, width - box.left);
+    }
+    box = box.intersect(sheet);
+    if (box.isEmpty) continue;
+    labels.add(PidNote(text.trim(), box, null,
+        (q + (item['readingTurns'] as int? ?? 0)) % 4, false, item['numericReads'] as int? ?? 0));
+  }
+  return labels;
 }
 
 class PidStore {
@@ -778,6 +808,23 @@ class PidStore {
       }
       await tx.update('drawings', {'notes': jsonEncode(notes)}, where: 'id=?', whereArgs: [p.id]);
       owner.requireCurrent();
+    });
+  }
+
+  static Future<bool> addPhotoLabels(PidProject p, List<PidNote> labels, LocalRecordOwner owner) async {
+    owner.requireCurrent();
+    if (!p.canReadLabels || labels.isEmpty) return false;
+    final d = p.drawing;
+    return (await db(owner)).transaction((tx) async {
+      owner.requireCurrent();
+      // Do not replace a rescan, a PDF text layer or another reader's result.
+      final count = await tx.update('drawings',
+          {'notes': jsonEncode(labels.map((n) => n.json()).toList()), 'origin': 'ocr'},
+          where: 'id=? AND origin=? AND notes=? AND w=? AND h=? AND image=? AND '
+              '${d.detail == null ? "detail IS NULL" : "detail=?"}',
+          whereArgs: [p.id, p.origin, '[]', d.width, d.height, d.preview, if (d.detail case final detail?) detail]);
+      owner.requireCurrent();
+      return count == 1;
     });
   }
 

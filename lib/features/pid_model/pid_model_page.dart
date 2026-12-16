@@ -20,7 +20,7 @@ import 'dart:typed_data';
 import 'package:flutter/gestures.dart' show DragStartBehavior, PointerScrollEvent;
 import 'package:file_picker/file_picker.dart';
 import '../../widgets/drawing_photo.dart';
-import 'package:flutter/foundation.dart' show kIsWeb, compute;
+import 'package:flutter/foundation.dart' show kIsWeb, compute, visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import '../../i18n/app_language.dart';
@@ -70,6 +70,8 @@ enum _EditMode { inspect, add, part, remove }
 
 class PidModelPage extends StatelessWidget {
   const PidModelPage({super.key, this.imagePath});
+  @visibleForTesting
+  static Future<Map?> Function(Uint8List, PidDrawing)? debugReadLabels;
   final String? imagePath;
 
   @override
@@ -229,7 +231,55 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     }
   }
 
+  bool _readingLabels = false;
+  String? _labelHint;
+
+  Future<void> _readLabels() async {
+    final p = project, owner = projectOwner, opened = _openCount;
+    if (p == null || !p.canReadLabels || owner == null || !owner.isCurrent ||
+        busy || _readingLabels || savingIndustry) {
+      return;
+    }
+    bool active() => mounted && widget.session.isCurrent && owner.isCurrent &&
+        opened == _openCount && project?.drawing == p.drawing;
+    setState(() {
+      _readingLabels = true;
+      _labelHint = null;
+    });
+    try {
+      final read = PidModelPage.debugReadLabels ?? readPidWords;
+      final result = await read(p.drawing.displayImage, p.drawing);
+      if (!active()) return;
+      final labels = labelsOnSavedSheet(p.drawing, result);
+      if (labels.isEmpty) {
+        _labelHint = tr('Nie odczytano napisów. Powiększ zdjęcie lub spróbuj ponownie.',
+            'No labels read. Zoom in to inspect the photo or try again.');
+        return;
+      }
+      final saved = await PidStore.addPhotoLabels(p, labels, owner);
+      if (!active()) return;
+      if (!saved) {
+        _labelHint = tr('Arkusz się zmienił. Otwórz go ponownie.', 'The sheet changed. Reopen it.');
+        return;
+      }
+      final current = project!;
+      project = PidProject(current.id, current.name, current.drawing, labels, 'ocr',
+          current.industry, current.coverage, current.retainedAnchors, turns);
+      _labelHint = tr('Napisy są już dostępne w wyszukiwarce. Porównaj wyniki ze zdjęciem.',
+          'You can now search the labels. Check results against the photo.');
+    } catch (_) {
+      if (active()) {
+        _labelHint = tr('Nie udało się dodać napisów. Spróbuj ponownie.',
+            'Could not add labels. Try again.');
+      }
+    } finally {
+      if (mounted && opened == _openCount) setState(() => _readingLabels = false);
+    }
+  }
+
   void display(PidProject p) {
+    _readingLabels = false;
+    _labelHint = null;
     _openCount++;
     loadingProject = true;
     setState(() {
@@ -1531,10 +1581,11 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     setState(() => savingIndustry = true);
     try {
       await PidStore.saveIndustry(current.id, next, owner);
-      if (!mounted || project != current || !owner.isCurrent) return;
+      if (!mounted || project?.drawing != current.drawing || !owner.isCurrent) return;
       setState(() {
-        project = PidProject(current.id, current.name, current.drawing, current.notes,
-            current.origin, next, current.coverage, current.retainedAnchors, turns);
+        final latest = project!;
+        project = PidProject(latest.id, latest.name, latest.drawing, latest.notes,
+            latest.origin, next, latest.coverage, latest.retainedAnchors, turns);
         mesh = PipeMesh(traces, industry: next);
       });
     } catch (_) {
@@ -3348,6 +3399,8 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                     _retainedDirections(p),
                                   PidPhotoReader(key: ValueKey(('photo-reader',project?.id)),drawing:d,notes:project?.notes??const [],parts:traces,onPart:inspectPart,
                                       turns: turns, onTurnLeft: _turnLeft, turnEnabled: !busy && !_turning,
+                                      onReadLabels: project?.canReadLabels == true ? _readLabels : null,
+                                      readingLabels: _readingLabels, labelHint: _labelHint,
                                       revealOnOpen: pendingArrows == 0 && (project?.retainedArrows ?? 0) == 0 && error.isEmpty,
                                       work:projectOwner == null || project == null ? null :
                                           PidWorkLog.forProject(project!, projectOwner!),

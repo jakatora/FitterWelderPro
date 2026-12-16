@@ -111,6 +111,9 @@ class PidPhotoReader extends StatefulWidget {
       this.revealOnOpen = false,
       this.turns = 0,
       this.onTurnLeft,
+      this.onReadLabels,
+      this.readingLabels = false,
+      this.labelHint,
       this.turnEnabled = true,
       this.work,
       required this.onNote,
@@ -124,6 +127,9 @@ class PidPhotoReader extends StatefulWidget {
   final bool revealOnOpen;
   final int turns;
   final VoidCallback? onTurnLeft;
+  final VoidCallback? onReadLabels;
+  final bool readingLabels;
+  final String? labelHint;
   final bool turnEnabled;
   final ValueChanged<PidNote> onNote;
   final ValueChanged<Offset> onUnknown;
@@ -560,6 +566,16 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                 icon: const Icon(Icons.search),
                 label: Text(compactActions ? tr('Szukaj', 'Search') : tr('Szukaj na rysunku', 'Search drawing')),
               ),
+            if (widget.onReadLabels != null)
+              TextButton.icon(
+                key: const ValueKey('pid-read-labels'),
+                style: TextButton.styleFrom(disabledForegroundColor: Theme.of(context).colorScheme.onSurface),
+                onPressed: widget.readingLabels ? null : widget.onReadLabels,
+                icon: widget.readingLabels
+                    ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.document_scanner_outlined),
+                label: Text(widget.readingLabels ? tr('Odczyt…', 'Reading…') : tr('Odczytaj napisy', 'Read labels')),
+              ),
             if (widget.onTurnLeft != null)
               IconButton(
                 key: const ValueKey('pid-turn-photo'),
@@ -589,6 +605,9 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
               );
             }),
           ]),
+          if (widget.labelHint case final hint? when !focused && selection == null)
+            Padding(padding: const EdgeInsets.only(bottom: 8), child: Semantics(
+                liveRegion: true, child: Text(hint, style: Theme.of(context).textTheme.bodyMedium))),
           if (results != null && results.query.trim().isNotEmpty && results.hits.length > 1)
             _PhotoPager(results,
                 onShow: showResult,
