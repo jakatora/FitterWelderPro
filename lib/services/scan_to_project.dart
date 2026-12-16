@@ -3678,14 +3678,16 @@ ScanProjectDraft _inferProject(
   final pipeBom = _pipeBomItem(scan.billOfMaterials);
   if (dn == null) {
     dn = _parseSizeToDn(pipeBom?.size, scan.sizeNotation) ??
-        _parseSizeToDn(tb.lineNumber, scan.sizeNotation) ??
+        // A line identifier may contain a serial number that happens to
+        // match a pipe size. Only an explicit callout counts in this field.
+        _parseSizeToDn(tb.lineNumber, 'unknown') ??
         _firstBomDn(scan.billOfMaterials, scan.sizeNotation);
     // A v2 reading prints the size next to the runs; with nothing in the
     // title block or the BOM, the first sized run is the line's size.
     if (dn == null) {
       for (final s in scan.segments) {
         if (s.auxiliary) continue;
-        final d = _knownDn(s.dn);
+        final d = _printedDn(s, scan.sizeNotation);
         if (d != null) {
           dn = d;
           break;

@@ -152,10 +152,54 @@ enum _CutStatus { empty, reading, restored, saving, saved, invalid, conflict, fa
 
 enum _CutView { all, pending, excluded }
 
+enum _PipeField { gap, diameter, wall, material }
+
 class _ScanReviewScreenState extends State<_ScanReviewBody>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
   final _cutsScroll = ScrollController(keepScrollOffset: false);
+  final _fieldKeys = {for (final field in _PipeField.values) field: GlobalKey()};
+  final _fieldFocus = {
+    for (final field in _PipeField.values)
+      if (field != _PipeField.material) field: FocusNode(),
+  };
+
+  // Check the actual inputs. A cleared field can still have a fallback
+  // value in the table used to build the plan, but cannot be saved.
+  _PipeField? get _missingField {
+    if (_requiresRescan || _segments.isEmpty) return null;
+    if (_gapMm == null) return _PipeField.gap;
+    if (_diameterMm == null) return _PipeField.diameter;
+    if (_wallThicknessMm == null) return _PipeField.wall;
+    if (_materialGroup == null) return _PipeField.material;
+    return null;
+  }
+
+  void _goToMissingField() {
+    final field = _missingField;
+    if (field == null || _saving || !widget.session.isCurrent) return;
+    FocusScope.of(context).unfocus();
+    _tabs.index = 0;
+    // The header can be outside the lazy viewport or on an unbuilt tab.
+    void reveal({required bool retry}) {
+      if (!mounted || !widget.session.isCurrent || _tabs.index != 0 ||
+          ModalRoute.of(context)?.isCurrent != true || field != _missingField) {
+        return;
+      }
+      final target = _fieldKeys[field]?.currentContext;
+      if (target == null) {
+        if (!retry) return;
+        if (_cutsScroll.hasClients) _cutsScroll.jumpTo(0);
+        WidgetsBinding.instance.addPostFrameCallback((_) => reveal(retry: false));
+        return;
+      }
+      Scrollable.ensureVisible(target, alignment: .12);
+      _fieldFocus[field]?.requestFocus();
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => reveal(retry: true));
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
   final _weldScroll = ScrollController(keepScrollOffset: false);
   final _spoolScroll = ScrollController(keepScrollOffset: false);
   _CutView _view = _CutView.all;
@@ -465,6 +509,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   @override
   void dispose() {
     _tabs.dispose();
+    for (final node in _fieldFocus.values) {
+      node.dispose();
+    }
     _cutsScroll.dispose();
     _weldScroll.dispose();
     _spoolScroll.dispose();
@@ -2056,7 +2103,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                   padding: const EdgeInsets.all(16),
                   child: OutlinedButton.icon(
                     key: const Key('scan-return-to-gap'),
-                    onPressed: () => _tabs.animateTo(0),
+                    onPressed: _goToMissingField,
                     icon: const Icon(Icons.arrow_back),
                     label: Text(_tr('Uzupełnij szczelinę w Cięciach',
                         'Enter the weld gap under Cuts')),
@@ -2168,7 +2215,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
               ],
               textColor: _ReviewInk(context).amber,
             ),
-          if (!filtered || _gate.projectGaps.isNotEmpty || _gapMm == null) _headerCard(),
+          if (!filtered || _gate.projectGaps.isNotEmpty || _missingField != null) _headerCard(),
         ]),
         // Blank is an unfinished edit. Never offer the planner's fallback
         // (zero gap) as a dimension to cut, even after reopening a scan.
@@ -2535,6 +2582,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           ),
           const SizedBox(height: 12),
           TextField(
+            key: _fieldKeys[_PipeField.gap],
+            focusNode: _fieldFocus[_PipeField.gap],
             controller: _gapCtrl,
             keyboardType: numberKeyboard(),
             inputFormatters: numberInputFormatters(),
@@ -2563,6 +2612,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           ),
           const SizedBox(height: 6),
           Wrap(
+            key: _fieldKeys[_PipeField.material],
             spacing: 8,
             runSpacing: 6,
             children: [
@@ -2608,10 +2658,13 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     required bool missing,
     required ScanValueSource source,
   }) {
+    final field = controller == _diaCtrl ? _PipeField.diameter : _PipeField.wall;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         TextField(
+          key: _fieldKeys[field],
+          focusNode: _fieldFocus[field],
           controller: controller,
           keyboardType: numberKeyboard(),
           inputFormatters: numberInputFormatters(),
@@ -3588,6 +3641,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     final withJournal =
         (_tabs.index == 1 || _tabs.index == 3) && _welds.isNotEmpty;
     final pending = _welds.where(_numbers.pending).length;
+    final missing = _cutsBlocked || _saving ? null : _missingField;
     final projectBlocked = _gate.projectGaps.length;
     final blockedCuts = _gate.blocked.length;
     final String status;
@@ -3598,8 +3652,13 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           : _tr('Sprawdź poprawki w Cięciach', 'Check edits under Cuts');
       statusColor = _cutState == _CutStatus.failedSave
           ? _ReviewInk(context).red : _ReviewInk(context).secondary;
-    } else if (_gapMm == null) {
-      status = _tr('Wpisz szczelinę na spoinę', 'Enter the gap per weld');
+    } else if (missing != null) {
+      status = switch (missing) {
+        _PipeField.gap => _tr('Wpisz szczelinę na spoinę', 'Enter the gap per weld'),
+        _PipeField.diameter => _tr('Wpisz średnicę OD', 'Enter outside diameter'),
+        _PipeField.wall => _tr('Wpisz grubość ścianki', 'Enter wall thickness'),
+        _PipeField.material => _tr('Wybierz materiał', 'Choose material'),
+      };
       statusColor = _ReviewInk(context).red;
     } else if (_requiresRescan) {
       status = _tr('Potrzebny nowy skan', 'New scan required');
@@ -3627,12 +3686,13 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       status = _tr('Gotowe do zapisu', 'Ready to save');
       statusColor = _ReviewInk(context).green;
     }
-    final summary = Column(
+    final details = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          _gapMm == null || _gate.savable.isEmpty
+          _gapMm == null || _diameterMm == null || _wallThicknessMm == null ||
+                  _gate.savable.isEmpty
               ? _tr('Brak wyniku CUT', 'CUT unavailable')
               : '${_tr('Suma CUT', 'Total CUT')}: ${_totalCutMm.toStringAsFixed(1)} mm',
           style: TextStyle(
@@ -3651,6 +3711,30 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         ),
       ],
     );
+    final summary = missing == null
+        ? details
+        : Semantics(
+            button: true,
+            child: Material(
+              color: statusColor.withValues(alpha: .07),
+              borderRadius: BorderRadius.circular(12),
+              child: InkWell(
+                key: const Key('scan-next-field'),
+                borderRadius: BorderRadius.circular(12),
+                onTap: _goToMissingField,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    child: Row(children: [
+                      Expanded(child: details),
+                      Icon(Icons.chevron_right, color: statusColor),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+          );
     final button = FilledButton.icon(
       style: FilledButton.styleFrom(
           disabledForegroundColor: _ReviewInk(context).secondary),

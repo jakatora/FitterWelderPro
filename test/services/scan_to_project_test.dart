@@ -1049,6 +1049,42 @@ void main() {
       expect(_codes(plan.gaps), contains(ScanIssueCode.missingTakeout));
     });
 
+    test('line IDs do not size the pipe or calculate elbow deductions', () {
+      for (final (notation, line) in [
+        ('DN', 'QA-LINE-100'),
+        ('NPS', 'P-4'),
+        ('OD', 'LINE-114.3'),
+        ('DN', '100'),
+      ]) {
+        final plan = planFromScan(_scan(
+          titleBlock: AiTitleBlock(lineNumber: line, schedule: '40'),
+          sizeNotation: notation,
+          components: [_comp('e1', 'elbow90'), _comp('e2', 'elbow90')],
+          segments: [_seg('s1', from: 'e1', to: 'e2', mm: 1200)],
+        ));
+        expect(plan.project.lineNo, line);
+        expect(plan.project.diameterMm, isNull, reason: line);
+        expect(plan.project.wallThicknessMm, isNull);
+        expect(plan.segments.single.cutMm, isNull);
+        expect(_codes(plan.gaps), contains(ScanIssueCode.missingDiameter));
+      }
+    });
+
+    test('explicit callouts and actual run sizes win over numeric line IDs', () {
+      for (final line in ['QA-100-DN80', 'NPS 3-P-100', '3"-P-100', 'QA-100']) {
+        final plan = planFromScan(_scan(
+          titleBlock: AiTitleBlock(lineNumber: line, schedule: '40'),
+          segments: [
+            AiSegment(id: 's1', dn: line == 'QA-100' ? 80 : null,
+                dimensionMm: 1200, confidence: AiConfidence.high)
+          ],
+        ));
+        expect(plan.project.lineNo, line);
+        expect(plan.project.dn, 80, reason: line);
+        expect(plan.project.diameterMm, 88.9);
+      }
+    });
+
     test('an ambiguous bare size on an unknown notation is not resolved', () {
       final plan = planFromScan(_scan(
         titleBlock: AiTitleBlock(lineNumber: '100-P-1001', schedule: '40'),
