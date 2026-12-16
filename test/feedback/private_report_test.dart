@@ -22,6 +22,44 @@ import 'package:http/testing.dart';
 import '../support/test_account.dart';
 import 'feedback_test_utils.dart';
 
+class FaultyReportStorage extends FlutterSecureStorage {
+  static const ownerKey = 'railway_account_local_owner_v1';
+  bool failRead = false;
+  bool omitWrite = false;
+  bool failWrite = false;
+  @override
+  Future<String?> read({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    if (key == ownerKey && failRead) throw StateError('Storage offline');
+    return super.read(key: key);
+  }
+
+  @override
+  Future<void> write({
+    required String key,
+    required String? value,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    if (key == ownerKey && value != null && value.contains('receiptBinding')) {
+      if (failWrite) throw StateError('Write failed');
+      if (omitWrite) return;
+    }
+    await super.write(key: key, value: value);
+  }
+}
+
 void main() {
   useGuestAccount();
   final store = FeedbackStore.instance;
@@ -288,6 +326,126 @@ void main() {
       expect((await store.list()).single.text, 'A');
     });
   }
+
+  for (final fault in ['read', 'write', 'silent']) {
+    test('no DELETE until receipt marker is durable: $fault', () async {
+      seedFeedback();
+      var requests = 0;
+      final storage = FaultyReportStorage();
+      final client = MockClient((r) async {
+        if (r.url.path.endsWith('/login')) {
+          return http.Response('{"token":"qa","account":{"id":"A"}}', 200);
+        }
+        requests++;
+        return http.Response('{"ok":true,"feedbackErased":true}', 200);
+      });
+      account = AccountService.forTesting(client, storage: storage);
+      AccountService.instance = account;
+      await account.load();
+      await login('A');
+      await store.add(report('A'));
+      final id = await FeedbackConsent.instance.installId();
+      storage.failRead = fault == 'read';
+      storage.failWrite = fault == 'write';
+      storage.omitWrite = fault == 'silent';
+      await expectLater(
+          deleteAccountWithReports(
+              account, 'password', account.sessionRevision),
+          throwsA(isA<AccountException>()));
+      expect(requests, 0);
+      expect(account.account!['id'], 'A');
+      expect((await store.list()).single.text, 'A');
+      expect(await FeedbackConsent.instance.storedInstallId(), id);
+      storage.failRead = storage.failWrite = storage.omitWrite = false;
+      await deleteAccountWithReports(
+          account, 'password', account.sessionRevision);
+      expect(requests, 1);
+      expect(account.account, isNull);
+      await login('A');
+      expect(await store.list(), isEmpty);
+      expect(await FeedbackConsent.instance.storedInstallId(), isNull);
+    });
+  }
+
+  test(
+      'a different token in system storage prevents deletion and survives the attempt',
+      () async {
+    seedFeedback();
+    final storage = FaultyReportStorage();
+    var calls = 0;
+    final client = MockClient((_) async {
+      calls++;
+      return http.Response('{"token":"qa","account":{"id":"A"}}', 200);
+    });
+    account = AccountService.forTesting(client, storage: storage);
+    AccountService.instance = account;
+    await account.load();
+    await login('A');
+    await store.add(report('A'));
+    await storage.write(key: 'railway_account_session_v1', value: 'qa-B');
+    await storage.write(
+        key: FaultyReportStorage.ownerKey, value: 'other-owner');
+    await expectLater(
+        deleteAccountWithReports(account, 'password', account.sessionRevision),
+        throwsA(isA<AccountException>().having(
+            (e) => e.forLanguage(english: true),
+            'session',
+            contains('Sign in again'))));
+    expect(calls, 1);
+    expect(
+        await storage.read(key: FaultyReportStorage.ownerKey), 'other-owner');
+    expect(await storage.read(key: 'railway_account_session_v1'), 'qa-B');
+    expect((await store.list()).single.text, 'A');
+  });
+
+  test(
+      'a failed owner read on cold start cannot lose a successful deletion receipt',
+      () async {
+    seedFeedback();
+    final storage = FaultyReportStorage();
+    var deletes = 0, checks = 0, profiles = 0;
+    final client = MockClient((r) async {
+      if (r.url.path.endsWith('/login')) {
+        return http.Response('{"token":"qa","account":{"id":"A"}}', 200);
+      }
+      if (r.method == 'DELETE') {
+        deletes++;
+        throw http.ClientException('Lost');
+      }
+      if (r.url.path.endsWith('/deletion-receipt')) {
+        if (++checks == 1) throw http.ClientException('Lost');
+        return http.Response('{"ok":true,"feedbackErased":true}', 200);
+      }
+      profiles++;
+      return http.Response('{}', 401);
+    });
+    void restart() {
+      account = AccountService.forTesting(client, storage: storage);
+      AccountService.instance = account;
+    }
+
+    restart();
+    await account.load();
+    await store.add(report('Guest'));
+    await login('A');
+    await store.add(report('A'));
+    await FeedbackConsent.instance.installId();
+    await expectLater(
+        deleteAccountWithReports(account, 'password', account.sessionRevision),
+        throwsA(isA<AccountException>()));
+    restart();
+    storage.failRead = true;
+    await expectLater(account.load(), throwsA(isA<AccountException>()));
+    expect((deletes, checks, profiles), (1, 1, 0));
+    storage.failRead = false;
+    await account.load().timeout(const Duration(seconds: 3));
+    expect((deletes, checks, profiles), (1, 2, 0));
+    expect(account.account, isNull);
+    expect((await store.list()).single.text, 'Guest');
+    await login('A');
+    expect(await store.list(), isEmpty);
+    expect(await FeedbackConsent.instance.storedInstallId(), isNull);
+  });
 
   for (final mode in [
     'offline',

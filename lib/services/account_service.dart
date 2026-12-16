@@ -213,13 +213,20 @@ class AccountService extends ChangeNotifier {
     final epoch = _authEpoch, revision = _sessionRevision;
     final stored = await _stored(() => _storage.read(key: _key));
     if (epoch != _authEpoch || revision != _sessionRevision) return;
-    _token = stored;
-    if (_token == null) return;
-    String? cached;
+    if (stored == null) return;
+    final String? cached;
     try {
       cached = await _stored(() => _storage.read(key: _ownerKey));
-    } catch (_) {/* optional */}
+    } catch (_) {
+      if (epoch != _authEpoch || revision != _sessionRevision) return;
+      // The key may contain an outstanding deletion receipt. A premature
+      // /me request could erase the only credential that can retrieve it.
+      // Keep loadIdentity retryable and do not expose a partial session.
+      throw AccountException(
+          'Nie udało się odczytać sesji. Spróbuj ponownie. / Could not read the session. Try again.');
+    }
     if (epoch != _authEpoch || revision != _sessionRevision) return;
+    _token = stored;
     try {
       final owner = jsonDecode(cached ?? '{}');
       final id = owner is Map && owner['token'] == stored ? owner['id'] : null;
@@ -426,14 +433,28 @@ class AccountService extends ChangeNotifier {
     // mid-request. Neither the password nor a report identifier is copied.
     await _stored(() async {
       _requireSession(expectedRevision);
-      await _storage.write(
-          key: _ownerKey,
-          value: jsonEncode({
-            'token': token,
-            'id': id,
-            'deletionAt': at,
-            'receiptBinding': binding,
-          }));
+      final marker = jsonEncode({
+        'token': token,
+        'id': id,
+        'deletionAt': at,
+        'receiptBinding': binding,
+      });
+      try {
+        if (await _storage.read(key: _key) != token) {
+          throw AccountException(
+              'Nie potwierdzono sesji. Konto nie zostało usunięte. Zaloguj się ponownie. / Could not verify your session. The account was not deleted. Sign in again.');
+        }
+        _requireSession(expectedRevision);
+        await _storage.write(key: _ownerKey, value: marker);
+        if (await _storage.read(key: _ownerKey) != marker) {
+          throw StateError('Missing receipt marker');
+        }
+      } on AccountException {
+        rethrow;
+      } catch (_) {
+        throw AccountException(
+            'Konto nie zostało usunięte. Nie udało się zapisać potwierdzenia na urządzeniu. Spróbuj ponownie. / The account was not deleted. Could not save a confirmation on this device. Try again.');
+      }
     });
     _requireSession(expectedRevision);
     final req = _deletionRequest(token, feedbackId, check: false)
