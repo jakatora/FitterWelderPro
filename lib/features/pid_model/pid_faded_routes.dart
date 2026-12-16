@@ -1,5 +1,31 @@
 part of 'pid_project.dart';
 
+/// One continuous weak stroke can extend a clipped colour reading by a few
+/// pixels. Do not list that sliver as another pipe. Never bridge two runs.
+bool _extendFadedEnd(PipeTrace whole, PipeTrace tail, List<PipeTrace> parts) {
+  final a = Offset(whole.x1, whole.y1), b = Offset(whole.x2, whole.y2);
+  final left = (Offset(tail.x1, tail.y1) - a).distance < .5;
+  if (!left && (Offset(tail.x2, tail.y2) - b).distance >= .5) return false;
+  final joint = left ? Offset(tail.x2, tail.y2) : Offset(tail.x1, tail.y1);
+  final matches = parts.indexed.where((pair) {
+    final t = pair.$2;
+    if (t.ink != whole.ink || t.info.kind != PidKind.pipe ||
+        t.info.source != PidSource.candidate || t.length < 14) {
+      return false;
+    }
+    final start = Offset(t.x1, t.y1), end = Offset(t.x2, t.y2);
+    return ((left ? start : end) - joint).distance <= 2 &&
+        pointDistance(left ? b : a, t) <= 2;
+  });
+  final match = matches.singleOrNull;
+  if (match == null) return false;
+  final (index, t) = match;
+  parts[index] = left
+      ? PipeTrace(a.dx, a.dy, t.x2, t.y2, t.ink, t.info)
+      : PipeTrace(t.x1, t.y1, b.dx, b.dy, t.ink, t.info);
+  return true;
+}
+
 /// A photographed red or ochre pipe can be only a few colour levels warmer
 /// than the paper. Sample both sides of the stroke: lamp tint, a shadow or
 /// a JPEG block boundary on its own does not form a narrow printed line.
@@ -90,7 +116,7 @@ List<PipeTrace> _fadedProcessRuns(img.Image image,_RasterTables table,List<Rect>
   candidates.sort((a,b)=>b.score.compareTo(a.score));
   final kept=<PipeTrace>[];
   for(final c in candidates) {
-    for(final line in newPidPipeSpans(c.line,kept)) {
+    for(final line in newPidPipeSpans(c.line, kept, fadedRaster: image)) {
       if(line.length<14)continue;
       final a=Offset(line.x1,line.y1), b=Offset(line.x2,line.y2);
       // A plate pack or a valve housing is a component, not a through-pipe.

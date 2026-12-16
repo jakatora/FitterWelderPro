@@ -173,11 +173,11 @@ List<PipeTrace> readRasterValveSymbols((Uint8List, int, int, int) input) {
     }
     final dx = maxX - minX + 1, dy = maxY - minY + 1;
     if (tail < 3 ||
-        tail > 1400 ||
+        tail > 2400 ||
         dx < 2 ||
         dy < 2 ||
-        dx > 52 ||
-        dy > 52 ||
+        dx > 72 ||
+        dy > 72 ||
         minX == 0 ||
         maxX == w - 1 ||
         minY == 0 ||
@@ -253,10 +253,11 @@ List<PipeTrace> readRasterValveSymbols((Uint8List, int, int, int) input) {
     for (final wedge in holes.where((v) => !v.facingRight)) {
       (backwards[wedge.center.round()] ??= []).add(wedge);
     }
-    bool follows(int from, double base, int direction, int count, {bool thin = true}) {
+    bool follows(int from, double base, int direction, int count,
+        {bool thin = true, int radius = 2}) {
       final y = base.round(), across = axis == 0 ? h : w, along = axis == 0 ? w : h;
-      if (y < 2 ||
-          y + 2 >= across ||
+      if (y < radius ||
+          y + radius >= across ||
           from + direction * count < 0 ||
           from + direction * count >= along) {
         return false;
@@ -266,14 +267,25 @@ List<PipeTrace> readRasterValveSymbols((Uint8List, int, int, int) input) {
         final x = from + direction * j;
         if (x < 0 || x >= along) return false;
         var supported = false;
-        for (var s = -2; s <= 2; s++) {
-          if (pixels[axis == 0 ? (y + s) * w + x : x * w + y + s] != 1) continue;
+        for (var s = -radius; s <= radius; s++) {
+          final k = axis == 0 ? (y + s) * w + x : x * w + y + s;
+          if (pixels[k] != 1) {
+            // A pale pipe can share a shadow with the valve. Demand a
+            // narrow dip relative to the paper on both sides of the axis.
+            if (radius < 4 || s.abs() > 1) continue;
+            final shift = (axis == 0 ? w : 1);
+            final mid = k - s * shift;
+            if (math.min(luminance[mid - radius * shift],
+                luminance[mid + radius * shift]) - luminance[k] < 15) {
+              continue;
+            }
+          }
           coverage++;
           if (s.abs() <= 1) supported = true;
         }
         if (supported) support++;
       }
-      return support / count >= (thin ? .75 : .80) && (!thin || coverage / (5 * count) < .66);
+      return support / count >= (thin ? .75 : .80) && (!thin || coverage / ((2 * radius + 1) * count) < .66);
     }
 
     for (final a in holes.where((v) => v.facingRight)) {
@@ -281,7 +293,7 @@ List<PipeTrace> readRasterValveSymbols((Uint8List, int, int, int) input) {
       for (var row = a.center.round() - tolerance; row <= a.center.round() + tolerance; row++) {
         for (final b in backwards[row] ?? const <_Wedge>[]) {
           final wide = math.max(a.width, b.width);
-          if (b.start - a.start > 52 * 5 + 4) break;
+          if (b.start - a.start > 72 * 5 + 4) break;
           final gap = b.start - a.start - a.width;
           if (gap < 0 ||
               gap > wide * 3.1 + 2 ||
@@ -294,7 +306,13 @@ List<PipeTrace> readRasterValveSymbols((Uint8List, int, int, int) input) {
           }
           final start = a.start - 1, end = b.start + b.width, mid = (a.center + b.center) / 2;
           final height = (a.height + b.height) / 2, count = (height * .85).round().clamp(4, 14);
-          if (!follows(start, mid, -1, count) || !follows(end, mid, 1, count)) continue;
+          // A close-up also magnifies the printed stroke. Sample a wider
+          // strip on large symbols, while requiring ink at the port centre.
+          final radius = height < 22 ? 2 : (height * .15).round().clamp(3, 8);
+          if (!follows(start, mid, -1, count, radius: radius) ||
+              !follows(end, mid, 1, count, radius: radius)) {
+            continue;
+          }
           // Hatching along a wall has repeating enclosed triangles between
           // two long boundaries. Reject it if another rail continues on
           // both sides of the supposed valve.

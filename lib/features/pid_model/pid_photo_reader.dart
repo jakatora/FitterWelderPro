@@ -801,7 +801,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                 ),
         ];
         final labelAreas = [
-          if (arrowAreas.isNotEmpty || (p != null && p.info.tag.isNotEmpty))
+          if (arrowAreas.isNotEmpty || p != null)
             for (final note in widget.notes)
               _viewRect(note.box.scaleOnSheet(rect.topLeft, scale),
                   sourceSize, widget.turns),
@@ -1001,7 +1001,9 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                                   : '$title · $summary';
                           return IgnorePointer(
                               child: CustomSingleChildLayout(
-                                  delegate: _LabelPlacement(screen, [
+                                  delegate: _LabelPlacement(screen,
+                                      MatrixUtils.transformRect(transform.value,
+                                          _viewRect(rect, sourceSize, widget.turns)), [
                                     for (final arrow in arrowAreas)
                                       MatrixUtils.transformRect(transform.value, arrow).inflate(8),
                                   ], [
@@ -1405,7 +1407,8 @@ extension on Rect {
 }
 
 class _LabelPlacement extends SingleChildLayoutDelegate {
-  const _LabelPlacement(this.anchor, this.arrows, this.labels, this.pipes);
+  const _LabelPlacement(this.anchor, this.photo, this.arrows, this.labels, this.pipes);
+  final Rect photo;
   final List<(Offset, Offset)> pipes;
 
   bool coversPipe(Rect rect) {
@@ -1441,6 +1444,7 @@ class _LabelPlacement extends SingleChildLayoutDelegate {
     var best = Offset(x / 2, ys.first);
     var score = double.infinity;
     var textScore = double.infinity;
+    var inkScore = double.infinity;
     double overlap(Rect bounds, List<Rect> areas) {
       var total = 0.0;
       for (final area in areas) {
@@ -1461,8 +1465,13 @@ class _LabelPlacement extends SingleChildLayoutDelegate {
           final covered = overlap(bounds, arrows);
           if (covered > score) continue;
           final text = overlap(bounds, labels);
-          if (covered == 0 && text == 0) return offset;
-          if (covered < score || text < textScore) {
+          // A portrait photo on a tablet often has a wide blank margin.
+          // Preserve even unrecognised print when a margin is available.
+          final ink = overlap(bounds, [photo]);
+          if (covered == 0 && text == 0 && ink == 0) return offset;
+          if (covered < score || text < textScore ||
+              (text == textScore && ink < inkScore)) {
+            inkScore = ink;
             best = offset;
             score = covered;
             textScore = text;
@@ -1473,7 +1482,7 @@ class _LabelPlacement extends SingleChildLayoutDelegate {
     // On a very crowded diagram the details card already provides the
     // same information. Clip the duplicate badge outside the viewport
     // instead of hiding a direction or tag. Keep the viewport size stable.
-    if (arrows.length > 1 || pipes.isNotEmpty) {
+    if (arrows.length > 1 || pipes.isNotEmpty || labels.isNotEmpty) {
       final badge = (best & childSize).deflate(5);
       if (badge.overlaps(focus) || coversPipe(badge) ||
           arrows.any(badge.overlaps) ||
@@ -1487,6 +1496,7 @@ class _LabelPlacement extends SingleChildLayoutDelegate {
   @override
   bool shouldRelayout(_LabelPlacement oldDelegate) =>
       anchor != oldDelegate.anchor ||
+      photo != oldDelegate.photo ||
       arrows != oldDelegate.arrows ||
       labels != oldDelegate.labels ||
       pipes != oldDelegate.pipes;

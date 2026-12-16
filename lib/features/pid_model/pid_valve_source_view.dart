@@ -25,7 +25,15 @@ class _PidValveSourceViewState extends State<PidValveSourceView> {
     // Leave room on both sides even before the number has been verified.
     final long=math.max(28.0,len*1.56), short=math.max(23.0,len*1.24);
     final dx=axis.dx.abs()*long+side.dx.abs()*short,dy=axis.dy.abs()*long+side.dy.abs()*short;
-    final box=Rect.fromCenter(center:center,width:2*dx,height:2*dy);
+    final ports = Rect.fromCenter(center: center, width: 2 * dx, height: 2 * dy);
+    // OCR can locate the top of a tall tag beyond the usual port crop.
+    // Ignore detached or sheet-sized evidence to keep the symbol legible.
+    final evidence = p.info.evidence;
+    final box = evidence != null && evidence.overlaps(ports) &&
+            evidence.width <= ports.width * 1.5 &&
+            evidence.height <= ports.height * 1.5
+        ? ports.expandToInclude(evidence.inflate((len * .12).clamp(6.0, 20.0)))
+        : ports;
     final turns=((axis.dy.abs()>axis.dx.abs()?1:0)+correction)%4;
     final theme=Theme.of(context);
     return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[

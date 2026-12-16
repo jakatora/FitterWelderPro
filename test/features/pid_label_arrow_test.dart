@@ -81,6 +81,63 @@ Widget arrowView(int turns, PidDrawing drawing) => Scaffold(
     ]));
 void main() {
   setUpAll(loadWorkshopFonts);
+  for (final width in [320.0, 840.0]) {
+    testWidgets(
+        'a pipe without a tag leaves the sheet ID and schedule visible at $width',
+        (t) async {
+      final pic = img.Image(width: 768, height: 1024);
+      img.fill(pic, color: img.ColorRgb8(246, 246, 242));
+      const pipe = PipeTrace(115, 608, 626, 608, TraceInk.ochre,
+          PidInfo(dn: '40', dnOrigin: 'label'));
+      final drawing = PidDrawing(768, 1024, img.encodePng(pic), [pipe]);
+      final notes = [
+        PidNote('P&ID CW-241', const Rect.fromLTRB(132, 80, 496, 118)),
+        PidNote('AIR', const Rect.fromLTRB(500, 837, 657, 876)),
+        PidNote('A', const Rect.fromLTRB(192, 838, 224, 877)),
+      ];
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = Size(width, 960);
+      addTearDown(t.view.reset);
+      await t.pumpWidget(AppLanguageScope(
+          controller: AppLanguageController(AppLanguage.pl),
+          child: MaterialApp(
+              theme: ThemeData(fontFamily: kWorkshopFontFamily),
+              builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(context)
+                      .copyWith(textScaler: TextScaler.linear(1.5)),
+                  child: child!),
+              home: Scaffold(
+                  body: ListView(padding: const EdgeInsets.all(12), children: [
+                PidPhotoReader(
+                    drawing: drawing,
+                    turns: 0,
+                    parts: [pipe],
+                    notes: notes,
+                    onPart: (_) {},
+                    onNote: (_) {},
+                    onUnknown: (_) {})
+              ])))));
+      await t.pumpAndSettle();
+      final viewport = t.getRect(find.byType(InteractiveViewer));
+      final sheet = drawingRect(viewport.size, drawing).shift(viewport.topLeft);
+      Offset at(Offset p) => sheet.topLeft + p * (sheet.width / 768);
+      await t.tapAt(at(const Offset(430, 608)));
+      await t.pumpAndSettle();
+      final badge = t.getRect(find.text('Rurociąg · DN 40')).inflate(5);
+      for (final n in notes) {
+        expect(
+            badge.overlaps(
+                Rect.fromPoints(at(n.box.topLeft), at(n.box.bottomRight))),
+            false,
+            reason: n.text);
+      }
+      if (width > 800) {
+        expect(viewport.contains(badge.center), true);
+        expect(sheet.overlaps(badge), false);
+      }
+      expect(find.text('DN 40'), findsOneWidget);
+    });
+  }
   final drawing = arrowFixture();
   for (final turns in [0, 1, 2, 3]) {
     testWidgets(

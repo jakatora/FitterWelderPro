@@ -16,8 +16,18 @@ String? componentTag(String text) {
 // but its cell is not a second machine in the process diagram.
 bool inPidTable(Rect label, img.Image image) {
   final x = label.center.dx.round(), y = label.center.dy.round();
-  bool rulePixel(int xx, int yy) {
+  bool rulePixel(int xx, int yy, {bool vertical = false}) {
     final p = image.getPixel(xx, yy);
+    // A flat shadow can be darker than the old absolute threshold. A
+    // printed rule needs contrast across the stroke, not just dark paper.
+    if (p.g >= 124) {
+      final dx = vertical ? 4 : 0, dy = vertical ? 0 : 4;
+      if (xx < dx || yy < dy || xx + dx >= image.width || yy + dy >= image.height ||
+          math.max(image.getPixel(xx-dx,yy-dy).g, image.getPixel(xx+dx,yy+dy).g) -
+              p.g < 15) {
+        return false;
+      }
+    }
     return p.a >= 180 &&
         p.r < 186 &&
         p.g < 186 &&
@@ -49,7 +59,7 @@ bool inPidTable(Rect label, img.Image image) {
     var count = 0, total = 0;
     for (var yy = nearby.first; yy <= nearby.last; yy += 2) {
       total++;
-      if (rulePixel(xx, yy)) count++;
+      if (rulePixel(xx, yy, vertical: true)) count++;
     }
     if (count < total * .80) continue;
     if (xx < label.left) before = true;
@@ -71,7 +81,8 @@ void _readPipeLabels(List<PipeTrace> traces,List<PidNote> notes,{int first=0}) {
   final assigned = <int, Map<String, dynamic>>{};
   for (final n in notes) {
     final tag = printedLineId(n.text);
-    final size = _pipeDn.firstMatch(n.text)?.group(1);
+    final nominal = _pipeDn.allMatches(n.text).map((m) => m[1]!).toSet();
+    final size = nominal.firstOrNull;
     final dimensions = _pipeDimensions.firstMatch(n.text);
     if (tag == null && size == null && dimensions == null) continue;
     final spaced = _spacedLine.hasMatch(n.text.trim());
@@ -94,12 +105,25 @@ void _readPipeLabels(List<PipeTrace> traces,List<PidNote> notes,{int first=0}) {
       for (var i = 0; i < traces.length; i++)
         if (traces[i].info.kind==PidKind.pipe && parallelToLabel(traces[i])) (i, pointDistance(n.box.center, traces[i]))
     ]..sort((a, b) => a.$2.compareTo(b.$2));
-    final maxDistance =
-        spaced ? (math.min(n.box.height, n.box.width) * 2.2).clamp(7.0, 22.0) : 32.0;
+    final simpleDn = size != null && _pipeDn.stringMatch(n.text.trim()) == n.text.trim();
+    final maxDistance = spaced
+        ? (n.box.shortestSide * 2.2).clamp(7.0, 22.0)
+        : simpleDn ? (n.box.shortestSide * 1.1).clamp(32.0, 46.0) : 32.0;
     if (ranked.isEmpty ||
         ranked.first.$2 > maxDistance ||
         (ranked.length > 1 && ranked[1].$2 - ranked.first.$2 < 4)) {
       continue;
+    }
+    if (ranked.first.$2 > 32) {
+      final pipe = traces[ranked.first.$1];
+      final horizontal = n.box.width > n.box.height;
+      final center = n.box.center;
+      if (horizontal != ((pipe.x2 - pipe.x1).abs() > (pipe.y2 - pipe.y1).abs()) ||
+          (horizontal
+              ? (center.dx - pipe.x1) * (center.dx - pipe.x2) > 0
+              : (center.dy - pipe.y1) * (center.dy - pipe.y2) > 0)) {
+        continue;
+      }
     }
     if(ranked.first.$1<first)continue;
     final m = assigned.putIfAbsent(ranked.first.$1, () => {});
@@ -128,7 +152,9 @@ void _readPipeLabels(List<PipeTrace> traces,List<PidNote> notes,{int first=0}) {
       }
     }
     if (size != null) {
-      observed('dn', size);
+      for (final dn in nominal) {
+        observed('dn', dn);
+      }
       if (m.containsKey('dn') && m['dnOrigin'] != 'pdfText') {
         m['dnOrigin'] = n.pdfText ? 'pdfText' : 'label';
       }
@@ -265,12 +291,20 @@ List<PipeTrace> interpretDrawing(PidDrawing d, List<PidNote> observations, {List
         final c = end + (horiz ? Offset(q.toDouble(), 0) : Offset(0, q.toDouble()));
         bool stroke(int x, int y) {
           final a = c.dx.round() + (horiz ? x : y), b = c.dy.round() + (horiz ? y : x);
-          return dark(a, b) ||
-              dark(a + 1, b) ||
-              dark(a - 1, b) ||
-              dark(a, b + 1) ||
-              dark(a, b - 1) ||
-              dark(a + 1, b + 1);
+          // A dark red run in shadow can satisfy every point of the
+          // small valve template. Require distinct dark outline pixels.
+          bool outline(int x, int y) {
+            if (!dark(x, y)) return false;
+            final p = raster.getPixel(x, y);
+            return math.max(p.r, math.max(p.g, p.b)) -
+                    math.min(p.r, math.min(p.g, p.b)) < 46;
+          }
+          return outline(a, b) ||
+              outline(a + 1, b) ||
+              outline(a - 1, b) ||
+              outline(a, b + 1) ||
+              outline(a, b - 1) ||
+              outline(a + 1, b + 1);
         }
 
         if (valveCenters.any((v) => (v - c).distance < 20)) continue;
@@ -565,7 +599,12 @@ List<PipeTrace> interpretDrawing(PidDrawing d, List<PidNote> observations, {List
   final originalCount=traces.length;
   if (!requireEvidence) {
     for (final faint in _fadedProcessRuns(raster, tables, bodies)) {
-      traces.addAll(newPidPipeSpans(faint, traces));
+      final extra = newPidPipeSpans(faint, traces, fadedRaster: raster);
+      if (extra.length == 1 && extra.single.length < 12 &&
+          _extendFadedEnd(faint, extra.single, traces)) {
+        continue;
+      }
+      traces.addAll(extra);
     }
   }
   if(traces.length>originalCount)_readPipeLabels(traces,notes,first:originalCount);
@@ -1323,7 +1362,10 @@ List<PipeTrace> withValveTags(List<PipeTrace> parts, List<PidNote> notes) {
   for (final note in notes) {
     final raw = note.text.trim();
     final dotted = _dottedPosition.hasMatch(raw);
-    if (!dotted && !_valveCode.hasMatch(raw)) continue;
+    // V can also identify a vessel. Only associate it with an already
+    // detected large valve when the tag is centred beside the body.
+    final shortV = RegExp(r'^V-\d{1,5}$', caseSensitive: false).hasMatch(raw);
+    if (!shortV && !dotted && !_valveCode.hasMatch(raw)) continue;
     final key = dotted ? componentTag(raw)! : raw.toUpperCase();
     if (reserved.contains(key)) continue;
     final nearby = <int>[];
@@ -1331,15 +1373,35 @@ List<PipeTrace> withValveTags(List<PipeTrace> parts, List<PidNote> notes) {
       final t = parts[i];
       if (t.info.kind != PidKind.valve) continue;
       final center = Offset((t.x1+t.x2)/2,(t.y1+t.y2)/2);
+      if (shortV) {
+        final horizontal = (t.x2 - t.x1).abs() > (t.y2 - t.y1).abs();
+        final delta = note.box.center - center;
+        final along = (horizontal ? delta.dx : delta.dy).abs();
+        final side = (horizontal ? delta.dy : delta.dx).abs();
+        if (t.ink == TraceInk.symbol && t.length >= 40 &&
+            horizontal == (note.box.width > note.box.height) &&
+            along < t.length * .25 && side <= t.length * 1.35 &&
+            side > note.box.shortestSide * .5) {
+          nearby.add(i);
+        }
+        continue;
+      }
       if (dotted ? _besideValve(note,t) :
-          (center-note.box.center).distance <= math.max(38.0,t.length*.65+27)) nearby.add(i);
+          (center-note.box.center).distance <= math.max(38.0,t.length*.65+27)) {
+        nearby.add(i);
+      }
     }
-    if (nearby.length == 1) (rows[nearby.single] ??= {})[key] = note;
+    if (nearby.length == 1) {
+      (rows[nearby.single] ??= {})[key] = note;
+    }
   }
   return parts.indexed.map((entry) {
     final (index,t) = entry;
     final matches = rows[index];
-    if (matches == null || matches.length != 1 || t.info.tag.isNotEmpty) return t;
+    if (matches == null || matches.length != 1 ||
+        t.info.tag.isNotEmpty || t.info.source != PidSource.candidate) {
+      return t;
+    }
     final n = matches.values.single, raw = n.text.trim();
     final complete = _dottedPosition.hasMatch(raw) && n.usableValvePosition ||
         RegExp(r'^[A-Za-z]+[- ]?\d+[A-Za-z]?$').hasMatch(raw);

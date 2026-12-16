@@ -384,7 +384,8 @@ List<PipeTrace> _valvePortRuns(
 }
 
 /// Do not draw the same stroke twice when the colour pass saw all or part of it.
-List<PipeTrace> newPidPipeSpans(PipeTrace candidate, List<PipeTrace> existing) {
+List<PipeTrace> newPidPipeSpans(PipeTrace candidate, List<PipeTrace> existing,
+    {img.Image? fadedRaster}) {
   final a = Offset(candidate.x1, candidate.y1),
       b = Offset(candidate.x2, candidate.y2);
   final v = b - a,
@@ -404,7 +405,35 @@ List<PipeTrace> newPidPipeSpans(PipeTrace candidate, List<PipeTrace> existing) {
     if (start > end) continue;
     double separation(double along) =>
         dot(c + (d - c) * ((along - t) / (u - t)) - a, side).abs();
-    if (separation(start) > 3.0 || separation(end) > 3.0) continue;
+    final first = separation(start), last = separation(end);
+    if (first > 3 || last > 3) {
+      // Sloped fits can follow opposite edges of one wide stroke. Only
+      // suppress them if the paper between them is inked as well.
+      if (fadedRaster == null || line.ink == TraceInk.manual ||
+          math.max(first, last) > 5 || end - start < 12) {
+        continue;
+      }
+      bool sameBand(double along) {
+        final near = a + axis * along;
+        final far = c + (d - c) * ((along - t) / (u - t));
+        final across = dot(far - near, side);
+        final mid = (near + far) * .5;
+        int? light(Offset p) {
+          final x = p.dx.round(), y = p.dy.round();
+          if (!fadedRaster.isBoundsSafe(x, y)) return null;
+          return fadedRaster.getPixel(x, y).g.toInt();
+        }
+        final left = light(mid - side * 6), right = light(mid + side * 6);
+        if (left == null || right == null) return false;
+        final paper = math.min(left, right);
+        final extent = (across.abs() / 2).floor();
+        for (var i = -extent; i <= extent; i++) {
+          if ((light(mid + side * i.toDouble()) ?? 255) > paper - 7) return false;
+        }
+        return true;
+      }
+      if (![.2, .5, .8].every((f) => sameBand(start + (end - start) * f))) continue;
+    }
     covered.add((start, end));
   }
   if (covered.isEmpty) return [candidate];

@@ -163,8 +163,7 @@ PidDrawing readPidDrawing(Uint8List bytes) {
   for (final line in candidates) {
     final horizontal = (line.x2 - line.x1).abs() > (line.y2 - line.y1).abs();
     bool covered(PipeTrace other) {
-      if (other.ink != line.ink ||
-          horizontal != ((other.x2 - other.x1).abs() > (other.y2 - other.y1).abs())) {
+      if (horizontal != ((other.x2 - other.x1).abs() > (other.y2 - other.y1).abs())) {
         return false;
       }
       final a = horizontal ? line.x1 : line.y1, b = horizontal ? line.x2 : line.y2;
@@ -172,10 +171,25 @@ PidDrawing readPidDrawing(Uint8List bytes) {
       final lo = math.max(a, c), hi = math.min(b, d);
       if (hi - lo < (b - a) * .55) return false;
       final mid = (lo + hi) / 2;
-      double cross(PipeTrace t) => horizontal
-          ? t.y1 + (mid - t.x1) * (t.y2 - t.y1) / (t.x2 - t.x1)
-          : t.x1 + (mid - t.y1) * (t.x2 - t.x1) / (t.y2 - t.y1);
-      return (cross(line) - cross(other)).abs() < 6;
+      double cross(PipeTrace t, double at) => horizontal
+          ? t.y1 + (at - t.x1) * (t.y2 - t.y1) / (t.x2 - t.x1)
+          : t.x1 + (at - t.y1) * (t.x2 - t.x1) / (t.y2 - t.y1);
+      if (other.ink == line.ink) {
+        return (cross(line, mid) - cross(other, mid)).abs() < 6;
+      }
+      // JPEG chroma bleed can produce a second ochre rim on red ink.
+      // Only suppress it if the two strokes share ink with no paper gap.
+      if ((cross(line, mid) - cross(other, mid)).abs() > 3) return false;
+      for (final f in [.2, .5, .8]) {
+        final x = (lo + (hi - lo) * f).round();
+        final y1 = cross(line, x.toDouble()).round();
+        final y2 = cross(other, x.toDouble()).round();
+        if ((y1 - y2).abs() > 3) return false;
+        for (int y = math.min(y1,y2); y <= math.max(y1,y2); y++) {
+          if (mask[horizontal ? y * w + x : x * w + y] == 0) return false;
+        }
+      }
+      return true;
     }
 
     if (!kept.any(covered)) kept.add(line);
