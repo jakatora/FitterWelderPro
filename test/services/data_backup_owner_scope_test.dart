@@ -479,6 +479,9 @@ void main() {
     final originalDraft = await IsoScanDao().readNumbers(scan.projectRef);
     const marks = {'group': ['FW-017', null, 'W-018']};
     await IsoScanDao().saveNumbers(originalDraft, marks);
+    const corrections = '{"version":1,"pipe":["114.3","3.05","2,5","SS"]}';
+    final cutVersion = await IsoScanDao().saveCuts(
+        await IsoScanDao().readCuts(scan.projectRef), corrections);
     // This file only appears *after* export. A restored project may never
     // adopt another account's later photo with the same name.
     await IsoScanDao().insert(IsoScanRecord(
@@ -568,6 +571,12 @@ void main() {
     expect(readings.last.imagePath, isNull);
     expect(imported.id, isNot(scan.id));
     expect(copy.scanRef, imported.projectRef);
+    final edits = await scans.readCuts(imported.projectRef);
+    expect(edits.inputs, corrections);
+    await expectLater(scans.saveCuts(cutVersion, null),
+        throwsA(isA<ScanCutsChanged>()));
+    await scans.saveCuts(edits, null);
+    expect((await scans.readCuts(imported.projectRef)).inputs, isNull);
     final draft = await scans.readNumbers(imported.projectRef);
     expect(draft.choices, marks);
     await scans.saveNumbers(draft, {});

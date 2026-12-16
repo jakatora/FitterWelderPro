@@ -348,6 +348,7 @@ const Map<String, List<String>> _expectedSchema = <String, List<String>>{
     'image_path',
     'envelope_json',
     'weld_numbers',
+    'cut_review',
     'created_at',
   ],
   // v21: rejestr uprawnień spawacza (ISO 9606-1 / ASME IX WPQ). Dotąd jeden
@@ -1887,6 +1888,22 @@ CREATE TABLE component_library (
     // Ponowne przejście kroku nic nie psuje.
     await AppDatabase.migrate(db, 27, AppDatabase.schemaVersion);
     expect(await db.query('weld_journal'), hasLength(2));
+  });
+
+  test('v42 retains the exact reading and weld decisions without inventing cuts', () async {
+    final db = await migrateFrom(42, (legacy) async {
+      await AppDatabase.createSchema(legacy);
+      await legacy.execute('ALTER TABLE iso_scans DROP COLUMN cut_review');
+      await legacy.insert('iso_scans', {
+        'id': 'cuts-v42', 'created_at': 7,
+        'envelope_json': '{"raw":"W-7"}', 'weld_numbers': '{"version":1}',
+      });
+    });
+    addTearDown(db.close);
+    final row = (await db.query('iso_scans')).single;
+    expect(row['envelope_json'], '{"raw":"W-7"}');
+    expect(row['weld_numbers'], '{"version":1}');
+    expect(row, containsPair('cut_review', null));
   });
 
   test('v41 preserves the scan and starts with no weld decisions', () async {

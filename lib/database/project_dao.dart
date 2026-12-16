@@ -102,11 +102,16 @@ class ProjectDao {
   Future<void> insertWithSegments(Project p, List<Map<String, Object?>> segments,
       {({IsoDrawingRecord drawing, String batch})? sketch,
       ScanNumberDraft? numberDraft,
+      ScanCutDraft? cutDraft,
       ({WeldJournalDao dao, WeldJournalImport plan, String stamp})? journal}) async {
     final (owner, db) = await _projects.ownerAndDb();
     await db.transaction((txn) async {
       owner.requireCurrent();
       await _owned.refuseForeign(txn, p.id, owner);
+      if (cutDraft != null) {
+        if (p.scanRef != cutDraft.ref) throw const ScanCutsChanged();
+        await cutDraft.check(txn, owner);
+      }
       if (journal != null && numberDraft != null) {
         if (p.scanRef != numberDraft.ref) throw const ScanNumbersChanged();
         await numberDraft.check(txn, owner);

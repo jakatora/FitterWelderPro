@@ -101,7 +101,8 @@ class AppDatabase {
   // v40: a saved cut list can point back to its exact local ISO reading.
   // v41: journal BR entries distinguish branch OD from header OD.
   // v42: confirmed weld mark corrections, separate from the archived scan.
-  static const int _dbVersion = 42;
+  // v43: resumable fitter corrections, never overwrite the scanned source.
+  static const int _dbVersion = 43;
 
   /// The schema version [get] opens the database at.
   ///
@@ -173,6 +174,7 @@ class AppDatabase {
       await _ensureColumn(connection, 'iso_drawings', 'site_photo_path', 'TEXT');
       await _ensureColumn(connection, 'projects', 'scan_ref', 'TEXT');
       await _ensureColumn(connection, 'iso_scans', 'weld_numbers', 'TEXT');
+      await _ensureColumn(connection, 'iso_scans', 'cut_review', 'TEXT');
       await connection.transaction((txn) => _ensureJournalOwners(txn));
       await _ensureColumn(connection, 'welder_certificates', 'owner_scope',
           "TEXT NOT NULL DEFAULT 'guest'");
@@ -601,6 +603,10 @@ CREATE TABLE IF NOT EXISTS projects (
 
     if (oldVersion < 41) {
       await _ensureColumn(db, 'weld_journal', 'header_od', 'TEXT');
+    }
+
+    if (oldVersion < 43) {
+      await _ensureColumn(db, 'iso_scans', 'cut_review', 'TEXT');
     }
 
     if (oldVersion < 42) {
@@ -1428,6 +1434,7 @@ CREATE TABLE IF NOT EXISTS iso_scans (
   image_path TEXT,
   envelope_json TEXT NOT NULL,
   weld_numbers TEXT,
+  cut_review TEXT,
   created_at INTEGER NOT NULL
 );
 ''');

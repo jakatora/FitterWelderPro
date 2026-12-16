@@ -45,6 +45,7 @@ import '../i18n/app_language.dart';
 import '../models/project.dart';
 import '../services/iso_scanner_ai.dart';
 import '../services/scan_outputs.dart';
+import '../services/scan_cut_edits.dart';
 import '../services/scan_graph.dart' show isOletComponent;
 import '../services/scan_weld_numbers.dart';
 import '../widgets/scan_weld_number_editor.dart';
@@ -123,6 +124,7 @@ class ScanReviewScreen extends StatelessWidget {
   Widget build(BuildContext context) => LocalRecordScope(
         restartOnAccountChange: false,
         builder: (_, session) => _ScanReviewBody(
+          key: ValueKey(scanRef),
           scan: scan, suggestedName: suggestedName, initialDiameterMm: initialDiameterMm,
           initialWallThicknessMm: initialWallThicknessMm, imagePath: imagePath, scanRef: scanRef, session: session,
         ),
@@ -130,7 +132,7 @@ class ScanReviewScreen extends StatelessWidget {
 }
 
 class _ScanReviewBody extends StatefulWidget {
-  const _ScanReviewBody({required this.scan, required this.session, this.suggestedName,
+  const _ScanReviewBody({super.key, required this.scan, required this.session, this.suggestedName,
       this.initialDiameterMm, this.initialWallThicknessMm, this.imagePath, this.scanRef});
   final String? scanRef;
   final AiScanResult scan;
@@ -145,6 +147,8 @@ class _ScanReviewBody extends StatefulWidget {
 }
 
 enum _Marks { empty, reading, restored, saving, saved, reset, invalid, conflict, failedRead, failedSave, unavailable }
+
+enum _CutStatus { empty, reading, restored, saving, saved, invalid, conflict, failedRead, failedSave }
 
 enum _CutView { all, pending, excluded }
 
@@ -252,6 +256,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       wallThicknessMm: widget.initialWallThicknessMm,
     );
 
+    _initialPipe = first.project;
     final suggested = widget.suggestedName?.trim();
     _nameCtrl = TextEditingController(
       text: (suggested != null && suggested.isNotEmpty)
@@ -273,9 +278,169 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     ));
 
     _recompute();
-    if (widget.scanRef != null && _numbers.groups.isNotEmpty) {
-      _loadNumbers();
+    _original = _scan;
+    _defaults = _cutInputs().encode(_original);
+    if (widget.scanRef != null) _loadCuts();
+  }
+
+  late final ScanProjectDraft _initialPipe;
+  late final AiScanResult _original;
+  late final String _defaults;
+  ScanCutDraft? _cutDraft;
+  _CutStatus _cutState = _CutStatus.empty;
+  bool get _cutsBlocked => switch (_cutState) {
+    _CutStatus.empty || _CutStatus.saved || _CutStatus.restored => false,
+    _ => true,
+  };
+
+  ScanCutEdits _cutInputs() => ScanCutEdits(
+    scan: _scan, diameter: _diaCtrl.text, wall: _wallCtrl.text, gap: _gapCtrl.text,
+    material: _materialGroup, dn: _segDn, thickness: _segWall, takeouts: _takeouts,
+    spools: _segSpool, weldSpools: _weldSpool, weldSizes: _weldSize,
+    headers: _weldHeader, stops: _refChoice,
+  );
+
+  void _restoreInputs(String encoded) {
+    final edits = ScanCutEdits.decode(encoded, _original,
+        validFitting: (type, valve) => _kScanTypeChoices.any((c) =>
+            c.type == type && c.valveType == valve));
+    _scan = edits.scan;
+    _diaCtrl.text = edits.diameter;
+    _wallCtrl.text = edits.wall;
+    _gapCtrl.text = edits.gap;
+    _materialGroup = edits.material;
+    _segDn..clear()..addAll(edits.dn);
+    _segWall..clear()..addAll(edits.thickness);
+    _takeouts..clear()..addAll(edits.takeouts);
+    _segSpool..clear()..addAll(edits.spools);
+    _weldSpool..clear()..addAll(edits.weldSpools);
+    _weldSize..clear()..addAll(edits.weldSizes);
+    _weldHeader..clear()..addAll(edits.headers);
+    _refChoice..clear()..addAll(edits.stops);
+    _recompute();
+  }
+
+  Future<void> _loadCuts() async {
+    final session = widget.session;
+    if (!session.isCurrent) return;
+    setState(() => _cutState = _CutStatus.reading);
+    try {
+      final draft = await _archive.readCuts(widget.scanRef!);
+      if (!mounted || !session.isCurrent) return;
+      _cutDraft = draft;
+      try {
+        final data = draft.inputs;
+        _restoreInputs(data ?? _defaults);
+        _cutState = data == null ? _CutStatus.empty : _CutStatus.restored;
+      } catch (_) {
+        _restoreInputs(_defaults);
+        _cutState = _CutStatus.invalid;
+      }
+      setState(() {});
+      if (_numbers.groups.isNotEmpty) await _loadNumbers();
+    } catch (error) {
+      if (!mounted || !session.isCurrent) return;
+      setState(() => _cutState = error is ScanCutsChanged
+          ? _CutStatus.conflict : _CutStatus.failedRead);
     }
+  }
+
+  // Serialise saves against the previous version, coalescing rapid typing.
+  // An accepted edit can finish on leaving the route, never under a new owner.
+  String? _pendingCuts;
+  Future<void> _rememberCuts() async {
+    if (widget.scanRef == null || _cutDraft == null || !widget.session.isCurrent) return;
+    if (_cutState == _CutStatus.conflict || _cutState == _CutStatus.invalid ||
+        _cutState == _CutStatus.failedRead || _cutState == _CutStatus.reading) {
+      return;
+    }
+    final session = widget.session;
+    _pendingCuts = _cutInputs().encode(_original);
+    if (_cutState == _CutStatus.saving) return;
+    setState(() => _cutState = _CutStatus.saving);
+    try {
+      while (_pendingCuts != null) {
+        final data = _pendingCuts!;
+        _pendingCuts = null;
+        _cutDraft = await _archive.saveCuts(_cutDraft!, data == _defaults ? null : data);
+        if (!session.isCurrent) return;
+      }
+      if (mounted) {
+        setState(() => _cutState = _cutDraft!.inputs == null
+            ? _CutStatus.empty : _CutStatus.saved);
+      }
+    } catch (error) {
+      if (!mounted || !session.isCurrent) return;
+      setState(() => _cutState = error is ScanCutsChanged
+          ? _CutStatus.conflict : _CutStatus.failedSave);
+    }
+  }
+
+  Future<void> _resetCuts() async {
+    final draft = _cutDraft;
+    if (draft == null || _saving || _writingMarks || !widget.session.isCurrent) return;
+    final confirm = await showOwnerBoundDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: Text(_tr('Wrócić do odczytu?', 'Return to the original scan?')),
+        content: Text(_tr(
+          'Usuniesz poprawki wymiarów, końców, odjęć, pakietów i przypisań spoin dla tego skanu. Numery spoin i zapisane projekty zostaną bez zmian.',
+          'This clears dimension, fitting, take-out, spool and weld assignments for this scan. Weld numbers and saved projects stay unchanged.')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx,false), child: Text(_tr('Anuluj','Cancel'))),
+          FilledButton(key: const Key('scan-reset-cuts-confirm'), onPressed: () => Navigator.pop(ctx,true),
+              child: Text(_tr('Przywróć odczyt','Restore original'))),
+        ],
+      ),
+    );
+    if (!mounted || !widget.session.isCurrent || confirm != true || draft != _cutDraft) return;
+    final old = _cutState;
+    setState(() => _cutState = _CutStatus.reading);
+    try {
+      await _archive.saveCuts(draft, null);
+      if (mounted && widget.session.isCurrent) await _loadCuts();
+    } catch (error) {
+      if (!mounted || !widget.session.isCurrent) return;
+      setState(() => _cutState = error is ScanCutsChanged ? _CutStatus.conflict : old);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+          _tr('Nie przywrócono odczytu.', 'Could not restore the original.'))));
+    }
+  }
+
+  Widget _draftBanner() {
+    final problem = _cutsBlocked && _cutState != _CutStatus.saving;
+    final ink = _ReviewInk(context);
+    final color = problem ? ink.red : ink.green;
+    final status = switch (_cutState) {
+      _CutStatus.conflict => _tr('Zmieniono ten skan. Otwórz go ponownie z archiwum.',
+          'This scan changed. Reopen it from the archive.'),
+      _CutStatus.invalid => _tr('Nie można odtworzyć poprawek. Możesz wrócić do pierwotnego odczytu.',
+          'Edits could not be read. You can return to the original scan.'),
+      _CutStatus.failedRead => _tr('Nie wczytano poprawek.', 'Could not load edits.'),
+      _CutStatus.failedSave => _tr('Poprawki są tylko na ekranie. Ponów zapis przed wyjściem.',
+          'Edits are only on screen. Retry saving before leaving.'),
+      _CutStatus.restored => _tr('Wczytano Twoje poprawki cięć.', 'Your cut edits are restored.'),
+      _CutStatus.saved => _tr('Poprawki zapisane na urządzeniu.', 'Edits saved on this device.'),
+      _ => _tr('Zapisuję poprawki…','Saving edits…'),
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(children: [
+        Icon(problem ? Icons.error_outline : Icons.save_outlined, color: color, size: 20),
+        const SizedBox(width: 8),
+        Expanded(child: Text(status, style: TextStyle(color: color))),
+        if (_cutState == _CutStatus.failedRead || _cutState == _CutStatus.failedSave)
+          TextButton(key: const Key('scan-retry-cuts'),
+              onPressed: _cutState == _CutStatus.failedRead ? _loadCuts : _rememberCuts,
+              child: Text(_tr('Ponów','Retry')))
+        else if (_cutState != _CutStatus.conflict && _cutState != _CutStatus.invalid)
+          IconButton(key: const Key('scan-reset-cuts'),
+              tooltip: _tr('Przywróć odczyt','Restore original'),
+              onPressed: _cutState == _CutStatus.saving || _writingMarks ? null : _resetCuts,
+              icon: const Icon(Icons.restore)),
+      ]),
+    );
   }
 
   @override
@@ -371,7 +536,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     return null;
   }
 
-  bool get _canSave => !_saving && !_writingMarks && _gapMm != null && _gate.canSaveProject;
+  bool get _canSave => !_saving && !_cutsBlocked && !_writingMarks && _gapMm != null && _gate.canSaveProject;
 
   double get _totalCutMm {
     double sum = 0;
@@ -382,12 +547,14 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     return sum;
   }
 
-  void _apply(void Function() change) {
+  void _apply(void Function() change, {bool remember = true}) {
+    if (!mounted || !widget.session.isCurrent) return;
     final priorPairs = _weldHeader.length;
     setState(() {
       change();
       _recompute();
     });
+    if (remember) _rememberCuts();
     if (_weldHeader.length < priorPairs && _tabs.index != 1) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -512,32 +679,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         final keep = previous.isEmpty ? null : previous.first;
         components = [
           ...components.where((c) => c.id != targetId),
-          AiComponent(
-            id: targetId,
-            type: type,
-            valveType: valveType,
-            supportType: keep?.supportType,
-            label: keep?.label,
-            weldNo: keep?.weldNo,
-            weldType: keep?.weldType,
-            weldNde: keep?.weldNde,
-            weldPwht: keep?.weldPwht,
-            weldPosition: keep?.weldPosition,
-            throatA: keep?.throatA,
-            isField: keep?.isField,
-            instrumentTag: keep?.instrumentTag,
-            confidence: AiConfidence.high,
-            // What the drawing says about the place, not about the old
-            // fitting's own type, stays.
-            sizeLarge: keep?.sizeLarge,
-            sizeSmall: keep?.sizeSmall,
-            rating: keep?.rating,
-            connectedTo: keep?.connectedTo ?? const [],
-            runIds: keep?.runIds ?? const [],
-            branchId: keep?.branchId,
-            bomItem: keep?.bomItem,
-            spoolId: keep?.spoolId,
-          ),
+          correctedScanFitting(targetId, type, valveType, keep),
         ];
       }
 
@@ -716,6 +858,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       if (!mounted || !session.isCurrent) return;
       await projectDao.insertWithSegments(project, rows,
           numberDraft: _numberDraft,
+          cutDraft: _cutDraft,
           journal: journal == null
               ? null
               : (dao: journalDao, plan: journal, stamp: stamp));
@@ -726,6 +869,12 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       if (scroll.hasClients) scroll.jumpTo(0);
       setState(() {
         _saving = false;
+        if (error is ScanCutsChanged) {
+          _cutState = _CutStatus.conflict;
+          _tabs.animateTo(0);
+          if (_cutsScroll.hasClients) _cutsScroll.jumpTo(0);
+          return;
+        }
         if (error is ScanNumbersChanged) {
           _marks = _Marks.conflict;
           _saveError = _tr('Zmieniono numery spoin. Projekt nie został zapisany.',
@@ -1748,6 +1897,27 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
 
   @override
   Widget build(BuildContext context) {
+    if (_cutState == _CutStatus.invalid ||
+        _cutState == _CutStatus.failedRead ||
+        _cutState == _CutStatus.conflict) {
+      // Never show a provisional CUT or accept edits over a stale reading.
+      return Scaffold(
+        appBar: AppBar(title: Text(_tr('Sprawdź skan', 'Review scan'))),
+        body: SafeArea(child: WorkspaceBody(maxWidth: 640, child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            _draftBanner(),
+            if (_cutState == _CutStatus.invalid)
+              Align(alignment: Alignment.centerLeft, child: OutlinedButton.icon(
+                key: const Key('scan-reset-cuts'),
+                onPressed: _resetCuts,
+                icon: const Icon(Icons.restore),
+                label: Text(_tr('Przywróć odczyt', 'Restore original')),
+              )),
+          ],
+        ))),
+      );
+    }
     return AbsorbPointer(
       absorbing: _saving,
       child: Scaffold(
@@ -1781,16 +1951,32 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
             ],
           ),
         ),
-        body: WorkspaceBody(maxWidth: 880, child: TabBarView(
+        body: _cutState == _CutStatus.reading
+            ? const Center(child: CircularProgressIndicator())
+            : WorkspaceBody(maxWidth: 880, child: TabBarView(
           controller: _tabs,
           children: [
             _cutsTab(),
-            _weldsTab(),
-            _bomTab(),
-            _spoolsTab(),
+            if (_gapMm == null)
+              for (int i = 1; i < 4; i++)
+                Center(child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: OutlinedButton.icon(
+                    key: const Key('scan-return-to-gap'),
+                    onPressed: () => _tabs.animateTo(0),
+                    icon: const Icon(Icons.arrow_back),
+                    label: Text(_tr('Uzupełnij szczelinę w Cięciach',
+                        'Enter the weld gap under Cuts')),
+                  ),
+                ))
+            else ...[
+              _weldsTab(),
+              _bomTab(),
+              _spoolsTab(),
+            ],
           ],
         )),
-        bottomNavigationBar: ListenableBuilder(
+        bottomNavigationBar: _cutState == _CutStatus.reading ? null : ListenableBuilder(
           listenable: _tabs,
           builder: (_, __) => _bottomBar(),
         ),
@@ -1824,6 +2010,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         controller: _cutsScroll,
         padding: const EdgeInsets.all(12),
         children: [
+          if (_cutState != _CutStatus.empty) _draftBanner(),
           _gapsCard(),
           if (widget.imagePath != null) _drawingPanel(widget.imagePath!),
           if (warnings.isNotEmpty) _warningsCard(warnings),
@@ -1848,6 +2035,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       controller: _cutsScroll,
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 20),
       children: [
+        // Keep the list position of the active editor while autosaving.
+        if (widget.scanRef != null)
+          _cutState == _CutStatus.empty ? const SizedBox.shrink() : _draftBanner(),
         if (!excluded && widget.imagePath != null) _drawingPanel(widget.imagePath!),
         if (_saveError != null) _errorBanner(_saveError!),
         if (_gate.projectGaps.isNotEmpty) _gapsCard(),
@@ -1882,21 +2072,25 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
             textColor: _ReviewInk(context).amber,
           ),
         if (!filtered || _gate.projectGaps.isNotEmpty || _gapMm == null) _headerCard(),
-        const SizedBox(height: 10),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
-          child: Text(
-            excluded
-                ? _tr('Poza listą cięć (${visible.length})', 'Excluded cuts (${visible.length})')
-                : filtered
-                ? _tr('Do sprawdzenia: ${visible.length} z ${_segments.length}. Filtr nie zmienia zapisu projektu.',
-                    'Reviewing ${visible.length} of ${_segments.length}. The filter does not change what gets saved.')
-                : _tr('Odcinki (${_segments.length})', 'Segments (${_segments.length})'),
-            style: TextStyle(
-                fontSize: 13, fontWeight: FontWeight.w800, color: _ReviewInk(context).secondary),
+        // Blank is an unfinished edit. Never offer the planner's fallback
+        // (zero gap) as a dimension to cut, even after reopening a scan.
+        if (_gapMm != null) ...[
+          const SizedBox(height: 10),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
+            child: Text(
+              excluded
+                  ? _tr('Poza listą cięć (${visible.length})', 'Excluded cuts (${visible.length})')
+                  : filtered
+                  ? _tr('Do sprawdzenia: ${visible.length} z ${_segments.length}. Filtr nie zmienia zapisu projektu.',
+                      'Reviewing ${visible.length} of ${_segments.length}. The filter does not change what gets saved.')
+                  : _tr('Odcinki (${_segments.length})', 'Segments (${_segments.length})'),
+              style: TextStyle(
+                  fontSize: 13, fontWeight: FontWeight.w800, color: _ReviewInk(context).secondary),
+            ),
           ),
-        ),
-        for (final seg in visible) _segmentCard(seg),
+          for (final seg in visible) _segmentCard(seg),
+        ],
         if (excluded && widget.imagePath != null) _drawingPanel(widget.imagePath!),
         if (_segments.isEmpty && _gate.projectGaps.isEmpty)
           Padding(
@@ -2190,6 +2384,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   Widget _headerCard() {
     final draft = _plan.project;
     return Container(
+      key: const ValueKey('scan-pipe-editor'),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: _ReviewInk(context).card,
@@ -2224,13 +2419,16 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                   controller: _diaCtrl,
                   label: _tr('Średnica OD (mm)', 'Diameter OD (mm)'),
                   missing: _diameterMm == null,
-                  source: draft.diameterSource,
+                  source: _diameterMm == _initialPipe.diameterMm
+                      ? _initialPipe.diameterSource : draft.diameterSource,
                 ),
             _numberField(
                   controller: _wallCtrl,
                   label: _tr('Ścianka (mm)', 'Wall (mm)'),
                   missing: _wallThicknessMm == null,
-                  source: draft.wallThicknessSource,
+                  source: _diameterMm == _initialPipe.diameterMm &&
+                          _wallThicknessMm == _initialPipe.wallThicknessMm
+                      ? _initialPipe.wallThicknessSource : draft.wallThicknessSource,
                 ),
           ),
           const SizedBox(height: 12),
@@ -2249,9 +2447,10 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                     'segment builder',
               ),
               helperMaxLines: 6,
+              errorMaxLines: 3,
               errorText: _gapMm == null
-                  ? _tr('wpisz gap (0, jeśli bez szczeliny)',
-                      'enter the gap (0 for none)')
+                  ? _tr('Wpisz 0, jeśli bez szczeliny',
+                      'Enter 0 for no gap')
                   : null,
             ),
           ),
@@ -2325,8 +2524,10 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         ),
         const SizedBox(height: 3),
         Text(
-          switch (source) {
-            ScanValueSource.scan => _tr('z rysunku', 'from the drawing'),
+          switch (missing ? ScanValueSource.none : source) {
+            ScanValueSource.scan => controller == _wallCtrl
+                ? _tr('z tabeli wg DN i szeregu', 'from the DN and schedule table')
+                : _tr('z tabeli wg DN', 'from the DN table'),
             ScanValueSource.caller => _tr('Twoja wartość', 'your value'),
             ScanValueSource.none => _tr('nie odczytano', 'not read'),
           },
@@ -2725,14 +2926,14 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         _apply(() {
           _numberChoices = {};
           _marks = _Marks.invalid;
-        });
+        }, remember: false);
         return;
       }
       _apply(() {
         _numberChoices = restored;
         _marks = restored.isEmpty ? _Marks.empty : _Marks.restored;
         _saveError = null;
-      });
+      }, remember: false);
     } catch (error) {
       if (!mounted || !widget.session.isCurrent) return;
       setState(() => _marks = error is ScanNumbersChanged
@@ -2824,7 +3025,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       } else {
         _numberChoices = {..._numberChoices, group.id: result};
       }
-    });
+    }, remember: false);
     await _storeNumbers();
   }
 
@@ -3277,7 +3478,16 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     final blockedCuts = _gate.blocked.length;
     final String status;
     final Color statusColor;
-    if (_requiresRescan) {
+    if (_cutsBlocked) {
+      status = _cutState == _CutStatus.saving || _cutState == _CutStatus.reading
+          ? _tr('Proszę czekać…', 'Please wait…')
+          : _tr('Sprawdź poprawki w Cięciach', 'Check edits under Cuts');
+      statusColor = _cutState == _CutStatus.failedSave
+          ? _ReviewInk(context).red : _ReviewInk(context).secondary;
+    } else if (_gapMm == null) {
+      status = _tr('Wpisz szczelinę na spoinę', 'Enter the gap per weld');
+      statusColor = _ReviewInk(context).red;
+    } else if (_requiresRescan) {
       status = _tr('Potrzebny nowy skan', 'New scan required');
       statusColor = _ReviewInk(context).red;
     } else if (projectBlocked > 0) {
@@ -3308,8 +3518,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          '${_tr('Suma CUT', 'Total CUT')}: '
-          '${_totalCutMm.toStringAsFixed(1)} mm',
+          _gapMm == null
+              ? _tr('Brak wyniku CUT', 'CUT unavailable')
+              : '${_tr('Suma CUT', 'Total CUT')}: ${_totalCutMm.toStringAsFixed(1)} mm',
           style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w900,

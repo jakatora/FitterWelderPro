@@ -9,7 +9,7 @@
 /// backup archive carries (`data_backup.dart`, `kPhotoPathColumns`).
 ///
 /// Confirmed duplicate weld decisions live alongside the original envelope.
-/// The project holds the other corrections from the review screen.
+/// Cut review inputs are separate from both weld numbers and saved projects.
 library;
 
 import 'dart:convert';
@@ -91,6 +91,54 @@ class IsoScanRecord {
         envelopeJson: (r['envelope_json'] as String?) ?? '',
         createdAt: (r['created_at'] as num?)?.toInt() ?? 0,
       );
+}
+
+class ScanCutsChanged implements Exception {
+  const ScanCutsChanged();
+}
+
+/// One version of the review attached to a particular owner's raw scan.
+/// A ZIP restore can remap the local row id, but cannot change the reading.
+class ScanCutDraft {
+  final String ref;
+  final String _profile;
+  final String? _stored;
+
+  const ScanCutDraft._(this.ref, this._profile, this._stored);
+
+  String? get inputs {
+    if (_stored == null) return null;
+    if (jsonDecode(_stored) case [String stamp, String data]
+        when stamp == _digest(data)) {
+      return data;
+    }
+    throw const FormatException('Mismatched cut review');
+  }
+
+  String _digest(String data) => sha256.convert(utf8.encode(jsonEncode(
+      [ScanNumberDraft.sheetFor(ref), data]))).toString();
+
+  static Future<ScanCutDraft> _read(
+      DatabaseExecutor db, LocalRecordOwner owner, String ref) async {
+    owner.requireCurrent();
+    if (jsonDecode(ref) case [String id, int created, String _]) {
+      final rows = await db.query(IsoScanDao.table,
+          columns: ['id','created_at','envelope_json','cut_review'],
+          where: 'owner_scope = ? AND id = ? AND created_at = ?',
+          whereArgs: [owner.key, id, created]);
+      owner.requireCurrent();
+      if (rows.isNotEmpty && IsoScanRecord.fromRow(rows.single).projectRef == ref) {
+        return ScanCutDraft._(ref, owner.key, rows.single['cut_review'] as String?);
+      }
+    }
+    throw const ScanCutsChanged();
+  }
+
+  Future<void> check(DatabaseExecutor db, LocalRecordOwner owner) async {
+    if (_profile != owner.key || (await _read(db, owner, ref))._stored != _stored) {
+      throw const ScanCutsChanged();
+    }
+  }
 }
 
 class ScanNumbersChanged implements Exception {
@@ -203,6 +251,25 @@ class IsoScanDao {
       if (record.projectRef == ref) return record;
     }
     return null;
+  }
+
+  Future<ScanCutDraft> readCuts(String ref) async {
+    final (owner, db) = await _owned.ownerAndDb();
+    return ScanCutDraft._read(db, owner, ref);
+  }
+
+  Future<ScanCutDraft> saveCuts(ScanCutDraft expected, String? inputs) async {
+    final stored = inputs == null ? null : jsonEncode([expected._digest(inputs), inputs]);
+    final (owner, db) = await _owned.ownerAndDb();
+    return db.transaction((txn) async {
+      await expected.check(txn, owner);
+      final id = (jsonDecode(expected.ref) as List).first as String;
+      final count = await txn.update(table, {'cut_review': stored},
+          where: _owned.where('id = ?'), whereArgs: [owner.key, id]);
+      owner.requireCurrent();
+      if (count != 1) throw const ScanCutsChanged();
+      return ScanCutDraft._(expected.ref, owner.key, stored);
+    });
   }
 
   Future<ScanNumberDraft> readNumbers(String ref) async {
