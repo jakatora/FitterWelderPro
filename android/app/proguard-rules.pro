@@ -53,6 +53,12 @@
 # z manifestu wtyczki po nazwie klasy.
 -keep class io.flutter.plugins.imagepicker.** { *; }
 
+# ML Kit and Firebase instantiate manifest registrars by reflection.
+# Keeping class names alone loses the public constructors in R8 full mode.
+-keep class * implements com.google.firebase.components.ComponentRegistrar {
+    public <init>();
+}
+
 # Kotlin metadata (bez tego niektore biblioteki gubia informacje o typach).
 -keep class kotlin.Metadata { *; }
 -dontwarn kotlin.**

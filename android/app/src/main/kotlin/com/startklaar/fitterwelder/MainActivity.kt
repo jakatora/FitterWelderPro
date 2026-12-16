@@ -41,26 +41,62 @@ class MainActivity : FlutterActivity() {
                 val bytes = call.arguments as? ByteArray
                 if (call.method != "read" || bytes == null) { result.notImplemented(); return@setMethodCallHandler }
                 Thread {
-                    val reader = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-                    try {
-                        val source = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                        var best = -1
-                        var output: Map<String,Any> = emptyMap()
-                        for (q in listOf(0,3,1,2)) {
-                            val rotated = if(q==0) source else Bitmap.createBitmap(source,0,0,source.width,source.height,Matrix().apply { postRotate(90f*q) },true)
-                            val lines = Tasks.await(reader.process(InputImage.fromBitmap(rotated,0))).textBlocks.flatMap { it.lines }
-                            val score = lines.sumOf { line -> if (Regex("DN *[0-9]|[A-Z]+[0-9]+-").containsMatchIn(line.text)) 5L else if(line.text.length>2) 1L else 0L }.toInt()
-                            if(score>best){
-                                best=score
-                                output=mapOf("turns" to q, "notes" to lines.mapNotNull { line -> line.boundingBox?.let { b -> mapOf("text" to line.text,"box" to listOf(b.left,b.top,b.right,b.bottom)) } })
-                            }
-                            if(rotated!==source) rotated.recycle()
-                        }
-                        source.recycle()
-                        runOnUiThread { result.success(output) }
-                    } catch (e:Exception) { runOnUiThread { result.error("OCR",e.message,null) } }
-                    finally { reader.close() }
+                    val output = try {
+                        recognizeDrawing(bytes)
+                    } catch (e: Exception) {
+                        // Let the reader keep the sheet available for manual review
+                        // even when the native recognition client cannot initialize.
+                        runOnUiThread { result.error("OCR", e.javaClass.simpleName, null) }
+                        return@Thread
+                    }
+                    runOnUiThread { result.success(output) }
                 }.start()
             }
+    }
+
+    private fun recognizeDrawing(bytes: ByteArray): Map<String, Any> {
+        val reader = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        try {
+            val source = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                ?: throw IllegalArgumentException("Invalid drawing")
+            try {
+                var best = -1
+                var output: Map<String, Any> = emptyMap()
+                val pipeLabel = Regex("DN *[0-9]|[A-Z]+[0-9]+-")
+                for (q in listOf(0, 3, 1, 2)) {
+                    val rotated = if (q == 0) source else Bitmap.createBitmap(
+                        source, 0, 0, source.width, source.height,
+                        Matrix().apply { postRotate(90f * q) }, true
+                    )
+                    try {
+                        val input = InputImage.fromBitmap(rotated, 0)
+                        val lines = Tasks.await(reader.process(input)).textBlocks.flatMap { it.lines }
+                        val score = lines.sumOf { line ->
+                            when {
+                                pipeLabel.containsMatchIn(line.text) -> 5L
+                                line.text.length > 2 -> 1L
+                                else -> 0L
+                            }
+                        }.toInt()
+                        if (score > best) {
+                            best = score
+                            val notes = lines.mapNotNull { line ->
+                                line.boundingBox?.let { b ->
+                                    mapOf("text" to line.text, "box" to listOf(b.left, b.top, b.right, b.bottom))
+                                }
+                            }
+                            output = mapOf("turns" to q, "notes" to notes)
+                        }
+                    } finally {
+                        if (rotated !== source) rotated.recycle()
+                    }
+                }
+                return output
+            } finally {
+                source.recycle()
+            }
+        } finally {
+            reader.close()
+        }
     }
 }
