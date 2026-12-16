@@ -1,21 +1,124 @@
 part of 'pid_project.dart';
 
+/// JPEG can lose a few levels of chroma under a black arrow. Reconstruct
+/// only a single printed stroke, before applying labels or linking routes.
+/// Never carry flow, metadata or user edits across a pair of line ends.
+void _recoverPrintedShaft(img.Image page, _RasterTables tables,
+    List<PipeTrace> lines, List<Rect> blocked) {
+  bool raw(PipeTrace p) =>
+      (p.ink == TraceInk.ochre || p.ink == TraceInk.red) &&
+      identical(p.info, const PidInfo()) && p.length >= 24;
+
+  final starts = <PipeTrace, PipeTrace>{};
+  final ends = <PipeTrace>{};
+  for (final a in lines.where(raw)) {
+    final vertical = (a.y2 - a.y1).abs() > (a.x2 - a.x1).abs();
+    final tip = Offset(a.x2, a.y2);
+    final axis = (tip - Offset(a.x1, a.y1)) / a.length;
+    final side = Offset(-axis.dy, axis.dx);
+    double dot(Offset u, Offset v) => u.dx * v.dx + u.dy * v.dy;
+    for (final b in lines) {
+      if (a == b || a.ink != b.ink || !raw(b)) continue;
+      final root = Offset(b.x1, b.y1);
+      final gap = root - tip;
+      final along = dot(gap, axis);
+      if (along < 5 || along > 36 || dot(gap, side).abs() > 1.4) continue;
+      final second = (Offset(b.x2, b.y2) - root) / b.length;
+      if (dot(axis, second) < .999) continue;
+      final area = Rect.fromPoints(tip, root).inflate(8);
+      if (blocked.any(area.overlaps) ||
+          lines.any((p) => p != a && p != b &&
+              Rect.fromPoints(Offset(p.x1, p.y1), Offset(p.x2, p.y2))
+                  .inflate(1).overlaps(area))) {
+        continue;
+      }
+
+      // Check every cross section including the tip. Require a darker
+      // centre and clean paper on BOTH sides, even if the colour vanishes.
+      bool continuous() {
+        final steps = (vertical ? gap.dy : gap.dx).abs().round();
+        for (var i = 0; i <= steps; i++) {
+          final p = Offset.lerp(tip, root, i / steps)!;
+          final x = p.dx.round(), y = p.dy.round();
+          if (tables.at(p.dx, p.dy) || x < 14 || x >= page.width - 14 ||
+              y < 14 || y >= page.height - 14) {
+            return false;
+          }
+          img.Pixel pixel(int offset) =>
+              page.getPixel(vertical ? x + offset : x, vertical ? y : y + offset);
+          final centre = pixel(0), left = pixel(-13), right = pixel(13);
+          if (centre.aNormalized < .7 || left.aNormalized < .7 ||
+              right.aNormalized < .7 ||
+              math.min(left.g, right.g) - centre.g < 9 ||
+              (left.g - right.g).abs() > 25) {
+            return false;
+          }
+        }
+        return true;
+      }
+
+      if (!continuous()) continue;
+      final probe = PipeTrace(tip.dx, tip.dy, root.dx, root.dy, a.ink);
+      final arrow = printedPipeArrowOnRaster(page, probe, const []);
+      if (arrow == null || !area.contains(arrow.evidence!.center)) continue;
+      starts[a] = b;
+      ends.add(b);
+    }
+  }
+  if (starts.isEmpty) return;
+  for (final MapEntry(key: a, value: b) in starts.entries) {
+    if (ends.contains(a) || starts.containsKey(b)) continue;
+    lines[lines.indexOf(a)] = PipeTrace(a.x1, a.y1, b.x2, b.y2, a.ink);
+    lines.remove(b);
+  }
+}
+
 /// One continuous weak stroke can extend a clipped colour reading by a few
 /// pixels. Do not list that sliver as another pipe. Never bridge two runs.
-bool _extendFadedEnd(PipeTrace whole, PipeTrace tail, List<PipeTrace> parts) {
+bool _extendFadedEnd(PipeTrace whole, PipeTrace tail, List<PipeTrace> parts, img.Image page) {
   final a = Offset(whole.x1, whole.y1), b = Offset(whole.x2, whole.y2);
   final left = (Offset(tail.x1, tail.y1) - a).distance < .5;
   if (!left && (Offset(tail.x2, tail.y2) - b).distance >= .5) return false;
   final joint = left ? Offset(tail.x2, tail.y2) : Offset(tail.x1, tail.y1);
   final matches = parts.indexed.where((pair) {
     final t = pair.$2;
-    if (t.ink != whole.ink || t.info.kind != PidKind.pipe ||
+    if (t.info.kind != PidKind.pipe ||
         t.info.source != PidSource.candidate || t.length < 14) {
       return false;
     }
     final start = Offset(t.x1, t.y1), end = Offset(t.x2, t.y2);
-    return ((left ? start : end) - joint).distance <= 2 &&
-        pointDistance(left ? b : a, t) <= 2;
+    if (t.ink == whole.ink) {
+      return ((left ? start : end) - joint).distance <= 2 &&
+          pointDistance(left ? b : a, t) <= 2;
+    }
+    // The two detectors use different red/ochre thresholds. Accept a
+    // short extension only on a long shared centreline, never across a
+    // colour transition between two end-to-end runs.
+    if (!const {TraceInk.red, TraceInk.ochre}.contains(t.ink) ||
+        whole.length - tail.length < 30 ||
+        ((left ? start : end) - joint).distance > 2.1 ||
+        pointDistance(left ? b : a, t) > 2.1) {
+      return false;
+    }
+    // Never swallow a parallel trace across white paper. Sample the full
+    // width of the shared stroke, not just its edges.
+    final corner = left ? start : end;
+    final inward = ((left ? end : start) - corner) / t.length;
+    final normal = Offset(-inward.dy, inward.dx);
+    for (final distance in [0.0, 4.0, 9.0, 15.0]) {
+      final near = corner + inward * distance;
+      final far = joint + (left ? b - a : a - b) * (distance / whole.length);
+      final mid = (near + far) * .5;
+      int? green(Offset p) {
+        final x = p.dx.round(), y = p.dy.round();
+        return page.isBoundsSafe(x, y) ? page.getPixel(x, y).g.toInt() : null;
+      }
+      final paper = math.min(green(mid - normal * 5) ?? 0, green(mid + normal * 5) ?? 0);
+      for (final p in [near, mid, far]) {
+        if ((green(p) ?? 255) > paper - 7) return false;
+      }
+    }
+    return true;
   });
   final match = matches.singleOrNull;
   if (match == null) return false;

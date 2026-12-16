@@ -199,6 +199,16 @@ List<PipeTrace> interpretDrawing(PidDrawing d, List<PidNote> observations, {List
   final exchangers=printedPlateExchangers(raster).where((e)=>
       !tables.at(e.frame.center.dx,e.frame.center.dy) && !inPidTable(e.frame,raster)).toList();
   final confirmed=[for(final line in d.traces) ...tables.outside(line)];
+  if (!d.requireLineEvidence) {
+    _recoverPrintedShaft(raster, tables, confirmed, [
+      for (final s in symbols) s.info.evidence!,
+      for (final e in exchangers) e.frame,
+      // OCR sometimes reads a printed tip as a lone V. Only the
+      // independent raster check below can establish an arrow.
+      for (final n in notes)
+        if (!const {'V', 'v', '<', '>', '^'}.contains(n.text.trim())) n.box,
+    ]);
+  }
   for(final anchored in _valvePortRuns(raster,symbols,tables,exchangers:exchangers)){
     confirmed.addAll(newPidPipeSpans(anchored, confirmed, fadedRaster: raster));
   }
@@ -601,7 +611,7 @@ List<PipeTrace> interpretDrawing(PidDrawing d, List<PidNote> observations, {List
     for (final faint in _fadedProcessRuns(raster, tables, bodies)) {
       final extra = newPidPipeSpans(faint, traces, fadedRaster: raster);
       if (extra.length == 1 && extra.single.length < 12 &&
-          _extendFadedEnd(faint, extra.single, traces)) {
+          _extendFadedEnd(faint, extra.single, traces, raster)) {
         continue;
       }
       traces.addAll(extra);

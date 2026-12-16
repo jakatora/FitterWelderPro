@@ -13,6 +13,7 @@ import 'package:sqflite/sqflite.dart';
 import 'pid_info.dart';
 import 'pid_photo_registration.dart';
 import 'pid_pipe_flow_mark.dart';
+import 'pid_printed_arrow.dart' show printedPipeArrowOnRaster;
 import 'pid_catalog.dart';
 import 'pid_exchanger_outline.dart';
 import 'pid_engineering_data.dart';

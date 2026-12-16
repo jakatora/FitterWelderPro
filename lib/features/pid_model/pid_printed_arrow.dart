@@ -32,7 +32,16 @@ PidPipeFlowMark? _read(_Reading job) {
     final s=1600/math.max(page.width,page.height);
     page=img.copyResize(page,width:(page.width*s).round(),height:(page.height*s).round(),interpolation:img.Interpolation.average);
   }
-  final sx=page.width/job.width,sy=page.height/job.height;
+  return printedPipeArrowOnRaster(page, t, job.bodies,
+      scaleX: page.width/job.width, scaleY: page.height/job.height);
+}
+
+/// Also used to check a short stretch of ink in an already decoded preview.
+/// A reading is always a suggestion, never a saved direction.
+PidPipeFlowMark? printedPipeArrowOnRaster(
+    img.Image page, PipeTrace t, List<Rect> bodies,
+    {double scaleX = 1, double scaleY = 1}) {
+  final sx=scaleX,sy=scaleY;
   final a=Offset(t.x1*sx,t.y1*sy),b=Offset(t.x2*sx,t.y2*sy),len=(b-a).distance;
   if(len<5)return null;
   final axis=(b-a)/len, normal=Offset(-axis.dy,axis.dx);
@@ -59,7 +68,7 @@ PidPipeFlowMark? _read(_Reading job) {
       for(final shift in [-2.0,-1.0,0.0,1.0,2.0]){
         final tip=a+axis*along.toDouble()+n*shift;
         if(tip.dx<15 || tip.dy<15 || tip.dx>=page.width-15 || tip.dy>=page.height-15)continue;
-        if(job.bodies.any((box)=>box.inflate(.6).contains(Offset(tip.dx/sx,tip.dy/sy))))continue;
+        if(bodies.any((box)=>box.inflate(.6).contains(Offset(tip.dx/sx,tip.dy/sy))))continue;
         final shoulder=(light(tip+n*4)+light(tip-n*4))/2;
         if(shoulder-light(tip)<13)continue;
         for(final r in [5.0,7.0,9.0,12.0,15.0]){
@@ -83,7 +92,9 @@ PidPipeFlowMark? _read(_Reading job) {
               }
               if(!supported)break;
               weaker=math.min(weaker,wing/4);
-              for(final f in [1.32,1.6])extension+=math.max(0,contrast(tip+direction*(r*f),perpendicular));
+              for(final f in [1.32,1.6]) {
+                extension+=math.max(0,contrast(tip+direction*(r*f),perpendicular));
+              }
               for(final f in [.5,.75]){
                 opposite+=math.max(0,contrast(tip-direction*(r*f),perpendicular));
                 closed+=math.max(0,contrast(tip-u*r+n*(side*r*slope*f),u));
