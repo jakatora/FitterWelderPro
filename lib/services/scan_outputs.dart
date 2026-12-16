@@ -444,11 +444,20 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
     } else if (comp != null &&
         w.jointType?.trim().toUpperCase() == WeldJointType.branch) {
       final fitting = comp;
-      for (final pipe in segments) {
-        if ((pipe.start.componentId == fitting || pipe.end.componentId == fitting ||
-            _mergedAt(pipe, scan, fitting)) && !segs.contains(pipe)) {
-          segs.add(pipe);
-        }
+      final adjacent = [
+        for (final pipe in segments)
+          if (pipe.start.componentId == fitting ||
+              pipe.end.componentId == fitting ||
+              isHeaderAt(pipe, scan, fitting))
+            pipe,
+      ];
+      // A printed BR can outlive a correction that disconnected its outlet.
+      // Do not pair the orphan with the header or substitute another outlet.
+      if (isOletComponent(components[fitting]) &&
+          segs.any((pipe) => !adjacent.contains(pipe))) {
+        segs.clear();
+      } else {
+        segs.addAll(adjacent.where((pipe) => !segs.contains(pipe)));
       }
     } else if (segs.isEmpty && comp != null && w.betweenIds.length == 1) {
       final adjacent = touching(comp);
@@ -541,7 +550,7 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
   // An olet is welded onto its header too (a branch connection).
   for (final c in components.values) {
     if (!isOletComponent(c)) continue;
-    final header = segments.where((s) => _mergedAt(s, scan, c.id));
+    final header = segments.where((s) => isHeaderAt(s, scan, c.id));
     final h = header.singleOrNull;
     final outlet = touching(c.id).singleOrNull;
     final linked = h != null && outlet != null && validBranchPair(outlet, h);
@@ -565,13 +574,19 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
 }
 
 /// Whether merged header [s] was split at olet [oletId] on the drawing.
-bool _mergedAt(PlannedSegment s, AiScanResult scan, String oletId) {
-  for (final part in s.partIds) {
-    for (final raw in scan.segments) {
-      if (raw.id == part && (raw.fromId == oletId || raw.toId == oletId)) {
-        return true;
-      }
+bool isHeaderAt(PlannedSegment s, AiScanResult scan, String oletId) {
+  // A branch can itself carry other outlets. Merely touching this fitting
+  // with one end of a merged pipe does not make that pipe its header.
+  if (s.partIds.length < 2) return false;
+  final spans = s.partIds.toSet();
+  String? first;
+  for (final raw in scan.segments) {
+    if (!spans.contains(raw.id) ||
+        (raw.fromId != oletId && raw.toId != oletId)) {
+      continue;
     }
+    if (first != null && first != raw.id) return true;
+    first = raw.id;
   }
   return false;
 }

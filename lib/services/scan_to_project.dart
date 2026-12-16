@@ -513,9 +513,12 @@ class ScanStops {
 
   /// Label in the picker's vocabulary (`oś-koniec`, `czoło-czoło`…).
   String label({required bool polish}) {
-    final ref = dimRef;
-    if (ref != null) return polish ? ref.labelPl : ref.labelEn;
-    return polish ? 'koniec-koniec' : 'end-end';
+    String side(SideStop stop) => switch (stop) {
+      SideStop.centre => polish ? 'oś' : 'centre',
+      SideStop.face => polish ? 'czoło' : 'face',
+      SideStop.end => polish ? 'koniec' : 'end',
+    };
+    return '${side(start)}-${side(end)}';
   }
 
   @override
@@ -2397,6 +2400,10 @@ ScanStops stopsForDimRef(PlannedSegment segment, DimRef ref) {
   if (a == b) return ScanStops(a, b);
   final start = segment.start;
   final end = segment.end;
+  // A body can only be deducted on the end that actually has it.
+  final directFits = _validStops(start).contains(a) && _validStops(end).contains(b);
+  final reverseFits = _validStops(start).contains(b) && _validStops(end).contains(a);
+  if (directFits != reverseFits) return directFits ? ScanStops(a, b) : ScanStops(b, a);
   int score(SideStop s, SideStop e) =>
       (s == start.proposedStop ? 1 : 0) + (e == end.proposedStop ? 1 : 0);
   final direct = score(a, b);
@@ -2416,22 +2423,24 @@ ScanStops stopsForDimRef(PlannedSegment segment, DimRef ref) {
   return r == null ? ScanStops(a, b) : ScanStops(r.left, r.right);
 }
 
-/// The references the picker offers for [segment], proposal first: every
-/// [DimRef] placed per [stopsForDimRef], plus end–end when both ends have a
-/// body (a spool between two flanges). Duplicates dropped.
-List<ScanStops> referenceOptions(PlannedSegment segment) {
-  final out = <ScanStops>[segment.proposedStops];
-  void add(ScanStops s) {
-    if (!out.contains(s)) out.add(s);
-  }
+List<SideStop> _validStops(ScanEndpoint endpoint) {
+  if (endpoint.isAxial) return const [SideStop.centre, SideStop.face];
+  if (endpoint.isPhysical) return const [SideStop.face, SideStop.end];
+  return const [SideStop.face];
+}
 
-  for (final ref in DimRef.values) {
-    add(stopsForDimRef(segment, ref));
+/// Keep the proposal first. Enumerate both ends separately: the unordered
+/// face/end reference alone loses one of the two ways to measure a spool
+/// between bodies. Never offer a centre on a valve as a zero deduction.
+List<ScanStops> referenceOptions(PlannedSegment segment) {
+  if (!segment.start.isPhysical && !segment.end.isPhysical) {
+    return [segment.proposedStops];
   }
-  if (segment.start.isPhysical && segment.end.isPhysical) {
-    add(const ScanStops(SideStop.end, SideStop.end));
-  }
-  return out;
+  return {
+    segment.proposedStops,
+    for (final start in _validStops(segment.start))
+      for (final end in _validStops(segment.end)) ScanStops(start, end),
+  }.toList();
 }
 
 /// The stop [PrefabEngine] gives each side of [segment] under [stops], with
@@ -2464,6 +2473,9 @@ List<ScanStops> referenceOptions(PlannedSegment segment) {
 /// B16.9 / B16.5 / B16.10 values are whole numbers, which this leaves alone.
 double? _roundOrNull(double? v) =>
     v == null ? null : (v * 10).roundToDouble() / 10;
+
+/// Display the same tenth of a millimetre as the saved endpoint offset.
+String scanDeductionMm(double mm) => _mmText(_roundOrNull(mm)!);
 
 /// Reference the two ends suggest, following normal isometric practice:
 /// each end at its own [ScanEndpoint.proposedStop] — axial fittings at their
@@ -2529,9 +2541,11 @@ String endpointDeductionText(
       return t('wymiar do końca kształtki — nic nie odejmowane',
           'dimension to the fitting end — nothing deducted');
     }
-    final value = t('oś–czoło ${v.toStringAsFixed(0)} mm',
-        'centre–face ${v.toStringAsFixed(0)} mm');
-    final note = e.takeoutNote;
+    final mm = scanDeductionMm(v);
+    final value = t('oś–czoło $mm mm', 'centre–face $mm mm');
+    final note = e.fromFitter
+        ? t('wpisane przez montera', 'entered manually')
+        : e.takeoutNote;
     return note == null ? value : '$value · $note';
   }
   if (e.isPhysical) {
@@ -2541,11 +2555,13 @@ String endpointDeductionText(
         return t('przez korpus — brak długości w tabeli',
             'through the body — no length in the tables');
       }
-      final mm = body.toStringAsFixed(0);
+      final mm = scanDeductionMm(body);
       final value = e.isWeldNeckFlange
           ? t('do przylgi: −Y $mm mm', 'to the sealing face: −Y $mm mm')
           : t('przez korpus: −$mm mm', 'through the body: −$mm mm');
-      final note = e.bodyNote;
+      final note = e.fromFitter
+          ? t('wpisane przez montera', 'entered manually')
+          : e.bodyNote;
       return note == null ? value : '$value · $note';
     }
     return t('wymiar do czoła — nic nie odejmowane',
@@ -3198,9 +3214,9 @@ _AxialTakeout _axialTakeout(
   if (tool == 'olet') {
     return const _AxialTakeout.missing(
       'wysokość oletu zależy od producenta (MSS SP-97 jej nie normuje) — '
-          'wpisz take-out: oś rury głównej → koniec oletu.',
+          'wpisz odległość od osi rury głównej do końca oletu.',
       'the height of an olet is the manufacturer\'s (MSS SP-97 does not '
-          'standardise it) — enter the take-out: header centreline → olet end.',
+          'standardise it) — enter the distance from the header centreline to the end of the olet.',
     );
   }
   if (endType == 'THD') {

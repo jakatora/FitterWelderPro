@@ -44,6 +44,7 @@ import '../i18n/app_language.dart';
 import '../models/project.dart';
 import '../services/iso_scanner_ai.dart';
 import '../services/scan_outputs.dart';
+import '../services/scan_graph.dart' show isOletComponent;
 import '../services/scan_weld_numbers.dart';
 import '../widgets/scan_weld_number_editor.dart';
 import '../services/scan_to_project.dart';
@@ -457,6 +458,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     required bool isStart,
     required String? type,
     required List<PlannedSegment> affected,
+    required bool detachOutlet,
     String? valveType,
   }) {
     _apply(() {
@@ -478,7 +480,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       var components = _scan.components;
 
       if (type != null) {
-        targetId = (existingId != null && existingId.isNotEmpty)
+        targetId = (!detachOutlet && existingId != null && existingId.isNotEmpty)
             ? existingId
             : _newEndId('fix_${ref.segmentId}_${ref.isFrom ? 'a' : 'b'}');
         final previous = components.where((c) => c.id == targetId).toList();
@@ -1298,8 +1300,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         current: _currentFitting(endpoint),
         offerTypedValue: canType,
         typedValueLabel: endpoint.isAxial
-            ? _tr('Wpisz take-out (oś → koniec) ręcznie',
-                'Type the take-out (centre → end)')
+            ? _tr('Wpisz take-out od osi do końca',
+                'Type the take-out from centre to end')
             : _tr('Wpisz długość korpusu ręcznie', 'Type the body length'),
         tr: _tr,
       ),
@@ -1330,9 +1332,53 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     // Opening one end detaches that pipe only. Replacing a shared
     // component changes every connected pipe, including merged headers.
     final id = endpoint.componentId;
+    final header = id == null ? null : _segments.where(
+        (pipe) => pipe != seg && isHeaderAt(pipe, _scan, id)).firstOrNull;
+    final detachOutlet = header != null;
+    if (header != null) {
+      // The outlet belongs to the through pipe. Retyping it in place would
+      // split one approved header into several cuts, with no change to ISO.
+      if (picked.type == 'olet') return;
+      final size = _pairSize(header);
+      final name = _tr(picked.pl, picked.en);
+      final ok = await showOwnerBoundDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+          scrollable: true,
+          title: Text(_tr('Odłączyć króciec?', 'Disconnect branch?')),
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('#${seg.label} · $id / $name',
+                  style: const TextStyle(fontWeight: FontWeight.w800)),
+              const SizedBox(height: 10),
+              Text(_tr('Rura główna #${header.label} pozostanie w całości. Odłączona spoina BR nie trafi do dziennika.',
+                  'Header #${header.label} will stay in one piece. The disconnected BR weld will be skipped in the journal.')),
+              const SizedBox(height: 4),
+              Text(size, style: Theme.of(ctx).textTheme.bodySmall),
+              const SizedBox(height: 10),
+              Text(_tr('Jeśli zmieniasz element po drugiej stronie króćca, anuluj i wybierz drugi koniec.',
+                  'To change the fitting on the opposite side of the branch, cancel and select its other end.')),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false),
+                child: Text(_tr('Anuluj', 'Cancel'))),
+            FilledButton(
+              key: const Key('scan-confirm-detach'),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(_tr('Odłącz króciec', 'Disconnect branch')),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || !widget.session.isCurrent || ok != true) return;
+    }
     final affected = <PlannedSegment>[
       seg,
-      if (id != null && id.isNotEmpty && picked.type != null)
+      if (!detachOutlet && id != null && id.isNotEmpty && picked.type != null)
         for (final pipe in _segments)
           if (pipe.sourceId != seg.sourceId &&
               (pipe.start.componentId == id || pipe.end.componentId == id))
@@ -1381,6 +1427,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     _setEndComponent(
       seg,
       affected: affected,
+      detachOutlet: detachOutlet,
       isStart: isStart,
       type: picked.type,
       valveType: picked.valveType,
@@ -1486,91 +1533,90 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   }
 
   Future<void> _editDimRef(PlannedSegment seg) async {
-    // Proposal first (each end at its usual stop — a weld-neck flange to its
-    // sealing face, so its Y comes off), then every other placement.
+    // The proposed reference comes first but is not a confirmed choice.
     final options = <ScanStops, double?>{
       for (final ref in referenceOptions(seg)) ref: cutMmForStops(seg, ref),
     };
-    final current = _refChoice[seg.sourceId] ?? seg.proposedStops;
+    final current = _refChoice[seg.sourceId];
 
     final picked = await showOwnerBoundBottomSheet<ScanStops>(
       context: context,
       backgroundColor: _ReviewInk(context).card,
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-              child: Text(
-                _tr('Jak zmierzono wymiar? — odcinek ${seg.label}',
-                    'How was it measured? — segment ${seg.label}'),
-                style: const TextStyle(
-                    fontSize: 15, fontWeight: FontWeight.w800),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              child: Text(
-                _tr(
-                  'Na końcu odcinka jest element o własnej długości. '
-                      'Ze zdjęcia nie widać, czy wymiar idzie do osi, do '
-                      'czoła czy do końca — przy każdej opcji widzisz, '
-                      'ile wyjdzie cięcie.',
-                  'The segment ends on a component with a body of its own. '
-                      'A photo cannot tell whether the dimension runs to the '
-                      'axis, the face or the end — each option shows the cut '
-                      'it produces.',
-                ),
-                style: TextStyle(fontSize: 12.5, color: _ReviewInk(context).secondary),
-              ),
-            ),
-            for (final ref in options.keys)
-              ListTile(
-                enabled: options[ref] != null,
-                leading: Icon(
-                  ref == current
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_unchecked,
-                  color: options[ref] == null ? _ReviewInk(context).muted : _ReviewInk(context).accent,
-                ),
-                title: Text(
-                  ref.label(polish: context.language != AppLanguage.en),
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: options[ref] == null ? _ReviewInk(context).muted : null,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * .86),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
+                  child: Text(
+                    _tr('Jak zmierzono wymiar? — odcinek ${seg.label}',
+                        'How was it measured? — segment ${seg.label}'),
+                    style: const TextStyle(
+                        fontSize: 15, fontWeight: FontWeight.w800),
                   ),
                 ),
-                subtitle: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _stopsInWords(seg, ref),
-                      style: TextStyle(fontSize: 13, color: _ReviewInk(context).secondary),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                  child: Text(
+                    _tr(
+                      'Sprawdź oba końce linii wymiarowej na rysunku. Wybierz pasujące odjęcia.',
+                      'Check both ends of the dimension line on the drawing. Choose the matching deductions.',
                     ),
-                    Text(
-                      options[ref] == null
-                          ? _tr('nie da się policzyć', 'cannot be computed')
-                          : 'CUT ${options[ref]!.toStringAsFixed(1)} mm',
+                    style: TextStyle(fontSize: 12.5, color: _ReviewInk(context).secondary),
+                  ),
+                ),
+                for (final ref in options.keys)
+                  ListTile(
+                    enabled: options[ref] != null,
+                    leading: Icon(
+                      ref == current
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_unchecked,
+                      color: options[ref] == null ? _ReviewInk(context).muted : _ReviewInk(context).accent,
+                    ),
+                    title: Text(
+                      ref.label(polish: context.language != AppLanguage.en),
                       style: TextStyle(
-                        color: options[ref] == null ? _ReviewInk(context).muted : _ReviewInk(context).green,
                         fontWeight: FontWeight.w700,
+                        color: options[ref] == null ? _ReviewInk(context).muted : null,
                       ),
                     ),
-                  ],
-                ),
-                onTap: options[ref] == null
-                    ? null
-                    : () => Navigator.pop(ctx, ref),
-              ),
-            const SizedBox(height: 8),
-          ],
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _stopsInWords(seg, ref),
+                          style: TextStyle(fontSize: 13, color: _ReviewInk(context).secondary),
+                        ),
+                        Text(
+                          options[ref] == null
+                              ? _tr('Sprawdź wymiar i odjęcia', 'Check the dimension and deductions')
+                              : 'CUT ${options[ref]!.toStringAsFixed(1)} mm',
+                          style: TextStyle(
+                            color: options[ref] == null ? _ReviewInk(context).muted : _ReviewInk(context).green,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                    onTap: options[ref] == null
+                        ? null
+                        : () => Navigator.pop(ctx, ref),
+                  ),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
         ),
       ),
     );
 
-    if (picked == null) return;
+    if (picked == null || !mounted || !widget.session.isCurrent) return;
     _apply(() => _refChoice[seg.sourceId] = picked);
   }
 
@@ -1805,12 +1851,15 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       if (e.isOpenEnd) return _tr('koniec rury', 'pipe end');
       final what = e.label ?? e.rawType ?? _tr('element', 'component');
       if (e.isAxial) {
+        final deduction = e.takeoutMm == null
+            ? ''
+            : ' (−${scanDeductionMm(e.takeoutMm!)}\u00a0mm)';
         return stop == SideStop.centre
-            ? _tr('$what: do osi', '$what: to the centreline')
+            ? _tr('$what: do osi$deduction', '$what: to the centreline$deduction')
             : _tr('$what: do końca kształtki', '$what: to the fitting end');
       }
       final body = e.bodyLengthMm;
-      final len = body == null ? '' : ' ${_fmt(body)} mm';
+      final len = body == null ? ' ?' : ' ${scanDeductionMm(body)} mm';
       if (e.tool == 'flange') {
         return stop == SideStop.end
             ? _tr('$what: do przylgi (−Y$len)',
@@ -1818,12 +1867,14 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
             : _tr('$what: do spoiny (bez Y)', '$what: to the weld (no Y)');
       }
       return stop == SideStop.end
-          ? _tr('$what: przez korpus (−$len)',
-              '$what: through the body (−$len)')
+          ? body == null
+              ? _tr('$what: brak długości korpusu', '$what: body length missing')
+              : _tr('$what: przez korpus (−${scanDeductionMm(body)}\u00a0mm)',
+                  '$what: through the body (−${scanDeductionMm(body)}\u00a0mm)')
           : _tr('$what: do czoła', '$what: to its face');
     }
 
-    return '${side(seg.start, stops.start)}  →  ${side(seg.end, stops.end)}';
+    return '${side(seg.start, stops.start)}\n${side(seg.end, stops.end)}';
   }
 
   Widget _errorBanner(String message) {
@@ -2280,9 +2331,10 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                   ),
                 ),
             OutlinedButton.icon(
+                  key: ValueKey('scan-measure-${seg.sourceId}'),
                   onPressed: needsRef ? () => _editDimRef(seg) : null,
                   icon: Icon(
-                    needsRef ? Icons.help_outline : Icons.check,
+                    seg.stops == null ? Icons.help_outline : Icons.check,
                     size: 18,
                   ),
                   label: Text(
@@ -2431,6 +2483,10 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       null => '',
     };
     final choice = _currentFitting(e);
+    if (choice?.type == 'olet' && e.rawType != 'olet' &&
+        (raw == null || raw.isEmpty)) {
+      return '${e.rawType}$role';
+    }
     final type = e.valveTypeUnknown
         ? _tr('Zawór · sprawdź typ', 'Valve · check type')
         : choice != null
@@ -2445,6 +2501,10 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
 
   _TypeChoice? _currentFitting(ScanEndpoint end) {
     if (end.valveTypeUnknown) return null;
+    if (end.componentId != null && isOletComponent(_scan.components
+        .where((c) => c.id == end.componentId).firstOrNull)) {
+      return _kScanTypeChoices.firstWhere((choice) => choice.type == 'olet');
+    }
     for (final choice in _kScanTypeChoices) {
       if (choice.valveType != null) {
         if (end.tool == '${choice.valveType}Valve') return choice;
@@ -2688,7 +2748,11 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                   TextSpan(text: '\n${_pairSize(pipe)}'),
                 ])),
               ),
-          if (missingPair)
+          if (missingPair && w.segmentIds.isEmpty && w.componentId != null)
+            Text(_tr('Sprawdź połączenie z ${w.componentId} na rysunku. Brak potwierdzonego połączenia. Spoina nie trafi do dziennika.',
+                'Check the connection to ${w.componentId} on the drawing. No confirmed connection. This weld will be skipped.'),
+                style: TextStyle(color: _ReviewInk(context).amber))
+          else if (missingPair)
             Text(_tr('Brak dwóch pasujących rur. Sprawdź DN i ścianki w Cięciach. Spoina nie trafi do dziennika.',
                 'No matching pipe pair. Check DN and walls in Cuts. This weld will be skipped.'),
                 style: TextStyle(color: _ReviewInk(context).amber))
@@ -3024,7 +3088,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         ),
         child: LayoutBuilder(builder: (context, constraints) {
           final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-          if (constraints.maxWidth < (withJournal ? 365 : 280) * scale) {
+          if (constraints.maxWidth < (withJournal ? 395 : 360) * scale) {
             return Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3034,7 +3098,11 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           return Row(children: [
             Expanded(child: summary),
             const SizedBox(width: 10),
-            button
+            Flexible(child: Align(
+              alignment: AlignmentDirectional.centerEnd,
+              heightFactor: 1,
+              child: button,
+            ))
           ]);
         }),
       ),
