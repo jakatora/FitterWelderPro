@@ -2129,43 +2129,47 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 20),
       children: [
-        // Keep the list position of the active editor while autosaving.
-        if (widget.scanRef != null)
-          _cutState == _CutStatus.empty ? const SizedBox.shrink() : _draftBanner(),
-        if (!excluded && widget.imagePath != null) _drawingPanel(widget.imagePath!),
-        if (_saveError != null) _errorBanner(_saveError!),
-        if (_gate.projectGaps.isNotEmpty) _gapsCard(),
-        if (pending.isNotEmpty && _segments.length > 1)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: OutlinedButton.icon(
-              key: const ValueKey('scan-focus-review'),
-              onPressed: () => setState(() => _view = filtered ? _CutView.all : _CutView.pending),
-              icon: Icon(filtered ? Icons.list_alt : Icons.filter_alt_outlined),
-              label: Text(filtered
-                  ? _tr('Pokaż wszystkie (${_segments.length})', 'Show all (${_segments.length})')
-                  : _tr('Tylko do sprawdzenia (${pending.length})', 'Only cuts to review (${pending.length})')),
+        // Resolving a missing size removes warning cards above the focused
+        // text field. Keep the form and those cards in one sliver child so
+        // Flutter can still locate the caret during that same frame.
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (widget.scanRef != null)
+            _cutState == _CutStatus.empty ? const SizedBox.shrink() : _draftBanner(),
+          if (!excluded && widget.imagePath != null) _drawingPanel(widget.imagePath!),
+          if (_saveError != null) _errorBanner(_saveError!),
+          if (_gate.projectGaps.isNotEmpty) _gapsCard(),
+          if (pending.isNotEmpty && _segments.length > 1)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: OutlinedButton.icon(
+                key: const ValueKey('scan-focus-review'),
+                onPressed: () => setState(() => _view = filtered ? _CutView.all : _CutView.pending),
+                icon: Icon(filtered ? Icons.list_alt : Icons.filter_alt_outlined),
+                label: Text(filtered
+                    ? _tr('Pokaż wszystkie (${_segments.length})', 'Show all (${_segments.length})')
+                    : _tr('Tylko do sprawdzenia (${pending.length})', 'Only cuts to review (${pending.length})')),
+              ),
             ),
-          ),
-        if (!filtered && _gate.blocked.isNotEmpty) _blockedCutsCard(),
-        if (!excluded && warnings.isNotEmpty) _warningsCard(warnings),
-        if (!filtered && glance.isNotEmpty)
-          _issueCard(
-            color: _ReviewInk(context).amber,
-            icon: Icons.visibility_outlined,
-            title: _tr(
-                'Do rzutu oka (${glance.length}) — wymiar odczytany średnio '
-                    'pewnie',
-                'For a glance (${glance.length}) — dimension read with '
-                    'medium confidence'),
-            lines: [
-              for (final s in glance)
-                '${_tr('Odcinek', 'Segment')} ${s.label}: ISO '
-                    '${s.isoExpr?.trim().isNotEmpty == true ? s.isoExpr!.trim() : _fmt(s.isoMm)}',
-            ],
-            textColor: _ReviewInk(context).amber,
-          ),
-        if (!filtered || _gate.projectGaps.isNotEmpty || _gapMm == null) _headerCard(),
+          if (!filtered && _gate.blocked.isNotEmpty) _blockedCutsCard(),
+          if (!excluded && warnings.isNotEmpty) _warningsCard(warnings),
+          if (!filtered && glance.isNotEmpty)
+            _issueCard(
+              color: _ReviewInk(context).amber,
+              icon: Icons.visibility_outlined,
+              title: _tr(
+                  'Do rzutu oka (${glance.length}) — wymiar odczytany średnio '
+                      'pewnie',
+                  'For a glance (${glance.length}) — dimension read with '
+                      'medium confidence'),
+              lines: [
+                for (final s in glance)
+                  '${_tr('Odcinek', 'Segment')} ${s.label}: ISO '
+                      '${s.isoExpr?.trim().isNotEmpty == true ? s.isoExpr!.trim() : _fmt(s.isoMm)}',
+              ],
+              textColor: _ReviewInk(context).amber,
+            ),
+          if (!filtered || _gate.projectGaps.isNotEmpty || _gapMm == null) _headerCard(),
+        ]),
         // Blank is an unfinished edit. Never offer the planner's fallback
         // (zero gap) as a dimension to cut, even after reopening a scan.
         if (_gapMm != null) ...[

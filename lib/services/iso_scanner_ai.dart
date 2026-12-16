@@ -961,8 +961,7 @@ String _tr(String pl, String en) => AppLanguageController.isEnglish ? en : pl;
 //   • HEIC/HEIF/AVIF (serwer odpowiada na nie 415) zamieniamy na JPEG
 //     dekoderem platformy (Android 9+, iOS), a gdy się nie da — prosimy o
 //     zdjęcie w JPEG.
-// Zmniejszanie robi pakiet `image` (czysty Dart, był już w projekcie jako
-// zależność `pdf`) w osobnym izolacie, żeby nie zamrozić ekranu.
+// Dekoder platformy zwraca piksele w docelowym rozmiarze. Kodowanie w izolacie.
 
 /// Dłuższy bok zdjęcia wysyłanego do skanera, w pikselach.
 const int kScanMaxLongSidePx = 2576;
@@ -1038,7 +1037,7 @@ class PreparedScanImage {
 /// Surowe piksele RGBA po dekodowaniu przez platformę.
 typedef RgbaImage = ({Uint8List rgba, int width, int height});
 
-/// Dekoder platformy dla formatów, których pakiet `image` nie zna (HEIC).
+/// Dekoder platformy do skalowania zdjęć oraz odczytu HEIC.
 /// Wstrzykiwany w testach.
 typedef PlatformImageDecoder = Future<RgbaImage> Function(
     Uint8List bytes, int maxLongSide);
@@ -1061,8 +1060,7 @@ Future<PreparedScanImage> prepareScanImage(
       try {
         final raw =
             await (platformDecoder ?? _decodeWithPlatform)(bytes, kScanMaxLongSidePx);
-        final jpeg = await compute(_encodeRgbaAsJpeg, raw);
-        return PreparedScanImage(jpeg, 'image/jpeg', converted: true);
+        return await compute(_encodeScan, (raw, format, false));
       } catch (e) {
         debugPrint('prepareScanImage: HEIC/HEIF nie do przekonwertowania: $e');
         throw IsoScannerAiException(_tr(
@@ -1079,19 +1077,28 @@ Future<PreparedScanImage> prepareScanImage(
     case ScanImageFormat.png:
     case ScanImageFormat.gif:
     case ScanImageFormat.webp:
-      final original = PreparedScanImage(bytes, scanMediaType(format)!);
       final longSide = _longSideOf(bytes);
-      if (longSide == null || longSide <= kScanMaxLongSidePx) return original;
+      final resize = longSide != null && longSide > kScanMaxLongSidePx;
+      if (!resize && bytes.length <= _maxScanPayloadBytes) {
+        return PreparedScanImage(bytes, scanMediaType(format)!);
+      }
       try {
-        return await compute(_downscale, (bytes, format));
-      } catch (e) {
-        // Nie udało się zmniejszyć — wysyłamy oryginał; za duży obraz serwer
-        // odrzuci 413 z czytelnym komunikatem.
-        debugPrint('prepareScanImage: zmniejszanie nie wyszło: $e');
-        return original;
+        // Request the target size at decode time. A 48 MP camera original,
+        // its EXIF rotation and a second scaled copy can exhaust Dart memory.
+        final raw = await (platformDecoder ?? _decodeWithPlatform)(bytes, kScanMaxLongSidePx);
+        return await compute(_encodeScan, (raw, format, resize));
+      } catch (_) {
+        // A failed conversion is not permission to fall back to the full file.
+        throw IsoScannerAiException(_tr(
+          'Nie udało się przygotować zdjęcia. Wybierz mniejszy plik lub przytnij rysunek.',
+          'Could not prepare the photo. Choose a smaller file or crop the drawing.',
+        ), code: 'SCAN_PREPARATION_FAILED');
       }
   }
 }
+
+// The scanner accepts 10,000,000 base64 characters by default.
+const _maxScanPayloadBytes = 7500000;
 
 /// Dłuższy bok z nagłówka obrazu (bez dekodowania pikseli); `null`, gdy
 /// nagłówka nie da się odczytać.
@@ -1105,38 +1112,14 @@ int? _longSideOf(Uint8List bytes) {
   }
 }
 
-/// W izolacie: dekoduje pierwszą klatkę, obraca wg EXIF, zmniejsza dłuższy
-/// bok do [kScanMaxLongSidePx] i koduje — PNG/GIF jako PNG (ostre linie
-/// rysunku), chyba że wyjdzie za duży; resztę jako JPEG.
-PreparedScanImage _downscale((Uint8List, ScanImageFormat) job) {
-  final (bytes, format) = job;
-  final decoded = img.decodeImage(bytes, frame: 0);
-  if (decoded == null) throw StateError('nie udało się zdekodować obrazu');
-  final oriented = img.bakeOrientation(decoded);
-  final landscape = oriented.width >= oriented.height;
-  final resized = img.copyResize(
-    oriented,
-    width: landscape ? kScanMaxLongSidePx : null,
-    height: landscape ? null : kScanMaxLongSidePx,
-    interpolation: img.Interpolation.average,
-  );
-  if (format == ScanImageFormat.png || format == ScanImageFormat.gif) {
-    final png = img.encodePng(resized);
-    if (png.length <= _kMaxPngBytes) {
-      return PreparedScanImage(png, 'image/png',
-          resized: true, converted: format != ScanImageFormat.png);
-    }
+/// Encode only the scaled pixels in an isolate. Keep line art lossless
+/// when it fits, and remove EXIF data from the new representation.
+PreparedScanImage _encodeScan((RgbaImage, ScanImageFormat, bool) job) {
+  final (raw, format, resized) = job;
+  if (raw.width < 1 || raw.height < 1 || raw.width > kScanMaxLongSidePx ||
+      raw.height > kScanMaxLongSidePx || raw.rgba.length != raw.width * raw.height * 4) {
+    throw const FormatException('Invalid scan dimensions');
   }
-  return PreparedScanImage(
-    img.encodeJpg(resized, quality: 88),
-    'image/jpeg',
-    resized: true,
-    converted: format != ScanImageFormat.jpeg,
-  );
-}
-
-/// W izolacie: surowe RGBA z dekodera platformy → JPEG.
-Uint8List _encodeRgbaAsJpeg(RgbaImage raw) {
   final image = img.Image.fromBytes(
     width: raw.width,
     height: raw.height,
@@ -1144,7 +1127,22 @@ Uint8List _encodeRgbaAsJpeg(RgbaImage raw) {
     bytesOffset: raw.rgba.offsetInBytes,
     numChannels: 4,
   );
-  return img.encodeJpg(image, quality: 88);
+  if (format == ScanImageFormat.png || format == ScanImageFormat.gif) {
+    final png = img.encodePng(image);
+    if (png.length <= _kMaxPngBytes) {
+      return PreparedScanImage(png, 'image/png',
+          resized: resized, converted: format != ScanImageFormat.png);
+    }
+  }
+  image.backgroundColor = img.ColorRgb8(255, 255, 255);
+  for (final quality in [88, 78]) {
+    final jpeg = img.encodeJpg(image, quality: quality);
+    if (jpeg.length <= _maxScanPayloadBytes) {
+      return PreparedScanImage(jpeg, 'image/jpeg',
+          resized: resized, converted: format != ScanImageFormat.jpeg);
+    }
+  }
+  throw const FormatException('Scan exceeds upload limit');
 }
 
 /// Dekoder platformy (Skia + systemowe kodeki; HEIF na Androidzie 9+ i iOS),
@@ -1167,7 +1165,7 @@ Future<RgbaImage> _decodeWithPlatform(Uint8List bytes, int maxLongSide) async {
     final frame = await codec.getNextFrame();
     final image = frame.image;
     try {
-      final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final data = await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
       if (data == null) throw StateError('brak pikseli');
       return (
         rgba: data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),

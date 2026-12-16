@@ -121,6 +121,44 @@ void main() {
       expect(w, closeTo(1000 * kScanMaxLongSidePx / 3000, 1));
     });
 
+    test(
+        'a failed large image resize must not forward the original camera file',
+        () async {
+      final jpg = img.encodeJpg(_canvas(3200, 2700));
+      var decodes = 0;
+      await expectLater(
+          prepareScanImage(jpg, platformDecoder: (bytes, limit) async {
+            expect(limit, 2576);
+            decodes++;
+            throw const FormatException('decode failed');
+          }),
+          throwsA(isA<IsoScannerAiException>()
+              .having((e) => e.reachedModel, 'reachedModel', false)));
+      expect(decodes, 1);
+    });
+    test(
+        'camera EXIF rotation is applied once and the small derivative keeps its aspect',
+        () async {
+      final portrait = _canvas(900, 2700);
+      portrait.exif.imageIfd.orientation = 6;
+      final jpg = img.encodeJpg(portrait);
+      final prepared = await prepareScanImage(jpg);
+      final (width, height) = _size(prepared.bytes);
+      expect(width, 2576);
+      expect(height, closeTo(2576 / 3, 1));
+      expect(prepared.resized, isTrue);
+      expect(prepared.mediaType, 'image/jpeg');
+      expect(img.decodeJpg(prepared.bytes)!.exif.imageIfd.orientation, isNull);
+    });
+    test('a byte-heavy but short JPEG stays under the scanner payload limit',
+        () async {
+      final small = img.encodeJpg(_canvas(480, 360));
+      final padded = Uint8List(7500001)..setAll(0, small);
+      final out = await prepareScanImage(padded);
+      expect(out.resized, isFalse);
+      expect(_size(out.bytes), (480, 360));
+      expect(base64Encode(out.bytes).length, lessThanOrEqualTo(10000000));
+    });
     test('HEIC przekodowany dekoderem platformy na JPEG', () async {
       final out = await prepareScanImage(
         _heicHeader(),

@@ -71,10 +71,35 @@ class IsoReferencePhoto {
     return IsoReferencePhoto._(bytes, extension);
   }
 
+  // The OS may stop the process after the file was created but before
+  // restorePhoto linked it. Never sweep ordinary gallery or certificate names.
+  static final _scanName = RegExp(
+      r'^iso-scan-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(jpg|jpeg|png|webp|gif|heic|heif)$');
+
+  static Future<void> cleanInterruptedCopies() async {
+    try {
+      final dir = await heatPhotosDirectory();
+      if (!await dir.exists()) return;
+      final cutoff = DateTime.now().subtract(const Duration(days: 1));
+      final candidates = <String>[];
+      await for (final entry in dir.list(followLinks: false)) {
+        if (entry is File && _scanName.hasMatch(p.basename(entry.path)) &&
+            (await entry.lastModified()).isBefore(cutoff)) {
+          candidates.add(entry.path);
+        }
+      }
+      // Checks every attachment column, including other accounts and records
+      // restored from backup, in a single transaction before deleting.
+      await deleteUnusedHeatPhotos(candidates, ownedRoot: dir);
+    } catch (_) {
+      // A file can disappear during listing. Retry on the next visit.
+    }
+  }
+
   Future<String> saveCopy() async {
     final dir = await heatPhotosDirectory();
     await dir.create(recursive: true);
-    final file = File(p.join(dir.path, '${const Uuid().v4()}$_extension'));
+    final file = File(p.join(dir.path, 'iso-scan-${const Uuid().v4()}$_extension'));
     try {
       await file.writeAsBytes(_bytes, flush: true);
       return file.path;

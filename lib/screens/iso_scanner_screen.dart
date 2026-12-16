@@ -214,6 +214,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     _lastScan = widget.initialScan;
     _refreshBudget();
     unawaited(_loadSavedScans());
+    unawaited(IsoReferencePhoto.cleanInterruptedCopies());
     if (_lastScan == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!mounted) return;
@@ -241,42 +242,70 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     }
   }
 
-  /// Stores a finished reading (envelope + a copy of the photo in the
-  /// backed-up photo folder) so it survives the app being killed and can be
-  /// reopened without spending another scan.
+  /// Commit the small reading first. If the OS stops us while writing a
+  /// camera original, the archive can still reopen the result offline.
+  /// Only link a fully flushed photo to the same owner and reading.
   Future<void> _persistScan(AiScanResult result, IsoReferencePhoto photo) async {
     final envelope = result.envelope;
-    if (envelope == null || !mounted || !widget.session.isCurrent) return;
-    String? kept;
-    try {
-      kept = await photo.saveCopy();
-    } catch (e) {
-      debugPrint('ISO scanner: keeping the photo failed: ${e.runtimeType}');
-    }
-    try {
-      if (!mounted || !widget.session.isCurrent) {
-        if (kept != null) await deleteUnusedHeatPhoto(kept);
-        return;
+    bool current() => mounted && widget.session.isCurrent &&
+        identical(result, _lastScan) && identical(_preview, photo);
+    if (envelope == null || !current()) return;
+    void storageFailure() {
+      if (current() && _restoring) {
+        _toast(_tr('Sprawdź wolne miejsce i ponów zapis.',
+            'Check your available storage and retry saving.'));
       }
+    }
+
+    var saved = _stored;
+    if (saved == null) {
       final name = _projectName.text.trim();
-      final id = const Uuid().v4();
       final row = IsoScanRecord(
-        id: id,
+        id: const Uuid().v4(),
         name: name.isEmpty ? result.titleBlock.lineNumber : name,
-        imagePath: kept,
         envelopeJson: jsonEncode(envelope),
         createdAt: DateTime.now().millisecondsSinceEpoch,
       );
-      await _scans.insert(row);
-      if (!mounted || !widget.session.isCurrent) return;
+      try {
+        await _scans.insert(row);
+      } catch (e) {
+        debugPrint('ISO scanner: storing the scan failed: ${e.runtimeType}');
+        storageFailure();
+        return;
+      }
+      if (!current()) return;
+      saved = (row: row, name: name);
       setState(() {
-        _stored = (row: row, name: name);
-        if (kept != null) _imagePath = kept;
+        _stored = saved;
+        if (_aiBusy) {
+          _aiStatus = _tr('Odczyt zapisany. Zapisuję zdjęcie…',
+              'Reading saved. Saving photo…');
+        }
       });
-      await _loadSavedScans();
+    }
+    if (saved.row.imagePath != null) return;
+    String? pending;
+    try {
+      final copy = pending = await photo.saveCopy();
+      if (!current()) return;
+      if (!await _scans.restorePhoto(saved.row, copy)) {
+        if (current()) {
+          _toast(_tr('Odczyt zmienił się. Otwórz archiwum ponownie.',
+              'Reading changed. Reopen the archive.'));
+        }
+        return;
+      }
+      pending = null;
+      if (!current()) return;
+      final row = IsoScanRecord.fromRow({...saved.row.toRow(), 'image_path': copy});
+      _stored = (row: row, name: saved.name);
+      _imagePath = copy;
     } catch (e) {
-      if (kept != null) await deleteUnusedHeatPhoto(kept);
-      debugPrint('ISO scanner: storing the scan failed: ${e.runtimeType}');
+      debugPrint('ISO scanner: keeping the photo failed: ${e.runtimeType}');
+      storageFailure();
+    } finally {
+      if (pending != null) await deleteUnusedHeatPhoto(pending);
+      if (current()) await _loadSavedScans();
     }
   }
 
@@ -289,48 +318,15 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
         _choosingPhoto || _renaming || _aiBusy || !widget.session.isCurrent) {
       return;
     }
-    final saved = _stored;
     bool current() => mounted && widget.session.isCurrent &&
         identical(result, _lastScan) && identical(_preview, photo);
     setState(() => _restoring = true);
-    String? pending;
     try {
-      if (saved == null) {
-        await _persistScan(result, photo);
-      } else {
-        final copy = pending = await photo.saveCopy();
-        if (!current()) return;
-        // The archive may have been replaced, deleted, or restored elsewhere.
-        if (!await _scans.restorePhoto(saved.row, copy)) {
-          if (current()) {
-            _toast(_tr('Odczyt zmienił się. Otwórz archiwum ponownie.',
-                'Reading changed. Reopen the archive.'));
-            await _loadSavedScans();
-          }
-          return;
-        }
-        pending = null;
-        if (!current()) return;
-        setState(() {
-          final row = IsoScanRecord.fromRow({...saved.row.toRow(), 'image_path': copy});
-          _stored = (row: row, name: saved.name);
-          _imagePath = copy;
-        });
-        await _loadSavedScans();
-      }
-    } catch (e) {
-      debugPrint('ISO scanner: retry failed: ${e.runtimeType}');
+      await _persistScan(result, photo);
     } finally {
-      if (pending != null) await deleteUnusedHeatPhoto(pending);
       if (mounted) setState(() => _restoring = false);
     }
-    if (!current()) return;
-    if (_needsSave) {
-      _toast(_tr('Sprawdź wolne miejsce i ponów zapis.',
-          'Check your available storage and retry saving.'));
-    } else {
-      await Haptic.saved();
-    }
+    if (current() && !_needsSave) await Haptic.saved();
   }
 
   /// Puts a stored reading back on screen — no network, no budget.
@@ -719,6 +715,8 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     try {
       // ~30-60s round trip on Sonnet. Don't block UI; user sees the spinner.
       final result = await scanIsoSnapshot(photo.bytes, stillCurrent: current);
+      nudge30.cancel();
+      nudge60.cancel();
 
       // The model ran, so the call was billed whatever the drawing turned
       // out to be — book it against today's budget before anything else.
@@ -1533,24 +1531,25 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                               if (_aiBusy)
                                 Positioned.fill(
                                   child: Container(
-                                    color: Colors.black.withValues(alpha: 0.55),
-                                    child: Column(
+                                    color: Colors.black.withValues(alpha: 0.72),
+                                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                                    child: Center(child: SingleChildScrollView(child: Column(
                                       mainAxisAlignment:
                                           MainAxisAlignment.center,
                                       children: [
-                                        const CircularProgressIndicator(
-                                            color: _kOrange),
+                                        const CircularProgressIndicator(color: Colors.white),
                                         const SizedBox(height: 12),
                                         Text(
                                           _aiStatus ??
                                               _tr('Analiza AI…',
                                                   'AI analysis…'),
+                                          textAlign: TextAlign.center,
                                           style: const TextStyle(
                                               color: Colors.white,
-                                              fontSize: 13),
+                                              fontSize: 14),
                                         ),
                                       ],
-                                    ),
+                                    ))),
                                   ),
                                 ),
                             ],

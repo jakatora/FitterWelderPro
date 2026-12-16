@@ -1,4 +1,10 @@
+import 'dart:async';
+import 'package:cut_list_app/screens/scan_review_screen.dart';
+import 'package:cut_list_app/services/iso_scanner_ai.dart';
+import 'package:cut_list_app/i18n/app_language.dart';
+import 'package:cut_list_app/theme/app_theme.dart';
 import 'dart:convert';
+import 'package:cut_list_app/widgets/iso_reference_photo.dart';
 import 'dart:io';
 import 'package:cut_list_app/database/db.dart';
 import 'package:cut_list_app/database/iso_scan_dao.dart';
@@ -19,6 +25,26 @@ import 'drawing_photo_recovery_test.dart'
     show WorkshopPicker, app, sample, until;
 import 'scan_archive_numbers_test.dart' show settleStorage;
 import 'scan_photo_comparison_test.dart' show hit, keyOf;
+
+class PausedPhotoFolder implements Directory {
+  PausedPhotoFolder(this.folder);
+  final Directory folder;
+  final release = Completer<void>();
+  bool started = false;
+  @override
+  String get path => folder.path;
+  @override
+  Future<bool> exists() => folder.exists();
+  @override
+  Future<Directory> create({bool recursive = false}) async {
+    started = true;
+    await release.future;
+    return folder.create(recursive: recursive);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
 
 class FailedStorage {
   FailedStorage(this.photoOnly);
@@ -129,7 +155,7 @@ void main() {
         final first = await t.runAsync(dao.latest);
         expect(first == null, !photoOnly);
         expect(first?.imagePath, isNull);
-        if (!photoOnly) expect(failure.photos.listSync(), isEmpty);
+        if (!photoOnly) expect(failure.photos.existsSync(), isFalse);
         expect(find.text('Ten odczyt jest dostępny offline.'), findsNothing);
         expect(
             t
@@ -182,6 +208,164 @@ void main() {
       }, failure.mock);
     });
   }
+
+  testWidgets('the reading survives interruption before the photo is linked',
+      (t) async {
+    final f = FailedStorage(false);
+    await t.runAsync(f.start);
+    addTearDown(f.dispose);
+    await t.runAsync(() async {
+      final db = await AppDatabase.get();
+      await f.allow();
+      await db.execute(
+          "CREATE TRIGGER blocked_archive BEFORE UPDATE OF image_path ON iso_scans BEGIN SELECT RAISE(ABORT,'photo link interrupted'); END");
+    });
+    await http.runWithClient(() async {
+      await t.pumpWidget(app());
+      await f.read(t);
+      final dao = IsoScanDao();
+      final row = (await t.runAsync(dao.latest))!;
+      expect(row.envelope, f.envelope);
+      expect(row.imagePath, isNull);
+      expect(f.photos.listSync(), isEmpty);
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.runAsync(f.allow);
+      f.original.deleteSync();
+      await t.pumpWidget(app());
+      await until(t, () => find.text('QA-LINE-100').evaluate().isNotEmpty);
+      await hit(t, find.text('QA-LINE-100').first);
+      await settleStorage(t);
+      expect(find.text('1200'), findsOneWidget);
+      expect(keyOf('iso-open-preview'), findsNothing);
+      expect(f.requests, 1);
+      expect((await t.runAsync(dao.latest))!.projectRef, row.projectRef);
+    }, f.mock);
+  });
+
+  testWidgets('the archive is readable while the camera copy is blocked',
+      (t) async {
+    final f = FailedStorage(false);
+    await t.runAsync(f.start);
+    addTearDown(f.dispose);
+    await t.runAsync(f.allow);
+    final paused = PausedPhotoFolder(f.photos);
+    debugHeatPhotosDirectoryOverride = paused;
+    await http.runWithClient(() async {
+      await t.pumpWidget(app());
+      await settleStorage(t);
+      await hit(t, find.text('Wybierz zdjęcie'));
+      await t.tap(keyOf('drawing-source-gallery'));
+      await until(t, () => keyOf('iso-open-preview').evaluate().isNotEmpty);
+      await t.tap(find.byTooltip('Analizuj AI'));
+      await until(t, () => paused.started);
+      final dao = IsoScanDao();
+      try {
+        expect((await t.runAsync(dao.latest))?.envelope, f.envelope);
+        expect(f.photos.existsSync(), isFalse);
+        await t.pump(const Duration(seconds: 65));
+        expect(find.textContaining('Odczyt zapisany'), findsOneWidget);
+        await t.pumpWidget(const SizedBox.shrink());
+      } finally {
+        debugHeatPhotosDirectoryOverride = f.photos;
+        paused.release.complete();
+      }
+      await until(t, () => f.photos.existsSync());
+      await settleStorage(t);
+      await until(t, () => f.photos.listSync().isEmpty);
+      expect(f.photos.listSync(), isEmpty);
+      // A file can disappear one pump before its cleanup transaction
+      // releases SQLite. Let the reopened widget wait on the same queue.
+      await t.pumpWidget(app());
+      await until(t, () => find.text('QA-LINE-100').evaluate().isNotEmpty);
+      await hit(t, find.text('QA-LINE-100').first);
+      await settleStorage(t);
+      expect(keyOf('iso-restore-photo'), findsOneWidget);
+      expect((await t.runAsync(dao.latest))!.imagePath, isNull);
+      expect(f.requests, 1);
+    }, f.mock);
+  });
+
+  test('only abandoned ISO copies can be cleared, even across accounts',
+      () async {
+    final f = FailedStorage(false);
+    await f.start();
+    addTearDown(f.dispose);
+    await f.allow();
+    final photo = await IsoReferencePhoto.read(f.original.path);
+    final old = DateTime.now().subtract(const Duration(days: 2));
+    final orphan = File(await photo.saveCopy())..setLastModifiedSync(old);
+    final current = File(await photo.saveCopy());
+    final other = File(await photo.saveCopy())..setLastModifiedSync(old);
+    final unrelated = f.original.copySync('${f.photos.path}/iso-scan-other.jpg')
+      ..setLastModifiedSync(old);
+    await seedSignedInAccount();
+    addTearDown(seedGuestAccount);
+    await IsoScanDao().insert(IsoScanRecord(
+        id: 'someone-else',
+        createdAt: 100,
+        envelopeJson: jsonEncode(f.envelope),
+        imagePath: other.path));
+    await seedGuestAccount();
+    await IsoReferencePhoto.cleanInterruptedCopies();
+    expect(orphan.existsSync(), isFalse);
+    for (final file in [f.original, other, current, unrelated]) {
+      expect(file.readAsBytesSync(), sample.readAsBytesSync());
+    }
+  });
+
+  testWidgets(
+      'enter wall thickness after scrolling past the camera and missing fields',
+      (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(390, 844);
+    addTearDown(t.view.reset);
+    final f = FailedStorage(false);
+    await t.runAsync(f.start);
+    addTearDown(f.dispose);
+    final row = IsoScanRecord(
+        id: 'wall',
+        createdAt: 100,
+        envelopeJson: jsonEncode(f.envelope),
+        imagePath: f.original.path);
+    await t.runAsync(() async {
+      await f.allow();
+      await IsoScanDao().insert(row);
+    });
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(
+            theme: buildAppTheme(),
+            home: ScanReviewScreen(
+                scan: AiScanResult.fromEnvelope(row.envelope!),
+                scanRef: row.projectRef,
+                suggestedName: 'QA-LINE-100',
+                imagePath: row.imagePath))));
+    await until(
+        t,
+        () =>
+            find.byType(ListView).evaluate().isNotEmpty &&
+            find.byType(CircularProgressIndicator).evaluate().isEmpty);
+    await settleStorage(t);
+    final cut = find.textContaining('CUT 896.0 mm');
+    for (var i = 0; i < 18 && cut.evaluate().isEmpty; i++) {
+      await t.drag(find.byType(ListView).first, const Offset(0, -195));
+      await settleStorage(t);
+    }
+    await Scrollable.ensureVisible(t.element(cut.first), alignment: .45);
+    await settleStorage(t);
+    expect(find.text('NIE CIĄĆ'), findsOneWidget);
+    await t.drag(find.byType(ListView).first, const Offset(0, 320));
+    await settleStorage(t);
+    final wall = find.widgetWithText(TextField, 'Ścianka (mm)');
+    await t.ensureVisible(wall);
+    await t.enterText(wall, '3,6');
+    await settleStorage(t);
+    expect(t.takeException(), isNull);
+    expect(wall.hitTestable(), findsOneWidget);
+    await hit(t, find.text('SS — nierdzewna'));
+    await settleStorage(t);
+    expect(find.text('Gotowe do zapisu'), findsOneWidget);
+  });
 
   testWidgets('Retry refuses a replaced archive entry with the same id',
       (t) async {
@@ -318,7 +502,7 @@ void main() {
       failure.original.deleteSync();
       await t.runAsync(() async {
         await failure.allow();
-        await failure.photos.delete();
+        if (await failure.photos.exists()) await failure.photos.delete();
         await File(failure.photos.path).writeAsString('blocked');
         expect(await ScanConsent.clear(), isTrue);
       });
