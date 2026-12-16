@@ -11,6 +11,7 @@ import '../services/bar_nesting.dart' show splitCutLengths, CutPlanTooLarge, Cut
 import 'cut_mark_dao.dart';
 import 'iso_drawing_dao.dart';
 import 'iso_scan_dao.dart';
+import 'scan_cut_history.dart';
 import 'local_record_owner.dart';
 import 'owned_table.dart';
 import 'segment_dao.dart';
@@ -97,17 +98,29 @@ class ProjectDao {
 
   Future<void> insert(Project p) => insertWithSegments(p, const []);
 
+  Future<ScanCutHistory> scanHistory(String? scanRef, String? isoNo) async {
+    final (owner, db) = await _projects.ownerAndDb();
+    final snapshot = await db.transaction(
+        (txn) => ScanCutHistory.read(txn, owner, scanRef, isoNo));
+    owner.requireCurrent();
+    return snapshot;
+  }
+
   /// Import a verified drawing as one unit. A failed segment write also
   /// rolls back its project, including when the user changes accounts.
   Future<void> insertWithSegments(Project p, List<Map<String, Object?>> segments,
       {({IsoDrawingRecord drawing, String batch})? sketch,
       ScanNumberDraft? numberDraft,
       ScanCutDraft? cutDraft,
+      ScanCutHistory? reviewedProjects,
       ({WeldJournalDao dao, WeldJournalImport plan, String stamp})? journal}) async {
     final (owner, db) = await _projects.ownerAndDb();
     await db.transaction((txn) async {
       owner.requireCurrent();
       await _owned.refuseForeign(txn, p.id, owner);
+      if (reviewedProjects != null) {
+        await reviewedProjects.check(txn, owner, p);
+      }
       if (cutDraft != null) {
         if (p.scanRef != cutDraft.ref) throw const ScanCutsChanged();
         await cutDraft.check(txn, owner);

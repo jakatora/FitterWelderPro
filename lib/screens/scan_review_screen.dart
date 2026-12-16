@@ -36,6 +36,7 @@ import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
 import '../database/project_dao.dart';
+import '../database/scan_cut_history.dart';
 import '../database/iso_scan_dao.dart';
 import '../domain/iso_notebook/iso_length_text.dart';
 import '../widgets/account_session_popup.dart';
@@ -284,6 +285,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   late List<ScanSpoolSummary> _spools;
 
   bool _saving = false;
+  bool _awaitingReview = false;
   // A corrected warning card can disappear above the visible list. Return
   // to the actual edited pipe, not to whichever card moved into its place.
   final _segmentAnchors = <String, GlobalKey>{};
@@ -834,6 +836,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     // taps must never submit the same scan twice.
     setState(() { _saving = true; _saveError = null; });
     final session = widget.session;
+    final projectDao = ProjectDao(captureOwner: session.captureOwner);
     final journalDao = WeldJournalDao(owner: session.captureOwner);
     final projectId = const Uuid().v4();
     final typedName = _nameCtrl.text.trim();
@@ -876,8 +879,32 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       }
     }
 
-    if (blocked.isNotEmpty || journal != null) {
-      final ok = await _confirmSave(savable, blocked, journal);
+    ScanCutHistory? reviewed;
+    if (identity.isoNo != null || widget.scanRef != null) {
+      try {
+        reviewed = await projectDao.scanHistory(widget.scanRef, identity.isoNo);
+      } catch (_) {
+        if (!mounted || !session.isCurrent) return;
+        if (scroll.hasClients) scroll.jumpTo(0);
+        setState(() {
+          _saving = false;
+          _saveError = _tr('Nie udało się sprawdzić zapisanych projektów. Spróbuj ponownie.',
+              'Could not check the saved projects. Try again.');
+        });
+        return;
+      }
+      if (!mounted || !session.isCurrent) return;
+    }
+    final prior = reviewed?.projects ?? const <PriorCut>[];
+    if (blocked.isNotEmpty || journal != null || prior.isNotEmpty) {
+      // A confirmation is waiting for the fitter. Keep the form locked
+      // without suggesting in the background that the write has begun.
+      setState(() => _awaitingReview = true);
+      final ok = prior.isEmpty
+          ? await _confirmSave(savable, blocked, journal)
+          : await _confirmSeparate(prior, identity, savable, blocked, journal,
+              diameterMm, wallMm);
+      if (mounted) setState(() => _awaitingReview = false);
       if (!mounted || !session.isCurrent) return;
       if (ok != true) {
         setState(() {
@@ -899,7 +926,6 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
 
     await Haptic.tap();
     if (!mounted || !session.isCurrent) return;
-    final projectDao = ProjectDao(captureOwner: session.captureOwner);
     final now = DateTime.now().millisecondsSinceEpoch;
     try {
       final project = Project(
@@ -955,6 +981,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           : '';
       if (!mounted || !session.isCurrent) return;
       await projectDao.insertWithSegments(project, rows,
+          reviewedProjects: reviewed,
           numberDraft: _numberDraft,
           cutDraft: _cutDraft,
           journal: journal == null
@@ -967,6 +994,11 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       if (scroll.hasClients) scroll.jumpTo(0);
       setState(() {
         _saving = false;
+        if (error is ScanProjectsChanged) {
+          _saveError = _tr('Lista projektów tego ISO zmieniła się. Nic nie zapisano. Ponów zapis i sprawdź listę.',
+              'Projects for this ISO changed. Nothing was saved. Retry and check the list.');
+          return;
+        }
         if (error is ScanCutsChanged) {
           _cutState = _CutStatus.conflict;
           _tabs.animateTo(0);
@@ -1013,7 +1045,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     );
   }
 
-  Widget _journalPreview(WeldJournalImport journal) {
+  Widget _journalPreview(WeldJournalImport journal, {bool showDrawing = true}) {
     final theme = Theme.of(context);
     final count = journal.toInsert.length;
     final skipped = journal.omittedCount;
@@ -1055,21 +1087,14 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                   fontWeight: FontWeight.w600)),
         );
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text(journal.drawingOrProject, style: theme.textTheme.titleSmall),
-      const SizedBox(height: 4),
+      if (showDrawing) ...[
+        Text(journal.drawingOrProject, style: theme.textTheme.titleSmall),
+        const SizedBox(height: 4),
+      ],
       Text(count == 0
           ? _tr('Bez nowych wpisów w dzienniku', 'No new journal entries')
           : _tr('Dziennik spoin: $count (Oczekuje)',
               'Weld journal: $count (Pending)')),
-      if (skipped > 0)
-        Text(_tr('Pominięte spoiny · $skipped', 'Welds skipped · $skipped'),
-            style: TextStyle(
-                color: _ReviewInk(context).amber, fontWeight: FontWeight.w700)),
-      if (journal.pendingSizes.isNotEmpty)
-        notice(_tr('Pominięto bez wyboru wymiarów', 'Skipped until dimensions are chosen'),
-            journal.pendingSizes),
-      if (journal.pendingSpools.isNotEmpty)
-        notice(_tr('Pominięto bez wyboru spoolu', 'Skipped until a spool is chosen'), journal.pendingSpools),
       if (check.isNotEmpty)
         notice(_tr('Sprawdź na rysunku', 'Check on the drawing'), check),
       if (labels.length > 4)
@@ -1083,6 +1108,16 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         )
       else if (labels.isNotEmpty)
         Text(labels.join('\n'), style: theme.textTheme.titleSmall),
+      if (skipped > 0) const SizedBox(height: 8),
+      if (skipped > 0)
+        Text(_tr('Pominięte spoiny · $skipped', 'Welds skipped · $skipped'),
+            style: TextStyle(
+                color: _ReviewInk(context).amber, fontWeight: FontWeight.w700)),
+      if (journal.pendingSizes.isNotEmpty)
+        notice(_tr('Pominięto bez wyboru wymiarów', 'Skipped until dimensions are chosen'),
+            journal.pendingSizes),
+      if (journal.pendingSpools.isNotEmpty)
+        notice(_tr('Pominięto bez wyboru spoolu', 'Skipped until a spool is chosen'), journal.pendingSpools),
       if (journal.skipped.isNotEmpty)
         notice(
             _tr('Już w dzienniku', 'Already in the journal'), journal.skipped),
@@ -1099,6 +1134,180 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
             'Only the project and cuts will be saved.')),
       ],
     ]);
+  }
+
+  Widget _compareRuns(PriorCut prior, List<RunSize> incoming, bool partial) {
+    final result = RunComparison(prior.runs, incoming);
+    final ink = _ReviewInk(context);
+    final style = ink.theme.textTheme;
+    String mm(double v) => v.toString().replaceFirst(RegExp(r'\.0$'), '');
+    List<Widget> amounts(String label, Map<RunSize, int> rows) => [
+          if (rows.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(label, style: style.labelLarge),
+            for (final e in rows.entries)
+              Text(
+                  '${e.value} × CUT ${mm(e.key.cut)} mm · Ø${mm(e.key.od)} × ${mm(e.key.wall)} mm'),
+          ],
+        ];
+    return ExpansionTile(
+      key: ValueKey('scan-compare-${prior.id}'),
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: const EdgeInsets.only(bottom: 6),
+      shape: const Border(),
+      collapsedShape: const Border(),
+      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+      title: Text(_tr('Porównaj wymiary', 'Compare dimensions'),
+          style: style.labelLarge?.copyWith(color: ink.accent)),
+      children: [
+        if (partial)
+          Text(
+              _tr('Porównuję tylko odcinki gotowe do zapisu.',
+                  'Only runs ready to save are compared.'),
+              style: style.labelLarge?.copyWith(color: ink.amber)),
+        Text(
+            _tr('Zgodne wymiary · ${result.matching}',
+                'Matching sizes · ${result.matching}'),
+            style: style.titleSmall),
+        ...amounts(
+            _tr('Więcej na poprzedniej liście', 'Extra on the previous list'),
+            result.previousOnly),
+        ...amounts(_tr('Więcej na nowej liście', 'Extra on the new list'),
+            result.incomingOnly),
+        ...amounts(_tr('Na obu listach', 'On both lists'), result.common),
+        const SizedBox(height: 8),
+        Text(
+            _tr('Porównanie obejmuje długość CUT, średnicę zewnętrzną i ściankę. Sprawdź materiał i oba końce na rysunku.',
+                'Compares CUT length, outside diameter and wall. Check the material and both ends on the drawing.'),
+            style: style.bodySmall),
+      ],
+    );
+  }
+
+  Future<bool?> _confirmSeparate(
+      List<PriorCut> prior,
+      ProjectIdentity identity,
+      List<PlannedSegment> savable,
+      List<PlannedSegment> blocked,
+      WeldJournalImport? journal,
+      double diameterMm,
+      double wallMm) {
+    final ink = _ReviewInk(context);
+    final text = ink.theme.textTheme;
+    String revision(String? value) => value == null || value.isEmpty
+        ? _tr('Brak rewizji', 'Revision unknown')
+        : _tr('Rew. $value', 'Rev. $value');
+    final runs = savable.length;
+    final sizes = [
+      for (final s in savable)
+        (
+          cut: s.cutMm!,
+          od: s.diameterMm ?? diameterMm,
+          wall: s.wallThicknessMm ?? wallMm
+        ),
+    ];
+    return showOwnerBoundDialog<bool>(
+      context: context,
+      builder: (ctx) => Dialog(
+        key: const Key('iso-prior-projects'),
+        backgroundColor: ink.card,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: Scrollbar(
+            thumbVisibility: true,
+            child: SingleChildScrollView(
+              primary: true,
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                      _tr('Sprawdź istniejące listy cięć',
+                          'Check existing cut lists'),
+                      style: text.titleLarge),
+                  const SizedBox(height: 10),
+                  Text(_tr(
+                      'Uniknij powtórnego cięcia. Poprzednie listy zostaną bez zmian.',
+                      'Avoid cutting twice. Existing lists will stay unchanged.')),
+                  for (final p in prior) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      decoration: BoxDecoration(
+                          color: ink.fitting,
+                          borderRadius: BorderRadius.circular(12)),
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(p.name.isEmpty
+                                ? _tr('Projekt bez nazwy', 'Unnamed project')
+                                : p.name, style: text.titleSmall),
+                            Text([
+                              if (p.drawing.isNotEmpty) p.drawing,
+                              revision(p.revision),
+                              _tr('Odcinki: ${p.runs.length}',
+                                  'Runs: ${p.runs.length}'),
+                            ].join(' · ')),
+                            if (p.line.isNotEmpty && p.line != identity.lineNo)
+                              Text(_tr('Linia: ${p.line}', 'Line: ${p.line}')),
+                            if (p.sameScan)
+                              Text(_tr('Ten sam skan', 'Same scan'),
+                                  style: text.labelLarge
+                                      ?.copyWith(color: ink.amber)),
+                            _compareRuns(p, sizes, blocked.isNotEmpty),
+                          ]),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  Text(_tr('Nowa lista', 'New list'),
+                      style: text.titleMedium?.copyWith(color: ink.accent)),
+                  Text([
+                    if (identity.isoNo case final number?) number,
+                    revision(identity.isoRev),
+                    _tr('Odcinki: $runs', 'Runs: $runs'),
+                  ].join(' · ')),
+                  if (identity.lineNo case final line?)
+                    Text(_tr('Linia: $line', 'Line: $line')),
+                  if (blocked.isNotEmpty)
+                    Text(
+                        _tr('Pominę ${blocked.map((s) => "#${s.label}").join(", ")}. Dopisz je ręcznie.',
+                            'Skipping ${blocked.map((s) => "#${s.label}").join(", ")}. Add these manually.'),
+                        style: text.labelLarge?.copyWith(color: ink.amber)),
+                  const SizedBox(height: 6),
+                  Text(_tr('Nie przeniosę odhaczeń, wytopów ani zdjęć.',
+                      'Saw ticks, heat numbers and photos won’t carry over.')),
+                  if (journal != null) ...[
+                    const Divider(height: 24),
+                    _journalPreview(journal,
+                        showDrawing: identity.isoNo == null),
+                  ],
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    key: const Key('iso-prior-back'),
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: Text(
+                        blocked.isEmpty
+                            ? _tr('Wróć do skanu', 'Back to scan')
+                            : _tr('Sprawdź pominięte', 'Review skipped cuts'),
+                        textAlign: TextAlign.center),
+                  ),
+                  const SizedBox(height: 6),
+                  OutlinedButton(
+                    key: const Key('iso-prior-save'),
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: Text(
+                        blocked.isEmpty
+                            ? _tr('Zapisz osobną listę', 'Save separate list')
+                            : _tr('Zapisz osobno $runs z ${_segments.length}',
+                                'Save $runs of ${_segments.length} separately'),
+                        textAlign: TextAlign.center),
+                  ),
+                ],
+              ),
+            )),
+      ),
+    );
   }
 
   /// Summary before a save that leaves cuts out or writes journal entries —
@@ -4099,7 +4308,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           disabledForegroundColor: _ReviewInk(context).secondary),
       onPressed: _canSave && !(withJournal && _marksBlocked)
           ? () => _save(withJournal: withJournal) : null,
-      icon: _saving
+      icon: _saving && !_awaitingReview
           ? const SizedBox(
               width: 16,
               height: 16,

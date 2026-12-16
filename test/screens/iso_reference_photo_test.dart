@@ -420,10 +420,19 @@ void main() {
     expect(t.widget<FilledButton>(save).onPressed, isNotNull);
     expect(find.text('CUT 1220.0 mm'), findsOneWidget);
     expect(find.text('Suma CUT: 3116.0 mm'), findsOneWidget);
+    // A previous list can survive the loss and later restoration of the
+    // photo. Seed it here so this case also works when run on its own.
+    final previous = (await t.runAsync(
+        () => seedCutSource(saved, rev: 'A', suffix: '-offline')))!;
     await asyncHit(t, find.text('Zapisz projekt'));
+    expect(find.byKey(const Key('iso-prior-projects')), findsOneWidget);
+    expect(find.text('ISO • 01 / A'), findsOneWidget);
+    await asyncHit(t, find.byKey(const Key('iso-prior-save')));
     final parts = await t.runAsync(() async {
       final project = (await ProjectDao().listAll())
           .singleWhere((p) => p.name == 'ISO • 01');
+      expect(project.id, isNot(previous.id));
+      expect((await ProjectDao().getById(previous.id))!.isoRev, 'A');
       return SegmentDao().listForProject(project.id);
     });
     expect(parts!.map((s) => s.isoMm), [1500, 1524, 700]);

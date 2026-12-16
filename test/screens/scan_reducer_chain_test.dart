@@ -197,7 +197,9 @@ void main() {
       t.view.physicalSize = const Size(840, 3800);
       addTearDown(t.view.reset);
       final row = IsoScanRecord(
-          id: 'QA-chain-$partial', envelopeJson: '{}', createdAt: 9121);
+          id: 'QA-chain-$partial',
+          envelopeJson: '{"partial":$partial}',
+          createdAt: 9121);
       await t.runAsync(() => IsoScanDao().insert(row));
       final scan = chain(
           large: partial ? 'DN80' : 'DN65', small: partial ? null : 'DN50');
@@ -231,6 +233,8 @@ void main() {
         await t.pump(const Duration(milliseconds: 100));
         if (find.text('Lista cięć').evaluate().isNotEmpty) break;
       }
+      expect(find.byKey(const Key('iso-prior-projects')), findsNothing);
+      expect(find.text('Lista cięć'), findsOneWidget);
       await t.runAsync(() async {
         final p =
             (await ProjectDao().listAll()).singleWhere((p) => p.name == row.id);

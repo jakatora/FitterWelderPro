@@ -139,7 +139,9 @@ void main() {
       t.view.physicalSize = const Size(1000, 3800);
       addTearDown(t.view.reset);
       final row = IsoScanRecord(
-          id: 'QA-reducer-$fixPipe', envelopeJson: '{}', createdAt: 9130);
+          id: 'QA-reducer-$fixPipe',
+          envelopeJson: '{"fixPipe":$fixPipe}',
+          createdAt: 9130);
       await t.runAsync(() => IsoScanDao().insert(row));
       final scan = reducerClash(inches: !fixPipe);
       await openDraft(t, row, scan: scan);
@@ -219,6 +221,8 @@ void main() {
           break;
         }
       }
+      expect(find.byKey(const Key('iso-prior-projects')), findsNothing);
+      expect(find.text('Lista cięć'), findsOneWidget);
       await t.runAsync(() async {
         final p =
             (await ProjectDao().listAll()).singleWhere((p) => p.name == row.id);
