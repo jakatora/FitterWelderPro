@@ -1,3 +1,5 @@
+import 'package:sqflite/sqflite.dart' show DatabaseExecutor;
+
 import '../models/segment.dart';
 import '../models/iso_fitting.dart';
 import 'cut_mark_dao.dart';
@@ -6,11 +8,16 @@ import 'owned_table.dart';
 
 /// In-memory only. A deleted piece must not leave live saw ticks behind.
 class DeletedSegment {
-  const DeletedSegment._(this._owner, this._row, this._marks, this._project);
+  const DeletedSegment._(this._owner, this._row, this._marks, this._project, this._neighbours);
   final LocalRecordOwner _owner;
   final Map<String, Object?> _row;
   final List<Map<String, Object?>> _marks;
   final Map<String, Object?> _project;
+  final Map<String, num> _neighbours;
+}
+
+class SegmentEditConflict implements Exception {
+  const SegmentEditConflict();
 }
 
 /// Segmenty listy cięć. v34: należą do właściciela projektu — każdy odczyt
@@ -63,6 +70,23 @@ class SegmentDao {
     return out;
   }
 
+  // Fitting ordinals are local to the project. Non-adjacent rows can
+  // describe the same reducer or tee, including a branch inside a run.
+  static Future<Map<String, num>> _linkedDiameters(
+      DatabaseExecutor txn, Map<String, Object?> row) async {
+    final ids = IsoFitting.decode(row['iso_fittings']).map((f) => f.index).toSet();
+    if (ids.isEmpty) return const {};
+    final peers = await txn.query('segments',
+        columns: ['id', 'iso_fittings', 'diameter_mm'],
+        where: 'project_id = ? AND id != ? AND iso_fittings IS NOT NULL',
+        whereArgs: [row['project_id'], row['id']]);
+    return {
+      for (final peer in peers)
+        if (IsoFitting.decode(peer['iso_fittings']).any((f) => ids.contains(f.index)))
+          peer['id'] as String: peer['diameter_mm'] as num,
+    };
+  }
+
   /// Overwrites an existing segment in place, matched on `row['id']`.
   ///
   /// The DAO had no update at all, so a mistyped ISO dimension could only be
@@ -81,7 +105,8 @@ class SegmentDao {
   /// Returns the number of rows changed — 0 means the segment is no longer
   /// there (deleted on another screen in the meantime) or belongs to another
   /// account, which the caller must not report as a successful save.
-  Future<int> update(Map<String, Object?> row, {bool touchProject = false}) async {
+  Future<int> update(Map<String, Object?> row,
+      {bool touchProject = false, Segment? expected, double? expectedGapMm}) async {
     final (owner, db) = await _projects.ownerAndDb();
     final id = row['id'] as String;
     final values = Map<String, Object?>.from(normalizeIdentity(row))
@@ -92,15 +117,38 @@ class SegmentDao {
     return db.transaction((txn) async {
       owner.requireCurrent();
       final rows = await txn.query('segments',
-          columns: ['project_id', 'diameter_mm', 'wall_thickness_mm', 'cut_mm',
-            'iso_fittings', 'start_kind', 'end_kind', 'start_library_id', 'end_library_id',
-            'start_value_mm', 'end_value_mm'],
           where: 'id = ? AND $_owned', whereArgs: [id, owner.key]);
       if (rows.isEmpty) return 0;
       final before = rows.single;
       final projectId = before['project_id'];
       bool resized(String key) => values.containsKey(key) &&
           ((values[key] as num) - (before[key] as num)).abs() > 1e-8;
+      if (expected != null) {
+        final current = Segment.fromRow(before);
+        if (expected.id != id || expected.projectId != projectId ||
+            expected.seqNo != current.seqNo || expected.createdAt != current.createdAt ||
+            expected.updatedAt != current.updatedAt || expected.label != current.label ||
+            expected.spoolId != current.spoolId || expected.isoExpr != current.isoExpr ||
+            expected.isoMm != current.isoMm || expected.isoRef != current.isoRef ||
+            expected.cutMm != current.cutMm || expected.diameterMm != current.diameterMm ||
+            expected.wallThicknessMm != current.wallThicknessMm ||
+            expected.startKind != current.startKind || expected.endKind != current.endKind ||
+            expected.startValueMm != current.startValueMm || expected.endValueMm != current.endValueMm ||
+            expected.startLibraryId != current.startLibraryId || expected.endLibraryId != current.endLibraryId ||
+            IsoFitting.encode(expected.isoFittings) != IsoFitting.encode(current.isoFittings)) {
+          throw const SegmentEditConflict();
+        }
+      }
+      if (expectedGapMm != null) {
+        final project = (await txn.query('projects', columns: ['gap_mm'],
+            where: 'id = ?', whereArgs: [projectId])).single;
+        if (project['gap_mm'] != expectedGapMm) throw const SegmentEditConflict();
+      }
+      // A diameter change needs a new, checked specification on ALL ports.
+      // Updating a single pipe would leave the old DN on the order.
+      if (resized('diameter_mm') && (await _linkedDiameters(txn, before)).isNotEmpty) {
+        throw StateError('Resize shared fittings in the source ISO');
+      }
       bool changed(String field) => values.containsKey(field) && values[field] != before[field];
       bool replaced(String end) => resized('diameter_mm') ||
           changed('${end}_kind') || changed('${end}_library_id') ||
@@ -189,11 +237,12 @@ class SegmentDao {
           where: 'id = ?', whereArgs: [projectId])).single;
       const where = 'project_id = ? AND segment_id = ?';
       final args = [projectId, segmentId];
+      final neighbours = await _linkedDiameters(txn, rows.single);
       final marks = await txn.query('cut_marks', where: where, whereArgs: args);
       await txn.delete('cut_marks', where: where, whereArgs: args);
       await txn.delete('segments', where: 'id = ?', whereArgs: [segmentId]);
       owner.requireCurrent();
-      return DeletedSegment._(owner, rows.single, marks, project);
+      return DeletedSegment._(owner, rows.single, marks, project, neighbours);
     });
   }
 
@@ -212,6 +261,14 @@ class SegmentDao {
           ['gap_mm', 'material_group', 'created_at'].any(
               (key) => projects.single[key] != deleted._project[key])) {
         throw StateError('Project changed since segment deletion');
+      }
+      if (deleted._neighbours.isNotEmpty) {
+        final linked = await _linkedDiameters(txn, row);
+        for (final entry in deleted._neighbours.entries) {
+          if (linked[entry.key] != entry.value) {
+            throw StateError('Shared ISO connection changed since deletion');
+          }
+        }
       }
       final seq = (row['seq_no'] as num).toInt();
       final taken = await txn.query('segments',

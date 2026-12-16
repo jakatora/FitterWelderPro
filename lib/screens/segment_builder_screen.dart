@@ -10,6 +10,8 @@ import '../i18n/app_language.dart';
 import '../models/library_component.dart';
 import '../models/segment.dart';
 import '../models/iso_fitting.dart';
+import '../database/segment_dao.dart' show SegmentEditConflict;
+import '../services/cut_list_summary.dart' show segmentLabel;
 import '../services/iso_parser.dart';
 import '../services/prefab_engine.dart';
 import '../utils/haptic.dart';
@@ -300,12 +302,13 @@ class _Picked {
   /// For a [kStoredAnchorTag] anchor only: the saved `*_kind` ('axial' /
   /// 'nonAxial') and `*_value_mm` — what the side took off when it was
   /// saved. With no library record there is nothing to recompute it from.
-  final IsoFitting? symbol;
+  final List<(IsoFitting, List<String>)> connections;
+  IsoFitting? get symbol => connections.singleOrNull?.$1;
   final String? storedKind;
   final double? storedOffsetMm;
 
   _Picked({required this.tag, required this.component, required this.refPoint})
-      : symbol = null,
+      : connections = const [],
         storedKind = null,
         storedOffsetMm = null;
 
@@ -313,7 +316,7 @@ class _Picked {
     required String kind,
     required double offsetMm,
     required this.refPoint,
-    required this.symbol,
+    required this.connections,
   })  : tag = kStoredAnchorTag,
         component = null,
         storedKind = kind,
@@ -376,6 +379,7 @@ class SegmentBuilderScreen extends StatefulWidget {
   /// the sequence and the ISO expression already restored and the caller
   /// writes the result back with UPDATE instead of INSERT.
   final Segment? existing;
+  final List<Segment> projectSegments;
 
   /// Piece mark offered for a NEW segment — the one after the project's last
   /// (`SP02-03` → `SP02-04`, see `suggestNextSegmentLabel`). Prefilled, so a
@@ -393,6 +397,7 @@ class SegmentBuilderScreen extends StatefulWidget {
     required this.wallThickness,
     required this.gapMm,
     this.existing,
+    this.projectSegments = const [],
     this.suggestedLabel,
     this.onSave,
   });
@@ -432,6 +437,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
   double? _cutMm;
   String? _error;
   bool _saving = false;
+  bool _conflict = false;
 
   /// Signature of the state the screen opened with: empty for a new segment,
   /// the restored segment for a correction. See [_isDirty].
@@ -477,10 +483,14 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
     final ok = await showOwnerBoundDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(_isEditing
+        title: Text(_conflict
+            ? _tr('Wrócić do listy?', 'Return to the list?')
+            : _isEditing
             ? _tr('Porzucić poprawki?', 'Discard changes?')
             : _tr('Porzucić segment?', 'Discard segment?')),
-        content: Text(_isEditing
+        content: Text(_conflict
+            ? _tr('Po wyjściu niezapisany pomiar zniknie.', 'Leaving will discard the unsaved measurement.')
+            : _isEditing
             ? _tr(
                 'Segment zostanie bez zmian — poprawki nie zostaną zapisane.',
                 'The segment stays as it was — your changes will be lost.',
@@ -492,7 +502,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: Text(_tr('Wróć do edycji', 'Keep editing')),
+            child: Text(_conflict ? _tr('Zostań', 'Stay') : _tr('Wróć do edycji', 'Keep editing')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
@@ -539,13 +549,22 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
     final seg = widget.existing;
     if (seg == null) return;
 
+    List<(IsoFitting, List<String>)> connections(IsoSide side) => [
+      for (final part in seg.fittingsAt(side))
+        (part, [
+          for (final other in widget.projectSegments)
+            if (other.id != seg.id && other.projectId == seg.projectId &&
+                other.isoFittings.any((f) => f.index == part.index))
+              segmentLabel(other),
+        ]),
+    ];
     final refs = splitIsoRef(seg.isoRef);
     final start = await _restorePick(
       kind: seg.startKind,
       libraryId: seg.startLibraryId,
       valueMm: seg.startValueMm,
       refCode: refs.start,
-      symbol: seg.fittingsAt(IsoSide.start).singleOrNull,
+      connections: connections(IsoSide.start),
     );
     if (!mounted) return;
     final end = start == null
@@ -555,7 +574,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
             libraryId: seg.endLibraryId,
             valueMm: seg.endValueMm,
             refCode: refs.end,
-            symbol: seg.fittingsAt(IsoSide.end).singleOrNull,
+            connections: connections(IsoSide.end),
           );
     if (!mounted) return;
 
@@ -600,7 +619,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
     required String? libraryId,
     required double valueMm,
     required String refCode,
-    required IsoFitting? symbol,
+    required List<(IsoFitting, List<String>)> connections,
   }) async {
     if (libraryId == null) {
       final stored = restoredStoredAnchor(
@@ -622,7 +641,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
         kind: kind,
         offsetMm: valueMm,
         refPoint: stored,
-        symbol: symbol,
+        connections: connections,
       );
     }
     final comp = await _dao.getById(libraryId);
@@ -684,8 +703,51 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
   bool get _needsStart => _sequence.isEmpty || _sequence.first.tag == kPipeTag;
   bool get _needsMiddle => _sequence.length == 2 && !_tags.contains(kPipeTag);
 
-  void _removePick(int index) {
+  Future<void> _removePick(int index) async {
     final old = _sequence[index];
+    // Losing the pipe AND a side could silently turn the remaining ISO
+    // end into a start. Replace one item at a time for restored symbols.
+    if (!readyForIso && _sequence.any((p) => p.connections.isNotEmpty)) {
+      ScaffoldMessenger.of(context)
+        ..removeCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(_tr(
+            'Najpierw uzupełnij brakujący element.',
+            'Replace the missing item first.'))));
+      return;
+    }
+    final shared = old.connections.where((entry) => entry.$2.isNotEmpty);
+    if (shared.isNotEmpty) {
+      final revision = _revision;
+      final confirm = await showOwnerBoundDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          scrollable: true,
+          title: Text(_tr('Odłączyć kształtkę?', 'Disconnect fitting?')),
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (part, peers) in shared) ...[
+                Text(part.describe(ctx.language == AppLanguage.en),
+                    style: Theme.of(ctx).textTheme.titleSmall),
+                Text(peers.join(' · ')),
+              ],
+              const SizedBox(height: 12),
+              Text(_tr(
+                'Po zapisie kształtka pozostanie na wymienionych odcinkach. Sprawdź połączenie na ISO przed cięciem.',
+                'After saving, the fitting stays on the listed segments. Check the joint on the ISO before cutting.')),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false),
+                child: Text(_tr('Anuluj', 'Cancel'))),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true),
+                child: Text(_tr('Odłącz', 'Disconnect'))),
+          ],
+        ),
+      );
+      if (!mounted || confirm != true || revision != _revision || _saving) return;
+    }
     final expression = _isoController.text;
     final keepDimension = readyForIso;
     final removedAt = ++_revision;
@@ -942,7 +1004,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
   }
 
   Future<void> _save() async {
-    if (_saving) return;
+    if (_saving || _conflict) return;
     final result = <String, dynamic>{
       'startKind': _startPicked!.kindCode, 'endKind': _endPicked!.kindCode,
       'startValue': _startPicked!.offsetMm, 'endValue': _endPicked!.offsetMm,
@@ -960,6 +1022,10 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
       if (!mounted) return;
       setState(() {
         _saving = false;
+        if (error is SegmentEditConflict) {
+          _conflict = true;
+          return;
+        }
         _error = error is SegmentNoLongerExists
             ? _tr('Ten odcinek już nie istnieje. Twoje pomiary pozostają tutaj; zanotuj je przed wyjściem.',
                 'This segment no longer exists. Your measurements are still here; note them before leaving.')
@@ -997,7 +1063,36 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
             : _tr('Nowy segment', 'New segment')),
         actions: [HelpButton(help: kHelpSegmentBuilder)],
       ),
-      body: WorkspaceBody(maxWidth: 900, child: AbsorbPointer(absorbing: _saving, child: SingleChildScrollView(
+      body: _conflict
+          ? WorkspaceBody(maxWidth: 560, child: ListView(
+              padding: const EdgeInsets.all(20),
+              children: [
+                Semantics(
+                  liveRegion: true,
+                  child: Text(_tr(
+                      'Dane odcinka zmieniły się. Nie zapisano zmian.',
+                      'Segment data changed. Changes were not saved.'),
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          color: Theme.of(context).colorScheme.error)),
+                ),
+                const SizedBox(height: 12),
+                Text(_tr('Zanotuj swój pomiar i otwórz odcinek ponownie.',
+                    'Note your measurement and reopen the segment.')),
+                const SizedBox(height: 12),
+                SelectableText('ISO · ${decimalInputText(_isoMm!)} mm',
+                    style: Theme.of(context).textTheme.titleMedium),
+                if (parseDecimal(_isoController.text) != _isoMm)
+                  SelectableText(_isoController.text.trim()),
+                if (_label.isNotEmpty) SelectableText(_label),
+                const SizedBox(height: 20),
+                FilledButton.icon(
+                  onPressed: () => Navigator.maybePop(context),
+                  icon: const Icon(Icons.arrow_back),
+                  label: Text(_tr('Wróć do listy', 'Back to list')),
+                ),
+              ],
+            ))
+          : WorkspaceBody(maxWidth: 900, child: AbsorbPointer(absorbing: _saving, child: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(12, 12, 12, 24 + MediaQuery.viewPaddingOf(context).bottom),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1232,6 +1327,10 @@ class _SequenceChip extends StatelessWidget {
             children: [
               Text(label,
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: colors.onSecondaryContainer)),
+              for (final (_, peers) in picked.connections)
+                if (peers.isNotEmpty)
+                  Text(context.tr(pl: 'Łączy z ${peers.join(' · ')}', en: 'Connects to ${peers.join(' · ')}'),
+                      style: TextStyle(fontSize: 12, color: colors.onSecondaryContainer)),
               if (refLbl.isNotEmpty)
                 Text(refLbl,
                     style: TextStyle(fontSize: 12, color: colors.onSecondaryContainer)),
@@ -1283,6 +1382,17 @@ class _IsoVisualization extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(title, style: Theme.of(context).textTheme.labelMedium?.copyWith(color: colors.primary)),
           Text(picked.chipLabel(context), style: Theme.of(context).textTheme.titleSmall),
+          for (final (part, peers) in picked.connections) ...[
+            Text([
+              if (picked.connections.length > 1)
+                context.tr(pl: IsoFitting.labels[part.tool]!.$2, en: IsoFitting.labels[part.tool]!.$3),
+              part.dn == null ? context.tr(pl: 'Sprawdź DN', en: 'Check DN') : 'DN${part.dn}',
+              if (part.dnOut != null) '× DN${part.dnOut}',
+            ].join(' ')),
+            if (peers.isNotEmpty)
+              Text(context.tr(pl: 'Łączy z ${peers.join(' · ')}', en: 'Connects to ${peers.join(' · ')}'),
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: colors.primary)),
+          ],
           Text([if (ref.isNotEmpty) ref, picked.offsetMm > 0 ? '− $mm mm' : '0 mm'].join(' · '),
               style: Theme.of(context).textTheme.bodyMedium),
         ]),

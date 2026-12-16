@@ -432,7 +432,7 @@ class _FitterScreenState extends State<_FitterBody> {
     final p = _project;
     if (p == null) return;
 
-    final result = await Navigator.push<Map<String, dynamic>>(
+    await Navigator.push<Map<String, dynamic>>(
       context,
       ownerBoundPageRoute<Map<String, dynamic>>(
         builder: (_) => SegmentBuilderScreen(
@@ -445,21 +445,22 @@ class _FitterScreenState extends State<_FitterBody> {
           wallThickness: s.wallThicknessMm,
           gapMm: p.gapMm,
           existing: s,
+          projectSegments: _segments,
           onSave: (result) async {
             if (!mounted || !widget.session.isCurrent) throw const SegmentNoLongerExists();
             final changed = await _segmentDao.update({
               'id': s.id, 'diameter_mm': s.diameterMm, 'wall_thickness_mm': s.wallThicknessMm,
               ..._measuredColumns(result), 'updated_at': DateTime.now().millisecondsSinceEpoch,
-            }, touchProject: true);
+            }, touchProject: true, expected: s, expectedGapMm: p.gapMm);
             if (changed == 0) throw const SegmentNoLongerExists();
           },
         ),
       ),
     );
 
-    if (result == null) return;
-
-    await _load();
+    // A conflicting save returns through Back. Reload the current project
+    // even then, so reopening the segment does not reuse the stale edit.
+    if (mounted && widget.session.isCurrent) await _load();
   }
 
   /// Name, stock, kerf and gap — reachable from here because the gap is
