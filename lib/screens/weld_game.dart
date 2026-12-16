@@ -456,6 +456,7 @@ class _AmpField extends StatelessWidget {
       enabled: enabled,
       onChanged: change,
       keyboardType: numberKeyboard(decimal: false),
+      inputFormatters: numberInputFormatters(decimal: false),
       decoration: InputDecoration(
           labelText: label, suffixText: 'A', hintText: '1–2000'));
 }

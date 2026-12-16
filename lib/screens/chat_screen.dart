@@ -24,7 +24,7 @@ import '../widgets/workspace_body.dart';
 import '../config/app_links.dart';
 import '../config/backend_config.dart';
 import '../i18n/app_language.dart';
-import '../widgets/number_field.dart' show numberKeyboard;
+import '../widgets/number_field.dart' show numberInputFormatters, numberKeyboard;
 import '../services/blocked_users.dart';
 import '../services/api_client.dart' show ApiException;
 import '../services/chat_service.dart';
