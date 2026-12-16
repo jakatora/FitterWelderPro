@@ -555,7 +555,8 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
               if (mixed)
                 _OverlapSource(drawing: drawing, marks: marks, point: point, turns: widget.turns),
               for (final mark in choices)
-                _MarkChoice(mark: mark, polish: pl, guide: guide, turns: widget.turns),
+                _MarkChoice(mark: mark, polish: pl, guide: guide, turns: widget.turns,
+                    crossing: linesOnly ? (drawing, point) : null),
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
                 child: Text(ctx.tr(pl: 'Anuluj', en: 'Cancel')),
@@ -578,6 +579,21 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
           !evidence.isEmpty && evidence.contains(point)) {
         // A tap near one end of an assembly should still show both connections.
         frameRegion(evidence, marginFactor: 1.22);
+      } else if (linesOnly && part?.info.flowMark?.visible == true) {
+        // Keep the crossing in view. Only shift the centre towards a
+        // confirmed arrow when both fit at the user's current zoom.
+        final both = _includeArrow(area, part);
+        final view = viewerKey.currentContext?.size;
+        final source = widget.turns.isOdd ? view?.flipped : view;
+        final zoom = math.max(2.5, currentZoom);
+        final scale = source == null ? 0.0 :
+            drawingRect(source, drawing).width / drawing.width * zoom;
+        if (source != null && both.width * scale <= source.width &&
+            both.height * scale <= source.height) {
+          frameRegion(both, minimumZoom: zoom, marginFactor: 1.22);
+        } else {
+          frameRegion(area, minimumZoom: zoom);
+        }
       } else {
         frameRegion(area, minimumZoom: math.max(2.5, currentZoom));
       }
@@ -670,23 +686,21 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                 ),
         ];
         final labelAreas = [
-          if (arrowAreas.isNotEmpty)
+          if (arrowAreas.isNotEmpty || (p != null && p.info.tag.isNotEmpty))
             for (final note in widget.notes)
               _viewRect(note.box.scaleOnSheet(rect.topLeft, scale),
                   sourceSize, widget.turns),
-          // A neighbouring pipe can carry a separate printed line number
-          // even if OCR found only the two identical tags.
-          if (arrowAreas.length > 1 && p != null && p.info.tag.isNotEmpty)
-            for (final other in widget.parts)
-              if (other != p && _isLine(other) &&
-                  other.info.tag.toUpperCase() == p.info.tag.toUpperCase() &&
-                  (other.x1 == other.x2 || other.y1 == other.y2))
-                _viewRect(
-                  Rect.fromPoints(Offset(other.x1, other.y1),
-                          Offset(other.x2, other.y2))
-                      .inflate(2)
-                      .scaleOnSheet(rect.topLeft, scale),
-                  sourceSize, widget.turns),
+        ];
+        // Reserve the actual strokes of identically tagged pipes. A
+        // diagonal's bounding rectangle would hide most of the sheet.
+        Offset project(double x, double y) => _viewPoint(
+            rect.topLeft + Offset(x, y) * scale, sourceSize, widget.turns);
+        final tag = p?.info.tag.trim().toUpperCase() ?? '';
+        final sameTag = [
+          if (tag.isNotEmpty && p != null && _isLine(p))
+            for (final pipe in widget.parts)
+              if (_isLine(pipe) && pipe.info.tag.trim().toUpperCase() == tag)
+                (project(pipe.x1, pipe.y1), project(pipe.x2, pipe.y2)),
         ];
         final highlight = n?.box ??
             info?.evidence ??
@@ -816,7 +830,10 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                                         )));
                                   }),
                               ]))))),
-                  if (focused && !(repeated && results != null))
+                  // Without label locations, leave the original text at
+                  // crossings visible and put the details in the card only.
+                  if (focused && !(repeated && results != null) &&
+                      !(sameTag.length > 1 && labelAreas.isEmpty))
                     ListenableBuilder(
                         listenable: transform,
                         builder: (context, _) {
@@ -858,6 +875,11 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                                   ], [
                                     for (final area in labelAreas)
                                       MatrixUtils.transformRect(transform.value, area),
+                                  ], [
+                                    if (sameTag.length > 1)
+                                      for (final (a, b) in sameTag)
+                                        (MatrixUtils.transformPoint(transform.value, a),
+                                         MatrixUtils.transformPoint(transform.value, b)),
                                   ]),
                                   child: Padding(
                                       padding: const EdgeInsets.all(6),
@@ -1076,8 +1098,52 @@ class _OverlapSource extends StatelessWidget {
   }
 }
 
+/// A common crop at the touch point, with only this stroke highlighted.
+/// No inferred connections or arrowheads are added to the source image.
+class _BranchPreview extends StatelessWidget {
+  const _BranchPreview(this.drawing, this.point, this.pipe, this.turns);
+  final PidDrawing drawing;
+  final Offset point;
+  final PipeTrace pipe;
+  final int turns;
+
+  @override
+  Widget build(BuildContext context) {
+    final w = drawing.width.toDouble(), h = drawing.height.toDouble();
+    if (w <= 0 || h <= 0) return const Icon(Icons.timeline);
+    return SizedBox(
+      width: 68, height: 54,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: RotatedBox(quarterTurns: turns, child: LayoutBuilder(
+          builder: (_, bounds) {
+            final scale = math.max(bounds.maxWidth / w, bounds.maxHeight / h) * 4;
+            final origin = Offset(
+              (bounds.maxWidth / 2 - point.dx * scale).clamp(bounds.maxWidth - w * scale, 0.0),
+              (bounds.maxHeight / 2 - point.dy * scale).clamp(bounds.maxHeight - h * scale, 0.0),
+            );
+            return Stack(fit: StackFit.expand, children: [
+              Positioned(
+                left: origin.dx, top: origin.dy, width: w * scale, height: h * scale,
+                child: Image.memory(drawing.displayImage, fit: BoxFit.fill,
+                    excludeFromSemantics: true,
+                    errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+              ),
+              CustomPaint(painter: _SelectedLine(
+                origin + Offset(pipe.x1, pipe.y1) * scale,
+                origin + Offset(pipe.x2, pipe.y2) * scale, 1)),
+            ]);
+          },
+        )),
+      ),
+    );
+  }
+}
+
 class _MarkChoice extends StatelessWidget {
-  const _MarkChoice({required this.mark, required this.polish, required this.guide, required this.turns});
+  const _MarkChoice({required this.mark, required this.polish,
+      required this.guide, required this.turns, this.crossing});
+  final (PidDrawing, Offset)? crossing;
   final int turns;
   final PhotoMark mark;
   final bool polish;
@@ -1090,7 +1156,8 @@ class _MarkChoice extends StatelessWidget {
     final info = part?.info;
     final code = info?.instrumentCode;
     final line = part != null && _isLine(part);
-    final route = info == null ? '' : _searchableRoute(info);
+    final route = info == null || info.routeConflict
+        ? '' : info.routeLabel(polish).trim();
     final tag = info?.tag.trim() ?? '';
     final title = note?.text.trim() ??
         (line && route.isNotEmpty ? route : [
@@ -1116,17 +1183,30 @@ class _MarkChoice extends StatelessWidget {
           : vertical ? (polish ? 'Pionowa' : 'Vertical')
           : (polish ? 'Ukośna' : 'Diagonal');
     }
+    final arrow = part?.info.flowMark;
+    final direction = line && arrow != null && arrow.visible
+        ? arrow.direction(Offset(part.x1, part.y1), Offset(part.x2, part.y2),
+            polish, turns: turns)
+        : '';
     final details = [
-      if (orientation != null) orientation
-      else if (title.isNotEmpty && title != description) description,
-      if (info != null && _searchableDn(info).isNotEmpty) 'DN ${_searchableDn(info)}',
+      if (orientation != null && direction.isEmpty) orientation
+      else if (orientation == null && title.isNotEmpty && title != description) description,
+      if (direction.isNotEmpty)
+        (polish ? 'Strzałka $direction' : 'Arrow $direction')
+      else if (line && info?.kind == PidKind.pipe)
+        polish ? 'Sprawdź kierunek' : 'Check direction',
+      if (direction.isNotEmpty && arrow?.source == PidFlowSource.user)
+        polish ? 'wpis użytkownika' : 'user entry',
+      if (info != null && _searchableDn(info).isNotEmpty) 'DN\u00a0${_searchableDn(info)}',
       if (info != null && info.pipeFluidCode.isNotEmpty)
-        '${polish ? 'Medium' : 'Fluid'} ${info.pipeFluidCode}',
+        '${polish ? 'Medium' : 'Fluid'}\u00a0${info.pipeFluidCode}',
       if (route.isNotEmpty && title != route) route,
       if (info?.needsReview == true) polish ? 'do sprawdzenia' : 'needs review',
     ];
     return ListTile(
-      leading: Icon(icon),
+      leading: crossing != null && line
+          ? _BranchPreview(crossing!.$1, crossing!.$2, part, turns)
+          : Icon(icon),
       title: Text(title.isEmpty ? description : title),
       subtitle: details.isEmpty ? null : Text(details.join(' · ')),
       onTap: () => Navigator.pop(context, mark),
@@ -1140,7 +1220,22 @@ extension on Rect {
 }
 
 class _LabelPlacement extends SingleChildLayoutDelegate {
-  const _LabelPlacement(this.anchor, this.arrows, this.labels);
+  const _LabelPlacement(this.anchor, this.arrows, this.labels, this.pipes);
+  final List<(Offset, Offset)> pipes;
+
+  bool coversPipe(Rect rect) {
+    for (final (a, b) in pipes) {
+      // Separating axes are the two screen axes and the segment normal.
+      if (!rect.overlaps(Rect.fromPoints(a, b).inflate(2))) continue;
+      final v = b - a, centre = rect.center - a;
+      final distance = (v.dx * centre.dy - v.dy * centre.dx).abs();
+      final extent = v.dx.abs() * (rect.height / 2 + 2) +
+          v.dy.abs() * (rect.width / 2 + 2);
+      if (distance <= extent) return true;
+    }
+    return false;
+  }
+
   final List<Rect> labels;
   final Offset anchor;
   final List<Rect> arrows;
@@ -1177,7 +1272,7 @@ class _LabelPlacement extends SingleChildLayoutDelegate {
         for (final edge in ys) {
           final offset = Offset(dx, edge == 0 ? inset : edge - inset);
           final bounds = offset & childSize;
-          if (bounds.overlaps(focus)) continue;
+          if (bounds.overlaps(focus) || coversPipe(bounds)) continue;
           final covered = overlap(bounds, arrows);
           if (covered > score) continue;
           final text = overlap(bounds, labels);
@@ -1193,9 +1288,9 @@ class _LabelPlacement extends SingleChildLayoutDelegate {
     // On a very crowded diagram the details card already provides the
     // same information. Clip the duplicate badge outside the viewport
     // instead of hiding a direction or tag. Keep the viewport size stable.
-    if (arrows.length > 1) {
+    if (arrows.length > 1 || pipes.isNotEmpty) {
       final badge = (best & childSize).deflate(5);
-      if (badge.overlaps(focus) ||
+      if (badge.overlaps(focus) || coversPipe(badge) ||
           arrows.any(badge.overlaps) ||
           labels.any(badge.overlaps)) {
         return Offset(0, size.height);
@@ -1208,7 +1303,8 @@ class _LabelPlacement extends SingleChildLayoutDelegate {
   bool shouldRelayout(_LabelPlacement oldDelegate) =>
       anchor != oldDelegate.anchor ||
       arrows != oldDelegate.arrows ||
-      labels != oldDelegate.labels;
+      labels != oldDelegate.labels ||
+      pipes != oldDelegate.pipes;
 }
 
 class _SelectedLine extends CustomPainter {

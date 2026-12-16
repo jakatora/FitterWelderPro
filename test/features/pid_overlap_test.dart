@@ -200,7 +200,7 @@ void main() {
     final opened = await open(t, [tag], [pump, valve]);
     await point(t);
     expect(find.byType(ListTile), findsNWidgets(2));
-    expect(find.textContaining('DN 80'), findsNothing);
+    expect(find.textContaining(RegExp(r'DN\s+80')), findsNothing);
     expect(find.textContaining('UNKNOWN-999'), findsNothing);
     await t.tap(find.widgetWithText(ListTile, 'V-12'));
     await t.pumpAndSettle();
