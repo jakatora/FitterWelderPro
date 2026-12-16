@@ -305,24 +305,58 @@ class AccountService extends ChangeNotifier {
   Future<void> deleteAccount(
     String password, {
     required int expectedRevision,
+    String? feedbackId,
     required Future<void> Function() clearDeletedAccountMemory,
   }) async {
     _requireSession(expectedRevision);
     final token = _token;
     if (token == null) throw AccountException('Zaloguj się / Sign in');
-    final req =
-        http.Request('DELETE', Uri.parse('$_baseUrl/api/fitter/account/me'));
-    req.headers.addAll(
-        {'Content-Type': 'application/json', 'Authorization': 'Bearer $token'});
-    req.body = jsonEncode({'password': password});
-    final response = await _send(req);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw _responseError(response.statusCode, _responseObject(response));
+    http.Request requestFor(String method, String path) =>
+        http.Request(method, Uri.parse('$_baseUrl/api/fitter/account/$path'))
+          ..followRedirects = false
+          ..headers.addAll({
+            'Authorization': 'Bearer $token',
+            if (feedbackId != null) 'X-Feedback-Id': feedbackId,
+          });
+    bool confirmed(http.Response? response) {
+      if (response == null || response.statusCode != 200) return false;
+      final data = _responseObject(response);
+      return data?['ok'] == true &&
+          (feedbackId == null || data?['feedbackErased'] == true);
     }
-    final acknowledgement = _responseObject(response);
-    if (acknowledgement?['ok'] != true) {
-      throw AccountException(
-          'Nie potwierdzono usunięcia konta przez serwer. Sprawdź stan konta. / The server did not confirm account deletion. Check the account status.');
+
+    final req = requestFor('DELETE', 'me')
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({
+        'password': password,
+        // A server without support rejects this field instead of deleting
+        // just the account and leaving the report ID inaccessible.
+        if (feedbackId != null) 'eraseFeedback': true,
+      });
+    http.Response? response;
+    try {
+      response = await _send(req);
+    } on Exception {
+      // The server might have committed before the connection dropped.
+    }
+    if (!confirmed(response)) {
+      final status = response?.statusCode;
+      http.Response? receipt;
+      if (status == null || status == 401 || status >= 500 || status < 300) {
+        // Read-only, with the original session. Never replay the password.
+        try {
+          receipt = await _send(requestFor('GET', 'deletion-receipt'));
+        } on Exception {
+          // Local data must be retained without a positive acknowledgement.
+        }
+      }
+      if (!confirmed(receipt)) {
+        if (response != null && response.statusCode >= 400) {
+          throw _responseError(response.statusCode, _responseObject(response));
+        }
+        throw AccountException(
+            'Brak potwierdzenia usunięcia. Zachowano dane lokalne. Sprawdź połączenie i spróbuj ponownie. / Deletion was not confirmed. Local data was kept. Check your connection and try again.');
+      }
     }
     Object? cleanupError;
     try {

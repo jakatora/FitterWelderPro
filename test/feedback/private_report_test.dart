@@ -160,6 +160,131 @@ void main() {
     expect((await store.list()).single.text, 'A');
   });
 
+  for (final change in [false, true]) {
+    test(
+        'account erasure waits for an upload and freezes its owner, switch=$change',
+        () async {
+      seedFeedback();
+      final calls = <http.Request>[];
+      account = AccountService.forTesting(MockClient((request) async {
+        if (request.method == 'DELETE') {
+          calls.add(request);
+          return http.Response('{"ok":true,"feedbackErased":true}', 200);
+        }
+        final name = user;
+        return http.Response(
+            jsonEncode({
+              'token': 'local-$name',
+              'account': {
+                'id': name,
+                'displayName': 'User $name',
+                'role': 'user'
+              }
+            }),
+            200);
+      }));
+      AccountService.instance = account;
+      await account.load();
+      await login('A');
+      final consent = FeedbackConsent.instance;
+      await consent.grant();
+      final a = await consent.installId();
+      await store.add(report('A'));
+      final started = Completer<void>();
+      final upload = Completer<http.Response>();
+      final send = uploader.sendExplicit(uid(9), client: MockClient((_) {
+        started.complete();
+        return upload.future;
+      }));
+      await started.future;
+      final deletion = deleteAccountWithReports(
+          account, 'private-test', account.sessionRevision);
+      final done = change
+          ? expectLater(deletion, throwsA(isA<AccountException>()))
+          : deletion;
+      await Future<void>.delayed(Duration.zero);
+      expect(calls, isEmpty);
+      expect((await uploader.flush()).status, UploadStatus.erasing);
+      if (change) {
+        await account.signOut();
+        await login('B');
+        await store.add(report('B'));
+      }
+      upload.complete(http.Response('{}', 503));
+      await send;
+      await done;
+      if (change) {
+        expect(calls, isEmpty);
+        expect(account.account!['id'], 'B');
+        expect((await store.list()).single.text, 'B');
+        await account.signOut();
+      } else {
+        expect(calls.single.headers['X-Feedback-Id'], a);
+        expect(account.account, isNull);
+      }
+      await login('A');
+      expect(await consent.storedInstallId(), change ? a : null);
+      expect(await consent.isGranted(), change);
+      expect((await store.list()).length, change ? 1 : 0);
+    });
+  }
+
+  test(
+      'without proof no cleanup, missing confirmation cannot turn into a second DELETE',
+      () async {
+    seedFeedback();
+    final calls = <http.Request>[];
+    account = AccountService.forTesting(MockClient((request) async {
+      if (request.url.path.endsWith('/login')) {
+        return http.Response(
+            '{"token":"test","account":{"id":"A","role":"user"}}', 200);
+      }
+      calls.add(request);
+      return http.Response('{"ok":true}', 200);
+    }));
+    AccountService.instance = account;
+    await account.load();
+    await login('A');
+    await store.add(report('keep this'));
+    final id = await FeedbackConsent.instance.installId();
+    await expectLater(
+        deleteAccountWithReports(account, 'test', account.sessionRevision),
+        throwsA(isA<AccountException>()));
+    expect(calls.map((r) => r.method), ['DELETE', 'GET']);
+    expect(calls.last.body, isEmpty);
+    expect(calls.last.headers['X-Feedback-Id'], id);
+    expect(account.account!['id'], 'A');
+    expect((await store.list()).single.text, 'keep this');
+    expect(await FeedbackConsent.instance.storedInstallId(), id);
+  });
+
+  test('no report ID needed for a new account and guest reports stay separate',
+      () async {
+    seedFeedback();
+    final calls = <http.Request>[];
+    account = AccountService.forTesting(MockClient((request) async {
+      if (request.url.path.endsWith('/login')) {
+        return http.Response(
+            '{"token":"test","account":{"id":"A","role":"user"}}', 200);
+      }
+      calls.add(request);
+      return http.Response('{"ok":true}', 200);
+    }));
+    AccountService.instance = account;
+    await account.load();
+    final guestId = await FeedbackConsent.instance.installId();
+    await store.add(report('Guest only'));
+    await login('A');
+    expect(await FeedbackConsent.instance.storedInstallId(), isNull);
+    await deleteAccountWithReports(
+        account, 'private-test', account.sessionRevision);
+    expect(account.account, isNull);
+    expect(calls.single.headers.containsKey('X-Feedback-Id'), isFalse);
+    expect(jsonDecode(calls.single.body), {'password': 'private-test'});
+    expect(await FeedbackConsent.instance.storedInstallId(), guestId);
+    expect((await store.list()).single.text, 'Guest only');
+  });
+
   test('legacy diagnostic consent never retries a private report', () async {
     await start();
     await FeedbackConsent.instance.grant();

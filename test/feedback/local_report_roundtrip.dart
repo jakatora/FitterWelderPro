@@ -2,6 +2,9 @@
 // Node starts an isolated test database, no delivery workers or payment jobs.
 import 'dart:convert';
 import 'dart:io';
+import 'package:cut_list_app/feedback/feedback_consent.dart';
+import 'package:cut_list_app/database/local_record_owner.dart';
+import 'package:cut_list_app/services/account_cleanup.dart';
 import 'package:cut_list_app/feedback/feedback_signal.dart';
 import 'package:cut_list_app/feedback/feedback_store.dart';
 import 'package:cut_list_app/feedback/feedback_uploader.dart';
@@ -41,6 +44,7 @@ class LoopbackClient extends http.BaseClient {
       _LocalSockets().createHttpClient(null)..findProxy = (_) => 'DIRECT');
   final ideas = <String>[];
   bool simulateLostReply = true;
+  int deletions = 0, checks = 0;
   @override
   Future<http.StreamedResponse> send(http.BaseRequest source) async {
     final url = source.url;
@@ -57,7 +61,18 @@ class LoopbackClient extends http.BaseClient {
       ..headers.addAll(source.headers)
       ..bodyBytes = source.bodyBytes;
     if (url.path.contains('/ideas')) ideas.add(source.body);
+    if (url.path.endsWith('/deletion-receipt')) {
+      checks++;
+      expect(source.method, 'GET');
+      expect(source.body, isEmpty);
+    }
     final result = await _io.send(request);
+    if (source.method == 'DELETE' && url.path.endsWith('/account/me')) {
+      deletions++;
+      expect(result.statusCode, 200);
+      await result.stream.drain<void>();
+      throw const SocketException('Lost account deletion reply');
+    }
     if (simulateLostReply &&
         url.path.endsWith('/feedback/photo') &&
         result.statusCode == 200) {
@@ -205,5 +220,40 @@ void main() {
     await auth.signIn('fitter@example.invalid', pw);
     await board().withdraw(idea);
     expect((await board().list('top', '')).items, isEmpty);
+
+    final authorOwner = await LocalRecordOwner.capture();
+    final consent = FeedbackConsent.instance;
+    await consent.grant();
+    final reportA = FeedbackSignal.create(
+        id: uid(3),
+        kind: FeedbackKind.explicit,
+        text: 'Member private report',
+        tool: 'home.problem');
+    final unsent = FeedbackSignal.create(
+        id: uid(4),
+        kind: FeedbackKind.explicit,
+        text: 'Queued for retry',
+        tool: 'home.tool');
+    expect(await store.add(reportA, approvedPhoto: bytes), isTrue);
+    expect(
+        (await FeedbackUploader.instance
+                .sendExplicit(reportA.id, client: local))
+            .sent,
+        1);
+    expect(await store.add(unsent, approvedPhoto: bytes), isTrue);
+    expect(folder.listSync(recursive: true).whereType<File>(), hasLength(1));
+    expect(await consent.storedInstallId(), isNotNull);
+    await deleteAccountWithReports(auth, pw, auth.sessionRevision);
+    expect(local.deletions, 1);
+    expect(local.checks, 1);
+    expect(auth.account, isNull);
+    expect(await consent.storedInstallId(owner: authorOwner), isNull);
+    expect(folder.listSync(recursive: true).whereType<File>(), isEmpty);
+    expect((await store.list()).single.text, guestReport.text);
+    await auth.signIn('review@example.invalid', pw);
+    final after = await auth.request('GET', '/reports');
+    expect((after['items'] as List).single['id'], item.id);
+    await expectLater(auth.request('GET', '/reports/${reportA.id}/photo'),
+        throwsA(isA<AccountException>()));
   });
 }

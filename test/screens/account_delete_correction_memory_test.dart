@@ -1,4 +1,6 @@
 import 'dart:async';
+import '../feedback/feedback_test_utils.dart' show seedFeedback;
+import 'package:cut_list_app/widgets/account_password_dialog.dart';
 import 'dart:convert';
 import 'package:cut_list_app/database/local_record_owner.dart';
 import 'package:crypto/crypto.dart';
@@ -33,20 +35,76 @@ Future<T> settleOperation<T>(WidgetTester t, Future<T> operation) async {
 }
 
 void main() {
-  for (final status in [200, 401, 202]) {
+  testWidgets(
+      'keyboard keeps the password visible and Done never deletes an account',
+      (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(320, 680);
+    addTearDown(t.view.reset);
+    String? result;
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(
+            builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: TextScaler.linear(1.5)),
+                child: child!),
+            home: Builder(
+                builder: (context) => Scaffold(
+                    body: TextButton(
+                        onPressed: () async {
+                          result = await showDialog<String>(
+                              context: context,
+                              builder: (_) => const AccountDeletionDialog(
+                                  accountLabel: 'test@example.invalid'));
+                        },
+                        child: const Text('Konto')))))));
+    await t.tap(find.text('Konto'));
+    await t.pumpAndSettle();
+    final field = find.byType(TextFormField);
+    await t.ensureVisible(field);
+    await t.pumpAndSettle();
+    await t.enterText(field, 'example');
+    t.view.viewInsets = const FakeViewPadding(bottom: 280);
+    await t.pumpAndSettle();
+    expect(field.hitTestable(), findsOneWidget);
+    expect(t.getBottomLeft(field).dy,
+        lessThan(t.getTopLeft(find.byType(FilledButton)).dy));
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pumpAndSettle();
+    expect(find.byType(AccountDeletionDialog), findsOneWidget);
+    await t.tap(find.text('Anuluj'));
+    await t.pumpAndSettle();
+    expect(result, isNull);
+  });
+
+  for (final status in [200, 401, 202, 0]) {
     testWidgets('account deletion $status changes only the correct memory',
         (t) async {
-      SharedPreferences.setMockInitialValues({});
+      seedFeedback();
       FlutterSecureStorage.setMockInitialValues({});
       final previous = AccountService.instance;
+      const idA = 'report_for_A_0123456789abcdef';
+      const idB = 'report_for_B_0123456789abcdef';
+      const installA = 'feedback_install_id.owner.account%3Aa%40example.test';
+      const installB = 'feedback_install_id.owner.account%3Ab%40example.test';
       final pendingDelete = Completer<http.Response>();
+      int deletes = 0;
       final client = MockClient((r) async {
+        if (r.url.path.endsWith('/deletion-receipt')) {
+          expect(r.method, 'GET');
+          expect(r.body, isEmpty);
+          return http.Response('{}', 404);
+        }
         if (r.method == 'DELETE') {
+          deletes++;
           expect((jsonDecode(r.body) as Map)['password'], 'fixture-password');
+          expect(r.headers['X-Feedback-Id'], idA);
+          expect(jsonDecode(r.body)['eraseFeedback'], isTrue);
           if (status == 202) return pendingDelete.future;
           return http.Response(
               status == 200
-                  ? '{"ok":true}'
+                  ? '{"ok":true,"feedbackErased":true}'
                   : jsonEncode({
                       'error': {'message': 'Bad password'}
                     }),
@@ -87,6 +145,10 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       const keyA = 'community_idea_retry_v1.owner.account%3Aa%40example.test';
       const keyB = 'community_idea_retry_v1.owner.account%3Ab%40example.test';
+      await prefs.setString(installA, idA);
+      await prefs.setString(installB, idB);
+      await prefs.setString(
+          'feedback_install_id', 'guest_reports_0123456789abcdef');
       await prefs.setString(keyA, 'idea A');
       await prefs.setString(keyB, 'idea B');
       const historyKey = 'assistant_history_v1';
@@ -135,13 +197,25 @@ void main() {
       await t.enterText(
           find.descendant(of: confirmation, matching: find.byType(TextField)),
           'fixture-password');
+      if (status == 0) {
+        await settleOperation(
+            t, account.signIn('b@example.test', 'fixture-password'));
+        await t.pumpAndSettle();
+        expect(find.byType(AccountDeletionDialog), findsNothing);
+        expect(find.text('fixture-password'), findsNothing);
+        expect(deletes, 0);
+        expect(prefs.getString(installA), idA);
+        expect(prefs.getString(installB), idB);
+        return;
+      }
       await t.tap(submit);
       if (status == 202) {
         await t.pump();
         await settleOperation(
             t, account.signIn('b@example.test', 'fixture-password'));
         await settleOperation(t, seedLegacyMemory());
-        pendingDelete.complete(http.Response('{"ok":true}', 200));
+        pendingDelete
+            .complete(http.Response('{"ok":true,"feedbackErased":true}', 200));
       }
       for (var i = 0; i < 30; i++) {
         await t.pump(const Duration(milliseconds: 20));
@@ -167,8 +241,13 @@ void main() {
         expect((await settleOperation(t, readLegacyMemory())),
             equals('old entry'));
       }
+      expect(deletes, 1);
       expect(prefs.getString(keyA), status == 401 ? 'idea A' : null);
       expect(prefs.getString(keyB), 'idea B');
+      expect(prefs.getString(installA), status == 401 ? idA : null);
+      expect(prefs.getString(installB), idB);
+      expect(prefs.getString('feedback_install_id'),
+          'guest_reports_0123456789abcdef');
       final retained = (jsonDecode(prefs.getString(historyKey)!) as List)
           .map((row) => row['ownerScope'])
           .toList();

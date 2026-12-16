@@ -873,7 +873,7 @@ class _AccountScreenState extends State<AccountScreen> {
 
   Future<void> _delete() async {
     final revision = service.sessionRevision;
-    final credential = await showDialog<String>(
+    final credential = await showOwnerBoundDialog<String>(
       context: context,
       builder: (_) => AccountDeletionDialog(
         accountLabel: service.account?['email']?.toString() ?? service.chatDisplayName ?? '',
@@ -888,10 +888,7 @@ class _AccountScreenState extends State<AccountScreen> {
         return;
       }
       await _run(() async {
-        final clearMemory =
-            await prepareAccountCleanup();
-        await service.deleteAccount(credential,
-            expectedRevision: revision, clearDeletedAccountMemory: clearMemory);
+        await deleteAccountWithReports(service, credential, revision);
         if (revision == service.sessionRevision) password.clear();
       });
     }

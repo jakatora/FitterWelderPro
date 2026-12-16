@@ -190,10 +190,13 @@ class AccountDeletionDialog extends StatefulWidget {
 class _AccountDeletionDialogState extends State<AccountDeletionDialog> {
   final _form = GlobalKey<FormState>();
   final _password = TextEditingController();
+  final _focus = FocusNode();
+  final _field = GlobalKey<FormFieldState<String>>();
   bool _visible = false;
 
   @override
   void dispose() {
+    _focus.dispose();
     _password.dispose();
     super.dispose();
   }
@@ -206,8 +209,29 @@ class _AccountDeletionDialogState extends State<AccountDeletionDialog> {
 
   @override
   Widget build(BuildContext context) {
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (event) {
+        // The keyboard shrinks the dialog after focus has moved. Wait until
+        // the scroll extent reflects that change, including large text.
+        if (_focus.hasFocus && event.metrics.axis == Axis.vertical) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            final field = _field.currentContext;
+            if (mounted && _focus.hasFocus && field != null) {
+              Scrollable.ensureVisible(field, alignment: 1);
+            }
+          });
+        }
+        return false;
+      },
+      child: _dialog(context),
+    );
+  }
+
+  Widget _dialog(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return AlertDialog(
+      constraints: const BoxConstraints(maxWidth: 560),
+      insetPadding: const EdgeInsets.all(16),
       scrollable: true,
       title: Text(context.tr(pl: 'Usunąć konto?', en: 'Delete account?')),
       content: Form(
@@ -222,11 +246,14 @@ class _AccountDeletionDialogState extends State<AccountDeletionDialog> {
               const SizedBox(height: 8),
             ],
             Text(context.tr(
-              pl: 'Twój profil, sesje i wiadomości tego konta na czacie zostaną usunięte. Aby potwierdzić, podaj hasło do konta.',
-              en: 'Your profile, sessions and chat messages from this account will be deleted. Enter your account password to confirm.',
+              pl: 'Usuniesz profil, sesje, wiadomości, pomysły i głosy.\n\nZ aplikacji i serwera znikną też zgłoszenia i ich zdjęcia z tego konta na tym urządzeniu. Wysłane e-maile pozostaną u odbiorcy.',
+              en: 'This deletes your profile, sessions, messages, ideas and votes.\n\nReports and photos from this account on this device will be removed from the app and server. Delivered emails stay with the recipient.',
             )),
             const SizedBox(height: 16),
             TextFormField(
+              key: _field,
+              focusNode: _focus,
+              autovalidateMode: AutovalidateMode.onUserInteraction,
               controller: _password,
               obscureText: !_visible,
               enableSuggestions: false,
@@ -234,7 +261,9 @@ class _AccountDeletionDialogState extends State<AccountDeletionDialog> {
               autofillHints: const [AutofillHints.password],
               maxLength: 128,
               textInputAction: TextInputAction.done,
-              onFieldSubmitted: (_) => _confirm(),
+              scrollPadding: const EdgeInsets.only(bottom: 12),
+              // Only the explicit destructive button confirms deletion.
+              onFieldSubmitted: (_) => _focus.unfocus(),
               validator: (value) => value == null || value.isEmpty
                   ? context.tr(pl: 'Podaj hasło.', en: 'Enter a password.')
                   : null,
