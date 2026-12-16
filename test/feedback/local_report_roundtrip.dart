@@ -263,6 +263,8 @@ void main() {
     expect(persisted.values.join(), isNot(contains(originalId!)));
     auth = AccountService.forTesting(local, baseUrl: url);
     AccountService.instance = auth;
+    // Simulate unavailable cache access after the server confirms the receipt.
+    ReportPhotoCache.testDirectory = null;
     // The tools and the settings tab can start reading at the same time.
     await Future.wait<Object?>([
       store.list(),
@@ -272,6 +274,26 @@ void main() {
     expect(local.deletions, 2);
     expect(local.checks, 3);
     expect(auth.account, isNull);
+    expect(await consent.storedInstallId(owner: authorOwner), originalId);
+    final cleanupState = await const FlutterSecureStorage().readAll();
+    expect(cleanupState.keys, contains('railway_confirmed_cleanup_v1'));
+    expect(cleanupState.keys, isNot(contains('railway_account_session_v1')));
+    expect(cleanupState.values.join(), isNot(contains(originalId)));
+    expect(folder.listSync(recursive: true).whereType<File>(), hasLength(1));
+    ReportPhotoCache.testDirectory = folder;
+    auth = AccountService.forTesting(local, baseUrl: url);
+    AccountService.instance = auth;
+    await Future.wait<Object?>([
+      store.list(),
+      consent.read(),
+      auth.load().then((_) => null),
+    ]).timeout(const Duration(seconds: 5));
+    expect(local.deletions, 2);
+    expect(local.checks, 3);
+    expect(
+        await const FlutterSecureStorage()
+            .read(key: 'railway_confirmed_cleanup_v1'),
+        isNull);
     expect(await consent.storedInstallId(owner: authorOwner), isNull);
     expect(folder.listSync(recursive: true).whereType<File>(), isEmpty);
     expect((await store.list()).single.text, guestReport.text);

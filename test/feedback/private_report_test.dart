@@ -1,5 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:cut_list_app/feedback/report_photo_cache.dart';
 
 import 'package:cut_list_app/feedback/feedback_consent.dart';
 import 'package:cut_list_app/feedback/feedback_signal.dart';
@@ -446,6 +450,141 @@ void main() {
     expect(await store.list(), isEmpty);
     expect(await FeedbackConsent.instance.storedInstallId(), isNull);
   });
+
+  for (final mode in [
+    'guest',
+    'switch',
+    'recovered',
+    'changed',
+    'multiple',
+    'before-logout',
+    'damaged',
+    'partial'
+  ]) {
+    test(
+        'resume interrupted private photo cleanup without server traffic: $mode',
+        () async {
+      seedFeedback();
+      final dir = await Directory.systemTemp.createTemp('fw-private-retry');
+      ReportPhotoCache.testDirectory = dir;
+      addTearDown(() async {
+        ReportPhotoCache.testDirectory = null;
+        await dir.delete(recursive: true);
+      });
+      final photo = Uint8List.fromList([255, 216, 1, 2, 255, 217]);
+      int files() => dir.listSync(recursive: true).whereType<File>().length;
+      final consent = FeedbackConsent.instance;
+      const storage = FlutterSecureStorage();
+      var deletes = 0, checks = 0, profiles = 0;
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/login')) {
+          return http.Response(
+              '{"token":"qa-token-$user","account":{"id":"$user"}}', 200);
+        }
+        if (req.method == 'DELETE') {
+          deletes++;
+          if (mode == 'recovered') throw http.ClientException('Lost');
+        } else if (req.url.path.endsWith('/deletion-receipt')) {
+          if (++checks == 1) throw http.ClientException('Lost');
+        } else {
+          profiles++;
+          return http.Response('{"account":{"id":"$user"}}', 200);
+        }
+        return http.Response('{"ok":true,"feedbackErased":true}', 200);
+      });
+      Future<void> restart() async {
+        account = AccountService.forTesting(client);
+        AccountService.instance = account;
+        await account.load().timeout(const Duration(seconds: 3));
+      }
+
+      await restart();
+      expect(await store.add(report('Guest'), approvedPhoto: photo), isTrue);
+      await login('A');
+      final id = await consent.installId();
+      await consent.grant();
+      expect(await store.add(report('A'), approvedPhoto: photo), isTrue);
+      expect(files(), 2);
+      // path_provider is unavailable on the simulated first launch.
+      ReportPhotoCache.testDirectory = null;
+      await expectLater(
+          deleteAccountWithReports(
+              account, 'password', account.sessionRevision),
+          throwsA(isA<AccountException>()));
+      if (mode == 'recovered') await restart();
+      expect(account.account, isNull);
+      expect(files(), 2);
+      expect(await storage.read(key: 'railway_account_session_v1'), isNull);
+      expect(await storage.read(key: FaultyReportStorage.ownerKey), isNull);
+      final prefs = await SharedPreferences.getInstance();
+      const key = '${FeedbackConsent.installIdKey}.owner.account%3AA';
+      expect(prefs.getString(key), id);
+      const journal = 'railway_confirmed_cleanup_v1';
+      final saved = (await storage.read(key: journal))!;
+      for (final sensitive in [id, 'qa-token-A', 'password', uid(9)]) {
+        expect(saved, isNot(contains(sensitive)));
+      }
+      if (mode == 'changed') {
+        await prefs.setString(key, FeedbackConsent.generateInstallId());
+      }
+      if (mode == 'before-logout') {
+        await storage.write(
+            key: 'railway_account_session_v1', value: 'qa-token-A');
+        await storage.write(
+            key: FaultyReportStorage.ownerKey,
+            value: '{"id":"A","token":"qa-token-A"}');
+      }
+      if (mode == 'damaged') {
+        final rows = jsonDecode(saved);
+        rows.first['checksum'] = 'truncated';
+        await storage.write(key: journal, value: jsonEncode(rows));
+      }
+      if (mode == 'partial') await prefs.remove(key);
+      ReportPhotoCache.testDirectory = dir;
+      if (mode == 'switch' || mode == 'multiple') {
+        await login('B');
+        await consent.installId();
+        await store.add(report('B'), approvedPhoto: photo);
+        if (mode == 'multiple') {
+          ReportPhotoCache.testDirectory = null;
+          await expectLater(
+              deleteAccountWithReports(
+                  account, 'password', account.sessionRevision),
+              throwsA(isA<AccountException>()));
+          ReportPhotoCache.testDirectory = dir;
+        }
+      }
+      await restart();
+      expect(deletes, mode == 'multiple' ? 2 : 1);
+      expect(checks, mode == 'recovered' ? 2 : 0);
+      expect(profiles, mode == 'switch' ? 1 : 0);
+      if (mode == 'switch') {
+        expect(account.account!['id'], 'B');
+        expect((await store.list()).single.text, 'B');
+        expect((await store.photoFor((await store.list()).single))?.bytes,
+            isNotNull);
+        await account.forgetSession();
+      }
+      expect((await store.list()).single.text, 'Guest');
+      if (mode == 'damaged') {
+        expect(files(), 2);
+        await storage.write(key: journal, value: saved);
+        await restart();
+      }
+      expect(await storage.read(key: journal), isNull);
+      expect(await storage.read(key: 'railway_account_session_v1'), isNull);
+      expect(files(), mode == 'changed' || mode == 'switch' ? 2 : 1);
+      await login('A');
+      if (mode == 'changed') {
+        expect((await store.list()).single.text, 'A');
+        expect(await consent.storedInstallId(), isNot(id));
+      } else {
+        expect(await store.list(), isEmpty);
+        expect(await consent.storedInstallId(), isNull);
+        expect(await consent.isGranted(), isFalse);
+      }
+    });
+  }
 
   for (final mode in [
     'offline',

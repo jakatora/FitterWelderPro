@@ -41,13 +41,30 @@ Future<void> deleteAccountWithReports(
 Future<Future<void> Function()> prepareAccountCleanup(
     {LocalRecordOwner? bound}) async {
   final owner = bound ?? await LocalRecordOwner.capture();
-  final clearLegacy =
-      await LegacyVoiceData.prepareAccountDeletion(bound: owner);
   owner.requireCurrent();
+  return _cleanupFor(owner);
+}
+
+/// No session is restored for this operation. Only the exact account scope
+/// saved after a successful server response may be drained on restart.
+Future<void> resumeAccountCleanup(LocalRecordOwner owner) {
+  if (owner.isCurrent || owner.key == LocalRecordOwner.guest) {
+    throw StateError('Invalid cleanup scope');
+  }
+  return _cleanupFor(owner)();
+}
+
+Future<void> Function() _cleanupFor(LocalRecordOwner owner) {
+  final clearLegacy = LegacyVoiceData.cleanupFor(owner);
   final key = OwnedPrefs.keyFor(IdeaService.draftKey, owner);
   Future<void> clearIdea() async {
     final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
     if (prefs.containsKey(key) && !await prefs.remove(key)) {
+      throw StateError('Could not clear local idea');
+    }
+    await prefs.reload();
+    if (prefs.containsKey(key)) {
       throw StateError('Could not clear local idea');
     }
   }

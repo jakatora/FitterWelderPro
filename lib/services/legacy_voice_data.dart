@@ -26,6 +26,10 @@ class LegacyVoiceData {
       {LocalRecordOwner? bound}) async {
     final owner = bound ?? await LocalRecordOwner.capture();
     owner.requireCurrent();
+    return cleanupFor(owner);
+  }
+
+  static Future<void> Function() cleanupFor(LocalRecordOwner owner) {
     if (owner.key == LocalRecordOwner.guest) {
       throw StateError('No account to delete');
     }

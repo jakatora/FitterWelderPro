@@ -11,6 +11,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import '../config/backend_config.dart';
 
+part 'account_cleanup_journal.dart';
+
 /// Railway identity. Passwords are never persisted; session uses OS storage.
 class AccountService extends ChangeNotifier {
   AccountService._()
@@ -213,7 +215,30 @@ class AccountService extends ChangeNotifier {
     final epoch = _authEpoch, revision = _sessionRevision;
     final stored = await _stored(() => _storage.read(key: _key));
     if (epoch != _authEpoch || revision != _sessionRevision) return;
-    if (stored == null) return;
+    List<_ConfirmedCleanup> pending;
+    try {
+      pending = await _stored(_readJournal);
+    } catch (error) {
+      debugPrint('Account cleanup read: ${error.runtimeType}');
+      pending = [];
+    }
+    if (epoch != _authEpoch || revision != _sessionRevision) return;
+    try {
+      if (stored == null) return;
+      if (pending.any((e) => e.session == _ConfirmedCleanup.digest(stored))) {
+        // Killed after persisting confirmation but before removing credentials.
+        await _eraseSession();
+        return;
+      }
+      await _restoreToken(stored, epoch, revision);
+    } finally {
+      for (final entry in pending) {
+        _trackCleanup(_resume(entry));
+      }
+    }
+  }
+
+  Future<void> _restoreToken(String stored, int epoch, int revision) async {
     final String? cached;
     try {
       cached = await _stored(() => _storage.read(key: _ownerKey));
@@ -402,13 +427,8 @@ class AccountService extends ChangeNotifier {
     final currentId = await consent.storedInstallId(owner: owner);
     owner.requireCurrent();
     if (currentId != feedbackId) return false;
-    try {
-      await _eraseSession();
-    } finally {
-      _recoveredCleanup = clear().catchError((Object error) {
-        debugPrint('Account cleanup: ${error.runtimeType}');
-      });
-    }
+    await _finishConfirmed(id, token, feedbackId, revision, clear,
+        restoring: true);
     return true;
   }
 
@@ -501,15 +521,11 @@ class AccountService extends ChangeNotifier {
             'Brak potwierdzenia usunięcia. Zachowano dane lokalne. Sprawdź połączenie i spróbuj ponownie. / Deletion was not confirmed. Local data was kept. Check your connection and try again.');
       }
     }
-    Object? cleanupError;
     try {
-      await clearDeletedAccountMemory();
-    } catch (error) {
-      cleanupError = error;
-    } finally {
-      if (expectedRevision == _sessionRevision) await _eraseSession();
-    }
-    if (cleanupError != null) {
+      await _finishConfirmed(
+          id, token, feedbackId, expectedRevision, clearDeletedAccountMemory,
+          restoring: false);
+    } catch (_) {
       throw AccountException(
           'Konto usunięto, ale nie udało się usunąć wszystkich lokalnych danych z urządzenia. / The account was deleted, but some local data could not be removed from this device.');
     }

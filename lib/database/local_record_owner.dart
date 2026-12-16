@@ -44,6 +44,13 @@ class LocalRecordOwner {
     return LocalRecordOwner._('account:$id', account, account.sessionRevision);
   }
 
+  /// A confirmed deletion can outlive its session. This scope is deliberately
+  /// never current: it cannot authorize an upload, read or write via OwnedPrefs.
+  static LocalRecordOwner deleted(String id) {
+    if (id.trim().isEmpty) throw StateError('Missing deleted account');
+    return LocalRecordOwner._('account:$id', AccountService.instance, -1);
+  }
+
   /// The captured session is still the one in use (no sign-in/out since).
   bool get isCurrent =>
       identical(_account, AccountService.instance) &&
