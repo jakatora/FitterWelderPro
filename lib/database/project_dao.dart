@@ -508,9 +508,41 @@ class ProjectDao {
   Future<void> updateName(String projectId, String name) =>
       _updateOwned(projectId, {'name': name});
 
-  Future<void> updateCurrentDiameter(
-          String projectId, double currentDiameter) =>
-      _updateOwned(projectId, {'current_diameter_mm': currentDiameter});
+  /// Reconcile the cached diameter without moving an unopened project to
+  /// the top of Recent or overwriting a newer pipe during a slow load.
+  Future<void> syncRouteDiameter(Project project, Segment? last, double diameter,
+      {required bool Function() current}) async {
+    final (owner, db) = await _projects.ownerAndDb();
+    if (!current()) return;
+    if (last != null && last.projectId != project.id) throw SawPlanChanged();
+    final end = last?.endLibraryId;
+    final matchesTail = last == null
+        ? 'NOT EXISTS (SELECT 1 FROM segments WHERE project_id = projects.id)'
+        : '''
+          EXISTS (
+            SELECT 1 FROM segments WHERE project_id = projects.id AND id = ?
+            AND seq_no = (SELECT MAX(seq_no) FROM segments WHERE project_id = projects.id)
+            AND diameter_mm = ? AND wall_thickness_mm = ?
+            AND end_library_id ${end == null ? 'IS NULL' : '= ?'}
+          )
+        ''';
+    final count = await db.update(
+      'projects',
+      {'current_diameter_mm': diameter},
+      where: _owned.where('''
+        id = ? AND updated_at = ? AND current_diameter_mm = ?
+        AND diameter_mm = ? AND wall_thickness_mm = ? AND $matchesTail
+      '''),
+      whereArgs: [
+        owner.key, project.id, project.updatedAt, project.currentDiameterMm,
+        project.diameterMm, project.wallThicknessMm,
+        if (last != null) ...[last.id, last.diameterMm, last.wallThicknessMm],
+        if (end != null) end,
+      ],
+    );
+    owner.requireCurrent();
+    if (count != 1) throw SawPlanChanged();
+  }
 
   /// [values] + `updated_at` on the project, only if it is this account's.
   /// Returns rows changed — 0 when the project is gone or another account's.

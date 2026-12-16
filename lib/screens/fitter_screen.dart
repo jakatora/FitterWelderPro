@@ -128,11 +128,11 @@ class FitterScreen extends StatelessWidget {
   Widget build(BuildContext context) => LocalRecordScope(
       restartOnAccountChange: false,
       builder: (_, session) =>
-          _FitterBody(projectId: projectId, session: session));
+          _FitterBody(key: ValueKey(projectId), projectId: projectId, session: session));
 }
 
 class _FitterBody extends StatefulWidget {
-  const _FitterBody({required this.projectId, required this.session});
+  const _FitterBody({super.key, required this.projectId, required this.session});
   final String projectId;
   final LocalRecordSession session;
 
@@ -147,7 +147,9 @@ class _FitterScreenState extends State<_FitterBody> {
       SegmentDao(captureOwner: widget.session.captureOwner);
   late final _cutMarks = CutMarkDao(captureOwner: widget.session.captureOwner);
   Map<String, double> _marks = const {};
-  final _libDao = ComponentLibraryDao();
+  late final _libDao = ComponentLibraryDao(captureOwner: widget.session.captureOwner);
+  int _loadVersion = 0;
+  bool _loadFailed = false;
 
   Project? _project;
   List<Segment> _segments = [];
@@ -161,51 +163,73 @@ class _FitterScreenState extends State<_FitterBody> {
   Map<String, LibraryComponent?> _library = const {};
 
   Future<void> _load() async {
-    if (!mounted) return;
+    if (!mounted || !widget.session.isCurrent) return;
+    final version = ++_loadVersion;
+    bool current() => mounted && widget.session.isCurrent && version == _loadVersion;
+    if (_loadFailed) setState(() => _loading = true);
+    try {
+      await _readRoute(widget.projectId, current);
+    } catch (error) {
+      if (!current()) return;
+      debugPrint('[Fitter] route unavailable: ${error.runtimeType}');
+      setState(() {
+        _project = null;
+        _route = null;
+        _loading = false;
+        _loadFailed = true;
+      });
+    }
+  }
+
+  Future<void> _readRoute(String projectId, bool Function() current) async {
     // Only the very first load swaps the list for a spinner. A reload after
     // an add / edit / delete keeps the list — and the fitter's place in a
     // 40-segment list — on screen.
-    final p = await _projectDao.getById(widget.projectId);
-    final segs = await _segmentDao.listForProject(widget.projectId);
+    final p = await _projectDao.getById(projectId);
+    if (!current()) return;
+    final segs = await _segmentDao.listForProject(projectId);
+    if (!current()) return;
     var marks = const <String, double>{};
     if (p != null && segs.isNotEmpty) {
       try {
         marks = await _cutMarks.forPlan(p, segs);
+      } on SawPlanChanged {
+        // The segments no longer describe the saved pipe. Never write
+        // a diameter derived from this snapshot back to the project.
+        rethrow;
       } catch (error) {
         // Missing progress must not prevent a repair of the cut list.
         debugPrint('[Fitter] saw progress unavailable: $error');
       }
     }
-    if (!mounted || !widget.session.isCurrent) return;
+    if (!current()) return;
     final library = <String, LibraryComponent?>{};
     for (final s in segs) {
       for (final id in [s.startLibraryId, s.endLibraryId]) {
         if (id != null && !library.containsKey(id)) {
           library[id] = await _libDao.getById(id);
+          if (!current()) return;
         }
       }
     }
 
     RoutePosition? route;
     if (p != null) {
-      LibraryComponent? lastEnd;
-      if (segs.isNotEmpty) {
-        final last = segs.reduce((a, b) => a.seqNo >= b.seqNo ? a : b);
-        final endId = last.endLibraryId;
-        if (endId != null) lastEnd = library[endId];
-      }
+      final last = segs.isEmpty ? null : segs.last; // ordered by seq_no
+      final lastEnd = library[last?.endLibraryId];
       route = routeAfterSegments(
           project: p, segments: segs, lastEndComponent: lastEnd);
       // The stored field is kept in step for everything that still reads it
       // (backups, exports) — but it is written FROM the segments now, never
       // the other way round.
       if ((route.diameterMm - p.currentDiameterMm).abs() > 1e-4) {
-        await _projectDao.updateCurrentDiameter(p.id, route.diameterMm);
+        await _projectDao.syncRouteDiameter(p, last, route.diameterMm, current: current);
       }
     }
 
-    if (!mounted) return;
+    if (!current()) return;
     setState(() {
+      _loadFailed = false;
       _project = p;
       _segments = segs;
       _marks = marks;
@@ -343,7 +367,9 @@ class _FitterScreenState extends State<_FitterBody> {
           suggestedLabel: suggestNextSegmentLabel(_segments),
           onSave: (result) async {
             final now = DateTime.now().millisecondsSinceEpoch;
+            if (!mounted || !widget.session.isCurrent) throw const SegmentNoLongerExists();
             final seq = await _segmentDao.nextSeqNo(p.id);
+            if (!mounted || !widget.session.isCurrent) throw const SegmentNoLongerExists();
             await _segmentDao.insert({
               'id': segId, 'project_id': p.id, 'seq_no': seq,
               'diameter_mm': route.diameterMm, 'wall_thickness_mm': wall,
@@ -420,6 +446,7 @@ class _FitterScreenState extends State<_FitterBody> {
           gapMm: p.gapMm,
           existing: s,
           onSave: (result) async {
+            if (!mounted || !widget.session.isCurrent) throw const SegmentNoLongerExists();
             final changed = await _segmentDao.update({
               'id': s.id, 'diameter_mm': s.diameterMm, 'wall_thickness_mm': s.wallThicknessMm,
               ..._measuredColumns(result), 'updated_at': DateTime.now().millisecondsSinceEpoch,
@@ -465,8 +492,34 @@ class _FitterScreenState extends State<_FitterBody> {
       );
     }
     return context.tr(
-      pl: 'Aktualnie w trasie: Ø$d × t ${decimalInputText(w)}',
-      en: 'Current route: Ø$d × t ${decimalInputText(w)}',
+      pl: 'Aktualnie w trasie: Ø$d × t ${decimalInputText(w)} mm',
+      en: 'Current route: Ø$d × t ${decimalInputText(w)} mm',
+    );
+  }
+
+  Widget _pipeHeader(BuildContext context, Project project) {
+    final route = _route;
+    final changed = route != null &&
+        (route.diameterMm != project.diameterMm ||
+            route.wallThicknessMm != project.wallThicknessMm);
+    final pipe = 'Ø${decimalInputText(project.diameterMm)} × t=${decimalInputText(project.wallThicknessMm)} mm';
+    final gap = '${context.tr(pl: 'Szczelina', en: 'Gap')} ${decimalInputText(project.gapMm)} mm';
+    final base = context.tr(pl: 'Rura bazowa: $pipe', en: 'Base pipe: $pipe');
+    return Card(
+      margin: const EdgeInsets.all(12),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(_routeLabel(context, route), style: TextStyle(
+                color: Theme.of(context).colorScheme.primary,
+                fontSize: 15, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            Text(changed ? '$base\n$gap' : gap, style: Theme.of(context).textTheme.bodyMedium),
+          ],
+        ),
+      ),
     );
   }
 
@@ -550,28 +603,41 @@ class _FitterScreenState extends State<_FitterBody> {
       ),
       body: WorkspaceBody(maxWidth: 900, child: _loading
           ? const Center(child: CircularProgressIndicator())
+          : _loadFailed
+              ? Center(child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Text(context.tr(
+                      pl: 'Nie udało się potwierdzić wymiarów bieżącej rury.',
+                      en: 'Could not verify the current pipe dimensions.'),
+                      textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    FilledButton.icon(onPressed: _load,
+                        icon: const Icon(Icons.refresh),
+                        label: Text(context.tr(pl: 'Wczytaj ponownie', en: 'Reload'))),
+                  ]),
+                ))
           : p == null
               ? Center(child: Text(context.tr(pl: 'Nie znaleziono projektu', en: 'Project not found')))
               : Column(
                   children: [
-                    Card(
-                      margin: const EdgeInsets.all(12),
-                      child: ListTile(
-                        title: Text(
-                          'Ø${decimalInputText(p.diameterMm)} × t=${decimalInputText(p.wallThicknessMm)} mm\n'
-                          '${context.tr(pl: 'Szczelina', en: 'Gap')} ${decimalInputText(p.gapMm)} mm',
-                        ),
-                        subtitle: Text(_routeLabel(context, _route)),
-                      ),
-                    ),
                     Expanded(
-                      child: _segments.isEmpty
-                          ? Center(child: Text(context.tr(pl: 'Brak segmentów. Dodaj pierwszy segment.', en: 'No segments yet. Add the first segment.')))
-                          : ListView.separated(
-                              itemCount: _segments.length,
-                              separatorBuilder: (_, __) => const Divider(height: 0),
-                              itemBuilder: (context, i) {
-                                final s = _segments[i];
+                      child: ListView.separated(
+                              itemCount: _segments.isEmpty ? 2 : _segments.length + 1,
+                              separatorBuilder: (_, index) => index == 0
+                                  ? const SizedBox.shrink() : const Divider(height: 0),
+                              itemBuilder: (context, index) {
+                                if (index == 0) return _pipeHeader(context, p);
+                                if (_segments.isEmpty) {
+                                  return Padding(
+                                    padding: const EdgeInsets.all(16),
+                                    child: Text(context.tr(
+                                      pl: 'Brak segmentów. Dodaj pierwszy segment.',
+                                      en: 'No segments yet. Add the first segment.'),
+                                      textAlign: TextAlign.center),
+                                  );
+                                }
+                                final s = _segments[index - 1];
                                 return Dismissible(
                                   key: ValueKey(s.id),
                                   direction: DismissDirection.endToStart,
@@ -620,7 +686,7 @@ class _FitterScreenState extends State<_FitterBody> {
                                           : '$expression = ${decimalInputText(s.isoMm)}';
                                       final progress = _cutProgress(p, s);
                                       return ListTile(
-                                        leading: CircleAvatar(
+                                        leading: MediaQuery.sizeOf(context).width < 380 ? null : CircleAvatar(
                                           backgroundColor: Theme.of(context).colorScheme.primaryContainer,
                                           foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
                                           child: Text('${s.seqNo}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
@@ -740,7 +806,7 @@ class _WallBehindReducerDialogState extends State<_WallBehindReducerDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final d = widget.diameterMm.toStringAsFixed(1);
+    final d = decimalInputText(widget.diameterMm);
     return AlertDialog(
       title: Text(context.tr(
         pl: 'Ścianka rury za redukcją (Ø$d)',

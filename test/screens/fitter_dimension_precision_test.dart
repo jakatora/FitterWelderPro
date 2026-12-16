@@ -55,8 +55,10 @@ void main() {
       }
       await tester.pumpAndSettle();
       final gap = lang == AppLanguage.pl ? 'Szczelina' : 'Gap';
-      expect(find.text('Ø60.325 × t=2.77 mm\n$gap 0.25 mm'), findsOneWidget);
-      expect(find.textContaining('Ø60.325 × t 2.77'), findsOneWidget);
+      expect(find.text('$gap 0.25 mm'), findsOneWidget);
+      expect(find.textContaining('Ø60.325 × t 2.77 mm'), findsOneWidget);
+      expect(find.textContaining('Ø60.325 × t='), findsNothing,
+          reason: 'Do not repeat the base size when it matches the route');
       expect(find.textContaining('Ø60.325 × t2.77'), findsOneWidget);
       expect(find.textContaining('t=2.8'), findsNothing);
       expect(tester.takeException(), isNull);

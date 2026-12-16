@@ -90,12 +90,12 @@ class CutListSummaryScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LocalRecordScope(
         restartOnAccountChange: false,
-        builder: (_, session) => _CutListSummaryBody(projectId: projectId, session: session),
+        builder: (_, session) => _CutListSummaryBody(key: ValueKey(projectId), projectId: projectId, session: session),
       );
 }
 
 class _CutListSummaryBody extends StatefulWidget {
-  const _CutListSummaryBody({required this.projectId, required this.session});
+  const _CutListSummaryBody({super.key, required this.projectId, required this.session});
   final String projectId;
   final LocalRecordSession session;
 
@@ -143,7 +143,7 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
   bool _copyInFlight = false;
 
   Future<void> _load() async {
-    if (_loadInFlight) return;
+    if (!mounted || !widget.session.isCurrent || _loadInFlight) return;
     _loadInFlight = true;
     final gen = ++_loadGen;
     if (mounted) {
@@ -154,9 +154,9 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
     }
     try {
       final p    = await _projectDao.getById(widget.projectId);
-      if (gen != _loadGen || !mounted) return;
+      if (gen != _loadGen || !mounted || !widget.session.isCurrent) return;
       final segs = await _segmentDao.listForProject(widget.projectId);
-      if (gen != _loadGen || !mounted) return;
+      if (gen != _loadGen || !mounted || !widget.session.isCurrent) return;
 
       final summary = p == null
           ? null
@@ -187,7 +187,7 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
         debugPrint('[CutListSummary] marks failed: $e');
       }
 
-      if (gen != _loadGen || !mounted) return;
+      if (gen != _loadGen || !mounted || !widget.session.isCurrent) return;
       setState(() {
         _project    = p;
         _segments   = segs;
@@ -200,7 +200,7 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
       });
     } catch (e, st) {
       debugPrint('[CutListSummary] _load failed: $e\n$st');
-      if (gen != _loadGen || !mounted) return;
+      if (gen != _loadGen || !mounted || !widget.session.isCurrent) return;
       setState(() {
         _loading = false;
         _loadError = e is CutPlanTooLarge
@@ -214,7 +214,9 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
                 : e is SawPlanChanged
                     ? context.tr(pl: 'Lista cięć się zmieniła. Wczytaj ją ponownie.',
                         en: 'Cut list changed. Reload the plan.')
-                    : '$e';
+                    : context.tr(
+                        pl: 'Sprawdź, czy projekt nadal jest dostępny i wczytaj listę ponownie.',
+                        en: 'Check that the project is still available and reload the list.');
       });
     } finally {
       _loadInFlight = false;
@@ -335,19 +337,8 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
     _load();
   }
 
-  @override
-  void didUpdateWidget(covariant _CutListSummaryBody oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    // P1-44: if the projectId is swapped on us (parent rebuild routing the
-    // same Navigator entry at a different record), discard any in-flight load
-    // and refetch.
-    if (oldWidget.projectId != widget.projectId) {
-      _loadGen++; // invalidate previous gen
-      _loadInFlight = false;
-      _load();
-    }
-  }
-
+  // The body is keyed by project. Switching also resets pending marks,
+  // export actions and scroll state, even across a rapid A → B → A.
   @override
   void dispose() {
     // P1-44: signal in-flight _exportPdf / share / copy actions to bail
@@ -467,11 +458,11 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(Icons.content_cut, size: 56, color: _kMuted.withValues(alpha: 0.6)),
+                              Icon(Icons.content_cut, size: 56, color: Theme.of(context).colorScheme.onSurfaceVariant),
                               const SizedBox(height: 12),
                               Text(
                                 context.tr(pl: 'Brak segmentów', en: 'No segments'),
-                                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: _kText),
+                                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Theme.of(context).colorScheme.onSurface),
                               ),
                               const SizedBox(height: 6),
                               Padding(
@@ -482,7 +473,7 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
                                     en: 'Add pieces in the isometric to see the bar cutting plan.',
                                   ),
                                   textAlign: TextAlign.center,
-                                  style: const TextStyle(fontSize: 12, color: _kMuted),
+                                  style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
                                 ),
                               ),
                             ],
@@ -715,38 +706,35 @@ class _LoadErrorView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.error_outline, size: 48, color: _kRed),
+            Icon(Icons.error_outline, size: 48, color: Theme.of(context).colorScheme.error),
             const SizedBox(height: 12),
             Text(
               context.tr(
                 pl: 'Nie udało się wczytać planu cięcia',
                 en: 'Failed to load cut plan',
               ),
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 15,
                 fontWeight: FontWeight.w700,
-                color: _kText,
+                color: Theme.of(context).colorScheme.onSurface,
               ),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 6),
             Text(
               error,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12, color: _kMuted),
+              style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 16),
             ConstrainedBox(
               constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
               child: FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: _kOrange),
                 onPressed: onRetry,
                 icon: const Icon(Icons.refresh),
                 label: Text(
