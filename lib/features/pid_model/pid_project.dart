@@ -70,7 +70,9 @@ typedef PidCoverage = ({int unplaced, int artworkSkipped});
 
 class PidProject {
   PidProject(this.id, this.name, this.drawing, this.notes, this.origin,
-      [this.industry = PidIndustry.general, this.coverage, this.retainedAnchors = const []]);
+      [this.industry = PidIndustry.general, this.coverage, this.retainedAnchors = const [], this.viewTurns = 0]);
+  /// Local viewer rotation, independent of OCR, field marks and the source.
+  final int viewTurns;
   /// Ordered pipe coordinates for protected marks the new DEXPI reading
   /// could not match. Kept in this owner's drawing database only.
   final List<String> retainedAnchors;
@@ -145,6 +147,11 @@ class PidStore {
       // A fitter's own names stay out of source drawings and portable ZIPs.
       await db.execute('CREATE TABLE IF NOT EXISTS personal_titles('
           'drawing TEXT PRIMARY KEY, title TEXT NOT NULL)');
+      await db.execute('CREATE TABLE IF NOT EXISTS personal_views('
+          'drawing TEXT PRIMARY KEY, turns INTEGER NOT NULL CHECK(turns BETWEEN 0 AND 3))');
+      await db.execute('CREATE TRIGGER IF NOT EXISTS delete_personal_view '
+          'AFTER DELETE ON drawings BEGIN '
+          'DELETE FROM personal_views WHERE drawing=OLD.id; END');
       await db.execute('CREATE TRIGGER IF NOT EXISTS delete_personal_title '
           'AFTER DELETE ON drawings BEGIN '
           'DELETE FROM personal_titles WHERE drawing=OLD.id; END');
@@ -758,6 +765,27 @@ class PidStore {
       "SELECT id,name,updated FROM xml_register_files WHERE id LIKE 'register-%') d "
       "LEFT JOIN personal_titles t ON t.drawing=d.id ORDER BY d.updated DESC, d.id");
 
+  /// Never rotate or recompute the saved sheet to correct a sideways view.
+  static Future<int> turnViewLeft(String id, LocalRecordOwner owner) async {
+    final store = await db(owner);
+    return store.transaction((tx) async {
+      owner.requireCurrent();
+      final rows = await tx.rawQuery(
+          'SELECT v.turns FROM drawings d LEFT JOIN personal_views v '
+          'ON v.drawing=d.id WHERE d.id=?', [id]);
+      if (rows.isEmpty) throw StateError('Drawing is missing');
+      final next = ((rows.single['turns'] as int? ?? 0) + 3) % 4;
+      if (next == 0) {
+        await tx.delete('personal_views', where: 'drawing=?', whereArgs: [id]);
+      } else {
+        await tx.insert('personal_views', {'drawing': id, 'turns': next},
+            conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      owner.requireCurrent();
+      return next;
+    });
+  }
+
   static const maxTitleLength = 64;
 
   /// Do not overwrite another edit made while the naming dialog was open.
@@ -932,8 +960,9 @@ class PidStore {
       });
     }
     final rows = await database.rawQuery(
-        'SELECT drawings.*, c.unplaced, c.artworkSkipped, v.retainedAnchors '
+        'SELECT drawings.*, c.unplaced, c.artworkSkipped, v.retainedAnchors, r.turns AS viewTurns '
         'FROM drawings LEFT JOIN xml_coverage AS c ON c.drawing=drawings.id '
+        'LEFT JOIN personal_views AS r ON r.drawing=drawings.id '
         'LEFT JOIN xml_import_versions AS v ON v.drawing=drawings.id WHERE drawings.id=?',
         [id]);
     scope.requireCurrent();
@@ -1046,7 +1075,8 @@ class PidStore {
             ? null
             : (unplaced: r['unplaced'] as int, artworkSkipped: r['artworkSkipped'] as int),
         r['retainedAnchors'] == null ? const [] :
-            (jsonDecode(r['retainedAnchors'] as String) as List).cast<String>());
+            (jsonDecode(r['retainedAnchors'] as String) as List).cast<String>(),
+        r['viewTurns'] as int? ?? 0);
   }
 }
 

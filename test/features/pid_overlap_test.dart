@@ -10,6 +10,7 @@ import 'package:cut_list_app/services/account_service.dart';
 import 'package:cut_list_app/features/pid_model/pid_guide.dart';
 import 'package:cut_list_app/features/pid_model/pid_info.dart';
 import 'package:cut_list_app/features/pid_model/pid_photo_reader.dart';
+import 'package:cut_list_app/features/pid_model/pid_pipe_flow_mark.dart';
 import 'package:cut_list_app/features/pid_model/pid_project.dart';
 import 'package:cut_list_app/features/pid_model/pid_reader.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
@@ -71,7 +72,7 @@ void main() {
   final search = find.byKey(const ValueKey('pid-photo-search'));
   Future<List<Object>> open(
       WidgetTester t, List<PidNote> notes, List<PipeTrace> parts,
-      {bool pl = true}) async {
+      {bool pl = true, int turns = 0}) async {
     await t.runAsync(() async {
       await account.load();
       await GuideEntry.load();
@@ -85,6 +86,7 @@ void main() {
                 body: ListView(children: [
           PidPhotoReader(
               drawing: PidDrawing(300, 225, bytes, parts),
+              turns: turns,
               notes: notes,
               parts: parts,
               onPart: events.add,
@@ -99,6 +101,75 @@ void main() {
     await t.tapAt(t.getCenter(find.byType(InteractiveViewer)));
     await t.pumpAndSettle();
   }
+
+  for (final (turns, place) in [
+    (0, 'top left'),
+    (1, 'top right'),
+    (2, 'bottom right'),
+    (3, 'bottom left')
+  ]) {
+    testWidgets(
+        'tap and find a printed mark in the displayed quadrant after $turns turns',
+        (t) async {
+      final label = PidNote('P-824', const Rect.fromLTWH(45, 34, 30, 22));
+      final opened = await open(t, [label], [], turns: turns, pl: false);
+      final viewer = find.byType(InteractiveViewer);
+      final screen = t.getRect(viewer);
+      final size = turns.isOdd ? const Size(225, 300) : const Size(300, 225);
+      final fitted = applyBoxFit(BoxFit.contain, size, screen.size).destination;
+      final shift = Offset(fitted.width * .3, fitted.height * .3);
+      final point = screen.center +
+          switch (turns) {
+            1 => Offset(shift.dx, -shift.dy),
+            2 => shift,
+            3 => Offset(-shift.dx, shift.dy),
+            _ => -shift,
+          };
+      await t.tapAt(point);
+      await t.pumpAndSettle();
+      final details = find.text('Details');
+      await t.ensureVisible(details);
+      await t.pumpAndSettle();
+      await t.tap(details);
+      expect(opened.single, same(label));
+      await t.ensureVisible(search);
+      await t.pumpAndSettle();
+      await t.tap(search);
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField), 'P-824');
+      await t.pumpAndSettle();
+      expect(find.textContaining(place), findsOneWidget);
+      await t.tap(find.byType(ListTile));
+      await t.pumpAndSettle();
+      final matrix =
+          t.widget<InteractiveViewer>(viewer).transformationController!.value;
+      expect(matrix.getMaxScaleOnAxis(), greaterThan(1));
+      final mapped = MatrixUtils.transformPoint(matrix, point - screen.topLeft);
+      expect((Offset.zero & screen.size).deflate(8).contains(mapped), isTrue);
+    });
+  }
+
+  testWidgets('a turned pipe reports direction relative to the visible sheet',
+      (t) async {
+    const pipe = PipeTrace(
+        30,
+        112.5,
+        258,
+        112.5,
+        TraceInk.red,
+        PidInfo(
+            route: 'CW-32',
+            dn: '32',
+            flowMark: PidPipeFlowMark(.3, true, PidFlowSource.user)));
+    for (final q in [3, 0, 1, 2]) {
+      await open(t, [], [pipe], turns: q, pl: false);
+      await point(t);
+      final dir = ['right', 'down', 'left', 'up'][q];
+      expect(
+          find.text('Direction on sheet · $dir · user entry'), findsOneWidget);
+      expect(pipe.info.flowMark!.forward, isTrue);
+    }
+  });
 
   test('hover never resolves a tie by order, OCR box size or an empty label',
       () {

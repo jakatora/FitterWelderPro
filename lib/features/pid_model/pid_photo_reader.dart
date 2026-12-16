@@ -85,6 +85,20 @@ List<PhotoMark> _marksAt(
   return [for (final part in targets) (note: null, part: part)];
 }
 
+// [source] is the unrotated coordinate space, including any letterboxing.
+// RotatedBox transforms hit tests for us. Only overlays outside it, search
+// and zoom targets need this forward mapping.
+Offset _viewPoint(Offset p, Size source, int turns) => switch (turns % 4) {
+  1 => Offset(source.height - p.dy, p.dx),
+  2 => Offset(source.width - p.dx, source.height - p.dy),
+  3 => Offset(p.dy, source.width - p.dx),
+  _ => p,
+};
+
+Rect _viewRect(Rect rect, Size source, int turns) => Rect.fromPoints(
+    _viewPoint(rect.topLeft, source, turns),
+    _viewPoint(rect.bottomRight, source, turns));
+
 class PidPhotoReader extends StatefulWidget {
   const PidPhotoReader(
       {super.key,
@@ -95,6 +109,8 @@ class PidPhotoReader extends StatefulWidget {
       this.onTrace,
       this.onVerifyPipe,
       this.revealOnOpen = false,
+      this.turns = 0,
+      this.onTurnLeft,
       this.work,
       required this.onNote,
       required this.onUnknown});
@@ -105,6 +121,8 @@ class PidPhotoReader extends StatefulWidget {
   final ValueChanged<PipeTrace>? onTrace, onVerifyPipe;
   final PidWorkLog? work;
   final bool revealOnOpen;
+  final int turns;
+  final VoidCallback? onTurnLeft;
   final ValueChanged<PidNote> onNote;
   final ValueChanged<Offset> onUnknown;
   @override
@@ -227,6 +245,11 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
   @override
   void didUpdateWidget(PidPhotoReader old) {
     super.didUpdateWidget(old);
+    if (old.turns != widget.turns) {
+      targets = _WorkTargets(widget);
+      hover = null;
+      transform.value = Matrix4.identity();
+    }
     if (old.work?.sheet != widget.work?.sheet ||
         !identical(old.work?.owner, widget.work?.owner)) {
       workEntries = null;
@@ -294,7 +317,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
       MaterialPageRoute(builder: (_) => LocalRecordScope(
           originSession: session, restartOnAccountChange: false,
           builder: (context, session) => _PhotoSearch(
-            hits, drawing, selection?.query ?? '', entries,
+            hits, drawing, selection?.query ?? '', entries, turns: widget.turns,
           ))),
     );
     if (!mounted || !session.isCurrent || result == null ||
@@ -319,12 +342,14 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
   void frameRegion(Rect region, {double minimumZoom = 1, double marginFactor = 2.5}) {
     final viewSize = viewerKey.currentContext?.size;
     if (viewSize == null || viewSize.isEmpty) return;
-    final page = drawingRect(viewSize, widget.drawing);
+    final source = widget.turns.isOdd ? viewSize.flipped : viewSize;
+    final page = drawingRect(source, widget.drawing);
     final scale = page.width / widget.drawing.width;
-    final centre = page.topLeft + region.center * scale;
+    final centre = _viewPoint(page.topLeft + region.center * scale, source, widget.turns);
+    final span = widget.turns.isOdd ? region.size.flipped : region.size;
     final zoom = math.min(
-      viewSize.width / math.max(1, region.width * scale * marginFactor),
-      viewSize.height / math.max(1, region.height * scale * marginFactor),
+      viewSize.width / math.max(1, span.width * scale * marginFactor),
+      viewSize.height / math.max(1, span.height * scale * marginFactor),
     ).clamp(minimumZoom, math.max(7.0, minimumZoom)).toDouble();
     _centerView(viewSize, centre, zoom);
   }
@@ -340,8 +365,12 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
     final zoom = matrix.getMaxScaleOnAxis();
     if (old == null || zoom <= 1) return;
     final drawing = widget.drawing;
-    final before = drawingRect(old, drawing);
-    final after = drawingRect(size, drawing);
+    Rect page(Size view) {
+      final source = widget.turns.isOdd ? view.flipped : view;
+      return _viewRect(drawingRect(source, drawing), source, widget.turns);
+    }
+    final before = page(old);
+    final after = page(size);
     if (before.isEmpty || after.isEmpty) return;
     final centre = transform.toScene(old.center(Offset.zero));
     final target = after.topLeft +
@@ -410,9 +439,9 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                     style: Theme.of(ctx).textTheme.titleLarge),
               ),
               if (mixed)
-                _OverlapSource(drawing: drawing, marks: marks, point: point),
+                _OverlapSource(drawing: drawing, marks: marks, point: point, turns: widget.turns),
               for (final mark in choices)
-                _MarkChoice(mark: mark, polish: pl, guide: guide),
+                _MarkChoice(mark: mark, polish: pl, guide: guide, turns: widget.turns),
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
                 child: Text(ctx.tr(pl: 'Anuluj', en: 'Cancel')),
@@ -494,7 +523,8 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
         final size = Size(constraints.maxWidth,
             (constraints.maxWidth * .75).clamp(220.0, available.clamp(220.0, 580.0)));
         _resizeView(size);
-        final rect = drawingRect(size, d), scale = rect.width / d.width;
+        final sourceSize = widget.turns.isOdd ? size.flipped : size;
+        final rect = drawingRect(sourceSize, d), scale = rect.width / d.width;
         Offset? locate(Offset pos) =>
             rect.contains(pos) ? (pos - rect.topLeft) / scale : null;
         double tapTolerance() =>
@@ -516,6 +546,8 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                 ? null
                 : Rect.fromPoints(Offset(p.x1, p.y1), Offset(p.x2, p.y2))
                     .inflate(2));
+        final compactActions = widget.onTurnLeft != null &&
+            constraints.maxWidth < 14 * MediaQuery.textScalerOf(context).scale(14) + 82;
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Wrap(spacing: 8, children: [
             if (widget.notes.any((n) => n.text.trim().isNotEmpty) ||
@@ -524,7 +556,14 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                 key: const ValueKey('pid-photo-search'),
                 onPressed: searchSheet,
                 icon: const Icon(Icons.search),
-                label: Text(tr('Szukaj na rysunku', 'Search drawing')),
+                label: Text(compactActions ? tr('Szukaj', 'Search') : tr('Szukaj na rysunku', 'Search drawing')),
+              ),
+            if (widget.onTurnLeft != null)
+              IconButton(
+                key: const ValueKey('pid-turn-photo'),
+                tooltip: tr('Obróć widok w lewo', 'Rotate view left'),
+                onPressed: widget.onTurnLeft,
+                icon: const Icon(Icons.rotate_90_degrees_ccw_outlined),
               ),
             if (workError)
               TextButton.icon(onPressed:readWork, icon:const Icon(Icons.refresh),
@@ -535,6 +574,12 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                   label:Text('${tr('Moje prace','My work')} · ${workEntries!.values.where((e)=>e.state == PidWorkState.done).length}/${workEntries!.length}')),
             ListenableBuilder(listenable: transform, builder: (context, _) {
               if (transform.value.getMaxScaleOnAxis() < 1.01) return const SizedBox.shrink();
+              if (compactActions) {
+                return IconButton(
+                    tooltip: tr('Cały arkusz', 'Fit sheet'),
+                    onPressed: () => transform.value = Matrix4.identity(),
+                    icon: const Icon(Icons.fit_screen_outlined));
+              }
               return TextButton.icon(
                 onPressed: () => transform.value = Matrix4.identity(),
                 icon: const Icon(Icons.fit_screen_outlined),
@@ -555,7 +600,10 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                   InteractiveViewer(
                       transformationController: transform,
                       maxScale: 12,
-                      child: MouseRegion(
+                      child: RotatedBox(
+                        key: const ValueKey('pid-photo-orientation'),
+                        quarterTurns: widget.turns,
+                        child: MouseRegion(
                           cursor: SystemMouseCursors.precise,
                           onHover: (event) {
                             final next = hit(event.localPosition);
@@ -603,7 +651,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                                           ),
                                         )));
                                   }),
-                              ])))),
+                              ]))))),
                   if (focused)
                     ListenableBuilder(
                         listenable: transform,
@@ -611,7 +659,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                           final point = highlight?.center ?? unknown;
                           if (point == null) return const SizedBox.shrink();
                           final screen = MatrixUtils.transformPoint(
-                              transform.value, rect.topLeft + point * scale);
+                              transform.value, _viewPoint(rect.topLeft + point * scale, sourceSize, widget.turns));
                           if (!(Offset.zero & size).contains(screen)) {
                             return const SizedBox.shrink();
                           }
@@ -745,7 +793,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                         Text(
                             [
                               tr('Kierunek na arkuszu', 'Direction on sheet'),
-                              flow.direction(Offset(p.x1, p.y1), Offset(p.x2, p.y2), pl),
+                              flow.direction(Offset(p.x1, p.y1), Offset(p.x2, p.y2), pl, turns: widget.turns),
                               if (flow.source == PidFlowSource.user) tr('wpis użytkownika', 'user entry'),
                             ].join(' · ')),
                       if (p != null && widget.onTrace != null &&
@@ -794,7 +842,8 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
 
 
 class _OverlapSource extends StatelessWidget {
-  const _OverlapSource({required this.drawing, required this.marks, required this.point});
+  const _OverlapSource({required this.drawing, required this.marks, required this.point, required this.turns});
+  final int turns;
   final PidDrawing drawing;
   final List<PhotoMark> marks;
   final Offset point;
@@ -819,11 +868,11 @@ class _OverlapSource extends StatelessWidget {
             aspectRatio: 3.2,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(10),
-              child: LayoutBuilder(builder: (context, bounds) {
+              child: RotatedBox(quarterTurns: turns, child: LayoutBuilder(builder: (context, bounds) {
                 final w = bounds.maxWidth, h = bounds.maxHeight;
                 final scale = math.min(w / region.width, h / region.height) * .83;
-                // Keep the frame on the sheet at a page edge. Never mirror or
-                // rotate the photo, even if the OCR label was read sideways.
+                // Keep the frame on the sheet at a page edge. Use only the
+                // viewer's rotation, never the OCR label's reading angle.
                 double offset(double size, double extent, double centre) =>
                     extent <= size ? (size - extent) / 2 :
                         (size / 2 - centre * scale).clamp(size - extent, 0.0).toDouble();
@@ -839,7 +888,7 @@ class _OverlapSource extends StatelessWidget {
                         errorBuilder: (_, __, ___) => const SizedBox.shrink()),
                   ),
                 ]);
-              }),
+              })),
             ),
           ),
         ),
@@ -849,7 +898,8 @@ class _OverlapSource extends StatelessWidget {
 }
 
 class _MarkChoice extends StatelessWidget {
-  const _MarkChoice({required this.mark, required this.polish, required this.guide});
+  const _MarkChoice({required this.mark, required this.polish, required this.guide, required this.turns});
+  final int turns;
   final PhotoMark mark;
   final bool polish;
   final List<GuideEntry> guide;
@@ -878,7 +928,8 @@ class _MarkChoice extends StatelessWidget {
     var icon = note != null ? Icons.text_fields : Icons.category_outlined;
     String? orientation;
     if (line) {
-      final dx = (part.x2 - part.x1).abs(), dy = (part.y2 - part.y1).abs();
+      final delta = Size((part.x2 - part.x1).abs(), (part.y2 - part.y1).abs());
+      final Size(width: dx, height: dy) = turns.isOdd ? delta.flipped : delta;
       final horizontal = dx > dy * 2.4, vertical = dy > dx * 2.4;
       icon = horizontal ? Icons.horizontal_rule
           : vertical ? Icons.more_vert : Icons.show_chart;

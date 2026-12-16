@@ -143,6 +143,38 @@ void main() {
     expect(find.text('CW-12.png'), findsOneWidget);
   });
   testWidgets(
+      'a saved sideways scan turns in the reader and reopens without rewriting the sheet',
+      (t) async {
+    await home(t);
+    await hit(t, find.text(photoLabel));
+    final db = await PidStore.db();
+    Future<Map> sheet() async =>
+        (await db.query('drawings', where: 'id=?', whereArgs: [cameraId]))
+            .single;
+    final before = await sheet();
+    final button = keyOf('pid-turn-photo');
+    int rotation() =>
+        t.widget<RotatedBox>(keyOf('pid-photo-orientation')).quarterTurns;
+    expect(button, findsOneWidget);
+    expect(rotation(), 0);
+    await hit(t, button);
+    expect(rotation(), 3);
+    await home(t);
+    await hit(t, find.text('QA_PIPE_DN40.png'));
+    expect(rotation(), 0);
+    await home(t);
+    await hit(t, find.text(photoLabel));
+    expect(rotation(), 3);
+    for (final q in [2, 1, 0]) {
+      await hit(t, button);
+      expect(rotation(), q);
+    }
+    await home(t);
+    await hit(t, find.text(photoLabel));
+    expect(rotation(), 0);
+    expect(await sheet(), equals(before));
+  });
+  testWidgets(
       'camera title survives reopening, original name remains searchable and resettable',
       (t) async {
     await home(t);
@@ -198,17 +230,33 @@ void main() {
       await expectLater(rename(localTitle, invalid), throwsFormatException);
     }
     expect((await PidStore.get(cameraId, owner))!.name, cameraName);
+    expect(await PidStore.turnViewLeft(cameraId, owner), 3);
     final copy = await PidSheetBackup.capture(cameraId, owner);
     expect(copy.name, cameraName);
     final backup = copy.encode();
     await db.delete('drawings', where: 'id=?', whereArgs: [cameraId]);
     expect(await db.query('personal_titles'), isEmpty);
+    expect(await db.query('personal_views'), isEmpty);
+    await expectLater(PidStore.turnViewLeft(cameraId, owner), throwsStateError);
     expect(await rename(null, 'removed'), isFalse);
     await (await PidSheetBackup.open(backup, owner)).restore();
     final row = (await PidStore.recent(owner))
         .singleWhere((item) => item['id'] == cameraId);
     expect(row['personalTitle'], isNull);
+    expect((await PidStore.get(cameraId, owner))!.viewTurns, 0);
     expect(row['name'], cameraName);
+  });
+  test('a previous login cannot turn or read the current view', () async {
+    final guest = await LocalRecordOwner.capture();
+    final db = await PidStore.db(guest);
+    await PidStore.turnViewLeft(cameraId, guest);
+    await AccountService.instance.signIn('fixture', 'fixture');
+    final signed = await PidStore.db();
+    addTearDown(signed.close);
+    await expectLater(PidStore.turnViewLeft(cameraId, guest),
+        throwsA(isA<AccountException>()));
+    expect(await signed.query('personal_views'), isEmpty);
+    expect((await db.query('personal_views')).single['turns'], 3);
   });
   testWidgets('a second account cannot save a name in an open dialog',
       (t) async {

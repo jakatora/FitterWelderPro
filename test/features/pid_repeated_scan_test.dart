@@ -246,11 +246,16 @@ void main() {
         await PidStore.applyReference(id, old, next, owner,
             legend: (replacement, 0), drawing: opened.drawing),
         isTrue);
+    expect(await PidStore.turnViewLeft(id, owner), 3);
     final again = await scanPid(bytes, 'another-name.jpg');
+    expect(again.viewTurns, 3);
+    expect(again.drawing.preview, bytes);
+    expect(again.drawing.traces.single.info.dn, '32');
     expect(again.drawing.traces.single.info.flowMark!.forward, isTrue);
     expect((await PidStore.photo(id, null, owner))!.$1, replacement);
     final other = await scanPid(sheet(115), 'late.jpg');
     expect(other.id, isNot(id));
+    expect(other.viewTurns, 0);
     expect(await PidStore.photo(other.id, null, owner), isNull);
     expect(
         other.drawing.traces

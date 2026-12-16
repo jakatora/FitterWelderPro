@@ -294,9 +294,14 @@ void main() {
         log.checkExport(expected, 300, 225), throwsA(isA<PidWorkConflict>()));
   });
 
-  for (final source in [PidFlowSource.user, PidFlowSource.unreadable]) {
+  for (final (source, turn) in [
+    (PidFlowSource.user, false),
+    (PidFlowSource.user, true),
+    (PidFlowSource.unreadable, false),
+    (PidFlowSource.unreadable, true),
+  ]) {
     testWidgets(
-        'a verified line keeps its work item and reports fluid and direction · $source',
+        'a verified line keeps its work item and reports fluid and direction · $source · turn=$turn',
         (t) async {
       const pipe =
           PipeTrace(30, 95, 155, 95, TraceInk.red, PidInfo(route: 'A-10'));
@@ -318,6 +323,7 @@ void main() {
           await PidStore.applyReference(
               'work', original, [left, right, checked], owner),
           isTrue);
+      if (turn) await PidStore.turnViewLeft('work', owner);
       await choose(t);
       await tap(t, row(id));
       await tap(t, next);
@@ -336,14 +342,24 @@ void main() {
       await t.pumpAndSettle();
       final csv = file.readAsStringSync();
       expect(csv, contains('R717 (wpis użytkownika)'));
+      if (turn) {
+        expect(csv, contains('dół pośrodku'));
+        expect(csv, contains('90° w lewo'));
+        expect(csv, contains('42,2%'));
+        expect(csv, contains('69,2%'));
+      }
       expect(csv, isNot(contains('DEXPI')));
       expect(csv, isNot(contains('private test')));
       if (source == PidFlowSource.user) {
         expect(
-            csv, contains('Kierunek na arkuszu · w lewo (wpis użytkownika)'));
+            csv,
+            contains(turn
+                ? 'Kierunek na arkuszu · w dół (wpis użytkownika)'
+                : 'Kierunek na arkuszu · w lewo (wpis użytkownika)'));
       } else {
         expect(csv, contains('Kierunek nieustalony'));
-        expect(csv, isNot(contains('w lewo')));
+        expect(csv, isNot(contains('Kierunek na arkuszu ·')));
+        expect(csv, isNot(contains('w dół')));
       }
       final signature = {
         id: (

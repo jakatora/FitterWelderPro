@@ -201,6 +201,33 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
   }
 
   int _openCount = 0;
+  bool _turning = false;
+
+  Future<void> _turnLeft() async {
+    final owner = projectOwner, sheet = project;
+    if (_turning || busy || sheet == null || owner == null || !owner.isCurrent) return;
+    final opened = _openCount;
+    setState(() => _turning = true);
+    try {
+      final next = await PidStore.turnViewLeft(sheet.id, owner);
+      if (!mounted || !owner.isCurrent || opened != _openCount) return;
+      setState(() {
+        turns = next;
+        yaw = 0;
+        pitch = PipeModelPainter.sheetPitch;
+        zoom = 1;
+        drawingTransform.value = Matrix4.identity();
+      });
+    } catch (_) {
+      if (mounted && owner.isCurrent && opened == _openCount) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr(
+            'Nie udało się zapisać obrotu. Spróbuj ponownie.',
+            'Could not save rotation. Try again.'))));
+      }
+    } finally {
+      if (mounted) setState(() => _turning = false);
+    }
+  }
 
   void display(PidProject p) {
     _openCount++;
@@ -234,7 +261,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
       showCaptions = true;
       editingDrawing = false;
       mode = _EditMode.inspect;
-      turns = 0;
+      turns = p.viewTurns;
       start = null;
       yaw = 0;
       pitch = PipeModelPainter.sheetPitch;
@@ -1170,13 +1197,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
           ],
           IconButton(
               tooltip: tr('Obróć rysunek', 'Rotate drawing'),
-              onPressed: () => setState(() {
-                    turns = (turns + 3) % 4;
-                    yaw = 0;
-                    pitch = PipeModelPainter.sheetPitch;
-                    zoom = 1;
-                    drawingTransform.value = Matrix4.identity();
-                  }),
+              onPressed: busy || _turning ? null : _turnLeft,
               icon: const Icon(Icons.rotate_90_degrees_ccw_outlined)),
           ValueListenableBuilder<Matrix4>(
               valueListenable: drawingTransform,
@@ -1492,7 +1513,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
       if (!mounted || project != current || !owner.isCurrent) return;
       setState(() {
         project = PidProject(current.id, current.name, current.drawing, current.notes,
-            current.origin, next, current.coverage, current.retainedAnchors);
+            current.origin, next, current.coverage, current.retainedAnchors, turns);
         mesh = PipeMesh(traces, industry: next);
       });
     } catch (_) {
@@ -2077,7 +2098,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     Widget originalPreview(BoxConstraints bounds) => sourceCrop(crop,
         height: bounds.maxHeight,
         width: bounds.maxWidth,
-        turns: sourceLabel?.readingTurns ?? 0,
+        turns: sourceLabel?.readingTurns ?? turns,
         paddingTop: 0,
         alignment: Alignment.center);
     Widget symbolOnSheet(BuildContext ctx) => Column(
@@ -2098,7 +2119,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                 onPressed: () => readSheetDetail(ctx, crop))
           ]),
           sourceCrop(crop,
-              turns: sourceLabel?.readingTurns ?? 0,
+              turns: sourceLabel?.readingTurns ?? turns,
               height: unidentifiedValve ? 126 : 75,
               width: unidentifiedValve ? 350 : 260,
               alignment: unidentifiedValve ? Alignment.center : Alignment.centerLeft),
@@ -2108,7 +2129,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
               onPressed: () => _showProjectDialog<void>(
                   context: ctx,
                   builder: (_) => PidPartLocation(
-                      drawing: drawing!, region: crop, title: info.label(pl))),
+                      drawing: drawing!, turns: turns, region: crop, title: info.label(pl))),
               icon: const Icon(Icons.my_location, size: 18),
               label: Text(tr('Pokaż miejsce na arkuszu', 'Locate on drawing'))),
       ],
@@ -2215,7 +2236,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                             final pos = Offset.lerp(Offset(part.x1, part.y1), Offset(part.x2, part.y2), slot.fraction)!;
                             final region = Rect.fromCircle(center: pos, radius: (part.length * .09).clamp(3.0, double.infinity));
                             _showProjectDialog<void>(context: ctx, builder: (_) => PidPartLocation(
-                              drawing: drawing!, region: region, title: label, zoomOnOpen:true));
+                              drawing: drawing!, turns: turns, region: region, title: label, zoomOnOpen:true));
                           })
                         else if (info.kind != PidKind.drawingMark)
                           PidPartPreview(
@@ -2469,8 +2490,8 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                           OutlinedButton.icon(icon:const Icon(Icons.trending_flat),
                               key:const ValueKey('pipe-local-direction'),
                               label:Text(info.flowMark?.visible==true ?
-                                tr('Przepływ na schemacie · ${info.flowMark!.direction(Offset(part.x1,part.y1),Offset(part.x2,part.y2),true)}',
-                                   'Flow on drawing · ${info.flowMark!.direction(Offset(part.x1,part.y1),Offset(part.x2,part.y2),false)}'):
+                                tr('Przepływ na schemacie · ${info.flowMark!.direction(Offset(part.x1,part.y1),Offset(part.x2,part.y2),true,turns:turns)}',
+                                   'Flow on drawing · ${info.flowMark!.direction(Offset(part.x1,part.y1),Offset(part.x2,part.y2),false,turns:turns)}'):
                                 tr('Sprawdź kierunek przepływu','Check flow direction')),
                               onPressed:() async{
                                 final sheet=drawing!, active=project, owner=projectOwner;
@@ -2480,7 +2501,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                 }
                                 if(!ctx.mounted || active!=project || owner?.isCurrent==false)return;
                                 final value=await _showProjectDialog<PidPipeFlowMark>(context:ctx,builder:(_)=>PidPipeDirectionView(
-                                  pipe:part,drawing:sheet,detail:photo,crop:(r,w,h)=>sourceCrop(r,width:w,height:h,margin:0,paddingTop:0,alignment:Alignment.center),
+                                  pipe:part,drawing:sheet,detail:photo,turns:turns,crop:(r,w,h)=>sourceCrop(r,width:w,height:h,margin:0,paddingTop:0,alignment:Alignment.center),
                                   suggest:()=>readLocalPipeArrow(drawing!,part,traces)));
                                 if(value!=null && ctx.mounted){chosenFlow=value;Navigator.pop(ctx);}
                               }),
@@ -2864,9 +2885,11 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
             parts: traces,
             polish: pl,
             reviewFirst: reviewFirst,
+            turns: turns,
             sourceThumbnail: (part) => sourceCrop(
                 part.info.evidence ??
                     Rect.fromPoints(Offset(part.x1, part.y1), Offset(part.x2, part.y2)).inflate(4),
+                turns: turns,
                 height: 46,
                 width: 56,
                 paddingTop: 0)));
@@ -3011,7 +3034,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                 onPressed: () => _showProjectDialog<void>(
                                     context: ctx,
                                     builder: (_) => PidPartLocation(
-                                        drawing: p.drawing, region: n.box, title: tag))),
+                                        drawing: p.drawing, turns: turns, region: n.box, title: tag))),
                           if (line && parts.isNotEmpty)
                             FilledButton.tonalIcon(
                                 onPressed: () {
@@ -3062,7 +3085,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                       onPressed: () => _showProjectDialog<void>(
                           context: ctx,
                           builder: (_) =>
-                              PidPartLocation(drawing: p.drawing, region: n.box, title: title)),
+                              PidPartLocation(drawing: p.drawing, turns: turns, region: n.box, title: title)),
                       icon: const Icon(Icons.my_location, size: 18),
                       label: Text(tr('Pokaż na arkuszu', 'Locate on sheet'))),
                   TextButton(
@@ -3259,6 +3282,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                   if (project case final p? when p.retainedArrows > 0)
                                     _retainedDirections(p),
                                   PidPhotoReader(key: ValueKey(('photo-reader',project?.id)),drawing:d,notes:project?.notes??const [],parts:traces,onPart:inspectPart,
+                                      turns: turns, onTurnLeft: _turnLeft,
                                       revealOnOpen: pendingArrows == 0 && (project?.retainedArrows ?? 0) == 0 && error.isEmpty,
                                       work:projectOwner == null || project == null ? null :
                                           PidWorkLog.forProject(project!, projectOwner!),

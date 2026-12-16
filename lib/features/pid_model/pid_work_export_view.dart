@@ -79,9 +79,18 @@ class _WorkExportState extends State<_WorkExportView> {
     final drawing = widget.targets.reader.drawing;
     final point = _workRegion(mark).center;
     final info = mark.part?.info;
-    final zone = _sheetPlace(point, drawing, widget.pl);
-    final x = percent(100 * point.dx / drawing.width);
-    final y = percent(100 * point.dy / drawing.height);
+    final turns = widget.targets.reader.turns % 4;
+    final zone = _sheetPlace(point, drawing, widget.pl, turns: turns);
+    final pos = _viewPoint(Offset(point.dx / drawing.width, point.dy / drawing.height),
+        const Size(1, 1), turns);
+    final x = percent(100 * pos.dx);
+    final y = percent(100 * pos.dy);
+    final rotation = switch (turns) {
+      1 => tr('90° w prawo', '90° clockwise'),
+      2 => '180°',
+      3 => tr('90° w lewo', '90° counterclockwise'),
+      _ => '',
+    };
     final part = mark.part;
     final flow = info?.flowMark;
     final title = [
@@ -90,14 +99,17 @@ class _WorkExportState extends State<_WorkExportView> {
       if (flow?.source == PidFlowSource.unreadable)
         tr('Kierunek nieustalony', 'Direction unknown')
       else if (part != null && flow != null && flow.source == PidFlowSource.user)
-        '${tr('Kierunek na arkuszu', 'Direction on sheet')} · ${flow.direction(Offset(part.x1,part.y1), Offset(part.x2,part.y2), widget.pl)} (${tr('wpis użytkownika','user entry')})',
+        '${tr('Kierunek na arkuszu', 'Direction on sheet')} · ${flow.direction(Offset(part.x1,part.y1), Offset(part.x2,part.y2), widget.pl, turns: turns)} (${tr('wpis użytkownika','user entry')})',
     ].join(' · ');
     final uncertain = info?.needsReview == true;
     return (
       title: uncertain
           ? '$title · ${tr('do sprawdzenia', 'needs review')}'
           : title,
-      place: '$zone · X\u00a0$x% · Y\u00a0$y%',
+      place: [
+        '$zone · X\u00a0$x% · Y\u00a0$y%',
+        if (rotation.isNotEmpty) "${tr('Obrót widoku', 'View rotation')} $rotation",
+      ].join(' · '),
       status: entry.state.label(widget.pl),
       fluid: info == null || info.pipeFluidCode.isEmpty ? '' :
           info.pipeReference != null ? info.pipeFluidCode :

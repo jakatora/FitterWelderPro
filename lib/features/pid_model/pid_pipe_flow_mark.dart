@@ -18,8 +18,11 @@ class PidPipeFlowMark {
     final v=forward?b-a:a-b;
     return v.distance==0?Offset.zero:v/v.distance;
   }
-  String direction(Offset a,Offset b,bool pl) {
-    final v=axis(a,b);
+  String direction(Offset a,Offset b,bool pl, {int turns = 0}) {
+    var v = axis(a,b);
+    for (var n = 0; n < turns % 4; n++) {
+      v = Offset(-v.dy, v.dx);
+    }
     if(v.distance==0)return '';
     if(v.dx.abs()>v.dy.abs()*2.4)return v.dx>0?(pl?'w prawo':'right'):(pl?'w lewo':'left');
     if(v.dy.abs()>v.dx.abs()*2.4)return v.dy>0?(pl?'w dół':'down'):(pl?'w górę':'up');

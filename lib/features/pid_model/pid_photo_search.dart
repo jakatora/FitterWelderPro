@@ -197,11 +197,13 @@ List<_PhotoHit> _photoHits(PidDrawing drawing, List<PidNote> notes,
   return hits;
 }
 
-String _sheetPlace(Offset point, PidDrawing drawing, bool pl) {
-  final column = (point.dx * 3 / drawing.width)
+String _sheetPlace(Offset point, PidDrawing drawing, bool pl, {int turns = 0}) {
+  final pos = _viewPoint(Offset(point.dx / drawing.width, point.dy / drawing.height),
+      const Size(1, 1), turns);
+  final column = (pos.dx * 3)
       .floor()
       .clamp(0, 2);
-  final row = (point.dy * 3 / drawing.height)
+  final row = (pos.dy * 3)
       .floor()
       .clamp(0, 2);
   return (pl
@@ -231,7 +233,8 @@ String _sheetPlace(Offset point, PidDrawing drawing, bool pl) {
 
 class _PhotoSearch extends StatefulWidget {
   const _PhotoSearch(this.hits, this.drawing, this.initialQuery, this.guide,
-      {this.onArrow});
+      {this.onArrow, this.turns = 0});
+  final int turns;
   final _ArrowChoice? onArrow;
   final List<GuideEntry> guide;
   final String initialQuery;
@@ -435,7 +438,7 @@ class _PhotoSearchState extends State<_PhotoSearch> {
                       final at = hit.arrowPlace;
                       final place = _sheetPlace(at == null ? hit.region.center :
                           Offset(at.dx * widget.drawing.width, at.dy * widget.drawing.height),
-                          widget.drawing, pl);
+                          widget.drawing, pl, turns: widget.turns);
                       final info = hit.mark.part?.info;
                       final description = hit.mark.note?.caption(pl) ??
                           (info == null

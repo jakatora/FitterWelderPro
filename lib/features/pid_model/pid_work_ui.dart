@@ -147,7 +147,7 @@ class _WorkList extends StatelessWidget {
                                   entry.state.label(pl),
                                   if (mark != null && counts[title]! > 1)
                                     _sheetPlace(_workRegion(mark).center,
-                                        targets.reader.drawing, pl),
+                                        targets.reader.drawing, pl, turns: targets.reader.turns),
                                   if (mark == null)
                                     pl
                                         ? 'Sprawdź położenie po zmianie rysunku'

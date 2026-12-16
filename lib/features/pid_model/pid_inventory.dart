@@ -30,10 +30,12 @@ class PidInventory extends StatefulWidget {
       {super.key,
       required this.parts,
       required this.polish,
+      this.turns = 0,
       this.reviewFirst = false,
       this.sourceThumbnail});
   final List<PipeTrace> parts;
   final bool polish, reviewFirst;
+  final int turns;
   final Widget Function(PipeTrace)? sourceThumbnail;
   @override
   State<PidInventory> createState() => _PidInventoryState();
@@ -65,9 +67,10 @@ class _PidInventoryState extends State<PidInventory> {
     };
     final mark = info.flowMark;
     final direction = mark?.visible == true
-        ? mark!.direction(Offset(part.x1, part.y1), Offset(part.x2, part.y2), widget.polish)
+        ? mark!.direction(Offset(part.x1, part.y1), Offset(part.x2, part.y2), widget.polish, turns: widget.turns)
         : '';
-    final deltaX=(part.x2-part.x1).abs(),deltaY=(part.y2-part.y1).abs();
+    final size = Size((part.x2 - part.x1).abs(), (part.y2 - part.y1).abs());
+    final Size(width: deltaX, height: deltaY) = widget.turns.isOdd ? size.flipped : size;
     final portAxis = info.kind==PidKind.pump && info.equipmentReference?.opposedPortsOnSymbol==true
         ? (deltaY>deltaX*3 ? tr('góra–dół','top–bottom') :
            deltaX>deltaY*3 ? tr('lewo–prawo','left–right') : tr('ukośnie','diagonal')) : '';
