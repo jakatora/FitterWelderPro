@@ -218,12 +218,13 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
 
   Future<void> _bookmark(ChatMessage m) async {
     if (_saving) return;
+    final save = !_saved.contains(m.id);
     final revision = _revision;
     setState(() => _saving = true);
     try {
       final owner = await LocalRecordOwner.capture();
       if (!mounted || revision != _revision) return;
-      await BoardBookmarks.toggle(owner, m.id);
+      await BoardBookmarks.setSaved(owner, m.id, save);
     } catch (_) {
       if (mounted && revision == _revision) {
         _error('Nie udało się zmienić zakładki.',
