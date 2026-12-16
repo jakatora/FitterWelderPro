@@ -23,6 +23,7 @@
 //   * a banner asks for the welder stamp when none is set (after a restore).
 import '../database/project_dao.dart';
 import '../models/project.dart';
+import '../models/scan_sheet.dart';
 import '../widgets/workshop_app_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
@@ -116,6 +117,7 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
 
   /// Every entry, soft-deleted included, in natural weld-number order.
   List<WeldEntry> _entries = [];
+  Map<String, ScanSheetSnapshot> _pages = const {};
   Map<String, WeldJournalProjectSettings> _settings = const {};
 
   /// WPS / qualification check per weld id (live welds only). Empty when the
@@ -184,8 +186,8 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
       final id = widget.cutProjectId;
       final cut = id == null ? null : await ProjectDao().getById(id);
       if (id != null && cut == null) throw StateError('CUT project unavailable');
-      final entries = await _dao.listAll();
-      final all = id == null ? entries : entries.where((e) => e.projectId == id).toList();
+      final snapshot = await _dao.review(cutId: id);
+      final all = snapshot.entries;
       var settings = const <String, WeldJournalProjectSettings>{};
       try {
         // Global journal settings are keyed by name, not by project ID.
@@ -203,6 +205,7 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
       setState(() {
         _cut = cut;
         _entries = all;
+        _pages = snapshot.pages;
         _settings = settings;
         _compliance = compliance;
         _coupons = coupons;
@@ -257,7 +260,7 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
     }
   }
 
-  List<WeldEntry> get _visible => filterWeldEntries(_entries, _filter);
+  List<WeldEntry> get _visible => filterWeldEntries(_entries, _filter, pages: _pages);
 
   /// Document-consistency issues of [e] (with the live coupon).
   List<WeldConsistencyIssue> _issuesOf(WeldEntry e) {
@@ -295,7 +298,7 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
   /// Everything the filter selects except the status — what the badges and
   /// the NDT summary count, so tapping a status chip does not zero them.
   List<WeldEntry> get _scope =>
-      filterWeldEntries(_entries, _filter.copyWith(status: 'ALL'));
+      filterWeldEntries(_entries, _filter.copyWith(status: 'ALL'), pages: _pages);
 
   List<String> _distinct(Iterable<String> values) {
     final seen = <String>{};
@@ -427,6 +430,10 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
                         ),
                         child: Text([
                           'CUT', _cutName(cut),
+                          if (cutSheetCaption(cut.printedSheet,
+                              english: context.language == AppLanguage.en,
+                              edited: cut.sheetEdited) case final value?)
+                            value,
                           if (cut.name != null && cut.lineNo != null) cut.lineNo!,
                           if (cut.identity.isoWithRev(english: AppLanguageController.isEnglish) case final iso?)
                             iso,
@@ -445,8 +452,9 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
                           textInputAction: TextInputAction.search,
                           decoration: InputDecoration(
                             labelText: _tr('Szukaj spoiny', 'Find a weld'),
-                            hintText: _tr('Numer spoiny, linii lub ISO',
-                                'Weld, line or ISO number'),
+                            hintText: _pages.isEmpty
+                                ? _tr('Numer spoiny, linii lub ISO', 'Weld, line or ISO number')
+                                : _tr('Np. FW017 arkusz 03', 'E.g. FW017 sheet 03'),
                             prefixIcon: const Icon(Icons.search),
                             suffixIcon: _query.text.isEmpty ? null : IconButton(
                               tooltip: _tr('Wyczyść wyszukiwanie', 'Clear search'),
@@ -616,6 +624,7 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
                                 final e = visible[i];
                                 return _WeldTile(
                                   entry: e,
+                                  page: _pages[e.projectId],
                                   compliance: _compliance[e.id],
                                   issues: e.isDeleted ? const [] : _issuesOf(e),
                                   onTap: () => _openEditor(e, isNew: false),
@@ -1026,16 +1035,26 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
 
   // A weld can be reassigned from the global journal without changing its
   // name. Refuse an out-of-date project export even if the labels still match.
-  Future<bool> _sameCutJournal(Project cut) async {
-    final current = await ProjectDao().getById(cut.id);
-    if (!mounted || !widget.session.isCurrent || current == null ||
-        cut.name != current.name || cut.identity != current.identity) {
-      return false;
+  Future<bool> _sameJournal(Project? cut, WeldJournalFilter filter,
+      List<WeldEntry> visible) async {
+    if (cut != null) {
+      final current = await ProjectDao().getById(cut.id);
+      if (!mounted || !widget.session.isCurrent || current == null ||
+          cut.name != current.name || cut.identity != current.identity ||
+          cut.scanRef != current.scanRef || cut.printedSheet != current.printedSheet ||
+          cut.sheetEdited != current.sheetEdited) {
+        return false;
+      }
     }
-    final entries = await _dao.listAll();
-    final linked = {for (final e in entries) if (e.projectId == cut.id) e.id: e};
-    if (linked.length != _entries.length) return false;
-    for (final old in _entries) {
+    final freshView = await _dao.review(cutId: cut?.id);
+    final currentRows = cut == null
+        ? filterWeldEntries(freshView.entries, filter, pages: freshView.pages)
+        : freshView.entries;
+    final linked = {for (final e in currentRows) e.id: e};
+    final shown = cut == null ? visible : _entries;
+    if (linked.length != shown.length) return false;
+    for (final old in shown) {
+      if (freshView.pages[old.projectId] != _pages[old.projectId]) return false;
       final fresh = linked[old.id];
       if (fresh == null || !mapEquals(old.toRow(), fresh.toRow()) ||
           old.repairs.length != fresh.repairs.length) {
@@ -1062,27 +1081,34 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
     final version = _loadVersion;
     await _runExport(() async {
       final cut = _cut;
-      if (cut != null && !await _sameCutJournal(cut)) {
-        if (!mounted || !widget.session.isCurrent) return;
+      Future<bool> stillCurrent() async {
+        if (!mounted || !widget.session.isCurrent) return false;
+        if (await _sameJournal(cut, filter, visible) && version == _loadVersion &&
+            mounted && widget.session.isCurrent) {
+          return true;
+        }
+        if (!mounted || !widget.session.isCurrent) return false;
         await _load();
-        if (!mounted || !widget.session.isCurrent || _loadFailed) return;
+        if (!mounted || !widget.session.isCurrent || _loadFailed) return false;
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_tr(
           'Zmieniono projekt lub dziennik. Sprawdź wpisy i ponów eksport.',
           'Project or journal changed. Review the entries and export again.'))));
-        return;
+        return false;
       }
+      if (!await stillCurrent()) return;
       final (remarks, history) = await _exportExtras(visible, en: en);
       if (!mounted || !widget.session.isCurrent) return;
       if (_loadVersion != version) {
         throw StateError('Journal changed during export');
       }
       final records = weldJournalExportRecords(visible, filter,
-          qcRemarks: remarks, history: history);
+          qcRemarks: remarks, history: history, pages: _pages);
       if (pdf) {
         await WeldJournalExport.sharePdf(
           records: records,
           filterLabel: filter.fileTag,
           validateOwner: widget.session.requireCurrent,
+          stillCurrent: stillCurrent,
           filterDescription: filter.describe(en: en),
           header: _pdfHeader(records),
           welderFallback: _stamp,
@@ -1092,6 +1118,7 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
           records: records,
           filterLabel: filter.fileTag,
           validateOwner: widget.session.requireCurrent,
+          stillCurrent: stillCurrent,
         );
       }
     });
@@ -1104,6 +1131,7 @@ enum _TileAction { status, next, repair, history, delete, restore }
 
 class _WeldTile extends StatelessWidget {
   final WeldEntry entry;
+  final ScanSheetSnapshot? page;
   final WeldCompliance? compliance;
 
   /// Document-consistency issues (v25).
@@ -1114,6 +1142,7 @@ class _WeldTile extends StatelessWidget {
 
   const _WeldTile({
     required this.entry,
+    this.page,
     this.compliance,
     this.issues = const [],
     required this.onTap,
@@ -1202,6 +1231,19 @@ class _WeldTile extends StatelessWidget {
                             style: const TextStyle(fontSize: 12, color: kTextSec)),
                     ],
                   ),
+                  if (page case final sheet?) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      cutSheetCaption(sheet.label,
+                          english: context.language == AppLanguage.en,
+                          edited: sheet.edited) ??
+                          (sheet.label == null
+                            ? context.tr(pl:'Numer arkusza usunięty', en:'Sheet number cleared')
+                            : context.tr(pl:'Sprawdź numer arkusza w CUT', en:'Check the sheet in CUT')),
+                      key: ValueKey('journal-sheet-${e.id}'),
+                      style: const TextStyle(fontWeight: FontWeight.w700, color: kText),
+                    ),
+                  ],
                   const SizedBox(height: 2),
                   Text(
                     [
@@ -1217,7 +1259,9 @@ class _WeldTile extends StatelessWidget {
                       if (e.material.isNotEmpty) e.material,
                       if (e.method.isNotEmpty) e.method,
                     ].join('  ·  '),
-                    maxLines: 2,
+                    // A long ISO number must not push the pipe dimensions
+                    // off the tile when comparing two sheets on a phone.
+                    maxLines: page == null ? 2 : 5,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 12, color: kTextMut),
                   ),
@@ -1234,16 +1278,17 @@ class _WeldTile extends StatelessWidget {
                       style: const TextStyle(fontSize: 12,
                           fontWeight: FontWeight.w700, color: kText),
                     ),
-                  Text(
-                    [
-                      if (e.date.isNotEmpty) e.date,
-                      if (e.stamps.isNotEmpty) e.stamps.join(' / '),
-                      ...ndt,
-                    ].join('  ·  '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 11, color: kTextMut),
-                  ),
+                  if (e.date.isNotEmpty || e.stamps.isNotEmpty || ndt.isNotEmpty)
+                    Text(
+                      [
+                        if (e.date.isNotEmpty) e.date,
+                        if (e.stamps.isNotEmpty) e.stamps.join(' / '),
+                        ...ndt,
+                      ].join('  ·  '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11, color: kTextMut),
+                    ),
                   if (compliance != null &&
                       WeldComplianceBadges.hasAny(compliance!))
                     Padding(

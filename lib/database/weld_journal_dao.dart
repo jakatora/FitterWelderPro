@@ -119,6 +119,31 @@ class WeldJournalDao with _JournalOwnerAccess {
           return e.copyWith(repairs: repairs[e.id] ?? const []);
         }));
       });
+  /// A title or ISO number can repeat across several CUTs. Only include
+  /// a sheet stored with the exact linked project owned by this profile.
+  /// Read the entries, repairs and sheets from one SQLite snapshot.
+  Future<({List<WeldEntry> entries, Map<String, ScanSheetSnapshot> pages})>
+      review({String? cutId}) => _ownedTransaction((txn, owner) async {
+        final rows = await txn.rawQuery(
+            'SELECT w.*, p.scan_ref, p.scan_sheet FROM weld_journal w '
+            'LEFT JOIN projects p ON p.id = w.project_id AND p.owner_scope = w.owner_scope '
+            'WHERE w.owner_scope = ? ${cutId == null ? '' : 'AND w.project_id = ?'}',
+            [owner.key, if (cutId != null) cutId]);
+        final repairs = await _repairsByWeld(txn, owner);
+        final pages = <String, ScanSheetSnapshot>{};
+        final seen = <String>{};
+        final entries = sortWeldEntries(rows.map((row) {
+          final entry = WeldEntry.fromRow(row);
+          final id = entry.projectId;
+          if (id != null && seen.add(id)) {
+            final page = savedScanSheet(row);
+            if (page != null) pages[id] = page;
+          }
+          return entry.copyWith(repairs: repairs[entry.id] ?? const []);
+        }));
+        return (entries: entries, pages: pages);
+      });
+
   /// Read the project and its live welds together. Neither a name match nor
   /// a dangling foreign id grants access to the other profile's metadata.
   Future<List<JournalPricingSource>> pricingSources({bool scansOnly = false}) =>

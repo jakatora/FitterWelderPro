@@ -8,6 +8,7 @@
 /// Pure Dart: no Flutter, no I/O.
 library;
 
+import '../../models/scan_sheet.dart';
 import 'weld_dates.dart';
 import 'weld_entry.dart';
 
@@ -80,14 +81,35 @@ class WeldJournalFilter {
   static String _searchKey(String value) =>
       value.toLowerCase().replaceAll(_separators, '');
 
-  bool matches(WeldEntry e) {
+  static final _slash = RegExp(r'\s*/\s*');
+  static final _printedTotal = RegExp(r'\b(\d+)\s+(?:of|z|von)\s+(\d+)\b');
+  static String _sheetSearch(String value) => value.trim().toLowerCase()
+      .replaceAll(_slash, '/')
+      .replaceAllMapped(_printedTotal, (m) => '${m[1]}/${m[2]}');
+
+  // Reserve only short sheet codes or codes with digits. Keep ordinary
+  // descriptions such as "Sheet Metal" searchable as line names.
+  static final _page = RegExp(
+      r'\b(?:sheet|arkusz)\.?\s+((?=[\w./-]*\d)\w+(?:[./-]\w+)*|[a-z]{1,3})(?=\s|$)');
+
+  bool matches(WeldEntry e, {String? sheet}) {
     if (e.isDeleted != deleted) return false;
     if (status != 'ALL' && e.status != status) return false;
     if (query.trim().isNotEmpty) {
-      final key = _searchKey(query);
-      if (key.isEmpty || ![e.weldNo, e.pipeName, e.isoDrawing]
-          .any((v) => _searchKey(v).contains(key))) {
-        return false;
+      final text = _sheetSearch(query);
+      final label = sheet == null ? null : _sheetSearch(sheet);
+      for (final m in _page.allMatches(text)) {
+        if (label == null || (label != m[1] && label.split('/').first != m[1])) {
+          return false;
+        }
+      }
+      final rest = text.replaceAll(_page, ' ').trim();
+      if (rest.isNotEmpty && !(rest.contains('/') && rest == label)) {
+        final key = _searchKey(rest);
+        if (key.isEmpty || ![e.weldNo, e.pipeName, e.isoDrawing]
+            .any((v) => _searchKey(v).contains(key))) {
+          return false;
+        }
       }
     }
     final p = project.trim().toLowerCase();
@@ -214,8 +236,9 @@ class WeldJournalFilter {
 
 /// The entries [filter] shows, in the order given. Always a new list.
 List<WeldEntry> filterWeldEntries(
-        List<WeldEntry> entries, WeldJournalFilter filter) =>
-    entries.where(filter.matches).toList();
+        List<WeldEntry> entries, WeldJournalFilter filter,
+        {Map<String, ScanSheetSnapshot> pages = const {}}) =>
+    entries.where((e) => filter.matches(e, sheet: pages[e.projectId]?.label)).toList();
 
 String weldNdtFilterLabel(WeldNdtFilter f, {required bool en}) => switch (f) {
       WeldNdtFilter.all => en ? 'all' : 'wszystkie',

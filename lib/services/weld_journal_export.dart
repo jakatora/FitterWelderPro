@@ -31,6 +31,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 import 'share_workshop_file.dart';
+import '../models/scan_sheet.dart';
 
 import '../domain/weld_journal/weld_entry.dart';
 import '../domain/weld_journal/weld_filter.dart';
@@ -87,6 +88,15 @@ class WeldJournalRecord {
   // ---- v20
   final String isoDrawing;
   final String isoRev;
+  final ScanSheetSnapshot? page;
+
+  /// Use the saved CUT snapshot only. Never copy arbitrary OCR text to a
+  /// report. The prefix also prevents date conversion in spreadsheets.
+  String get cutSheet {
+    final label = page?.label;
+    if (cutSheetCaption(label, english: true) == null) return '';
+    return 'CUT $label${page!.edited ? '*' : ''}';
+  }
   final String spool;
   final String testPackage;
   final String jointType;
@@ -158,6 +168,7 @@ class WeldJournalRecord {
     this.wpsRef = '',
     this.isoDrawing = '',
     this.isoRev = '',
+    this.page,
     this.spool = '',
     this.testPackage = '',
     this.jointType = '',
@@ -193,6 +204,7 @@ class WeldJournalRecord {
 /// history table) — see [weldQcRemarks] and [weldHistoryLines].
 WeldJournalRecord weldJournalRecordOf(
   WeldEntry e, {
+  ScanSheetSnapshot? page,
   List<String> qcRemarks = const [],
   List<String> history = const [],
 }) =>
@@ -218,6 +230,7 @@ WeldJournalRecord weldJournalRecordOf(
       wpsRef: e.wpsRef,
       isoDrawing: e.isoDrawing,
       isoRev: e.isoRev,
+      page: page,
       spool: e.spool,
       testPackage: e.testPackage,
       jointType: e.jointType,
@@ -306,9 +319,11 @@ List<WeldJournalRecord> weldJournalExportRecords(
   WeldJournalFilter filter, {
   Map<String, List<String>> qcRemarks = const {},
   Map<String, List<String>> history = const {},
+  Map<String, ScanSheetSnapshot> pages = const {},
 }) =>
-    filterWeldEntries(entries, filter)
+    filterWeldEntries(entries, filter, pages: pages)
         .map((e) => weldJournalRecordOf(e,
+            page: pages[e.projectId],
             qcRemarks: qcRemarks[e.id] ?? const [],
             history: history[e.id] ?? const []))
         .toList();
@@ -471,12 +486,18 @@ String escapeCsvField(String raw) {
 /// like a failed export.
 String buildWeldJournalCsv(List<WeldJournalRecord> records) {
   final buf = StringBuffer()..write(kUtf8Bom);
-  buf.write(_csvColumns
+  // Preserve the exact layout of journals without scanned sheets.
+  final columns = [
+    ..._csvColumns,
+    if (records.any((r) => r.cutSheet.isNotEmpty))
+      _CsvColumn('Arkusz CUT / CUT sheet (* po korekcie / corrected)', (r) => r.cutSheet),
+  ];
+  buf.write(columns
       .map((c) => escapeCsvField(c.header))
       .join(kWeldJournalCsvSeparator));
   buf.write(kWeldJournalCsvEol);
   for (final r in records) {
-    buf.write(_csvColumns
+    buf.write(columns
         .map((c) => escapeCsvField(c.read(r)))
         .join(kWeldJournalCsvSeparator));
     buf.write(kWeldJournalCsvEol);
@@ -648,6 +669,29 @@ final PdfColor _kPendingInk = PdfColor.fromHex('#8A4A00');
 class WeldJournalExport {
   const WeldJournalExport._();
 
+  // Rendering a long document may take seconds. Never hand a stale journal
+  // to the share sheet. Remove only the temporary report owned by this call.
+  static Future<bool> _readyToShare(File file, void Function()? validateOwner,
+      Future<bool> Function()? stillCurrent) async {
+    var ready = false;
+    try {
+      validateOwner?.call();
+      if (stillCurrent != null && !await stillCurrent()) return false;
+      validateOwner?.call();
+      ready = true;
+      return true;
+    } finally {
+      if (!ready) {
+        try {
+          await file.delete();
+          await file.parent.delete();
+        } on FileSystemException {
+          // A temporary cache can already have been reclaimed.
+        }
+      }
+    }
+  }
+
   /// Writes the CSV to a temp file and opens the OS share sheet.
   ///
   /// Bytes are written explicitly through [utf8] rather than
@@ -658,6 +702,7 @@ class WeldJournalExport {
     String? filterLabel,
     DateTime? generatedAt,
     void Function()? validateOwner,
+    Future<bool> Function()? stillCurrent,
   }) async {
     validateOwner?.call();
     final now = generatedAt ?? DateTime.now();
@@ -673,7 +718,7 @@ class WeldJournalExport {
     validateOwner?.call();
     final file = File('${exportDir.path}/$name');
     await file.writeAsBytes(utf8.encode(csv), flush: true);
-    validateOwner?.call();
+    if (!await _readyToShare(file, validateOwner, stillCurrent)) return;
     await shareWorkshopFile(
       XFile(file.path, mimeType: 'text/csv', name: name),
       validateOwner: validateOwner,
@@ -695,6 +740,7 @@ class WeldJournalExport {
     String welderFallback = '',
     DateTime? generatedAt,
     void Function()? validateOwner,
+    Future<bool> Function()? stillCurrent,
   }) async {
     validateOwner?.call();
     final now = generatedAt ?? DateTime.now();
@@ -733,7 +779,7 @@ class WeldJournalExport {
         'PDF zapisany niepoprawnie — sprawdź miejsce na dysku (${dir.path}).',
       );
     }
-    validateOwner?.call();
+    if (!await _readyToShare(file, validateOwner, stillCurrent)) return;
     await shareWorkshopFile(
       XFile(file.path, mimeType: 'application/pdf', name: name),
       validateOwner: validateOwner,
@@ -879,6 +925,7 @@ class WeldJournalExport {
         ],
         pw.SizedBox(height: 10),
         _legend(
+            sheets: records.any((r) => r.cutSheet.isNotEmpty),
             isoDetails:
                 records.any((r) => weldJournalIsoDetails(r).isNotEmpty)),
         pw.SizedBox(height: 10),
@@ -1064,7 +1111,7 @@ class WeldJournalExport {
         14: pw.FixedColumnWidth(38),
       },
       rows: records.map((r) => [
-            _cell(r.weldNo, bold: true),
+            _cell(_join(r.weldNo, r.cutSheet, '\n'), bold: true),
             _cell(r.date),
             _cell(_join(r.isoDrawing, r.isoRev, ' rev. ')),
             _cell(_join(r.pipeName, r.spool, ' · ')),
@@ -1132,7 +1179,7 @@ class WeldJournalExport {
         11: pw.FixedColumnWidth(38),
       },
       rows: records.map((r) => [
-            _cell(r.weldNo, bold: true),
+            _cell(_join(r.weldNo, r.cutSheet, '\n'), bold: true),
             for (final m in NdtMethod.values) _ndtCell(r.ndtOf(m)),
             _cell(r.repairs.join('\n')),
             _cell([
@@ -1160,7 +1207,7 @@ class WeldJournalExport {
           for (final r in records)
             if (r.qcRemarks.isNotEmpty)
               [
-                _cell(r.weldNo, bold: true),
+                _cell(_join(r.weldNo, r.cutSheet, '\n'), bold: true),
                 _cell(r.qcRemarks.map((l) => '• $l').join('\n'),
                     color: _kNokInk),
                 _statusCell(r),
@@ -1182,7 +1229,7 @@ class WeldJournalExport {
           for (final r in records)
             for (final l in r.history)
               // Bundled Roboto lacks the right arrow used by the audit log.
-              [_cell(r.weldNo, bold: true), _cell(l.replaceAll(' → ', ' -> '))],
+              [_cell(_join(r.weldNo, r.cutSheet, '\n'), bold: true), _cell(l.replaceAll(' → ', ' -> '))],
         ],
       );
 
@@ -1278,7 +1325,7 @@ class WeldJournalExport {
   // ── Legend ────────────────────────────────────────────────────────────────
   /// [isoDetails]: some weld prints the v28 line in the joint cell — only
   /// then is its key added, so an older journal keeps its legend unchanged.
-  static pw.Widget _legend({bool isoDetails = false}) {
+  static pw.Widget _legend({bool isoDetails = false, bool sheets = false}) {
     pw.Widget item(String code, String text, PdfColor color) => pw.Padding(
           padding: const pw.EdgeInsets.only(right: 12, bottom: 2),
           child: pw.RichText(
@@ -1307,6 +1354,8 @@ class WeldJournalExport {
                   fontSize: 8, fontWeight: pw.FontWeight.bold, color: _kInk)),
           pw.SizedBox(height: 3),
           pw.Wrap(children: [
+            if (sheets)
+              item('CUT', 'arkusz listy cięć / cut list sheet (* po korekcie / corrected)', _kInk),
             item('OK', 'spoina przyjęta / weld accepted', _kOkInk),
             item('NOK', 'spoina odrzucona / weld rejected', _kNokInk),
             item(
