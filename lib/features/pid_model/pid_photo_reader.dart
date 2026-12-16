@@ -581,6 +581,26 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                   tapTolerance());
         }
 
+        // The text bubble lives outside the rotated/zoomed photo. Keep
+        // confirmed flow arrows clear when framing either a pipe or its tag.
+        final arrowAreas = [
+          if (focused)
+            for (final pipe in widget.parts)
+              if (pipe.info.flowMark case final flow? when flow.visible)
+                _viewRect(
+                  flow
+                      .sourceArea(Offset(pipe.x1, pipe.y1), Offset(pipe.x2, pipe.y2))
+                      .scaleOnSheet(rect.topLeft, scale),
+                  sourceSize,
+                  widget.turns,
+                ),
+        ];
+        final labelAreas = [
+          if (arrowAreas.isNotEmpty)
+            for (final note in widget.notes)
+              _viewRect(note.box.scaleOnSheet(rect.topLeft, scale),
+                  sourceSize, widget.turns),
+        ];
         final highlight = n?.box ??
             info?.evidence ??
             (p == null
@@ -744,10 +764,14 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                                   ? title
                                   : '$title · $summary';
                           return IgnorePointer(
-                              child: Align(
-                                  alignment: screen.dy < size.height / 2
-                                      ? Alignment.bottomCenter
-                                      : Alignment.topCenter,
+                              child: CustomSingleChildLayout(
+                                  delegate: _LabelPlacement(screen, [
+                                    for (final arrow in arrowAreas)
+                                      MatrixUtils.transformRect(transform.value, arrow).inflate(8),
+                                  ], [
+                                    for (final area in labelAreas)
+                                      MatrixUtils.transformRect(transform.value, area),
+                                  ]),
                                   child: Padding(
                                       padding: const EdgeInsets.all(6),
                                       child: DecoratedBox(
@@ -1016,6 +1040,68 @@ class _MarkChoice extends StatelessWidget {
       onTap: () => Navigator.pop(context, mark),
     );
   }
+}
+
+extension on Rect {
+  Rect scaleOnSheet(Offset origin, double scale) =>
+      Rect.fromPoints(origin + topLeft * scale, origin + bottomRight * scale);
+}
+
+class _LabelPlacement extends SingleChildLayoutDelegate {
+  const _LabelPlacement(this.anchor, this.arrows, this.labels);
+  final List<Rect> labels;
+  final Offset anchor;
+  final List<Rect> arrows;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      constraints.loosen();
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final x = size.width - childSize.width;
+    final y = size.height - childSize.height;
+    final below = anchor.dy < size.height / 2;
+    final ys = below ? [y, 0.0] : [0.0, y];
+    final focus = Rect.fromCircle(center: anchor, radius: 8);
+    // Keep the existing centered position if possible. In dense areas
+    // prefer the edge covering the least arrow evidence.
+    var best = Offset(x / 2, ys.first);
+    var score = double.infinity;
+    var textScore = double.infinity;
+    double overlap(Rect bounds, List<Rect> areas) {
+      var total = 0.0;
+      for (final area in areas) {
+        if (!bounds.overlaps(area)) continue;
+        final hit = bounds.intersect(area);
+        total += hit.width * hit.height;
+      }
+      return total;
+    }
+    for (final dx in [x / 2, 0.0, x]) {
+      for (final dy in ys) {
+        final offset = Offset(dx, dy);
+        final bounds = offset & childSize;
+        if (bounds.overlaps(focus)) continue;
+        final covered = overlap(bounds, arrows);
+        if (covered > score) continue;
+        final text = overlap(bounds, labels);
+        if (covered == 0 && text == 0) return offset;
+        if (covered < score || text < textScore) {
+          best = offset;
+          score = covered;
+          textScore = text;
+        }
+      }
+    }
+    return best;
+  }
+
+  @override
+  bool shouldRelayout(_LabelPlacement oldDelegate) =>
+      anchor != oldDelegate.anchor ||
+      arrows != oldDelegate.arrows ||
+      labels != oldDelegate.labels;
 }
 
 class _SelectedLine extends CustomPainter {
