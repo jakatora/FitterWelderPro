@@ -340,6 +340,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   late final AiScanResult _original;
   late final String _defaults;
   ScanCutDraft? _cutDraft;
+  bool _verifyOldPipe = false;
   _CutStatus _cutState = _CutStatus.empty;
   bool get _cutsBlocked => switch (_cutState) {
     _CutStatus.empty || _CutStatus.saved || _CutStatus.restored => false,
@@ -374,6 +375,12 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     _wallCtrl.text = edits.wall;
     _gapCtrl.text = edits.gap;
     _materialGroup = edits.material;
+    // Previously a valve or support could supply the pipe's size. Do not
+    // replace a fitter's measurement, or silently accept an obsolete guess.
+    _verifyOldPipe = !edits.usesScopedPipeDefaults && (
+        (_diameterMm != null && _diameterMm != _initialPipe.diameterMm) ||
+        (_wallThicknessMm != null && _wallThicknessMm != _initialPipe.wallThicknessMm) ||
+        (edits.material != null && edits.material != _initialPipe.materialGroup));
     _segDn..clear()..addAll(edits.dn);
     _segWall..clear()..addAll(edits.thickness);
     _takeouts..clear()..addAll(edits.takeouts);
@@ -415,6 +422,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   // An accepted edit can finish on leaving the route, never under a new owner.
   String? _pendingCuts;
   Future<void> _rememberCuts() async {
+    if (_verifyOldPipe) return;
     if (widget.scanRef == null || _cutDraft == null || !widget.session.isCurrent) return;
     if (_cutState == _CutStatus.conflict || _cutState == _CutStatus.invalid ||
         _cutState == _CutStatus.failedRead || _cutState == _CutStatus.reading) {
@@ -2050,10 +2058,104 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     _apply(() => _refChoice[seg.sourceId] = picked);
   }
 
+  Widget _checkOldPipe() {
+    final pipe = _initialPipe;
+    final theme = Theme.of(context);
+    final sizes = [
+      if (pipe.dn != null) 'DN${pipe.dn}',
+      if (pipe.schedule != null) 'SCH ${pipe.schedule}',
+      if (pipe.diameterMm != null) 'Ø ${_fmt(pipe.diameterMm)} mm',
+      if (pipe.wallThicknessMm != null)
+        _tr('ścianka ${_fmt(pipe.wallThicknessMm)} mm', 'wall ${_fmt(pipe.wallThicknessMm)} mm'),
+      if (pipe.materialGroup != null) pipe.materialGroup!,
+    ];
+    final od = _diameterMm;
+    final wall = _wallThicknessMm;
+    final closed = od != null && wall != null && 2 * wall >= od;
+    bool invalid(TextEditingController c) =>
+        c.text.trim().isNotEmpty && _positive(c.text) == null;
+    final valid = !closed && !invalid(_diaCtrl) && !invalid(_wallCtrl);
+    Widget field(String key, TextEditingController input, String label) => TextField(
+      key: Key(key),
+      controller: input,
+      keyboardType: numberKeyboard(),
+      inputFormatters: numberInputFormatters(),
+      onChanged: (_) => setState(() {}),
+      decoration: InputDecoration(
+        labelText: label,
+        errorMaxLines: 5,
+        errorText: invalid(input)
+            ? _tr('Wpisz liczbę większą od zera', 'Enter a positive number')
+            : closed && input == _wallCtrl
+                ? _tr('Ścianka musi być cieńsza niż połowa średnicy.',
+                    'Wall must be less than half the diameter.')
+                : null,
+      ),
+    );
+    return Scaffold(
+      appBar: workshopAppBar(context,
+          title: Text(_tr('Sprawdź rurę', 'Check the pipe'))),
+      body: SafeArea(child: WorkspaceBody(maxWidth: 640, child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text(_tr('Dane ze starszego skanu', 'Earlier scan values'),
+              style: theme.textTheme.titleLarge),
+          const SizedBox(height: 8),
+          Text(_tr(
+              'Wcześniejsza wersja mogła pobrać dane innego elementu. Porównaj zapisane wartości z rysunkiem i popraw je w razie potrzeby.',
+              'An earlier version may have used data from a different part. Compare the saved values with the drawing and correct them if needed.')),
+          const SizedBox(height: 14),
+          if (widget.imagePath != null) _drawingPanel(widget.imagePath!),
+          if (sizes.isNotEmpty) ...[
+            Text(_tr('Podpowiedź dla rury', 'Suggested pipe data'),
+                style: theme.textTheme.titleSmall),
+            Text(sizes.join(' · ')),
+            const SizedBox(height: 16),
+          ],
+          Text(_tr('Zapisane wartości', 'Saved values'),
+              style: theme.textTheme.titleMedium),
+          const SizedBox(height: 14),
+          _pair(
+            field('scan-old-od', _diaCtrl, _tr('Średnica OD (mm)', 'Diameter OD (mm)')),
+            field('scan-old-wall', _wallCtrl, _tr('Ścianka (mm)', 'Wall (mm)')),
+          ),
+          const SizedBox(height: 24),
+          Text(_tr('Materiał', 'Material')),
+          Wrap(spacing: 8, runSpacing: 4, children: [
+            for (final group in const ['SS', 'CS'])
+              ChoiceChip(
+                label: Text(group == 'SS'
+                    ? _tr('SS — nierdzewna', 'SS — stainless')
+                    : _tr('CS — węglowa', 'CS — carbon')),
+                selected: _materialGroup == group,
+                onSelected: (selected) {
+                  FocusScope.of(context).unfocus();
+                  setState(() => _materialGroup = selected ? group : null);
+                },
+              ),
+          ]),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            key: const Key('scan-confirm-pipe'),
+            icon: const Icon(Icons.fact_check_outlined),
+            label: Text(_tr('Potwierdź dane rury', 'Confirm pipe values')),
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 52)),
+            onPressed: !valid ? null : () {
+              if (!_verifyOldPipe || !widget.session.isCurrent) return;
+              FocusScope.of(context).unfocus();
+              _apply(() => _verifyOldPipe = false);
+            },
+          ),
+        ],
+      ))),
+    );
+  }
+
   // ── Build ───────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
+    if (_verifyOldPipe && _cutState == _CutStatus.restored) return _checkOldPipe();
     if (_cutState == _CutStatus.invalid ||
         _cutState == _CutStatus.failedRead ||
         _cutState == _CutStatus.conflict) {

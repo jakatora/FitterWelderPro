@@ -40,6 +40,10 @@ AiComponent correctedScanFitting(
 class ScanCutEdits {
   final AiScanResult scan;
   final String diameter, wall, gap;
+
+  /// Old drafts stored prefilled values and manual entries identically.
+  /// Only new drafts use pipe-only BOM rows scoped to the matching DN.
+  final bool usesScopedPipeDefaults;
   final String? material;
   /// Only explicit overrides belong to this draft. Untouched fields should
   /// follow a later archive rename or the original title block.
@@ -52,6 +56,7 @@ class ScanCutEdits {
 
   const ScanCutEdits({
     required this.scan,
+    this.usesScopedPipeDefaults = true,
     required this.diameter,
     required this.wall,
     required this.gap,
@@ -72,6 +77,7 @@ class ScanCutEdits {
     final unchanged = original.components.toSet();
     return jsonEncode({
       'version': 2,
+      if (usesScopedPipeDefaults) 'pipeBasis': 1,
       if (identification.isNotEmpty) 'identification': identification,
       'pipe': [diameter, wall, gap, material],
       'segments': {
@@ -168,6 +174,7 @@ class ScanCutEdits {
     return ScanCutEdits(
         scan: original.copyWith(segments: segments, components: components),
         identification: identification,
+        usesScopedPipeDefaults: m['pipeBasis'] == 1,
         diameter: pipe[0] as String,
         wall: pipe[1] as String,
         gap: pipe[2] as String,
