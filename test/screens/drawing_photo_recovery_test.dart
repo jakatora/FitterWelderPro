@@ -12,6 +12,8 @@ import 'package:cut_list_app/database/iso_scan_dao.dart';
 import 'package:cut_list_app/database/local_record_owner.dart';
 import 'package:cut_list_app/features/pid_model/pid_model_page.dart';
 import 'package:cut_list_app/features/pid_model/pid_project.dart';
+import 'package:cut_list_app/features/pid_model/pid_reader.dart';
+import 'package:cut_list_app/features/pid_model/pid_info.dart';
 import 'package:cut_list_app/features/pid_model/pid_photo_reader.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/screens/iso_scanner_screen.dart';
@@ -196,6 +198,69 @@ void main() {
       await settleStorage(t);
     });
   }
+
+  testWidgets(
+      'ISO full preview zooms at the tap, rotates locally and closes on account change',
+      (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(320, 600);
+    addTearDown(t.view.reset);
+    final old = AccountService.instance;
+    final client = MockClient((_) async =>
+        http.Response('{"account":{"id":"b"},"token":"fixture"}', 200));
+    final account = AccountService.forTesting(client);
+    AccountService.instance = account;
+    addTearDown(() {
+      AccountService.instance = old;
+      account.dispose();
+      client.close();
+    });
+    await t.runAsync(account.load);
+    final path = sample.copySync('${temp.path}/review.png');
+    picker.path = path.path;
+    await t.pumpWidget(app());
+    await settleStorage(t);
+    await hit(t, find.text('Wybierz zdjęcie'));
+    await t.tap(keyOf('drawing-source-gallery'));
+    await until(t, () => find.text('Zmień zdjęcie').evaluate().isNotEmpty);
+    final preview = t.widget<Image>(find.byType(Image).first).image;
+    path.deleteSync();
+    expect(keyOf('iso-open-preview').hitTestable(), findsOneWidget);
+    await hit(t, keyOf('iso-open-preview'));
+    final view = keyOf('iso-source-viewport');
+    expect(t.widget<Image>(find.byType(Image).first).image, same(preview));
+    expect(t.getSize(view).height, greaterThan(420));
+    final matrix = t.widget<InteractiveViewer>(view).transformationController!;
+    final rect = t.getRect(view);
+    final detail = rect.center + const Offset(45, 28);
+    await t.tapAt(detail);
+    await t.pump(const Duration(milliseconds: 80));
+    await t.tapAt(detail);
+    await t.pumpAndSettle();
+    expect(matrix.value.getMaxScaleOnAxis(), greaterThanOrEqualTo(3));
+    expect(
+        (matrix.toScene(rect.center - rect.topLeft) - (detail - rect.topLeft))
+            .distance,
+        lessThan(0.1));
+    await hit(t, keyOf('iso-preview-turn'));
+    expect(matrix.value.isIdentity(), isTrue);
+    expect(t.widget<RotatedBox>(keyOf('iso-preview-rotation')).quarterTurns, 3);
+    await hit(t, keyOf('iso-plus'));
+    expect(matrix.value.getMaxScaleOnAxis(), 2);
+    await hit(t, keyOf('iso-fit'));
+    expect(matrix.value.isIdentity(), isTrue);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(t.widget<Image>(find.byType(Image).first).image, same(preview));
+    expect(find.byType(AlertDialog), findsNothing);
+    expect((await t.runAsync(() => IsoScanDao().listRecent()))!, isEmpty);
+    await hit(t, keyOf('iso-open-preview'));
+    await t.runAsync(() => account.signIn('fixture', 'fixture'));
+    await settleStorage(t);
+    expect(view, findsNothing);
+    expect(find.byType(Image), findsNothing);
+    expect(find.textContaining('Konto zmieniło się'), findsOneWidget);
+  });
 
   testWidgets(
       'ISO gallery preview keeps original bytes after the source changes',
@@ -530,5 +595,43 @@ void main() {
     expect(keyOf('drawing-recovery'), findsNothing);
     expect(find.byType(RawImage), findsNothing);
     expect(find.textContaining('Konto zmieniło się'), findsOneWidget);
+  });
+
+  testWidgets('PID corrected tag is not a confirmed valve type', (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(360, 640);
+    addTearDown(t.view.reset);
+    const valve = PipeTrace(
+        468,
+        380,
+        510,
+        380,
+        TraceInk.symbol,
+        PidInfo(
+            kind: PidKind.valve,
+            source: PidSource.edited,
+            tag: '11.24.06A',
+            dn: '40',
+            evidence: Rect.fromLTWH(465, 350, 48, 60)));
+    await t.runAsync(() async {
+      final owner = await LocalRecordOwner.capture();
+      final drawing = PidDrawing(1000, 700, sample.readAsBytesSync(), [valve]);
+      await PidStore.put(
+          PidProject('valve-test', 'QA-DN40.png', drawing, [], 'ocr'), owner);
+    });
+    await t.pumpWidget(app(pid: true));
+    await until(t, () => find.textContaining('QA-DN40').evaluate().isNotEmpty);
+    await t.tap(find.textContaining('QA-DN40').first);
+    await until(t, () => find.byType(PidPhotoReader).evaluate().isNotEmpty);
+    final reader = t.widget<PidPhotoReader>(find.byType(PidPhotoReader));
+    reader.onPart(reader.parts.firstWhere((p) => p.info.tag == '11.24.06A'));
+    await settleStorage(t);
+    expect(find.textContaining('11.24.06A'), findsWidgets);
+    expect(find.textContaining('Podgląd typu zaworu'), findsNothing);
+    expect(find.textContaining('Porównaj symbol z legendą'), findsOneWidget);
+    expect(keyOf('pid-original-symbol'), findsOneWidget);
+    await hit(t, find.text('Wróć do schematu'));
+    expect(keyOf('pid-original-symbol'), findsNothing);
+    await settleStorage(t);
   });
 }

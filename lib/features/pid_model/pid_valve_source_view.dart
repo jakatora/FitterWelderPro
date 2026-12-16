@@ -21,7 +21,9 @@ class _PidValveSourceViewState extends State<PidValveSourceView> {
     final p=widget.part, delta=Offset(p.x2-p.x1,p.y2-p.y1), len=delta.distance;
     final axis=len>0?delta/len:const Offset(1,0), side=Offset(-axis.dy,axis.dx);
     final center=Offset((p.x1+p.x2)/2,(p.y1+p.y2)/2);
-    final long=math.max(23.0,len*1.27), short=math.max(18.0,len*.89);
+    // A printed tag can sit a full valve length above or below the axis.
+    // Leave room on both sides even before the number has been verified.
+    final long=math.max(28.0,len*1.56), short=math.max(23.0,len*1.24);
     final dx=axis.dx.abs()*long+side.dx.abs()*short,dy=axis.dy.abs()*long+side.dy.abs()*short;
     final box=Rect.fromCenter(center:center,width:2*dx,height:2*dy);
     final turns=((axis.dy.abs()>axis.dx.abs()?1:0)+correction)%4;

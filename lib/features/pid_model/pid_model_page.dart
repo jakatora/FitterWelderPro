@@ -2096,10 +2096,12 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     final sourceLabel =
         project?.notes.where((n) => n.text == info.original && n.box.overlaps(crop)).firstOrNull;
     final caption = sourceLabel?.caption(pl) ?? translatePid(info.original, pl);
-    final unidentifiedValve = info.source == PidSource.candidate &&
-        info.kind == PidKind.valve &&
+    // Correcting a tag or DN changes the source to edited. That alone
+    // cannot identify a valve body or justify a type-specific preview.
+    final unidentifiedValve = info.kind == PidKind.valve &&
         info.displayedValve == ValveType.unknown &&
-        info.evidence != null;
+        (photoValve(part) ||
+            (info.source == PidSource.candidate && info.evidence != null));
     Widget originalPreview(BoxConstraints bounds) => sourceCrop(crop,
         height: bounds.maxHeight,
         width: bounds.maxWidth,
@@ -2165,7 +2167,9 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
         builder: (ctx) => AlertDialog(
               scrollable: true,
               insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-              title: Text(unidentifiedValve ? tr('Czy to zawór?', 'Is this a valve?') : info.label(pl),
+              title: Text(unidentifiedValve && info.source == PidSource.candidate
+                  ? tr('Czy to zawór?', 'Is this a valve?')
+                  : info.label(pl),
                   style: MediaQuery.sizeOf(ctx).width < 450
                       ? Theme.of(ctx).textTheme.titleLarge?.copyWith(fontSize: 20)
                       : null),

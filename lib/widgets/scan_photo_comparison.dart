@@ -18,7 +18,19 @@ class ScanPhotoComparison extends StatefulWidget {
       required this.title,
       required this.fields,
       required this.actions})
-      : assert((path == null) != (preview == null));
+      : photoOnly = false,
+        assert((path == null) != (preview == null));
+
+  /// Scanner preview before any request, without a path or editing actions.
+  const ScanPhotoComparison.photo(
+      {super.key, required ImageProvider image, required this.title})
+      : preview = image,
+        photoOnly = true,
+        path = null,
+        fields = const SizedBox.shrink(),
+        actions = const [];
+
+  final bool photoOnly;
   final String? path;
   final ImageProvider? preview;
   final String title;
@@ -32,10 +44,12 @@ class _ScanPhotoComparisonState extends State<ScanPhotoComparison> {
   final transform = TransformationController();
   final scroll = ScrollController();
   bool full = false;
+  int turns = 0;
+  Offset? detail;
   Size? viewport;
   Size? raster;
-  late final ImageProvider source = widget.preview ??
-      scanDrawingImage(File(widget.path!));
+  late final ImageProvider source =
+      widget.preview ?? scanDrawingImage(File(widget.path!));
   late final ImageStream stream = source.resolve(ImageConfiguration.empty);
   late final ImageStreamListener measure = ImageStreamListener((info, _) {
     raster = Size(info.image.width.toDouble(), info.image.height.toDouble());
@@ -61,7 +75,7 @@ class _ScanPhotoComparisonState extends State<ScanPhotoComparison> {
     }
     final scale = transform.value.getMaxScaleOnAxis();
     if (scale <= 1) return;
-    final image = raster ?? previous;
+    final image = (turns.isOdd ? raster?.flipped : raster) ?? previous;
     final before = applyBoxFit(BoxFit.contain, image, previous).destination;
     final after = applyBoxFit(BoxFit.contain, image, size).destination;
     final delta = transform.toScene(previous.center(Offset.zero)) -
@@ -107,6 +121,48 @@ class _ScanPhotoComparisonState extends State<ScanPhotoComparison> {
       ..setEntry(1, 3, offset(anchor.dy, size.height));
   }
 
+  Widget sheet(Size size) {
+    final image = Image(
+        image: source,
+        fit: BoxFit.contain,
+        semanticLabel: tr('Zdjęcie izometrii', 'Original isometric'),
+        errorBuilder: (_, error, stack) => Center(
+            child: SingleChildScrollView(
+                padding: const EdgeInsets.all(12),
+                child: Text(
+                    tr('Nie udało się otworzyć zdjęcia. Porównaj wymiar z oryginałem.',
+                        'Could not open the photo. Check the original drawing.'),
+                    textAlign: TextAlign.center))));
+    final viewer = InteractiveViewer(
+      key: const Key('iso-source-viewport'),
+      transformationController: transform,
+      minScale: widget.photoOnly ? 1 : .8,
+      maxScale: 12,
+      child: SizedBox.expand(
+        child: widget.photoOnly
+            ? RotatedBox(
+                key: const Key('iso-preview-rotation'),
+                quarterTurns: turns,
+                child: image)
+            : image,
+      ),
+    );
+    if (!widget.photoOnly) return viewer;
+    return GestureDetector(
+      onDoubleTapDown: (tap) => detail = tap.localPosition,
+      onDoubleTap: () {
+        final scale = transform.value.getMaxScaleOnAxis();
+        if (scale > 1) {
+          transform.value = Matrix4.identity();
+        } else {
+          centre(
+              size, transform.toScene(detail ?? size.center(Offset.zero)), 4);
+        }
+      },
+      child: viewer,
+    );
+  }
+
   Widget drawing() {
     final colors = Theme.of(context).colorScheme;
     return Material(
@@ -115,25 +171,7 @@ class _ScanPhotoComparisonState extends State<ScanPhotoComparison> {
           final size = Size(box.maxWidth, box.maxHeight - 48);
           trackViewport(size);
           return Column(children: [
-            Expanded(
-                child: ClipRect(
-                    child: InteractiveViewer(
-                        key: const Key('iso-source-viewport'),
-                        transformationController: transform,
-                        maxScale: 12,
-                        child: SizedBox.expand(
-                            child: Image(
-                                image: source,
-                                fit: BoxFit.contain,
-                                semanticLabel: tr(
-                                    'Zdjęcie izometrii', 'Original isometric'),
-                                errorBuilder: (_, error, stack) => Center(
-                                    child: SingleChildScrollView(
-                                        padding: const EdgeInsets.all(12),
-                                        child: Text(
-                                            tr('Nie udało się otworzyć zdjęcia. Porównaj wymiar z oryginałem.',
-                                                'Could not open the photo. Check the original drawing.'),
-                                            textAlign: TextAlign.center)))))))),
+            Expanded(child: ClipRect(child: sheet(size))),
             SizedBox(
                 height: 48,
                 child: Row(
@@ -154,17 +192,30 @@ class _ScanPhotoComparisonState extends State<ScanPhotoComparison> {
                           tooltip: tr('Cały rysunek', 'Fit drawing'),
                           onPressed: () => transform.value = Matrix4.identity(),
                           icon: const Icon(Icons.fit_screen_outlined)),
-                      IconButton(
-                          key: const Key('iso-full'),
-                          tooltip: full
-                              ? (widget.preview == null
-                                  ? tr('Wróć do wymiaru', 'Back to dimension')
-                                  : tr('Wróć do porównania',
-                                      'Back to comparison'))
-                              : tr('Pełny ekran', 'Full screen'),
-                          onPressed: expand,
-                          icon: Icon(
-                              full ? Icons.fullscreen_exit : Icons.fullscreen)),
+                      if (widget.photoOnly)
+                        IconButton(
+                          key: const Key('iso-preview-turn'),
+                          tooltip: tr('Obróć widok w lewo', 'Rotate view left'),
+                          onPressed: () {
+                            transform.value = Matrix4.identity();
+                            setState(() => turns = (turns + 3) % 4);
+                          },
+                          icon:
+                              const Icon(Icons.rotate_90_degrees_ccw_outlined),
+                        )
+                      else
+                        IconButton(
+                            key: const Key('iso-full'),
+                            tooltip: full
+                                ? (widget.preview == null
+                                    ? tr('Wróć do wymiaru', 'Back to dimension')
+                                    : tr('Wróć do porównania',
+                                        'Back to comparison'))
+                                : tr('Pełny ekran', 'Full screen'),
+                            onPressed: expand,
+                            icon: Icon(full
+                                ? Icons.fullscreen_exit
+                                : Icons.fullscreen)),
                     ]))
           ]);
         }));
@@ -172,6 +223,12 @@ class _ScanPhotoComparisonState extends State<ScanPhotoComparison> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.photoOnly) {
+      return Scaffold(
+        appBar: workshopAppBar(context, title: Text(widget.title)),
+        body: SafeArea(child: drawing()),
+      );
+    }
     final media = MediaQuery.of(context);
     final keyboard = media.viewInsets.bottom > 0;
     return PopScope<Object?>(

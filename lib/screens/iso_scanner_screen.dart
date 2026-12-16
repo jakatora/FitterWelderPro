@@ -1,6 +1,7 @@
 import '../widgets/account_session_popup.dart';
 import '../widgets/local_record_scope.dart';
 import '../widgets/iso_reference_photo.dart';
+import '../widgets/scan_photo_comparison.dart';
 import '../widgets/drawing_photo.dart';
 import '../widgets/workshop_app_bar.dart';
 import 'dart:async';
@@ -1073,6 +1074,16 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     return !_aiBusy && scan != null && !scan.isError && scan.segments.isNotEmpty;
   }
 
+  void _openPreview() {
+    final photo = _preview;
+    if (photo == null || !widget.session.isCurrent || _aiBusy || _restoring || _choosingPhoto) return;
+    FocusScope.of(context).unfocus();
+    final title = _tr('Podgląd ISO', 'ISO preview');
+    Navigator.of(context).push(ownerBoundPageRoute<void>(
+      builder: (_) => ScanPhotoComparison.photo(image: photo.preview, title: title),
+    ));
+  }
+
   /// Hands the scan to the review screen — the only place a dimension of
   /// the drawing becomes a cut length (one engine: take-outs, gap, blocks).
   void _openScanReview() {
@@ -1397,7 +1408,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                       SizedBox(
                         height: (viewport.maxHeight * .4).clamp(180.0, 500.0) + (_imagePath == null ? 0 : 48),
                         child: Container(
-                          color: const Color(0xFFF6F9F7),
+                          color: Theme.of(context).colorScheme.surfaceContainerLow,
                           child: Stack(
                             children: [
                               Positioned.fill(
@@ -1411,6 +1422,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                                     : _ImageViewer(
                                         image: _preview!.preview,
                                         viewer: _viewer,
+                                        onOpen: _openPreview,
                                         onChange: _pickImage,
                                         onRestore: _readingSaved ? _restorePhoto : null,
                                         onResetZoom: () =>
@@ -1583,6 +1595,7 @@ class _ImageViewer extends StatelessWidget {
   final TransformationController viewer;
   final VoidCallback onChange;
   final VoidCallback? onRestore;
+  final VoidCallback onOpen;
   final VoidCallback onResetZoom;
   final String Function(String, String) tr;
   const _ImageViewer({
@@ -1590,6 +1603,7 @@ class _ImageViewer extends StatelessWidget {
     required this.viewer,
     required this.onChange,
     required this.onRestore,
+    required this.onOpen,
     required this.onResetZoom,
     required this.tr,
   });
@@ -1608,6 +1622,13 @@ class _ImageViewer extends StatelessWidget {
                 image: image,
                 fit: BoxFit.contain,
                 semanticLabel: tr('Zdjęcie izometryku', 'Isometric drawing photo'),
+                frameBuilder: (_, child, frame, sync) => frame != null || sync
+                    ? child
+                    : Center(child: Text(
+                        tr('Wczytuję zdjęcie…', 'Loading photo…'),
+                        key: const Key('iso-photo-loading'),
+                        textAlign: TextAlign.center,
+                      )),
                 errorBuilder: (context, error, stack) => SingleChildScrollView(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -1637,14 +1658,19 @@ class _ImageViewer extends StatelessWidget {
                 tooltip: tr('Resetuj zoom', 'Reset zoom'),
                 onPressed: onResetZoom,
               ),
-              const Spacer(),
-              Flexible(flex: 4, child: TextButton.icon(
+              IconButton(
+                key: const Key('iso-open-preview'),
+                tooltip: tr('Pełny ekran', 'Full screen'),
+                icon: const Icon(Icons.fullscreen),
+                onPressed: onOpen,
+              ),
+              Expanded(child: Align(alignment: Alignment.centerRight, child: TextButton.icon(
                 icon: const Icon(Icons.swap_horiz),
                 onPressed: onChange,
                 label: Text(onRestore != null
                     ? tr('Nowy skan', 'New scan')
                     : tr('Zmień zdjęcie', 'Change photo')),
-              )),
+              ))),
             ],
           ),
         ),
