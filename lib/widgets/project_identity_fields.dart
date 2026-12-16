@@ -52,10 +52,12 @@ class ProjectIdentityFields extends StatelessWidget {
     required this.controllers,
     this.enabled = true,
     this.dense = false,
+    this.onChanged,
   });
 
   final ProjectIdentityControllers controllers;
   final bool enabled;
+  final ValueChanged<String>? onChanged;
 
   /// Compact fields for a dialog or a card.
   final bool dense;
@@ -74,6 +76,7 @@ class ProjectIdentityFields extends StatelessWidget {
   }) {
     return TextField(
       controller: c,
+      onChanged: onChanged,
       enabled: enabled,
       inputFormatters: _formatters,
       textCapitalization: capitalization,

@@ -94,6 +94,82 @@ void main() {
   useTestDatabase();
   setUp(() => SharedPreferences.setMockInitialValues({}));
   testWidgets(
+      'the gap keyboard stays dismissed after confirming 60 inches or choosing an end',
+      (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(1000, 2200);
+    addTearDown(t.view.reset);
+    const row = IsoScanRecord(
+        id: 'A-27-key', envelopeJson: '{"raw":"unaltered"}', createdAt: 27);
+    await t.runAsync(() => IsoScanDao().insert(row));
+    await openDraft(t, row);
+    final gap = find.widgetWithText(TextField, 'Gap (mm na spoinę)');
+    await t.enterText(gap, '2.5');
+    await settleStorage(t);
+    await hit(t, keyOf('scan-iso-s1'));
+    t.view.viewInsets = const FakeViewPadding(bottom: 250);
+    await t.enterText(keyOf('scan-dimension-value'), '60');
+    await t.pumpAndSettle();
+    await hit(t, keyOf('scan-inch-key'));
+    expect(find.text('ISO 1524 mm'), findsOneWidget);
+    t.view.resetViewInsets();
+    await hit(t, keyOf('scan-save-dimension'));
+    await settleStorage(t);
+    expect(t.testTextInput.isVisible, isFalse);
+    await t.showKeyboard(gap);
+    await hit(t, keyOf('scan-end-s1-end'));
+    await hit(t, find.text('Kolano 90°').last);
+    await settleStorage(t);
+    expect(t.testTextInput.isVisible, isFalse);
+    await openDraft(t, row);
+    expect(find.text('CUT 1215.0 mm'), findsOneWidget);
+  });
+  testWidgets(
+      'project title and identification survive restarting the cut review and reset together',
+      (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(1100, 2600);
+    addTearDown(t.view.reset);
+    const row = IsoScanRecord(
+        id: 'A-27-identity',
+        envelopeJson: '{"raw":"unaltered"}',
+        createdAt: 27);
+    await t.runAsync(() => IsoScanDao().insert(row));
+    await openDraft(t, row);
+    const labels = {
+      'Nazwa / nr linii': 'A-27-Hala3',
+      'Nr ISO (rysunku)': 'L-228',
+      'Rewizja': 'B',
+      'Klasa rurociągu': ''
+    };
+    await hit(t, find.text('Identyfikacja z rysunku'));
+    for (final e in labels.entries) {
+      await t.enterText(find.widgetWithText(TextField, e.key), e.value);
+      await settleStorage(t);
+    }
+    await openDraft(t, row);
+    await hit(t, find.text('Identyfikacja z rysunku'));
+    for (final e in labels.entries) {
+      expect(
+          t
+              .widget<TextField>(find.widgetWithText(TextField, e.key))
+              .controller!
+              .text,
+          e.value);
+    }
+    await hit(t, keyOf('scan-reset-cuts'));
+    await tapAndWait(
+        t, keyOf('scan-reset-cuts-confirm'), find.text('ODNIESIENIE?'));
+    await settleStorage(t);
+    await openDraft(t, row);
+    expect(find.text('A-27-identity'), findsOneWidget);
+    expect(find.text('A-27-Hala3'), findsNothing);
+    expect(find.textContaining('CL150'), findsOneWidget);
+    await t.runAsync(() async {
+      expect((await IsoScanDao().readCuts(row.projectRef)).inputs, isNull);
+    });
+  });
+  testWidgets(
       'confirmed inches, both ends, gap and a manual deduction survive leaving review',
       (t) async {
     t.view.devicePixelRatio = 1;

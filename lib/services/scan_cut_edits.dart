@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/widgets.dart' show StringCharacters;
 import 'iso_scanner_ai.dart';
 import 'prefab_engine.dart' show SideStop;
 import 'scan_to_project.dart';
@@ -40,6 +41,9 @@ class ScanCutEdits {
   final AiScanResult scan;
   final String diameter, wall, gap;
   final String? material;
+  /// Only explicit overrides belong to this draft. Untouched fields should
+  /// follow a later archive rename or the original title block.
+  final Map<String, String> identification;
   final Map<String, int> dn;
   final Map<String, double> thickness, takeouts;
   final Map<String, String> measuredSizes;
@@ -52,6 +56,7 @@ class ScanCutEdits {
     required this.wall,
     required this.gap,
     required this.material,
+    this.identification = const {},
     required this.dn,
     required this.thickness,
     required this.takeouts,
@@ -67,6 +72,7 @@ class ScanCutEdits {
     final unchanged = original.components.toSet();
     return jsonEncode({
       'version': 2,
+      if (identification.isNotEmpty) 'identification': identification,
       'pipe': [diameter, wall, gap, material],
       'segments': {
         for (final (i, s) in scan.segments.indexed)
@@ -113,6 +119,17 @@ class ScanCutEdits {
           if (!n.isFinite || n <= 0) invalid();
           return MapEntry(k, n);
         });
+    final identification = m.containsKey('identification')
+        ? strings('identification')
+        : const <String, String>{};
+    for (final entry in identification.entries) {
+      if (!const {'name', 'line', 'iso', 'revision', 'client', 'spec'}
+              .contains(entry.key) ||
+          entry.value.characters.length > 80 ||
+          RegExp(r'[\r\n]').hasMatch(entry.value)) {
+        invalid();
+      }
+    }
     final changes = field('segments');
     final replacements = field('fittings');
     final originals = {for (final c in original.components) c.id: c};
@@ -150,6 +167,7 @@ class ScanCutEdits {
     if (seen.length != changes.length) invalid();
     return ScanCutEdits(
         scan: original.copyWith(segments: segments, components: components),
+        identification: identification,
         diameter: pipe[0] as String,
         wall: pipe[1] as String,
         gap: pipe[2] as String,

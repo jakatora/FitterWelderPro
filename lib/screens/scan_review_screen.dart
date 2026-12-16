@@ -280,6 +280,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
 
     _recompute();
     _original = _scan;
+    _initialIdentification = {
+      for (final e in _identification.entries) e.key: e.value.text,
+    };
     _defaults = _cutInputs().encode(_original);
     if (widget.scanRef != null) _loadCuts();
   }
@@ -294,7 +297,17 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     _ => true,
   };
 
+  late final Map<String, String> _initialIdentification;
+  Map<String, TextEditingController> get _identification => {
+    'name': _nameCtrl, 'line': _identityCtrl.lineNo, 'iso': _identityCtrl.isoNo,
+    'revision': _identityCtrl.isoRev, 'client': _identityCtrl.client, 'spec': _identityCtrl.spec,
+  };
+
   ScanCutEdits _cutInputs() => ScanCutEdits(
+    identification: {
+      for (final e in _identification.entries)
+        if (e.value.text != _initialIdentification[e.key]) e.key: e.value.text,
+    },
     scan: _scan, diameter: _diaCtrl.text, wall: _wallCtrl.text, gap: _gapCtrl.text,
     material: _materialGroup, dn: _segDn, thickness: _segWall, takeouts: _takeouts,
     measuredSizes: _measuredSizes,
@@ -306,6 +319,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     final edits = ScanCutEdits.decode(encoded, _original,
         validFitting: (type, valve) => _kScanTypeChoices.any((c) =>
             c.type == type && c.valveType == valve));
+    for (final e in _identification.entries) {
+      e.value.text = edits.identification[e.key] ?? _initialIdentification[e.key]!;
+    }
     _scan = edits.scan;
     _diaCtrl.text = edits.diameter;
     _wallCtrl.text = edits.wall;
@@ -388,8 +404,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         scrollable: true,
         title: Text(_tr('Wrócić do odczytu?', 'Return to the original scan?')),
         content: Text(_tr(
-          'Usuniesz poprawki wymiarów, końców, odjęć, pakietów i przypisań spoin dla tego skanu. Numery spoin i zapisane projekty zostaną bez zmian.',
-          'This clears dimension, fitting, take-out, spool and weld assignments for this scan. Weld numbers and saved projects stay unchanged.')),
+          'Usuniesz zmiany nazwy, danych projektu, wymiarów, końców, odjęć, pakietów i przypisań spoin dla tego skanu. Numery spoin i zapisane projekty zostaną bez zmian.',
+          'This resets the title, project details, dimensions, fittings, take-outs, spools and weld assignments for this scan. Weld numbers and saved projects stay unchanged.')),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx,false), child: Text(_tr('Anuluj','Cancel'))),
           FilledButton(key: const Key('scan-reset-cuts-confirm'), onPressed: () => Navigator.pop(ctx,true),
@@ -1482,6 +1498,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   }
 
   Future<void> _editDimension(PlannedSegment seg) async {
+    FocusManager.instance.primaryFocus?.unfocus();
     var partId = seg.sourceId;
     var initial = seg.isoExpr?.trim().isNotEmpty == true
         ? seg.isoExpr!.trim()
@@ -1618,6 +1635,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   }
 
   Future<void> _editEnd(PlannedSegment seg, {required bool isStart}) async {
+    FocusManager.instance.primaryFocus?.unfocus();
     final endpoint = isStart ? seg.start : seg.end;
     final canType = endpoint.componentId != null &&
         endpoint.isResolved &&
@@ -2108,6 +2126,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     };
     return ListView(
       controller: _cutsScroll,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 20),
       children: [
         // Keep the list position of the active editor while autosaving.
@@ -2433,6 +2452,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           children: [
             ProjectIdentityFields(
               controllers: _identityCtrl,
+              onChanged: (_) => _rememberCuts(),
               enabled: !_saving,
               dense: true,
             ),
@@ -2479,6 +2499,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           const SizedBox(height: 8),
           TextField(
             controller: _nameCtrl,
+            onChanged: (_) => _rememberCuts(),
             maxLength: 80,
             inputFormatters: [
               FilteringTextInputFormatter.deny(RegExp(r'[\r\n]')),
@@ -3914,6 +3935,10 @@ class _DimensionDialogState extends State<_DimensionDialog> {
   @override
   Widget build(BuildContext context) {
     final gotowe = _mm != null;
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final height = MediaQuery.sizeOf(context).height - keyboard;
+    final compact = keyboard > 0 && height < 480;
+    final low = compact && height < 270;
     final title = _tr('Wymiar odcinka ${widget.label ?? widget.seqNo}',
         'Segment ${widget.label ?? widget.seqNo} dimension');
     final read = widget.readMm;
@@ -3937,9 +3962,22 @@ class _DimensionDialogState extends State<_DimensionDialog> {
             inputFormatters: isoExpressionInputFormatters(),
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
             decoration: InputDecoration(
-              labelText: _tr('Wymiar z rysunku', 'Dimension from the drawing'),
+              isDense: low,
+              labelText: compact ? _tr('Wymiar', 'Dimension')
+                  : _tr('Wymiar z rysunku', 'Dimension from the drawing'),
               hintText: '3000+525-80',
-              helperText: MediaQuery.viewInsetsOf(context).bottom > 0
+              // Android's numeric keyboard has no inch mark, and the second
+              // row of expression keys may be below the fold on a phone.
+              suffixIcon: MediaQuery.viewInsetsOf(context).bottom > 0
+                  ? IconButton(
+                      key: const Key('scan-inch-key'),
+                      tooltip: _tr('Wstaw znak cali', 'Insert inch mark'),
+                      onPressed: () => _przelicz(insertAtCursor(_ctrl, '"')),
+                      icon: const Text('″', style: TextStyle(
+                          fontSize: 28, fontWeight: FontWeight.w700)),
+                    )
+                  : null,
+              helperText: low ? null : keyboard > 0
                   ? _tr('Domyślnie mm · " = cale', 'Default mm · " = inches')
                   : _tr('Bez jednostki przyjmuję mm. Znak " oznacza cale dla całego działania.',
                       'Defaults to mm. A final " means inches for the entire expression.'),
@@ -3950,9 +3988,16 @@ class _DimensionDialogState extends State<_DimensionDialog> {
             onChanged: _przelicz,
             onSubmitted: (_) => FocusScope.of(context).unfocus(),
           ),
-          const SizedBox(height: 8),
+          if (!low) const SizedBox(height: 8),
           Row(children: [
-            Icon(Icons.straighten, size: 18, color: _ReviewInk(context).muted),
+            if (compact)
+              IconButton(
+                tooltip: _tr('Pokaż działania', 'Show operators'),
+                onPressed: () => FocusManager.instance.primaryFocus?.unfocus(),
+                icon: const Icon(Icons.calculate_outlined),
+              )
+            else
+              Icon(Icons.straighten, size: 18, color: _ReviewInk(context).muted),
             const SizedBox(width: 8),
             Expanded(child: Text(
               gotowe ? 'ISO ${_fmt(_mm)} mm' : _tr('Brak wymiaru', 'No dimension'),
@@ -3960,6 +4005,12 @@ class _DimensionDialogState extends State<_DimensionDialog> {
               style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800,
                   color: gotowe ? _ReviewInk(context).green : _ReviewInk(context).muted),
             )),
+            if (low && changed)
+              Expanded(child: Text(
+                _tr('Było ${_fmt(read)} mm. Sprawdź jednostkę.',
+                    'Was ${_fmt(read)} mm. Check the unit.'),
+                style: TextStyle(color: _ReviewInk(context).amber, fontWeight: FontWeight.w700),
+              )),
           ]),
           if (widget.projection case final formula?) ...[
             const SizedBox(height: 8),
@@ -3976,15 +4027,21 @@ class _DimensionDialogState extends State<_DimensionDialog> {
                 child: Text(_tr('Wstaw wynik z rzutów', 'Use projected length')),
               ),
           ],
-          if (changed) Padding(
+          if (changed && !low) Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(_tr(
               'Poprzednio ${_fmt(read)} mm. Sprawdź jednostkę przed zapisem.',
               'Previously ${_fmt(read)} mm. Check the unit before saving.'),
               style: TextStyle(color: _ReviewInk(context).amber, fontWeight: FontWeight.w700)),
           ),
-          const SizedBox(height: 10),
-          IsoExpressionKeyBar(controller: _ctrl, onChanged: _przelicz),
+          if (!compact) const SizedBox(height: 10),
+          if (!compact)
+            IsoExpressionKeyBar(
+              controller: _ctrl,
+              onChanged: _przelicz,
+              keys: keyboard == 0 ? kIsoExpressionKeys
+                  : kIsoExpressionKeys.where((key) => key.insert != '"').toList(),
+            ),
           if (widget.imagePath != null)
             for (final side in widget.endpoints)
               Padding(padding: const EdgeInsets.only(top: 10), child: Text(side)),
@@ -4007,12 +4064,14 @@ class _DimensionDialogState extends State<_DimensionDialog> {
     }
     return AlertDialog(
       scrollable: true,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
+      insetPadding: EdgeInsets.symmetric(horizontal: 14, vertical: low ? 4 : 18),
+      contentPadding: compact ? EdgeInsets.fromLTRB(16, low ? 10 : 14, 16, 4) : null,
+      actionsPadding: compact ? const EdgeInsets.fromLTRB(12, 0, 12, 6) : null,
       backgroundColor: _ReviewInk(context).card,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14),
         side: BorderSide(color: _ReviewInk(context).border)),
-      title: Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-      content: content, actions: actions,
+      title: low ? null : Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+      content: SizedBox(width: 440, child: content), actions: actions,
     );
   }
 }
