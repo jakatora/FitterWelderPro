@@ -116,6 +116,17 @@ class ScanCutDraft {
     throw const FormatException('Mismatched cut review');
   }
 
+  /// Read only from the same version checked by the CUT transaction.
+  /// Null means untouched, whereas an empty string rejects the OCR label.
+  String? get sheetCorrection {
+    final data = inputs;
+    if (data == null) return null;
+    if (jsonDecode(data) case {'identification': {'sheet': String label}}) {
+      return label;
+    }
+    return null;
+  }
+
   String _digest(String data) => sha256.convert(utf8.encode(jsonEncode(
       [ScanNumberDraft.sheetFor(ref), data]))).toString();
 

@@ -42,6 +42,7 @@ import 'package:cut_list_app/database/segment_dao.dart';
 import 'package:cut_list_app/models/component_heat.dart';
 import 'package:cut_list_app/models/library_component.dart';
 import 'package:cut_list_app/models/project.dart';
+import 'package:cut_list_app/models/scan_sheet.dart';
 import 'package:cut_list_app/database/weld_journal_dao.dart';
 import 'package:cut_list_app/database/welder_certificate_dao.dart';
 import 'package:cut_list_app/database/wps_dao.dart';
@@ -224,6 +225,11 @@ void main() {
                   issue: issue, scanSheet: usage.sheet)),
         ]));
       }
+      final updated = revised ? 'S2' : '';
+      final south = (await projects.getById('cut-S'))!;
+      await (await AppDatabase.get()).update('projects',
+          {'scan_sheet': scanSheetSnapshot(south.scanRef!, null, correction: updated)},
+          where: 'id=?', whereArgs: ['cut-S']);
       // A pre-v44 backup can include an exact scan but no label on its CUT.
       // Keep the other side as a normal v44 snapshot across remapping.
       await (await AppDatabase.get()).update('projects', {'scan_sheet': null},
@@ -244,9 +250,12 @@ void main() {
         final row = history.projects.singleWhere((p) => p.sameScan);
         expect(row.id, isNot('cut-$side'));
         expect(row.sourceSheet, sheets[side]);
-        expect(row.printedSheet,side);
+        final label = side == 'N' ? side : (revised ? updated : null);
+        expect(row.printedSheet, label);
+        expect(row.sheetEdited, side == 'S');
         final copyWithSheet = (await projects.listAll()).singleWhere((p) => p.id == row.id);
-        expect(copyWithSheet.printedSheet, side);
+        expect(copyWithSheet.printedSheet, label);
+        expect(copyWithSheet.sheetEdited, side == 'S');
         expect(row.runs.single.cut, revised && side == 'S' ? 948 : 1348);
         expect(row.revision, rev(side));
         expect(await File(saved.imagePath!).readAsString(), 'PHOTO-iso-$side.png');
@@ -273,7 +282,8 @@ void main() {
         await scans.deleteById(saved.id);
         final retained = (await projects.scanHistory(null, number)).projects
             .singleWhere((p) => p.id == row.id);
-        expect(retained.printedSheet, side);
+        expect(retained.printedSheet, label);
+        expect(retained.sheetEdited, side == 'S');
       }
       await account.signIn('A', 'fixture-password');
       expect((await projects.listAll()).map((p) => p.id),

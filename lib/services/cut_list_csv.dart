@@ -86,6 +86,7 @@ String buildCutListCsv({
   bool english = false,
   ProjectIdentity? identity,
   String? printedSheet,
+  bool sheetEdited = false,
   double joinGapMm = 0,
   Map<String, SegmentHeats> heats = const {},
 }) {
@@ -98,7 +99,7 @@ String buildCutListCsv({
         .replaceAll(RegExp(r'[\r\n]+'), ' ');
     buf.writeln('# $line');
   }
-  if (cutSheetCaption(printedSheet, english: english) case final caption?) {
+  if (cutSheetCaption(printedSheet, english: english, edited: sheetEdited) case final caption?) {
     buf.writeln('# $caption');
   }
   buf.writeln(header ?? (english ? kCutListCsvHeaderEn : kCutListCsvHeaderPl));

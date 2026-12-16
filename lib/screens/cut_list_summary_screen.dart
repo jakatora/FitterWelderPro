@@ -537,6 +537,7 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
       english: _english,
       identity: p.identity,
       printedSheet: p.printedSheet,
+      sheetEdited: p.sheetEdited,
     );
   }
 
@@ -556,6 +557,7 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
       english: _english,
       identity: p.identity,
       printedSheet: p.printedSheet,
+      sheetEdited: p.sheetEdited,
       joinGapMm: p.gapMm,
       heats: _heatTrace?.bySegment ?? const {},
     );
@@ -797,7 +799,9 @@ class _ProjectHeader extends StatelessWidget {
                 if (project.printedSheet case final sheet?) ...[
                   const SizedBox(height: 4),
                   Text(
-                    context.tr(pl: 'Arkusz wg skanu · $sheet', en: 'Scanned sheet · $sheet'),
+                    project.sheetEdited
+                        ? context.tr(pl: 'Arkusz po korekcie · $sheet', en: 'Corrected sheet · $sheet')
+                        : context.tr(pl: 'Arkusz wg skanu · $sheet', en: 'Scanned sheet · $sheet'),
                     style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _kText),
                   ),
                 ],

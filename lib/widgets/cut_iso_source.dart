@@ -213,13 +213,17 @@ class _CompareCutsState extends State<_CompareCuts> {
     final mismatch = differs(
             project.lineNo, current.lineNumber, header.lineNumber) ||
         differs(project.isoNo, current.drawingNumber, header.drawingNumber) ||
-        differs(project.isoRev, current.revision, header.revision);
+        differs(project.isoRev, current.revision, header.revision) ||
+        ((project.printedSheet != null || project.sheetEdited || current.sheet != header.sheet) &&
+            project.printedSheet != current.sheet);
     final editedLabel = [
       tr('Arkusz po korekcie', 'Corrected sheet'),
       current.lineNumber,
       current.drawingNumber,
       if (current.sheet != null)
-        tr('Arkusz ${current.sheet}', 'Sheet ${current.sheet}'),
+        tr('Arkusz ${current.sheet}', 'Sheet ${current.sheet}')
+      else if (reading.sheetCleared)
+        tr('Usunięto numer arkusza', 'Sheet number cleared'),
       if (current.revision != null)
         tr('Rew. ${current.revision}', 'Rev. ${current.revision}')
       else if (reading.revisionCleared)
@@ -262,6 +266,10 @@ class _CompareCutsState extends State<_CompareCuts> {
               tr('Projekt', 'Project'),
               project.lineNo,
               project.isoNo,
+              if (project.printedSheet case final sheet?)
+                tr('Arkusz $sheet', 'Sheet $sheet')
+              else if (project.sheetEdited)
+                tr('Bez numeru arkusza', 'No sheet number'),
               if (project.isoRev != null)
                 tr('Rew. ${project.isoRev}', 'Rev. ${project.isoRev}')
             ].whereType<String>().join(' · ')),

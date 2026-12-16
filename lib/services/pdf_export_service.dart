@@ -226,7 +226,7 @@ class PdfExportService {
                         fontSize: 12,
                         fontWeight: pw.FontWeight.bold,
                         color: _kInk)),
-                if (cutSheetCaption(p.printedSheet, english: t.english) case final caption?)
+                if (cutSheetCaption(p.printedSheet, english: t.english, edited: p.sheetEdited) case final caption?)
                   pw.Text(caption,
                       style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: _kInk)),
                 if (identity.isNotEmpty)

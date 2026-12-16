@@ -26,10 +26,11 @@ import 'package:cut_list_app/services/heat_traceability.dart';
 import 'package:cut_list_app/services/pdf_export_service.dart';
 
 Project _project(String name,
-        {double stock = 6000, double kerf = 3, String? sheet}) =>
+        {double stock = 6000, double kerf = 3, String? sheet, bool edited = false}) =>
     Project(
       id: 'p1',
       printedSheet: sheet,
+      sheetEdited: edited,
       scanRef: sheet == null ? null : 'private-scan-reference',
       name: name,
       materialGroup: 'SS',
@@ -144,18 +145,20 @@ void main() {
     final rows = [_seg(1, 896)];
     final summary = summarizeCutList(
         segments: rows, stockLengthMm: 6000, sawKerfMm: 1.5);
-    for (final en in [false, true]) {
-      final label = en ? 'Scanned sheet · 03/09' : 'Arkusz wg skanu · 03/09';
+    for (final (en, edited) in [(false, false), (true, false), (false, true), (true, true)]) {
+      final label = edited
+          ? (en ? 'Corrected sheet · 03/09' : 'Arkusz po korekcie · 03/09')
+          : (en ? 'Scanned sheet · 03/09' : 'Arkusz wg skanu · 03/09');
       final bytes = await PdfExportService.buildCutListPdf(
         theme: await _oneFontTheme(),
-        project: _project('CW-42', sheet: '03/09', kerf: 1.5),
+        project: _project('CW-42', sheet: '03/09', edited: edited, kerf: 1.5),
         segments: rows, english: en);
       final text = buildCutListText(
           projectName: 'CW-42', materialGroup: 'SS', stockLengthMm: 6000,
-          sawKerfMm: 1.5, summary: summary, english: en, printedSheet: '03/09');
+          sawKerfMm: 1.5, summary: summary, english: en, printedSheet: '03/09', sheetEdited: edited);
       String csv(String? code) => buildCutListCsv(
           projectName: 'CW-42', materialGroup: 'SS', stockLengthMm: 6000,
-          sawKerfMm: 1.5, segments: rows, english: en, printedSheet: code);
+          sawKerfMm: 1.5, segments: rows, english: en, printedSheet: code, sheetEdited: edited);
       for (final output in [_pdfText(bytes), text, csv('03/09')]) {
         expect(output, contains(label));
         expect(output, isNot(contains('private-scan-reference')));

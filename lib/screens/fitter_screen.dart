@@ -514,7 +514,9 @@ class _FitterScreenState extends State<_FitterBody> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (project.printedSheet case final sheet?) ...[
-              Text(context.tr(pl: 'Arkusz wg skanu · $sheet', en: 'Scanned sheet · $sheet'),
+              Text(project.sheetEdited
+                  ? context.tr(pl: 'Arkusz po korekcie · $sheet', en: 'Corrected sheet · $sheet')
+                  : context.tr(pl: 'Arkusz wg skanu · $sheet', en: 'Scanned sheet · $sheet'),
                   style: Theme.of(context).textTheme.titleSmall),
               const SizedBox(height: 4),
             ],

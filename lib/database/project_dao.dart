@@ -148,7 +148,8 @@ class ProjectDao {
       });
       if (p.scanRef case final ref?) {
         final reading = await IsoScanDao.forProjectIn(txn, owner, p.id, ref);
-        final stamp = scanSheetSnapshot(ref, reading?.envelope);
+        final stamp = scanSheetSnapshot(ref, reading?.envelope,
+            correction: cutDraft?.sheetCorrection);
         if (stamp != null) {
           await txn.update('projects', {'scan_sheet': stamp},
               where: 'id = ? AND owner_scope = ?', whereArgs: [p.id, owner.key]);

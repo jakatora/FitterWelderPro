@@ -28,41 +28,62 @@ String? printedScanSheet(Object? envelope) {
   return null;
 }
 
+final invalidSheetCharacter =
+    RegExp(r'[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]');
+
+bool validSheetInput(String text) =>
+    text.length <= 80 && !invalidSheetCharacter.hasMatch(text);
+
 String? _label(String text) {
   final label = text.trim();
-  if (label.isEmpty ||
-      label.length > 80 ||
-      RegExp(r'[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]').hasMatch(label)) {
-    return null;
-  }
-  return label;
+  return label.isNotEmpty && validSheetInput(label) ? label : null;
 }
 
-String? scanSheetSnapshot(String ref, Object? envelope) {
+String? scanSheetSnapshot(String ref, Object? envelope, {String? correction}) {
   final label = printedScanSheet(envelope);
   final key = scanSheetKey(ref);
+  if (key != null && correction != null) {
+    final text = correction.trim();
+    if (text.isNotEmpty && _label(text) == null) {
+      throw const FormatException('Invalid sheet label');
+    }
+    // A deliberate blank must survive re-opening and ZIP restore. It is
+    // different from a legacy project without a stored sheet snapshot.
+    return jsonEncode([key, text, 'edited']);
+  }
   return key == null || label == null ? null : jsonEncode([key, label]);
 }
 
 /// Export only a short sheet code, never arbitrary OCR text, a file name
 /// or a delimiter that could start a spreadsheet cell.
-String? cutSheetCaption(String? value, {required bool english}) {
+String? cutSheetCaption(String? value,
+    {required bool english, bool edited = false}) {
   if (value == null || value.length > 32) return null;
   final code = RegExp(
       r'^(?:[a-z]{1,3}|(?:[a-z]{1,4}-?)?\d+[a-z]?(?: *[./_-] *[a-z]{0,4}\d+[a-z]?){0,3}|\d+ (?:of|z|von) \d+)$',
       caseSensitive: false);
   if (!code.hasMatch(value)) return null;
+  if (edited) {
+    return english ? 'Corrected sheet · $value' : 'Arkusz po korekcie · $value';
+  }
   return english ? 'Scanned sheet · $value' : 'Arkusz wg skanu · $value';
 }
 
-String? savedScanSheet(Map<String, Object?> row) {
+({String? label, bool edited})? savedScanSheet(Map<String, Object?> row) {
   if (row case {'scan_sheet': String data, 'scan_ref': String ref}
       when data.length <= 600) {
     try {
-      if (jsonDecode(data) case [String key, String text]
-          when key == scanSheetKey(ref)) {
-        return _label(text);
-      }
+      final key = scanSheetKey(ref);
+      return switch (jsonDecode(data)) {
+        [String k, String text, 'edited']
+            when k == key && validSheetInput(text) =>
+          (label: _label(text), edited: true),
+        [String k, String text] when k == key && _label(text) != null => (
+            label: _label(text),
+            edited: false
+          ),
+        _ => null,
+      };
     } on FormatException {
       return null;
     }

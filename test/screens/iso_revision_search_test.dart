@@ -12,7 +12,7 @@ import '../support/test_database.dart';
 import 'scan_archive_numbers_test.dart' show settleStorage;
 
 Future<IsoScanRecord> storeRevision(String id, String? revision,
-    {bool corrupt = false}) async {
+    {bool corrupt = false, String? sheet}) async {
   final original = IsoScanRecord(
       id: id,
       name: 'CW-42',
@@ -52,6 +52,7 @@ Future<IsoScanRecord> storeRevision(String id, String? revision,
         headers: {},
         stops: {},
         identification: {
+          if (sheet != null) 'sheet': sheet,
           'revision': revision,
           'iso': 'ISO-14',
           'line': 'CW-42',
@@ -94,9 +95,25 @@ void main() {
     await settleStorage(t);
     await t.enterText(find.widgetWithText(TextField, 'Rewizja'), 'C');
     await settleStorage(t);
+    await t.enterText(find.byKey(const Key('iso-edit-sheet')), '2/2');
+    await settleStorage(t);
     await t.pageBack();
     await settleStorage(t);
     expect(find.text('Rewizja: C', findRichText: true), findsOneWidget);
+    expect(find.text('Arkusz: 2/2', findRichText: true), findsOneWidget);
+    expect(find.text('Arkusz: 1/2', findRichText: true), findsNothing);
+    await t.tap(find.byTooltip('Zapisane skany'));
+    await settleStorage(t);
+    final input = find.byType(TextField);
+    await t.enterText(input, 'arkusz 1/2');
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('live-correction')), findsNothing);
+    await t.enterText(input, 'sheet 2 / 04');
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('live-correction')), findsNothing);
+    await t.enterText(input, 'arkusz 2 / 2');
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('live-correction')), findsOneWidget);
     expect(find.text('Rewizja: A', findRichText: true), findsNothing);
     await t.runAsync(() => IsoScanDao().deleteById('live-correction'));
   });
@@ -153,6 +170,10 @@ void main() {
     expect(find.byKey(const ValueKey('broken')), findsOneWidget);
     expect(find.text('Po korekcie • brak rewizji'), findsOneWidget);
     expect(find.textContaining('błąd odczytu poprawek'), findsOneWidget);
+    await t.enterText(find.byType(TextField), 'sheet 1/2');
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('broken')), findsNothing);
+    expect(find.byKey(const ValueKey('clear')), findsOneWidget);
     await t.enterText(find.byType(TextField), 'rew A');
     await t.pumpAndSettle();
     expect(find.byKey(const ValueKey('broken')), findsNothing);

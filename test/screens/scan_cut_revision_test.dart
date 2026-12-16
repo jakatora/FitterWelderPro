@@ -456,6 +456,75 @@ void main() {
     await settleStorage(t);
   });
 
+  test('ordinary project names remain searchable next to exact sheet queries',
+      () {
+    final p = priorProject('Sheet Metal / A', 'ISO-305');
+    expect(projectMatchesQuery(p, 'sheet metal'), isTrue);
+    expect(projectMatchesQuery(p, 'metal / a'), isTrue);
+    expect(projectMatchesQuery(p, 'arkusz 305'), isFalse);
+  });
+
+  for (final corrected in ['03/09', '']) {
+    testWidgets(
+        'a fitter edits or clears the sheet before CUT and archive expiry ($corrected)',
+        (t) async {
+      large(t);
+      final number = corrected.isEmpty ? 'ISO-945' : 'ISO-944';
+      final original = await openIssue(t, number, 'A', sheet: '08/09');
+      final field = find.byKey(const Key('iso-edit-sheet'));
+      await t.tap(find.text('Identyfikacja z rysunku'));
+      await settleStorage(t);
+      expect(t.widget<TextField>(field).controller!.text, '08/09');
+      await t.enterText(field, ' 08/09 ');
+      await settleStorage(t);
+      expect(find.byTooltip('Przywróć numer ze zdjęcia'), findsNothing);
+      await t.enterText(field, corrected);
+      await settleStorage(t);
+      await t.tap(find.byTooltip('Przywróć numer ze zdjęcia'));
+      await settleStorage(t);
+      expect(t.widget<TextField>(field).controller!.text, '08/09');
+      await t.enterText(field, corrected);
+      await settleStorage(t);
+      expect(find.textContaining('Odczyt ze zdjęcia · 08/09'), findsOneWidget);
+      await openDraft(t, original,
+          scan: issueScan(number, 'A', sheet: '08/09'));
+      await t.tap(find.text('Identyfikacja z rysunku'));
+      await settleStorage(t);
+      expect(t.widget<TextField>(field).controller!.text, corrected);
+      await tapAndWait(t, find.text('Zapisz projekt'), find.text('Lista cięć'));
+      await settleStorage(t);
+      expect(find.textContaining('08/09'), findsNothing);
+      if (corrected.isNotEmpty) {
+        expect(find.textContaining('Arkusz po korekcie · $corrected'),
+            findsOneWidget);
+      }
+      await t.runAsync(() async {
+        final dao = ProjectDao();
+        final scans = IsoScanDao();
+        final history = await dao.scanHistory(null, number);
+        final old = history.projects.single;
+        expect(old.printedSheet, corrected.isEmpty ? null : corrected);
+        final project = (await dao.getById(old.id))!;
+        expect(project.printedSheet, old.printedSheet);
+        expect(project.sheetEdited, isTrue);
+        expect(
+            projectMatchesQuery(project, 'arkusz 03/09'), corrected.isNotEmpty);
+        expect(projectMatchesQuery(project, '08/09'), isFalse);
+        expect(
+            (await scans.forProject(old.id, original.projectRef))!.envelopeJson,
+            original.envelopeJson);
+        await scans.saveCuts(await scans.readCuts(original.projectRef), null);
+        expect(
+            (await dao.scanHistory(null, number)).projects.single.printedSheet,
+            old.printedSheet);
+        await scans.deleteById(original.id);
+        expect(
+            (await dao.scanHistory(null, number)).projects.single.printedSheet,
+            old.printedSheet);
+      });
+    });
+  }
+
   test(
       'CUT keeps the scanned sheet after the thirtieth newer photo without retaining the scan',
       () async {
@@ -479,6 +548,10 @@ void main() {
     final saved = (await dao.listAll()).singleWhere((p) => p.id == list.id);
     expect(projectMatchesQuery(saved, 'ISO-941 02/09'), isTrue);
     expect(projectMatchesQuery(saved, '03/09'), isFalse);
+    expect(projectMatchesQuery(saved, 'ISO-941 arkusz 02 / 09'), isTrue);
+    expect(projectMatchesQuery(saved, 'sheet 02'), isTrue);
+    expect(projectMatchesQuery(saved, 'sheet 02 / 04'), isFalse);
+    expect(projectMatchesQuery(saved, 'sheet 2/09'), isFalse);
     final db = await AppDatabase.get();
     final row =
         (await db.query('projects', where: 'id=?', whereArgs: [saved.id]))

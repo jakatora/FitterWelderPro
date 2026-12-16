@@ -280,6 +280,7 @@ String buildCutListText({
   required bool english,
   ProjectIdentity? identity,
   String? printedSheet,
+  bool sheetEdited = false,
 }) {
   final buf = StringBuffer();
   final stock = decimalInputText(stockLengthMm).replaceFirst(RegExp(r'\.0$'), '');
@@ -290,7 +291,7 @@ String buildCutListText({
   if (identity != null && identity.isNotEmpty) {
     buf.writeln(identity.summary(english: english));
   }
-  if (cutSheetCaption(printedSheet, english: english) case final caption?) {
+  if (cutSheetCaption(printedSheet, english: english, edited: sheetEdited) case final caption?) {
     buf.writeln(caption);
   }
   buf.writeln(english

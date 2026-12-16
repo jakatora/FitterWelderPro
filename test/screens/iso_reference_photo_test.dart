@@ -325,6 +325,26 @@ void main() {
     expect(await t.runAsync(() => ProjectDao().getById(project.id)), isNull);
   });
 
+  for (final sheet in ['2/2', '']) {
+    testWidgets('changed sheet "$sheet" warns on a saved CUT with the same revision', (t) async {
+      final project = await t.runAsync(() async {
+        final row = await storeRevision('changed-page-${sheet.length}', 'B', sheet: sheet);
+        final copy = await persistPickedHeatPhoto(file.path);
+        expect(await IsoScanDao().restorePhoto(row, copy), isTrue);
+        return seedCutSource(row, iso: 'ISO-14', line: 'CW-42');
+      });
+      await t.pumpWidget(AppLanguageScope(
+          controller: AppLanguageController(AppLanguage.en),
+          child: MaterialApp(home: CutListSummaryScreen(projectId: project!.id))));
+      await settleReference(t);
+      await asyncHit(t, keyOf('cut-iso-source'));
+      await waitForImage(t);
+      expect(find.textContaining('Sheet 1/2'), findsWidgets);
+      expect(find.textContaining(sheet.isEmpty ? 'Sheet number cleared' : 'Sheet 2/2'), findsOneWidget);
+      expect(find.textContaining('Project details differ'), findsOneWidget);
+    });
+  }
+
   for (final (revision, broken) in [
     ('B', false),
     ('C', false),

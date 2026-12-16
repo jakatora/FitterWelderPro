@@ -156,8 +156,9 @@ class Project {
 
   /// Local provenance only. Never include in ProjectIdentity or exports.
   final String? scanRef;
-  /// As read on the original sheet, independent of edited project data.
+  /// Sheet at CUT creation. Later edits to the archived scan do not change it.
   final String? printedSheet;
+  final bool sheetEdited;
 
   // ── v22: identification (all optional) ─────────────────────────────────
   final String? lineNo;
@@ -180,6 +181,7 @@ class Project {
     required this.updatedAt,
     this.scanRef,
     this.printedSheet,
+    this.sheetEdited = false,
     this.lineNo,
     this.isoNo,
     this.isoRev,
@@ -198,6 +200,7 @@ class Project {
 
   static Project fromRow(Map<String, Object?> r) {
     final identity = ProjectIdentity.fromRow(r);
+    final sheet = savedScanSheet(r);
     return Project(
       id: r['id'] as String,
       name: r['name'] as String?,
@@ -211,7 +214,8 @@ class Project {
       createdAt: (r['created_at'] as num).toInt(),
       updatedAt: (r['updated_at'] as num).toInt(),
       scanRef: r['scan_ref'] is String ? r['scan_ref'] as String : null,
-      printedSheet: savedScanSheet(r),
+      printedSheet: sheet?.label,
+      sheetEdited: sheet?.edited ?? false,
       lineNo: identity.lineNo,
       isoNo: identity.isoNo,
       isoRev: identity.isoRev,
@@ -221,12 +225,25 @@ class Project {
   }
 }
 
+final _sheetSlash = RegExp(r'\s*/\s*');
+// Keep ordinary names such as "Sheet Metal" searchable. An explicit
+// numeric sheet or a single letter must match the page, not e.g. the date.
+final _sheetFilter = RegExp(
+    r'\b(?:arkusz|sheet)\.?\s+((?=[\w./-]*\d)\w+(?:[./-]\w+)*|[a-z])(?=\s|$)');
+
 /// Whether [p] matches the project-list search [query]: every word of the
 /// query has to occur (case-insensitively) in the name, line, ISO number,
-/// client, scanned sheet or class. An empty query matches everything.
+/// client, sheet or class. "Sheet 02/09" filters by exact sheet code.
+/// An empty query matches everything.
 bool projectMatchesQuery(Project p, String query) {
-  final words = query
-      .toLowerCase()
+  final sheet = p.printedSheet?.toLowerCase().replaceAll(_sheetSlash, '/');
+  final normalized = query.toLowerCase().replaceAll(_sheetSlash, '/');
+  for (final m in _sheetFilter.allMatches(normalized)) {
+    if (sheet == null || (sheet != m[1] && sheet.split('/').first != m[1])) {
+      return false;
+    }
+  }
+  final words = normalized.replaceAll(_sheetFilter, ' ')
       .split(RegExp(r'\s+'))
       .where((w) => w.isNotEmpty)
       .toList();
@@ -236,9 +253,9 @@ bool projectMatchesQuery(Project p, String query) {
     p.lineNo,
     p.isoNo,
     p.isoRev,
-    p.printedSheet,
+    sheet,
     p.client,
     p.spec,
-  ].whereType<String>().join(' ').toLowerCase();
+  ].whereType<String>().join(' ').toLowerCase().replaceAll(_sheetSlash, '/');
   return words.every(haystack.contains);
 }

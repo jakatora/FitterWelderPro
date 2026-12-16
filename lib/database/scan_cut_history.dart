@@ -51,6 +51,7 @@ typedef PriorCut = ({
   String spec,
   String? sourceSheet,
   String? printedSheet,
+  bool sheetEdited,
   List<RunSize> runs,
   bool sameScan,
   int updated,
@@ -90,9 +91,10 @@ class ScanCutHistory {
                 number != IsoIssue.from(drawing.isoNo, null)?.key)) {
           continue;
         }
-        var printedSheet = savedScanSheet(row);
+        final snapshot = savedScanSheet(row);
+        var printedSheet = snapshot?.label;
         // Pre-v44 backups can still have the referenced scan but no snapshot.
-        if (printedSheet == null && ref != null && source != null) {
+        if (snapshot == null && ref != null && source != null) {
           final reading = await IsoScanDao.forProjectIn(
               db, owner, row['id'] as String, ref);
           printedSheet = printedScanSheet(reading?.envelope);
@@ -113,6 +115,7 @@ class ScanCutHistory {
           spec: drawing.spec ?? '',
           sourceSheet: source,
           printedSheet: printedSheet,
+          sheetEdited: snapshot?.edited ?? false,
           runs: List<RunSize>.unmodifiable([
             for (final s in sizes)
               (
@@ -146,6 +149,7 @@ class ScanCutHistory {
       a.spec == b.spec &&
       a.sourceSheet == b.sourceSheet &&
       a.printedSheet == b.printedSheet &&
+      a.sheetEdited == b.sheetEdited &&
       a.sameScan == b.sameScan &&
       listEquals(a.runs, b.runs);
 

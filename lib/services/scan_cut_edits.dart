@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/widgets.dart' show StringCharacters;
 import '../data/pipe_schedules.dart';
+import '../models/scan_sheet.dart';
 import 'iso_scanner_ai.dart';
 import 'prefab_engine.dart' show SideStop;
 import 'scan_to_project.dart';
@@ -158,8 +159,9 @@ class ScanCutEdits {
         ? strings('identification')
         : const <String, String>{};
     for (final entry in identification.entries) {
-      if (!const {'name', 'line', 'iso', 'revision', 'client', 'spec'}
+      if (!const {'name', 'line', 'iso', 'revision', 'client', 'spec', 'sheet'}
               .contains(entry.key) ||
+          (entry.key == 'sheet' && !validSheetInput(entry.value)) ||
           entry.value.characters.length > 80 ||
           RegExp(r'[\r\n]').hasMatch(entry.value)) {
         invalid();

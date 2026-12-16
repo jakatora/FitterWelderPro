@@ -34,7 +34,7 @@ class StoredIsoReading {
     final original = AiTitleBlock.fromJson(data);
     // An explicitly cleared field must not fall back to the OCR value.
     const keys = {'line': 'lineNumber', 'iso': 'drawingNumber',
-        'revision': 'revision', 'spec': 'pipeClass'};
+        'revision': 'revision', 'spec': 'pipeClass', 'sheet': 'sheet'};
     for (final entry in keys.entries) {
       if (identification.containsKey(entry.key)) {
         data[entry.value] = identification[entry.key]!.trim();
@@ -42,7 +42,9 @@ class StoredIsoReading {
     }
     titleBlock = AiTitleBlock.fromJson(data);
     revisionCleared = original.revision != null && titleBlock.revision == null;
-    corrected = titleBlock.lineNumber != original.lineNumber ||
+    sheetCleared = original.sheet != null && titleBlock.sheet == null;
+    corrected = titleBlock.sheet != original.sheet ||
+        titleBlock.lineNumber != original.lineNumber ||
         titleBlock.drawingNumber != original.drawingNumber ||
         titleBlock.revision != original.revision ||
         titleBlock.pipeClass != original.pipeClass;
@@ -70,6 +72,7 @@ class StoredIsoReading {
   final bool invalidReview;
   late final bool corrected;
   late final bool revisionCleared;
+  late final bool sheetCleared;
   late final String date;
   late final String search;
   late final AiTitleBlock titleBlock;
@@ -78,6 +81,9 @@ class StoredIsoReading {
     if (invalidReview) {
       return context.tr(pl: 'Oryginał • błąd odczytu poprawek',
           en: 'Original • edits could not be read');
+    }
+    if (sheetCleared) {
+      return context.tr(pl: 'Po korekcie • brak numeru arkusza', en: 'Edited • no sheet number');
     }
     if (revisionCleared) {
       return context.tr(pl: 'Po korekcie • brak rewizji', en: 'Edited • no revision');
@@ -132,7 +138,7 @@ class _IsoScanArchiveState extends State<IsoScanArchive> {
   final revisions = <String>[];
   final sheets = <String>[];
   static final _qualifier = RegExp(
-    r'\b(rew(?:izja)?|rev(?:ision)?|arkusz|sheet)\.?\s+([\w]+(?:[./-][\w]+)*)',
+    r'\b(rew(?:izja)?|rev(?:ision)?|arkusz|sheet)\.?\s+(\w+(?:(?:\s*/\s*|[.-])\w+)*)',
     caseSensitive: false,
   );
   @override
@@ -163,7 +169,7 @@ class _IsoScanArchiveState extends State<IsoScanArchive> {
       final sheet = foldSearchText(r.titleBlock.sheet ?? '');
       final sheetNumber =
           foldSearchText((r.titleBlock.sheet ?? '').split('/').first);
-      return (!r.invalidReview || revisions.isEmpty) &&
+      return (!r.invalidReview || (revisions.isEmpty && sheets.isEmpty)) &&
           words.every(r.search.contains) &&
           revisions.every((v) => revision == v) &&
           sheets.every((v) => sheet == v || sheetNumber == v);

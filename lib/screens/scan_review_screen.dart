@@ -44,6 +44,7 @@ import '../widgets/local_record_scope.dart';
 import '../database/weld_journal_dao.dart';
 import '../i18n/app_language.dart';
 import '../models/project.dart';
+import '../models/scan_sheet.dart';
 import '../services/iso_scanner_ai.dart';
 import '../services/scan_outputs.dart';
 import '../services/scan_cut_edits.dart';
@@ -237,6 +238,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   /// Line / ISO + revision / client / class (schema v22), prefilled from the
   /// title block; saved on the project and carried into the weld journal.
   late final ProjectIdentityControllers _identityCtrl;
+  late final TextEditingController _sheetCtrl;
+  String get _originalSheet => _scan.titleBlock.sheet?.trim() ?? '';
+  bool get _sheetEdited => _sheetCtrl.text.trim() != _originalSheet;
 
   /// Root gap per weld (mm) of the project this scan becomes. It is stored on
   /// the project and taken off every cut here exactly as the segment builder
@@ -329,6 +333,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       text: _fmt(widget.initialWallThicknessMm ?? first.project.wallThicknessMm),
     );
     _materialGroup = first.project.materialGroup;
+    _sheetCtrl = TextEditingController(text: _originalSheet);
     _identityCtrl = ProjectIdentityControllers(ProjectIdentity.clean(
       lineNo: first.project.lineNo,
       isoNo: first.project.isoNo,
@@ -360,6 +365,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
 
   late final Map<String, String> _initialIdentification;
   Map<String, TextEditingController> get _identification => {
+    'sheet': _sheetCtrl,
     'name': _nameCtrl, 'line': _identityCtrl.lineNo, 'iso': _identityCtrl.isoNo,
     'revision': _identityCtrl.isoRev, 'client': _identityCtrl.client, 'spec': _identityCtrl.spec,
   };
@@ -370,7 +376,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     automaticMaterial: _automaticMaterial,
     identification: {
       for (final e in _identification.entries)
-        if (e.value.text != _initialIdentification[e.key]) e.key: e.value.text,
+        if (e.key == 'sheet' ? _sheetEdited : e.value.text != _initialIdentification[e.key])
+          e.key: e.key == 'sheet' ? e.value.text.trim() : e.value.text,
     },
     scan: _scan, diameter: _diaCtrl.text, wall: _wallCtrl.text, gap: _gapCtrl.text,
     material: _materialGroup, dn: _segDn, thickness: _segWall, takeouts: _takeouts,
@@ -549,6 +556,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     _wallCtrl.dispose();
     _gapCtrl.dispose();
     _identityCtrl.dispose();
+    _sheetCtrl.dispose();
     super.dispose();
   }
 
@@ -1250,9 +1258,11 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         ),
     ];
     final knownSource = ScanNumberDraft.sheetFor(widget.scanRef) != null;
-    final sheet = _reviewedScan.titleBlock.sheet?.trim() ?? '';
-    Widget sheetLabel(String value) =>
-        Text(_tr('Arkusz wg skanu · $value', 'Scanned sheet · $value'),
+    final sheet = _sheetCtrl.text.trim();
+    Widget sheetLabel(String value, bool edited) =>
+        Text(edited
+            ? _tr('Arkusz po korekcie · $value', 'Corrected sheet · $value')
+            : _tr('Arkusz wg skanu · $value', 'Scanned sheet · $value'),
             style: text.titleSmall);
     return showOwnerBoundDialog<({bool save, PriorCut? open})>(
       context: context,
@@ -1297,7 +1307,10 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                               _tr('Odcinki: ${p.runs.length}',
                                   'Runs: ${p.runs.length}'),
                             ].join(' · ')),
-                            if (p.printedSheet case final value?) sheetLabel(value),
+                            if (p.printedSheet case final value?)
+                              sheetLabel(value, p.sheetEdited)
+                            else if (p.sheetEdited)
+                              Text(_tr('Usunięto numer arkusza', 'Sheet number cleared')),
                             if (p.line.isNotEmpty)
                               Text(_tr('Linia: ${p.line}', 'Line: ${p.line}')),
                             if (p.client.isNotEmpty)
@@ -1339,7 +1352,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                     revision(identity.isoRev),
                     _tr('Odcinki: $runs', 'Runs: $runs'),
                   ].join(' · ')),
-                  if (sheet.isNotEmpty) sheetLabel(sheet),
+                  if (sheet.isNotEmpty) sheetLabel(sheet, _sheetEdited)
+                  else if (_sheetEdited)
+                    Text(_tr('Usunięto numer arkusza', 'Sheet number cleared')),
                   if (identity.lineNo case final line?)
                     Text(_tr('Linia: $line', 'Line: $line')),
                   if (identity.client case final client?)
@@ -3100,8 +3115,15 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   /// Line / ISO + revision / client / class read off the title block — folded
   /// to one line (they are prefilled, usually right) and editable on tap.
   Widget _identityTile() {
-    final summary = _identityCtrl.value
+    final sheet = _sheetCtrl.text.trim();
+    final identity = _identityCtrl.value
         .summary(english: context.language == AppLanguage.en);
+    final summary = [
+      if (sheet.isNotEmpty) _tr('Arkusz $sheet', 'Sheet $sheet')
+      else if (_sheetEdited) _tr('Usunięto numer arkusza', 'Sheet number cleared'),
+      if (identity.isNotEmpty) identity,
+    ].join(' · ');
+    final skipExport = sheet.isNotEmpty && cutSheetCaption(sheet, english: true) == null;
     // Own transparent Material: the header card paints its colour in a
     // DecoratedBox, which would hide the tile's ink.
     return Material(
@@ -3125,6 +3147,49 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           ),
           onExpansionChanged: (_) => setState(() {}),
           children: [
+            if (widget.scanRef != null) ...[
+              const SizedBox(height: 8),
+              TextField(
+                key: const Key('iso-edit-sheet'),
+                controller: _sheetCtrl,
+                enabled: !_saving && (!_cutsBlocked || _cutState == _CutStatus.saving),
+                inputFormatters: [
+                  FilteringTextInputFormatter.deny(invalidSheetCharacter),
+                  LengthLimitingTextInputFormatter(80),
+                  TextInputFormatter.withFunction((previous, next) =>
+                      validSheetInput(next.text) ? next : previous),
+                ],
+                textCapitalization: TextCapitalization.characters,
+                onChanged: (_) {
+                  setState(() {});
+                  _rememberCuts();
+                },
+                decoration: InputDecoration(
+                  isDense: true,
+                  labelText: _tr('Numer arkusza', 'Sheet number'),
+                  hintText: _tr('np. 03/09', 'e.g. 03/09'),
+                  helperText: _sheetEdited && _originalSheet.isNotEmpty
+                      ? _tr('Odczyt ze zdjęcia · $_originalSheet', 'From photo · $_originalSheet')
+                      : null,
+                  helperMaxLines: 5,
+                  suffixIcon: _sheetEdited ? IconButton(
+                    tooltip: _tr('Przywróć numer ze zdjęcia', 'Restore original sheet number'),
+                    icon: const Icon(Icons.undo),
+                    onPressed: _saving ? null : () {
+                      setState(() => _sheetCtrl.text = _originalSheet);
+                      _rememberCuts();
+                    },
+                  ) : null,
+                ),
+              ),
+              if (skipExport) ...[
+                const SizedBox(height: 5),
+                Text(_tr('Ten zapis zostanie tylko w aplikacji. Do wydruku wpisz krótki numer, np. 03/09.',
+                    'This stays in the app. Use a short code such as 03/09 to include it in exports.'),
+                    style: Theme.of(context).textTheme.bodySmall),
+              ],
+              SizedBox(height: _sheetEdited || skipExport ? 18 : 10),
+            ],
             ProjectIdentityFields(
               controllers: _identityCtrl,
               onChanged: (_) => _rememberCuts(),
