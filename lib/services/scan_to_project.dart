@@ -563,11 +563,11 @@ class ScanStops {
 /// drawing, not an assumed flow direction or the order of nominal sizes.
 class ScanReducerMismatch {
   final String id;
-  final int large, small;
+  final int? large, small;
   final ({String id, int? dn}) a, b;
   const ScanReducerMismatch(this.id, this.large, this.small, this.a, this.b);
 
-  String get size => 'DN$large × DN$small';
+  String get size => 'DN${large ?? "?"} × DN${small ?? "?"}';
   String get pipes => 'DN${a.dn ?? "?"} / DN${b.dn ?? "?"}';
   String message(bool pl) => pl
       ? 'Redukcja $id ($size). Rury $pipes. Sprawdź oba końce na rysunku.'
@@ -580,11 +580,17 @@ class ScanDnConflict {
   final int? heading;
   final Map<int, List<String>> sources;
   final ScanReducerMismatch? reducer;
-  ScanDnConflict(Iterable<int> marks, {this.heading, this.sources = const {}, this.reducer})
+  /// Conflicting sizes implied at the same unmarked pipe, by fitting ID.
+  final Map<String, int> reducerHints;
+  ScanDnConflict(Iterable<int> marks, {this.heading, this.sources = const {}, this.reducer,
+      this.reducerHints = const {}})
       : runs = List.unmodifiable(marks);
 
   List<int> get choices => [
-    if (reducer case final r?) ...[r.large, if (r.small != r.large) r.small] else ...runs,
+    if (reducerHints.isNotEmpty) ...reducerHints.values.toSet()
+    else if (reducer case final r?)
+      ...{if (r.large case final dn?) dn, if (r.small case final dn?) dn}
+    else ...runs,
     if (heading case final dn?) dn,
   ];
   String get label => choices.map((d) => 'DN$d').join(' / ');
@@ -650,6 +656,8 @@ class PlannedSegment {
   final String? dnNote;
   /// Contradictory printed sizes remain unresolved until the fitter chooses.
   final ScanDnConflict? dnConflict;
+  // The project default is not a valid fallback beyond a reduction.
+  final bool missingRunDn;
 
   /// Spool this run belongs to, as printed.
   final String? spoolId;
@@ -692,6 +700,7 @@ class PlannedSegment {
     this.wallThicknessMm,
     this.dnNote,
     this.dnConflict,
+    this.missingRunDn = false,
     this.spoolId,
     String? label,
     List<String>? partIds,
@@ -733,6 +742,7 @@ class PlannedSegment {
         wallThicknessMm: wallThicknessMm,
         dnNote: dnNote,
         dnConflict: dnConflict,
+        missingRunDn: missingRunDn,
         spoolId: spoolId,
         label: label ?? this.label,
         partIds: partIds,
@@ -1850,6 +1860,7 @@ ScanPlan planFromScan(
       wallThicknessMm: geo.wall,
       dnNote: sizes.note[segmentId],
       dnConflict: dnConflict,
+      missingRunDn: !sizes.singleZone && dn == null,
       spoolId: spoolId,
       partIds: merge.parts[segmentId],
       isoNote: isoNote,
@@ -1857,7 +1868,7 @@ ScanPlan planFromScan(
       runIndex: runOf(index),
     );
 
-    if (stops != null && dnConflict == null) {
+    if (stops != null && dnConflict == null && !segment.missingRunDn) {
       final cutMm = cutMmForStops(segment, stops);
       if (cutMm == null &&
           _validPipeBore(geo.od, geo.wall) &&
@@ -2167,10 +2178,13 @@ class _Sizes {
 class _SizeLink {
   final int a;
   final int b;
-  final int large;
-  final int small;
+  final int? large;
+  final int? small;
   final String node;
   const _SizeLink(this.a, this.b, this.large, this.small, this.node);
+
+  bool get complete => large != null && small != null && large != small;
+  int? opposite(int dn) => dn == large ? small : dn == small ? large : null;
 }
 
 /// Sizes of a size-changing fitting, large first: printed `sizeLarge` /
@@ -2199,6 +2213,71 @@ class _SizeLink {
   }
   if (a != null && b != null && b > a) return (b, a);
   return (a, b);
+}
+
+/// Solve each group of unmarked runs together. A reducer permits just two
+/// orientations, so trying both covers the entire group, including loops.
+/// A known pipe bounds the group. A bad reading on its far side must not
+/// be propagated back as a diameter for the unmarked pipes.
+Set<int> _resolveReducerChains(
+    List<_SizeLink> links,
+    int Function(int) find,
+    Map<int, int?> sizes,
+    Map<int, String> notes,
+    Set<int> conflicted) {
+  final edges = <int, List<(_SizeLink, int)>>{};
+  for (final link in links) {
+    if (!link.complete) continue;
+    final a = find(link.a), b = find(link.b);
+    for (final (root, other) in [(a, b), (b, a)]) {
+      if (sizes[root] == null && !conflicted.contains(root)) {
+        (edges[root] ??= []).add((link, other));
+      }
+    }
+  }
+
+  final visited = <int>{}, invalid = <int>{};
+  for (final start in edges.keys) {
+    if (!visited.add(start)) continue;
+    final group = [start];
+    for (var i = 0; i < group.length; i++) {
+      for (final (_, other) in edges[group[i]]!) {
+        if (edges.containsKey(other) && visited.add(other)) group.add(other);
+      }
+    }
+
+    Map<int, int>? attempt(int first) {
+      final candidate = {start: first};
+      for (final root in group) {
+        for (final (link, other) in edges[root]!) {
+          final next = link.opposite(candidate[root]!);
+          if (next == null || conflicted.contains(other)) return null;
+          final existing = sizes[other] ?? candidate[other];
+          if (existing != null && next != existing) return null;
+          if (existing == null) candidate[other] = next;
+        }
+      }
+      return candidate;
+    }
+
+    final seed = edges[start]!.first.$1;
+    final a = attempt(seed.large!), b = attempt(seed.small!);
+    if (a == null && b == null) invalid.addAll(group);
+    if (a != null && b != null) continue; // Either orientation still fits.
+    final solution = a ?? b;
+    if (solution == null) continue;
+    for (final root in group) {
+      sizes[root] = solution[root];
+      final reducers = [
+        for (final (link, _) in edges[root]!)
+          '"${link.node}" DN${link.large}×${link.small}'
+      ]..sort();
+      notes[root] = reducers.length == 1
+          ? 'za redukcją ${reducers.single}'
+          : 'wg redukcji ${reducers.join(', ')}';
+    }
+  }
+  return invalid;
 }
 
 _Sizes _resolveSizes({
@@ -2270,7 +2349,7 @@ _Sizes _resolveSizes({
       separators++;
       final (large, small) = _componentSizes(c, notation);
       out.reducerLarge[node] = large;
-      if (idxs.length == 2 && large != null && small != null) {
+      if (idxs.length == 2) {
         links.add(_SizeLink(idxs[0], idxs[1], large, small, node));
       }
       return;
@@ -2489,7 +2568,9 @@ _Sizes _resolveSizes({
       }
     }
   }
-  if (links.isNotEmpty) out.singleZone = false;
+  if (links.any((l) => l.large != null || l.small != null)) {
+    out.singleZone = false;
+  }
   if (out.singleZone) {
     // One size everywhere: the project's — the fitter's own value wins over
     // the drawing, as for the header.
@@ -2538,43 +2619,31 @@ _Sizes _resolveSizes({
         }
       }
     }
-    // Carry sizes through reducers until nothing changes.
-    var changed = true;
-    while (changed) {
-      changed = false;
-      for (final l in links) {
-        final ra = find(l.a);
-        final rb = find(l.b);
-        if (ra == rb || l.large == l.small ||
-            conflicted.contains(ra) || conflicted.contains(rb)) {
-          continue;
-        }
-        for (final (from, to) in [(ra, rb), (rb, ra)]) {
-          final known = zoneDn[from];
-          if (known == null || zoneDn[to] != null) continue;
-          final what = l.node;
-          if (known == l.large) {
-            zoneDn[to] = l.small;
-          } else if (known == l.small) {
-            zoneDn[to] = l.large;
-          } else {
-            continue;
-          }
-          zoneNote[to] = 'za redukcją "$what" DN${l.large}×${l.small}';
-          changed = true;
-        }
-      }
-    }
-    // Propagation alone cannot validate a reducer when BOTH sizes were
-    // read, or after a manual edit. Check the unordered pair at the end.
+    final inconsistent = _resolveReducerChains(
+        links, find, zoneDn, zoneNote, conflicted);
+    // Always check the actual pipe sizes, including manual corrections.
     final failures = <int, ScanReducerMismatch>{};
+    final hints = <int, Map<String, int>>{};
     for (final l in links) {
       final ra = find(l.a), rb = find(l.b);
       final a = zoneDn[ra], b = zoneDn[rb];
-      if (a == null && b == null) continue;
-      if (l.large != l.small &&
-          ((a == l.large && b == l.small) || (a == l.small && b == l.large))) {
+      // With no reducer reading the two pipes can supply the sizes.
+      // Equal sizes cannot describe a reducer, even in this case.
+      if (l.large == null && l.small == null && (a == null || a != b)) {
         continue;
+      }
+      if (l.complete) {
+        if (a == null && b == null &&
+            !inconsistent.contains(ra) && !inconsistent.contains(rb)) {
+          continue;
+        }
+        if (a != null && b != null && l.opposite(a) == b) continue;
+        for (final (root, other) in [(ra, b), (rb, a)]) {
+          if (other == null || !inconsistent.contains(root)) continue;
+          if (l.opposite(other) case final dn?) {
+            (hints[root] ??= {})[l.node] = dn;
+          }
+        }
       }
       final failure = ScanReducerMismatch(l.node, l.large, l.small,
           (id: segments[l.a].id, dn: a), (id: segments[l.b].id, dn: b));
@@ -2587,8 +2656,12 @@ _Sizes _resolveSizes({
       final root = find(i);
       final id = segments[i].id;
       if (failures[root] case final failure?) {
+        final readings = hints[root];
         out.conflicts[id] = ScanDnConflict(
-            [if (zoneDn[root] case final dn?) dn], reducer: failure);
+            [if (zoneDn[root] case final dn?) dn],
+            reducer: failure,
+            reducerHints: readings != null && readings.values.toSet().length > 1
+                ? readings : const {});
       }
       if (out.conflicts.containsKey(id)) {
         out.dn[id] = null;
@@ -2699,7 +2772,7 @@ double? cutMmForSegment(PlannedSegment segment, DimRef ref) =>
 /// each side given explicitly (`leftStop` / `rightStop`) so the engine never
 /// has to guess which anchor was measured which way.
 double? cutMmForStops(PlannedSegment segment, ScanStops stops) {
-  if (segment.dnConflict != null) return null;
+  if (segment.dnConflict != null || segment.missingRunDn) return null;
   if (!_validPipeBore(segment.diameterMm, segment.wallThicknessMm)) return null;
   if (segment.start.recheckMeasurement || segment.end.recheckMeasurement) {
     return null;

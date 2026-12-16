@@ -1,5 +1,8 @@
 import 'package:cut_list_app/database/iso_drawing_dao.dart';
 import 'package:cut_list_app/database/iso_scan_dao.dart';
+import 'package:cut_list_app/services/iso_scanner_ai.dart';
+import 'package:cut_list_app/services/scan_cut_edits.dart';
+import 'package:cut_list_app/services/scan_to_project.dart';
 import 'package:cut_list_app/database/weld_quote_dao.dart';
 import 'package:cut_list_app/domain/quotes/weld_quote.dart';
 import 'package:cut_list_app/domain/quotes/quote_import.dart' show importWeldFromJournal, JournalImportFilter, planQuoteImport, quoteJointsFromImport;
@@ -133,6 +136,88 @@ void main() {
     await f.writeAsBytes(utf8.encode('PHOTO-$name'));
     return f.path;
   }
+
+  test('ZIP preserves a corrected reducer chain and rechecks the old draft',
+      () async {
+    AccountService.instance = account;
+    await account.signIn('A', 'fixture-password');
+    final scans = IsoScanDao();
+    String envelope(int version) => jsonEncode({
+      'result': {
+        'sizeNotation': 'DN',
+        'titleBlock': {'schedule': '40', 'material': 'A106'},
+        'segments': [
+          {'id': 'a', 'dn': 100, 'toId': 'R1', 'refTo': 'EOP', 'dimensionMm': 1000,
+            if (version == 2) 'confidence': 'high'},
+          {'id': 'b', 'fromId': 'R1', 'toId': 'R2', 'refFrom': 'EOP',
+            'refTo': 'EOP', 'dimensionMm': 320,
+            if (version == 2) 'confidence': 'high'},
+          {'id': 'c', 'dn': 50, 'fromId': 'R2', 'refFrom': 'EOP', 'dimensionMm': 600,
+            if (version == 2) 'confidence': 'high'},
+        ],
+        'components': [
+          {'id': 'R1', 'type': 'reducer', 'sizeLarge': 'DN100', 'sizeSmall': 'DN80'},
+          {'id': 'R2', 'type': 'reducer', 'sizeLarge': 'DN65', 'sizeSmall': 'DN50'},
+        ]
+      }
+    });
+    final originals = <int, ScanCutDraft>{};
+    for (final v in [1, 2]) {
+      final row = IsoScanRecord(id: 'chain-$v', envelopeJson: envelope(v), createdAt: v);
+      await scans.insert(row);
+      originals[v] = await scans.saveCuts(await scans.readCuts(row.projectRef),
+          jsonEncode({
+            'version': v, 'pipe': ['114.3', '6.02', '0', 'CS'],
+            for (final key in ['segments', 'fittings', 't', 'takeouts', 'spools',
+              'weldSpools', 'sizes', 'headers', 'stops']) key: {},
+            'dn': {if (v == 2) 'b': 80},
+            if (v == 2) ...{
+              'measuredSizes': {},
+              'reducers': {'R2': [80, 50]}
+            }
+          }));
+    }
+    final archive = await (await DataBackup.createBackupFile())
+        .copy(p.join(sandbox.path, 'reducers.zip'));
+    await account.signIn('B', 'fixture-password');
+    expect(await scans.listRecent(), isEmpty);
+    await DataBackup.restore(archive.path);
+    final copies = await scans.listRecent();
+    expect(copies, hasLength(2));
+    for (final row in copies) {
+      final version = row.createdAt;
+      expect(row.id, isNot('chain-$version'));
+      expect(row.envelopeJson, envelope(version));
+      await expectLater(scans.saveCuts(originals[version]!, null),
+          throwsA(isA<ScanCutsChanged>()));
+      final draft = await scans.readCuts(row.projectRef);
+      expect(draft.inputs, originals[version]!.inputs);
+      final reading = AiScanResult.fromEnvelope(row.envelope!);
+      final inputs = ScanCutEdits.decode(draft.inputs!, reading,
+          validFitting: (_, __) => false);
+      final plan = planFromScan(withReducerSizes(inputs.scan, inputs.reducers),
+          fitter: ScanFitterInput(segmentDn: inputs.dn));
+      expect(plan.segments, hasLength(3));
+      if (version == 1) {
+        expect(plan.gaps.where((g) => g.blocking &&
+            g.code == ScanIssueCode.lowConfidence), hasLength(3));
+        expect(plan.segments.every((s) => s.cutMm == null), isTrue);
+        expect(plan.segments.singleWhere((s) => s.sourceId == 'b')
+            .dnConflict?.reducerHints, {'R1': 80, 'R2': 65});
+      } else {
+        expect(plan.segments.map((s) => (s.dn, s.cutMm)),
+            unorderedEquals([(100, 1000), (80, 320), (50, 600)]));
+      }
+      await scans.saveCuts(draft, null);
+    }
+    await account.signIn('A', 'fixture-password');
+    final unchanged = await scans.listRecent();
+    expect(unchanged, hasLength(2));
+    for (final row in unchanged) {
+      expect((await scans.readCuts(row.projectRef)).inputs,
+          originals[row.createdAt]!.inputs);
+    }
+  });
 
   test('site photo follows only its drawing across save, backup and replacement', () async {
     AccountService.instance = account;
