@@ -5,6 +5,7 @@ import '../features/pid_model/pid_project.dart' show localWords, PidNote;
 import '../features/pid_model/pid_focus_scan.dart' show unrotateFocusNote;
 import '../features/pid_model/pid_ocr_progress.dart' show PidOcrProgress;
 import '../i18n/app_language.dart';
+import '../widgets/number_field.dart' show numberKeyboard;
 import '../services/iso_scanner_ai.dart';
 import '../services/local_iso_dimensions.dart';
 import '../widgets/account_session_popup.dart';
@@ -531,8 +532,7 @@ class _RunDialogState extends State<_RunDialog> {
                       TextFormField(
                           key: const Key('local-mm'),
                           controller: _mm,
-                          keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true),
+                          keyboardType: numberKeyboard(),
                           decoration: InputDecoration(
                               labelText:
                                   tr('Wymiar ISO (mm)', 'ISO dimension (mm)'),
@@ -545,7 +545,7 @@ class _RunDialogState extends State<_RunDialog> {
                       TextFormField(
                           key: const Key('local-dn'),
                           controller: _dn,
-                          keyboardType: TextInputType.number,
+                          keyboardType: numberKeyboard(decimal: false),
                           decoration: const InputDecoration(
                               labelText: 'DN', errorMaxLines: 3),
                           validator: (s) => RegExp(r'^[1-9][0-9]{0,3}$')

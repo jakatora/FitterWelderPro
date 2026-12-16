@@ -1,3 +1,4 @@
+import '../utils/decimal_parse.dart';
 import 'iso_scanner_ai.dart';
 
 enum LocalIsoEnd { open, elbow90, elbow45, other }
@@ -16,7 +17,8 @@ List<double> localDimensions(Iterable<String> text) {
   for (final line in text) {
     final hit = _printed.firstMatch(line.trim());
     if (hit == null) continue;
-    values.add(double.parse(hit[1]!.replaceAll(',', '.')));
+    final mm = parseDecimal(hit[1]);
+    if (mm != null) values.add(mm);
   }
   return values.take(60).toList();
 }
@@ -26,7 +28,7 @@ double? localIsoMm(String text) {
   if (!RegExp(r'^[1-9][0-9]{0,5}(?:[.,][0-9]{1,2})?$').hasMatch(value)) {
     return null;
   }
-  return double.tryParse(value.replaceAll(',', '.'));
+  return parseDecimal(value);
 }
 
 String localIsoNumber(double mm) =>
