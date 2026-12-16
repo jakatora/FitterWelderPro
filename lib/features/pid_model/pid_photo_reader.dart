@@ -16,6 +16,7 @@ import 'pid_reader.dart';
 import 'pid_viewport.dart' show drawingRect;
 
 part 'pid_photo_search.dart';
+part 'pid_sheet_arrows.dart';
 part 'pid_work_ui.dart';
 part 'pid_work_export_view.dart';
 

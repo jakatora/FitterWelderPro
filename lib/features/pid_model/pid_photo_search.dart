@@ -38,12 +38,13 @@ bool _searchablePart(PidInfo info) =>
     info.pipeFluidCode.isNotEmpty;
 
 class _PhotoHit {
-  _PhotoHit(this.mark, this.title, this.region, String extra)
+  _PhotoHit(this.mark, this.title, this.region, String extra, {this.arrowPlace})
       : words = normalizeForSearch('$title $extra'),
         code = normalizeForSearch(title).replaceAll(' ', '');
   final PhotoMark mark;
   final String title, words, code;
   final Rect region;
+  final Offset? arrowPlace;
 
   // A printed PI must not match PIC, "pipe" or a word in a translation.
   // P alone is ambiguous: an equipment tag P-101 is not a bare P field.
@@ -68,6 +69,10 @@ class _PhotoHit {
     bool matches(String value) => value == query ||
         (numeric && value.replaceFirst(_letters, '') == query);
     if (matches(code)) return true;
+    if (arrowPlace != null && (info == null || info.localRoute ||
+        RegExp(r'^L-\d+$').hasMatch(info.route))) {
+      return false;
+    }
     if (info == null) return false;
     if (info.kind == PidKind.evrb) {
       for (final member in info.evrbTags) {
@@ -225,7 +230,9 @@ String _sheetPlace(Offset point, PidDrawing drawing, bool pl) {
 }
 
 class _PhotoSearch extends StatefulWidget {
-  const _PhotoSearch(this.hits, this.drawing, this.initialQuery, this.guide);
+  const _PhotoSearch(this.hits, this.drawing, this.initialQuery, this.guide,
+      {this.onArrow});
+  final _ArrowChoice? onArrow;
   final List<GuideEntry> guide;
   final String initialQuery;
   final PidDrawing drawing;
@@ -239,7 +246,7 @@ class _PhotoSearchState extends State<_PhotoSearch> {
   static final _size = RegExp(r'\bdn *(\d+)\b');
   static final _number = RegExp(r'^\d+[a-z]?$');
   static final _tag = RegExp(r'^([a-z]{1,5})(?:\d+[a-z]?)?$');
-  late final fluidCodes = {
+  Set<String> get fluidCodes => {
     for (final hit in widget.hits)
       if (hit.mark.part?.info.pipeFluidCode case final code? when code.isNotEmpty)
         normalizeForSearch(code).replaceAll(' ', ''),
@@ -319,26 +326,45 @@ class _PhotoSearchState extends State<_PhotoSearch> {
     final matches = exact.isEmpty
         ? found
         : [...exact, ...found.where((hit) => hit.code != code)];
-    void choose(int index) => Navigator.pop<_PhotoSelection>(
-        context, (hits: matches, index: index, query: query));
+    final arrows = widget.onArrow != null;
+    void choose(int index) {
+      if (arrows) {
+        FocusScope.of(context).unfocus();
+        final hit = matches[index];
+        widget.onArrow!(hit.mark.part!, hit.region);
+        return;
+      }
+      Navigator.pop<_PhotoSelection>(
+          context, (hits: matches, index: index, query: query));
+    }
 
+    final media = MediaQuery.of(context);
+    final compact = arrows && media.viewInsets.bottom > 0 &&
+        media.size.height - media.viewInsets.bottom - media.padding.vertical < 260;
     return Scaffold(
-      appBar: AppBar(
-          title:
-              Text(context.tr(pl: 'Szukaj na rysunku', en: 'Search drawing'))),
+      appBar: compact ? null : AppBar(
+          title: Text(arrows
+              ? context.tr(pl: 'Sprawdź strzałki', en: 'Check arrows')
+              : context.tr(pl: 'Szukaj na rysunku', en: 'Search drawing'))),
       body: SafeArea(
           child: Column(children: [
+        if (!arrows || widget.hits.isNotEmpty)
         Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
             child: TextField(
-                autofocus: true,
+                autofocus: !arrows,
                 controller: text,
                 onSubmitted: (_) {
                   if (matches.length == 1) choose(0);
                 },
                 textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
-                    prefixIcon: const Icon(Icons.search),
+                    prefixIcon: compact
+                        ? IconButton(
+                            tooltip: context.tr(pl: 'Schowaj klawiaturę', en: 'Hide keyboard'),
+                            icon: const Icon(Icons.keyboard_hide_outlined),
+                            onPressed: () => FocusScope.of(context).unfocus())
+                        : const Icon(Icons.search),
                     suffixIcon: query.isEmpty
                         ? null
                         : IconButton(
@@ -347,28 +373,58 @@ class _PhotoSearchState extends State<_PhotoSearch> {
                             icon: const Icon(Icons.clear),
                             onPressed: () => setState(text.clear),
                           ),
-                    labelText: context.tr(
-                        pl: 'Znak, DN lub medium', en: 'Tag, DN or fluid'),
-                    hintText: context.tr(
+                    labelText: arrows
+                        ? context.tr(pl: 'Linia, DN lub medium', en: 'Line, DN or fluid')
+                        : context.tr(pl: 'Znak, DN lub medium', en: 'Tag, DN or fluid'),
+                    hintText: arrows ? 'DN 32' : context.tr(
                         pl: 'np. zawór DN15', en: 'e.g. valve DN15')),
                 onChanged: (_) => setState(() {}))),
-        if (matches.isNotEmpty)
+        if (matches.isNotEmpty && !compact)
           Align(
               alignment: Alignment.centerLeft,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
                 child: Text(
-                    '${context.tr(pl: 'Wyniki', en: 'Results')} · ${matches.length}',
+                    arrows
+                        ? context.tr(pl: 'Nieustalone kierunki · ${matches.length}',
+                            en: 'Unconfirmed directions · ${matches.length}')
+                        : '${context.tr(pl: 'Wyniki', en: 'Results')} · ${matches.length}',
                     style: Theme.of(context).textTheme.labelLarge),
               )),
         Expanded(
             child: matches.isEmpty
                 ? Center(
-                    child: Padding(
+                    child: SingleChildScrollView(
                         padding: const EdgeInsets.all(16),
-                        child: Text(context.tr(
-                            pl: 'Brak takiego oznaczenia na rysunku.',
-                            en: 'No matching mark on this drawing.'))))
+                        child: !arrows
+                            ? Text(context.tr(pl: 'Brak takiego oznaczenia na rysunku.',
+                                en: 'No matching mark on this drawing.'))
+                            : Column(mainAxisSize: MainAxisSize.min, children: [
+                                Icon(widget.hits.isEmpty ? Icons.task_alt : Icons.filter_alt_outlined,
+                                    size: 36, color: Theme.of(context).colorScheme.primary),
+                                const SizedBox(height: 10),
+                                Text(widget.hits.isEmpty
+                                    ? context.tr(pl: 'Nie ma więcej strzałek do sprawdzenia.',
+                                        en: 'No more arrows to check.')
+                                    : context.tr(pl: 'Brak nieustalonych kierunków dla tego filtra.',
+                                        en: 'No unconfirmed directions match this filter.'),
+                                    textAlign: TextAlign.center),
+                                const SizedBox(height: 12),
+                                if (widget.hits.isEmpty)
+                                  FilledButton(
+                                    onPressed: () => Navigator.pop(context),
+                                    child: Text(context.tr(pl: 'Wróć do zdjęcia', en: 'Back to photo')))
+                                else
+                                  FilledButton.tonal(
+                                    key: const Key('pid-arrows-clear'),
+                                    onPressed: () {
+                                      FocusScope.of(context).unfocus();
+                                      setState(text.clear);
+                                    },
+                                    child: Text(context.tr(
+                                      pl: 'Pokaż pozostałe · ${widget.hits.length}',
+                                      en: 'Show remaining · ${widget.hits.length}'))),
+                              ])))
                 : ListView.builder(
                     keyboardDismissBehavior:
                         ScrollViewKeyboardDismissBehavior.onDrag,
@@ -376,7 +432,10 @@ class _PhotoSearchState extends State<_PhotoSearch> {
                     itemBuilder: (_, i) {
                       final hit = matches[i];
                       final pl = context.language == AppLanguage.pl;
-                      final place = _sheetPlace(hit.region.center, widget.drawing, pl);
+                      final at = hit.arrowPlace;
+                      final place = _sheetPlace(at == null ? hit.region.center :
+                          Offset(at.dx * widget.drawing.width, at.dy * widget.drawing.height),
+                          widget.drawing, pl);
                       final info = hit.mark.part?.info;
                       final description = hit.mark.note?.caption(pl) ??
                           (info == null
@@ -389,6 +448,8 @@ class _PhotoSearchState extends State<_PhotoSearch> {
                                     'DN ${_searchableDn(info)}',
                                 ].join(' '));
                       return ListTile(
+                          key: arrows ? ValueKey('pid-arrow-row-$i') : null,
+                          leading: at == null ? null : _ArrowLocator(at),
                           title: Text(hit.title,
                               maxLines: 2, overflow: TextOverflow.ellipsis),
                           subtitle: Text(
@@ -408,7 +469,7 @@ class _PhotoSearchState extends State<_PhotoSearch> {
                               place
                             ].join(' · '),
                           ),
-                          trailing: const Icon(Icons.my_location_outlined),
+                          trailing: Icon(arrows ? Icons.zoom_in : Icons.my_location_outlined),
                           onTap: () => choose(i));
                     })),
       ])),

@@ -2,6 +2,7 @@ import '../../widgets/workshop_app_bar.dart';
 import 'pid_printed_arrow.dart';
 import 'pid_pipe_direction_view.dart';
 import 'pid_photo_path_view.dart';
+import 'pid_arrow_review.dart';
 import 'pid_pipe_flow_mark.dart';
 import 'pid_photo_ports.dart';
 import 'pid_legend_index.dart';
@@ -1635,6 +1636,46 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
 
   // The dialog owns its snapshot. A confirmed edit rebuilds the path from
   // the original starting pipe, even when the changed arrow was far away.
+  Future<void> _reviewSheetArrows() async {
+    final image = drawing;
+    final rotation = turns;
+    var parts = traces;
+    if (image == null || !widget.session.isCurrent || project?.origin == 'dexpi') return;
+    await _showProjectDialog<void>(
+        context: context, builder: (_) => StatefulBuilder(builder: (dialog, redraw) {
+      final snapshot = parts;
+      return PidSheetArrows(
+        drawing: image, parts: snapshot, turns: rotation,
+        onChoose: (section, region) {
+          var delta = Offset(section.x2 - section.x1, section.y2 - section.y1);
+          for (var n = 0; n < rotation % 4; n++) {
+            delta = Offset(-delta.dy, delta.dx);
+          }
+          _showProjectDialog<void>(context: dialog, builder: (_) => PidPartLocation(
+            drawing: image, turns: rotation, region: region.inflate(5),
+            title: PidSheetArrows.caption(section.info,
+                tr('Kierunek na zdjęciu', 'Direction on photo')),
+            zoomOnOpen: true, area: true, minVisibleSpan: 72,
+            footer: PidArrowReview(
+              original: section.info.flowMark!, delta: delta,
+              save: (mark) async {
+                if (!dialog.mounted || !identical(snapshot, traces) ||
+                    !identical(image, drawing) || !widget.session.isCurrent ||
+                    project?.origin == 'dexpi') {
+                  return false;
+                }
+                final updated = PidInfo.read({...section.info.toJson(), 'flowMark': mark.json()});
+                if (!await _commitPhotoChange(section, updated, snapshot, image: image)) return false;
+                if (dialog.mounted) redraw(() => parts = traces);
+                return true;
+              },
+            ),
+          ));
+        },
+      );
+    }));
+  }
+
   Future<PipeTrace?> _photoPath(BuildContext ctx, PipeTrace start,
       {bool allowModel = true}) async {
     final image = drawing;
@@ -2856,6 +2897,10 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     final pipes = traces.where((t) => t.info.kind == PidKind.pipe).length;
     final marks = traces.where((t) => t.info.kind == PidKind.drawingMark).length;
     final others = traces.length - pipes - marks;
+    final pendingArrows = d == null || project == null || projectOwner == null ||
+            project?.origin == 'dexpi'
+        ? 0
+        : traces.where((p) => PidSheetArrows.region(p, d) != null).length;
     final fileButton = FilledButton.icon(
         onPressed: busy ? null : open,
         icon: const Icon(Icons.folder_open),
@@ -2943,6 +2988,14 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                               icon: const Icon(Icons.search),
                                               label: Text(tr('Znajdź element', 'Find an item')),
                                               onPressed: busy ? null : choosePart),
+                                        if (pendingArrows > 0)
+                                          OutlinedButton.icon(
+                                            key: const Key('pid-sheet-arrows'),
+                                            icon: const Icon(Icons.compare_arrows),
+                                            label: Text(tr('Sprawdź strzałki · $pendingArrows',
+                                                'Check arrows · $pendingArrows')),
+                                            onPressed: busy ? null : _reviewSheetArrows,
+                                          ),
                                         if (registerSourceId==project?.id && registerSourceId!=null && projectOwner!=null)
                                           OutlinedButton.icon(onPressed:busy?null:()=>viewXmlFile(registerSourceId!,projectOwner!),
                                               icon:const Icon(Icons.list_alt),label:Text(tr('Wykaz projektu','Project register'))),
