@@ -205,7 +205,13 @@ void main() {
     await t.enterText(key('pipe-check-dn'), '5.4');
     await tap(key('pipe-check-save'));
     expect(find.textContaining('Wpisz liczbę DN'), findsOneWidget);
-    await t.enterText(key('pipe-check-dn'), '32');
+    await t.enterText(key('pipe-check-dn'), 'DN 32/50');
+    await tap(key('pipe-check-save'));
+    expect(find.textContaining('Wpisz liczbę DN'), findsOneWidget);
+    expect((await read()).first.toJson(), before.first.toJson());
+    await t.enterText(key('pipe-check-dn'), 'dn\u00a032');
+    await t.pumpAndSettle();
+    expect(find.text('32'), findsOneWidget);
     await t.enterText(key('pipe-check-line'), 'HV00-32-VA-6');
     await t.enterText(key('pipe-check-code'), 'NH3');
     await t.pumpAndSettle();

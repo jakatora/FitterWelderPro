@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show TextInputFormatter;
+import '../../widgets/number_field.dart';
 import '../../i18n/app_language.dart';
 import '../../widgets/workshop_app_bar.dart';
 import '../../widgets/account_session_popup.dart';
@@ -38,6 +40,19 @@ PidInfo? verifyPhotoPipe(PidInfo prior, String line, String size, String code) {
     'source': PidSource.edited.name,
   });
 }
+
+// Strip only a complete DN label. Retain mixed or fractional input so that
+// validation cannot silently accept the old value or join digits on paste.
+final _pastedDn = RegExp(r'^DN[ \t\u00a0]*([1-9]\d{0,3})$', caseSensitive: false);
+final _dnInput = TextInputFormatter.withFunction((previous, next) {
+  if (!next.composing.isCollapsed) return next;
+  final digits = _pastedDn.firstMatch(next.text.trim())?.group(1);
+  if (digits == null) return next;
+  return TextEditingValue(
+    text: digits,
+    selection: TextSelection.collapsed(offset: digits.length),
+  );
+});
 
 class PidPipeVerification extends StatefulWidget {
   const PidPipeVerification(
@@ -172,7 +187,8 @@ class _PipeVerificationState extends State<PidPipeVerification> {
               key: const Key('pipe-check-dn'),
               controller: size,
               enabled: !locked,
-              keyboardType: TextInputType.number,
+              keyboardType: numberKeyboard(decimal: false),
+              inputFormatters: [_dnInput],
               textInputAction: TextInputAction.next,
               onChanged: identityChanged,
               decoration: InputDecoration(labelText: 'DN', errorMaxLines: 4),
