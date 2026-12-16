@@ -73,6 +73,8 @@ class ImportWeld {
 
   final String? cutSlot;
   final JournalRef? journalRow;
+  // Preview only. A free-text grade never changes the quote's material.
+  final String journalMaterial;
 
   /// Null keeps legacy label inference. An empty value means the source
   /// does not specify a unique schedule, so display only DN and dimensions.
@@ -81,6 +83,7 @@ class ImportWeld {
   const ImportWeld({
     this.cutSlot,
     this.journalRow,
+    this.journalMaterial = '',
     this.sourceSchedule,
     this.ref = '',
     this.jointType = '',
@@ -231,10 +234,12 @@ class QuoteImportGroup {
 
   final List<String> cutSlots;
   final List<JournalRef> journalRows;
+  final Set<String> journalMaterials;
 
   const QuoteImportGroup({
     this.cutSlots = const [],
     this.journalRows = const [],
+    this.journalMaterials = const {},
     required this.key,
     required this.kind,
     required this.odMm,
@@ -340,6 +345,7 @@ class _GroupBuilder {
   final List<String> refs = [];
   final List<String> cutSlots = [];
   final journalRows = <JournalRef>[];
+  final journalMaterials = <String>{};
   final schedules = <String?>{};
 
   _GroupBuilder(this.key, this.kind, this.od, this.wall, this.throat,
@@ -400,7 +406,10 @@ QuoteImportPlan planQuoteImport(
     if (mapped == null) g.positionAssumed++;
     final ref = w.ref.trim();
     if (ref.isNotEmpty) g.refs.add(ref);
-    if (w.journalRow case final row?) g.journalRows.add(row);
+    if (w.journalRow case final row?) {
+      g.journalRows.add(row);
+      g.journalMaterials.add(w.journalMaterial.trim());
+    }
   }
   final list = groups.values.toList()
     ..sort((a, b) {
@@ -435,6 +444,7 @@ QuoteImportPlan planQuoteImport(
           refs: List.unmodifiable(g.refs),
           cutSlots: List.unmodifiable(g.cutSlots),
           journalRows: List.unmodifiable(g.journalRows),
+          journalMaterials: Set.unmodifiable(g.journalMaterials),
         ),
     ],
     skipped: List.unmodifiable(skipped),
@@ -612,6 +622,7 @@ ImportWeld importWeldFromJournal(WeldEntry e, {bool linkedScan = false,
   }
   return ImportWeld(
       journalRow: row,
+      journalMaterial: e.material,
       sourceSchedule: linkedScan ? '' : null,
       ref: ref,
       jointType: e.jointType,

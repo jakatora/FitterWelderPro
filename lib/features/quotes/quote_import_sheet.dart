@@ -1175,6 +1175,41 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     ];
   }
 
+  Widget _journalSettings(List<QuoteImportGroup> selected) {
+    final materials = {for (final g in selected) ...g.journalMaterials};
+    final unknown = materials.remove('');
+    final field = selected.fold(0, (n, g) => n + g.fieldCount);
+    final shop = selected.fold(0, (n, g) => n + g.shopCount);
+    final site = widget.quote.site;
+    final material = widget.quote.material;
+    final grades = [
+      ...materials.take(3),
+      if (materials.length > 3) '+${materials.length - 3}',
+      if (unknown) context.tr(pl: 'brak danych', en: 'unknown'),
+    ].join(', ');
+    final siteMismatch = (site == QuoteSite.shop && field > 0) ||
+        (site == QuoteSite.field && shop > 0);
+    return QuoteNotice(
+      key: const ValueKey('import-journal-settings'),
+      adaptToDark: true,
+      icon: Icons.fact_check_outlined,
+      text: [
+        context.tr(pl: 'Dziennik · $grades', en: 'Journal · $grades'),
+        if (siteMismatch)
+          [
+            if (field > 0) context.tr(pl: 'Na obiekcie · $field', en: 'Field · $field'),
+            if (shop > 0) context.tr(pl: 'Warsztat · $shop', en: 'Shop · $shop'),
+          ].join('   '),
+        context.tr(
+            pl: 'Wycena · ${material.labelPl} · ${site.labelPl}',
+            en: 'Quote · ${material.labelEn} · ${site.labelEn}'),
+        context.tr(
+            pl: 'Sprawdź materiał i miejsce pracy. Koszt i czas wynikają z ustawień wyceny.',
+            en: 'Check the material and work site. Cost and time use the quote settings.'),
+      ].join('\n'),
+    );
+  }
+
   Widget _compareScanMaterial(AiScanResult scan) {
     final material = scanMaterialForReview(scan);
     final quote = widget.quote.material;
@@ -1594,7 +1629,9 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
             archiveInfo,
           ].join('\n'), style: TextStyle(color: context.calcTextSec)),
         ),
-      if (plan.groups.isNotEmpty && _scan?.item.scan != null)
+      if (selectedGroups.any((g) => g.journalRows.isNotEmpty))
+        _journalSettings(selectedGroups)
+      else if (plan.groups.isNotEmpty && _scan?.journal == null && _scan?.item.scan != null)
         _compareScanMaterial(_scan!.item.scan!),
       if (_scan?.reviewed == true)
         QuoteNotice(

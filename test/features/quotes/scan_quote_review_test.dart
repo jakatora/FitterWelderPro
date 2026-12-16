@@ -424,6 +424,44 @@ void main() {
     expect(CutOrigin.read(empty.toJson())!.page, empty.page);
   });
 
+  for (final linked in [false, true]) {
+    testWidgets(
+        'review uses selected journal material and site, not archived values (linked=$linked)',
+        (t) async {
+      await t.runAsync(() async {
+        await seedSeparateSheets();
+        final db = await AppDatabase.get();
+        await db.update('weld_journal', {'material': 'A312 TP304L'},
+            where: 'project_id=?', whereArgs: ['cut']);
+        await db.update('weld_journal', {'material': 'unrelated grade'},
+            where: 'project_id=?', whereArgs: ['other']);
+        await db.update('weld_journal', {'material': 'hidden row'},
+            where: 'id=?', whereArgs: ['cut-GONE']);
+      });
+      await _openEditor(t, _quote(QuoteSite.shop));
+      await pressQuote(t, 'import-joints');
+      await pressQuote(
+          t, linked ? 'import-source-scan' : 'import-source-journal');
+      await pressQuote(t, linked ? 'import-linked-cut' : 'journal-choice-cut');
+      final warning = qKey('import-journal-settings');
+      expect(warning, findsOneWidget);
+      expect(find.textContaining('A312 TP304L'), findsOneWidget);
+      expect(find.textContaining('Stal węglowa'), findsOneWidget);
+      expect(find.textContaining('Na obiekcie · 1'), findsOneWidget);
+      expect(find.textContaining('unrelated grade'), findsNothing);
+      expect(find.textContaining('hidden row'), findsNothing);
+      final boxes = find.byType(Checkbox);
+      expect(boxes, findsWidgets);
+      for (var i = 0; i < boxes.evaluate().length; i++) {
+        await t.ensureVisible(boxes.at(i));
+        await t.pumpAndSettle();
+        await t.tap(boxes.at(i));
+        await t.pumpAndSettle();
+      }
+      expect(warning, findsNothing);
+    });
+  }
+
   testWidgets(
     'FW-017 on two sheets of one revision needs a separate pricing decision',
     (t) async {
