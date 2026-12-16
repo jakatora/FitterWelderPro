@@ -1078,20 +1078,35 @@ class _LabelPlacement extends SingleChildLayoutDelegate {
       }
       return total;
     }
-    for (final dx in [x / 2, 0.0, x]) {
-      for (final dy in ys) {
-        final offset = Offset(dx, dy);
-        final bounds = offset & childSize;
-        if (bounds.overlaps(focus)) continue;
-        final covered = overlap(bounds, arrows);
-        if (covered > score) continue;
-        final text = overlap(bounds, labels);
-        if (covered == 0 && text == 0) return offset;
-        if (covered < score || text < textScore) {
-          best = offset;
-          score = covered;
-          textScore = text;
+    // On manifolds there may be arrows across both edges of the sheet.
+    // Try the space just inside those rows before obscuring any direction.
+    for (final inset in [0.0, if (arrows.isNotEmpty) y * 0.25]) {
+      for (final dx in [x / 2, 0.0, x]) {
+        for (final edge in ys) {
+          final offset = Offset(dx, edge == 0 ? inset : edge - inset);
+          final bounds = offset & childSize;
+          if (bounds.overlaps(focus)) continue;
+          final covered = overlap(bounds, arrows);
+          if (covered > score) continue;
+          final text = overlap(bounds, labels);
+          if (covered == 0 && text == 0) return offset;
+          if (covered < score || text < textScore) {
+            best = offset;
+            score = covered;
+            textScore = text;
+          }
         }
+      }
+    }
+    // On a very crowded diagram the details card already provides the
+    // same information. Clip the duplicate badge outside the viewport
+    // instead of hiding a direction or tag. Keep the viewport size stable.
+    if (arrows.length > 1) {
+      final badge = (best & childSize).deflate(5);
+      if (badge.overlaps(focus) ||
+          arrows.any(badge.overlaps) ||
+          labels.any(badge.overlaps)) {
+        return Offset(0, size.height);
       }
     }
     return best;

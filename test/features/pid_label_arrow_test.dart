@@ -13,7 +13,7 @@ import '../support/workshop_fonts.dart';
 import 'package:cut_list_app/theme/app_theme.dart';
 import 'pid_reader_viewport_test.dart' show searchReader;
 
-PidDrawing arrowFixture() {
+PidDrawing arrowFixture({bool dense = false}) {
   final pic = img.Image(width: 1000, height: 620);
   img.fill(pic, color: img.ColorRgb8(246, 246, 242));
   final ink = img.ColorRgb8(18, 36, 55);
@@ -40,9 +40,27 @@ PidDrawing arrowFixture() {
           userFluid: 'CW',
           source: PidSource.edited,
           flowMark: PidPipeFlowMark(.97, true, PidFlowSource.user)));
-  final dr = PidDrawing(1000, 620, img.encodePng(pic), [pipe]);
-
-  return dr;
+  final traces = [pipe];
+  if (dense) {
+    for (final y in [20, 580]) {
+      for (final x in [110, 360, 610, 870]) {
+        final sign = y == 20 ? 1 : -1;
+        final start = x - 78 * sign;
+        line(start, y, x, y);
+        line(x - 25 * sign, y - 14, x, y);
+        line(x - 25 * sign, y + 14, x, y);
+        traces.add(PipeTrace(
+            start.toDouble(),
+            y.toDouble(),
+            x.toDouble(),
+            y.toDouble(),
+            TraceInk.manual,
+            const PidInfo(
+                flowMark: PidPipeFlowMark(1, true, PidFlowSource.user))));
+      }
+    }
+  }
+  return PidDrawing(1000, 620, img.encodePng(pic), traces);
 }
 
 Widget arrowView(int turns, PidDrawing drawing) => Scaffold(
@@ -64,6 +82,48 @@ Widget arrowView(int turns, PidDrawing drawing) => Scaffold(
 void main() {
   setUpAll(loadWorkshopFonts);
   final drawing = arrowFixture();
+  for (final turns in [0, 1, 2, 3]) {
+    testWidgets(
+        'a dense sheet keeps neighbouring flow arrows free, turn $turns',
+        (t) async {
+      final drawing = arrowFixture(dense: true);
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(320, 710);
+      addTearDown(t.view.reset);
+      await t.pumpWidget(AppLanguageScope(
+          controller: AppLanguageController(AppLanguage.pl),
+          child: MaterialApp(
+              theme: ThemeData(fontFamily: kWorkshopFontFamily),
+              builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(context)
+                      .copyWith(textScaler: TextScaler.linear(1.5)),
+                  child: child!),
+              home: arrowView(turns, drawing))));
+      await t.pumpAndSettle();
+      await searchReader(t, 'DN40');
+      final imgBox = t.renderObject<RenderBox>(find
+          .descendant(
+              of: find.byType(InteractiveViewer), matching: find.byType(Image))
+          .first);
+      final rect = drawingRect(imgBox.size, drawing);
+      final badge = t.getRect(find.text('Rurociąg · DN 40')).inflate(8);
+      final tag = imgBox.localToGlobal(
+          rect.topLeft + const Offset(716, 344) * (rect.width / drawing.width));
+      expect(badge.contains(tag), false, reason: '$badge hides CW-731 at $tag');
+      if (turns.isEven) {
+        expect(t.getRect(find.byType(InteractiveViewer)).contains(badge.center),
+            true);
+      }
+      expect(find.text('Rurociąg'), findsOneWidget);
+      expect(find.textContaining('Kierunek na arkuszu'), findsOneWidget);
+      for (final pipe in drawing.traces.skip(1)) {
+        final tip = imgBox.localToGlobal(rect.topLeft +
+            Offset(pipe.x2, pipe.y2) * (rect.width / drawing.width));
+        expect(badge.contains(tip), false,
+            reason: '$badge hides adjacent tip $tip');
+      }
+    });
+  }
   for (final turns in [3, 1, 0, 2]) {
     testWidgets(
         'a pipe label leaves the confirmed direction clear at $turns quarter turns',
