@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'pid_sheet_arrows_test.dart' show cornerArrow, tap, k;
 import '../support/test_database.dart';
+import '../support/test_account.dart';
 
 Future<void> saveEmpty(String id) async {
   final owner = await LocalRecordOwner.capture();
@@ -121,6 +122,56 @@ void main() {
             photo('ocr'), [PidNote('wrong', notes.first.box)], owner),
         isFalse);
     expect((await PidStore.get(id))!.notes.single.text, 'CW');
+  });
+
+  testWidgets('a late OCR result cannot cross a change of account', (t) async {
+    const id = 'LOCAL-OWNER-TEST';
+    await t.runAsync(seedSignedInAccount);
+    addTearDown(seedGuestAccount);
+    final store = (await t.runAsync(() => PidStore.db()))!;
+    addTearDown(store.close);
+    await t.runAsync(() => saveEmpty(id));
+    final original = (await t.runAsync<PidProject?>(() => PidStore.get(id)))!;
+    final ready = Completer<Map?>();
+    var asked = false;
+    PidModelPage.debugReadLabels = (pixels, drawing) {
+      asked = true;
+      return ready.future;
+    };
+    addTearDown(() => PidModelPage.debugReadLabels = null);
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: const MaterialApp(home: PidModelPage())));
+    await t.pumpAndSettle();
+    await tap(t, find.text(id));
+    final button = k('pid-read-labels');
+    await t.ensureVisible(button);
+    await t.pumpAndSettle();
+    await t.tap(button);
+    await t.pump();
+    expect(asked, isTrue);
+    await t.runAsync(() => AccountService.instance.signOut());
+    ready.complete({
+      'turns': 1,
+      'notes': [
+        {
+          'text': 'PRIVATE DN 32',
+          'box': [574, 28, 590, 104]
+        }
+      ]
+    });
+    await t.pumpAndSettle();
+    expect(find.textContaining('Konto zmieniło się'), findsOneWidget);
+    expect(find.textContaining('PRIVATE'), findsNothing);
+    expect(find.byType(InteractiveViewer), findsNothing);
+    expect(await t.runAsync<PidProject?>(() => PidStore.get(id)), isNull);
+    await t.runAsync(seedSignedInAccount);
+    final reopened = (await t.runAsync<PidProject?>(() => PidStore.get(id)))!;
+    expect(reopened.notes, isEmpty);
+    expect(reopened.origin, 'image');
+    expect(reopened.drawing.preview, original.drawing.preview);
+    expect(reopened.drawing.traces.map((p) => p.toJson()),
+        original.drawing.traces.map((p) => p.toJson()));
   });
 
   testWidgets(
