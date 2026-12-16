@@ -8,8 +8,8 @@ import 'workshop_app_bar.dart';
 ResizeImage scanDrawingImage(File file) => ResizeImage(FileImage(file),
     width: 2048, height: 2048, policy: ResizeImagePolicy.fit);
 
-/// Compare with the original local sheet. No pixel coordinates are provided
-/// by the scanner, so zoom is always controlled by the fitter.
+/// Compare with the original local sheet. Only a unique local OCR reading
+/// supplies a focus rectangle. All other previews start at the full sheet.
 class ScanPhotoComparison extends StatefulWidget {
   const ScanPhotoComparison(
       {super.key,
@@ -19,11 +19,15 @@ class ScanPhotoComparison extends StatefulWidget {
       required this.fields,
       required this.actions})
       : photoOnly = false,
+        dimension = null,
         assert((path == null) != (preview == null));
 
   /// Scanner preview before any request, without a path or editing actions.
   const ScanPhotoComparison.photo(
-      {super.key, required ImageProvider image, required this.title})
+      {super.key,
+      required ImageProvider image,
+      required this.title,
+      this.dimension})
       : preview = image,
         photoOnly = true,
         path = null,
@@ -31,6 +35,7 @@ class ScanPhotoComparison extends StatefulWidget {
         actions = const [];
 
   final bool photoOnly;
+  final Rect? dimension;
   final String? path;
   final ImageProvider? preview;
   final String title;
@@ -54,6 +59,7 @@ class _ScanPhotoComparisonState extends State<ScanPhotoComparison> {
   late final ImageStreamListener measure = ImageStreamListener((info, _) {
     raster = Size(info.image.width.toDouble(), info.image.height.toDouble());
     info.dispose();
+    if (mounted && widget.dimension != null) setState(() {});
   }, onError: (Object error, StackTrace? trace) {});
 
   @override
@@ -121,6 +127,63 @@ class _ScanPhotoComparisonState extends State<ScanPhotoComparison> {
       ..setEntry(1, 3, offset(anchor.dy, size.height));
   }
 
+  bool _framed = false;
+
+  Widget _markedPhoto(Widget image, Size size) {
+    final focus = widget.dimension, original = raster;
+    if (focus == null || original == null || size.isEmpty) return image;
+    // The marker rotates and scales with the photo, including its letterbox.
+    final frame = turns.isOdd ? size.flipped : size;
+    final bitmap = Alignment.center.inscribe(
+        applyBoxFit(BoxFit.contain, original, frame).destination,
+        Offset.zero & frame);
+    final box = Rect.fromLTWH(
+        bitmap.left + focus.left * bitmap.width,
+        bitmap.top + focus.top * bitmap.height,
+        focus.width * bitmap.width,
+        focus.height * bitmap.height);
+    if (!_framed && !box.isEmpty) {
+      final turn = turns;
+      _framed = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            viewport != size ||
+            turns != turn ||
+            transform.value.getMaxScaleOnAxis() != 1) {
+          return;
+        }
+        final scale = (size.width * .42 / box.longestSide).clamp(1.0, 7.0);
+        final p = box.center;
+        final anchor = switch (turn) {
+          1 => Offset(frame.height - p.dy, p.dx),
+          2 => Offset(frame.width - p.dx, frame.height - p.dy),
+          3 => Offset(p.dy, frame.width - p.dx),
+          _ => p,
+        };
+        centre(size, anchor, scale);
+      });
+    }
+    return Stack(fit: StackFit.expand, children: [
+      image,
+      Positioned.fromRect(
+          rect: box.inflate(3),
+          child: IgnorePointer(
+              child: Container(
+            key: const Key('iso-box'),
+            decoration: BoxDecoration(
+              border: Border.all(color: Colors.white, width: .75),
+              borderRadius: BorderRadius.circular(3),
+            ),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border.all(color: const Color(0xff06685e), width: 1.2),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          )))
+    ]);
+  }
+
   Widget sheet(Size size) {
     final image = Image(
         image: source,
@@ -143,7 +206,7 @@ class _ScanPhotoComparisonState extends State<ScanPhotoComparison> {
             ? RotatedBox(
                 key: const Key('iso-preview-rotation'),
                 quarterTurns: turns,
-                child: image)
+                child: _markedPhoto(image, size))
             : image,
       ),
     );
@@ -192,13 +255,27 @@ class _ScanPhotoComparisonState extends State<ScanPhotoComparison> {
                           tooltip: tr('Cały rysunek', 'Fit drawing'),
                           onPressed: () => transform.value = Matrix4.identity(),
                           icon: const Icon(Icons.fit_screen_outlined)),
+                      if (widget.dimension != null && size.width >= 240)
+                        IconButton(
+                            key: const Key('iso-locate'),
+                            tooltip: tr('Pokaż wymiar', 'Locate dimension'),
+                            onPressed: () {
+                              transform.value = Matrix4.identity();
+                              setState(() => _framed = false);
+                            },
+                            icon: const Icon(Icons.my_location)),
                       if (widget.photoOnly)
                         IconButton(
                           key: const Key('iso-preview-turn'),
                           tooltip: tr('Obróć widok w lewo', 'Rotate view left'),
                           onPressed: () {
+                            final focusAgain = widget.dimension != null &&
+                                transform.value.getMaxScaleOnAxis() > 1;
                             transform.value = Matrix4.identity();
-                            setState(() => turns = (turns + 3) % 4);
+                            setState(() {
+                              _framed = !focusAgain;
+                              turns = (turns + 3) % 4;
+                            });
                           },
                           icon:
                               const Icon(Icons.rotate_90_degrees_ccw_outlined),

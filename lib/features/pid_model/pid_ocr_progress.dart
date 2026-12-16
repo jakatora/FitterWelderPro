@@ -9,7 +9,8 @@ class PidOcrProgress {
 
   final ValueChanged<int> onProgress;
   static int _nextId = 0;
-  static const total = 8;
+  static const orientations = 4;
+  static const total = 2 * orientations;
   int _completed = 0;
 
   Future<Map?> read(Uint8List bytes) async {
@@ -22,7 +23,7 @@ class PidOcrProgress {
       if (call.method != 'pass' ||
           pass is! int ||
           pass <= previous ||
-          pass > 4) {
+          pass > orientations) {
         return;
       }
       _completed += pass - previous;

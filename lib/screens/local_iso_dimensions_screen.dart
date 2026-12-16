@@ -1,7 +1,9 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
-import '../features/pid_model/pid_project.dart' show localWords;
+import '../features/pid_model/pid_project.dart' show localWords, PidNote;
+import '../features/pid_model/pid_focus_scan.dart' show unrotateFocusNote;
+import '../features/pid_model/pid_ocr_progress.dart' show PidOcrProgress;
 import '../i18n/app_language.dart';
 import '../services/iso_scanner_ai.dart';
 import '../services/local_iso_dimensions.dart';
@@ -10,9 +12,65 @@ import '../widgets/iso_reference_photo.dart';
 import '../widgets/scan_photo_comparison.dart';
 import '../widgets/workshop_app_bar.dart';
 
+/// A single value can be read in several orientations. Keep a location
+/// only when all readings agree on the same place on the original sheet.
+/// Coordinates are transient and do not enter the cutting project.
+Map<double, Rect?> localIsoHints(Map raw, int width, int height) {
+  final hints = <double, Rect?>{};
+  final options = raw['orientations'];
+  for (final pass in options is List ? options.whereType<Map>() : [raw]) {
+    final notes = pass['notes'];
+    if (notes is! List) continue;
+    for (final note in notes.whereType<Map>()) {
+      final text = note['text'];
+      if (text is! String || note['upright'] == false) continue;
+      final mm = localDimensions([text]).firstOrNull;
+      if (mm == null || (hints.length >= 60 && !hints.containsKey(mm))) {
+        continue;
+      }
+      final box = note['box'], turns = pass['turns'];
+      Rect? area;
+      if (turns is int &&
+          turns >= 0 &&
+          turns < 4 &&
+          box is List &&
+          box.length == 4 &&
+          box.every((n) => n is num && n.isFinite) &&
+          width > 0 &&
+          height > 0) {
+        final xy = box.cast<num>().map((v) => v.toDouble()).toList();
+        final printed = Rect.fromLTRB(xy[0], xy[1], xy[2], xy[3]);
+        final b =
+            unrotateFocusNote(PidNote(text, printed), turns, width, height).box;
+        if (!printed.isEmpty &&
+            b.left >= 0 &&
+            b.top >= 0 &&
+            b.right <= width &&
+            b.bottom <= height) {
+          area = Rect.fromLTRB(b.left / width, b.top / height, b.right / width,
+              b.bottom / height);
+        }
+      }
+      if (!hints.containsKey(mm)) {
+        hints[mm] = area;
+      } else {
+        final prior = hints[mm];
+        if (prior != null &&
+            (area == null ||
+                !prior.contains(area.center) ||
+                !area.contains(prior.center))) {
+          hints[mm] = null;
+        }
+      }
+    }
+  }
+  return hints;
+}
+
 /// Use the same on-device reader as P&ID. Cap the decoded bitmap before
 /// handing it to the native OCR worker, including for large camera photos.
-Future<List<double>> readLocalIsoLengths(Uint8List bytes) async {
+Future<Map<double, Rect?>> readLocalIsoLengths(
+    Uint8List bytes, ValueChanged<int> onProgress) async {
   final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
   try {
     final desc = await ui.ImageDescriptor.encoded(buffer);
@@ -25,19 +83,12 @@ Future<List<double>> readLocalIsoLengths(Uint8List bytes) async {
         final image = (await codec.getNextFrame()).image;
         try {
           final data = await image.toByteData(format: ui.ImageByteFormat.png);
-          if (data == null) return [];
+          if (data == null) return {};
           final raw = await localWords(
-              data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
-          if (raw == null) return [];
-          final passes =
-              (raw['orientations'] as List?)?.whereType<Map>() ?? [raw];
-          return localDimensions([
-            for (final pass in passes)
-              for (final note
-                  in (pass['notes'] as List? ?? const []).whereType<Map>())
-                if (note['upright'] != false && note['text'] is String)
-                  note['text'] as String,
-          ]);
+              data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+              progress: PidOcrProgress(onProgress));
+          if (raw == null) return {};
+          return localIsoHints(raw, image.width, image.height);
         } finally {
           image.dispose();
         }
@@ -56,7 +107,8 @@ class LocalIsoDimensionsScreen extends StatefulWidget {
   const LocalIsoDimensionsScreen(
       {super.key, required this.photo, this.reader = readLocalIsoLengths});
   final IsoReferencePhoto photo;
-  final Future<List<double>> Function(Uint8List) reader;
+  final Future<Map<double, Rect?>> Function(Uint8List, ValueChanged<int>)
+      reader;
 
   @override
   State<LocalIsoDimensionsScreen> createState() => _LocalIsoDimensionsState();
@@ -77,7 +129,9 @@ class _LocalIsoDimensionsState extends State<LocalIsoDimensionsScreen> {
   final _drawing = TextEditingController(),
       _sheet = TextEditingController(),
       _revision = TextEditingController();
-  List<double>? _lengths;
+  Map<double, Rect?>? _lengths;
+  int _passes = 0;
+  static const _total = PidOcrProgress.orientations;
   bool _failed = false;
   bool _showAll = false;
   final _latest = GlobalKey();
@@ -92,13 +146,17 @@ class _LocalIsoDimensionsState extends State<LocalIsoDimensionsScreen> {
 
   Future<void> _read() async {
     try {
-      final result = await widget.reader(widget.photo.bytes);
+      final result = await widget.reader(widget.photo.bytes, (count) {
+        if (mounted && _lengths == null && count > _passes && count <= _total) {
+          setState(() => _passes = count);
+        }
+      });
       if (mounted) setState(() => _lengths = result);
     } catch (_) {
       if (mounted) {
         setState(() {
           _failed = true;
-          _lengths = [];
+          _lengths = {};
         });
       }
     }
@@ -112,12 +170,12 @@ class _LocalIsoDimensionsState extends State<LocalIsoDimensionsScreen> {
     super.dispose();
   }
 
-  void _zoom() {
+  void _zoom([Rect? box]) {
     FocusScope.of(context).unfocus();
     final title = tr('Podgląd ISO', 'ISO preview');
     Navigator.of(context).push(ownerBoundPageRoute<void>(
         builder: (_) => ScanPhotoComparison.photo(
-            image: widget.photo.preview, title: title)));
+            image: widget.photo.preview, title: title, dimension: box)));
   }
 
   Future<void> _edit({double? mm, int? index}) async {
@@ -125,7 +183,9 @@ class _LocalIsoDimensionsState extends State<LocalIsoDimensionsScreen> {
         context: context,
         barrierDismissible: false,
         builder: (_) => _RunDialog(
-            zoom: _zoom, mm: mm, run: index == null ? null : _runs[index]));
+            zoom: () => _zoom(mm == null ? null : _lengths?[mm]),
+            mm: mm,
+            run: index == null ? null : _runs[index]));
     if (!mounted || value == null) return;
     setState(() {
       if (index == null) {
@@ -178,7 +238,7 @@ class _LocalIsoDimensionsState extends State<LocalIsoDimensionsScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final values = _lengths;
+    final values = _lengths?.keys;
     final dirty = _runs.isNotEmpty ||
         [_drawing, _sheet, _revision].any((c) => c.text.isNotEmpty);
     return PopScope<AiScanResult>(
@@ -264,10 +324,20 @@ class _LocalIsoDimensionsState extends State<LocalIsoDimensionsScreen> {
                                       'The photo stays on this device. Choose a single run in mm. Skip totals and projections.')),
                                   const SizedBox(height: 10),
                                   if (values == null) ...[
-                                    const LinearProgressIndicator(),
+                                    LinearProgressIndicator(
+                                        value: _passes > 0 && _passes < _total
+                                            ? _passes / _total
+                                            : null),
                                     const SizedBox(height: 6),
-                                    Text(tr('Szukam wymiarów w mm…',
-                                        'Looking for dimensions in mm…'))
+                                    Text(switch (_passes) {
+                                      0 => tr('Szukam wymiarów w mm…',
+                                          'Looking for dimensions in mm…'),
+                                      _total => tr('Porównuję odczyty…',
+                                          'Comparing readings…'),
+                                      _ => tr(
+                                          'Odczyt wymiarów · $_passes z $_total',
+                                          'Reading dimensions · $_passes of $_total')
+                                    })
                                   ] else if (values.isEmpty)
                                     Text(_failed
                                         ? tr(

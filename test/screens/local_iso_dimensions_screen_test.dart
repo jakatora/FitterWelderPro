@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:ui' as ui;
+import 'package:flutter/rendering.dart';
 import 'dart:io';
 import '../support/test_database.dart';
 import 'package:cut_list_app/services/account_service.dart';
@@ -22,6 +24,44 @@ import '../support/workshop_fonts.dart';
 
 void main() {
   useTestDatabase();
+  test(
+      'map all four OCR passes back to one printed dimension, never guess duplicates',
+      () {
+    Map pass(int turn, List<num> box) => {
+          'turns': turn,
+          'notes': [
+            {'text': '1500 mm', 'box': box},
+            {'text': 'DN 100', 'box': box},
+            {'text': '555 mm', 'box': box, 'upright': false},
+          ]
+        };
+    final passes = [
+      pass(0, [100, 80, 300, 120]),
+      pass(1, [380, 100, 420, 300]),
+      pass(2, [700, 380, 900, 420]),
+      pass(3, [80, 700, 120, 900]),
+    ];
+    for (final raw in [
+      ...passes,
+      {'orientations': passes}
+    ]) {
+      final hints = localIsoHints(raw, 1000, 500);
+      expect(hints.keys, [1500]);
+      expect(hints[1500], const Rect.fromLTRB(.1, .16, .3, .24));
+    }
+    for (final other in [
+      pass(0, [400, 110, 600, 150]),
+      pass(0, [-5, 0, 85, 80]),
+      pass(4, [100, 80, 300, 120]),
+      pass(0, [])
+    ]) {
+      final hints = localIsoHints({
+        'orientations': [...passes, other]
+      }, 1000, 500);
+      expect(hints.keys, [1500]);
+      expect(hints[1500], isNull);
+    }
+  });
   late Directory folder;
   late IsoReferencePhoto photo;
   setUpAll(() async {
@@ -65,7 +105,7 @@ void main() {
         client.close();
       });
       await t.runAsync(guest.load);
-      final read = Completer<List<double>>();
+      final read = Completer<Map<double, Rect?>>();
       AiScanResult? result;
       await t.pumpWidget(AppLanguageScope(
           controller: AppLanguageController(AppLanguage.en),
@@ -79,14 +119,17 @@ void main() {
                                 ownerBoundPageRoute<AiScanResult>(
                                     builder: (_) => LocalIsoDimensionsScreen(
                                         photo: photo,
-                                        reader: (_) => read.future)));
+                                        reader: (_, update) {
+                                          update(2);
+                                          return read.future;
+                                        })));
                           },
                           child: const Text('open')))))));
       await t.tap(find.text('open'));
       await t.pump();
       await t.pump(const Duration(milliseconds: 500));
       if (zoom) {
-        read.complete([1500]);
+        read.complete({1500: const Rect.fromLTRB(.1, .16, .3, .24)});
         await t.pumpAndSettle();
         await t.tap(find.text('1500 mm'));
         await t.pumpAndSettle();
@@ -98,7 +141,7 @@ void main() {
         await guest.signIn('fixture', 'fixture');
       });
       await t.pump();
-      if (!zoom) read.complete([1500]);
+      if (!zoom) read.complete({1500: const Rect.fromLTRB(.1, .16, .3, .24)});
       await t.pumpAndSettle();
       expect(find.text('open'), findsOneWidget);
       expect(find.byType(LocalIsoDimensionsScreen), findsNothing);
@@ -115,28 +158,35 @@ void main() {
       t.view.devicePixelRatio = 1;
       t.view.physicalSize = Size(pl ? 320 : 360, 690);
       addTearDown(t.view.reset);
-      final read = Completer<List<double>>();
+      final read = Completer<Map<double, Rect?>>();
       AiScanResult? draft;
-      await t.pumpWidget(AppLanguageScope(
-          controller: AppLanguageController(lang),
-          child: MaterialApp(
-              theme: buildAppTheme(),
-              builder: (context, child) => MediaQuery(
-                  data: MediaQuery.of(context)
-                      .copyWith(textScaler: TextScaler.linear(1.5)),
-                  child: child!),
-              home: Builder(
-                  builder: (ctx) => Scaffold(
-                      body: TextButton(
-                          onPressed: () async {
-                            draft = await Navigator.push(
-                                ctx,
-                                ownerBoundPageRoute<AiScanResult>(
-                                    builder: (_) => LocalIsoDimensionsScreen(
-                                        photo: photo,
-                                        reader: (_) => read.future)));
-                          },
-                          child: const Text('open')))))));
+      final boundary = GlobalKey();
+      await t.pumpWidget(RepaintBoundary(
+          key: boundary,
+          child: AppLanguageScope(
+              controller: AppLanguageController(lang),
+              child: MaterialApp(
+                  theme: buildAppTheme(),
+                  builder: (context, child) => MediaQuery(
+                      data: MediaQuery.of(context)
+                          .copyWith(textScaler: TextScaler.linear(1.5)),
+                      child: child!),
+                  home: Builder(
+                      builder: (ctx) => Scaffold(
+                          body: TextButton(
+                              onPressed: () async {
+                                draft = await Navigator.push(
+                                    ctx,
+                                    ownerBoundPageRoute<AiScanResult>(
+                                        builder: (_) =>
+                                            LocalIsoDimensionsScreen(
+                                                photo: photo,
+                                                reader: (_, update) {
+                                                  update(2);
+                                                  return read.future;
+                                                })));
+                              },
+                              child: const Text('open'))))))));
       Finder key(String s) => find.byKey(Key(s));
       Future<void> tap(Finder f) async {
         await t.ensureVisible(f);
@@ -148,9 +198,15 @@ void main() {
       await t.tap(find.text('open'));
       await t.pump();
       await t.pump(const Duration(milliseconds: 450));
-      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(
+          t
+              .widget<LinearProgressIndicator>(
+                  find.byType(LinearProgressIndicator))
+              .value,
+          .5);
+      expect(find.textContaining(pl ? '2 z 4' : '2 of 4'), findsOneWidget);
       if (pl) {
-        read.complete([1500, 900]);
+        read.complete({1500: const Rect.fromLTRB(.1, .16, .3, .24), 900: null});
       } else {
         read.completeError(StateError('unavailable'));
       }
@@ -164,6 +220,51 @@ void main() {
       await t.enterText(key('local-dn'), '100');
       await tap(find.byTooltip(pl ? 'Podgląd ISO' : 'ISO preview'));
       expect(find.text(pl ? 'Podgląd ISO' : 'ISO preview'), findsOneWidget);
+      final hint = key('iso-box');
+      if (pl) {
+        await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 150)));
+        await t.pumpAndSettle();
+        expect(hint, findsOneWidget);
+        final control = t
+            .widget<InteractiveViewer>(key('iso-source-viewport'))
+            .transformationController!;
+        expect(control.value.getMaxScaleOnAxis(), greaterThan(1));
+        // The black fixture must remain visible through the focus frame.
+        final center = t.getCenter(hint);
+        final sample = await t.runAsync(() async {
+          final render = boundary.currentContext!.findRenderObject()!
+              as RenderRepaintBoundary;
+          final snapshot = await render.toImage();
+          try {
+            final colors =
+                await snapshot.toByteData(format: ui.ImageByteFormat.rawRgba);
+            return colors!.getUint8(
+                4 * (snapshot.width * center.dy.floor() + center.dx.floor()));
+          } finally {
+            snapshot.dispose();
+          }
+        });
+        expect(sample, 0,
+            reason: 'The outline must not cover the scanned dimension.');
+        await tap(key('iso-fit'));
+        expect(control.value.getMaxScaleOnAxis(), 1);
+        await tap(key('iso-preview-turn'));
+        expect(control.value.getMaxScaleOnAxis(), 1);
+        await tap(key('iso-locate'));
+        for (var i = 0; i < 4; i++) {
+          expect(control.value.getMaxScaleOnAxis(), greaterThan(1));
+          expect(
+              t.getRect(key('iso-source-viewport')).contains(t.getCenter(hint)),
+              isTrue);
+          // Check the raw control, without scrolling the viewer for the test.
+          await t.tap(key('iso-preview-turn'));
+          await t.pumpAndSettle();
+        }
+        expect(hint, findsOneWidget);
+      } else {
+        expect(hint, findsNothing);
+      }
       await t.binding.handlePopRoute();
       await t.pumpAndSettle();
       expect(t.widget<TextFormField>(key('local-dn')).controller!.text, '100');
