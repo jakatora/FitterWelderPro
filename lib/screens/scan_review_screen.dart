@@ -1982,7 +1982,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         for (final start in [true, false])
           '${start ? _tr("Początek", "Start") : _tr("Koniec", "End")} · '
           '${_endpointLabel(start ? seg.start : seg.end)}'
-          '${seg.stops == null ? "" : " · ${endpointDeductionText(seg, start: start, polish: !_isEnglish)}"}',
+          '${seg.stops == null || (start ? seg.start : seg.end).isOpenEnd ? "" : " · ${endpointDeductionText(seg, start: start, polish: !_isEnglish)}"}',
       ],
     );
     final value = path == null
@@ -3558,7 +3558,11 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                   label: Text(
                     seg.stops == null
                         ? _tr('ODNIESIENIE?', 'REFERENCE?')
-                        : seg.stops!.label(polish: !_isEnglish),
+                        : seg.stops!.label(
+                            polish: !_isEnglish,
+                            startOpen: seg.start.isOpenEnd,
+                            endOpen: seg.end.isOpenEnd,
+                          ),
                   ),
                   style: OutlinedButton.styleFrom(
                     disabledForegroundColor: _ReviewInk(context).secondary,

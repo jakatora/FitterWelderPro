@@ -522,13 +522,17 @@ class ScanStops {
   }
 
   /// Label in the picker's vocabulary (`oś-koniec`, `czoło-czoło`…).
-  String label({required bool polish}) {
+  /// A logical pipe end has zero deduction and may carry a centre stop
+  /// internally. Show the real measuring point without changing the engine.
+  String label({required bool polish, bool startOpen = false, bool endOpen = false}) {
     String side(SideStop stop) => switch (stop) {
       SideStop.centre => polish ? 'oś' : 'centre',
       SideStop.face => polish ? 'czoło' : 'face',
       SideStop.end => polish ? 'koniec' : 'end',
     };
-    return '${side(start)}-${side(end)}';
+    final a = side(startOpen ? SideStop.end : start);
+    final b = side(endOpen ? SideStop.end : end);
+    return '$a-$b';
   }
 
   @override
