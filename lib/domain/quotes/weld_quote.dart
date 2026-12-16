@@ -928,7 +928,7 @@ class WeldQuote {
     this.site = QuoteSite.shop,
     this.purge = false,
     this.crew = 1,
-    this.rounding = QuoteRounding.decimal,
+    this.rounding = QuoteRounding.decimalMinutes,
     this.status = QuoteStatus.draft,
     this.rates = const QuoteRates(),
     this.joints = const [],
@@ -1044,7 +1044,11 @@ class WeldQuote {
     }
     return WeldQuote(
       id: r['id'] as String,
-      rounding: data['rounding'] == 'decimal' ? QuoteRounding.decimal : QuoteRounding.legacy,
+      rounding: switch (data['rounding']) {
+        'decimalMinutes' => QuoteRounding.decimalMinutes,
+        'decimal' => QuoteRounding.decimal,
+        _ => QuoteRounding.legacy,
+      },
       number: _str(r['number']),
       title: _str(r['title']),
       client: _str(r['client']),

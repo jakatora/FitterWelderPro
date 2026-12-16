@@ -314,13 +314,33 @@ double? npsInchesForOd(double odMm) {
 ///   • pachwina rury:   5 + 0,08·OD
 ///   • blachy doczołowo: (20 + t) min na metr
 ///   • blachy pachwinowo: 6 min na metr
-double autoPrepMinutes(QuoteJoint j) => switch (j.kind) {
-      JointKind.pipeButt => 10 + 0.15 * j.odMm + 0.5 * j.wallMm,
-      JointKind.branch => 15 + 0.25 * j.odMm + 0.5 * j.wallMm,
-      JointKind.pipeFillet => 5 + 0.08 * j.odMm,
-      JointKind.plateButt => (20 + j.wallMm) * j.lengthM,
-      JointKind.plateFillet => 6 * j.lengthM,
+double autoPrepMinutes(QuoteJoint j) {
+  final (terms, units) = _prepRule(j);
+  return terms.fold<double>(0, (v, t) => v + t.$1 * t.$2) * units;
+}
+
+// One formula for the displayed duration and the exact calculation. Keep
+// the order of operations for older quotes priced from fractional hours.
+(List<(double, double)>, double) _prepRule(QuoteJoint j) => switch (j.kind) {
+      JointKind.pipeButt => ([(10, 1), (0.15, j.odMm), (0.5, j.wallMm)], 1),
+      JointKind.branch => ([(15, 1), (0.25, j.odMm), (0.5, j.wallMm)], 1),
+      JointKind.pipeFillet => ([(5, 1), (0.08, j.odMm)], 1),
+      JointKind.plateButt => ([(20, 1), (1, j.wallMm)], j.lengthM),
+      JointKind.plateFillet => ([(6, 1)], j.lengthM),
     };
+
+Iterable<List<num>> _prepTerms(Iterable<QuoteJoint> joints) sync* {
+  for (final joint in joints) {
+    if (joint.prepMinutes case final minutes?) {
+      yield [minutes, joint.count];
+    } else {
+      final (terms, units) = _prepRule(joint);
+      for (final (factor, size) in terms) {
+        yield [factor, size, units, joint.count];
+      }
+    }
+  }
+}
 
 /// Objętości stopiwa jednej spoiny pozycji.
 WeldVolumes volumesOf(QuoteJoint j) => switch (j.kind) {
@@ -560,7 +580,10 @@ QuoteResult computeQuote(WeldQuote quote) {
 
   final costs = <QuoteCostKind, int>{
     QuoteCostKind.weldLabour: cost(weldHours, rates.welderRate),
-    QuoteCostKind.prepLabour: cost(prepHours, rates.fitterRate),
+    QuoteCostKind.prepLabour: quote.rounding == QuoteRounding.decimalMinutes
+        ? preparationCents(_prepTerms(valid.map((r) => r.joint)),
+            quote.site.factor, rates.fitterRate)
+        : cost(prepHours, rates.fitterRate),
     QuoteCostKind.filler: fillerCosts.values.fold<int>(0, addQuoteCents),
     QuoteCostKind.shieldGas: shieldGas,
     QuoteCostKind.purgeGas: cost(purgeL / 1000, rates.purgeGasPrice),

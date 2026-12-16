@@ -29,7 +29,8 @@ int _legacyRound(double value, bool checked) {
 /// zachowało jego cenę. Nowe oferty zaokrąglają dziesiętne połowy od zera.
 enum QuoteRounding {
   legacy,
-  decimal;
+  decimal,
+  decimalMinutes;
 
   int cost(double quantity, double unitPrice, {bool checked = false}) {
     if (!quantity.isFinite || !unitPrice.isFinite) {
@@ -67,4 +68,38 @@ int _roundedProduct(num a, num b, int decimalShift, bool checked) {
   final absolute = product.abs();
   final rounded = (absolute + (divisor ~/ BigInt.two)) ~/ divisor;
   return result(product.isNegative ? -rounded : rounded);
+}
+
+/// Sum preparation terms as decimals, then convert minutes to hours only
+/// inside the final division. A decimal hour approximation can lose a cent.
+int preparationCents(
+    Iterable<List<num>> terms, double site, double hourlyRate) {
+  if (!site.isFinite || !hourlyRate.isFinite) throw const QuoteAmountOverflow();
+  var sum = BigInt.zero;
+  var scale = 0;
+  final ten = BigInt.from(10);
+  for (final factors in terms) {
+    var product = BigInt.one;
+    var places = 0;
+    for (final factor in factors) {
+      if (!factor.isFinite) throw const QuoteAmountOverflow();
+      final (coefficient, decimals) = decimalComponents(factor);
+      product *= coefficient;
+      places += decimals;
+    }
+    if (places > scale) {
+      sum *= ten.pow(places - scale);
+      scale = places;
+    }
+    sum += product * ten.pow(scale - places);
+  }
+  final (multiplier, siteScale) = decimalComponents(site);
+  final (price, priceScale) = decimalComponents(hourlyRate);
+  final cents = sum * multiplier * price * BigInt.from(100);
+  final exponent = scale + siteScale + priceScale;
+  final numerator = exponent < 0 ? cents * ten.pow(-exponent) : cents;
+  final denominator =
+      BigInt.from(60) * (exponent > 0 ? ten.pow(exponent) : BigInt.one);
+  final rounded = (numerator.abs() + denominator ~/ BigInt.two) ~/ denominator;
+  return _checkedInt(numerator.isNegative ? -rounded : rounded);
 }

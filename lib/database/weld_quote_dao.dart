@@ -202,7 +202,7 @@ class WeldQuoteDao {
       {required String titleSuffix}) async {
     final now = _clock();
     final copy = q.copyWith(
-      rounding: QuoteRounding.decimal,
+      rounding: QuoteRounding.decimalMinutes,
       id: const Uuid().v4(),
       number: await nextNumber(DateTime.fromMillisecondsSinceEpoch(now)),
       title: q.title.isEmpty ? titleSuffix.trim() : '${q.title} $titleSuffix',
