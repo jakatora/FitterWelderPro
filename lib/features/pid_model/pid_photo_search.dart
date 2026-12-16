@@ -342,8 +342,11 @@ class _PhotoSearchState extends State<_PhotoSearch> {
     }
 
     final media = MediaQuery.of(context);
-    final compact = arrows && media.viewInsets.bottom > 0 &&
-        media.size.height - media.viewInsets.bottom - media.padding.vertical < 260;
+    // Leave room to select a result without first dismissing the keyboard.
+    // The title and count would otherwise push the first match off screen.
+    final room = media.size.height - media.viewInsets.bottom - media.padding.vertical;
+    final compact = media.viewInsets.bottom > 0 &&
+        room < 195 + media.textScaler.scale(16) * 7;
     return Scaffold(
       appBar: compact ? null : AppBar(
           title: Text(arrows
@@ -353,7 +356,9 @@ class _PhotoSearchState extends State<_PhotoSearch> {
           child: Column(children: [
         if (!arrows || widget.hits.isNotEmpty)
         Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+            padding: compact
+                ? EdgeInsets.fromLTRB(8, media.textScaler.scale(8) + 2, 8, 2)
+                : const EdgeInsets.fromLTRB(16, 8, 16, 6),
             child: TextField(
                 autofocus: !arrows,
                 controller: text,
@@ -362,6 +367,7 @@ class _PhotoSearchState extends State<_PhotoSearch> {
                 },
                 textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
+                    isDense: compact ? true : null,
                     prefixIcon: compact
                         ? IconButton(
                             tooltip: context.tr(pl: 'Schowaj klawiaturę', en: 'Hide keyboard'),
@@ -376,7 +382,9 @@ class _PhotoSearchState extends State<_PhotoSearch> {
                             icon: const Icon(Icons.clear),
                             onPressed: () => setState(text.clear),
                           ),
-                    labelText: arrows
+                    labelText: compact
+                        ? context.tr(pl: 'Wyniki · ${matches.length}', en: 'Results · ${matches.length}')
+                        : arrows
                         ? context.tr(pl: 'Linia, DN lub medium', en: 'Line, DN or fluid')
                         : context.tr(pl: 'Znak, DN lub medium', en: 'Tag, DN or fluid'),
                     hintText: arrows ? 'DN 32' : context.tr(
@@ -429,6 +437,7 @@ class _PhotoSearchState extends State<_PhotoSearch> {
                                       en: 'Show remaining · ${widget.hits.length}'))),
                               ])))
                 : ListView.builder(
+                    key: ValueKey(query),
                     keyboardDismissBehavior:
                         ScrollViewKeyboardDismissBehavior.onDrag,
                     itemCount: matches.length,
@@ -452,6 +461,7 @@ class _PhotoSearchState extends State<_PhotoSearch> {
                                 ].join(' '));
                       return ListTile(
                           key: arrows ? ValueKey('pid-arrow-row-$i') : null,
+                          visualDensity: compact ? VisualDensity.compact : null,
                           leading: at == null ? null : _ArrowLocator(at),
                           title: Text(hit.title,
                               maxLines: 2, overflow: TextOverflow.ellipsis),
