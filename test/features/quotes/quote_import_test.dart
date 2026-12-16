@@ -161,7 +161,8 @@ void main() {
     await _settle(tester);
     await tester.pumpAndSettle();
 
-    // Projekt: domyślnie pierwszy alfabetycznie („Inny") → Rafineria.
+    // Gdy jest kilka nazw, nie podstawiamy pierwszego projektu.
+    expect(find.byKey(const ValueKey('import-confirm')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('import-project')));
     await tester.pumpAndSettle();
     await tester.tap(find.textContaining('Rafineria').last);
@@ -189,6 +190,7 @@ void main() {
     expect(find.textContaining('Dodaj do wyceny (3 spoiny)'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('import-confirm')));
+    await _settle(tester);
     await tester.pumpAndSettle();
 
     // Z powrotem w zakładce „Spoiny": jedna pozycja 3× z etykietą pakietu.

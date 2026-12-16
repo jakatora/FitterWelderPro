@@ -342,6 +342,115 @@ void main() {
     expect(pipeSizeLabel(114.3, 6.02, sourceSchedule: '40S'), 'DN100 Sch 40S');
   });
 
+  testWidgets(
+      'same-name projects require a choice and never combine pipe sizes',
+      (t) async {
+    await t.runAsync(seedQuoteScan);
+    await _openEditor(t, _quote(QuoteSite.shop));
+    await pressQuote(t, 'import-joints');
+    await pressQuote(t, 'import-source-journal');
+    expect(qKey('import-confirm'), findsNothing);
+    expect(qKey('journal-choice-cut'), findsOneWidget);
+    expect(qKey('journal-choice-other'), findsOneWidget);
+    await pressQuote(t, 'journal-choice-other');
+    expect(find.textContaining('DN150 · Ø168,3 × 5,49'), findsOneWidget);
+    expect(find.textContaining('DN80 · Ø88,9 × 5,49'), findsNothing);
+    await pressQuote(t, 'journal-choice-cut');
+    expect(find.textContaining('DN80 · Ø88,9 × 5,49'), findsOneWidget);
+    expect(find.textContaining('DN150'), findsNothing);
+    await pressQuote(t, 'import-confirm');
+    final joint = (await _savedJoints(t)).single;
+    expect((joint.count, joint.odMm, joint.wallMm), (2, 88.9, 5.49));
+    expect(joint.scanOrigin!.marks, unorderedEquals(['W-018', 'FW-017']));
+    await pressQuote(t, 'import-joints');
+    await pressQuote(t, 'import-source-scan');
+    await pressQuote(t, 'import-linked-cut');
+    expect(qKey('import-scan-used'), findsOneWidget);
+    expect(qKey('import-confirm'), findsNothing);
+    await pressQuote(t, 'import-back');
+    await pressQuote(t, 'import-scan-sheet');
+    expect(qKey('import-scan-conflict'), findsOneWidget);
+    expect(qKey('import-confirm'), findsNothing);
+    await t.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('a linked journal cannot reprice through the standalone picker',
+      (t) async {
+    await _scanList(t);
+    await pressQuote(t, 'import-linked-cut');
+    await pressQuote(t, 'import-confirm');
+    expect((await _savedJoints(t)).single.count, 2);
+    await pressQuote(t, 'import-joints');
+    await pressQuote(t, 'import-source-journal');
+    await pressQuote(t, 'journal-choice-cut');
+    expect(qKey('import-scan-used'), findsOneWidget);
+    expect(qKey('import-confirm'), findsNothing);
+    await pressQuote(t, 'journal-choice-other');
+    expect(qKey('import-scan-used'), findsNothing);
+    expect(qKey('import-confirm'), findsOneWidget);
+    await t.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets(
+      'recheck unfinished work and package membership before adding joints',
+      (t) async {
+    await t.runAsync(seedQuoteScan);
+    await _openEditor(t, _quote(QuoteSite.shop));
+    await pressQuote(t, 'import-joints');
+    await pressQuote(t, 'import-source-journal');
+    await pressQuote(t, 'journal-choice-cut');
+    await pressQuote(t, 'import-only-open');
+    expect(find.text('2×'), findsOneWidget);
+    await t.runAsync(() async {
+      final dao = WeldJournalDao();
+      final row = (await dao.getById('cut-W-018'))!;
+      await dao.update(row.copyWith(date: '2026-12-16'));
+    });
+    await pressQuote(t, 'import-confirm');
+    expect(find.textContaining('Dziennik zmienił się'), findsOneWidget);
+    expect(qKey('import-confirm'), findsNothing);
+    await t.tap(find.text('Spróbuj ponownie'));
+    await _settle(t);
+    await t.pumpAndSettle();
+    expect(qKey('import-confirm'), findsNothing);
+    await pressQuote(t, 'journal-choice-cut');
+    expect(find.text('1×'), findsOneWidget);
+    await pressQuote(t, 'import-confirm');
+    final joint = (await _savedJoints(t)).single;
+    expect(joint.scanOrigin!.marks, ['FW-017']);
+    await pressQuote(t, 'import-joints');
+    await pressQuote(t, 'import-source-scan');
+    await pressQuote(t, 'import-linked-cut');
+    expect(qKey('import-scan-used'), findsOneWidget);
+    expect(find.text('1×'), findsOneWidget);
+    await pressQuote(t, 'import-confirm');
+    final joints = await _savedJoints(t);
+    expect(joints.expand((j) => j.scanOrigin!.marks),
+        unorderedEquals(['W-018', 'FW-017']));
+    expect(joints.fold<int>(0, (n, j) => n + j.count), 2);
+    await t.pump(const Duration(seconds: 5));
+  });
+
+  test('a duplicated ISO mark is still ambiguous across test packages',
+      () async {
+    await seedQuoteScan();
+    final dao = WeldJournalDao();
+    final a = (await dao.getById('cut-FW-017'))!;
+    final b = (await dao.getById('cut-W-018'))!;
+    await dao.update(a.copyWith(testPackage: 'QA-01'));
+    await dao.update(b.copyWith(testPackage: 'QA-02', weldNo: ' fw-017 '));
+    final src =
+        (await dao.pricingSources()).singleWhere((s) => s.projectId == 'cut');
+    for (final pkg in ['QA-01', 'QA-02']) {
+      final rows =
+          journalPricingWelds(src, JournalImportFilter(testPackage: pkg));
+      expect(rows.single.skip, ImportSkipReason.repeatedNumber);
+    }
+    expect(
+        (await dao.pricingSources()).expand((p) => p.entries).map((w) => w.id),
+        unorderedEquals(['cut-W-018', 'cut-FW-017', 'other-W-018']));
+  });
+
   test('two readings of one weld number are not two billable welds', () {
     final scan = AiScanResult.fromEnvelope(repeatedScan().envelope!);
     final plan = planQuoteImport(importWeldsFromScan(scan),
@@ -536,28 +645,38 @@ void main() {
     });
   }
 
-  testWidgets('switching accounts closes the private journal preview',
-      (t) async {
-    final old = AccountService.instance;
-    final client = MockClient((_) async =>
-        http.Response('{"account":{"id":"qa-other"},"token":"fixture"}', 200));
-    final guest = AccountService.forTesting(client);
-    AccountService.instance = guest;
-    addTearDown(() {
-      AccountService.instance = old;
-      guest.dispose();
-      client.close();
+  for (final direct in [true, false]) {
+    testWidgets('switching accounts closes private journal, direct=$direct',
+        (t) async {
+      final old = AccountService.instance;
+      final client = MockClient((_) async => http.Response(
+          '{"account":{"id":"qa-other"},"token":"fixture"}', 200));
+      final guest = AccountService.forTesting(client);
+      AccountService.instance = guest;
+      addTearDown(() {
+        AccountService.instance = old;
+        guest.dispose();
+        client.close();
+      });
+      await t.runAsync(guest.load);
+      if (direct) {
+        await t.runAsync(seedQuoteScan);
+        await _openEditor(t, _quote(QuoteSite.shop));
+        await pressQuote(t, 'import-joints');
+        await pressQuote(t, 'import-source-journal');
+        await pressQuote(t, 'journal-choice-cut');
+      } else {
+        await _scanList(t);
+        await pressQuote(t, 'import-linked-cut');
+      }
+      expect(find.textContaining('FW-017, W-018'), findsWidgets);
+      await t.runAsync(() async {
+        await guest.signIn('fixture', 'fixture');
+      });
+      await _settle(t);
+      await t.pumpAndSettle();
+      expect(find.textContaining('FW-017'), findsNothing);
+      expect(qKey('import-confirm'), findsNothing);
     });
-    await t.runAsync(guest.load);
-    await _scanList(t);
-    await pressQuote(t, 'import-linked-cut');
-    expect(find.textContaining('FW-017, W-018'), findsOneWidget);
-    await t.runAsync(() async {
-      await guest.signIn('fixture', 'fixture');
-    });
-    await _settle(t);
-    await t.pumpAndSettle();
-    expect(find.textContaining('FW-017'), findsNothing);
-    expect(qKey('import-confirm'), findsNothing);
-  });
+  }
 }

@@ -16,6 +16,9 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
 import '../database/iso_scan_dao.dart';
+import '../database/weld_journal_dao.dart';
+import '../domain/quotes/weld_quote.dart';
+import '../domain/weld_journal/weld_entry.dart';
 import '../domain/quotes/quote_import.dart';
 import 'scan_weld_numbers.dart';
 import 'iso_scanner_ai.dart';
@@ -58,23 +61,82 @@ List<ImportWeld> _pricedWelds(AiScanResult scan, List<PlannedWeld> welds) {
 String scanPricingRevision(ScanNumberDraft draft,
     {ScanJournalSource? journal, bool reviewed = false}) {
   if (journal == null) return reviewed ? 'marks-${draft.revision}' : 'raw';
-  final rows = [
-    for (final w in journal.entries)
-      jsonEncode([
-        w.weldNo,
-        w.jointType,
-        w.od,
-        w.t,
-        w.headerOd,
-        w.position,
-        w.shopField,
-        w.isoDrawing,
-        w.isoRev,
-        w.spool
-      ])
-  ]..sort();
-  final data = jsonEncode([journal.createdAt, journal.name, rows]);
+  return _journalRevision(journal.createdAt, journal.name, journal.entries);
+}
+
+String _pricingRow(WeldEntry w) => jsonEncode([
+      w.weldNo,
+      w.jointType,
+      w.od,
+      w.t,
+      w.headerOd,
+      w.position,
+      w.shopField,
+      w.isoDrawing,
+      w.isoRev,
+      w.spool,
+    ]);
+
+String _journalRevision(int? createdAt, String name, List<WeldEntry> entries) {
+  final rows = entries.map(_pricingRow).toList()..sort();
+  final data = jsonEncode([createdAt, name.trim(), rows]);
   return 'journal-${sha256.convert(utf8.encode(data))}';
+}
+
+/// Both pickers must exclude the same welds, including when a package or
+/// the unfinished-work filter narrows the direct journal selection.
+class ScanQuoteUsage {
+  final String sheet;
+  final String revision;
+  final used = <String>{};
+  bool conflict = false;
+
+  ScanQuoteUsage(this.sheet, this.revision, WeldQuote quote) {
+    for (final joint in quote.joints) {
+      final origin = joint.scanOrigin;
+      if (origin == null || origin.sheet != sheet) continue;
+      if (origin.revision != revision) conflict = true;
+      used.addAll(origin.marks.map((n) => n.trim().toLowerCase()));
+    }
+  }
+
+  Iterable<ImportWeld> remaining(List<ImportWeld> welds) => conflict
+      ? const []
+      : welds.where((w) => !used.contains(w.ref.trim().toLowerCase()));
+
+  static ScanQuoteUsage? forJournal(
+      JournalPricingSource source, WeldQuote quote) {
+    final sheet = ScanNumberDraft.sheetFor(source.scanRef);
+    if (sheet == null) return null;
+    return ScanQuoteUsage(sheet,
+        _journalRevision(source.createdAt, source.name, source.entries), quote);
+  }
+}
+
+/// Compare pricing inputs and filter membership, never just the row count.
+/// The persisted revision stays independent of local ids after ZIP restore.
+String journalPreviewStamp(JournalPricingSource source) => jsonEncode([
+      source.projectId,
+      source.scanRef,
+      source.createdAt,
+      source.name,
+      for (final e in source.entries)
+        [e.id, _pricingRow(e), e.testPackage, isJournalWeldOpen(e)],
+    ]);
+
+List<ImportWeld> journalPricingWelds(
+    JournalPricingSource source, JournalImportFilter filter) {
+  final linked = ScanNumberDraft.sheetFor(source.scanRef) != null;
+  final rows =
+      source.entries.map((w) => importWeldFromJournal(w, linkedScan: linked));
+  // Detect collisions across the whole ISO before reducing to one package.
+  final welds = linked ? uniqueScanWelds(rows) : rows.toList();
+  final selected =
+      journalEntriesForImport(source.entries, filter).map((e) => e.id).toSet();
+  return [
+    for (final (i, row) in source.entries.indexed)
+      if (selected.contains(row.id)) welds[i],
+  ];
 }
 
 Future<Set<(String, String)>> readScanPricingRevisions(
@@ -92,6 +154,21 @@ Future<Set<(String, String)>> readScanPricingRevisions(
     }
     for (final journal in source.journals) {
       revisions.add((id, scanPricingRevision(draft, journal: journal)));
+    }
+  }
+  // The journal remains a valid source even if the original photo was
+  // removed. This never validates a missing raw scan or number draft.
+  final missing = sheets.difference(revisions.map((r) => r.$1).toSet());
+  if (missing.isNotEmpty) {
+    for (final project
+        in await WeldJournalDao().pricingSources(scansOnly: true)) {
+      final sheet = ScanNumberDraft.sheetFor(project.scanRef);
+      if (sheet != null && missing.contains(sheet)) {
+        revisions.add((
+          sheet,
+          _journalRevision(project.createdAt, project.name, project.entries)
+        ));
+      }
     }
   }
   return revisions;

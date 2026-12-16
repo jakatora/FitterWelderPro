@@ -75,6 +75,16 @@ class WeldEntryChanged implements Exception {
   const WeldEntryChanged();
 }
 
+/// A single project in the journal picker. A typed project name is only
+/// a grouping key for legacy or manual entries without a project link.
+typedef JournalPricingSource = ({
+  String? projectId,
+  String name,
+  int? createdAt,
+  String? scanRef,
+  List<WeldEntry> entries,
+});
+
 class WeldJournalDao with _JournalOwnerAccess {
   static const String table = 'weld_journal';
   static const String historyTable = 'weld_journal_history';
@@ -107,6 +117,39 @@ class WeldJournalDao with _JournalOwnerAccess {
           return e.copyWith(repairs: repairs[e.id] ?? const []);
         }));
       });
+  /// Read the project and its live welds together. Neither a name match nor
+  /// a dangling foreign id grants access to the other profile's metadata.
+  Future<List<JournalPricingSource>> pricingSources({bool scansOnly = false}) =>
+      _ownedRead((db, owner) async {
+        final rows = await db.rawQuery(
+            'SELECT w.*, p.name AS cut_name, p.created_at AS cut_created, '
+            'p.scan_ref AS cut_scan FROM weld_journal w LEFT JOIN projects p '
+            'ON p.id = w.project_id AND p.owner_scope = w.owner_scope '
+            'WHERE w.owner_scope = ? AND w.deleted_at IS NULL '
+            '${scansOnly ? 'AND p.scan_ref IS NOT NULL ' : ''}'
+            'ORDER BY p.created_at DESC, w.project_id, w.id', [owner.key]);
+        final groups = <(String?, String), JournalPricingSource>{};
+        for (final row in rows) {
+          final entry = WeldEntry.fromRow(row);
+          final id = entry.projectId;
+          final name = (row['cut_name'] as String? ?? entry.projectName).trim();
+          final key = (id, id == null ? name : '');
+          final source = groups[key] ??= (
+            projectId: id,
+            name: name,
+            createdAt: row['cut_created'] as int?,
+            scanRef: row['cut_scan'] as String?,
+            entries: <WeldEntry>[],
+          );
+          source.entries.add(entry);
+        }
+        return [
+          for (final s in groups.values)
+            (projectId:s.projectId, name:s.name, createdAt:s.createdAt,
+              scanRef:s.scanRef, entries:sortWeldEntries(s.entries)),
+        ];
+      });
+
   Future<WeldEntry?> getById(String id) =>
       _ownedRead((db, owner) => _read(db, id, owner));
 

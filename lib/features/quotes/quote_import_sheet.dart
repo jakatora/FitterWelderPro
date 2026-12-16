@@ -22,7 +22,6 @@ import '../../domain/quotes/quote_calculator.dart' show formatQuoteInput;
 import '../../domain/quotes/quote_labels.dart';
 import '../../domain/quotes/weld_geometry.dart';
 import '../../domain/quotes/weld_quote.dart';
-import '../../domain/weld_journal/weld_entry.dart';
 import '../../i18n/app_language.dart';
 import '../../services/cut_quote_import.dart';
 import '../../services/iso_scanner_ai.dart';
@@ -74,22 +73,11 @@ class _ScanChoice {
   final _ScanItem item;
   final ScanJournalSource? journal;
   final bool reviewed;
-  final used = <String>{};
-  bool conflict = false;
-  late final String revision = scanPricingRevision(item.numbers,
-      journal: journal, reviewed: reviewed);
+  final ScanQuoteUsage usage;
 
-  _ScanChoice(this.item, this.journal, this.reviewed, WeldQuote quote) {
-    for (final joint in quote.joints) {
-      final origin = joint.scanOrigin;
-      if (origin == null || origin.sheet != item.numbers.sheet) continue;
-      if (origin.revision != revision) conflict = true;
-      used.addAll(origin.marks.map((n) => n.trim().toLowerCase()));
-    }
-  }
-
-  Iterable<ImportWeld> remaining(List<ImportWeld> welds) =>
-      conflict ? const [] : welds.where((w) => !used.contains(w.ref.trim().toLowerCase()));
+  _ScanChoice(this.item, this.journal, this.reviewed, WeldQuote quote)
+      : usage = ScanQuoteUsage(item.numbers.sheet,
+            scanPricingRevision(item.numbers, journal: journal, reviewed: reviewed), quote);
 
   bool matches(ScanQuoteSource fresh) {
     if (item.record.projectRef != fresh.record.projectRef ||
@@ -162,7 +150,28 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
   List<_ScanItem> _scans = const [];
   _ScanChoice? _scan;
 
-  List<WeldEntry> _journal = const [];
+  List<JournalPricingSource> _journal = const [];
+  JournalPricingSource? _journalSource;
+  ScanQuoteUsage? _journalUsage;
+  ScanQuoteUsage? get _usage =>
+      _stage == _Stage.journal ? _journalUsage : _scan?.usage;
+
+  List<String> get _journalNames {
+    final names = _journal.map((p) => p.name).toSet().toList()
+      ..sort((a, b) => a.isEmpty ? (b.isEmpty ? 0 : 1)
+          : b.isEmpty ? -1 : a.toLowerCase().compareTo(b.toLowerCase()));
+    return names;
+  }
+
+  List<JournalPricingSource> get _variants =>
+      _journal.where((s) => s.name == _project).toList();
+
+  void _selectJournalProject(String? name) {
+    _project = name;
+    _package = null;
+    _journalSource = _variants.singleOrNull;
+    _recomputeJournal();
+  }
   String? _project;
   String? _package;
   bool _onlyOpen = false;
@@ -245,12 +254,12 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     QuoteImportPlan? plan;
     if (journal != null) {
       plan = planQuoteImport(
-          choice.remaining(uniqueScanWelds(journal.entries.map((w) => importWeldFromJournal(w, linkedScan: true)))),
+          choice.usage.remaining(uniqueScanWelds(journal.entries.map((w) => importWeldFromJournal(w, linkedScan: true)))),
           defaultPosition: _defaultPosition, stainless: _stainless);
     } else if (scan != null) {
       try {
         final welds = reviewed ? importReviewedWelds(scan, item.edits!) : importWeldsFromScan(scan);
-        plan = planQuoteImport(choice.remaining(welds),
+        plan = planQuoteImport(choice.usage.remaining(welds),
             defaultPosition: _defaultPosition, stainless: _stainless);
       } catch (_) {
         plan = null;
@@ -280,6 +289,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
   }
 
   Future<void> _openJournal() async {
+    final retry = _stage == _Stage.journal && _error != null;
     final generation = ++_loadGeneration;
     setState(() {
       _stage = _Stage.journal;
@@ -288,16 +298,14 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
       _plan = null;
     });
     try {
-      final all = await _journalDao.listAll();
+      final sources = await _journalDao.pricingSources();
       if (!mounted || generation != _loadGeneration) return;
-      final live = all.where((e) => !e.isDeleted).toList();
-      final projects = journalImportProjects(live);
       setState(() {
-        _journal = live;
-        _project = projects.isEmpty ? null : projects.first;
-        _package = null;
+        _journal = sources;
         _loading = false;
-        _recomputeJournal();
+        // Never substitute an unrelated project after a stale preview.
+        final name = _journalNames.singleOrNull;
+        _selectJournalProject(retry && sources.length == 1 ? null : name);
       });
     } catch (_) {
       if (!mounted || generation != _loadGeneration) return;
@@ -312,21 +320,22 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
 
   /// Bez setState — wołane z setState.
   void _recomputeJournal() {
-    if (_journal.isEmpty) {
+    final source = _journalSource;
+    _journalUsage = null;
+    if (source == null) {
       _plan = null;
       return;
     }
-    final filter = JournalImportFilter(
-        project: _project, testPackage: _package, onlyOpen: _onlyOpen);
-    final entries = journalEntriesForImport(_journal, filter);
-    final plan = planQuoteImport(entries.map(importWeldFromJournal),
+    final filter = JournalImportFilter(testPackage: _package, onlyOpen: _onlyOpen);
+    final welds = journalPricingWelds(source, filter);
+    final usage = ScanQuoteUsage.forJournal(source, widget.quote);
+    _journalUsage = usage;
+    final plan = planQuoteImport(usage?.remaining(welds) ?? welds,
         defaultPosition: _defaultPosition, stainless: _stainless);
-    final label = journalImportLabel(filter);
-    _setPlan(
-        plan,
-        label.isNotEmpty
-            ? label
-            : context.tr(pl: 'Dziennik spoin', en: 'Weld journal'));
+    final label = journalImportLabel(JournalImportFilter(
+        project: source.name, testPackage: _package));
+    _setPlan(plan, label.isNotEmpty
+        ? label : context.tr(pl: 'Dziennik spoin', en: 'Weld journal'));
   }
 
   Future<void> _openCut() async {
@@ -464,6 +473,33 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     final plan = _plan;
     if (plan == null || _loading) return;
     final choice = _scan;
+    final usage = _usage;
+    if (_stage == _Stage.journal) {
+      final source = _journalSource;
+      if (source == null) return;
+      final generation = ++_loadGeneration;
+      setState(() => _loading = true);
+      try {
+        final sources = await _journalDao.pricingSources();
+        if (!mounted || generation != _loadGeneration) return;
+        final fresh = sources.where((s) => s.projectId == source.projectId &&
+            s.name == source.name).singleOrNull;
+        if (fresh == null || journalPreviewStamp(fresh) != journalPreviewStamp(source)) {
+          throw StateError('Journal changed');
+        }
+      } catch (_) {
+        if (!mounted || generation != _loadGeneration) return;
+        setState(() {
+          _loading = false;
+          _plan = null;
+          _error = context.tr(
+            pl: 'Dziennik zmienił się lub jest niedostępny. Wczytaj ponownie i sprawdź zakres spoin.',
+            en: 'The journal changed or is unavailable. Reload it and check which welds are included.',
+          );
+        });
+        return;
+      }
+    }
     if (choice != null) {
       final generation = ++_loadGeneration;
       setState(() => _loading = true);
@@ -524,7 +560,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
       }
     }
     final joints = quoteJointsFromImport(
-      scan: choice == null ? null : (sheet: choice.item.numbers.sheet, revision: choice.revision),
+      scan: usage == null ? null : (sheet: usage.sheet, revision: usage.revision),
       cut: item == null ? null : (project:item.data.project.id,
           revision:item.review!.revision, gap:item.data.project.gapMm),
       plan,
@@ -1192,6 +1228,66 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
   String _projectName(String p) =>
       p.isEmpty ? context.tr(pl: '(bez projektu)', en: '(no project)') : p;
 
+  Widget _journalChoice(JournalPricingSource source) {
+    final chosen = source == _journalSource;
+    final ink = chosen ? context.calcArc : context.calcText;
+    final drawings = {
+      for (final e in source.entries)
+        if (e.isoDrawing.trim().isNotEmpty)
+          [e.isoDrawing.trim(), if (e.isoRev.trim().isNotEmpty) 'rev ${e.isoRev.trim()}'].join(' '),
+    };
+    final sizes = {
+      for (final e in source.entries)
+        if (parseJournalDimensionMm(e.od) case final od?)
+          [
+            'Ø${formatQuoteInput(od, en: _en)}',
+            if (parseJournalDimensionMm(e.t) case final wall?)
+              formatQuoteInput(wall, en: _en),
+          ].join(' × '),
+    };
+    String sample(Set<String> values) => [
+      ...values.take(3),
+      if (values.length > 3) '+${values.length - 3}',
+    ].join(', ');
+    final title = [
+      if (source.projectId == null)
+        context.tr(pl: 'Bez powiązania z CUT', en: 'No linked CUT project')
+      else if (drawings.isNotEmpty) sample(drawings)
+      else context.tr(pl: 'Projekt CUT', en: 'CUT project'),
+      if (sizes.isNotEmpty) '${sample(sizes)} mm',
+    ].join(' · ');
+    final details = [
+      _weldCount(source.entries.length),
+      if (source.createdAt case final date?) _date(date),
+      sample(source.entries.map((e) => e.weldNo.trim())
+          .where((n) => n.isNotEmpty).toSet()),
+    ].where((part) => part.isNotEmpty).join(' · ');
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Material(
+        color: chosen ? context.calcArc.withValues(alpha: .09) : context.calcCard,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12),
+            side: BorderSide(color: chosen ? ink : context.calcBorder)),
+        child: ListTile(
+          key: ValueKey('journal-choice-${source.projectId ?? 'manual'}'),
+          selected: chosen,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          minLeadingWidth: 0,
+          horizontalTitleGap: 8,
+          leading: Icon(chosen ? Icons.check_circle : Icons.radio_button_unchecked, color: ink),
+          title: Text(title, style: TextStyle(color: ink, fontWeight: FontWeight.w700)),
+          subtitle: Text(details, style: TextStyle(color: context.calcTextSec)),
+          onTap: () => setState(() {
+            if (chosen) return;
+            _journalSource = source;
+            _package = null;
+            _recomputeJournal();
+          }),
+        ),
+      ),
+    );
+  }
+
   List<Widget> _journalStage() {
     if (_journal.isEmpty) {
       return [
@@ -1205,12 +1301,13 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
         ),
       ];
     }
-    final projects = journalImportProjects(_journal);
-    final packages = journalImportPackages(_journal, project: _project);
-    final counts = <String, int>{};
-    for (final e in _journal) {
-      final p = e.projectName.trim();
-      counts[p] = (counts[p] ?? 0) + 1;
+    final projects = _journalNames;
+    final source = _journalSource;
+    final variants = _variants;
+    final packages = source == null ? const <String>[] : journalImportPackages(source.entries);
+    final counts = <String, int?>{};
+    for (final p in _journal) {
+      counts[p.name] = counts.containsKey(p.name) ? null : p.entries.length;
     }
     InputDecoration dec(String l) => InputDecoration(
         labelText: l, isDense: true, border: const OutlineInputBorder());
@@ -1222,26 +1319,33 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
           DropdownButtonFormField<String>(
             key: const ValueKey('import-project'),
             initialValue: _project,
+            hint: Text(context.tr(pl: 'Wybierz projekt', en: 'Choose a project'),
+                overflow: TextOverflow.ellipsis),
             isExpanded: true,
             decoration: dec(context.tr(pl: 'Projekt', en: 'Project')),
             items: [
               for (final p in projects)
                 DropdownMenuItem(
                   value: p,
-                  child: Text('${_projectName(p)}  (${counts[p] ?? 0})',
+                  child: Text(counts[p] == null ? _projectName(p) : '${_projectName(p)}  (${counts[p]})',
                       overflow: TextOverflow.ellipsis),
                 ),
             ],
-            onChanged: (v) => setState(() {
-              _project = v;
-              _package = null;
-              _recomputeJournal();
-            }),
+            onChanged: (v) => setState(() => _selectJournalProject(v)),
           ),
+          if (variants.length > 1) ...[
+            const SizedBox(height: 12),
+            Text(context.tr(
+                pl: 'Kilka projektów ma tę samą nazwę. Wybierz jeden.',
+                en: 'Several projects share this name. Choose one.'),
+                style: TextStyle(color: context.calcText, fontWeight: FontWeight.w700)),
+            for (final variant in variants) _journalChoice(variant),
+          ],
+          if (source != null) ...[
           const SizedBox(height: 10),
           DropdownButtonFormField<String>(
             // Inny projekt = inna lista pakietów: pole zaczyna od nowa.
-            key: ValueKey('import-package-${_project ?? ''}'),
+            key: ValueKey('import-package-${variants.length > 1 ? source.projectId ?? 'manual' : _project ?? ''}'),
             initialValue: _package ?? _kAllPackages,
             isExpanded: true,
             decoration:
@@ -1287,6 +1391,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
               style: TextStyle(fontSize: 12, color: context.calcTextMut),
             ),
           ),
+          ],
         ],
       ),
       if (_plan != null) ..._previewStage(_plan!),
@@ -1350,7 +1455,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
             _editDetails(_scan!.item.edits!),
           ].join('\n'),
         ),
-      if (_scan?.conflict == true)
+      if (_usage?.conflict == true)
         QuoteNotice(
           key: const ValueKey('import-scan-conflict'),
           adaptToDark: true,
@@ -1359,7 +1464,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
             pl: 'Wycena zawiera ten arkusz z innego źródła lub sprzed zmiany. Sprawdź pozycje i usuń poprzedni import tego arkusza, zanim dodasz nowy.',
             en: 'This sheet is already priced from another source or version. Check and remove its previous items before importing a new version.'),
         )
-      else if (_scan?.used.isNotEmpty == true)
+      else if (_usage?.used.isNotEmpty == true)
         QuoteNotice(
           key: const ValueKey('import-scan-used'),
           adaptToDark: true,
@@ -1369,9 +1474,9 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
             pl: 'Pominięto spoiny już dodane z tego arkusza.',
             en: 'Welds already added from this sheet were excluded.'),
         ),
-      if (plan.isEmpty && _scan?.conflict == true)
+      if (plan.isEmpty && _usage?.conflict == true)
         const SizedBox.shrink()
-      else if (plan.isEmpty && ((_cut?.review?.used.isNotEmpty ?? false) || _scan?.used.isNotEmpty == true))
+      else if (plan.isEmpty && ((_cut?.review?.used.isNotEmpty ?? false) || _usage?.used.isNotEmpty == true))
         Text(context.tr(pl: 'Brak nowych spoin przy tym wyborze.', en: 'No new welds for this selection.'))
       else if (plan.isEmpty)
         QuoteNotice(

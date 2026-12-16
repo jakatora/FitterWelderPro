@@ -2,9 +2,10 @@ import 'package:cut_list_app/database/iso_drawing_dao.dart';
 import 'package:cut_list_app/database/iso_scan_dao.dart';
 import 'package:cut_list_app/database/weld_quote_dao.dart';
 import 'package:cut_list_app/domain/quotes/weld_quote.dart';
-import 'package:cut_list_app/domain/quotes/quote_import.dart' show importWeldFromJournal;
+import 'package:cut_list_app/domain/quotes/quote_import.dart' show importWeldFromJournal, JournalImportFilter;
 import 'package:cut_list_app/domain/quotes/weld_geometry.dart';
 import 'package:cut_list_app/services/cut_quote_import.dart';
+import 'package:cut_list_app/services/scan_quote_import.dart';
 import 'package:cut_list_app/database/local_record_owner.dart';
 import 'package:cut_list_app/domain/iso_notebook/sketch_to_project.dart';
 import 'package:cut_list_app/services/iso_cut_progress.dart';
@@ -526,11 +527,16 @@ void main() {
     await journal.update(branch.copyWith(headerOd:'168,3'));
     final source = (await loadCutProjectsForImport()).single;
     final hash = cutQuoteRevision(source);
-    await WeldQuoteDao().save(WeldQuote(
-      id: 'qa-link',createdAt: 1,updatedAt: 1,
-      joints: [QuoteJoint(id: 'j1', kind: JointKind.pipeButt,
-        odMm: 114.3,wallMm: 6.02,cutOrigin: CutOrigin('pa',hash,['1:end']))],
-    ));
+    final quote = WeldQuote(id: 'qa-link', createdAt: 1, updatedAt: 1);
+    final pricingA = (await journal.pricingSources()).single;
+    final usage = ScanQuoteUsage.forJournal(pricingA, quote)!;
+    await WeldQuoteDao().save(quote.copyWith(joints: [
+      QuoteJoint(id: 'j1', kind: JointKind.pipeButt,
+          odMm: 114.3, wallMm: 6.02, cutOrigin: CutOrigin('pa',hash,['1:end'])),
+      QuoteJoint(id: 'j2', kind: JointKind.branch,
+          odMm: 60.3, wallMm: 3.91, headerOdMm: 168.3,
+          scanOrigin: ScanOrigin(usage.sheet, usage.revision, ['BR-21'])),
+    ]));
     await ComponentHeatDao().add(
         projectId: 'pa', segmentId: 'sa', side: TraceSide.end, heatNo: 'H-A');
     await CutMarkDao()
@@ -580,14 +586,25 @@ void main() {
     final change=(await b.history(linked.id)).singleWhere((h)=>h.field=='header_od');
     expect((change.oldValue,change.newValue),('114.3','168,3'));
     final restored = (await b.listAll()).single;
-    await b.update(restored.copyWith(headerOd:'219.1'));
+    final restoredQuote = (await WeldQuoteDao().listAll()).single;
+    final projectB = (await b.pricingSources()).single;
+    final pricingB = ScanQuoteUsage.forJournal(projectB, restoredQuote)!;
+    expect(pricingB.sheet, usage.sheet);
+    expect(pricingB.revision, usage.revision);
+    expect(pricingB.conflict, isFalse);
+    expect(pricingB.remaining(journalPricingWelds(
+        projectB, const JournalImportFilter())), isEmpty);
+    final stamp = (usage.sheet, usage.revision);
+    expect(await readScanPricingRevisions({usage.sheet}), contains(stamp));
     await scans.deleteById(imported.id);
+    expect(await readScanPricingRevisions({usage.sheet}), contains(stamp));
+    await b.update(restored.copyWith(headerOd:'219.1'));
+    expect(await readScanPricingRevisions({usage.sheet}), isNot(contains(stamp)));
     expect(await scans.forProject(copy.id, copy.scanRef!), isNull);
     expect(copy.id, isNot('pa'), reason: 'id A nie może przejąć projektu A');
     final seg = (await SegmentDao().listForProject(copy.id)).single;
     expect(seg.id, isNot('sa'));
-    final restoredQuote = (await WeldQuoteDao().listAll()).single;
-    expect(restoredQuote.joints.single.cutOrigin!.projectId,copy.id);
+    expect(restoredQuote.joints.first.cutOrigin!.projectId,copy.id);
     final restoredCut = (await loadCutProjectsForImport()).single;
     final review = CutQuoteReview(restoredCut,restoredQuote);
     expect(review.changed,isFalse);

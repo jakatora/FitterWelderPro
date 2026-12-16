@@ -110,6 +110,21 @@ class ScanNumberDraft {
 
   bool get hasEdits => _stored != null;
   String get sheet => sha256.convert(utf8.encode(_stamp)).toString();
+
+  /// A saved CUT retains the immutable scan reference even after the
+  /// original image and envelope have aged out of the scan archive.
+  static String? sheetFor(String? ref) {
+    if (ref == null) return null;
+    try {
+      if (jsonDecode(ref) case [String id, int created, String hash]
+          when id.isNotEmpty && RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
+        return sha256.convert(utf8.encode(jsonEncode([created, hash]))).toString();
+      }
+    } on FormatException {
+      return null;
+    }
+    return null;
+  }
   String get revision => sha256.convert(utf8.encode(_stored ?? '')).toString();
 
   Map<String, List<String?>> get choices {
