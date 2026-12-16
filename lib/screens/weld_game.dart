@@ -793,13 +793,50 @@ class _WeldComposerState extends State<WeldComposer> with _GameSession {
                       en: 'Use a close-up without company details, faces or visible machine settings.')),
                   const SizedBox(height: 12),
                   if (data != null)
-                    ClipRRect(
-                        borderRadius: BorderRadius.circular(16),
-                        child: Image.memory(data,
-                            fit: BoxFit.contain,
-                            height: 212,
-                            semanticLabel:
-                                tr(pl: 'Podgląd spoiny', en: 'Weld preview'))),
+                    Semantics(
+                        button: true,
+                        label: tr(pl: 'Powiększ zdjęcie', en: 'Enlarge photo'),
+                        child: InkWell(
+                            key: const Key('weld-preview'),
+                            onTap: busy
+                                ? null
+                                : () {
+                                    if (current) {
+                                      _inspectBoardPhoto(
+                                          context,
+                                          Image.memory(data,
+                                              fit: BoxFit.contain,
+                                              semanticLabel: tr(
+                                                  pl: 'Podgląd spoiny',
+                                                  en: 'Weld preview')));
+                                    }
+                                  },
+                            child: Center(
+                                child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(16),
+                                    child: Stack(
+                                        alignment: Alignment.center,
+                                        children: [
+                                          ConstrainedBox(
+                                              constraints: const BoxConstraints(
+                                                  minWidth: 72,
+                                                  minHeight: 72,
+                                                  maxHeight: 212),
+                                              child: Image.memory(data,
+                                                  fit: BoxFit.contain,
+                                                  semanticLabel: tr(
+                                                      pl: 'Podgląd spoiny',
+                                                      en: 'Weld preview'))),
+                                          const Positioned(
+                                              right: 8,
+                                              bottom: 8,
+                                              child: CircleAvatar(
+                                                  radius: 18,
+                                                  backgroundColor:
+                                                      Colors.black87,
+                                                  child: Icon(Icons.zoom_in,
+                                                      color: Colors.white)))
+                                        ]))))),
                   if (data != null) const SizedBox(height: 10),
                   Wrap(spacing: 8, runSpacing: 6, children: [
                     OutlinedButton.icon(

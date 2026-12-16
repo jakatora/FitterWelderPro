@@ -23,6 +23,7 @@ final sample = File('assets/workshop/kolnierz.jpg').readAsBytesSync();
 Future<void> seedPhoto(WidgetTester t) async {
   final key =
       NetworkImage('${BackendConfig.baseUrl}/api/fitter/chat/board/17/photo');
+  PaintingBinding.instance.imageCache.evict(key);
   final image = await t.runAsync(() async {
     final codec = await ui.instantiateImageCodec(sample);
     final frame = await codec.getNextFrame();
@@ -33,6 +34,19 @@ Future<void> seedPhoto(WidgetTester t) async {
       key,
       () =>
           OneFrameImageStreamCompleter(Future.value(ImageInfo(image: image!))));
+}
+
+void missingPhoto() {
+  final key =
+      NetworkImage('${BackendConfig.baseUrl}/api/fitter/chat/board/17/photo');
+  final cache = PaintingBinding.instance.imageCache;
+  cache.evict(key);
+  cache.putIfAbsent(
+      key,
+      () => OneFrameImageStreamCompleter(Future<ImageInfo>.delayed(
+          const Duration(milliseconds: 300),
+          () => throw StateError('offline'))),
+      onError: (_, __) {});
 }
 
 class GameFixture {
@@ -227,6 +241,82 @@ void main() {
     expect(fx.sends.last.headers['idempotency-key'],
         fx.sends.first.headers['idempotency-key']);
     expect(find.text('start'), findsOneWidget);
+  });
+  testWidgets('inspect, zoom, fit and return without submitting a guess',
+      (t) async {
+    final fx = GameFixture();
+    await fx.start(t);
+    await open(t, const WeldGameScreen());
+    await t.enterText(by('weld-amps'), '133');
+    await press(t, find.byType(Image).first);
+    final viewport = by('board-photo-view');
+    final controller =
+        t.widget<InteractiveViewer>(viewport).transformationController!;
+    await t.tap(viewport);
+    await t.pump(const Duration(milliseconds: 90));
+    await t.tap(viewport);
+    await settle(t);
+    expect(controller.value.getMaxScaleOnAxis(), closeTo(2.5, 0.001));
+    await press(t, by('board-photo-fit'));
+    expect(controller.value, Matrix4.identity());
+    for (final factor in [2, 4, 6, 6]) {
+      await press(t, by('board-photo-zoom'));
+      expect(controller.value.getMaxScaleOnAxis(), closeTo(factor, 0.001));
+    }
+    await press(t, by('board-photo-fit'));
+    expect(controller.value, Matrix4.identity());
+    await press(t, find.byType(CloseButton));
+    expect(find.text('133'), findsOneWidget);
+    expect(fx.guesses, 0);
+    expect(fx.sends, isEmpty);
+  });
+
+  testWidgets('an unpublished photo is hidden even with the preview open',
+      (t) async {
+    final fx = GameFixture();
+    await fx.start(t);
+    await open(t, WeldComposer(choosePhoto: () async => sample));
+    await press(t, by('weld-pick'));
+    await press(t, by('weld-preview'));
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+    await AccountService.instance.forgetSession();
+    await settle(t);
+    expect(find.byType(Image), findsNothing);
+    expect(find.byType(InteractiveViewer), findsNothing);
+    await press(t, find.byType(CloseButton));
+    expect(find.byType(Image), findsNothing);
+    expect(by('weld-publish'), findsNothing);
+    expect(fx.sends, isEmpty);
+  });
+
+  testWidgets('a missing picture must load before zoom or a guess is possible',
+      (t) async {
+    final fx = GameFixture();
+    await fx.start(t);
+    missingPhoto();
+    await open(t, const WeldGameScreen());
+    final retry = find.text('Wczytaj zdjęcie ponownie');
+    expect(retry, findsOneWidget);
+    expect(t.widget<FilledButton>(by('guess-17')).onPressed, isNull);
+    expect(find.bySemanticsLabel('Powiększ zdjęcie'), findsNothing);
+    await seedPhoto(t);
+    await press(t, retry);
+    expect(retry, findsNothing);
+    await press(t, find.byType(Image).first);
+    expect(by('board-photo-view'), findsOneWidget);
+    expect(fx.guesses, 0);
+  });
+
+  testWidgets('changing account hides the enlarged challenge photo', (t) async {
+    final fx = GameFixture();
+    await fx.start(t);
+    await open(t, const WeldGameScreen());
+    await press(t, find.byType(Image).first);
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+    await AccountService.instance.forgetSession();
+    await settle(t);
+    expect(find.byType(InteractiveViewer), findsNothing);
+    expect(find.byType(Image), findsNothing);
   });
   testWidgets('own challenge shows the answer and count but cannot be played',
       (t) async {

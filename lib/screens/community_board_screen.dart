@@ -1043,6 +1043,101 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
   }
 }
 
+// The preview is a separate route and can outlive the card or private draft.
+// Capture the session before navigation so the preview cannot follow a login.
+Future<void> _inspectBoardPhoto(BuildContext context, Widget photo) {
+  final session = LocalRecordSession.capture();
+  FocusScope.of(context).unfocus();
+  return Navigator.of(context).push<void>(MaterialPageRoute(
+      fullscreenDialog: true,
+      builder: (context) => ListenableBuilder(
+          listenable: session.account,
+          builder: (context, _) => session.isCurrent
+              ? _BoardPhotoPreview(photo)
+              : Scaffold(
+                  appBar: AppBar(leading: const CloseButton()),
+                  body: Center(
+                      child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(context.tr(
+                              pl: 'Konto się zmieniło. Wróć do tablicy.',
+                              en: 'Account changed. Return to the board.'))))))));
+}
+
+class _BoardPhotoPreview extends StatefulWidget {
+  const _BoardPhotoPreview(this.photo);
+  final Widget photo;
+  @override
+  State<_BoardPhotoPreview> createState() => _BoardPhotoPreviewState();
+}
+
+class _BoardPhotoPreviewState extends State<_BoardPhotoPreview> {
+  final transform = TransformationController();
+  final viewport = GlobalKey();
+  Offset point = Offset.zero;
+
+  void zoom(Offset focus, double scale) {
+    final matrix = Matrix4.identity();
+    if (scale > 1) {
+      matrix
+        ..translateByDouble(focus.dx * (1 - scale), focus.dy * (1 - scale), 0, 1)
+        ..scaleByDouble(scale, scale, 1, 1);
+    }
+    transform.value = matrix;
+  }
+
+  void enlarge() {
+    final size = viewport.currentContext?.size;
+    if (size == null) return;
+    final centre = size.center(Offset.zero);
+    final scale = transform.value.getMaxScaleOnAxis();
+    final factor = math.min(2.0, 6 / scale);
+    // Enlarge around the currently visible centre, including after panning.
+    transform.value = (Matrix4.identity()
+          ..translateByDouble(centre.dx * (1 - factor), centre.dy * (1 - factor), 0, 1)
+          ..scaleByDouble(factor, factor, 1, 1))
+        * transform.value;
+  }
+
+  @override
+  void dispose() {
+    transform.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tr = context.tr;
+    return Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(
+            leading: const CloseButton(),
+            title: Text(tr(pl: 'Zdjęcie', en: 'Photo')),
+            actions: [
+              IconButton(
+                  key: const Key('board-photo-zoom'),
+                  tooltip: tr(pl: 'Powiększ', en: 'Zoom in'),
+                  onPressed: enlarge,
+                  icon: const Icon(Icons.zoom_in)),
+              IconButton(
+                  key: const Key('board-photo-fit'),
+                  tooltip: tr(pl: 'Całe zdjęcie', en: 'Fit photo'),
+                  onPressed: () => transform.value = Matrix4.identity(),
+                  icon: const Icon(Icons.fit_screen_outlined))
+            ]),
+        body: SafeArea(
+            child: GestureDetector(
+                key: viewport,
+                onDoubleTapDown: (tap) => point = tap.localPosition,
+                onDoubleTap: () => zoom(point, transform.value.getMaxScaleOnAxis() > 1.01 ? 1 : 2.5),
+                child: InteractiveViewer(
+                    key: const Key('board-photo-view'),
+                    transformationController: transform,
+                    maxScale: 6,
+                    child: SizedBox.expand(child: widget.photo)))));
+  }
+}
+
 class _BoardPhoto extends StatelessWidget {
   const _BoardPhoto(this.id, {super.key, this.full = false, this.onReady, this.retry});
   final bool full;
@@ -1053,45 +1148,33 @@ class _BoardPhoto extends StatelessWidget {
     final tr = context.tr;
     final label = tr(pl: 'Zdjęcie we wpisie', en: 'Post photo');
     final url = '${BackendConfig.baseUrl}/api/fitter/chat/board/$id/photo';
-    Widget photo(BoxFit fit) => Image.network(url,
-        fit: fit,
+    Widget photo({bool preview = false}) => Image.network(url,
+        fit: full || preview ? BoxFit.contain : BoxFit.cover,
         semanticLabel: label,
-        frameBuilder: !full ? null : (_, child, frame, __) {
+        frameBuilder: preview ? null : (_, child, frame, __) {
           if (frame == null) return const Center(child: CircularProgressIndicator());
           if (onReady != null) {
             WidgetsBinding.instance.addPostFrameCallback((_) => onReady!());
           }
-          return child;
+          return Semantics(
+              button: true,
+              label: tr(pl: 'Powiększ zdjęcie', en: 'Enlarge photo'),
+              child: InkWell(
+                  onTap: () => _inspectBoardPhoto(context, photo(preview: true)),
+                  child: child));
         },
-        errorBuilder: (_, __, ___) => Center(child: retry == null
-            ? Text(tr(pl: 'Zdjęcie niedostępne', en: 'Photo unavailable'))
-            : TextButton.icon(onPressed: retry, icon: const Icon(Icons.refresh),
-                label: Text(tr(pl: 'Wczytaj zdjęcie ponownie', en: 'Retry photo')))));
+        errorBuilder: (_, __, ___) => Center(child: Material(
+            borderRadius: BorderRadius.circular(12),
+            child: retry == null || preview
+                ? Padding(padding: const EdgeInsets.all(8),
+                    child: Text(tr(pl: 'Zdjęcie niedostępne', en: 'Photo unavailable')))
+                : TextButton.icon(onPressed: retry, icon: const Icon(Icons.refresh),
+                    label: Text(tr(pl: 'Wczytaj zdjęcie ponownie', en: 'Retry photo'))))));
     return Padding(
         padding: const EdgeInsets.only(top: 8, bottom: 8),
         child: ClipRRect(
             borderRadius: BorderRadius.circular(14),
-            child: Semantics(
-                button: true,
-                label: tr(pl: 'Powiększ zdjęcie', en: 'Enlarge photo'),
-                child: InkWell(
-                    onTap: () => showDialog<void>(
-                        context: context,
-                        builder: (c) => Dialog(
-                                child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                  Flexible(
-                                      child: InteractiveViewer(
-                                          maxScale: 5,
-                                          child: photo(BoxFit.contain))),
-                                  TextButton(
-                                      onPressed: () => Navigator.pop(c),
-                                      child: Text(MaterialLocalizations.of(c)
-                                          .closeButtonLabel))
-                                ]))),
-                    child: AspectRatio(
-                        aspectRatio: full ? 1.45 : 1.65, child: photo(full ? BoxFit.contain : BoxFit.cover))))));
+            child: AspectRatio(aspectRatio: full ? 1.45 : 1.65, child: photo())));
   }
 }
 

@@ -1,4 +1,5 @@
 import '../widgets/field_caption.dart';
+import '../widgets/local_record_scope.dart' show LocalRecordSession;
 import '../widgets/board_draft_recovery.dart';
 import 'trade_following_screen.dart';
 import 'message_glossary_screen.dart';
