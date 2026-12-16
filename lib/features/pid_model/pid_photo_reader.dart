@@ -111,6 +111,7 @@ class PidPhotoReader extends StatefulWidget {
       this.revealOnOpen = false,
       this.turns = 0,
       this.onTurnLeft,
+      this.turnEnabled = true,
       this.work,
       required this.onNote,
       required this.onUnknown});
@@ -123,6 +124,7 @@ class PidPhotoReader extends StatefulWidget {
   final bool revealOnOpen;
   final int turns;
   final VoidCallback? onTurnLeft;
+  final bool turnEnabled;
   final ValueChanged<PidNote> onNote;
   final ValueChanged<Offset> onUnknown;
   @override
@@ -562,7 +564,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
               IconButton(
                 key: const ValueKey('pid-turn-photo'),
                 tooltip: tr('Obróć widok w lewo', 'Rotate view left'),
-                onPressed: widget.onTurnLeft,
+                onPressed: widget.turnEnabled ? widget.onTurnLeft : null,
                 icon: const Icon(Icons.rotate_90_degrees_ccw_outlined),
               ),
             if (workError)

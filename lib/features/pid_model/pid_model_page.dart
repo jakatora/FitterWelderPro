@@ -728,17 +728,22 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     }
   }
 
-  Future<void> camera() async {
-    if (busy) return;
-    setState(() => busy = true);
+  Future<void> _pickPhoto(DrawingSource source) async {
+    if (busy || !widget.session.isCurrent) return;
+    final opened = _openCount;
+    setState(() {
+      busy = true;
+      error = '';
+    });
     try {
-      final path = await DrawingPhoto.pick(
-          widget.session, DrawingTarget.pid, DrawingSource.camera);
-      if (path != null && mounted && widget.session.isCurrent) {
+      final path = await DrawingPhoto.pick(widget.session, DrawingTarget.pid, source);
+      if (path != null && mounted && widget.session.isCurrent && opened == _openCount) {
         await openFile(path);
       }
     } catch (_) {
-      if (mounted) setState(() => error = 'camera');
+      if (mounted && widget.session.isCurrent && opened == _openCount) {
+        setState(() => error = source == DrawingSource.camera ? 'camera' : 'gallery');
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -3099,6 +3104,8 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
   String _errorMessage() => switch (error) {
     'picker' => tr('Nie udało się otworzyć okna wyboru pliku. Dotknij przycisku ponownie.',
         'Could not open the file picker. Tap the button to try again.'),
+    'gallery' => tr('Nie udało się otworzyć galerii. Wybierz zdjęcie z plików lub spróbuj ponownie.',
+        'Could not open the gallery. Choose a photo from files or try again.'),
     'camera' => tr('Nie udało się otworzyć aparatu. Możesz wczytać zdjęcie z pliku.',
         'Could not open the camera. You can open a photo from a file.'),
     'store' => tr('Nie udało się zapisać lub otworzyć projektu.', 'Could not save or open the project.'),
@@ -3123,20 +3130,49 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
             project?.origin == 'dexpi'
         ? 0
         : traces.where((p) => PidSheetArrows.region(p, d) != null).length;
+    final photoStyle = OutlinedButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        minimumSize: const Size(0, 48));
     final fileButton = FilledButton.icon(
+        style: DrawingPhoto.mobile
+            ? FilledButton.styleFrom(minimumSize: const Size(0, 48))
+            : null,
         onPressed: busy ? null : open,
         icon: const Icon(Icons.folder_open),
         label: Text(d == null
             ? tr('Wczytaj rysunek', 'Open drawing')
             : tr('Zmień rysunek', 'Change drawing')));
-    final upload = Wrap(spacing: 8, runSpacing: 6, children: [
+    final sources = [
       fileButton,
-      if (DrawingPhoto.mobile)
+      if (DrawingPhoto.mobile) ...[
         OutlinedButton.icon(
-            onPressed: busy ? null : camera,
+            key: const Key('pid-gallery'),
+            style: photoStyle,
+            onPressed: busy ? null : () => _pickPhoto(DrawingSource.gallery),
+            icon: const Icon(Icons.photo_library_outlined),
+            label: Text(tr('Galeria', 'Gallery'))),
+        OutlinedButton.icon(
+            style: photoStyle,
+            onPressed: busy ? null : () => _pickPhoto(DrawingSource.camera),
             icon: const Icon(Icons.photo_camera_outlined),
             label: Text(tr('Zrób zdjęcie', 'Take photo')))
-    ]);
+      ]
+    ];
+    final upload = d == null && DrawingPhoto.mobile
+        ? LayoutBuilder(builder: (_, box) {
+            final largeText = MediaQuery.textScalerOf(context).scale(14) > 17;
+            final stacked = box.maxWidth < (largeText ? 440 : 300);
+            final split = box.maxWidth < (largeText ? 670 : 500);
+            return Wrap(spacing: 8, runSpacing: 6, children: [
+              for (var i = 0; i < sources.length; i++)
+                SizedBox(
+                  width: stacked || (i == 0 && split) ? box.maxWidth
+                      : split ? (box.maxWidth - 8) / 2 : null,
+                  child: sources[i],
+                ),
+            ]);
+          })
+        : Wrap(spacing: 8, runSpacing: 6, children: sources);
     final duplicateCodes = pidDuplicateCodes(context, recent);
     final activeCode = duplicateCodes[project?.id];
     final saved = recent.isEmpty ? null : ExpansionTile(
@@ -3251,11 +3287,17 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                         tooltip: tr('Zmień rysunek', 'Change drawing'),
                                         icon: const Icon(Icons.folder_open),
                                         onPressed: busy ? null : open),
-                                      if (DrawingPhoto.mobile)
+                                      if (DrawingPhoto.mobile) ...[
+                                        IconButton(
+                                          key: const Key('pid-gallery'),
+                                          tooltip: tr('Galeria', 'Gallery'),
+                                          icon: const Icon(Icons.photo_library_outlined),
+                                          onPressed: busy ? null : () => _pickPhoto(DrawingSource.gallery)),
                                         IconButton(
                                           tooltip: tr('Zrób zdjęcie', 'Take photo'),
                                           icon: const Icon(Icons.photo_camera_outlined),
-                                          onPressed: busy ? null : camera),
+                                          onPressed: busy ? null : () => _pickPhoto(DrawingSource.camera)),
+                                      ],
                                     ],
                                   ]),
                                   if (activeCode != null)
@@ -3282,7 +3324,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                   if (project case final p? when p.retainedArrows > 0)
                                     _retainedDirections(p),
                                   PidPhotoReader(key: ValueKey(('photo-reader',project?.id)),drawing:d,notes:project?.notes??const [],parts:traces,onPart:inspectPart,
-                                      turns: turns, onTurnLeft: _turnLeft,
+                                      turns: turns, onTurnLeft: _turnLeft, turnEnabled: !busy && !_turning,
                                       revealOnOpen: pendingArrows == 0 && (project?.retainedArrows ?? 0) == 0 && error.isEmpty,
                                       work:projectOwner == null || project == null ? null :
                                           PidWorkLog.forProject(project!, projectOwner!),

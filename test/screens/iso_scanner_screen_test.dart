@@ -190,8 +190,7 @@ void main() {
       await tester.runAsync(() async {
         dir = await Directory.systemTemp.createTemp('fwp-double-scan-');
         final photo = File('${dir.path}/drawing.png');
-        await photo.writeAsBytes(base64Decode(
-            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='));
+        await File('test/fixtures/pid_monochrome.png').copy(photo.path);
         await IsoScanDao().insert(IsoScanRecord(
             id: 'double',
             name: 'Dwuklik',
@@ -208,6 +207,19 @@ void main() {
       await tester.ensureVisible(find.text('Dwuklik'));
       await tester.tap(find.text('Dwuklik'));
       await settle(tester);
+      // Opening the archive now waits for the real file and its decoder.
+      bool ready() =>
+          tester
+              .widget<IconButton>(find.byWidgetPredicate(
+                  (w) => w is IconButton && w.tooltip == 'Analizuj AI'))
+              .onPressed !=
+          null;
+      for (var n = 0; n < 100 && !ready(); n++) {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      expect(ready(), isTrue);
       SharedPreferences.setMockInitialValues({});
       final disk = _DelayedScanPrefs();
       if (exhausted) {
@@ -222,8 +234,11 @@ void main() {
       final scan = find.byTooltip('Analizuj AI');
       await tester.tap(scan);
       await tester.tap(scan);
-      await disk.entered.future;
+      for (var n = 0; n < 100 && !disk.entered.isCompleted; n++) {
+        await tester.pump(const Duration(milliseconds: 10));
+      }
       disk.release.complete();
+      expect(disk.entered.isCompleted, isTrue);
       await settle(tester);
       expect(
           find.byType(AlertDialog), exhausted ? findsNothing : findsOneWidget);
@@ -409,7 +424,8 @@ void main() {
     expect(find.textContaining('Pozostało dziś'), findsOneWidget);
   });
   for (final hygienic in [false, true]) {
-    testWidgets('archiwum pozwala sprawdzić braki lokalnie, BPE=$hygienic', (tester) async {
+    testWidgets('archiwum pozwala sprawdzić braki lokalnie, BPE=$hygienic',
+        (tester) async {
       tester.view.physicalSize = const Size(360, 800);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -423,7 +439,10 @@ void main() {
       ];
       result['uncertainty'] = ['Nieczytelny numer linii'];
       await tester.runAsync(() => IsoScanDao().insert(IsoScanRecord(
-          id: 'local', name: 'ISO 01', envelopeJson: jsonEncode(env), createdAt: 12345)));
+          id: 'local',
+          name: 'ISO 01',
+          envelopeJson: jsonEncode(env),
+          createdAt: 12345)));
       await tester.pumpWidget(app(const IsoScannerScreen()));
       await settle(tester);
       await tester.ensureVisible(find.text('ISO 01'));
@@ -434,9 +453,11 @@ void main() {
       await tester.tap(details);
       await settle(tester);
       expect(find.text('E1 · Kolano DN100 90° LR'), findsOneWidget);
-      expect(find.text('Oś do czoła · 152 mm'), hygienic ? findsNothing : findsOneWidget);
+      expect(find.text('Oś do czoła · 152 mm'),
+          hygienic ? findsNothing : findsOneWidget);
       expect(find.textContaining('64 mm'), findsNothing);
-      expect(find.text('Sprawdź wymiar w dokumentacji elementu.'), findsNWidgets(hygienic ? 0 : 1));
+      expect(find.text('Sprawdź wymiar w dokumentacji elementu.'),
+          findsNWidgets(hygienic ? 0 : 1));
       expect(find.text('Nieczytelny numer linii'), findsOneWidget);
       await tester.tap(find.byTooltip('Zamknij').last);
       await settle(tester);
@@ -499,7 +520,9 @@ void main() {
     await settle(tester);
     await tester.scrollUntilVisible(find.byKey(const ValueKey('scan-1')), 400,
         scrollable: find.byType(Scrollable).first);
-    await Scrollable.ensureVisible(tester.element(find.byKey(const ValueKey('scan-1'))), alignment: .5);
+    await Scrollable.ensureVisible(
+        tester.element(find.byKey(const ValueKey('scan-1'))),
+        alignment: .5);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('scan-1')).hitTestable(), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('scan-1')));

@@ -6,6 +6,8 @@ import 'dart:convert';
 import 'dart:async';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:cut_list_app/services/scan_consent.dart';
+import 'package:cut_list_app/services/heat_photo_storage.dart';
+import 'package:cut_list_app/widgets/iso_reference_photo.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -191,6 +193,69 @@ void main() {
       return file.path;
     }
 
+    test(
+        'preview, mock upload and archive share bytes after a gallery replacement',
+        () async {
+      final path = await writePng('drawing.png');
+      final wanted = await File(path).readAsBytes();
+      final photo = await IsoReferencePhoto.read(path);
+      expect(() => photo.bytes[0] = 0, throwsUnsupportedError);
+      await File(path).writeAsBytes(img.encodePng(_canvas(7, 9)));
+      debugHeatPhotosDirectoryOverride = Directory('${dir.path}/archive');
+      addTearDown(() => debugHeatPhotosDirectoryOverride = null);
+      await http.runWithClient(
+        () => scanIsoSnapshot(photo.bytes, stillCurrent: () => true),
+        () => MockClient((request) async {
+          requests.add(request);
+          return http.Response(jsonEncode({'result': {}, 'tookMs': 1}), 200);
+        }),
+      );
+      final payload = jsonDecode(requests.single.body);
+      expect(base64Decode(payload['image_base64'] as String), wanted);
+      expect(await File(await photo.saveCopy()).readAsBytes(), wanted);
+      expect(await File(path).readAsBytes(), isNot(wanted));
+    });
+
+    for (final step in ['decode', 'identity']) {
+      test('session change during $step refuses the snapshot without transport',
+          () async {
+        var current = true;
+        final disk = _DelayedScanIdentity();
+        if (step == 'identity') {
+          SharedPreferences.setMockInitialValues({});
+          SharedPreferencesStorePlatform.instance = disk;
+          PremiumService.instance.resetForTest();
+        }
+        final pending = http.runWithClient(
+          () => scanIsoSnapshot(
+              step == 'identity'
+                  ? img.encodePng(_canvas(16, 12))
+                  : _heicHeader(),
+              stillCurrent: () => current,
+              platformDecoder: (_, __) async {
+                current = false;
+                return (rgba: Uint8List(12 * 8 * 4), width: 12, height: 8);
+              }),
+          () => MockClient((r) async {
+            requests.add(r);
+            return http.Response('{}', 500);
+          }),
+        );
+        final denied = expectLater(
+            pending,
+            throwsA(isA<IsoScannerAiException>()
+                .having((e) => e.code, 'code', 'SCAN_SESSION_CHANGED')
+                .having((e) => e.reachedModel, 'reachedModel', isFalse)));
+        if (step == 'identity') {
+          await disk.entered.future;
+          current = false;
+          disk.release.complete();
+        }
+        await denied;
+        expect(requests, isEmpty);
+      });
+    }
+
     test('brak zgody blokuje upload; ponowna zgoda pozwala wysłać', () async {
       final path = await writePng('drawing.png');
       final response =
@@ -356,7 +421,8 @@ void main() {
       await expectLater(
         scan(
           path,
-          jsonError(429, 'API_RATE_LIMITED', 'Za dużo skanów — spróbuj za minutę.',
+          jsonError(
+              429, 'API_RATE_LIMITED', 'Za dużo skanów — spróbuj za minutę.',
               headers: {'retry-after': '40'}),
         ),
         throwsA(isA<IsoScannerAiException>()

@@ -27,7 +27,6 @@ import '../utils/decimal_input_text.dart';
 import '../utils/decimal_parse.dart';
 import '../widgets/premium_gate.dart';
 import '../widgets/scan_consent_gate.dart';
-import '../widgets/scan_photo_comparison.dart' show scanDrawingImage;
 import 'scan_review_screen.dart';
 import 'iso_scan_archive.dart';
 
@@ -179,6 +178,12 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
   bool _renaming = false;
   bool get _readingSaved => _stored != null;
   String? _imagePath;
+  IsoReferencePhoto? _preview;
+  void _replacePreview(IsoReferencePhoto? next) {
+    final old = _preview;
+    _preview = next;
+    if (old != null && !identical(old, next)) unawaited(old.preview.evict());
+  }
   final _projectName = TextEditingController();
   final _pageScroll = ScrollController(keepScrollOffset: false);
 
@@ -233,18 +238,20 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
   /// Stores a finished reading (envelope + a copy of the photo in the
   /// backed-up photo folder) so it survives the app being killed and can be
   /// reopened without spending another scan.
-  Future<void> _persistScan(AiScanResult result, String? photoPath) async {
+  Future<void> _persistScan(AiScanResult result, IsoReferencePhoto photo) async {
     final envelope = result.envelope;
-    if (envelope == null) return;
+    if (envelope == null || !mounted || !widget.session.isCurrent) return;
     String? kept;
-    if (photoPath != null) {
-      try {
-        kept = await persistPickedHeatPhoto(photoPath, independentCopy: true);
-      } catch (e) {
-        debugPrint('ISO scanner: keeping the photo failed: $e');
-      }
+    try {
+      kept = await photo.saveCopy();
+    } catch (e) {
+      debugPrint('ISO scanner: keeping the photo failed: ${e.runtimeType}');
     }
     try {
+      if (!mounted || !widget.session.isCurrent) {
+        if (kept != null) await deleteUnusedHeatPhoto(kept);
+        return;
+      }
       final name = _projectName.text.trim();
       final id = const Uuid().v4();
       final row = IsoScanRecord(
@@ -269,7 +276,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
 
   /// Puts a stored reading back on screen — no network, no budget.
   Future<void> _reopenScan(IsoScanRecord r) async {
-    if (_aiBusy || !widget.session.isCurrent) return;
+    if (_aiBusy || _restoring || !widget.session.isCurrent) return;
     final env = r.envelope;
     late final AiScanResult scan;
     try {
@@ -282,11 +289,25 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
       return;
     }
     if (_isDirty && !await _confirmDiscard(replacing: true)) return;
-    if (!mounted || !widget.session.isCurrent || _aiBusy) return;
+    if (!mounted || !widget.session.isCurrent || _aiBusy || _restoring) return;
     final photo = r.imagePath;
+    IsoReferencePhoto? preview;
+    if (photo != null) {
+      setState(() => _restoring = true);
+      try {
+        preview = await IsoReferencePhoto.read(photo);
+      } catch (_) {
+        // Keep the paid reading and offer the existing photo recovery flow.
+      } finally {
+        if (mounted) setState(() => _restoring = false);
+      }
+    }
+    if (!mounted || !widget.session.isCurrent || _aiBusy) return;
     setState(() {
       _lastScan = scan;
-      _imagePath = (photo != null && File(photo).existsSync()) ? photo : null;
+      _replacePreview(preview);
+      if (_pageScroll.hasClients) _pageScroll.jumpTo(0);
+      _imagePath = preview != null ? photo : null;
       _aiStatus = null;
       final storedName = (r.name ?? '').trim();
       _projectName.text = _lineName(storedName.isEmpty ? scan.titleBlock.lineNumber : storedName);
@@ -349,6 +370,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
 
   @override
   void dispose() {
+    _replacePreview(null);
     _projectName.dispose();
     _pageScroll.dispose();
     _viewer.dispose();
@@ -398,6 +420,8 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
       setState(() {
         final row = IsoScanRecord.fromRow({...stored.row.toRow(), 'image_path': copy});
         _stored = (row: row, name: _stored!.name);
+        _replacePreview(photo);
+        candidate = null;
         _imagePath = copy;
         if (_pageScroll.hasClients) _pageScroll.jumpTo(0);
         _viewer.value = Matrix4.identity();
@@ -416,7 +440,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
       }
     } finally {
       if (pending != null) await deleteUnusedHeatPhoto(pending);
-      if (candidate != null) await candidate.preview.evict();
+      await candidate?.preview.evict();
       if (mounted) setState(() => _restoring = false);
     }
   }
@@ -446,7 +470,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
         }
       }
       if (_lastScan != initialScan || _imagePath != initialImage) return;
-      if (!mounted || !widget.session.isCurrent || path == null || path == _imagePath) return;
+      if (!mounted || !widget.session.isCurrent || path == null) return;
 
       // P1-02: validate picked image before any AI call. Cloud-stub photos,
       // zero-byte temp files and 12 MP HDR shots burn Claude Vision tokens
@@ -504,8 +528,9 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
       // A damaged replacement must not cost the fitter the current reading.
       bool current() => mounted && widget.session.isCurrent && !_aiBusy &&
           !_restoring && identical(initialScan, _lastScan) && initialImage == _imagePath;
+      final IsoReferencePhoto photo;
       try {
-        await IsoReferencePhoto.read(path);
+        photo = await IsoReferencePhoto.read(path);
       } catch (error) {
         if (!current()) return;
         _toast(error is FormatException && error.message == 'size'
@@ -515,6 +540,9 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
         return;
       }
       if (!current()) return;
+      // A gallery provider can reuse a temporary filename for a different
+      // image. Only skip the duplicate when the actual photo matches too.
+      if (path == initialImage && _preview?.sameBytes(photo) == true) return;
       if ((_lastScan != null || _imagePath != null) &&
           _isDirty && !await _confirmDiscard(replacing: true)) {
         return;
@@ -523,6 +551,8 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
       setState(() {
         if (_lastScan != null) _projectName.clear();
         _viewer.value = Matrix4.identity();
+        _replacePreview(photo);
+        if (_pageScroll.hasClients) _pageScroll.jumpTo(0);
         _imagePath = path;
         _aiStatus = null;
         _stored = null;
@@ -551,9 +581,10 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
 
   // ── AI analysis ─────────────────────────────────────────────────────────
   Future<void> _runAiAnalysis() async {
-    if (_aiBusy) return;
-    final path = _imagePath;
-    if (path == null) return;
+    if (_aiBusy || _restoring || _choosingPhoto || !widget.session.isCurrent) return;
+    final photo = _preview;
+    if (photo == null) return;
+    bool current() => mounted && widget.session.isCurrent && identical(_preview, photo);
 
     // Reserve the operation before the first await: budget/consent may be slow.
     setState(() {
@@ -586,8 +617,8 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
 
       // The photo leaves the phone for our server and Anthropic — ask once
       // (and again after the rules change) before the first upload.
-      if (!await ensureScanConsent(context)) return;
-      if (!mounted) return;
+      if (!current() || !await ensureScanConsent(context)) return;
+      if (!current()) return;
       readyToUpload = true;
     } finally {
       if (!readyToUpload && mounted) {
@@ -625,14 +656,14 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
 
     try {
       // ~30-60s round trip on Sonnet. Don't block UI; user sees the spinner.
-      final result = await scanIsoImage(path);
+      final result = await scanIsoSnapshot(photo.bytes, stillCurrent: current);
 
       // The model ran, so the call was billed whatever the drawing turned
       // out to be — book it against today's budget before anything else.
       await _ScanBudget.record();
       unawaited(_refreshBudget());
 
-      if (!mounted) return;
+      if (!current()) return;
 
       if (result.isError) {
         setState(() {
@@ -650,7 +681,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
       _applyAiResult(result);
       // The reading was paid for: keep it (and the photo) on the phone
       // before anything else can throw it away.
-      await _persistScan(result, path);
+      await _persistScan(result, photo);
       if (!mounted) return;
 
       if (_readingSaved) await Haptic.saved();
@@ -666,6 +697,9 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
       if (!_readingSaved) {
         _toast(_tr('Odczyt jest dostępny na ekranie, ale nie udało się go zapisać w historii.',
             'The reading is on screen but could not be saved to history.'));
+      } else if (_stored?.row.imagePath == null) {
+        _toast(_tr('Zapisano odczyt bez zdjęcia. Aby porównać wymiary, przywróć zdjęcie z archiwum.',
+            'Reading saved without a photo. Restore the photo from history to compare dimensions.'));
       }
       // If there are uncertainties or missing inputs, prompt the user.
       if (result.needsUserInput.isNotEmpty || result.uncertainty.isNotEmpty) {
@@ -1051,7 +1085,8 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
         builder: (_) => ScanReviewScreen(
           scan: scan,
           suggestedName: name.isEmpty ? null : name,
-          imagePath: _imagePath,
+          // Never compare a completed reading with a recycled gallery path.
+          imagePath: _stored?.row.imagePath == _imagePath ? _imagePath : null,
           scanRef: _stored?.row.projectRef,
         ),
       ),
@@ -1216,12 +1251,12 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                   leading: Icon(Icons.history, color: Theme.of(context).colorScheme.primary),
                   title: Text(r.title(context)),
                   subtitle: Text([r.details(context), r.date].where((s) => s.isNotEmpty).join(' · ')),
-                  onTap: _aiBusy ? null : () => _reopenScan(r.record),
+                  onTap: _aiBusy || _restoring ? null : () => _reopenScan(r.record),
                 ),
               ),
             if (_savedScans.length > 3)
               TextButton.icon(
-                onPressed: _aiBusy ? null : _pickSavedScan,
+                onPressed: _aiBusy || _restoring ? null : _pickSavedScan,
                 icon: const Icon(Icons.history),
                 label: Text(_tr('Wszystkie skany (${_savedScans.length})',
                     'All scans (${_savedScans.length})')),
@@ -1309,7 +1344,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                   : const Icon(Icons.auto_awesome),
               tooltip: _tr('Analizuj AI', 'Analyse with AI'),
               onPressed:
-                  (_imagePath == null || _aiBusy) ? null : _runAiAnalysis,
+                  (_preview == null || _aiBusy || _restoring) ? null : _runAiAnalysis,
             ),
             // The way out that ends in a cut list instead of a clipboard.
             // Only live once a scan actually came back — a hand-typed segment
@@ -1324,7 +1359,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
             IconButton(
               icon: const Icon(Icons.history),
               tooltip: _tr('Zapisane skany', 'Stored scans'),
-              onPressed: _aiBusy ? null : _pickSavedScan,
+              onPressed: _aiBusy || _restoring ? null : _pickSavedScan,
             ),
           ],
         ),
@@ -1374,7 +1409,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                                         ),
                                       )
                                     : _ImageViewer(
-                                        path: _imagePath!,
+                                        image: _preview!.preview,
                                         viewer: _viewer,
                                         onChange: _pickImage,
                                         onRestore: _readingSaved ? _restorePhoto : null,
@@ -1544,14 +1579,14 @@ class _PickEmpty extends StatelessWidget {
 // ── Image viewer with zoom/pan ───────────────────────────────────────────────
 
 class _ImageViewer extends StatelessWidget {
-  final String path;
+  final ImageProvider image;
   final TransformationController viewer;
   final VoidCallback onChange;
   final VoidCallback? onRestore;
   final VoidCallback onResetZoom;
   final String Function(String, String) tr;
   const _ImageViewer({
-    required this.path,
+    required this.image,
     required this.viewer,
     required this.onChange,
     required this.onRestore,
@@ -1570,7 +1605,7 @@ class _ImageViewer extends StatelessWidget {
             maxScale: 8.0,
             child: Center(
               child: Image(
-                image: scanDrawingImage(File(path)),
+                image: image,
                 fit: BoxFit.contain,
                 semanticLabel: tr('Zdjęcie izometryku', 'Isometric drawing photo'),
                 errorBuilder: (context, error, stack) => SingleChildScrollView(

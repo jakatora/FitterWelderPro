@@ -335,7 +335,8 @@ void main() {
     await hit(t, keyOf('scan-save-dimension'));
     // The project action stays disabled until the cut draft is durable.
     await settleReference(t);
-    final save = find.ancestor(of: find.text('Zapisz projekt'),
+    final save = find.ancestor(
+        of: find.text('Zapisz projekt'),
         matching: find.byWidgetPredicate((w) => w is FilledButton));
     expect(t.widget<FilledButton>(save).onPressed, isNotNull);
     expect(find.text('CUT 1220.0 mm'), findsOneWidget);
@@ -430,6 +431,14 @@ void main() {
     await asyncHit(t, keyOf('iso-link-photo'));
     expect(
         (await t.runAsync(() => IsoScanDao().latest()))!.imagePath, file.path);
+    // Cleanup runs after the stale write and the archive refresh.
+    for (var n = 0;
+        n < 100 && debugHeatPhotosDirectoryOverride!.listSync().isNotEmpty;
+        n++) {
+      await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pump(const Duration(milliseconds: 60));
+    }
     expect(debugHeatPhotosDirectoryOverride!.listSync(), isEmpty);
     expect(file.existsSync(), isTrue);
   });

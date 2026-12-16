@@ -29,6 +29,7 @@ import '../i18n/app_language.dart';
 import '../utils/decimal_parse.dart';
 import 'premium_service.dart';
 import 'scan_consent.dart';
+import 'account_service.dart';
 
 // Skaner celuje w BackendConfig.scannerBaseUrl — od 2026-09-25 ten sam
 // dedykowany backend co reszta apki (wymaga wdrożonej wersji z 2026-09-24,
@@ -1309,6 +1310,8 @@ Future<AiScanResult> scanIsoImage(
   PlatformImageDecoder? platformDecoder,
   DateTime Function() clock = DateTime.now,
 }) async {
+  final account = AccountService.instance;
+  final revision = account.sessionRevision;
   await ScanConsent.load();
   _requireScanConsent();
   final file = File(imagePath);
@@ -1316,14 +1319,44 @@ Future<AiScanResult> scanIsoImage(
     throw IsoScannerAiException('Plik nie istnieje: $imagePath');
   }
   final bytes = await file.readAsBytes();
+  return scanIsoSnapshot(bytes,
+      timeout: timeout,
+      platformDecoder: platformDecoder,
+      clock: clock,
+      stillCurrent: () => identical(account, AccountService.instance) &&
+          account.sessionRevision == revision);
+}
+
+/// Upload the exact approved selection, even if Android has recycled its path.
+/// Consent and the caller’s session can change during conversion or device I/O.
+Future<AiScanResult> scanIsoSnapshot(
+  Uint8List bytes, {
+  required bool Function() stillCurrent,
+  Duration timeout = const Duration(seconds: 150),
+  PlatformImageDecoder? platformDecoder,
+  DateTime Function() clock = DateTime.now,
+}) async {
+  void checkPermission() {
+    _requireScanConsent();
+    if (!stillCurrent()) {
+      throw IsoScannerAiException(
+        _tr('Zmieniono konto. Nie wysłano zdjęcia.',
+            'Account changed. No photo sent.'),
+        code: 'SCAN_SESSION_CHANGED',
+      );
+    }
+  }
+  await ScanConsent.load();
+  checkPermission();
   final prepared =
       await prepareScanImage(bytes, platformDecoder: platformDecoder);
+  checkPermission();
 
   // X-Device-Id + X-Install-Secret: nowy backend (TOFU) wiąże sekret z
   // device_id; backend PrzetargAI nieznane nagłówki ignoruje.
   final identity = await PremiumService.instance.authHeaders();
   final deviceId = PremiumService.instance.deviceId;
-  _requireScanConsent();
+  checkPermission();
   final uri = Uri.parse('$kIsoAiBase${BackendConfig.scanIso}');
   final resp = await http
       .post(

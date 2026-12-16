@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:async';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:cut_list_app/widgets/drawing_photo.dart';
 import 'package:cut_list_app/services/account_service.dart';
 import 'package:cut_list_app/widgets/local_record_scope.dart';
@@ -109,6 +110,7 @@ void main() {
   });
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
     picker = WorkshopPicker();
     DrawingPhoto.debugPicker = picker;
   });
@@ -195,6 +197,55 @@ void main() {
     });
   }
 
+  testWidgets(
+      'ISO gallery preview keeps original bytes after the source changes',
+      (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(320, 600);
+    addTearDown(t.view.reset);
+    final path = sample.copySync('${temp.path}/temporary.png');
+    picker.path = path.path;
+    await t.pumpWidget(app());
+    await settleStorage(t);
+    await hit(t, find.text('Wybierz zdjęcie'));
+    await t.tap(keyOf('drawing-source-gallery'));
+    await until(t, () => find.text('Zmień zdjęcie').evaluate().isNotEmpty);
+    path.writeAsBytesSync(List.filled(2048, 42));
+    final preview = t
+        .widgetList<Image>(find.byType(Image))
+        .singleWhere((i) => i.semanticLabel == 'Zdjęcie izometryku')
+        .image as ResizeImage;
+    expect(t.getTopLeft(find.byType(Image).first).dy, greaterThanOrEqualTo(0));
+    expect(preview.imageProvider, isA<MemoryImage>());
+    expect(
+        (preview.imageProvider as MemoryImage).bytes, sample.readAsBytesSync());
+    await settleStorage(t);
+    await hit(t, find.text('Zmień zdjęcie'));
+    await t.tap(keyOf('drawing-source-gallery'));
+    await until(
+        t,
+        () => find
+            .textContaining('Nie można odczytać zdjęcia')
+            .evaluate()
+            .isNotEmpty);
+    expect(find.text('Zastąpić bieżący odczyt?'), findsNothing);
+    path.writeAsBytesSync(
+        File('assets/workshop/kolnierz.jpg').readAsBytesSync());
+    await hit(t, find.text('Zmień zdjęcie'));
+    await t.tap(keyOf('drawing-source-gallery'));
+    await until(
+        t, () => find.text('Zastąpić bieżący odczyt?').evaluate().isNotEmpty);
+    await hit(t, find.text('Wróć'));
+    final unchanged = t
+        .widgetList<Image>(find.byType(Image))
+        .singleWhere((i) => i.semanticLabel == 'Zdjęcie izometryku')
+        .image;
+    expect(unchanged, preview);
+    await t
+        .runAsync(() async => expect(await IsoScanDao().listRecent(), isEmpty));
+    await settleStorage(t);
+  });
+
   testWidgets('ISO requires a local preview decision and no automatic analysis',
       (t) async {
     imageSlot(DrawingTarget.isoScan);
@@ -250,6 +301,51 @@ void main() {
     await t.ensureVisible(saved);
     await t.tap(saved);
     await until(t, () => find.byType(PidPhotoReader).evaluate().isNotEmpty);
+    await settleStorage(t);
+  });
+
+  testWidgets(
+      'PID gallery opens the same sheet with saved rotation, cancellation keeps it',
+      (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(390, 844);
+    addTearDown(t.view.reset);
+    final id = sha256.convert(sample.readAsBytesSync()).toString();
+    await t.pumpWidget(app(pid: true));
+    await settleStorage(t);
+    await t.tap(keyOf('pid-gallery'));
+    await t.pump();
+    await until(t, () => find.byType(PidPhotoReader).evaluate().isNotEmpty,
+        retries: 950);
+    expect(picker.source, ImageSource.gallery);
+    expect(picker.metadata, isFalse);
+    expect(picker.destination, ['guest', 'drawing', 'pid']);
+    expect(
+        (await SharedPreferences.getInstance()).containsKey(marker), isFalse);
+    await until(t,
+        () => t.widget<IconButton>(keyOf('pid-turn-photo')).onPressed != null);
+    await t.tap(keyOf('pid-turn-photo'));
+    await t.pump();
+    await until(t,
+        () => t.widget<PidPhotoReader>(find.byType(PidPhotoReader)).turns == 3);
+    await settleStorage(t);
+    picker.path = null;
+    await t.tap(keyOf('pid-gallery'));
+    await t.pump();
+    await settleStorage(t);
+    expect(t.widget<PidPhotoReader>(find.byType(PidPhotoReader)).turns, 3);
+    picker.path = sample.path;
+    await t.tap(keyOf('pid-gallery'));
+    await t.pump();
+    await until(
+        t, () => t.widget<IconButton>(keyOf('pid-gallery')).onPressed != null,
+        retries: 950);
+    expect(t.widget<PidPhotoReader>(find.byType(PidPhotoReader)).turns, 3);
+    await settleStorage(t);
+    await t.runAsync(() async {
+      expect((await PidStore.recent()).single['id'], id);
+      expect((await PidStore.get(id))!.viewTurns, 3);
+    });
     await settleStorage(t);
   });
 
@@ -362,6 +458,56 @@ void main() {
         (await SharedPreferences.getInstance()).containsKey(marker), isFalse);
     await settleStorage(t);
   });
+
+  for (final target in DrawingTarget.values) {
+    for (final recovering in [true, false]) {
+      testWidgets(
+          '${target.name} ignores late ${recovering ? "recovery" : "gallery"} after account switch',
+          (t) async {
+        final old = AccountService.instance;
+        final client = MockClient((_) async =>
+            http.Response('{"account":{"id":"b"},"token":"fixture"}', 200));
+        final account = AccountService.forTesting(client);
+        AccountService.instance = account;
+        addTearDown(() {
+          AccountService.instance = old;
+          account.dispose();
+          client.close();
+        });
+        await t.runAsync(account.load);
+        if (recovering) imageSlot(target);
+        picker.release = Completer<void>();
+        await t.pumpWidget(app(pid: target == DrawingTarget.pid));
+        if (recovering) {
+          await until(t, () => picker.recovered == 1);
+        } else {
+          await settleStorage(t);
+          if (target == DrawingTarget.pid) {
+            await t.tap(keyOf('pid-gallery'));
+            await t.pump();
+          } else {
+            await hit(t, find.text('Wybierz zdjęcie'));
+            await t.tap(keyOf('drawing-source-gallery'));
+          }
+          await until(t, () => picker.source == ImageSource.gallery);
+        }
+        await t.runAsync(() => account.signIn('fixture', 'fixture'));
+        picker.release!.complete();
+        await settleStorage(t);
+        expect(keyOf('drawing-recovery'), findsNothing);
+        expect(find.byType(PidPhotoReader), findsNothing);
+        expect(find.text('Zmień zdjęcie'), findsNothing);
+        expect(find.textContaining('Konto zmieniło się'), findsOneWidget);
+        expect((await SharedPreferences.getInstance()).containsKey(marker),
+            isFalse);
+        await t.runAsync(() async {
+          expect(await IsoScanDao().listRecent(), isEmpty);
+          expect(await PidStore.recent(), isEmpty);
+          await (await PidStore.db()).close();
+        });
+      });
+    }
+  }
 
   testWidgets('switching account closes the recovered drawing before approval',
       (t) async {

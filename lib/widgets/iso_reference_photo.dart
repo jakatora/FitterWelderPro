@@ -15,6 +15,15 @@ import 'scan_photo_comparison.dart';
 class IsoReferencePhoto {
   IsoReferencePhoto._(this._bytes, this._extension);
   final Uint8List _bytes;
+  // The viewer, request and archived file must describe the same selection.
+  Uint8List get bytes => _bytes.asUnmodifiableView();
+  bool sameBytes(IsoReferencePhoto other) {
+    if (_bytes.length != other._bytes.length) return false;
+    for (var i = 0; i < _bytes.length; i++) {
+      if (_bytes[i] != other._bytes[i]) return false;
+    }
+    return true;
+  }
   final String _extension;
   static const maxBytes = 25 * 1024 * 1024;
   late final ImageProvider preview = ResizeImage(MemoryImage(_bytes),
