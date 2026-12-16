@@ -11,7 +11,7 @@ class PrintedRule {
   int get length => to - from;
 }
 
-List<PrintedRule> printedRules(Uint8List gray, int w, int h, bool upright,{int? minimumLength, int limit=420}) {
+List<PrintedRule> printedRules(Uint8List gray, int w, int h, bool upright,{int? minimumLength, int limit=420, int bridgeGap=0}) {
   final along = upright ? h : w, across = upright ? w : h;
   final mask = Uint8List(along * across);
   for (var i = 0; i < along; i++) {
@@ -31,10 +31,26 @@ List<PrintedRule> printedRules(Uint8List gray, int w, int h, bool upright,{int? 
     final shift = [for (var i = 0; i < along; i += 2) (slope * i).round()];
     for (var intercept = -shift.last.abs(); intercept < across + shift.last.abs(); intercept++) {
       int first = -1, last = -1, count = 0;
+      int previousStart = -1, previousEnd = -1, previousHits = 0;
       void finish() {
-        if (last-first >= minimum && count * 2 >= (last-first) * .83) {
+        final length = last - first;
+        if (length >= minimum && count * 2 >= length * .83) {
           raw.add(PrintedRule(first,last,intercept,slope));
         }
+        // Only the legend opts into this additional candidate. Both pieces
+        // must independently support the same tangent across a short tear.
+        // Keep the original runs too, so weak continuations cannot erase one.
+        if (bridgeGap == 0 || length < 12 || count * 2 < length * .86) return;
+        final gap = first - previousEnd;
+        final span = last - previousStart;
+        if (previousStart >= 0 && gap <= bridgeGap &&
+            gap <= math.min(length, previousEnd - previousStart) &&
+            span >= minimum * 2 && (previousHits + count) * 2 >= span * .86) {
+          raw.add(PrintedRule(previousStart, last, intercept, slope));
+        }
+        previousStart = first;
+        previousEnd = last;
+        previousHits = count;
       }
       for (var i = 0; i < along; i += 2) {
         final j = intercept + shift[i ~/ 2];
@@ -76,7 +92,9 @@ List<PrintedRule> printedRules(Uint8List gray, int w, int h, bool upright,{int? 
         final lo=math.max(line.from,next.from), hi=math.min(line.to,next.to);
         if (lo-hi>9) continue;
         if ((line.at(lo.toDouble())-next.at(lo.toDouble())).abs()>3.4 ||
-            (line.at(hi.toDouble())-next.at(hi.toDouble())).abs()>3.4) continue;
+            (line.at(hi.toDouble())-next.at(hi.toDouble())).abs()>3.4) {
+          continue;
+        }
         final start = line.from<=next.from ? line : next;
         final end = line.to>=next.to ? line : next;
         final slope=(end.at(end.to.toDouble())-start.at(start.from.toDouble()))/(end.to-start.from);

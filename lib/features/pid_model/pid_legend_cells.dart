@@ -24,6 +24,37 @@ Offset _intersect(PrintedRule h, PrintedRule v) {
   return Offset(x,h.at(x));
 }
 
+// The middle of a tilted top or bottom rule can be outside the common
+// y-range of the two rails. Check for actual printed ink joining their
+// ends. Never extrapolate a row just from spacing or the edge of a photo.
+void _checkOuterRule(List<_RowMark> rows, PrintedRule left, PrintedRule right,
+    Uint8List strikes, int w, int h, {required bool top}) {
+  final a = top ? left.from : left.to;
+  final b = top ? right.from : right.to;
+  final mid = (a + b) ~/ 2;
+  final near = top ? rows.first : rows.last;
+  if ((top ? near.y - mid : mid - near.y) < 10) return;
+  final x1 = left.at(a.toDouble()), x2 = right.at(b.toDouble());
+  if (x1 < 0 || x2 >= w || x2 - x1 < 32) return;
+  final slope = (b-a) / (x2-x1);
+  if (slope.abs() > .15) return;
+  _RowMark? best;
+  for (var delta = -4; delta <= 4; delta++) {
+    final row = PrintedRule(x1.round(), x2.round(),
+        (a + delta - slope*x1).round(), slope);
+    var hits = 0;
+    for (var i = 0; i < 34; i++) {
+      final x = (x1 + (x2-x1)*(.045 + .91*i/33)).round();
+      final y = row.at(x.toDouble()).round();
+      if (y >= 0 && y < h) hits += strikes[y*w+x];
+    }
+    if (hits >= 30 && hits > (best?.score ?? 0)) {
+      best = (y:mid + delta, row:row, score:hits, start:-1);
+    }
+  }
+  if (best != null) rows.insert(top ? 0 : rows.length, best);
+}
+
 /// Find individual printed cells from both row rules and column rules. Keep
 /// their four intersections so a skewed photo can be read horizontally.
 List<PidLegendCell> readPidLegendCells((Uint8List,int) job) {
@@ -40,9 +71,11 @@ List<PidLegendCell> readPidLegendCells((Uint8List,int) job) {
   if (w<32 || h<32) return [];
   final gray=Uint8List(w*h);
   for(final p in page){gray[p.y*w+p.x]=p.luminance.round();}
-  final vertical=printedRules(gray,w,h,true);
+  final vertical = printedRules(gray, w, h, true,
+      bridgeGap: math.min(28, (h * .085).ceil()));
   final boxes=<List<Offset>>[];
   final centers=<Offset>[];
+  final rails = <List<Offset>, (PrintedRule, PrintedRule)>{};
   // Evaluate each pair of column edges locally. Row rules on a creased
   // sheet can bend and terminate against printing a few pixels before the
   // edge; the centre 90% of that column provides independent support.
@@ -78,15 +111,28 @@ List<PidLegendCell> readPidLegendCells((Uint8List,int) job) {
       final xmid=(r+l)*.5;
       var best=0,tilt=0;
       for(var slope=-14;slope<=14;slope+=2){
-        var hits=0;
+        var hits=0, gap=0, longest=0, ends=0;
         for(var i=0;i<34;i++){
           final x=(l+(r-l)*(.045+i*.91/33)).round().clamp(0,w-1);
           final py=y+((x-xmid)*slope*.01).round();
-          if(py>=0 && py<h)hits+=strikes[py*w+x];
+          if (py >= 0 && py < h && strikes[py*w+x] != 0) {
+            hits++;
+            if (i < 5 || i >= 29) ends++;
+            gap = 0;
+          } else {
+            gap++;
+            if (gap > longest) longest = gap;
+          }
         }
-        if(hits>best){best=hits;tilt=slope;}
+        // Worn separators still have ink near BOTH rails and a single
+        // interior gap. Scattered letters are not evidence of a boundary.
+        final worn = hits >= 20 && ends >= 9 && hits + longest >= 33;
+        if (hits > best && (hits >= 27 || worn)) {
+          best = hits;
+          tilt = slope;
+        }
       }
-      if(best<27)continue;
+      if(best==0)continue;
       final row=PrintedRule(l.round(),r.round(),(y-xmid*tilt*.01).round(),tilt*.01);
       final mark=(y:y,score:best,row:row,start:starts[key]!);
       final rules=markers[key]??=[];
@@ -98,6 +144,15 @@ List<PidLegendCell> readPidLegendCells((Uint8List,int) job) {
   for(final entry in markers.entries){
     final (left,right)=entry.key;
     final rules=entry.value;
+    _checkOuterRule(rules, left, right, strikes, w, h, top: true);
+    _checkOuterRule(rules, left, right, strikes, w, h, top: false);
+    // A weak row can only split an existing grid between intact lines.
+    while (rules.isNotEmpty && rules.last.score < 27) {
+      rules.removeLast();
+    }
+    while (rules.isNotEmpty && rules.first.score < 27) {
+      rules.removeAt(0);
+    }
     for(var i=1;i<rules.length;i++){
       final above=rules[i-1],below=rules[i],height=below.y-above.y;
       if(height<11 || height>h*.50)continue;
@@ -120,6 +175,7 @@ List<PidLegendCell> readPidLegendCells((Uint8List,int) job) {
       if(points.any((p)=>p.dx<0 || p.dy<0 || p.dx>w || p.dy>h))continue;
       if(centers.any((p)=>(p-center).distanceSquared<36))continue;
       boxes.add(points);centers.add(center);
+      rails[points] = entry.key;
       if(boxes.length>=240)break;
     }
     if(boxes.length>=240)break;
@@ -137,8 +193,63 @@ List<PidLegendCell> readPidLegendCells((Uint8List,int) job) {
               (box.last - other.first).distance < 6 &&
                   (box[2] - other[1]).distance < 6)))
       .toSet();
+  // A full-height rule can survive on just one side of a folded sheet.
+  // Remember proven column pairs so neither a lone symbol nor loose text
+  // is later shown as if it were a complete, self-contained legend entry.
+  final paired = <List<Offset>, List<Offset>>{};
+  final splitColumns = <(PrintedRule, PrintedRule)>{};
+  final neighbours = <PrintedRule, List<(PrintedRule, PrintedRule)>>{};
+  for (final entry in markers.entries) {
+    if (entry.value.length < 2) continue;
+    final (left, right) = entry.key;
+    (neighbours[left] ??= []).add(entry.key);
+    (neighbours[right] ??= []).add(entry.key);
+  }
+  for (final box in repeatedRows) {
+    final width = (box[1] - box.first).distance;
+    final height = (box.last - box.first).distance;
+    // When an entire separator is gone on one side, there may not be
+    // even one matched box. Check the neighbouring column's outer rules
+    // independently. They can veto a loose entry but cannot supply a label.
+    final key = rails[box]!;
+    final (left, right) = key;
+    final mid = (box.first.dy + box.last.dy) / 2;
+    for (final edge in [left, right]) {
+      for (final other in neighbours[edge] ?? const <(PrintedRule, PrintedRule)>[]) {
+        if (key == other) continue;
+        final (a, b) = other;
+        if (a != right && b != left) continue;
+        final otherWidth = b.at(mid) - a.at(mid);
+        final symbolWidth = a == right ? width : otherWidth;
+        final textWidth = a == right ? otherWidth : width;
+        if (symbolWidth < 32 || symbolWidth > height * 2.8 ||
+            textWidth < symbolWidth * 1.55) {
+          continue;
+        }
+        final bounds = markers[other]!;
+        final x = edge.at(mid);
+        final top = a == right ? box[1] : box[0];
+        final bottom = a == right ? box[2] : box[3];
+        if (bounds.first.row.at(x) <= top.dy + 5 &&
+            bounds.last.row.at(x) >= bottom.dy - 5) {
+          splitColumns.addAll([key, other]);
+        }
+      }
+    }
+    if (width > height * 2.8) continue;
+    final adjacent = boxes.where((other) =>
+        rails[box]!.$2 == rails[other]!.$1 &&
+        (box[1] - other[0]).distance < 5 &&
+        (box[2] - other[3]).distance < 5 &&
+        (other[1] - other[0]).distance >= width * 1.55).singleOrNull;
+    if (adjacent == null) continue;
+    paired[box] = adjacent;
+    splitColumns.addAll([rails[box]!, rails[adjacent]!]);
+  }
   for (final box in boxes) {
     if (consumed.contains(box)) continue;
+    final adjacent = paired[box];
+    if (adjacent == null && splitColumns.contains(rails[box])) continue;
     final width = (box[1] - box.first).distance;
     final height = (box.last - box.first).distance;
     if ((height > h * .19 || width > w * .9) && !repeatedRows.contains(box)) {
@@ -148,19 +259,10 @@ List<PidLegendCell> readPidLegendCells((Uint8List,int) job) {
     double? divider;
     // A compact symbol column and a wider text column must share BOTH
     // corners of their vertical rule. Never borrow a label from another row.
-    if (width <= height * 2.8 && repeatedRows.contains(box)) {
-      final adjacent = boxes
-          .where((other) =>
-              (box[1] - other[0]).distance < 5 &&
-              (box[2] - other[3]).distance < 5 &&
-              (other[1] - other[0]).distance >= width * 1.55 &&
-              repeatedRows.contains(other))
-          .singleOrNull;
-      if (adjacent != null) {
-        consumed.add(adjacent);
-        corners = [box[0], adjacent[1], adjacent[2], box[3]];
-        divider = width / (adjacent[1] - box[0]).distance;
-      }
+    if (adjacent != null) {
+      consumed.add(adjacent);
+      corners = [box[0], adjacent[1], adjacent[2], box[3]];
+      divider = width / (adjacent[1] - box[0]).distance;
     }
     if (divider == null && width < height * 1.12) continue;
     final cell = _cropLegendCell(
