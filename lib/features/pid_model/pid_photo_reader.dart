@@ -32,9 +32,27 @@ PhotoMark? markAt(
 bool _isLine(PipeTrace part) =>
     part.info.kind == PidKind.pipe || part.info.kind == PidKind.instrumentLine;
 
-PipeTrace? _partForLabel(PidNote note, Iterable<PipeTrace> matches) {
+Map<String, Set<Rect>> _labelPositions(List<PidNote> notes) {
+  final positions = <String, Set<Rect>>{};
+  for (final n in notes) {
+    final tag = n.text.trim().toUpperCase();
+    if (tag.isNotEmpty) (positions[tag] ??= {}).add(n.box);
+  }
+  return positions;
+}
+
+PipeTrace? _partForLabel(
+    PidNote note, Iterable<PipeTrace> matches, Set<Rect> positions) {
   final nearby = matches.where((part) => part.info.evidence?.overlaps(note.box) == true);
-  return nearby.singleOrNull ?? matches.singleOrNull;
+  if (positions.length == 1) return nearby.singleOrNull ?? matches.singleOrNull;
+
+  // A tag may be printed on several branches even if only one was traced.
+  // Its evidence must identify one occurrence in both directions.
+  final match = nearby.singleOrNull;
+  final box = match?.info.evidence;
+  return box != null && positions.where(box.overlaps).singleOrNull == note.box
+      ? match
+      : null;
 }
 
 List<PhotoMark> _marksAt(
@@ -48,9 +66,13 @@ List<PhotoMark> _marksAt(
     if (!n.box.contains(at)) continue;
     final tag = n.text.trim().toUpperCase();
     if (tag.isEmpty || !labels.add((tag, n.box))) continue;
-    final linked = _partForLabel(n, parts.where((p) =>
+    final matches = parts.where((p) =>
         p.info.source != PidSource.candidate &&
-        p.info.tag.trim().toUpperCase() == tag));
+        p.info.tag.trim().toUpperCase() == tag);
+    final linked = matches.isEmpty ? null : _partForLabel(n, matches, {
+      for (final other in notes)
+        if (other.text.trim().toUpperCase() == tag) other.box,
+    });
     marks.add((note: n, part: linked));
     if (linked != null) represented.add(linked);
   }
@@ -334,9 +356,49 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
     showResult(result);
   }
 
+  bool _isRepeated(PidNote? label) {
+    if (label == null) return false;
+    final tag = label.text.trim().toUpperCase();
+    return widget.notes.any((other) =>
+        other.box != label.box && other.text.trim().toUpperCase() == tag);
+  }
+
   void showResult(_PhotoSelection result) {
     final hit = result.hits[result.index];
-    frameRegion(hit.region);
+    // Leave room to compare a repeated tag with the local branch. Include
+    // a known arrow only if the printed label will still be legible.
+    if (!_isRepeated(hit.mark.note)) {
+      frameRegion(hit.region);
+    } else if (math.max(widget.drawing.width, widget.drawing.height) <=
+        hit.region.longestSide * 7) {
+      // The label is large enough to compare the branches side by side.
+      transform.value = Matrix4.identity();
+    } else {
+      // Keep adjacent occurrences in a stable frame when paging. A distant
+      // occurrence must never shrink this one to a dot on a large sheet.
+      final tag = hit.mark.note!.text.trim().toUpperCase();
+      Rect withArrow(_PhotoHit item) {
+        final line = item.mark.part;
+        final arrow = line?.info.flowMark;
+        if (line == null || arrow == null || !arrow.visible) return item.region;
+        return item.region.expandToInclude(arrow.sourceArea(
+            Offset(line.x1, line.y1), Offset(line.x2, line.y2)));
+      }
+
+      final limit = hit.region.longestSide * 6;
+      var area = withArrow(hit);
+      for (final other in result.hits) {
+        if (other.mark.note?.text.trim().toUpperCase() != tag) continue;
+        area = area.expandToInclude(withArrow(other));
+        if (area.longestSide > limit) {
+          area = withArrow(hit);
+          break;
+        }
+      }
+      if (area.longestSide > limit) area = hit.region;
+      final ratio = area.longestSide / hit.region.longestSide;
+      frameRegion(area, marginFactor: math.max(1.22, 4.5 / ratio));
+    }
     setState(() {
       selection = result;
       pinned = hit.mark;
@@ -528,6 +590,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
     final workKey = mark == null || widget.work == null ? null : targets.keyOf(mark);
     final work = workEntries?[workKey];
     final raw = n?.text ?? info?.original ?? '';
+    final repeated = _isRepeated(n);
     final code = info?.instrumentCode;
     final entry = guideForPart(info, guide) ?? guideForMark(code ?? raw, guide);
     final title = n?.text ??
@@ -729,7 +792,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                                         )));
                                   }),
                               ]))))),
-                  if (focused)
+                  if (focused && !(repeated && results != null))
                     ListenableBuilder(
                         listenable: transform,
                         builder: (context, _) {
@@ -849,10 +912,15 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                         Text('${tr('Linia', 'Line')} · ${p.info.routeLabel(pl)}'),
                       if (text != null && text != title)
                         Text(text)
-                      else if (n != null || unknown != null)
+                      else if (!repeated && (n != null || unknown != null))
                         Text(tr(
                             'Sprawdź znak w legendzie projektu lub wyszukaj go w słowniku.',
                             'Check the project legend or search the dictionary.')),
+                      if (repeated && p == null)
+                        Text(tr(
+                            'To oznaczenie się powtarza. Wskaż linię lub symbol obok napisu, żeby sprawdzić dane.',
+                            'This label appears more than once. Select the nearby line or symbol to check its details.'),
+                            key: const ValueKey('pid-repeated-label')),
                       if (p != null && _isLine(p)) ...[
                         if (p.info.route.isNotEmpty && !p.info.routeConflict)
                           Text('${tr('Linia', 'Line')} · ${p.info.route}'),

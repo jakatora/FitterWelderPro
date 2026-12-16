@@ -146,6 +146,7 @@ List<_PhotoHit> _photoHits(PidDrawing drawing, List<PidNote> notes,
   final sheet =
       Rect.fromLTWH(0, 0, drawing.width.toDouble(), drawing.height.toDouble());
   final represented = <PipeTrace>{};
+  final positions = _labelPositions(notes);
   final labels = <(String, Rect)>{};
   for (final n in notes) {
     final tag = n.text.trim().toUpperCase();
@@ -153,7 +154,7 @@ List<_PhotoHit> _photoHits(PidDrawing drawing, List<PidNote> notes,
       continue;
     }
     final part =
-        _partForLabel(n, byTag[tag] ?? const []);
+        _partForLabel(n, byTag[tag] ?? const [], positions[tag]!);
     final area = n.box.intersect(sheet);
     hits.add(_PhotoHit((note: n, part: part), n.text.trim(), area,
         [
