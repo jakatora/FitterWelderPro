@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../support/test_database.dart';
 
 import 'package:cut_list_app/data/tungsten.dart';
@@ -64,6 +65,7 @@ class _ExactTandemDao extends TandemAmpParamDao {
 
 void main() {
   useTestDatabase();
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   group('referencyjne obliczenia spawalnicze', () {
     testWidgets('GTAW 12 V / 100 A / 100 mm/min pokazuje 0.43 kJ/mm',
         (tester) async {

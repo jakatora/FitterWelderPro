@@ -3,7 +3,9 @@ import '../widgets/workshop_app_bar.dart';
 // ignore_for_file: prefer_const_constructors
 
 import 'package:flutter/material.dart';
-import '../services/account_service.dart';
+import '../database/local_record_owner.dart';
+import '../widgets/account_session_popup.dart';
+import '../widgets/local_record_scope.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -62,7 +64,7 @@ extension _HeatColors on BuildContext {
   Color get _kOrange => _dark == null ? const Color(0xFF09695E) : const Color(0xFFFFB484);
 }
 
-class HeatInputScreen extends StatefulWidget {
+class HeatInputScreen extends StatelessWidget {
   /// Source of the "Wybierz WPS" list; `null` = the WPS library
   /// (`WpsDao().listAll()`). Tests pass a list in memory.
   final WpsLoader? wpsLoader;
@@ -74,10 +76,28 @@ class HeatInputScreen extends StatefulWidget {
       {super.key, this.wpsLoader, this.shareText, this.history});
 
   @override
-  State<HeatInputScreen> createState() => _HeatInputScreenState();
+  Widget build(BuildContext context) => LocalRecordScope(
+    // A blank tool may restart for the new user. A calculation opened
+    // from history is private to the session that opened it.
+    restartOnAccountChange: history == null,
+    builder: (_, session) => ScaffoldMessenger(
+      child: _HeatInputForm(session, wpsLoader, shareText, history),
+    ),
+  );
 }
 
-class _HeatInputScreenState extends State<HeatInputScreen>
+class _HeatInputForm extends StatefulWidget {
+  const _HeatInputForm(this.session, this.wpsLoader, this.shareText, this.history);
+  final LocalRecordSession session;
+  final WpsLoader? wpsLoader;
+  final Future<void> Function(String text, String subject)? shareText;
+  final Map<String, String>? history;
+
+  @override
+  State<_HeatInputForm> createState() => _HeatInputScreenState();
+}
+
+class _HeatInputScreenState extends State<_HeatInputForm>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
 
@@ -123,25 +143,13 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   double? _wpsMinKjMm;
   double? _wpsMaxKjMm;
   WpsRecord? _wpsSource;
-  late final AccountService _account;
-  late int _accountRevision;
+  late final LocalRecordSession _session;
 
   late final CalculationRecorder _recorder;
   bool _fromHistory = false;
   bool _sharing = false;
   int _pipeRevision = 0;
-
-  void _onAccountChanged() {
-    final next = _account.sessionRevision;
-    if (next == _accountRevision) return;
-    _accountRevision = next;
-    if (mounted) {
-      setState(() {
-        _clearWpsRange();
-        _etaCtrl.clear();
-      });
-    }
-  }
+  int _pipeWrite = 0;
 
   void _clearWpsRange() {
     _wpsMinCtrl.clear();
@@ -180,10 +188,8 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   /// NOT filled — a catalog "typical window" is not the welder's WPS.
   MaterialSpec? _material;
 
-  // P2-05: DN/SCH picker — heat_input has no OD/wall fields, so we surface
-  // the auto-filled values as a hint chip below the material strip. Last
-  // pick persists via SharedPreferences so a welder cycling between calcs
-  // keeps the same spool size.
+  // Legacy guest keys. The selected wall populates the calculation field.
+  final _wallField = GlobalKey();
   static const String _kPrefsDn = 'heat_input_pipe_dn';
   static const String _kPrefsSch = 'heat_input_pipe_sch';
   int? _selectedDn;
@@ -250,36 +256,59 @@ class _HeatInputScreenState extends State<HeatInputScreen>
     setState(() => _material = null);
   }
 
-  // P2-05: restore the last DN/SCH the welder picked so they don't re-tap
-  // through 18 sizes every shift.
+  String _pipeKey(LocalRecordOwner owner) => 'heat_input_pipe_v1.${owner.key}';
+
   Future<void> _restorePipeSize() async {
     final revision = _pipeRevision;
     try {
+      final owner = await _session.captureOwner();
       final prefs = await SharedPreferences.getInstance();
-      if (!mounted) return;
-      if (revision != _pipeRevision) return;
-      final dn = prefs.getInt(_kPrefsDn);
-      final sch = prefs.getString(_kPrefsSch);
-      if (dn == null || sch == null) return;
-      _applyPipeSize(dn: dn, sch: sch, persist: false);
+      if (!mounted || !owner.isCurrent || revision != _pipeRevision) return;
+      final saved = prefs.get(_pipeKey(owner));
+      if (saved == null && owner.key == LocalRecordOwner.guest) {
+        // Unscoped settings from older installs belong to the offline guest.
+        final dn = prefs.get(_kPrefsDn);
+        final sch = prefs.get(_kPrefsSch);
+        if (dn is int && sch is String) {
+          _applyPipeSize(dn: dn, sch: sch, persist: false);
+        }
+        return;
+      }
+      if (saved is! String) return;
+      final pieces = saved.split('|');
+      if (pieces.length != 2) return;
+      final dn = int.tryParse(pieces.first);
+      if (dn == null) return;
+      _applyPipeSize(dn: dn, sch: pieces.last, persist: false);
     } catch (e) {
-      debugPrint('[heat_input] restore pipe size failed: $e');
+      debugPrint('[heat_input] restore pipe size failed: ${e.runtimeType}');
     }
   }
 
-  Future<void> _persistPipeSize(int dn, String sch) async {
+  // Keep the DN and schedule in one write. Never combine a new DN with
+  // a previous schedule after a partial save or a change of account.
+  Future<void> _writePipeSize(({int dn, String sch})? size) async {
+    final write = ++_pipeWrite;
     try {
+      final owner = await _session.captureOwner();
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt(_kPrefsDn, dn);
-      await prefs.setString(_kPrefsSch, sch);
+      if (!owner.isCurrent || write != _pipeWrite) return;
+      final key = _pipeKey(owner);
+      if (size != null) {
+        await prefs.setString(key, '${size.dn}|${size.sch}');
+      } else {
+        await prefs.remove(key);
+      }
+      if (owner.key == LocalRecordOwner.guest) {
+        await prefs.remove(_kPrefsDn);
+        await prefs.remove(_kPrefsSch);
+      }
     } catch (e) {
-      debugPrint('[heat_input] persist pipe size failed: $e');
+      debugPrint('[heat_input] save pipe size failed: ${e.runtimeType}');
     }
   }
 
-  /// P2-05: resolve a (DN, SCH) pair against the offline ASME B36.10/19 table
-  /// and stash the OD + wall as hint values. heat_input does not have OD/wall
-  /// fields of its own, so the result is shown as a read-only hint badge.
+  /// Resolve a pair from the offline table before using its wall thickness.
   void _applyPipeSize({
     required int dn,
     required String sch,
@@ -311,12 +340,13 @@ class _HeatInputScreenState extends State<HeatInputScreen>
       _thicknessCtrl.text = wallText;
     });
     if (persist) {
-      _persistPipeSize(dn, sch);
+      _writePipeSize((dn: dn, sch: sch));
       if (prevThickness != wallText || previousDn != dn || previousSch != sch) {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(SnackBar(
             duration: const Duration(seconds: 6),
+            elevation: 0,
             content: Text(context.tr(
               pl: 'Grubość do obliczeń: $wallText mm (DN$dn Sch $sch)',
               en: 'Thickness for calculation: $wallText mm (DN$dn Sch $sch)',
@@ -324,10 +354,10 @@ class _HeatInputScreenState extends State<HeatInputScreen>
             action: SnackBarAction(
               label: context.tr(pl: 'Cofnij', en: 'Undo'),
               onPressed: () {
-                if (!mounted || revision != _pipeRevision) return;
+                if (!mounted || !_session.isCurrent || revision != _pipeRevision) return;
                 if (previousDn != null && previousSch != null) {
                   _applyPipeSize(dn: previousDn, sch: previousSch, persist:false);
-                  _persistPipeSize(previousDn, previousSch);
+                  _writePipeSize((dn: previousDn, sch: previousSch));
                 } else {
                   _clearPipeSize();
                 }
@@ -346,7 +376,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   /// by NpsTableSheet — DN row tap commits, SCH chips above filter on which
   /// schedule (and hide cells where the wall isn't normally produced).
   Future<void> _openPipeSizePicker() async {
-    final picked = await showModalBottomSheet<({int dn, String sch})>(
+    final picked = await showOwnerBoundBottomSheet<({int dn, String sch})>(
       context: context,
       backgroundColor: context._kCard,
       isScrollControlled: true,
@@ -359,9 +389,47 @@ class _HeatInputScreenState extends State<HeatInputScreen>
         initialSch: _selectedSch ?? 'STD',
       ),
     );
-    if (picked == null) return;
-    if (!mounted) return;
+    if (picked == null || !mounted || !_session.isCurrent) return;
     _applyPipeSize(dn: picked.dn, sch: picked.sch);
+  }
+
+  void _revealWall() {
+    final revision = _pipeRevision;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_session.isCurrent || revision != _pipeRevision) return;
+      final field = _wallField.currentContext;
+      if (field != null) Scrollable.ensureVisible(field, alignment: .18);
+    });
+  }
+
+  void _removeSelectedPipe() {
+    final dn = _selectedDn, sch = _selectedSch;
+    if (dn == null || sch == null) return;
+    // Removing the table source also removes the wall from the result.
+    // Typing a manual thickness, in contrast, keeps the new input.
+    _thicknessCtrl.clear();
+    _clearPipeSize();
+    final revision = _pipeRevision;
+    _revealWall();
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(
+        duration: const Duration(seconds: 6),
+        elevation: 0,
+        content: Text(context.tr(
+          pl: 'Usunięto rozmiar rury. Podaj grubość ścianki.',
+          en: 'Pipe size cleared. Enter the wall thickness.',
+        )),
+        action: SnackBarAction(
+          label: context.tr(pl: 'Cofnij', en: 'Undo'),
+          onPressed: () {
+            if (!mounted || !_session.isCurrent || revision != _pipeRevision) return;
+            _applyPipeSize(dn: dn, sch: sch, persist: false);
+            _writePipeSize((dn: dn, sch: sch));
+            _revealWall();
+          },
+        ),
+      ));
   }
 
   void _clearPipeSize() {
@@ -372,23 +440,13 @@ class _HeatInputScreenState extends State<HeatInputScreen>
       _hintOdMm = null;
       _hintWallMm = null;
     });
-    _forgetPipe();
-  }
-
-  Future<void> _forgetPipe() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_kPrefsDn);
-      await prefs.remove(_kPrefsSch);
-    } catch (e) {
-      debugPrint('[heat_input] clear pipe size failed: $e');
-    }
+    _writePipeSize(null);
   }
 
   /// Wyczyść — wipes all inputs + chip back to factory defaults. P1-04.
   void _resetAll() {
     _pipeRevision++;
-    _forgetPipe();
+    _writePipeSize(null);
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     setState(() {
       _fromHistory = false;
@@ -432,10 +490,9 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   /// the WPS library — the range means something only in the WPS's own
   /// convention (EN 1011-1 with η vs ASME IX without).
   Future<void> _pickWps() async {
-    final revision = _accountRevision;
     final w = await showWpsPickerSheet(context,
         currentId: _wpsSource?.id, load: widget.wpsLoader);
-    if (w == null || !mounted || revision != _accountRevision) return;
+    if (w == null || !mounted || !_session.isCurrent) return;
     if (w.heatInputMinKjMm == null && w.heatInputMaxKjMm == null) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(context.tr(
@@ -542,9 +599,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
       _useMeasuredSpeed = f['speed']!.isEmpty;
       _syncMeasuredSpeed();
     }
-    _account = AccountService.instance;
-    _accountRevision = _account.sessionRevision;
-    _account.addListener(_onAccountChanged);
+    _session = widget.session;
     _tabs = TabController(length: 2, vsync: this);
     // P2-05: rehydrate the last DN/SCH pick so the hint chip shows up
     // immediately on the Preheat tab.
@@ -568,7 +623,6 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   @override
   void dispose() {
     _recorder.dispose();
-    _account.removeListener(_onAccountChanged);
     _tabs.dispose();
     _voltsCtrl.dispose();
     _ampsCtrl.dispose();
@@ -1539,7 +1593,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                       color: context._kTextMut,
                       constraints:
                           const BoxConstraints(minWidth: 48, minHeight: 48),
-                      onPressed: _clearPipeSize,
+                      onPressed: _removeSelectedPipe,
                     ),
                   ],
                 ],
@@ -1698,6 +1752,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                         ),
                       ),
                     SizedBox(
+                      key: _wallField,
                       width: columns == 3 ? 2 * width + 8 : width,
                       child: _NumField(
                         label: context.tr(pl: 'Grubość', en: 'Thickness'),
@@ -1706,6 +1761,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
                         rejectNegative: true,
                         rejectZero: true,
                         onChanged: () {
+                          ScaffoldMessenger.of(context).hideCurrentSnackBar();
                           if (_selectedDn != null) {
                             _clearPipeSize();
                           } else {
@@ -2115,7 +2171,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   }
 
   void _showHeatInputFormulaDialog(BuildContext context) {
-    showDialog<void>(
+    showOwnerBoundDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: context._kCard,
@@ -2263,6 +2319,8 @@ class _HeatInputScreenState extends State<HeatInputScreen>
       if(p==null)
         context.tr(pl:'CE i podgrzewanie pominięte. ${_chemistryError!}',en:'CE and preheat omitted. ${_chemistryError!}')
       else ...[
+      if (_selectedDn != null && _selectedSch != null)
+        'DN$_selectedDn · Sch $_selectedSch',
       '${context.tr(pl:"Grubość",en:"Thickness")} ${_fmtWps(p.thicknessMm)} mm',
       'C ${_cCtrl.text} · Mn ${_mnCtrl.text} · Cr ${_crCtrl.text} · Mo ${_moCtrl.text} · V ${_vCtrl.text} · Ni ${_niCtrl.text} · Cu ${_cuCtrl.text} (%)',
       p.stainless
@@ -2304,8 +2362,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
   }
 
   Future<void> _shareTrace() async {
-    if(!mounted || _sharing) return;
-    final revision=_accountRevision;
+    if (!mounted || !_session.isCurrent || _sharing) return;
     final hi=_heatInputKjPerMm;
     final preheat=_preheatView();
     if(hi==null && preheat==null) return;
@@ -2320,7 +2377,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
       }
     } catch (e) {
       debugPrint('heat_input share failed: $e');
-      if (!mounted || revision!=_accountRevision) return;
+      if (!mounted || !_session.isCurrent) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -2331,7 +2388,7 @@ class _HeatInputScreenState extends State<HeatInputScreen>
             )),
             action: SnackBarAction(
               label: context.tr(pl: 'Ponów', en: 'Retry'),
-              onPressed: () { if(mounted && revision==_accountRevision) _shareTrace(); },
+              onPressed: () { if (mounted && _session.isCurrent) _shareTrace(); },
             ),
           ),
         );
@@ -2806,11 +2863,26 @@ class _DnSchPickerSheet extends StatefulWidget {
 
 class _DnSchPickerSheetState extends State<_DnSchPickerSheet> {
   late String _sch;
+  final _dnKey = GlobalKey();
+  final _chips = {
+    for (final s in [...kSchedulesCarbon, ...kSchedulesStainless]) s: GlobalKey(),
+  };
+
+  void _showSelection({bool includeDn = false}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      for (final key in [_chips[_sch], if (includeDn) _dnKey]) {
+        final item = key?.currentContext;
+        if (item != null) Scrollable.ensureVisible(item, alignment: .5);
+      }
+    });
+  }
 
   @override
   void initState() {
     super.initState();
-    _sch = kSchedules.contains(widget.initialSch) ? widget.initialSch : 'STD';
+    _sch = _chips.containsKey(widget.initialSch) ? widget.initialSch : 'STD';
+    _showSelection(includeDn: true);
   }
 
   @override
@@ -2853,95 +2925,106 @@ class _DnSchPickerSheetState extends State<_DnSchPickerSheet> {
               const SizedBox(height: 10),
               SizedBox(
                 height: 52,
-                child: ListView(
+                child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
-                  children: [
-                    for (final s in kSchedules) ...[
+                  child: Row(children: [
+                    for (final s in _chips.keys) ...[
                       ChoiceChip(
-                        label: Text(
-                          s == 'STD' ? 'STD' : 'Sch $s',
-                          style: const TextStyle(fontSize: 12),
-                        ),
+                        key: _chips[s],
+                        label: Text(s == 'STD' ? 'STD' : 'Sch $s',
+                            style: const TextStyle(fontSize: 12)),
                         selected: _sch == s,
-                        onSelected: (_) => setState(() => _sch = s),
+                        onSelected: (_) {
+                          setState(() => _sch = s);
+                          _showSelection();
+                        },
                         materialTapTargetSize: MaterialTapTargetSize.padded,
                       ),
                       const SizedBox(width: 6),
                     ],
-                  ],
+                  ]),
                 ),
               ),
               const SizedBox(height: 8),
               Divider(color: context._kBorder, height: 1),
               Expanded(
-                child: ListView.separated(
-                  itemCount: kPipeWalls.length,
-                  separatorBuilder: (_, __) =>
+                child: SingleChildScrollView(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    for (final row in kPipeWalls) ...[
+                      _pipeRow(context, row, compact),
                       Divider(color: context._kBorder, height: 1),
-                  itemBuilder: (ctx, i) {
-                    final row = kPipeWalls[i];
-                    final wall = row.walls[_sch];
-                    final selected = widget.initialDn == row.dn && widget.initialSch == _sch;
-                    return InkWell(
-                      onTap: wall == null
-                          ? null
-                          : () => Navigator.of(ctx).pop(
-                                (dn: row.dn, sch: _sch),
-                              ),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 48),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 4, vertical: 10),
-                          child: Wrap(
-                            alignment: WrapAlignment.spaceBetween,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: 12,
-                            runSpacing: 4,
-                            children: [
-                              Text(
-                                'DN${row.dn}',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w800,
-                                  color: selected ? context._kOrange : context._kText,
-                                ),
-                              ),
-                              Text(
-                                'NPS ${row.nps}"',
-                                style: TextStyle(fontSize: 12, color: context._kTextMut),
-                              ),
-                              SizedBox(
-                                width: compact ? double.infinity : null,
-                                child: Wrap(
-                                  alignment: WrapAlignment.spaceBetween,
-                                  spacing: 12,
-                                  runSpacing: 4,
-                                  children: [
-                                    Text(
-                                      'OD ${row.od.toStringAsFixed(2)} mm',
-                                      style: TextStyle(fontSize: 12, color: context._kTextSec),
-                                    ),
-                                    Text(
-                                      wall == null ? 't —' : 't ${wall.toStringAsFixed(2)} mm',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                        color: wall == null ? context._kTextMut : context._kText,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                  },
+                    ],
+                  ]),
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _pipeRow(BuildContext ctx, PipeRow row, bool compact) {
+    final wall = row.walls[_sch];
+    final selected = widget.initialDn == row.dn && widget.initialSch == _sch;
+    return Material(
+      color: selected ? Theme.of(context).colorScheme.secondaryContainer : Colors.transparent,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        key: row.dn == widget.initialDn ? _dnKey : null,
+        borderRadius: BorderRadius.circular(10),
+        onTap: wall == null
+            ? null
+            : () => Navigator.of(ctx).pop(
+                  (dn: row.dn, sch: _sch),
+                ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+                horizontal: 4, vertical: 10),
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 4,
+              children: [
+                Text(
+                  'DN${row.dn}',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: selected ? Theme.of(context).colorScheme.onSecondaryContainer : context._kText,
+                  ),
+                ),
+                Text(
+                  'NPS ${row.nps}"',
+                  style: TextStyle(fontSize: 12, color: context._kTextMut),
+                ),
+                SizedBox(
+                  width: compact ? double.infinity : null,
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    spacing: 12,
+                    runSpacing: 4,
+                    children: [
+                      Text(
+                        'OD ${row.od.toStringAsFixed(2)} mm',
+                        style: TextStyle(fontSize: 12, color: context._kTextSec),
+                      ),
+                      Text(
+                        wall == null ? 't —' : 't ${wall.toStringAsFixed(2)} mm',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: wall == null ? context._kTextMut : context._kText,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

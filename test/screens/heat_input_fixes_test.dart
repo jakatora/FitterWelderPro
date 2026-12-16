@@ -18,6 +18,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/screens/heat_input_screen.dart';
+import '../support/test_account.dart';
 
 Widget _app() => AppLanguageScope(
       controller: AppLanguageController(AppLanguage.en),
@@ -46,6 +47,7 @@ Future<void> _enter(WidgetTester tester, String label, String value) async {
 const _disclaimer = 'the WPS / project specification is binding';
 
 void main() {
+  useGuestAccount();
   group('Heat input', () {
     testWidgets('bez wpisanego zakresu WPS nie ma werdyktu', (tester) async {
       await _pump(tester);
