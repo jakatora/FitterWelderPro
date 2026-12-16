@@ -15,6 +15,7 @@ import '../domain/weld_journal/scan_journal_import.dart';
 import '../domain/weld_journal/weld_ndt.dart';
 import '../models/project.dart';
 import 'iso_scanner_ai.dart';
+import 'scan_bom_category.dart';
 import 'scan_graph.dart';
 import 'scan_to_project.dart';
 
@@ -776,28 +777,6 @@ const double kBomPipeAllowance = 0.10;
 /// Minimum absolute pipe tolerance, mm.
 const double kBomPipeToleranceMm = 100;
 
-String? _bomCategory(String description) {
-  final d = description.toUpperCase();
-  if (RegExp(r'GASKET|USZCZ|BOLT|STUD|NUT\b|ŚRUB|SRUB|NAKRĘT|NAKRET')
-      .hasMatch(d)) {
-    return null;
-  }
-  if (RegExp(r'OLET').hasMatch(d)) return 'olet';
-  if (RegExp(r'TEE|TRÓJNIK|TROJNIK').hasMatch(d)) return 'tee';
-  if (RegExp(r'ELBOW|\bELL\b|KOLANO').hasMatch(d)) {
-    return RegExp(r'(?<!\d)45').hasMatch(d) ? 'elbow45' : 'elbow90';
-  }
-  if (RegExp(r'RED(UCER|\.|\b)|REDUKCJ').hasMatch(d)) return 'reducer';
-  if (RegExp(r'BLIND|ŚLEP|SLEP').hasMatch(d)) return 'blindFlange';
-  if (RegExp(r'FLANGE|KOŁNIERZ|KOLNIERZ|\bFLG\b').hasMatch(d)) return 'flange';
-  if (RegExp(r'\bCAP\b|DENNIC|ZAŚLEPK|ZASLEPK').hasMatch(d)) return 'cap';
-  if (RegExp(r'VALVE|ZAWÓR|ZAWOR|ZASUW|PRZEPUSTNIC').hasMatch(d)) {
-    return 'valve';
-  }
-  if (RegExp(r'PIPE|RURA|TUBE|\bRUR').hasMatch(d)) return 'pipe';
-  return null;
-}
-
 String? _categoryOfTool(String? tool) {
   if (tool == null) return null;
   if (tool.endsWith('Valve')) return 'valve';
@@ -910,7 +889,7 @@ List<BomLine> compareBom(AiScanResult scan, List<PlannedSegment> segments) {
   final pipeItems = <AiBomItem>[];
   for (final b in scan.billOfMaterials) {
     if (usedItems.contains(b.item)) continue;
-    final cat = _bomCategory(b.description);
+    final cat = scanBomCategory(b.description);
     if (cat == 'pipe') {
       pipeItems.add(b);
       continue;

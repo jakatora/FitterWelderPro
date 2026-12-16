@@ -42,6 +42,7 @@ import '../models/prefab/dim_ref.dart';
 import 'component_classification.dart';
 import 'iso_parser.dart';
 import 'iso_scanner_ai.dart';
+import 'scan_bom_category.dart';
 import 'prefab_engine.dart';
 import 'scan_geometry.dart';
 import 'scan_graph.dart';
@@ -1078,8 +1079,9 @@ ScanPlan planFromScan(
   final gaps = <ScanIssue>[];
   final warnings = <ScanIssue>[];
 
+  final pipes = _PipeTable(scan);
   final draft = _inferProject(
-    scan,
+    scan, pipes,
     callerDiameterMm: diameterMm,
     callerWallThicknessMm: wallThicknessMm,
   );
@@ -1341,6 +1343,7 @@ ScanPlan planFromScan(
   final dimensions = [
     for (final seg in pipeSegments)
       _sizeColumns(
+        pipes: pipes,
         seg: seg,
         dn: sizes.dn[seg.id],
         singleZone: sizes.singleZone,
@@ -1636,17 +1639,14 @@ ScanPlan planFromScan(
             'pick its DN.',
       ));
     } else if (dn != null &&
-        dn != draft.dn &&
         geo.wall == null &&
         draft.wallThicknessMm != null) {
       gaps.add(ScanIssue(
         code: ScanIssueCode.missingSegmentWall,
         blocking: true,
         segmentId: segmentId,
-        pl: 'Odcinek $segmentId ma DN$dn — brak schedule do odczytu ścianki. '
-            'Podaj ściankę odcinka.',
-        en: 'Run $segmentId is DN$dn — no schedule to look its wall up. '
-            'Enter its wall.',
+        pl: 'Nieznana grubość ścianki. Dotknij DN$dn i wpisz grubość dla tego odcinka.',
+        en: 'Wall thickness unknown. Tap DN$dn and enter the thickness for this run.',
       ));
     }
 
@@ -2529,6 +2529,7 @@ bool _validPipeBore(double? od, double? wall) =>
 
 /// OD and wall of one run.
 ({double? od, double? wall}) _sizeColumns({
+  required _PipeTable pipes,
   required AiSegment seg,
   required int? dn,
   required bool singleZone,
@@ -2548,16 +2549,18 @@ bool _validPipeBore(double? od, double? wall) =>
     // and wall, unless this run prints its own schedule.
     final od = draft.diameterMm ??
         (dn == null ? null : _rowForDn(dn)?.od);
-    final wall = fitterWall ??
-        tableWall(dn ?? draft.dn, ownSchedule) ??
-        draft.wallThicknessMm;
+    // A printed but unreadable series is not permission to use another
+    // series from the heading. Require a measurement on this run.
+    final wall = fitterWall ?? (_clean(seg.schedule) == null
+        ? draft.wallThicknessMm : tableWall(dn ?? draft.dn, ownSchedule));
     return (od: od, wall: wall);
   }
   if (dn == null) return (od: null, wall: fitterWall);
   final row = _rowForDn(dn);
   return (
     od: row?.od,
-    wall: fitterWall ?? tableWall(dn, ownSchedule ?? draft.schedule),
+    wall: fitterWall ?? tableWall(dn, _clean(seg.schedule) != null
+        ? ownSchedule : pipes.schedule(dn)),
   );
 }
 
@@ -3655,12 +3658,12 @@ bool _isClass150(String? pipeClass) {
 /// inferred text, which may describe only one of several pipe materials.
 ({String? text, String? group}) scanMaterialForReview(AiScanResult scan) {
   final text = _clean(scan.titleBlock.material) ??
-      _clean(_pipeBomItem(scan.billOfMaterials)?.material);
+      _PipeTable(scan).commonMaterial;
   return (text: text, group: _materialGroup(text));
 }
 
 ScanProjectDraft _inferProject(
-  AiScanResult scan, {
+  AiScanResult scan, _PipeTable pipes, {
   required double? callerDiameterMm,
   required double? callerWallThicknessMm,
 }) {
@@ -3675,28 +3678,9 @@ ScanProjectDraft _inferProject(
     diameterSource = ScanValueSource.caller;
   }
 
-  final pipeBom = _pipeBomItem(scan.billOfMaterials);
-  if (dn == null) {
-    dn = _parseSizeToDn(pipeBom?.size, scan.sizeNotation) ??
-        // A line identifier may contain a serial number that happens to
-        // match a pipe size. Only an explicit callout counts in this field.
-        _parseSizeToDn(tb.lineNumber, 'unknown') ??
-        _firstBomDn(scan.billOfMaterials, scan.sizeNotation);
-    // A v2 reading prints the size next to the runs; with nothing in the
-    // title block or the BOM, the first sized run is the line's size.
-    if (dn == null) {
-      for (final s in scan.segments) {
-        if (s.auxiliary) continue;
-        final d = _printedDn(s, scan.sizeNotation);
-        if (d != null) {
-          dn = d;
-          break;
-        }
-      }
-    }
-    if (dn != null && callerDiameterMm == null) {
-      diameterSource = ScanValueSource.scan;
-    }
+  if (diameterSource != ScanValueSource.caller) {
+    dn = pipes.mainDn;
+    if (dn != null) diameterSource = ScanValueSource.scan;
   }
 
   final row = dn == null ? null : _rowForDn(dn);
@@ -3711,9 +3695,7 @@ ScanProjectDraft _inferProject(
   }
 
   // ── Schedule / wall ──────────────────────────────────────────────────
-  final schedule = _normaliseSchedule(tb.schedule) ??
-      _normaliseSchedule(pipeBom?.schedule) ??
-      _firstBomSchedule(scan.billOfMaterials);
+  final schedule = pipes.schedule(dn);
 
   double? wallThicknessMm;
   var wallSource = ScanValueSource.none;
@@ -3728,9 +3710,8 @@ ScanProjectDraft _inferProject(
   }
 
   // ── Material group ───────────────────────────────────────────────────
-  final material = scanMaterialForReview(scan);
-  final materialText = material.text;
-  final materialGroup = material.group;
+  final materialText = _clean(tb.material) ?? pipes.material(dn);
+  final materialGroup = _materialGroup(materialText);
 
   return ScanProjectDraft(
     name: _clean(tb.lineNumber) ?? _clean(tb.drawingNumber),
@@ -3760,30 +3741,57 @@ String? _clean(String? raw) {
   return t.length > 80 ? t.substring(0, 80) : t;
 }
 
-AiBomItem? _pipeBomItem(List<AiBomItem> bom) {
-  for (final item in bom) {
-    final d = item.description.toUpperCase();
-    if (d.contains('PIPE') || d.contains('RURA') || d.contains('TUBE')) {
-      return item;
+/// Use only pipe rows of the requested nominal size. Never borrow a
+/// branch schedule for the main run (or vice versa) based on row order.
+class _PipeTable {
+  final AiScanResult scan;
+  final _byDn = <int, List<AiBomItem>>{};
+  final _pipes = <AiBomItem>[];
+  bool _unknownSize = false;
+
+  _PipeTable(this.scan) {
+    for (final item in scan.billOfMaterials) {
+      if (scanBomCategory(item.description) != 'pipe') continue;
+      _pipes.add(item);
+      final dn = _parseSizeToDn(item.size, scan.sizeNotation);
+      if (dn == null) {
+        _unknownSize = true;
+      } else {
+        (_byDn[dn] ??= []).add(item);
+      }
     }
   }
-  return null;
-}
 
-int? _firstBomDn(List<AiBomItem> bom, String sizeNotation) {
-  for (final item in bom) {
-    final dn = _parseSizeToDn(item.size, sizeNotation);
-    if (dn != null) return dn;
+  int? get mainDn {
+    // A bare number in a line identifier might just be a serial number.
+    final header = _parseSizeToDn(scan.titleBlock.lineNumber, 'unknown');
+    if (header != null) return header;
+    for (final run in scan.segments) {
+      if (run.auxiliary) continue;
+      final dn = _printedDn(run, scan.sizeNotation);
+      if (dn != null) return dn;
+    }
+    return onlyPipeDn;
   }
-  return null;
-}
 
-String? _firstBomSchedule(List<AiBomItem> bom) {
-  for (final item in bom) {
-    final s = _normaliseSchedule(item.schedule);
-    if (s != null) return s;
+  int? get onlyPipeDn => _unknownSize ? null : _byDn.keys.singleOrNull;
+
+  String? _grade(Iterable<AiBomItem> pipes) =>
+      pipes.map((item) => _clean(item.material)).toSet().singleOrNull;
+
+  String? get commonMaterial => _grade(_pipes);
+  String? material(int? dn) => _grade(_byDn[dn] ?? const []);
+
+  String? schedule(int? dn) {
+    final heading = _clean(scan.titleBlock.schedule);
+    final rows = _byDn[dn] ?? const <AiBomItem>[];
+    final values = <String?>{
+      if (heading != null) _normaliseSchedule(heading),
+      for (final row in rows)
+        if (_clean(row.schedule) != null) _normaliseSchedule(row.schedule),
+    };
+    return values.singleOrNull;
   }
-  return null;
 }
 
 PipeRow? _rowForDn(int dn) {
@@ -3854,11 +3862,19 @@ int? _dnForInches(double? inches) {
 /// For a pricing label only use a printed schedule. Even if two series
 /// share the same wall, the quote material must not rename the series.
 Map<String, String> scanScheduleLabels(AiScanResult scan) {
-  final heading = _clean(scan.titleBlock.schedule) ??
-      _clean(_pipeBomItem(scan.billOfMaterials)?.schedule);
+  final pipes = _PipeTable(scan);
+  final sizes = {
+    for (final run in scan.segments)
+      if (!run.auxiliary) _printedDn(run, scan.sizeNotation),
+    _parseSizeToDn(scan.titleBlock.lineNumber, 'unknown'),
+    pipes.onlyPipeDn,
+  }..remove(null);
+  final fallback = sizes.singleOrNull;
   return {
     for (final run in scan.segments)
-      run.id: _normaliseSchedule(_clean(run.schedule) ?? heading) ?? '',
+      run.id: (_clean(run.schedule) != null
+          ? _normaliseSchedule(run.schedule)
+          : pipes.schedule(_printedDn(run, scan.sizeNotation) ?? fallback)) ?? '',
   };
 }
 
