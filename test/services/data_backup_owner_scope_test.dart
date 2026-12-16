@@ -138,6 +138,141 @@ void main() {
     return f.path;
   }
 
+  for (final revised in [false, true]) {
+    test('ZIP keeps scans of the same ISO independent (revised: $revised)', () async {
+      AccountService.instance = account;
+      await account.signIn('A', 'fixture-password');
+      const number = 'ISO-N-241';
+      const name = 'Zasilanie';
+      String rev(String side) => revised && side == 'S' ? 'B' : 'A';
+      double span(String side) => revised && side == 'S' ? 1100 : 1500;
+      final sheets = <String, String>{};
+      final scans = IsoScanDao();
+      final projects = ProjectDao();
+      final journal = WeldJournalDao();
+      for (final side in ['N', 'S']) {
+        final scan = IsoScanRecord(
+            id: 'scan-$side',
+            imagePath: await photo('iso-$side.png'),
+            envelopeJson: jsonEncode({
+              'result': {'titleBlock': {'sheet': side, 'revision': rev(side)}}
+            }),
+            createdAt: 12);
+        sheets[side] = ScanNumberDraft.sheetFor(scan.projectRef)!;
+        await scans.insert(scan);
+        final project = Project(
+            id: 'cut-$side',
+            name: name,
+            isoNo: number,
+            isoRev: rev(side),
+            scanRef: scan.projectRef,
+            materialGroup: 'SS',
+            diameterMm: 114.3,
+            wallThicknessMm: 3.05,
+            currentDiameterMm: 114.3,
+            stockLengthMm: 6000,
+            sawKerfMm: 1.5,
+            gapMm: 0,
+            createdAt: 12,
+            updatedAt: 12);
+        await projects.insertWithSegments(project, [
+          {
+            'id': 'seg-$side',
+            'project_id': project.id,
+            'seq_no': 1,
+            'diameter_mm': 114.3,
+            'wall_thickness_mm': 3.05,
+            'start_kind': 'logical',
+            'start_value_mm': 0.0,
+            'end_kind': 'axial',
+            'end_value_mm': 152.0,
+            'iso_ref': 'OPEN|AXIS',
+            'iso_expr': span(side).toStringAsFixed(0),
+            'iso_mm': span(side),
+            'cut_mm': span(side) - 152,
+            'created_at': 12,
+            'updated_at': 12,
+          }
+        ]);
+        await journal.insert(weld('w-$side', weldNo: 'FW-01', project: name)
+            .copyWith(projectId: project.id, jointType: 'BW', od: '114.3', t: '3.05'));
+        await ComponentHeatDao().add(
+            projectId: project.id,
+            segmentId: 'seg-$side',
+            side: TraceSide.pipe,
+            heatNo: 'H-$side',
+            imagePath: await photo('heat-$side.jpg'));
+      }
+      await CutMarkDao().mark(
+          projectId: 'cut-N', segmentId: 'seg-N', part: 1, cutMm: 1348);
+      final lists = await loadCutProjectsForImport();
+      final pricing = await journal.pricingSources();
+      expect(lists.map(cutQuoteRevision).toSet(), hasLength(revised ? 2 : 1));
+      expect(sheets.values.toSet(), hasLength(2));
+      for (final side in sheets.keys) {
+        final id = 'cut-$side';
+        final cut = lists.singleWhere((c) => c.project.id == id);
+        final quote = WeldQuote(id: 'q-$side', title: 'Oferta $side', createdAt: 12, updatedAt: 12);
+        final source = pricing.singleWhere((s) => s.projectId == id);
+        final usage = ScanQuoteUsage.forJournal(source, quote)!;
+        expect(usage.sheet, sheets[side]);
+        final issue = IsoIssue.from(number, rev(side));
+        await WeldQuoteDao().save(quote.copyWith(joints: [
+          QuoteJoint(id: 'qj-$side', kind: JointKind.pipeButt,
+              odMm: 114.3, wallMm: 3.05,
+              cutOrigin: CutOrigin(id, cutQuoteRevision(cut), ['1:end'],
+                  issue: issue, scanSheet: usage.sheet)),
+        ]));
+      }
+      final archive = await (await DataBackup.createBackupFile())
+          .copy(p.join(sandbox.path, 'two-sheets.zip'));
+      await account.signIn('B', 'fixture-password');
+      await DataBackup.restore(archive.path);
+      final copies = await loadCutProjectsForImport();
+      final quotes = await WeldQuoteDao().listAll();
+      expect(copies, hasLength(2));
+      expect(quotes, hasLength(2));
+      for (final side in sheets.keys) {
+        final saved = (await scans.listRecent()).singleWhere(
+            (s) => ScanNumberDraft.sheetFor(s.projectRef) == sheets[side]);
+        final history = await projects.scanHistory(saved.projectRef, number);
+        expect(history.projects, hasLength(2));
+        final row = history.projects.singleWhere((p) => p.sameScan);
+        expect(row.id, isNot('cut-$side'));
+        expect(row.sourceSheet, sheets[side]);
+        expect(row.printedSheet,side);
+        expect(row.runs.single.cut, revised && side == 'S' ? 948 : 1348);
+        expect(row.revision, rev(side));
+        expect(await File(saved.imagePath!).readAsString(), 'PHOTO-iso-$side.png');
+        final copy = copies.singleWhere((c) => c.project.id == row.id);
+        final other = copies.singleWhere((c) => c.project.id != row.id);
+        final quote = quotes.singleWhere((q) => q.title == 'Oferta $side');
+        final origin = quote.joints.single.cutOrigin!;
+        expect(origin.projectId, row.id);
+        expect(origin.issue!.revision, rev(side));
+        expect(origin.scanSheet, sheets[side]);
+        expect(CutQuoteReview(copy, quote).changed, isFalse);
+        expect(CutQuoteReview(copy, quote).used, {'1:end'});
+        expect(CutQuoteReview(other, quote).used, isEmpty);
+        final heat = (await ComponentHeatDao().listForProject(row.id)).single;
+        expect(heat.segmentId, copy.segments.single.id);
+        expect(heat.heatNo, 'H-$side');
+        expect(await File(heat.imagePath!).readAsString(), 'PHOTO-heat-$side.jpg');
+        final ticks = await CutMarkDao().forProject(row.id);
+        expect(ticks.length, side == 'N' ? 1 : 0);
+        final e = (await scans.quoteSources(scanId: saved.id))
+            .single.journals.single.entries.single;
+        expect(e.projectId, row.id);
+        expect(e.weldNo, 'FW-01');
+      }
+      await account.signIn('A', 'fixture-password');
+      expect((await projects.listAll()).map((p) => p.id),
+          unorderedEquals(['cut-N', 'cut-S']));
+      expect((await WeldQuoteDao().listAll()).map((q) => q.id),
+          unorderedEquals(['q-N', 'q-S']));
+    });
+  }
+
   test('ZIP preserves a corrected reducer chain and rechecks the old draft',
       () async {
     AccountService.instance = account;

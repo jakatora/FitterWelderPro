@@ -46,6 +46,10 @@ typedef PriorCut = ({
   String drawing,
   String revision,
   String line,
+  String client,
+  String spec,
+  String? sourceSheet,
+  String? printedSheet,
   List<RunSize> runs,
   bool sameScan,
   int updated,
@@ -69,7 +73,7 @@ class ScanCutHistory {
     final matches = <PriorCut>[];
     if (sheet != null || number != null) {
       final rows = await db.rawQuery('''
-        SELECT p.id, p.name, p.iso_no, p.iso_rev, p.line_no, p.scan_ref, p.updated_at
+        SELECT p.id, p.name, p.iso_no, p.iso_rev, p.line_no, p.client, p.spec, p.scan_ref, p.updated_at
         FROM projects p
         WHERE p.owner_scope = ? AND (p.iso_no IS NOT NULL OR p.scan_ref IS NOT NULL)
         ORDER BY p.updated_at DESC, p.id
@@ -77,12 +81,24 @@ class ScanCutHistory {
       owner.requireCurrent();
       for (final row in rows) {
         final drawing = ProjectIdentity.fromRow(row);
-        final sameScan = sheet != null &&
-            sheet == ScanNumberDraft.sheetFor(row['scan_ref'] as String?);
+        final ref = row['scan_ref'] as String?;
+        final source = ScanNumberDraft.sheetFor(ref);
+        final sameScan = sheet != null && sheet == source;
         if (!sameScan &&
             (number == null ||
                 number != IsoIssue.from(drawing.isoNo, null)?.key)) {
           continue;
+        }
+        String? printedSheet;
+        if (ref != null && source != null) {
+          final reading = await IsoScanDao.forProjectIn(
+              db, owner, row['id'] as String, ref);
+          if (reading?.envelope
+              case {'result': {'titleBlock': {'sheet': final raw}}}
+              when raw is String || raw is num) {
+            final label = raw.toString().trim();
+            if (label.isNotEmpty) printedSheet = label;
+          }
         }
         final sizes = await db.query('segments',
             columns: ['diameter_mm', 'wall_thickness_mm', 'cut_mm'],
@@ -96,6 +112,10 @@ class ScanCutHistory {
           drawing: drawing.isoNo ?? '',
           revision: drawing.isoRev ?? '',
           line: drawing.lineNo ?? '',
+          client: drawing.client ?? '',
+          spec: drawing.spec ?? '',
+          sourceSheet: source,
+          printedSheet: printedSheet,
           runs: List<RunSize>.unmodifiable([
             for (final s in sizes)
               (
@@ -113,6 +133,25 @@ class ScanCutHistory {
         owner.key, sheet, number, List.unmodifiable(matches));
   }
 
+  /// Only the selected row must still match to open it. Saving a new
+  /// project, by contrast, must recheck the complete comparison.
+  bool stillContains(PriorCut selected) =>
+      projects.any((p) => _same(p, selected));
+
+  static bool _same(PriorCut a, PriorCut b) =>
+      a.id == b.id &&
+      a.updated == b.updated &&
+      a.name == b.name &&
+      a.drawing == b.drawing &&
+      a.revision == b.revision &&
+      a.line == b.line &&
+      a.client == b.client &&
+      a.spec == b.spec &&
+      a.sourceSheet == b.sourceSheet &&
+      a.printedSheet == b.printedSheet &&
+      a.sameScan == b.sameScan &&
+      listEquals(a.runs, b.runs);
+
   /// Even an initially empty comparison can become stale before INSERT.
   Future<void> check(
       DatabaseExecutor txn, LocalRecordOwner owner, Project project) async {
@@ -124,15 +163,7 @@ class ScanCutHistory {
       throw const ScanProjectsChanged();
     }
     for (var i = 0; i < projects.length; i++) {
-      final a = projects[i], b = fresh.projects[i];
-      if (a.id != b.id ||
-          a.updated != b.updated ||
-          a.name != b.name ||
-          a.drawing != b.drawing ||
-          a.revision != b.revision ||
-          a.line != b.line ||
-          a.sameScan != b.sameScan ||
-          !listEquals(a.runs, b.runs)) {
+      if (!_same(projects[i], fresh.projects[i])) {
         throw const ScanProjectsChanged();
       }
     }

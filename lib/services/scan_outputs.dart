@@ -1113,23 +1113,27 @@ WeldJournalImport weldJournalEntries({
   final line = identity?.lineNo ?? tb.lineNumber?.trim() ?? '';
   final rev = identity?.isoRev ?? tb.revision?.trim() ?? '';
   final keyBase = weldDrawingOrProject(drawing, projectName);
-  final taken = <String>{
-    for (final e in existing)
-      if (!e.isDeleted)
-        weldJournalKey(
-            weldDrawingOrProject(e.isoDrawing, e.projectName), e.weldNo),
-  };
+  final counts = <String, int>{};
+  for (final weld in welds) {
+    final key = weldJournalKey(keyBase, weld.number);
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  final taken = <String, Set<String?>>{};
+  for (final e in existing) {
+    if (e.isDeleted) continue;
+    final key = weldJournalKey(
+        weldDrawingOrProject(e.isoDrawing, e.projectName), e.weldNo);
+    if (counts[key] == 1) {
+      (taken[key] ??= <String?>{}).add(e.projectId);
+    }
+  }
+  final skippedSources = <String, Set<String?>>{};
   final out = <WeldEntry>[];
   final skipped = <String>[];
   final repeated = <String>[];
   final unlinked = <String>[];
   final pendingSpools = <String>[];
   final pendingSizes = <String>[];
-  final counts = <String, int>{};
-  for (final weld in welds) {
-    final key = weldJournalKey(keyBase, weld.number);
-    counts[key] = (counts[key] ?? 0) + 1;
-  }
   for (final w in welds) {
     // Do not guess which joint owns a repeated number or attach an
     // unlocated weld to a partially saved project.
@@ -1145,7 +1149,8 @@ WeldJournalImport weldJournalEntries({
       unlinked.add(w.number);
       continue;
     }
-    if (taken.contains(key)) {
+    if (taken[key] case final sources?) {
+      skippedSources[w.number] = sources;
       skipped.add(w.number);
       continue;
     }
@@ -1202,6 +1207,7 @@ WeldJournalImport weldJournalEntries({
   return WeldJournalImport(keyBase,
       toInsert: out,
       skipped: skipped,
+      skippedSources: skippedSources,
       excluded: excluded,
       repeated: repeated,
       unlinked: unlinked,

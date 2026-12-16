@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:cut_list_app/screens/cut_list_summary_screen.dart';
 import 'package:cut_list_app/database/scan_cut_history.dart';
 import 'package:cut_list_app/database/db.dart';
 import 'package:cut_list_app/models/project.dart';
@@ -23,7 +24,8 @@ import 'scan_archive_numbers_test.dart' show settleStorage;
 import 'scan_archive_cuts_test.dart' show openDraft;
 import 'scan_weld_spool_test.dart' show tapAndWait;
 
-AiScanResult issueScan(String drawing, String rev, {bool partial = false}) {
+AiScanResult issueScan(String drawing, String rev,
+    {bool partial = false, String? sheet}) {
   final b = rev == 'B';
   final pipes = [
     AiSegment(
@@ -60,6 +62,7 @@ AiScanResult issueScan(String drawing, String rev, {bool partial = false}) {
     sizeNotation: 'DN',
     titleBlock: AiTitleBlock(
         drawingNumber: drawing,
+        sheet: sheet,
         revision: rev,
         lineNumber: 'DN100-CWS-1234',
         material: 'A312 TP304L',
@@ -76,14 +79,20 @@ AiScanResult issueScan(String drawing, String rev, {bool partial = false}) {
   );
 }
 
-Future<IsoScanRecord> openIssue(
-    WidgetTester t, String drawing, String rev) async {
+Future<IsoScanRecord> openIssue(WidgetTester t, String drawing, String rev,
+    {String? sheet}) async {
   final source = IsoScanRecord(
       id: 'Rurociąg $drawing $rev',
-      envelopeJson: jsonEncode({'raw': '$drawing $rev'}),
+      envelopeJson: jsonEncode({
+        'raw': '$drawing $rev',
+        if (sheet != null)
+          'result': {
+            'titleBlock': {'sheet': sheet}
+          },
+      }),
       createdAt: rev.codeUnitAt(0));
   await t.runAsync(() => IsoScanDao().insert(source));
-  await openDraft(t, source, scan: issueScan(drawing, rev));
+  await openDraft(t, source, scan: issueScan(drawing, rev, sheet: sheet));
   return source;
 }
 
@@ -304,6 +313,171 @@ void main() {
   });
 
   testWidgets(
+      'same number and revision on different sheets open only the requested CUT and return to the unsaved welds',
+      (t) async {
+    large(t);
+    const number = 'ISO-719';
+    final a = await openIssue(t, number, 'A', sheet: '02/09');
+    await tapAndWait(t, find.text('Zapisz projekt'), find.text('Lista cięć'));
+    await settleStorage(t);
+    final target = (await t.runAsync(() async {
+      final project =
+          (await ProjectDao().listAll()).singleWhere((p) => p.name == a.id);
+      final db = await AppDatabase.get();
+      const other = IsoScanRecord(
+          id: 'sheet-2', createdAt: 55, envelopeJson: '{"raw":"south"}');
+      await ProjectDao()
+          .insert(priorProject('alternate-719', number, ref: other.projectRef));
+      for (final (id, line, client, spec) in [
+        (project.id, 'CW-15', 'Północ', 'K12'),
+        ('alternate-719', 'CW-51', 'Południe', 'K21')
+      ]) {
+        await db.update(
+            'projects',
+            {
+              'name': 'Pompa 2',
+              'line_no': line,
+              'client': client,
+              'spec': spec
+            },
+            where: 'id=?',
+            whereArgs: [id]);
+      }
+      return project.id;
+    }))!;
+    await openIssue(t, number, 'B', sheet: '03/09');
+    await onWelds(t);
+    await tapAndWait(t, find.text('Zapisz ze spoinami'),
+        find.byKey(const Key('iso-prior-projects')));
+    expect(find.text('Pompa 2'), findsNWidgets(2));
+    expect(find.textContaining('Arkusz wg skanu · 02/09'), findsOneWidget);
+    expect(find.textContaining('Arkusz wg skanu · 03/09'), findsOneWidget);
+    expect(find.text('Inny skan · ten sam numer ISO'), findsNWidgets(2));
+    expect(find.textContaining('CW-15'), findsOneWidget);
+    expect(find.textContaining('CW-51'), findsOneWidget);
+    expect(find.textContaining('Północ'), findsOneWidget);
+    expect(find.textContaining('K21'), findsOneWidget);
+    await tapAndWait(t, find.byKey(ValueKey('iso-prior-open-$target')),
+        find.text('Lista cięć'));
+    await settleStorage(t);
+    expect(
+        t
+            .widget<CutListSummaryScreen>(find.byType(CutListSummaryScreen))
+            .projectId,
+        target);
+    await t.pageBack();
+    await settleStorage(t);
+    expect(find.text('Zapisz ze spoinami'), findsOneWidget);
+    expect(find.byKey(const Key('iso-prior-projects')), findsNothing);
+    await t.runAsync(() async {
+      expect((await ProjectDao().listAll()).where((p) => p.isoNo == number),
+          hasLength(2));
+      expect(
+          (await WeldJournalDao().listAll())
+              .where((row) => row.projectId == target),
+          isEmpty);
+    });
+    await tapAndWait(t, find.text('Zapisz ze spoinami'),
+        find.byKey(const Key('iso-prior-projects')));
+    await t.tap(find.byKey(const Key('iso-prior-back')));
+    await settleStorage(t);
+  });
+  testWidgets(
+      'the source of a prior cut changed while choosing, so do not open it',
+      (t) async {
+    large(t);
+    const number = 'ISO-720';
+    const old = IsoScanRecord(id: 'north', createdAt: 1, envelopeJson: '{}');
+    const changed = IsoScanRecord(id: 'west', createdAt: 2, envelopeJson: '{}');
+    await t.runAsync(() => ProjectDao()
+        .insert(priorProject('prior-720', number, ref: old.projectRef)));
+    await openIssue(t, number, 'B');
+    await tapAndWait(t, find.text('Zapisz projekt'),
+        find.byKey(const Key('iso-prior-projects')));
+    await t.runAsync(() async {
+      final db = await AppDatabase.get();
+      await db.update('projects', {'scan_ref': changed.projectRef},
+          where: 'id=?', whereArgs: ['prior-720']);
+    });
+    await tapAndWait(t, find.byKey(const ValueKey('iso-prior-open-prior-720')),
+        find.textContaining('Lista zmieniła się'));
+    expect(find.byType(CutListSummaryScreen), findsNothing);
+    expect(
+        (await t.runAsync(() => ProjectDao().listAll()))!
+            .where((p) => p.isoNo == number),
+        hasLength(1));
+  });
+
+  testWidgets(
+      'a skipped mark moved between two sheets of this ISO must be reviewed again',
+      (t) async {
+    large(t);
+    const number = 'ISO-721';
+    final a = await openIssue(t, number, 'A', sheet: 'A1');
+    await onWelds(t);
+    await tapAndWait(
+        t, find.text('Zapisz ze spoinami'), find.text('Zapisać projekt?'));
+    await tapAndWait(t, find.text('Zapisz'), find.text('Lista cięć'));
+    await settleStorage(t);
+    final original = (await t.runAsync(() async {
+      await ProjectDao().insert(priorProject('other-721', number));
+      return (await ProjectDao().listAll()).singleWhere((p) => p.name == a.id);
+    }))!;
+    await openIssue(t, number, 'B', sheet: 'B2');
+    await onWelds(t);
+    final compare = find.byKey(const Key('iso-prior-projects'));
+    Finder marks(String id) => find.byKey(ValueKey('iso-prior-marks-$id'));
+    await tapAndWait(t, find.text('Zapisz ze spoinami'), compare);
+    expect(marks(original.id), findsOneWidget);
+    expect(marks('other-721'), findsNothing);
+    expect(t.widget<Text>(marks(original.id)).data,
+        'W dzienniku tej listy · FW-017');
+    expect(find.textContaining('Porównaj arkusze'), findsOneWidget);
+    await t.runAsync(() async {
+      final db = await AppDatabase.get();
+      expect(
+          await db.update('weld_journal', {'project_id': 'other-721'},
+              where: 'project_id=? AND weld_no=?',
+              whereArgs: [original.id, 'FW-017']),
+          1);
+    });
+    await tapAndWait(t, find.byKey(const Key('iso-prior-save')),
+        find.textContaining('Dziennik zmienił się'));
+    expect(
+        (await t.runAsync(() => ProjectDao().listAll()))!
+            .where((p) => p.isoNo == number),
+        hasLength(2));
+    await tapAndWait(t, find.text('Zapisz ze spoinami'), compare);
+    expect(marks(original.id), findsNothing);
+    expect(marks('other-721'), findsOneWidget);
+    await t.tap(find.byKey(const Key('iso-prior-back')));
+    await settleStorage(t);
+  });
+
+  test('a reused archive id cannot supply a different sheet to a saved project',
+      () async {
+    const source = IsoScanRecord(
+        id: 'sheet-722',
+        createdAt: 214,
+        envelopeJson: '{"result":{"titleBlock":{"sheet":"04/05"}}}');
+    final scans = IsoScanDao();
+    await scans.insert(source);
+    final dao = ProjectDao();
+    final list =
+        priorProject('archive-id-722', 'ISO-722', ref: source.projectRef);
+    await dao.insert(list);
+    final previous = (await dao.scanHistory(null, list.isoNo)).projects.single;
+    expect(previous.printedSheet, '04/05');
+    final db = await AppDatabase.get();
+    await db.update('iso_scans',
+        {'envelope_json': '{"result":{"titleBlock":{"sheet":"05/05"}}}'},
+        where: 'id=?', whereArgs: [source.id]);
+    final history = await dao.scanHistory(null, list.isoNo);
+    expect(history.projects.single.printedSheet, isNull);
+    expect(history.stillContains(previous), isFalse);
+  });
+
+  testWidgets(
       'a changed CUT comparison cancels the transaction and shows the latest list on retry',
       (t) async {
     large(t);
@@ -376,35 +550,46 @@ void main() {
     await settleStorage(t);
   });
 
-  testWidgets(
-      'account switch dismisses the comparison and protects prior names',
-      (t) async {
-    final old = AccountService.instance;
-    final client = MockClient((_) async =>
-        http.Response('{"account":{"id":"qa-other"},"token":"fixture"}', 200));
-    final guest = AccountService.forTesting(client);
-    AccountService.instance = guest;
-    addTearDown(() {
-      AccountService.instance = old;
-      guest.dispose();
-      client.close();
+  for (final inspect in [false, true]) {
+    testWidgets(
+        'account switch protects prior names (opened prior list: $inspect)',
+        (t) async {
+      final old = AccountService.instance;
+      final client = MockClient((_) async => http.Response(
+          '{"account":{"id":"qa-other-$inspect"},"token":"fixture-$inspect"}',
+          200));
+      final guest = AccountService.forTesting(client);
+      AccountService.instance = guest;
+      addTearDown(() {
+        AccountService.instance = old;
+        guest.dispose();
+        client.close();
+      });
+      await t.runAsync(guest.load);
+      large(t);
+      final number = 'ISO-711-$inspect';
+      final privateId = 'private711-$inspect';
+      await t
+          .runAsync(() => ProjectDao().insert(priorProject(privateId, number)));
+      await openIssue(t, number, 'B');
+      await tapAndWait(t, find.text('Zapisz projekt'),
+          find.byKey(const Key('iso-prior-projects')));
+      expect(find.text('Projekt $privateId'), findsOneWidget);
+      if (inspect) {
+        await tapAndWait(t, find.byKey(ValueKey('iso-prior-open-$privateId')),
+            find.text('Lista cięć'));
+        await settleStorage(t);
+        expect(find.byType(CutListSummaryScreen), findsOneWidget);
+      }
+      await t.runAsync(() => guest.signIn('fixture', 'fixture'));
+      await settleStorage(t);
+      expect(find.byKey(const Key('iso-prior-save')), findsNothing);
+      expect(find.text('Projekt $privateId'), findsNothing);
+      expect(find.byType(CutListSummaryScreen), findsNothing);
+      expect(
+          (await t.runAsync(() => ProjectDao().scanHistory(null, number)))!
+              .projects,
+          isEmpty);
     });
-    await t.runAsync(guest.load);
-    large(t);
-    const number = 'ISO-711';
-    await t.runAsync(
-        () => ProjectDao().insert(priorProject('private711', number)));
-    await openIssue(t, number, 'B');
-    await tapAndWait(t, find.text('Zapisz projekt'),
-        find.byKey(const Key('iso-prior-projects')));
-    expect(find.text('Projekt private711'), findsOneWidget);
-    await t.runAsync(() => guest.signIn('fixture', 'fixture'));
-    await settleStorage(t);
-    expect(find.byKey(const Key('iso-prior-save')), findsNothing);
-    expect(find.text('Projekt private711'), findsNothing);
-    expect(
-        (await t.runAsync(() => ProjectDao().scanHistory(null, number)))!
-            .projects,
-        isEmpty);
-  });
+  }
 }

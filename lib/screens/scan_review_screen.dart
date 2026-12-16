@@ -900,10 +900,19 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       // A confirmation is waiting for the fitter. Keep the form locked
       // without suggesting in the background that the write has begun.
       setState(() => _awaitingReview = true);
-      final ok = prior.isEmpty
-          ? await _confirmSave(savable, blocked, journal)
-          : await _confirmSeparate(prior, identity, savable, blocked, journal,
-              diameterMm, wallMm);
+      bool? ok;
+      if (prior.isEmpty) {
+        ok = await _confirmSave(savable, blocked, journal);
+      } else {
+        final choice = await _confirmSeparate(prior, identity, savable,
+            blocked, journal, diameterMm, wallMm);
+        if (!mounted || !session.isCurrent) return;
+        if (choice?.open case final selected?) {
+          await _openPreviousList(projectDao, selected, identity, scroll);
+          return;
+        }
+        ok = choice?.save;
+      }
       if (mounted) setState(() => _awaitingReview = false);
       if (!mounted || !session.isCurrent) return;
       if (ok != true) {
@@ -1184,7 +1193,41 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     );
   }
 
-  Future<bool?> _confirmSeparate(
+  Future<void> _openPreviousList(ProjectDao dao, PriorCut selected,
+      ProjectIdentity identity, ScrollController scroll) async {
+    final session = widget.session;
+    bool? unchanged;
+    try {
+      final current = await dao.scanHistory(widget.scanRef, identity.isoNo);
+      unchanged = current.stillContains(selected);
+    } catch (_) {
+      // A read failure must never fall through to a new project insert.
+    }
+    if (!mounted || !session.isCurrent) return;
+    final error = switch (unchanged) {
+      true => null,
+      false => _tr('Lista zmieniła się lub została usunięta. Ponów porównanie.',
+          'The list has changed or was removed. Compare again.'),
+      null => _tr('Nie udało się sprawdzić listy. Spróbuj ponownie.',
+          'Could not check the list. Try again.'),
+    };
+    setState(() {
+      _awaitingReview = false;
+      _saving = false;
+      _saveError = error;
+    });
+    if (error != null) {
+      if (scroll.hasClients) scroll.jumpTo(0);
+      return;
+    }
+    // Keep the unsaved review (including its active tab) under the list.
+    // Coming back never resumes a previous save or journal import.
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    await Navigator.of(context).push(ownerBoundPageRoute<void>(
+        builder: (_) => CutListSummaryScreen(projectId: selected.id)));
+  }
+
+  Future<({bool save, PriorCut? open})?> _confirmSeparate(
       List<PriorCut> prior,
       ProjectIdentity identity,
       List<PlannedSegment> savable,
@@ -1206,7 +1249,12 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           wall: s.wallThicknessMm ?? wallMm
         ),
     ];
-    return showOwnerBoundDialog<bool>(
+    final knownSource = ScanNumberDraft.sheetFor(widget.scanRef) != null;
+    final sheet = _reviewedScan.titleBlock.sheet?.trim() ?? '';
+    Widget sheetLabel(String value) =>
+        Text(_tr('Arkusz wg skanu · $value', 'Scanned sheet · $value'),
+            style: text.titleSmall);
+    return showOwnerBoundDialog<({bool save, PriorCut? open})>(
       context: context,
       builder: (ctx) => Dialog(
         key: const Key('iso-prior-projects'),
@@ -1249,13 +1297,37 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                               _tr('Odcinki: ${p.runs.length}',
                                   'Runs: ${p.runs.length}'),
                             ].join(' · ')),
-                            if (p.line.isNotEmpty && p.line != identity.lineNo)
+                            if (p.printedSheet case final value?) sheetLabel(value),
+                            if (p.line.isNotEmpty)
                               Text(_tr('Linia: ${p.line}', 'Line: ${p.line}')),
+                            if (p.client.isNotEmpty)
+                              Text(_tr('Klient: ${p.client}', 'Client: ${p.client}')),
+                            if (p.spec.isNotEmpty)
+                              Text(_tr('Klasa: ${p.spec}', 'Class: ${p.spec}')),
                             if (p.sameScan)
                               Text(_tr('Ten sam skan', 'Same scan'),
                                   style: text.labelLarge
-                                      ?.copyWith(color: ink.amber)),
+                                      ?.copyWith(color: ink.amber))
+                            else if (knownSource && p.sourceSheet != null)
+                              Text(_tr('Inny skan · ten sam numer ISO',
+                                  'Different scan · same ISO number'),
+                                  style: text.labelLarge?.copyWith(color: ink.amber)),
+                            if (journal?.skippedFor(p.id) case final marks?
+                                when marks.isNotEmpty)
+                              Text(
+                                _tr('W dzienniku tej listy · ${marks.join(', ')}',
+                                    'In this list’s journal · ${marks.join(', ')}'),
+                                key: ValueKey('iso-prior-marks-${p.id}'),
+                                style: text.labelLarge,
+                              ),
                             _compareRuns(p, sizes, blocked.isNotEmpty),
+                            OutlinedButton.icon(
+                              key: ValueKey('iso-prior-open-${p.id}'),
+                              icon: const Icon(Icons.list_alt, size: 20),
+                              onPressed: () => Navigator.pop(ctx, (save: false, open: p)),
+                              label: Text(_tr('Otwórz tę listę', 'Open this list'),
+                                  textAlign: TextAlign.center),
+                            ),
                           ]),
                     ),
                   ],
@@ -1267,8 +1339,13 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                     revision(identity.isoRev),
                     _tr('Odcinki: $runs', 'Runs: $runs'),
                   ].join(' · ')),
+                  if (sheet.isNotEmpty) sheetLabel(sheet),
                   if (identity.lineNo case final line?)
                     Text(_tr('Linia: $line', 'Line: $line')),
+                  if (identity.client case final client?)
+                    Text(_tr('Klient: $client', 'Client: $client')),
+                  if (identity.spec case final spec?)
+                    Text(_tr('Klasa: $spec', 'Class: $spec')),
                   if (blocked.isNotEmpty)
                     Text(
                         _tr('Pominę ${blocked.map((s) => "#${s.label}").join(", ")}. Dopisz je ręcznie.',
@@ -1281,11 +1358,15 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                     const Divider(height: 24),
                     _journalPreview(journal,
                         showDrawing: identity.isoNo == null),
+                    if (journal.skipped.isNotEmpty)
+                      Text(_tr(
+                          'Porównaj arkusze i rewizje. Ten sam numer może oznaczać inną spoinę.',
+                          'Compare sheets and revisions. The same number may refer to a different weld.')),
                   ],
                   const SizedBox(height: 16),
                   FilledButton(
                     key: const Key('iso-prior-back'),
-                    onPressed: () => Navigator.pop(ctx, false),
+                    onPressed: () => Navigator.pop(ctx, (save: false, open: null)),
                     child: Text(
                         blocked.isEmpty
                             ? _tr('Wróć do skanu', 'Back to scan')
@@ -1295,7 +1376,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                   const SizedBox(height: 6),
                   OutlinedButton(
                     key: const Key('iso-prior-save'),
-                    onPressed: () => Navigator.pop(ctx, true),
+                    onPressed: () => Navigator.pop(ctx, (save: true, open: null)),
                     child: Text(
                         blocked.isEmpty
                             ? _tr('Zapisz osobną listę', 'Save separate list')

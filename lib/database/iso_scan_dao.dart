@@ -232,6 +232,15 @@ class IsoScanDao {
   static const int keep = 30;
 
   Future<IsoScanRecord?> forProject(String projectId, String ref) async {
+    final (owner, db) = await _owned.ownerAndDb();
+    return forProjectIn(db, owner, projectId, ref);
+  }
+
+  /// Read the archived title block in the same transaction as the CUT
+  /// comparison. A reused id must not supply a different sheet number.
+  static Future<IsoScanRecord?> forProjectIn(DatabaseExecutor db,
+      LocalRecordOwner owner, String projectId, String ref) async {
+    owner.requireCurrent();
     final Object? parsed;
     try {
       parsed = jsonDecode(ref);
@@ -239,7 +248,6 @@ class IsoScanDao {
       return null;
     }
     if (parsed case [String scanId, int created, String _]) {
-      final (owner, db) = await _owned.ownerAndDb();
       final rows = await db.rawQuery(
           'SELECT s.* FROM iso_scans s JOIN projects p ON p.owner_scope = s.owner_scope '
           'WHERE p.id = ? AND p.scan_ref = ? AND s.id = ? AND s.created_at = ? '

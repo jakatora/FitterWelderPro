@@ -17,7 +17,7 @@
 /// the caller as `by` (empty when the owner never set one up).
 library;
 
-import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
@@ -189,19 +189,27 @@ class WeldJournalDao with _JournalOwnerAccess {
     owner.requireCurrent();
     await _checkCutLink(txn, owner, projectId);
     final rows = await txn.query(table,
-        columns: ['iso_drawing', 'project_name', 'weld_no'],
+        columns: ['iso_drawing', 'project_name', 'weld_no', 'project_id'],
         where: 'owner_scope = ? AND deleted_at IS NULL',
         whereArgs: [owner.key]);
     owner.requireCurrent();
-    final active = {
-      for (final row in rows)
-        weldJournalKey(
-            weldDrawingOrProject(row['iso_drawing'] as String? ?? '',
-                row['project_name'] as String? ?? ''),
-            row['weld_no'] as String? ?? ''),
+    final active = <String>{};
+    final linked = <String, Set<String?>>{
+      for (final no in plan.skippedSources.keys)
+        weldJournalKey(plan.drawingOrProject, no): <String?>{},
     };
+    for (final row in rows) {
+      final key = weldJournalKey(
+          weldDrawingOrProject(row['iso_drawing'] as String? ?? '',
+              row['project_name'] as String? ?? ''),
+          row['weld_no'] as String? ?? '');
+      active.add(key);
+      linked[key]?.add(row['project_id'] as String?);
+    }
     for (final number in plan.skipped) {
-      if (!active.contains(weldJournalKey(plan.drawingOrProject, number))) {
+      final key = weldJournalKey(plan.drawingOrProject, number);
+      if (!active.contains(key) ||
+          !setEquals(plan.skippedSources[number], linked[key])) {
         throw const ScanJournalChanged();
       }
     }
