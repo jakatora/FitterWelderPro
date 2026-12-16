@@ -671,6 +671,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       );
       final rows = <Map<String, Object?>>[];
 
+      final fittings = scanFittingsFor(_scan, savable);
       for (var i = 0; i < savable.length; i++) {
         // One pure function builds the row, so what is saved here is exactly
         // what the segment builder reads back on "edit": each side's stop in
@@ -685,6 +686,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           wallThicknessMm: wallMm,
           nowMs: now,
           spoolLabels: spoolLabels,
+          fittings: fittings[seg.sourceId] ?? const [],
         );
         if (row == null) {
           // Unreachable while the gate holds; kept so a future change to it

@@ -179,7 +179,7 @@ void main() {
     expect(find.text('− gap (1 × 3.0 mm)'), findsOneWidget,
         reason: 'the breakdown must show the same single weld');
     expect(find.text('− 3.0 mm'), findsOneWidget);
-    expect(find.text('+ gap: 3.0 mm × 1 welds'), findsOneWidget,
+    expect(find.text('Root gap · 1 × 3.0 mm'), findsOneWidget,
         reason: 'the diagram label must show the same single weld');
   });
 
@@ -207,7 +207,7 @@ void main() {
 
     expect(find.text('CUT = 845.0 mm'), findsOneWidget);
     expect(find.text('− gap (1 × 3.0 mm)'), findsOneWidget);
-    expect(find.text('+ gap: 3.0 mm × 1 welds'), findsOneWidget);
+    expect(find.text('Root gap · 1 × 3.0 mm'), findsOneWidget);
   });
 
   testWidgets('elbow → pipe → elbow, gap 3, ISO 1000: two welds, CUT = 690',
@@ -233,7 +233,7 @@ void main() {
 
     expect(find.text('CUT = 690.0 mm'), findsOneWidget);
     expect(find.text('− gap (2 × 3.0 mm)'), findsOneWidget);
-    expect(find.text('+ gap: 3.0 mm × 2 welds'), findsOneWidget);
+    expect(find.text('Root gap · 2 × 3.0 mm'), findsOneWidget);
   });
 
   for (final lang in AppLanguage.values) {
@@ -263,10 +263,10 @@ void main() {
       await _pumpUntil(
           tester, () => find.text('CUT = 695.5 mm').evaluate().isNotEmpty);
       expect(find.text('CUT = 695.5 mm'), findsOneWidget);
-      expect(find.text('− gap (2 × 0.25 mm)'), findsOneWidget);
+      expect(find.text(pl ? 'Szczelina (2 × 0.25 mm)' : '− gap (2 × 0.25 mm)'), findsOneWidget);
       expect(find.text('− 0.5 mm'), findsOneWidget);
       expect(
-          find.text(pl ? '+ gap: 0.25 mm × 2 sp.' : '+ gap: 0.25 mm × 2 welds'),
+          find.text(pl ? 'Szczelina · 2 × 0.25 mm' : 'Root gap · 2 × 0.25 mm'),
           findsOneWidget);
       expect(find.textContaining('2 × 0.3 mm'), findsNothing);
     });

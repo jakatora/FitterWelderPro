@@ -1,5 +1,8 @@
 import 'package:cut_list_app/database/project_dao.dart';
 import 'package:cut_list_app/database/segment_dao.dart';
+import 'package:cut_list_app/database/component_library_dao.dart';
+import 'package:cut_list_app/models/iso_fitting.dart';
+import 'package:cut_list_app/services/material_list_builder.dart';
 import 'package:cut_list_app/database/weld_journal_dao.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/screens/scan_review_screen.dart';
@@ -237,6 +240,17 @@ void main() {
       expect(rows.map((s) => s.cutMm), unorderedEquals([1092, 225, 409]));
       final header = rows.singleWhere((s) => s.cutMm == 1092);
       expect(header.isoExpr, '800+254+450');
+      expect(header.fittingsAt(IsoSide.start).single.tool, 'elbow90');
+      expect(header.fittingsAt(IsoSide.end).single.tool, 'checkValve');
+      final materials =
+          await MaterialListBuilder(SegmentDao(), ComponentLibraryDao())
+              .buildForProject(p.id);
+      expect(materials.where((e) => e.category == 'VALVE').single.quantity, 1);
+      expect(
+          materials
+              .where((e) => e.category == 'OLET')
+              .map((e) => e.fitting!.dnOut),
+          unorderedEquals([25, 50]));
       expect((header.isoRef, header.startValueMm, header.endValueMm),
           ('AXIS|FACE_FAR', 152, 260));
       final journal = (await WeldJournalDao().listAll())

@@ -125,7 +125,135 @@ AiSegment _seg(String id, {String? from, String? to, required double mm}) =>
       confidence: AiConfidence.high,
     );
 
+Segment scannedEnds(bool reverse) => _segmentFromRow(scannedEndRow(reverse));
+
+Map<String, Object?> scannedEndRow(bool reverse) {
+  final scan = _scan(components: [
+    _comp('v', 'valve', valveType: 'gate'),
+    _comp('e', 'elbow90')
+  ], segments: [
+    _seg('pipe', from: reverse ? 'v' : 'e', to: reverse ? 'e' : 'v', mm: 2000)
+  ]);
+  final planned = planFromScan(scan, gapMm: 3)
+      .segments
+      .single
+      .withDimRef(DimRef.centreToEnd);
+  final fittings = scanFittingsFor(scan, [planned]);
+  final row = segmentRowFor(planned,
+      id: 'a',
+      projectId: 'p',
+      diameterMm: 114.3,
+      wallThicknessMm: 3,
+      nowMs: 1,
+      fittings: fittings['pipe']!)!;
+  return row;
+}
+
 void main() {
+  for (final reverse in [true, false]) {
+    testWidgets(
+        'named scanned ends survive a dimension correction, reverse=$reverse',
+        (t) async {
+      _useTallPhone(t);
+      final seg = scannedEnds(reverse);
+      await t.pumpWidget(_host(seg, gapMm: 3));
+      await t.tap(find.text('open'));
+      await t.pumpAndSettle();
+      final first = find.byKey(const Key('iso-pick-start'));
+      final last = find.byKey(const Key('iso-pick-end'));
+      expect(
+          find.descendant(
+              of: reverse ? first : last, matching: find.text('Gate valve')),
+          findsOneWidget);
+      expect(
+          find.descendant(
+              of: reverse ? last : first, matching: find.text('Elbow 90°')),
+          findsOneWidget);
+      await t.enterText(find.byType(TextField), '2200+0.5');
+      await t.pumpAndSettle();
+      expect(find.text('CUT = 1813.5 mm'), findsOneWidget);
+      await t.tap(find.byTooltip('Remove item').at(1));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Pipe').last);
+      await t.pumpAndSettle();
+      expect(find.text('CUT = 1813.5 mm'), findsOneWidget);
+      await t.tap(find.byTooltip('Remove item').last);
+      await t.pumpAndSettle();
+      await t.tap(find.text('UNDO'));
+      await t.pumpAndSettle();
+      expect(find.text('CUT = 1813.5 mm'), findsOneWidget);
+      await t.tap(find.text('Save changes'));
+      await t.pumpAndSettle();
+      expect(_popped!['isoRef'], reverse ? 'FACE_FAR|AXIS' : 'AXIS|FACE_FAR');
+      expect(_popped!['startValue'], reverse ? 229 : 152);
+      expect(_popped!['endValue'], reverse ? 152 : 229);
+      expect(_popped!['cutMm'], 1813.5);
+    });
+  }
+
+  test('unknown valve or generic elbow never becomes an identified BOM item',
+      () {
+    final scan = _scan(
+        components: [_comp('v', 'valve'), _comp('e', 'elbow')],
+        segments: [_seg('pipe', from: 'v', to: 'e', mm: 2000)]);
+    expect(scanFittingsFor(scan, planFromScan(scan).segments), isEmpty);
+  });
+
+  test('shared symbol has one stable id even if the run order changes', () {
+    final scan = _scan(components: [
+      _comp('e', 'elbow90')
+    ], segments: [
+      _seg('s1', to: 'e', mm: 2000),
+      _seg('s2', from: 'e', mm: 1400)
+    ]);
+    final sets = scanFittingsFor(scan, planFromScan(scan).segments.reversed);
+    expect(sets['s1']!.single.index, sets['s2']!.single.index);
+    expect(sets['s1']!.single.side, isNot(sets['s2']!.single.side));
+    expect(sets['s1']!.single.buttFitting, isFalse);
+  });
+
+  testWidgets(
+      'replace first fitting only, preserve opposite end, ignore late undo',
+      (t) async {
+    _useTallPhone(t);
+    final scan = _scan(components: [
+      _comp('v', 'valve', valveType: 'gate'),
+      _comp('e', 'elbow90')
+    ], segments: [
+      _seg('pipe', from: 'v', to: 'e', mm: 2000)
+    ]);
+    final planned = planFromScan(scan, gapMm: 3)
+        .segments
+        .single
+        .withDimRef(DimRef.centreToEnd);
+    final row = segmentRowFor(planned,
+        id: 'a',
+        projectId: 'p',
+        diameterMm: 114.3,
+        wallThicknessMm: 3,
+        nowMs: 1)!;
+    _popped = null;
+    await t.pumpWidget(_host(_segmentFromRow(row), gapMm: 3));
+    await t.tap(find.text('open'));
+    await t.pumpAndSettle();
+    expect(find.text('CUT = 1613.0 mm'), findsOneWidget);
+    await t.tap(find.byTooltip('Remove item').first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Open end').last);
+    await t.pumpAndSettle();
+    if (find.text('UNDO').evaluate().isNotEmpty) {
+      await t.tap(find.text('UNDO'));
+      await t.pumpAndSettle();
+    }
+    expect(find.byTooltip('Remove item'), findsNWidgets(3));
+    expect(find.text('CUT = 1845.0 mm'), findsOneWidget);
+    await t.tap(find.text('Save changes'));
+    await t.pumpAndSettle();
+    expect(_popped!['isoRef'], 'OPEN|AXIS');
+    expect(_popped!['endValue'], 152);
+    expect(_popped!['startValue'], 0);
+  });
+
   testWidgets(
       'row in the old scanner format: elbow 152 → open end keeps CUT 848',
       (tester) async {
@@ -250,8 +378,7 @@ void main() {
 
   group('restoredStoredAnchor — only a logical anchor is an open end', () {
     test('logical → open end, whatever the code', () {
-      expect(
-          restoredStoredAnchor(kind: 'logical', valueMm: 0, refCode: 'OPEN'),
+      expect(restoredStoredAnchor(kind: 'logical', valueMm: 0, refCode: 'OPEN'),
           isNull);
       expect(
           restoredStoredAnchor(
@@ -260,8 +387,7 @@ void main() {
     });
 
     test('a fitting keeps its stored point', () {
-      expect(
-          restoredStoredAnchor(kind: 'axial', valueMm: 152, refCode: 'AXIS'),
+      expect(restoredStoredAnchor(kind: 'axial', valueMm: 152, refCode: 'AXIS'),
           IsoRefPoint.axis);
       expect(
           restoredStoredAnchor(

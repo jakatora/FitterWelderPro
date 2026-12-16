@@ -39,10 +39,9 @@ Future<void> _tapPalette(WidgetTester tester, String label) async {
 
 /// OPEN_END → pipe → OPEN_END, ISO 1000: CUT 1000, nothing from the library.
 Future<void> _buildOpenPipe(WidgetTester tester) async {
-  // The palette says "Open end" in both languages.
-  await _tapPalette(tester, 'Open end');
+  await _tapPalette(tester, 'Koniec otwarty');
   await _tapPalette(tester, 'Rura');
-  await _tapPalette(tester, 'Open end');
+  await _tapPalette(tester, 'Koniec otwarty');
   await tester.pumpAndSettle();
   await tester.enterText(find.byType(TextField), '1000');
   await tester.pump();

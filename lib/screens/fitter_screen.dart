@@ -13,6 +13,7 @@ import '../i18n/app_language.dart';
 import '../models/library_component.dart';
 import '../models/project.dart';
 import '../models/segment.dart';
+import '../models/iso_fitting.dart';
 import '../services/piece_marks.dart';
 import '../utils/decimal_input_text.dart';
 import 'segment_builder_screen.dart';
@@ -300,7 +301,7 @@ class _FitterScreenState extends State<_FitterBody> {
   /// wall before the reducer, which is exactly the wrong value this prompt
   /// exists to stop.
   Future<double?> _askWallBehindReducer(double diameterMm) {
-    return showDialog<double>(
+    return showOwnerBoundDialog<double>(
       context: context,
       builder: (_) => _WallBehindReducerDialog(diameterMm: diameterMm),
     );
@@ -326,13 +327,13 @@ class _FitterScreenState extends State<_FitterBody> {
     var wall = route.wallThicknessMm;
     if (wall == null) {
       wall = await _askWallBehindReducer(route.diameterMm);
-      if (wall == null || !mounted) return;
+      if (wall == null || !mounted || !widget.session.isCurrent) return;
     }
 
     final segId = const Uuid().v4();
     final result = await Navigator.push<Map<String, dynamic>>(
       context,
-      MaterialPageRoute(
+      ownerBoundPageRoute<Map<String, dynamic>>(
         builder: (_) => SegmentBuilderScreen(
           materialGroup: p.materialGroup,
           currentDiameter: route.diameterMm,
@@ -407,7 +408,7 @@ class _FitterScreenState extends State<_FitterBody> {
 
     final result = await Navigator.push<Map<String, dynamic>>(
       context,
-      MaterialPageRoute(
+      ownerBoundPageRoute<Map<String, dynamic>>(
         builder: (_) => SegmentBuilderScreen(
           materialGroup: p.materialGroup,
           // The segment's OWN diameter and wall, not the project's current
@@ -473,7 +474,13 @@ class _FitterScreenState extends State<_FitterBody> {
   /// or sketch has no library id but a stored kind — it is an elbow or a body
   /// fitting, not an open end (the old label called every such end
   /// "OPEN END/LOGICAL").
-  String _compLabel(String? libraryId, String kind) {
+  String _compLabel(String? libraryId, String kind, Iterable<IsoFitting> symbols) {
+    if (libraryId == null && symbols.isNotEmpty) {
+      return symbols.map((f) {
+        final label = IsoFitting.labels[f.tool]!;
+        return context.tr(pl: label.$2, en: label.$3);
+      }).join(' + ');
+    }
     if (libraryId != null) {
       return _library[libraryId]?.type ??
           context.tr(pl: 'usunięty z biblioteki', en: 'deleted from library');
@@ -575,7 +582,7 @@ class _FitterScreenState extends State<_FitterBody> {
                                     child: const Icon(Icons.delete_outline, color: Colors.white, size: 26),
                                   ),
                                   confirmDismiss: (_) async {
-                                    return await showDialog<bool>(
+                                    return await showOwnerBoundDialog<bool>(
                                       context: context,
                                       builder: (_) => AlertDialog(
                                         title: Text(context.tr(pl: 'Usuń segment', en: 'Delete segment')),
@@ -605,8 +612,8 @@ class _FitterScreenState extends State<_FitterBody> {
                                   onDismissed: (_) => _deleteSegment(s),
                                   child: Builder(
                                     builder: (_) {
-                                      final startLbl = _compLabel(s.startLibraryId, s.startKind);
-                                      final endLbl = _compLabel(s.endLibraryId, s.endKind);
+                                      final startLbl = _compLabel(s.startLibraryId, s.startKind, s.fittingsAt(IsoSide.start));
+                                      final endLbl = _compLabel(s.endLibraryId, s.endKind, s.fittingsAt(IsoSide.end));
                                       final expression = s.isoExpr.trim();
                                       final iso = expression.isEmpty || parseDecimal(expression) == s.isoMm
                                           ? decimalInputText(s.isoMm)

@@ -31,6 +31,7 @@
 library;
 
 import '../data/pipe_schedules.dart';
+import '../models/iso_fitting.dart';
 import '../domain/iso_notebook/iso_length_text.dart';
 import '../domain/fitter/size_query.dart';
 import 'scan_markings.dart';
@@ -796,6 +797,66 @@ String _storedRefCode(ScanEndpoint e, SideStop stop) {
   }
 }
 
+/// Keep one physical identity across all saved runs touching the same
+/// symbol. A table fallback for a missing subtype or connection is not a
+/// positive identification. In particular a generic valve is not a gate valve.
+Map<String, List<IsoFitting>> scanFittingsFor(
+    AiScanResult scan, Iterable<PlannedSegment> selected) {
+  final ids = <String, int>{};
+  for (final (i, c) in scan.components.indexed) {
+    if (c.id.trim().isNotEmpty) {
+      ids[c.id] = ids.containsKey(c.id) ? -1 : i;
+    }
+  }
+  final result = <String, List<IsoFitting>>{};
+  final sizes = <String, Set<int>>{};
+  for (final pipe in selected) {
+    for (final end in [pipe.start, pipe.end]) {
+      final id = end.componentId;
+      if (id != null && pipe.dn != null) {
+        (sizes[id] ??= <int>{}).add(pipe.dn!);
+      }
+    }
+  }
+  for (final pipe in selected) {
+    for (final (side, end) in [(IsoSide.start, pipe.start), (IsoSide.end, pipe.end)]) {
+      final index = ids[end.componentId];
+      final tool = end.tool;
+      if (index == null || index < 0 || !end.isResolved ||
+          end.valveTypeUnknown || end.kind == ScanEndKind.logical ||
+          tool == null || !IsoFitting.labels.containsKey(tool)) {
+        continue;
+      }
+      final c = scan.components[index];
+      if (scanToolName(c) != tool) continue;
+      if (tool == 'elbow90' || tool == 'elbow45') {
+        // A cut elbow or an unspecified angle must not be ordered as 90°.
+        final angle = c.angleDeg;
+        if (angle != null && angle != (tool == 'elbow90' ? 90 : 45)) continue;
+        if (angle == null && _normaliseType(c.type) == 'elbow') continue;
+      }
+      final (large, small) = scanComponentSizes(c, scan.sizeNotation);
+      final ports = sizes[c.id] ?? const <int>{};
+      final multi = tool == 'reducer' || tool == 'tee' || tool == 'olet';
+      final consistent = multi
+          ? large == null || small == null || ports.every((dn) => dn == large || dn == small)
+          : ports.length <= 1 && (large == null || ports.isEmpty || ports.contains(large));
+      final connection = c.endType?.trim().toUpperCase();
+      final code = const {'BW', 'SW', 'THD', 'FL'}.contains(connection) ? connection : '?';
+      (result[pipe.sourceId] ??= []).add(IsoFitting(
+        index: index,
+        side: side,
+        tool: tool,
+        dn: consistent ? large ?? (multi ? null : ports.singleOrNull) : null,
+        dnOut: consistent && multi && large != null ? small : null,
+        connectionA: code,
+        connectionB: code,
+      ));
+    }
+  }
+  return result;
+}
+
 /// The `segments` row the scan review writes for [seg], or null while [seg]
 /// is not complete.
 ///
@@ -817,6 +878,7 @@ Map<String, Object?>? segmentRowFor(
   required double wallThicknessMm,
   required int nowMs,
   Map<String, String> spoolLabels = const {},
+  List<IsoFitting> fittings = const [],
 }) {
   final isoMm = seg.isoMm;
   final cutMm = seg.cutMm;
@@ -829,6 +891,7 @@ Map<String, Object?>? segmentRowFor(
     'id': id,
     'project_id': projectId,
     'seq_no': seg.seqNo,
+    if (fittings.isNotEmpty) 'iso_fittings': IsoFitting.encode(fittings),
     // The run's own size (a run past a reducer is not the project's).
     'diameter_mm': seg.diameterMm ?? diameterMm,
     'wall_thickness_mm': seg.wallThicknessMm ?? wallThicknessMm,

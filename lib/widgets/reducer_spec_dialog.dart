@@ -6,6 +6,7 @@ import '../data/nps_dn_od_r.dart';
 import '../i18n/app_language.dart';
 import '../services/takeout_catalog.dart';
 import 'number_field.dart';
+import 'account_session_popup.dart';
 
 /// What the fitter told the builder about a reducer the library did not have.
 class ReducerSpec {
@@ -123,7 +124,7 @@ Future<ReducerSpec?> showReducerSpecDialog(
   double? knownOtherDiameterMm,
   bool lengthOnly = false,
 }) {
-  return showDialog<ReducerSpec>(
+  return showOwnerBoundDialog<ReducerSpec>(
     context: context,
     builder: (_) => ReducerSpecDialog(
       currentDiameterMm: currentDiameterMm,

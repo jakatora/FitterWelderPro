@@ -1,4 +1,5 @@
 import '../widgets/workshop_app_bar.dart';
+import '../widgets/account_session_popup.dart';
 import 'package:flutter/material.dart';
 import '../widgets/workspace_body.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,7 @@ import '../database/component_library_dao.dart';
 import '../i18n/app_language.dart';
 import '../models/library_component.dart';
 import '../models/segment.dart';
+import '../models/iso_fitting.dart';
 import '../services/iso_parser.dart';
 import '../services/prefab_engine.dart';
 import '../utils/haptic.dart';
@@ -298,17 +300,20 @@ class _Picked {
   /// For a [kStoredAnchorTag] anchor only: the saved `*_kind` ('axial' /
   /// 'nonAxial') and `*_value_mm` — what the side took off when it was
   /// saved. With no library record there is nothing to recompute it from.
+  final IsoFitting? symbol;
   final String? storedKind;
   final double? storedOffsetMm;
 
   _Picked({required this.tag, required this.component, required this.refPoint})
-      : storedKind = null,
+      : symbol = null,
+        storedKind = null,
         storedOffsetMm = null;
 
   _Picked.stored({
     required String kind,
     required double offsetMm,
     required this.refPoint,
+    required this.symbol,
   })  : tag = kStoredAnchorTag,
         component = null,
         storedKind = kind,
@@ -332,9 +337,11 @@ class _Picked {
   }
 
   String chipLabel(BuildContext ctx) {
-    if (tag == 'OPEN_END') return ctx.tr(pl: 'Open end', en: 'Open end');
+    if (tag == 'OPEN_END') return ctx.tr(pl: 'Koniec otwarty', en: 'Open end');
     if (tag == 'PIPE')     return ctx.tr(pl: 'Rura',     en: 'Pipe');
     if (isStored) {
+      final name = IsoFitting.labels[symbol?.tool];
+      if (name != null) return ctx.tr(pl: name.$2, en: name.$3);
       return isAxial
           ? ctx.tr(pl: 'Kształtka (skan)', en: 'Fitting (scan)')
           : ctx.tr(pl: 'Element (skan)', en: 'Component (scan)');
@@ -446,7 +453,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
   /// Piece mark dialog. The suggestion (the number after the previous
   /// segment's) is one tap away even after the fitter cleared the field.
   Future<void> _editLabel() async {
-    final result = await showDialog<String>(
+    final result = await showOwnerBoundDialog<String>(
       context: context,
       builder: (_) => _PieceMarkDialog(
         initial: _label,
@@ -467,7 +474,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
   bool get _isDirty => !_saving && _signature() != _baseline;
 
   Future<bool> _confirmDiscard() async {
-    final ok = await showDialog<bool>(
+    final ok = await showOwnerBoundDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(_isEditing
@@ -538,6 +545,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
       libraryId: seg.startLibraryId,
       valueMm: seg.startValueMm,
       refCode: refs.start,
+      symbol: seg.fittingsAt(IsoSide.start).singleOrNull,
     );
     if (!mounted) return;
     final end = start == null
@@ -547,6 +555,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
             libraryId: seg.endLibraryId,
             valueMm: seg.endValueMm,
             refCode: refs.end,
+            symbol: seg.fittingsAt(IsoSide.end).singleOrNull,
           );
     if (!mounted) return;
 
@@ -591,6 +600,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
     required String? libraryId,
     required double valueMm,
     required String refCode,
+    required IsoFitting? symbol,
   }) async {
     if (libraryId == null) {
       final stored = restoredStoredAnchor(
@@ -612,6 +622,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
         kind: kind,
         offsetMm: valueMm,
         refPoint: stored,
+        symbol: symbol,
       );
     }
     final comp = await _dao.getById(libraryId);
@@ -669,69 +680,84 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
     });
   }
 
+  int _revision = 0;
+  bool get _needsStart => _sequence.isEmpty || _sequence.first.tag == kPipeTag;
+  bool get _needsMiddle => _sequence.length == 2 && !_tags.contains(kPipeTag);
+
+  void _removePick(int index) {
+    final old = _sequence[index];
+    final expression = _isoController.text;
+    final keepDimension = readyForIso;
+    final removedAt = ++_revision;
+    setState(() {
+      _sequence.removeAt(index);
+      // Keep the measured span while replacing one side. Neither the old
+      // result nor the save button is valid with an incomplete sequence.
+      if (!keepDimension) _isoController.clear();
+      _isoMm = null;
+      _cutMm = null;
+      _error = null;
+    });
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.removeCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(
+      content: Text(_tr('Element usunięty.', 'Item removed.')),
+      duration: const Duration(seconds: 4),
+      action: SnackBarAction(
+        label: _tr('COFNIJ', 'UNDO'),
+        onPressed: () {
+          if (!mounted || _saving || removedAt != _revision) return;
+          _revision++;
+          _sequence.insert(index, old);
+          _isoController.text = expression;
+          _recalc();
+        },
+      ),
+    ));
+  }
+
+  void _insertPick(_Picked item, int revision) {
+    if (!mounted || revision != _revision || _saving || _sequence.length >= 3) return;
+    _revision++;
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    final index = item.tag == kPipeTag ? 1 : _needsStart ? 0 : _sequence.length;
+    _sequence.insert(index, item);
+    _recalc();
+  }
+
   // ── Wybór komponentu ───────────────────────────────────────────────────
   Future<void> _addFromType(String typeOrLogical) async {
-    // The "already complete" guard has to run BEFORE anything is cleared.
-    // Clearing first meant a mistap on the palette — easy in work gloves —
-    // was not just a no-op: it silently wiped the ISO dimension the fitter
-    // had already read off the drawing, forcing a re-read and inviting a
-    // typo in the value the saw is set from.
-    // Two conditions, not one: the sequence is complete (the normal case), or
-    // it already holds three picks in some order the fitter has to untangle
-    // with the chip X. Dropping the length half would let a tangled sequence
-    // grow without limit — it can never be saved, so there is nothing to add.
-    if (isSegmentSequenceComplete(_tags) || _sequence.length >= 3) {
+    if (readyForIso || _sequence.length >= 3) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(_tr('Ten segment jest kompletny. Zapisz go i dodaj następny.',
             'This segment is complete. Save it and add the next one.')),
       ));
       return;
     }
-
-    // Past this point the sequence is going to change, so any ISO/CUT worked
-    // out from the previous one is stale and must not stay on screen.
-    setState(() {
-      _isoController.text = '';
-      _isoMm = null;
-      _cutMm = null;
-      _error = null;
-    });
-
-    // Logiczne (PIPE / OPEN_END)
-    if (typeOrLogical == 'PIPE') {
-      if (_sequence.isEmpty) {
-        _sequence.add(_Picked(tag: 'OPEN_END', component: null, refPoint: IsoRefPoint.open));
-      }
-      if (_sequence.length != 1) {
+    final revision = _revision;
+    if (typeOrLogical == kPipeTag) {
+      if (_tags.contains(kPipeTag)) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(_tr('Rura musi być między dwoma elementami.',
-              'The pipe must be between two components.')),
+          content: Text(_tr('Rura już jest. Wybierz brakujący koniec.',
+              'The pipe is in place. Choose the missing end.')),
         ));
         return;
       }
-      setState(() => _sequence.add(
-            _Picked(tag: 'PIPE', component: null, refPoint: IsoRefPoint.open)));
-      return;
-    }
-
-    if (typeOrLogical == 'OPEN_END') {
-      if (_sequence.isEmpty || _sequence.length == 2) {
-        setState(() => _sequence.add(
-              _Picked(tag: 'OPEN_END', component: null, refPoint: IsoRefPoint.open)));
-        return;
+      if (_sequence.isEmpty) {
+        _sequence.add(_Picked(tag: kOpenEndTag, component: null, refPoint: IsoRefPoint.open));
       }
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(_tr('OPEN END dodaj na początku albo na końcu.',
-            'Add OPEN END at the beginning or end.')),
-      ));
+      _insertPick(_Picked(tag: kPipeTag, component: null, refPoint: IsoRefPoint.open), revision);
       return;
     }
-
-    if (_sequence.length == 1) {
+    if (_needsMiddle || (_sequence.length == 1 && !_needsStart)) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(_tr('Dodaj najpierw rurę między elementami.',
             'Add the pipe between components first.')),
       ));
+      return;
+    }
+    if (typeOrLogical == kOpenEndTag) {
+      _insertPick(_Picked(tag: kOpenEndTag, component: null, refPoint: IsoRefPoint.open), revision);
       return;
     }
 
@@ -751,7 +777,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
     } else if (filtered.length == 1) {
       comp = filtered.first;
     } else {
-      comp = await showModalBottomSheet<LibraryComponent>(
+      comp = await showOwnerBoundBottomSheet<LibraryComponent>(
         context: context,
         isScrollControlled: true,
         builder: (_) => _ComponentPickerSheet(type: typeOrLogical, items: filtered),
@@ -768,8 +794,8 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
     }
 
     // Wybierz punkt referencyjny ISO
-    final isStart = _sequence.isEmpty;
-    final refPoint = await showModalBottomSheet<IsoRefPoint>(
+    final isStart = _needsStart;
+    final refPoint = await showOwnerBoundBottomSheet<IsoRefPoint>(
       context: context,
       isScrollControlled: true,
       backgroundColor: const Color(0xFFFFFFFF),
@@ -783,9 +809,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
     );
     if (!mounted || refPoint == null) return;
 
-    setState(() => _sequence.add(
-          _Picked(tag: comp!.type, component: comp, refPoint: refPoint)));
-    _recalc();
+    _insertPick(_Picked(tag: comp.type, component: comp, refPoint: refPoint), revision);
   }
 
   /// Asks for the missing H of library reducer [comp] and writes it back to
@@ -800,7 +824,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
     final spec = await showReducerSpecDialog(
       context,
       currentDiameterMm: widget.currentDiameter,
-      atStart: _sequence.isEmpty,
+      atStart: _needsStart,
       knownOtherDiameterMm: other,
       lengthOnly: true,
     );
@@ -825,7 +849,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
       final spec = await showReducerSpecDialog(
         context,
         currentDiameterMm: widget.currentDiameter,
-        atStart: _sequence.isEmpty,
+        atStart: _needsStart,
       );
       if (spec == null || !mounted) return null;
       final (large, small) = spec.libraryEnds(widget.currentDiameter);
@@ -874,7 +898,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
   Future<double?> _askValue(String title, String hint) async {
     final c = TextEditingController();
     String? error;
-    return showDialog<double?>(
+    return showOwnerBoundDialog<double?>(
       context: context,
       builder: (_) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
@@ -983,7 +1007,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
               child: ListTile(
                 dense: true,
                 leading: const Icon(Icons.info_outline, size: 18),
-                title: Text('Ø${decimalInputText(widget.currentDiameter)}  ·  t ${decimalInputText(widget.wallThickness)} mm  ·  gap ${decimalInputText(widget.gapMm)} mm'),
+                title: Text('Ø${decimalInputText(widget.currentDiameter)}  ·  t ${decimalInputText(widget.wallThickness)} mm  ·  ${_tr('szczelina', 'gap')} ${decimalInputText(widget.gapMm)} mm'),
               ),
             ),
             const SizedBox(height: 10),
@@ -999,80 +1023,32 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
                       _tr('Sekwencja komponentów', 'Component sequence'),
                       style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                     ),
-                    const SizedBox(height: 3),
+                    const SizedBox(height: 4),
                     Text(
-                      _tr(
-                        'Dodaj: KOMP → RURA → KOMP  (lub OPEN_END na początku/końcu)',
-                        'Add: COMP → PIPE → COMP  (or OPEN_END at start/end)',
-                      ),
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF41594F)),
+                      readyForIso
+                          ? _tr('Usuń jeden element, aby go wymienić.', 'Remove an item to replace it.')
+                          : _needsMiddle || (_sequence.length == 1 && !_needsStart)
+                              ? _tr('Dodaj rurę między końcami.', 'Insert the pipe between the ends.')
+                              : _sequence.isEmpty
+                                  ? _tr('Wybierz początek, rurę i koniec.', 'Choose the start, pipe and end.')
+                                  : _needsStart
+                                      ? _tr('Wybierz nowy początek rury.', 'Choose a new pipe start.')
+                                      : _tr('Wybierz koniec rury.', 'Choose the pipe end.'),
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
                     const SizedBox(height: 12),
-
-                    // Chipy wybranej sekwencji
                     if (_sequence.isNotEmpty) ...[
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            for (int i = 0; i < _sequence.length; i++) ...[
-                              _SequenceChip(
-                                picked: _sequence[i],
-                                onRemove: () {
-                                  // Gloves-friendly: chip's close icon is tiny;
-                                  // accidental tap on a cold morning would wipe
-                                  // the segment silently. Offer UNDO so the
-                                  // fitter can recover without re-picking.
-                                  final removedIdx = i;
-                                  final removed = _sequence[i];
-                                  final prevIso = _isoController.text;
-                                  final prevIsoMm = _isoMm;
-                                  final prevCutMm = _cutMm;
-                                  setState(() {
-                                    _sequence.removeAt(i);
-                                    _isoController.text = '';
-                                    _isoMm = null;
-                                    _cutMm = null;
-                                    _error = null;
-                                  });
-                                  final messenger =
-                                      ScaffoldMessenger.of(context);
-                                  messenger.hideCurrentSnackBar();
-                                  messenger.showSnackBar(SnackBar(
-                                    content: Text(_tr(
-                                        'Element usunięty.', 'Item removed.')),
-                                    duration: const Duration(seconds: 4),
-                                    action: SnackBarAction(
-                                      label: _tr('COFNIJ', 'UNDO'),
-                                      onPressed: () {
-                                        if (!mounted) return;
-                                        setState(() {
-                                          final ins = removedIdx
-                                                  .clamp(0, _sequence.length)
-                                              .toInt();
-                                          _sequence.insert(ins, removed);
-                                          _isoController.text = prevIso;
-                                          _isoMm = prevIsoMm;
-                                          _cutMm = prevCutMm;
-                                        });
-                                        // Recompute from what is on screen
-                                        // now: after a pick in between the
-                                        // restored CUT would be stale.
-                                        _recalc();
-                                      },
-                                    ),
-                                  ));
-                                },
-                              ),
-                              if (i < _sequence.length - 1)
-                                const Padding(
-                                  padding: EdgeInsets.symmetric(horizontal: 4),
-                                  child: Icon(Icons.arrow_forward_ios,
-                                      size: 12, color: kTextMut),
-                                ),
-                            ],
-                          ],
-                        ),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          for (int i = 0; i < _sequence.length; i++)
+                            _SequenceChip(
+                              picked: _sequence[i],
+                              onRemove: () => _removePick(i),
+                            ),
+                        ],
                       ),
                       const SizedBox(height: 12),
                     ],
@@ -1109,7 +1085,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
                           'Wyrażenia są dozwolone, np. 3000+525-80',
                           'Expressions allowed, e.g. 3000+525-80',
                         ),
-                        style: const TextStyle(fontSize: 12, color: Color(0xFF41594F)),
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
                       const SizedBox(height: 10),
                       TextField(
@@ -1132,8 +1108,8 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
                               ? '= ${_isoMm!.toStringAsFixed(1)} mm'
                               : 'mm',
                           suffixStyle: _isoMm != null
-                              ? const TextStyle(
-                                  color: Color(0xFF09695E),
+                              ? TextStyle(
+                                  color: Theme.of(context).colorScheme.primary,
                                   fontWeight: FontWeight.w700)
                               : null,
                         ),
@@ -1164,7 +1140,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
                           padding: const EdgeInsets.only(top: 8),
                           child: Text(
                             _error!,
-                            style: const TextStyle(color: Color(0xFFA63535), fontSize: 13),
+                            style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 13),
                           ),
                         ),
                     ],
@@ -1181,7 +1157,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
                 key: const ValueKey('segment-label'),
                 leading: const Icon(Icons.sell_outlined),
                 title: Text(
-                  _tr('Oznaczenie (spool/nr)', 'Piece mark (spool/no.)'),
+                  _tr('Oznaczenie odcinka', 'Piece mark (spool/no.)'),
                   style: const TextStyle(fontSize: 13),
                 ),
                 subtitle: Text(
@@ -1228,15 +1204,16 @@ class _SequenceChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final label  = picked.chipLabel(context);
+    final colors = Theme.of(context).colorScheme;
+    final label = picked.chipLabel(context);
     final refLbl = picked.refLabel(context);
 
     return Container(
       padding: const EdgeInsets.only(left: 10),
       decoration: BoxDecoration(
-        color: const Color(0xFFEDF3EF),
+        color: colors.secondaryContainer,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFFD8E3DD)),
+        border: Border.all(color: colors.outlineVariant),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1244,22 +1221,22 @@ class _SequenceChip extends StatelessWidget {
           if (picked.component != null)
             ComponentIcon(type: picked.component!.type, size: 16)
           else if (picked.isStored)
-            const Icon(Icons.document_scanner_outlined,
-                size: 16, color: Color(0xFF41594F))
+            Icon(Icons.document_scanner_outlined,
+                size: 16, color: colors.onSecondaryContainer)
           else
-            const Icon(Icons.open_in_new, size: 16, color: Color(0xFF41594F)),
+            Icon(Icons.open_in_new, size: 16, color: colors.onSecondaryContainer),
           const SizedBox(width: 6),
-          Column(
+          Flexible(child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(label,
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF203039))),
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: colors.onSecondaryContainer)),
               if (refLbl.isNotEmpty)
                 Text(refLbl,
-                    style: const TextStyle(fontSize: 12, color: Color(0xFF09695E))),
+                    style: TextStyle(fontSize: 12, color: colors.onSecondaryContainer)),
             ],
-          ),
+          )),
           const SizedBox(width: 6),
           // 48 dp target (it was a 14 px icon under a bare GestureDetector —
           // hard to hit in gloves, and a miss hit the chip next to it).
@@ -1268,7 +1245,7 @@ class _SequenceChip extends StatelessWidget {
             constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
             padding: EdgeInsets.zero,
             onPressed: onRemove,
-            icon: const Icon(Icons.close, size: 22, color: kTextMut),
+            icon: Icon(Icons.close, size: 22, color: colors.onSecondaryContainer),
           ),
         ],
       ),
@@ -1293,155 +1270,57 @@ class _IsoVisualization extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final startOff = startPicked.offsetMm;
-    final endOff   = endPicked.offsetMm;
-    final startRef = startPicked.isLogical ? '' : startPicked.refPoint.shortLabel(context);
-    final endRef   = endPicked.isLogical   ? '' : endPicked.refPoint.shortLabel(context);
-
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFFFFF),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFF09695E).withValues(alpha: 0.3)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.straighten, size: 14, color: const Color(0xFF09695E).withValues(alpha: 0.8)),
-              const SizedBox(width: 6),
-              Text(
-                context.tr(pl: 'Schemat pomiaru ISO', en: 'ISO measurement diagram'),
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF41594F)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              // START
-              Expanded(
-                flex: 2,
-                child: _CompBlock(
-                  label: startPicked.chipLabel(context),
-                  refLabel: startRef,
-                  offsetMm: startOff,
-                  isStart: true,
-                ),
-              ),
-              // RURA
-              Expanded(
-                flex: 3,
-                child: Container(
-                  height: 48,
-                  margin: const EdgeInsets.symmetric(horizontal: 2),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFEDF3EF),
-                    border: Border.all(color: const Color(0xFF09695E)),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Center(
-                    child: Text(
-                      context.tr(pl: 'RURA', en: 'PIPE'),
-                      style: const TextStyle(
-                          fontSize: 12, color: Color(0xFF09695E), fontWeight: FontWeight.w800),
-                    ),
-                  ),
-                ),
-              ),
-              // END
-              Expanded(
-                flex: 2,
-                child: _CompBlock(
-                  label: endPicked.chipLabel(context),
-                  refLabel: endRef,
-                  offsetMm: endOff,
-                  isStart: false,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                startOff > 0 ? '← ${startOff.toStringAsFixed(1)} mm' : '← 0 mm',
-                style: const TextStyle(fontSize: 12, color: kTextMut),
-              ),
-              Text(
-                context.tr(pl: '── ISO ──', en: '── ISO ──'),
-                style: const TextStyle(fontSize: 12, color: Color(0xFF41594F), letterSpacing: 1),
-              ),
-              Text(
-                endOff > 0 ? '${endOff.toStringAsFixed(1)} mm →' : '0 mm →',
-                style: const TextStyle(fontSize: 12, color: kTextMut),
-              ),
-            ],
-          ),
-          // No weld, no gap: an open → open run takes nothing off, and a
-          // "× 0" label would only suggest otherwise.
-          if (gapMm > 0 && welds > 0) ...[
-            const SizedBox(height: 4),
-            Text(
-              context.tr(
-                pl: '+ gap: ${decimalInputText(gapMm)} mm × $welds sp.',
-                en: '+ gap: ${decimalInputText(gapMm)} mm × $welds welds',
-              ),
-              style: const TextStyle(fontSize: 12, color: Color(0xFF316781)),
-            ),
-          ],
-        ],
-      ),
+    final colors = Theme.of(context).colorScheme;
+    Widget side(_Picked picked, bool start) {
+      final ref = picked.refLabel(context);
+      final mm = decimalInputText(picked.offsetMm);
+      final title = start
+          ? context.tr(pl: 'Początek', en: 'Start')
+          : context.tr(pl: 'Koniec', en: 'End');
+      return Padding(
+        key: Key(start ? 'iso-pick-start' : 'iso-pick-end'),
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: Theme.of(context).textTheme.labelMedium?.copyWith(color: colors.primary)),
+          Text(picked.chipLabel(context), style: Theme.of(context).textTheme.titleSmall),
+          Text([if (ref.isNotEmpty) ref, picked.offsetMm > 0 ? '− $mm mm' : '0 mm'].join(' · '),
+              style: Theme.of(context).textTheme.bodyMedium),
+        ]),
+      );
+    }
+    final pipe = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(color: colors.secondaryContainer, borderRadius: BorderRadius.circular(8)),
+      child: Text(context.tr(pl: 'RURA', en: 'PIPE'),
+          style: Theme.of(context).textTheme.labelLarge?.copyWith(color: colors.onSecondaryContainer)),
     );
-  }
-}
-
-class _CompBlock extends StatelessWidget {
-  final String label;
-  final String refLabel;
-  final double offsetMm;
-  final bool isStart;
-  const _CompBlock({
-    required this.label, required this.refLabel,
-    required this.offsetMm, required this.isStart});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 48,
-      margin: const EdgeInsets.symmetric(horizontal: 2),
-      decoration: BoxDecoration(
-        color: const Color(0xFFEDF3EF),
-        border: Border.all(color: const Color(0xFFD8E3DD)),
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Stack(
-        children: [
-          Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(label,
-                    style: const TextStyle(fontSize: 12, color: Color(0xFF203039)),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis),
-                if (refLabel.isNotEmpty)
-                  Text(refLabel,
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF09695E))),
-              ],
-            ),
-          ),
-          // Marker punktu referencyjnego
-          Positioned(
-            top: 0, bottom: 0,
-            left: isStart ? null : 0,
-            right: isStart ? 0 : null,
-            child: Container(width: 2, color: const Color(0xFF09695E).withValues(alpha: 0.8)),
-          ),
-        ],
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(context.tr(pl: 'Schemat pomiaru ISO', en: 'ISO measurement diagram'),
+              style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 6),
+          LayoutBuilder(builder: (context, box) {
+            if (box.maxWidth < MediaQuery.textScalerOf(context).scale(440)) {
+              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                side(startPicked, true),
+                Row(children: [const Expanded(child: Divider()), pipe, const Expanded(child: Divider())]),
+                side(endPicked, false),
+              ]);
+            }
+            return Row(children: [
+              Expanded(child: side(startPicked, true)),
+              const SizedBox(width: 10), pipe, const SizedBox(width: 16),
+              Expanded(child: side(endPicked, false)),
+            ]);
+          }),
+          if (gapMm > 0 && welds > 0)
+            Text(context.tr(
+              pl: 'Szczelina · $welds × ${decimalInputText(gapMm)} mm',
+              en: 'Root gap · $welds × ${decimalInputText(gapMm)} mm',
+            ), style: Theme.of(context).textTheme.bodyMedium),
+        ]),
       ),
     );
   }
@@ -1472,13 +1351,14 @@ class _CalcBreakdown extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final gapTotal = gapMm * welds;
+    final colors = Theme.of(context).colorScheme;
 
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFFFFF),
+        color: colors.surfaceContainerLow,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFFD8E3DD)),
+        border: Border.all(color: colors.outlineVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1486,28 +1366,28 @@ class _CalcBreakdown extends StatelessWidget {
           _Row(label: 'ISO', value: '${isoMm.toStringAsFixed(1)} mm'),
           if (startOffset > 0)
             _Row(
-              label: context.tr(pl: '− offset start ($startRefLabel)', en: '− start offset ($startRefLabel)'),
+              label: context.tr(pl: 'Początek ($startRefLabel)', en: '− start offset ($startRefLabel)'),
               value: '− ${startOffset.toStringAsFixed(1)} mm',
               dimmed: true,
             ),
           if (endOffset > 0)
             _Row(
-              label: context.tr(pl: '− offset end ($endRefLabel)', en: '− end offset ($endRefLabel)'),
+              label: context.tr(pl: 'Koniec ($endRefLabel)', en: '− end offset ($endRefLabel)'),
               value: '− ${endOffset.toStringAsFixed(1)} mm',
               dimmed: true,
             ),
           if (gapTotal > 0)
             _Row(
               label: context.tr(
-                  pl: '− gap ($welds × ${decimalInputText(gapMm)} mm)',
+                  pl: 'Szczelina ($welds × ${decimalInputText(gapMm)} mm)',
                   en: '− gap ($welds × ${decimalInputText(gapMm)} mm)'),
               value: '− ${decimalInputText(gapTotal)} mm',
               dimmed: true,
             ),
-          const Divider(height: 14, color: Color(0xFFD8E3DD)),
+          Divider(height: 14, color: colors.outlineVariant),
           if (cutMm != null)
             Center(
-              child: Text(
+              child: FittedBox(fit: BoxFit.scaleDown, child: Text(
                 // The engine reports "not a cuttable length" as NaN, and
                 // 'CUT = NaN mm' is a number-shaped thing a tired fitter can
                 // mistake for one. A dash says plainly there is nothing to
@@ -1519,11 +1399,11 @@ class _CalcBreakdown extends StatelessWidget {
                   fontSize: 24,
                   fontWeight: FontWeight.w800,
                   color: (cutMm!.isFinite && cutMm! > 0)
-                      ? const Color(0xFF09695E)
-                      : const Color(0xFFA63535),
+                      ? colors.primary
+                      : colors.error,
                   letterSpacing: -0.5,
                 ),
-              ),
+              )),
             ),
         ],
       ),
@@ -1539,7 +1419,8 @@ class _Row extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = dimmed ? kTextMut : const Color(0xFF41594F);
+    final colors = Theme.of(context).colorScheme;
+    final color = dimmed ? colors.onSurfaceVariant : colors.onSurface;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
@@ -1884,6 +1765,7 @@ class _ComponentPalette extends StatelessWidget {
   const _ComponentPalette({required this.onTapType});
 
   Widget _btn(BuildContext ctx, String type, String label, bool axial) {
+    final colors = Theme.of(ctx).colorScheme;
     return InkWell(
       onTap: () => onTapType(type),
       borderRadius: BorderRadius.circular(18),
@@ -1892,23 +1774,21 @@ class _ComponentPalette extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: 48),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
-          color: axial ? const Color(0xFFE0EEE8) : const Color(0xFFEEF3F0),
+          color: axial ? colors.surfaceContainerHigh : colors.surfaceContainerLow,
           borderRadius: BorderRadius.circular(18),
           border: Border.all(
-            color: axial
-                ? const Color(0xFF316781).withValues(alpha: 0.3)
-                : const Color(0xFF09695E).withValues(alpha: 0.3),
+            color: colors.outlineVariant,
           ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (type == 'OPEN_END')
-              const Icon(Icons.open_in_new, size: 18, color: Color(0xFF203039))
+              Icon(Icons.open_in_new, size: 18, color: colors.onSurface)
             else
               ComponentIcon(type: type, size: 18),
             const SizedBox(width: 6),
-            Text(label, style: const TextStyle(fontSize: 14, color: Color(0xFF203039))),
+            Flexible(child: Text(label, style: TextStyle(fontSize: 14, color: colors.onSurface))),
           ],
         ),
       ),
@@ -1926,7 +1806,7 @@ class _ComponentPalette extends StatelessWidget {
       _btn(context, 'FLANGE',   context.tr(pl: 'Kołnierz',  en: 'Flange'),   false),
       _btn(context, 'VALVE',    context.tr(pl: 'Zawór',     en: 'Valve'),    false),
       _btn(context, 'OTHER',    context.tr(pl: 'Inne',      en: 'Other'),    false),
-      _btn(context, 'OPEN_END', 'Open end',                                  false),
+      _btn(context, 'OPEN_END', context.tr(pl: 'Koniec otwarty', en: 'Open end'),                                  false),
     ]);
   }
 }
