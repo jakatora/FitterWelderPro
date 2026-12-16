@@ -44,7 +44,37 @@ class _WorkExportState extends State<_WorkExportView> {
     return widget.pl ? n.replaceAll('.', ',') : n;
   }
 
-  PidWorkRow row(PidWorkEntry entry) {
+  String get previousWarning => tr('Poprzedni odczyt DEXPI · sprawdź oryginał',
+      'Previous DEXPI reading · check the original');
+
+  Widget itemTitle(PidWorkEntry entry, String title, {TextStyle? style}) {
+    final text = Text(title, style: style);
+    if (!widget.log.previousReading(widget.targets.lookup(entry.anchor)!.part)) {
+      return text;
+    }
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      text,
+      Container(
+        margin: const EdgeInsets.symmetric(vertical: 5),
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+        decoration: BoxDecoration(
+            color: colors.tertiaryContainer,
+            borderRadius: BorderRadius.circular(8)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.warning_amber_rounded,
+              size: 18, color: colors.onTertiaryContainer),
+          const SizedBox(width: 6),
+          Flexible(child: Text(previousWarning,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                  color: colors.onTertiaryContainer, fontWeight: FontWeight.w600))),
+        ]),
+      ),
+    ]);
+  }
+
+  PidWorkRow row(PidWorkEntry entry, {bool csv = false}) {
     final mark = widget.targets.lookup(entry.anchor)!;
     final drawing = widget.targets.reader.drawing;
     final point = _workRegion(mark).center;
@@ -56,6 +86,7 @@ class _WorkExportState extends State<_WorkExportView> {
     final flow = info?.flowMark;
     final title = [
       _workTitle(mark, widget.pl),
+      if (csv && widget.log.previousReading(part)) previousWarning,
       if (flow?.source == PidFlowSource.unreadable)
         tr('Kierunek nieustalony', 'Direction unknown')
       else if (part != null && flow != null && flow.source == PidFlowSource.user)
@@ -104,7 +135,7 @@ class _WorkExportState extends State<_WorkExportView> {
       );
     }
     try {
-      final saved = await savePidWorkCsv(entries.map(row).toList(),
+      final saved = await savePidWorkCsv(entries.map((e) => row(e, csv: true)).toList(),
           polish: widget.pl,
           current: () => mounted && widget.current(),
           verify: () => widget.log.checkExport(
@@ -149,7 +180,7 @@ class _WorkExportState extends State<_WorkExportView> {
         key: ValueKey(('pid-export-row', id)),
         controlAffinity: ListTileControlAffinity.leading,
         contentPadding: EdgeInsets.zero,
-        title: Text(data?.title ?? entry.label),
+        title: data == null ? Text(entry.label) : itemTitle(entry, data.title),
         subtitle: Text(data == null
             ? tr('Brak pewnego położenia. Pominięto wpis.',
                 'Location unconfirmed. Entry excluded.')
@@ -178,11 +209,12 @@ class _WorkExportState extends State<_WorkExportView> {
     ]);
   }
 
-  Widget summary(PidWorkRow data) {
+  Widget summary(PidWorkEntry entry) {
+    final data = row(entry);
     return Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(data.title, style: Theme.of(context).textTheme.titleMedium),
+          itemTitle(entry, data.title, style: Theme.of(context).textTheme.titleMedium),
           Text(placed(data)),
           Text(data.status),
           if (data.fluid.isNotEmpty)
@@ -285,7 +317,7 @@ class _WorkExportState extends State<_WorkExportView> {
                                     if (index == 0) return header(items.length);
                                     final entry = items[index - 1];
                                     return preview
-                                        ? summary(row(entry))
+                                        ? summary(entry)
                                         : option(entry);
                                   })),
                           if (error != null)

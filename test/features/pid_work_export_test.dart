@@ -24,6 +24,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:cut_list_app/features/pid_model/pid_work_log.dart';
+import 'pid_repeated_scan_test.dart' show xmlLine;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -138,6 +139,160 @@ void main() {
     await tap(t, key('list'));
     await tap(t, key('export'));
   }
+
+  for (final registered in [true, false]) {
+    testWidgets(
+        'a saved DEXPI warning follows the correct CSV rows, registered=$registered',
+        (t) async {
+      final id = 'export-dexpi-$registered';
+      final pipe = xmlLine('A', 20, 180, mark: PidFlowSource.user);
+      final other = xmlLine('B', 20, 180, y: 185);
+      final marked = PidWorkLog.partKey(pipe);
+      final unchanged = PidWorkLog.partKey(other);
+      PidProject sample(bool shifted) => PidProject(
+          id,
+          'DEXPI-test',
+          PidDrawing(300, 225, drawing.preview,
+              [shifted ? xmlLine('A', 21, 180) : pipe, other]),
+          [],
+          registered ? 'photo' : 'dexpi',
+          PidIndustry.general,
+          (unplaced: 0, artworkSkipped: 0));
+      await PidStore.put(sample(false), owner, xmlRevision: 1);
+      final entries = PidWorkLog(id, owner);
+      for (final a in [marked, unchanged]) {
+        await entries.write(a, 'label', PidWorkState.started, 'private test',
+            expected: null);
+      }
+      await PidStore.refreshXml(sample(true), 2, owner,
+          registeredPhoto: registered);
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(720, 1200);
+      addTearDown(t.view.reset);
+      await t.pumpWidget(AppLanguageScope(
+          controller: AppLanguageController(AppLanguage.pl),
+          child: const MaterialApp(home: PidModelPage())));
+      await t.pumpAndSettle();
+      await tap(t, find.text('DEXPI-test'));
+      await tap(t, key('list'));
+      await tap(t, key('export'));
+      await tap(t, find.text('Zaznacz wszystko'));
+      await tap(t, next);
+      const flag = 'Poprzedni odczyt DEXPI';
+      expect(find.textContaining(flag), findsNWidgets(registered ? 1 : 2));
+      final file = File('${folder.path}/previous.csv');
+      picker.answer = () async => file.path;
+      await t.runAsync(() async {
+        await t.tap(next);
+      });
+      for (var i = 0; i < 50 && !file.existsSync(); i++) {
+        await t.runAsync(
+            () async => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await t.pump(const Duration(milliseconds: 50));
+      }
+      await t.pumpAndSettle();
+      final csv = file.readAsStringSync();
+      expect(flag.allMatches(csv), hasLength(registered ? 1 : 2));
+      expect(csv, contains('w lewo'));
+      expect(csv, isNot(contains('private')));
+      expect(csv, isNot(contains('DEXPI-test')));
+    });
+  }
+
+  test(
+      'a database snapshot keeps the DEXPI warning, legend and log for their owner',
+      () async {
+    const sheet = 'xml-history';
+    final pipe = xmlLine('A', 20, 180, mark: PidFlowSource.user);
+    PidProject data(bool updated) => PidProject(
+        sheet,
+        'DEXPI-test',
+        PidDrawing(300, 225, drawing.preview,
+            [pipe, if (updated) xmlLine('B', 160, 35)]),
+        [],
+        'dexpi',
+        PidIndustry.general,
+        (unplaced: 0, artworkSkipped: 0));
+    await PidStore.put(data(false), owner, xmlRevision: 1);
+    final key = PidWorkLog.partKey(pipe);
+    final entry = await PidWorkLog(sheet, owner)
+        .write(key, 'CW', PidWorkState.started, 'private test', expected: null);
+    await PidStore.savePhoto(sheet, null, drawing.preview, owner);
+    await PidStore.refreshXml(data(true), 2, owner);
+    final original = (await PidStore.get(sheet, owner))!;
+    expect(original.retainedAnchors, [PidStore.retainedKey(pipe)]);
+    await PidStore.put(
+        PidProject(
+            'copy',
+            'copy',
+            original.drawing,
+            original.notes,
+            original.origin,
+            original.industry,
+            original.coverage,
+            original.retainedAnchors),
+        owner,
+        xmlRevision: 1);
+    final dest = await Directory('${folder.path}/copy').create();
+    final fileName = File(guestDatabase.path).uri.pathSegments.last;
+    await guestDatabase.execute('VACUUM INTO ?', ['${dest.path}/$fileName']);
+    await guestDatabase.close();
+    await databaseFactory.setDatabasesPath(dest.path);
+    await AccountService.instance.signIn('fixture@example.invalid', 'test');
+    final other = await LocalRecordOwner.capture();
+    final db2 = await PidStore.db(other);
+    try {
+      expect(await PidStore.get(sheet, other), isNull);
+      expect(await PidWorkLog(sheet, other).read(), isEmpty);
+      await expectLater(
+          PidStore.get(sheet, owner), throwsA(isA<AccountException>()));
+    } finally {
+      await db2.close();
+    }
+    await AccountService.instance.signOut();
+    final guest = await LocalRecordOwner.capture();
+    guestDatabase = await PidStore.db(guest);
+    final recovered = (await PidStore.get(sheet, guest))!;
+    expect(recovered.retainedAnchors, original.retainedAnchors);
+    expect((await PidStore.get('copy', guest))!.retainedAnchors,
+        original.retainedAnchors);
+    expect(await PidStore.xmlRevision(sheet, guest), 1);
+    expect((await PidStore.photo(sheet, null, guest))!.$1, drawing.preview);
+    final entries = PidWorkLog.forProject(recovered, guest);
+    expect((await entries.read())[key]!.memo, 'private test');
+    expect(entries.previousReading(pipe), isTrue);
+    final expected = {
+      key: (
+        revision: entry!.revision,
+        signature: PidWorkLog.partSignature(pipe)
+      )
+    };
+    await entries.checkExport(expected, 300, 225);
+    await PidStore.refreshXml(data(false), 3, guest);
+    expect((await PidStore.get(sheet, guest))!.retainedAnchors, isEmpty);
+    expect(await PidStore.xmlRevision(sheet, guest), 3);
+    await expectLater(entries.checkExport(expected, 300, 225),
+        throwsA(isA<PidWorkConflict>()));
+  });
+
+  test(
+      'a new retained-arrow warning invalidates a preview without a geometry edit',
+      () async {
+    final expected = {
+      leftId: (
+        revision: (await log.read())[leftId]!.revision,
+        signature: PidWorkLog.partSignature(left)
+      )
+    };
+    await log.checkExport(expected, 300, 225);
+    await guestDatabase.insert('xml_import_versions', {
+      'drawing': 'work',
+      'revision': 1,
+      'retainedAnchors': jsonEncode([PidStore.retainedKey(left)])
+    });
+    await expectLater(
+        log.checkExport(expected, 300, 225), throwsA(isA<PidWorkConflict>()));
+  });
 
   for (final source in [PidFlowSource.user, PidFlowSource.unreadable]) {
     testWidgets(

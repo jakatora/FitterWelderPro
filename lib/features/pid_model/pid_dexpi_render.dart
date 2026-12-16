@@ -12,7 +12,7 @@ final _sheetFont = (FontLoader('PidSheetText')
       ..addFont(rootBundle.load('assets/fonts/Roboto-Regular.ttf')))
     .load();
 
-const pidXmlRevision = 11;
+const pidXmlRevision = 12;
 
 Future<PidProject> openPidXml(Uint8List bytes, String filename, LocalRecordOwner owner) async {
   final id = 'xml-${sha256.convert(bytes)}';

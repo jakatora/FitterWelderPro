@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart' show StringCharacters;
 import '../../database/local_record_owner.dart';
 import 'pid_project.dart';
@@ -21,7 +22,22 @@ class PidWorkConflict implements Exception {
 /// Private field records are separate from OCR captions, translations and
 /// drawing exports. Coordinates refer to the unrotated original sheet.
 class PidWorkLog {
-  const PidWorkLog(this.sheet, this.owner);
+  const PidWorkLog(this.sheet, this.owner)
+      : _retained = const {}, _previousSheet = false;
+
+  PidWorkLog.forProject(PidProject project, this.owner)
+      : sheet = project.id,
+        _retained = project.retainedAnchors.toSet(),
+        _previousSheet = project.origin == 'dexpi' && project.retainedArrows > 0;
+
+  final Set<String> _retained;
+  final bool _previousSheet;
+
+  // A standalone sheet keeps its entire old background. A registered
+  // photo retains only the unmatched strokes, not every item on the photo.
+  bool previousReading(PipeTrace? part) => _previousSheet ||
+      (part != null && _retained.isNotEmpty &&
+          _retained.contains(PidStore.retainedKey(part)));
   final String sheet;
   final LocalRecordOwner owner;
   static const maxLength = 1000;
@@ -100,11 +116,21 @@ class PidWorkLog {
     final db = await PidStore.db(owner);
     await db.transaction((tx) async {
       final rows = await tx.query('drawings',
-          columns: ['parts', 'notes', 'w', 'h'],
+          columns: ['parts', 'notes', 'w', 'h', 'origin'],
           where: 'id=?',
           whereArgs: [sheet]);
       final drawing = rows.singleOrNull;
       if (drawing == null || drawing['w'] != width || drawing['h'] != height) {
+        throw const PidWorkConflict();
+      }
+      // A refused DEXPI refresh can leave every pixel, work revision and
+      // part signature unchanged while changing the warning in the report.
+      final versionsXml = await tx.query('xml_import_versions',
+          columns: ['retainedAnchors'], where: 'drawing=?', whereArgs: [sheet]);
+      final raw = versionsXml.singleOrNull?['retainedAnchors'] as String?;
+      final retained = (jsonDecode(raw ?? '[]') as List).cast<String>().toSet();
+      if (!setEquals(_retained, retained) ||
+          _previousSheet != (drawing['origin'] == 'dexpi' && retained.isNotEmpty)) {
         throw const PidWorkConflict();
       }
       final revisions = await tx.query('field_work',

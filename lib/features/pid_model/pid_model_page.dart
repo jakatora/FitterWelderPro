@@ -229,7 +229,11 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     final areas = <Rect>[];
     for (final section in traces) {
       final mark = section.info.flowMark;
-      if (mark == null || !keys.contains(PidStore.retainedKey(section))) continue;
+      if (mark == null ||
+          (mark.source != PidFlowSource.user && mark.source != PidFlowSource.unreadable) ||
+          !keys.contains(PidStore.retainedKey(section))) {
+        continue;
+      }
       final box = mark.reviewBox(Offset(section.x1, section.y1), Offset(section.x2, section.y2));
       if (box.isFinite && !box.isEmpty && box.overlaps(sheet)) {
         areas.add(box.intersect(sheet));
@@ -293,8 +297,8 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
             style: const TextStyle(fontWeight: FontWeight.w700),
           ),
           TextSpan(text: tr(
-              '\nStrzałki bez dopasowania w DEXPI · $count. Sprawdź przebieg rur w oryginale.',
-              '\nArrows without a matching pipe in DEXPI · $count. Check the original drawing.')),
+              '\nNiepewne dopasowanie strzałek w DEXPI · $count. Sprawdź przebieg rur w oryginale.',
+              '\nUncertain arrow matches in DEXPI · $count. Check the original pipe routing.')),
         ]), style: theme.textTheme.bodyMedium?.copyWith(
             color: theme.colorScheme.onTertiaryContainer)),
           const SizedBox(height: 4),
@@ -3097,7 +3101,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                     _retainedDirections(p),
                                   PidPhotoReader(key: ValueKey(('photo-reader',project?.id)),drawing:d,notes:project?.notes??const [],parts:traces,onPart:inspectPart,
                                       work:projectOwner == null || project == null ? null :
-                                          PidWorkLog(project!.id, projectOwner!),
+                                          PidWorkLog.forProject(project!, projectOwner!),
                                       onTrace:busy || project?.origin=='dexpi' ? null : tracePhotoPipe,
                                       onVerifyPipe: busy || projectOwner == null || project == null ||
                                           project?.origin == 'dexpi' ? null : verifyPipe,

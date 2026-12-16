@@ -188,8 +188,12 @@ class PidStore {
         return false;
       }
       if (xmlRevision != null) {
-        await tx.insert('xml_import_versions', {'drawing': p.id, 'revision': xmlRevision},
-            conflictAlgorithm: ConflictAlgorithm.replace);
+        await tx.insert('xml_import_versions', {
+          'drawing': p.id,
+          'revision': xmlRevision,
+          if (p.retainedAnchors.isNotEmpty)
+            'retainedAnchors': jsonEncode(p.retainedAnchors),
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
       }
       if (p.coverage case final c?) {
         await tx.insert('xml_coverage',
@@ -206,7 +210,35 @@ class PidStore {
   static Future<int> xmlRevision(String id, LocalRecordOwner owner) async {
     final rows = await (await db(owner))
         .query('xml_import_versions', columns: ['revision'], where: 'drawing=?', whereArgs: [id]);
+    owner.requireCurrent();
     return rows.isEmpty ? 1 : rows.single['revision'] as int;
+  }
+
+  // Does another stroke actually cover this arrow on the same axis?
+  // Project in sheet coordinates, independent of direction or camera zoom.
+  // A crossing, a shared endpoint, or an overlap away from the tip is not
+  // enough to disqualify an otherwise exact match.
+  static bool _overlaid(PipeTrace line, double fraction, List<PipeTrace> pipes) {
+    final length = line.length;
+    const epsilon = 1e-6;
+    if (!length.isFinite || length <= epsilon) return true;
+    final dx = (line.x2 - line.x1) / length;
+    final dy = (line.y2 - line.y1) / length;
+    final tip = length * fraction;
+    double distance(double x, double y) =>
+        ((x - line.x1) * dy - (y - line.y1) * dx).abs();
+    double along(double x, double y) => (x - line.x1) * dx + (y - line.y1) * dy;
+    for (final p in pipes) {
+      if (identical(line, p) || p.info.kind != PidKind.pipe) continue;
+      if (distance(p.x1, p.y1) > epsilon || distance(p.x2, p.y2) > epsilon) continue;
+      final a = along(p.x1, p.y1), b = along(p.x2, p.y2);
+      final start = math.max(0.0, math.min(a, b));
+      final end = math.min(length, math.max(a, b));
+      if (end - start > epsilon && tip >= start - epsilon && tip <= end + epsilon) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /// Reloading the same engineering source can refine its unedited items. Read the
@@ -259,12 +291,17 @@ class PidStore {
       final retained = old.where(verifiedArrow).where((p) {
         final ref = p.info.drawingReference;
         if (ref == null) return !registeredPhoto;
-        return byLocation[(ref.id, photoAnchor(p))]?.info.kind != PidKind.pipe;
+        final same = byLocation[(ref.id, photoAnchor(p))];
+        if (same == null || same.info.kind != PidKind.pipe) return true;
+        final tip = p.info.flowMark!.fraction;
+        return _overlaid(p, tip, old) || _overlaid(same, tip, source.drawing.traces);
       }).map(retainedKey).toList();
+      final retainedJson = jsonEncode(retained);
+      final retainedKeys = retained.toSet();
       if (retained.isNotEmpty && !registeredPhoto) {
         owner.requireCurrent();
         await tx.insert('xml_import_versions', {
-          'drawing': id, 'revision': previousRevision, 'retainedAnchors': jsonEncode(retained),
+          'drawing': id, 'revision': previousRevision, 'retainedAnchors': retainedJson,
         }, conflictAlgorithm: ConflictAlgorithm.replace);
         owner.requireCurrent();
         return;
@@ -277,7 +314,8 @@ class PidStore {
         final ref = p.info.drawingReference;
         final key = photoAnchor(p);
         var result = p;
-        if (ref != null && p.info.source == PidSource.engineering) {
+        if (ref != null && p.info.source == PidSource.engineering &&
+            !(verifiedArrow(p) && retainedKeys.contains(retainedKey(p)))) {
           final exact = byLocation[(ref.id, key)];
           final single = byId[ref.id]?.singleOrNull;
           if (exact != null) {
@@ -311,7 +349,7 @@ class PidStore {
         await tx.update('drawings', {'parts':jsonEncode(next.map((p) => p.toJson()).toList())},
             where:'id=?', whereArgs:[id]);
         await tx.insert('xml_import_versions', {
-          'drawing': id, 'revision': revision, 'retainedAnchors': jsonEncode(retained),
+          'drawing': id, 'revision': revision, 'retainedAnchors': retainedJson,
         }, conflictAlgorithm: ConflictAlgorithm.replace);
         owner.requireCurrent();
         return;
@@ -360,6 +398,7 @@ class PidStore {
           conflictAlgorithm: ConflictAlgorithm.replace);
       await tx.insert('xml_import_versions', {'drawing': id, 'revision': revision},
           conflictAlgorithm: ConflictAlgorithm.replace);
+      owner.requireCurrent();
     });
   }
 
@@ -860,6 +899,7 @@ class PidStore {
         'FROM drawings LEFT JOIN xml_coverage AS c ON c.drawing=drawings.id '
         'LEFT JOIN xml_import_versions AS v ON v.drawing=drawings.id WHERE drawings.id=?',
         [id]);
+    scope.requireCurrent();
     if (rows.isEmpty) return null;
     final r = rows.first;
     final drawing = PidDrawing(r['w'] as int, r['h'] as int, r['image'] as Uint8List,
@@ -956,6 +996,7 @@ class PidStore {
         previous = revision;
       }
     }
+    scope.requireCurrent();
     return PidProject(
         id,
         r['name'] as String,

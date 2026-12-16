@@ -28,6 +28,30 @@ Uint8List sheet(int y) {
   return img.encodePng(page);
 }
 
+PipeTrace xmlLine(
+  String id,
+  double a,
+  double b, {
+  double y = 105,
+  double? endY,
+  String dn = '32',
+  PidFlowSource? mark,
+}) =>
+    PipeTrace(
+        a,
+        y,
+        b,
+        endY ?? y,
+        TraceInk.red,
+        PidInfo(
+          source: PidSource.engineering,
+          dn: dn,
+          route: 'CW-21',
+          drawingReference:
+              PidDrawingReference('private-project.xml', id, 'Pipe'),
+          flowMark: mark == null ? null : PidPipeFlowMark(.4, false, mark),
+        ));
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   useGuestAccount();
@@ -45,6 +69,59 @@ void main() {
     await databaseFactory.setDatabasesPath(previous);
     folder.deleteSync(recursive: true);
   });
+  for (final reg in [true, false]) {
+    test(
+        'DEXPI overlap at the tip, endpoints and independent crossing, photo=$reg',
+        () async {
+      final owner = await LocalRecordOwner.capture();
+      final db = await PidStore.db(owner);
+      addTearDown(db.close);
+      final image = sheet(105);
+      final cases = <String, (PipeTrace, bool)>{
+        'original only': (xmlLine('B', 178, 76), true),
+        'second ID': (xmlLine('B', 20, 180), true),
+        'same ID reversed': (xmlLine('A', 180, 20), true),
+        'partial reverse': (xmlLine('B', 135, 65), true),
+        'tip on split': (xmlLine('B', 84, 135), true),
+        'away from mark': (xmlLine('B', 95, 180), false),
+        'adjacent': (xmlLine('A', 180, 260), false),
+        'parallel': (xmlLine('B', 20, 180, y: 106), false),
+        'crosses at tip': (xmlLine('B', 84, 84, y: 55, endY: 155), false),
+      };
+      for (final entry in cases.entries) {
+        final id = 'test-dexpi-$reg-${entry.key}';
+        final (other, conflict) = entry.value;
+        final mark = reg ? PidFlowSource.user : PidFlowSource.unreadable;
+        final original = xmlLine('A', 20, 180, mark: mark);
+        PidProject data(bool newer) => PidProject(
+            id,
+            'P-21',
+            PidDrawing(520, 380, image, [
+              if (newer) xmlLine('A', 20, 180, dn: '100') else original,
+              if (newer != (entry.key == 'original only')) other,
+              xmlLine('C', 210, 320, dn: newer ? '50' : '25'),
+            ]),
+            [],
+            reg ? 'photo' : 'dexpi',
+            PidIndustry.general,
+            (unplaced: 0, artworkSkipped: 0));
+        await PidStore.put(data(false), owner, xmlRevision: 1);
+        await PidStore.refreshXml(data(true), 2, owner, registeredPhoto: reg);
+        final p = (await PidStore.get(id, owner))!;
+        expect(
+            p.retainedAnchors, conflict ? [PidStore.retainedKey(original)] : [],
+            reason: entry.key);
+        final first = p.drawing.traces.first;
+        expect(first.info.flowMark!.json(), original.info.flowMark!.json(),
+            reason: entry.key);
+        expect(first.info.dn, conflict ? '32' : '100', reason: entry.key);
+        expect(p.drawing.traces.last.info.dn, conflict && !reg ? '25' : '50',
+            reason: entry.key);
+        expect(await PidStore.xmlRevision(id, owner), conflict && !reg ? 1 : 2);
+      }
+    });
+  }
+
   test(
       'upgrading a registered photo must retain its local arrow choices on identical pipes',
       () async {
