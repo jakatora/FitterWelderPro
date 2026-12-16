@@ -390,11 +390,13 @@ class _ProjectsScreenState extends State<_ProjectsList> {
                         subtitle: Text(
                           [
                             if (ident.isNotEmpty) ident,
+                            if (p.printedSheet case final sheet?)
+                              context.tr(pl: 'Arkusz wg skanu · $sheet', en: 'Scanned sheet · $sheet'),
                             'Ø${decimalInputText(p.diameterMm)} × t=${decimalInputText(p.wallThicknessMm)} mm',
                             '${p.materialGroup} · ${english ? "Gap" : "Szczelina"} ${decimalInputText(p.gapMm)} mm',
                           ].join('\n'),
                         ),
-                        isThreeLine: ident.isNotEmpty,
+                        isThreeLine: ident.isNotEmpty || p.printedSheet != null,
                         // Name, stock, kerf and gap used to be frozen at
                         // creation. A visible button (not only the long
                         // press) because a long press is undiscoverable in

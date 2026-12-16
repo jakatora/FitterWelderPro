@@ -3,6 +3,7 @@ import 'package:sqflite/sqflite.dart' show DatabaseExecutor;
 
 import '../domain/quotes/iso_issue.dart';
 import '../models/project.dart';
+import '../models/scan_sheet.dart';
 import 'iso_scan_dao.dart';
 import 'local_record_owner.dart';
 
@@ -73,7 +74,7 @@ class ScanCutHistory {
     final matches = <PriorCut>[];
     if (sheet != null || number != null) {
       final rows = await db.rawQuery('''
-        SELECT p.id, p.name, p.iso_no, p.iso_rev, p.line_no, p.client, p.spec, p.scan_ref, p.updated_at
+        SELECT p.id, p.name, p.iso_no, p.iso_rev, p.line_no, p.client, p.spec, p.scan_ref, p.scan_sheet, p.updated_at
         FROM projects p
         WHERE p.owner_scope = ? AND (p.iso_no IS NOT NULL OR p.scan_ref IS NOT NULL)
         ORDER BY p.updated_at DESC, p.id
@@ -89,16 +90,12 @@ class ScanCutHistory {
                 number != IsoIssue.from(drawing.isoNo, null)?.key)) {
           continue;
         }
-        String? printedSheet;
-        if (ref != null && source != null) {
+        var printedSheet = savedScanSheet(row);
+        // Pre-v44 backups can still have the referenced scan but no snapshot.
+        if (printedSheet == null && ref != null && source != null) {
           final reading = await IsoScanDao.forProjectIn(
               db, owner, row['id'] as String, ref);
-          if (reading?.envelope
-              case {'result': {'titleBlock': {'sheet': final raw}}}
-              when raw is String || raw is num) {
-            final label = raw.toString().trim();
-            if (label.isNotEmpty) printedSheet = label;
-          }
+          printedSheet = printedScanSheet(reading?.envelope);
         }
         final sizes = await db.query('segments',
             columns: ['diameter_mm', 'wall_thickness_mm', 'cut_mm'],

@@ -19,12 +19,18 @@ import 'package:flutter/services.dart' show MethodChannel;
 import 'package:pdf/widgets.dart' as pw;
 
 import 'package:cut_list_app/models/project.dart';
+import 'package:cut_list_app/services/cut_list_summary.dart';
+import 'package:cut_list_app/services/cut_list_csv.dart';
 import 'package:cut_list_app/models/segment.dart';
 import 'package:cut_list_app/services/heat_traceability.dart';
 import 'package:cut_list_app/services/pdf_export_service.dart';
 
-Project _project(String name, {double stock = 6000, double kerf = 3}) => Project(
+Project _project(String name,
+        {double stock = 6000, double kerf = 3, String? sheet}) =>
+    Project(
       id: 'p1',
+      printedSheet: sheet,
+      scanRef: sheet == null ? null : 'private-scan-reference',
       name: name,
       materialGroup: 'SS',
       diameterMm: 114.3,
@@ -133,6 +139,39 @@ double _luminance(double r, double g, double b) =>
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('a printed CUT identifies the scanned sheet without exporting the local reference', () async {
+    final rows = [_seg(1, 896)];
+    final summary = summarizeCutList(
+        segments: rows, stockLengthMm: 6000, sawKerfMm: 1.5);
+    for (final en in [false, true]) {
+      final label = en ? 'Scanned sheet · 03/09' : 'Arkusz wg skanu · 03/09';
+      final bytes = await PdfExportService.buildCutListPdf(
+        theme: await _oneFontTheme(),
+        project: _project('CW-42', sheet: '03/09', kerf: 1.5),
+        segments: rows, english: en);
+      final text = buildCutListText(
+          projectName: 'CW-42', materialGroup: 'SS', stockLengthMm: 6000,
+          sawKerfMm: 1.5, summary: summary, english: en, printedSheet: '03/09');
+      String csv(String? code) => buildCutListCsv(
+          projectName: 'CW-42', materialGroup: 'SS', stockLengthMm: 6000,
+          sawKerfMm: 1.5, segments: rows, english: en, printedSheet: code);
+      for (final output in [_pdfText(bytes), text, csv('03/09')]) {
+        expect(output, contains(label));
+        expect(output, isNot(contains('private-scan-reference')));
+        expect(output, contains('896'));
+      }
+      expect(csv('03/09').replaceFirst('# $label\n', ''), csv(null));
+      for (final good in ['N', 'A-1', 'A1', '2 of 9', '02 / 09']) {
+        expect(csv(good), contains('· $good'));
+      }
+      for (final bad in [
+        '02;=99', '03\n09', '03,=55', 'staff@site.org', 'IMG01.jpg', 'private job'
+      ]) {
+        expect(csv(bad), csv(null));
+      }
+    }
+  });
 
   test('PDF marks the right split part and distinguishes equal cuts', () async {
     for (final en in [false, true]) {

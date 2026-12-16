@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:sqflite/sqflite.dart';
 
 import '../models/project.dart';
+import '../models/scan_sheet.dart';
 import '../models/segment.dart';
 import '../services/account_service.dart' show AccountException;
 import '../services/prefab_engine.dart';
@@ -145,6 +146,14 @@ class ProjectDao {
         if (p.scanRef != null) 'scan_ref': p.scanRef,
         ...p.identity.toRow(),
       });
+      if (p.scanRef case final ref?) {
+        final reading = await IsoScanDao.forProjectIn(txn, owner, p.id, ref);
+        final stamp = scanSheetSnapshot(ref, reading?.envelope);
+        if (stamp != null) {
+          await txn.update('projects', {'scan_sheet': stamp},
+              where: 'id = ? AND owner_scope = ?', whereArgs: [p.id, owner.key]);
+        }
+      }
       if (segments.isNotEmpty) {
         final batch = txn.batch();
         for (final segment in segments) {

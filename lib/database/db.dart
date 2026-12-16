@@ -1,8 +1,10 @@
 import 'dart:convert';
-
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import 'package:flutter/foundation.dart';
+
+import '../models/scan_sheet.dart';
 
 /// Local SQLite database.
 ///
@@ -102,7 +104,8 @@ class AppDatabase {
   // v41: journal BR entries distinguish branch OD from header OD.
   // v42: confirmed weld mark corrections, separate from the archived scan.
   // v43: resumable fitter corrections, never overwrite the scanned source.
-  static const int _dbVersion = 43;
+  // v44: the printed sheet on a saved CUT outlives the 30-photo archive.
+  static const int _dbVersion = 44;
 
   /// The schema version [get] opens the database at.
   ///
@@ -173,6 +176,7 @@ class AppDatabase {
           "TEXT NOT NULL DEFAULT 'guest'");
       await _ensureColumn(connection, 'iso_drawings', 'site_photo_path', 'TEXT');
       await _ensureColumn(connection, 'projects', 'scan_ref', 'TEXT');
+      await _ensureColumn(connection, 'projects', 'scan_sheet', 'TEXT');
       await _ensureColumn(connection, 'iso_scans', 'weld_numbers', 'TEXT');
       await _ensureColumn(connection, 'iso_scans', 'cut_review', 'TEXT');
       await connection.transaction((txn) => _ensureJournalOwners(txn));
@@ -613,8 +617,57 @@ CREATE TABLE IF NOT EXISTS projects (
       await _ensureColumn(db, 'iso_scans', 'weld_numbers', 'TEXT');
     }
 
+    if (oldVersion < 44) {
+      await _ensureColumn(db, 'projects', 'scan_sheet', 'TEXT');
+      if (oldVersion >= 40) {
+        // AppDatabase.get normally repairs these columns only after upgrade.
+        await _ensureColumn(db, 'projects', 'scan_ref', 'TEXT');
+        for (final table in ['projects', 'iso_scans']) {
+          await _ensureColumn(db, table, 'owner_scope', "TEXT NOT NULL DEFAULT 'guest'");
+        }
+        await backfillScanSheets(db, owner: null);
+      }
+    }
+
     // Last, now that every column the indexes reference exists.
     await _createIndexes(db);
+  }
+
+  // Only projects created since v40 can have a local scan reference.
+  // Never look up a sheet by the ISO number, project name or date alone.
+  static Future<void> backfillScanSheets(DatabaseExecutor db,
+      {required String? owner}) async {
+    // Older backups may be restored into a repaired or partial schema.
+    for (final (table, needed) in [
+      ('projects', {'owner_scope', 'scan_ref', 'scan_sheet'}),
+      ('iso_scans', {'owner_scope', 'id', 'created_at', 'envelope_json'}),
+    ]) {
+      final names = (await db.rawQuery('PRAGMA table_info($table)'))
+          .map((column) => column['name']).toSet();
+      if (!names.containsAll(needed)) return;
+    }
+    final rows = await db.rawQuery('''
+      SELECT id, owner_scope, created_at, envelope_json FROM iso_scans s
+      WHERE EXISTS (SELECT 1 FROM projects p WHERE p.owner_scope = s.owner_scope
+        AND p.scan_ref IS NOT NULL AND p.scan_sheet IS NULL)
+        AND (? IS NULL OR s.owner_scope = ?)
+    ''', [owner, owner]);
+    for (final row in rows) {
+      if (row case {'id': String id, 'created_at': int date, 'envelope_json': String raw}) {
+        final hash = sha256.convert(utf8.encode(raw)).toString();
+        final ref = jsonEncode([id, date, hash]);
+        try {
+          final stamp = scanSheetSnapshot(ref, jsonDecode(raw));
+          if (stamp == null) continue;
+          await db.update('projects', {'scan_sheet': stamp},
+              where: 'owner_scope = ? AND scan_ref = ? AND scan_sheet IS NULL',
+              whereArgs: [row['owner_scope'], ref]);
+        } on FormatException {
+          // A corrupt scan must not prevent the database from opening.
+          continue;
+        }
+      }
+    }
   }
 
   /// v34: the component library's UNIQUE key includes the owner, so two
@@ -984,6 +1037,7 @@ CREATE TABLE IF NOT EXISTS projects (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   scan_ref TEXT,
+  scan_sheet TEXT,
 ${_columnsDdl(kProjectIdentityColumns)}
 );
 ''');

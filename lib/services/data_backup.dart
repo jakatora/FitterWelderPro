@@ -1722,6 +1722,14 @@ Future<void> _refill(
     }
     await batch.commit(noResult: true);
     validateOwner?.call();
+    // Only the restored owner's exact archived reading can fill a missing
+    // sheet label. Run after ID remapping and inside the restore transaction.
+    if (!preserveWeldParamOwner && projectTree != null &&
+        weldParamsOwner != null && tables.containsKey('projects') &&
+        tables.containsKey('iso_scans')) {
+      await cutlist_db.AppDatabase.backfillScanSheets(txn, owner: weldParamsOwner);
+      validateOwner?.call();
+    }
 
     if (dryRun) {
       final enforced =

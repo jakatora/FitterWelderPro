@@ -1,5 +1,6 @@
 import '../utils/decimal_input_text.dart';
 import '../models/project.dart';
+import '../models/scan_sheet.dart';
 import '../models/segment.dart';
 import 'bar_nesting.dart';
 
@@ -278,6 +279,7 @@ String buildCutListText({
   required CutListSummary summary,
   required bool english,
   ProjectIdentity? identity,
+  String? printedSheet,
 }) {
   final buf = StringBuffer();
   final stock = decimalInputText(stockLengthMm).replaceFirst(RegExp(r'\.0$'), '');
@@ -287,6 +289,9 @@ String buildCutListText({
   // sent to the storeroom or the foreman names the job it belongs to.
   if (identity != null && identity.isNotEmpty) {
     buf.writeln(identity.summary(english: english));
+  }
+  if (cutSheetCaption(printedSheet, english: english) case final caption?) {
+    buf.writeln(caption);
   }
   buf.writeln(english
       ? 'Material: $materialGroup  Stock: $stock mm  Kerf: $kerf mm'

@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import 'share_workshop_file.dart';
 
 import '../models/project.dart';
+import '../models/scan_sheet.dart';
 import '../utils/decimal_input_text.dart';
 import '../models/segment.dart';
 import 'bar_nesting.dart' show formatCutMm;
@@ -84,6 +85,7 @@ String buildCutListCsv({
   String? header,
   bool english = false,
   ProjectIdentity? identity,
+  String? printedSheet,
   double joinGapMm = 0,
   Map<String, SegmentHeats> heats = const {},
 }) {
@@ -95,6 +97,9 @@ String buildCutListCsv({
         .summary(english: english)
         .replaceAll(RegExp(r'[\r\n]+'), ' ');
     buf.writeln('# $line');
+  }
+  if (cutSheetCaption(printedSheet, english: english) case final caption?) {
+    buf.writeln('# $caption');
   }
   buf.writeln(header ?? (english ? kCutListCsvHeaderEn : kCutListCsvHeaderPl));
 

@@ -9,6 +9,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'save_or_share_pdf.dart';
 
 import '../models/project.dart';
+import '../models/scan_sheet.dart';
 import '../models/segment.dart';
 import '../services/bar_nesting.dart';
 import '../services/cut_list_csv.dart' show cutListFileStem;
@@ -225,6 +226,9 @@ class PdfExportService {
                         fontSize: 12,
                         fontWeight: pw.FontWeight.bold,
                         color: _kInk)),
+                if (cutSheetCaption(p.printedSheet, english: t.english) case final caption?)
+                  pw.Text(caption,
+                      style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: _kInk)),
                 if (identity.isNotEmpty)
                   pw.Text(identity,
                       style: pw.TextStyle(fontSize: 9, color: _kInk)),

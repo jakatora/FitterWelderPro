@@ -1,3 +1,5 @@
+import 'scan_sheet.dart';
+
 /// How a job is identified on paper: the line, the isometric and its
 /// revision, the client and the piping class. The fitter reads them off the
 /// drawing, the QC inspector checks them against the weld map, the foreman
@@ -154,6 +156,8 @@ class Project {
 
   /// Local provenance only. Never include in ProjectIdentity or exports.
   final String? scanRef;
+  /// As read on the original sheet, independent of edited project data.
+  final String? printedSheet;
 
   // ── v22: identification (all optional) ─────────────────────────────────
   final String? lineNo;
@@ -175,6 +179,7 @@ class Project {
     required this.createdAt,
     required this.updatedAt,
     this.scanRef,
+    this.printedSheet,
     this.lineNo,
     this.isoNo,
     this.isoRev,
@@ -206,6 +211,7 @@ class Project {
       createdAt: (r['created_at'] as num).toInt(),
       updatedAt: (r['updated_at'] as num).toInt(),
       scanRef: r['scan_ref'] is String ? r['scan_ref'] as String : null,
+      printedSheet: savedScanSheet(r),
       lineNo: identity.lineNo,
       isoNo: identity.isoNo,
       isoRev: identity.isoRev,
@@ -217,7 +223,7 @@ class Project {
 
 /// Whether [p] matches the project-list search [query]: every word of the
 /// query has to occur (case-insensitively) in the name, line, ISO number,
-/// client or class. An empty query matches everything.
+/// client, scanned sheet or class. An empty query matches everything.
 bool projectMatchesQuery(Project p, String query) {
   final words = query
       .toLowerCase()
@@ -230,6 +236,7 @@ bool projectMatchesQuery(Project p, String query) {
     p.lineNo,
     p.isoNo,
     p.isoRev,
+    p.printedSheet,
     p.client,
     p.spec,
   ].whereType<String>().join(' ').toLowerCase();

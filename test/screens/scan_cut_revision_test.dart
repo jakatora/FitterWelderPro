@@ -360,6 +360,8 @@ void main() {
     await tapAndWait(t, find.byKey(ValueKey('iso-prior-open-$target')),
         find.text('Lista cięć'));
     await settleStorage(t);
+    expect(find.text('Arkusz wg skanu · 02/09'), findsOneWidget);
+    expect(find.text('Arkusz wg skanu · 03/09'), findsNothing);
     expect(
         t
             .widget<CutListSummaryScreen>(find.byType(CutListSummaryScreen))
@@ -454,6 +456,85 @@ void main() {
     await settleStorage(t);
   });
 
+  test(
+      'CUT keeps the scanned sheet after the thirtieth newer photo without retaining the scan',
+      () async {
+    const source = IsoScanRecord(
+        id: 'sheet-941',
+        createdAt: 1,
+        envelopeJson:
+            '{"result":{"titleBlock":{"sheet":" 02/09 "},"private":"no copy"}}');
+    final scans = IsoScanDao(), dao = ProjectDao();
+    await scans.insert(source);
+    final list =
+        priorProject('retained-941', 'ISO-941', ref: source.projectRef);
+    await dao.insert(list);
+    for (var i = 1; i <= IsoScanDao.keep; i++) {
+      await scans.insert(IsoScanRecord(
+          id: 'new-941-$i', createdAt: i + 10, envelopeJson: '{}'));
+    }
+    expect(await scans.forProject(list.id, source.projectRef), isNull);
+    final previous = (await dao.scanHistory(null, list.isoNo)).projects.single;
+    expect(previous.printedSheet, '02/09');
+    final saved = (await dao.listAll()).singleWhere((p) => p.id == list.id);
+    expect(projectMatchesQuery(saved, 'ISO-941 02/09'), isTrue);
+    expect(projectMatchesQuery(saved, '03/09'), isFalse);
+    final db = await AppDatabase.get();
+    final row =
+        (await db.query('projects', where: 'id=?', whereArgs: [saved.id]))
+            .single;
+    expect(row.toString(), isNot(contains('no copy')));
+    const replacement =
+        IsoScanRecord(id: 'other-941', createdAt: 52, envelopeJson: '{}');
+    await db.update('projects', {'scan_ref': replacement.projectRef},
+        where: 'id=?', whereArgs: [list.id]);
+    expect(
+        (await dao.scanHistory(null, list.isoNo)).projects.single.printedSheet,
+        isNull);
+    expect(
+        projectMatchesQuery(
+            (await dao.listAll()).singleWhere((p) => p.id == list.id), '02/09'),
+        isFalse);
+  });
+
+  test(
+      'migration only recovers a printed sheet from the same owner and exact original',
+      () async {
+    const source = IsoScanRecord(
+        id: 'migrated-942',
+        createdAt: 43,
+        envelopeJson: '{"result":{"titleBlock":{"sheet":"04/05"}}}');
+    final db = await AppDatabase.get();
+    final scans = IsoScanDao(), dao = ProjectDao();
+    await scans.insert(source);
+    for (final id in ['exact-942', 'foreign-942', 'stale-942']) {
+      await dao.insert(priorProject(id, 'ISO-942', ref: source.projectRef));
+      await db.update(
+          'projects',
+          {
+            'scan_sheet': null,
+            if (id == 'foreign-942') 'owner_scope': 'other-942',
+            if (id == 'stale-942')
+              'scan_ref': source.projectRef.replaceFirst('43,', '42,'),
+          },
+          where: 'id=?',
+          whereArgs: [id]);
+    }
+    await scans.insert(
+        const IsoScanRecord(id: 'bad-942', createdAt: 99, envelopeJson: '{'));
+    await db.execute('ALTER TABLE projects DROP COLUMN scan_sheet');
+    await AppDatabase.migrate(db, 43, 44);
+    await AppDatabase.migrate(db, 43, 44);
+    final rows =
+        await db.query('projects', where: 'iso_no=?', whereArgs: ['ISO-942']);
+    expect(rows, hasLength(3));
+    for (final row in rows) {
+      final exact = row['id'] == 'exact-942';
+      expect(Project.fromRow(row).printedSheet, exact ? '04/05' : null);
+      if (!exact) expect(row['scan_sheet'], isNull);
+    }
+  });
+
   test('a reused archive id cannot supply a different sheet to a saved project',
       () async {
     const source = IsoScanRecord(
@@ -466,6 +547,9 @@ void main() {
     final list =
         priorProject('archive-id-722', 'ISO-722', ref: source.projectRef);
     await dao.insert(list);
+    // Simulate a pre-v44 ZIP with no saved label.
+    await (await AppDatabase.get()).update('projects', {'scan_sheet': null},
+        where: 'id=?', whereArgs: [list.id]);
     final previous = (await dao.scanHistory(null, list.isoNo)).projects.single;
     expect(previous.printedSheet, '04/05');
     final db = await AppDatabase.get();

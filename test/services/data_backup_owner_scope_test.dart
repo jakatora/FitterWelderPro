@@ -224,6 +224,10 @@ void main() {
                   issue: issue, scanSheet: usage.sheet)),
         ]));
       }
+      // A pre-v44 backup can include an exact scan but no label on its CUT.
+      // Keep the other side as a normal v44 snapshot across remapping.
+      await (await AppDatabase.get()).update('projects', {'scan_sheet': null},
+          where: 'id=?', whereArgs: ['cut-N']);
       final archive = await (await DataBackup.createBackupFile())
           .copy(p.join(sandbox.path, 'two-sheets.zip'));
       await account.signIn('B', 'fixture-password');
@@ -241,6 +245,8 @@ void main() {
         expect(row.id, isNot('cut-$side'));
         expect(row.sourceSheet, sheets[side]);
         expect(row.printedSheet,side);
+        final copyWithSheet = (await projects.listAll()).singleWhere((p) => p.id == row.id);
+        expect(copyWithSheet.printedSheet, side);
         expect(row.runs.single.cut, revised && side == 'S' ? 948 : 1348);
         expect(row.revision, rev(side));
         expect(await File(saved.imagePath!).readAsString(), 'PHOTO-iso-$side.png');
@@ -264,6 +270,10 @@ void main() {
             .single.journals.single.entries.single;
         expect(e.projectId, row.id);
         expect(e.weldNo, 'FW-01');
+        await scans.deleteById(saved.id);
+        final retained = (await projects.scanHistory(null, number)).projects
+            .singleWhere((p) => p.id == row.id);
+        expect(retained.printedSheet, side);
       }
       await account.signIn('A', 'fixture-password');
       expect((await projects.listAll()).map((p) => p.id),

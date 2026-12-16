@@ -536,6 +536,7 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
           ),
       english: _english,
       identity: p.identity,
+      printedSheet: p.printedSheet,
     );
   }
 
@@ -554,6 +555,7 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
       segments: _segments,
       english: _english,
       identity: p.identity,
+      printedSheet: p.printedSheet,
       joinGapMm: p.gapMm,
       heats: _heatTrace?.bySegment ?? const {},
     );
@@ -792,6 +794,13 @@ class _ProjectHeader extends StatelessWidget {
                   ),
                   style: const TextStyle(fontSize: 12, color: _kMuted),
                 ),
+                if (project.printedSheet case final sheet?) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    context.tr(pl: 'Arkusz wg skanu · $sheet', en: 'Scanned sheet · $sheet'),
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _kText),
+                  ),
+                ],
                 // Line / ISO + revision / client / class (schema v22) — what
                 // QC and the foreman identify the job by.
                 if (identity.isNotEmpty) ...[

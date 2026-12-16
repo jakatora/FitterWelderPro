@@ -17,6 +17,7 @@ import 'package:crypto/crypto.dart';
 import 'package:sqflite/sqflite.dart' show DatabaseExecutor;
 
 import '../domain/weld_journal/weld_entry.dart';
+import '../models/scan_sheet.dart';
 import '../services/heat_photo_storage.dart';
 
 import 'local_record_owner.dart';
@@ -161,18 +162,8 @@ class ScanNumberDraft {
 
   /// A saved CUT retains the immutable scan reference even after the
   /// original image and envelope have aged out of the scan archive.
-  static String? sheetFor(String? ref) {
-    if (ref == null) return null;
-    try {
-      if (jsonDecode(ref) case [String id, int created, String hash]
-          when id.isNotEmpty && RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
-        return sha256.convert(utf8.encode(jsonEncode([created, hash]))).toString();
-      }
-    } on FormatException {
-      return null;
-    }
-    return null;
-  }
+  static String? sheetFor(String? ref) => scanSheetKey(ref);
+
   String get revision => sha256.convert(utf8.encode(_stored ?? '')).toString();
 
   Map<String, List<String?>> get choices {
