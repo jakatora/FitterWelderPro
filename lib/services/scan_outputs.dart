@@ -216,6 +216,9 @@ class PlannedWeld {
   /// Spool ownership alone cannot locate a weld on a reducer.
   final String? sizeReviewKey;
   final String? sizeSegmentId;
+  /// A confirmed through-run at this particular outlet. A pipe may be a
+  /// branch at one weld and the header at the next, even at identical DN.
+  final String? requiredHeaderId;
   final String? headerSegmentId;
   final double? headerOdMm;
   bool get isBranch => jointType.trim().toUpperCase() == WeldJointType.branch;
@@ -245,6 +248,7 @@ class PlannedWeld {
     this.spoolReview,
     this.sizeReviewKey,
     this.sizeSegmentId,
+    this.requiredHeaderId,
     this.headerSegmentId,
     this.headerOdMm,
     this.dn,
@@ -269,6 +273,7 @@ class PlannedWeld {
         spoolReview: spoolReview,
         sizeReviewKey: sizeReviewKey,
         sizeSegmentId: sizeSegmentId,
+        requiredHeaderId: requiredHeaderId,
         headerSegmentId: headerSegmentId,
         headerOdMm: headerOdMm,
         dn: dn,
@@ -289,7 +294,11 @@ const Set<String> _notJoined = {
 };
 
 /// Only offer a complete pair. Equal nominal sizes still need distinct pipes.
-bool validBranchPair(PlannedSegment branch, PlannedSegment header) {
+bool validBranchPair(PlannedSegment branch, PlannedSegment header,
+    {String? requiredHeaderId}) {
+  if (requiredHeaderId != null && header.sourceId != requiredHeaderId) {
+    return false;
+  }
   bool measured(PlannedSegment pipe) =>
       pipe.sourceId.trim().isNotEmpty &&
       (pipe.diameterMm?.isFinite ?? false) &&
@@ -341,6 +350,7 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
     required String? location,
     required String? jointType,
     required List<PlannedSegment> segs,
+    String? requiredHeaderId,
     required String? componentId,
     required String? spool,
     String? nde,
@@ -359,6 +369,7 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
       sizeKey = jsonEncode([
         marked.length, number, componentId, spool, jointType,
         if (branch) fitting(componentId),
+        if (requiredHeaderId != null) requiredHeaderId,
         for (final s in segs)
           [
             s.sourceId, s.spoolId, s.dn, s.diameterMm, s.wallThicknessMm,
@@ -374,7 +385,8 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
       if (branch) {
         final main = headerChoices[sizeKey];
         header = segs.where((s) => s.sourceId == main).singleOrNull;
-        if (header == null || seg == null || !validBranchPair(seg, header)) {
+        if (header == null || seg == null ||
+            !validBranchPair(seg, header, requiredHeaderId: requiredHeaderId)) {
           seg = header = null;
         }
       }
@@ -411,6 +423,7 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
       spoolReview: review,
       sizeReviewKey: sizeKey,
       sizeSegmentId: sizeKey == null ? null : seg?.sourceId,
+      requiredHeaderId: requiredHeaderId,
       headerSegmentId: header?.sourceId,
       headerOdMm: header?.diameterMm,
       dn: seg?.dn,
@@ -423,8 +436,30 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
     );
   }
 
+  // Some drawings name only the two pipe spans at a BR. Resolve the
+  // junction from the actual endpoints, never from matching diameters or
+  // a stale branchId left behind when the fitter disconnected a pipe.
+  final headers = <String, PlannedSegment?>{};
+  PlannedSegment? headerAt(String id) => headers.putIfAbsent(id,
+      () => segments.where((s) => isHeaderAt(s, scan, id)).singleOrNull);
+  String? sharedOutlet(List<PlannedSegment> pipes) {
+    if (pipes.length != 2) return null;
+    final matches = <String>{};
+    for (final pipe in pipes) {
+      for (final id in {pipe.start.componentId, pipe.end.componentId}) {
+        if (id == null || !isOletComponent(components[id])) continue;
+        final header = headerAt(id);
+        if (header != null && header != pipe && pipes.contains(header)) {
+          matches.add(id);
+        }
+      }
+    }
+    return matches.singleOrNull;
+  }
+
   for (final w in scan.weldMarks) {
     final segs = <PlannedSegment>[];
+    String? requiredHeaderId;
     String? comp;
     var incomplete = false;
     for (final id in w.betweenIds) {
@@ -432,6 +467,10 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
       if (s != null) {
         if (!segs.contains(s)) segs.add(s);
       } else if (components.containsKey(id)) {
+        if (comp != null && comp != id &&
+            w.jointType?.trim().toUpperCase() == WeldJointType.branch) {
+          incomplete = true;
+        }
         comp ??= id;
       } else {
         incomplete = true;
@@ -441,23 +480,26 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
     // Never use the first pipe as a substitute for an unresolved endpoint.
     if (incomplete) {
       segs.clear();
-    } else if (comp != null &&
-        w.jointType?.trim().toUpperCase() == WeldJointType.branch) {
+    } else if (w.jointType?.trim().toUpperCase() == WeldJointType.branch) {
+      comp ??= sharedOutlet(segs);
       final fitting = comp;
-      final adjacent = [
-        for (final pipe in segments)
-          if (pipe.start.componentId == fitting ||
-              pipe.end.componentId == fitting ||
-              isHeaderAt(pipe, scan, fitting))
-            pipe,
-      ];
-      // A printed BR can outlive a correction that disconnected its outlet.
-      // Do not pair the orphan with the header or substitute another outlet.
-      if (isOletComponent(components[fitting]) &&
-          segs.any((pipe) => !adjacent.contains(pipe))) {
+      if (fitting != null && isOletComponent(components[fitting])) {
+        final header = headerAt(fitting);
+        final outlet = touching(fitting).singleOrNull;
+        if (header == null || outlet == null || header == outlet ||
+            segs.any((pipe) => pipe != header && pipe != outlet)) {
+          segs.clear();
+        } else {
+          requiredHeaderId = header.sourceId;
+          if (!segs.contains(outlet)) segs.add(outlet);
+          if (!segs.contains(header)) segs.add(header);
+        }
+      } else if (fitting != null) {
+        segs.addAll(touching(fitting).where((pipe) => !segs.contains(pipe)));
+      } else if (segs.any((pipe) => pipe.partIds.length > 1)) {
+        // The recorded pipe no longer meets this through-run, or there
+        // are several possible junctions. Keep the printed number only.
         segs.clear();
-      } else {
-        segs.addAll(adjacent.where((pipe) => !segs.contains(pipe)));
       }
     } else if (segs.isEmpty && comp != null && w.betweenIds.length == 1) {
       final adjacent = touching(comp);
@@ -468,6 +510,7 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
       location: w.location,
       jointType: w.jointType,
       segs: segs,
+      requiredHeaderId: requiredHeaderId,
       componentId: comp,
       spool: w.spoolId,
       nde: w.nde,

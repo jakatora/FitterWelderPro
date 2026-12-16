@@ -152,6 +152,16 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   final _weldScroll = ScrollController(keepScrollOffset: false);
   final _spoolScroll = ScrollController(keepScrollOffset: false);
   _CutView _view = _CutView.all;
+  Set<String> _priorityCuts = const {};
+
+  void _reviewMissingCuts(List<PlannedSegment> pipes) {
+    setState(() {
+      _priorityCuts = pipes.map((s) => s.sourceId).toSet();
+      _view = _CutView.excluded;
+    });
+    if (_cutsScroll.hasClients) _cutsScroll.jumpTo(0);
+    _tabs.animateTo(0);
+  }
   /// Working copy of the scan. Every correction the fitter makes is written
   /// back here and the plan is rebuilt from it, so one code path (the
   /// planner) decides what a corrected drawing means.
@@ -619,7 +629,10 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           _saving = false;
           // Only the explicit review action jumps to the omitted cuts.
           // Dismissing the dialog leaves the current tab and scroll intact.
-          if (ok == false && blocked.isNotEmpty) _view = _CutView.excluded;
+          if (ok == false && blocked.isNotEmpty) {
+            _priorityCuts = const {};
+            _view = _CutView.excluded;
+          }
         });
         if (ok == false && blocked.isNotEmpty) {
           if (_cutsScroll.hasClients) _cutsScroll.jumpTo(0);
@@ -1018,16 +1031,99 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   List<PlannedSegment> _sizeOptions(PlannedWeld weld, {PlannedSegment? branch}) {
     final pipes = weld.segmentIds.map(_segmentById).whereType<PlannedSegment>().toList();
     if (!weld.isBranch) return pipes;
+    bool matches(PlannedSegment side, PlannedSegment main) =>
+        validBranchPair(side, main, requiredHeaderId: weld.requiredHeaderId);
     return [
       for (final pipe in pipes)
         if (branch == null
-            ? pipes.any((main) => validBranchPair(pipe, main))
-            : validBranchPair(branch, pipe)) pipe,
+            ? pipes.any((main) => matches(pipe, main))
+            : matches(branch, pipe)) pipe,
     ];
+  }
+
+  // A single, physically connected pair needs one comparison, not two
+  // separate pickers with one option each. Never accept it on opening.
+  Future<void> _reviewOutletPair(PlannedWeld weld, PlannedSegment branch,
+      PlannedSegment header) async {
+    final path = widget.imagePath;
+    final key = weld.sizeReviewKey!;
+    Widget dialog(BuildContext ctx) {
+      final ink = _ReviewInk(ctx);
+      final title = _tr('Para rur · ${weld.number}', 'Pipe pair · ${weld.number}');
+      final fields = Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(_tr('Porównaj oba odcinki z rysunkiem.',
+              'Check both runs against the drawing.')),
+          for (final (label, pipe) in [
+            (_tr('Króciec', 'Branch'), branch),
+            (_tr('Rura główna', 'Header'), header),
+          ])
+            Container(
+              key: ValueKey('scan-pair-${pipe.sourceId}'),
+              margin: const EdgeInsets.only(top: 10),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(color: ink.fitting,
+                  borderRadius: BorderRadius.circular(12)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('$label · #${pipe.label}',
+                    style: TextStyle(color: ink.accent, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 4),
+                Text(_pairSize(pipe), style: const TextStyle(fontWeight: FontWeight.w700)),
+                if (_gate.blocked.contains(pipe))
+                  Text(_tr('CUT do sprawdzenia', 'Check cut'),
+                      style: TextStyle(color: ink.amber))
+                else if (pipe.cutMm != null)
+                  Text('CUT ${_fmt(pipe.cutMm)} mm'),
+              ]),
+            ),
+        ],
+      );
+      final actions = [
+        TextButton(onPressed: () => Navigator.pop(ctx),
+            child: Text(_tr('Anuluj', 'Cancel'))),
+        FilledButton(
+          key: Key(weld.needsSizeCheck ? 'scan-apply-size' : 'scan-revoke-size'),
+          onPressed: () => Navigator.pop(ctx, weld.needsSizeCheck),
+          child: Text(weld.needsSizeCheck ? _tr('Potwierdź', 'Confirm')
+              : _tr('Cofnij wybór', 'Undo selection')),
+        ),
+      ];
+      if (path != null) {
+        return ScanPhotoComparison(
+            path: path, title: title, fields: fields, actions: actions);
+      }
+      return AlertDialog(
+          insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+          scrollable: true, title: Text(title), content: fields, actions: actions);
+    }
+    final accept = path == null
+        ? await showOwnerBoundDialog<bool>(context: context, builder: dialog)
+        : await Navigator.of(context)
+            .push(ownerBoundPageRoute<bool>(builder: dialog));
+    if (accept == null || !mounted || !widget.session.isCurrent) return;
+    _apply(() {
+      if (accept) {
+        _weldSize[key] = branch.sourceId;
+        _weldHeader[key] = header.sourceId;
+      } else {
+        _weldSize.remove(key);
+        _weldHeader.remove(key);
+      }
+    });
+    _focusWeld(key);
   }
 
   Future<void> _editWeldSize(PlannedWeld weld) async {
     final key = weld.sizeReviewKey!;
+    if (weld.requiredHeaderId != null) {
+      final branch = _sizeOptions(weld).singleOrNull;
+      if (branch == null) return;
+      final header = _sizeOptions(weld, branch: branch).singleOrNull;
+      if (header != null) await _reviewOutletPair(weld, branch, header);
+      return;
+    }
     Future<String?> choose(String title, String instruction,
         List<PlannedSegment> pipes, String? selected, {bool next = false}) {
       final dimensions = {
@@ -1076,6 +1172,10 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       _weldSize[key] = result;
       if (main != null) _weldHeader[key] = main;
     });
+    _focusWeld(key);
+  }
+
+  void _focusWeld(String key) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !widget.session.isCurrent || _tabs.index != 1) return;
       final card = _weldAnchors[key]?.currentContext;
@@ -1714,7 +1814,11 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     final visible = switch (_view) {
       _CutView.all => _segments,
       _CutView.pending => pending,
-      _CutView.excluded => _gate.blocked,
+      _CutView.excluded => [
+        for (final id in _priorityCuts)
+          ..._gate.blocked.where((s) => s.sourceId == id),
+        ..._gate.blocked.where((s) => !_priorityCuts.contains(s.sourceId)),
+      ],
     };
     return ListView(
       controller: _cutsScroll,
@@ -2674,6 +2778,11 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   Widget _weldCard(PlannedWeld w) {
     final selected = _segmentById(w.sizeSegmentId);
     final header = _segmentById(w.headerSegmentId);
+    final missingCuts = [
+      if (header != null && selected != null)
+        for (final pipe in [selected, header])
+          if (_gate.blocked.contains(pipe)) pipe,
+    ];
     final missingPair = w.isBranch && w.needsSizeCheck && _sizeOptions(w).isEmpty;
     final runs = selected?.label ??
         w.segmentIds.map((id) => _segmentById(id)?.label ?? id).join(', ');
@@ -2748,9 +2857,28 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                   TextSpan(text: '\n${_pairSize(pipe)}'),
                 ])),
               ),
+          if (missingCuts.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(_tr('Bez obu cięć spoina nie trafi do dziennika.',
+                'Both cuts are needed to save this weld in the journal.'),
+                style: TextStyle(color: _ReviewInk(context).amber)),
+            TextButton.icon(
+              key: ValueKey('scan-weld-cuts-${w.number}'),
+              onPressed: () => _reviewMissingCuts(missingCuts),
+              icon: const Icon(Icons.content_cut, size: 18),
+              label: Text([
+                _tr('Sprawdź cięcia', 'Review cuts'),
+                missingCuts.map((s) => '#${s.label}').join(',\u00a0'),
+              ].join(' · ')),
+            ),
+          ],
           if (missingPair && w.segmentIds.isEmpty && w.componentId != null)
             Text(_tr('Sprawdź połączenie z ${w.componentId} na rysunku. Brak potwierdzonego połączenia. Spoina nie trafi do dziennika.',
                 'Check the connection to ${w.componentId} on the drawing. No confirmed connection. This weld will be skipped.'),
+                style: TextStyle(color: _ReviewInk(context).amber))
+          else if (missingPair && w.segmentIds.isEmpty)
+            Text(_tr('Nie można potwierdzić połączenia rur. Sprawdź odejście na rysunku. Spoina nie trafi do dziennika.',
+                'Pipe connection unconfirmed. Check the branch on the drawing. This weld will be skipped.'),
                 style: TextStyle(color: _ReviewInk(context).amber))
           else if (missingPair)
             Text(_tr('Brak dwóch pasujących rur. Sprawdź DN i ścianki w Cięciach. Spoina nie trafi do dziennika.',
@@ -2765,7 +2893,11 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
               key: ValueKey('scan-weld-size-${w.number}'),
               onPressed: () => _editWeldSize(w),
               icon: const Icon(Icons.straighten, size: 18),
-              label: Text(w.isBranch
+              label: Text(w.requiredHeaderId != null
+                  ? w.needsSizeCheck
+                      ? _tr('Sprawdź parę rur', 'Check pipe pair')
+                      : _tr('Pokaż parę rur', 'View pipe pair')
+                  : w.isBranch
                   ? w.needsSizeCheck
                       ? _tr('Wskaż króciec i rurę główną', 'Select branch and header')
                       : _tr('Zmień parę rur', 'Change pipe pair')

@@ -93,10 +93,9 @@ Future<void> enterMm(WidgetTester t, String end, String value,
 
 Future<void> pair(WidgetTester t, int n) async {
   await hit(t, keyOf('scan-weld-size-BR-0$n'));
-  for (final id in ['P$n', 'A+B+C']) {
-    await hit(t, keyOf('scan-size-choice-$id'));
-    await hit(t, keyOf('scan-apply-size'));
-  }
+  expect(keyOf('scan-pair-P$n'), findsOneWidget);
+  expect(keyOf('scan-pair-A+B+C'), findsOneWidget);
+  await hit(t, keyOf('scan-apply-size'));
 }
 
 void main() {
@@ -224,7 +223,7 @@ void main() {
     await hit(t, find.text('oś-koniec'));
     expect(find.text('CUT 1092.0 mm'), findsOneWidget);
     await hit(t, find.text('Spoiny (2)'));
-    expect(find.text('Wskaż króciec i rurę główną'), findsNWidgets(2));
+    expect(find.text('Sprawdź parę rur'), findsNWidgets(2));
     await pair(t, 2);
     await pair(t, 1);
     await tapAndWait(
