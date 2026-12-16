@@ -307,6 +307,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     );
 
     _initialPipe = first.project;
+    _automaticSize = widget.initialDiameterMm == null &&
+        widget.initialWallThicknessMm == null;
     final suggested = widget.suggestedName?.trim();
     _nameCtrl = TextEditingController(
       text: (suggested != null && suggested.isNotEmpty)
@@ -337,6 +339,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   }
 
   late final ScanProjectDraft _initialPipe;
+  late bool _automaticSize;
+  bool _automaticMaterial = true;
   late final AiScanResult _original;
   late final String _defaults;
   ScanCutDraft? _cutDraft;
@@ -354,6 +358,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   };
 
   ScanCutEdits _cutInputs() => ScanCutEdits(
+    automaticSize: _automaticSize,
+    automaticMaterial: _automaticMaterial,
     identification: {
       for (final e in _identification.entries)
         if (e.value.text != _initialIdentification[e.key]) e.key: e.value.text,
@@ -371,6 +377,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       e.value.text = edits.identification[e.key] ?? _initialIdentification[e.key]!;
     }
     _scan = edits.scan;
+    _automaticSize = edits.automaticSize && widget.initialDiameterMm == null &&
+        widget.initialWallThicknessMm == null;
+    _automaticMaterial = edits.automaticMaterial;
     _diaCtrl.text = edits.diameter;
     _wallCtrl.text = edits.wall;
     _gapCtrl.text = edits.gap;
@@ -1835,6 +1844,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
             (zone != null && _plan.sizeZones[pipe.sourceId] == zone)) pipe,
     ];
     final hasChoice = group.any((pipe) => _segDn.containsKey(pipe.sourceId));
+    final updateProject = _automaticSize && group.length == _segments.length;
     final conflict = seg.dnConflict;
     final marks = conflict?.choices ?? const <int>[];
     final labels = {for (final pipe in group) pipe.sourceId: '#${pipe.label}'};
@@ -1894,6 +1904,13 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                   style: TextStyle(fontSize: 13, color: _ReviewInk(context).secondary),
                 ),
               ),
+              if (updateProject)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Text(_tr('Ten wybór ustawi też domyślny rozmiar projektu.',
+                      'This choice also sets the default pipe size for the project.'),
+                      style: TextStyle(fontSize: 13, color: _ReviewInk(context).accent)),
+                ),
               for (final row in options)
                 ListTile(
                   subtitle: conflict?.runs.contains(row.dn) == true
@@ -1929,6 +1946,14 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         }
       }
       if (picked != null) _segDn[seg.sourceId] = picked;
+      // Only a choice covering the entire drawing can change its defaults.
+      // Reset restores the original suggestion, not the last chosen size.
+      if (updateProject) {
+        final pipe = picked == null ? _initialPipe : scanDefaultsForDn(_scan, picked);
+        _diaCtrl.text = _fmt(pipe.diameterMm);
+        _wallCtrl.text = _fmt(pipe.wallThicknessMm);
+        if (_automaticMaterial) _materialGroup = pipe.materialGroup;
+      }
     });
   }
 
@@ -2717,16 +2742,13 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                   controller: _diaCtrl,
                   label: _tr('Średnica OD (mm)', 'Diameter OD (mm)'),
                   missing: _diameterMm == null,
-                  source: _diameterMm == _initialPipe.diameterMm
-                      ? _initialPipe.diameterSource : draft.diameterSource,
+                  source: _automaticSize ? ScanValueSource.scan : draft.diameterSource,
                 ),
             _numberField(
                   controller: _wallCtrl,
                   label: _tr('Ścianka (mm)', 'Wall (mm)'),
                   missing: _wallThicknessMm == null,
-                  source: _diameterMm == _initialPipe.diameterMm &&
-                          _wallThicknessMm == _initialPipe.wallThicknessMm
-                      ? _initialPipe.wallThicknessSource : draft.wallThicknessSource,
+                  source: _automaticSize ? ScanValueSource.scan : draft.wallThicknessSource,
                 ),
           ),
           const SizedBox(height: 12),
@@ -2771,7 +2793,10 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                       ? _tr('SS — nierdzewna', 'SS — stainless')
                       : _tr('CS — węglowa', 'CS — carbon')),
                   selected: _materialGroup == group,
-                  onSelected: (_) => _apply(() => _materialGroup = group),
+                  onSelected: (_) => _apply(() {
+                    _automaticMaterial = false;
+                    _materialGroup = group;
+                  }),
                 ),
             ],
           ),
@@ -2817,7 +2842,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           controller: controller,
           keyboardType: numberKeyboard(),
           inputFormatters: numberInputFormatters(),
-          onChanged: (_) => _apply(() {}),
+          onChanged: (_) => _apply(() => _automaticSize = false),
           decoration: InputDecoration(
             isDense: true,
             labelText: label,

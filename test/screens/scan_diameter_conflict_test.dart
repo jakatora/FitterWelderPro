@@ -2,6 +2,7 @@ import 'package:cut_list_app/database/iso_scan_dao.dart';
 import 'package:cut_list_app/database/project_dao.dart';
 import 'package:cut_list_app/database/segment_dao.dart';
 import 'package:cut_list_app/services/iso_scanner_ai.dart';
+import 'package:cut_list_app/services/cut_list_csv.dart';
 import 'package:cut_list_app/services/scan_to_project.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -69,6 +70,30 @@ AiScanResult mixedLine({bool reverse = false, bool separate = false}) {
   ];
   return conflictSheet(title: 'CW-21')
       .copyWith(segments: reverse ? runs.reversed.toList() : runs);
+}
+
+AiScanResult headerFromBom({bool missingWall = false}) {
+  final base = conflictSheet();
+  return AiScanResult(
+    sizeNotation: 'DN',
+    titleBlock: AiTitleBlock(lineNumber: 'DN100-S-04'),
+    segments: base.segments,
+    components: base.components,
+    billOfMaterials: [
+      AiBomItem(
+          item: '1',
+          description: 'PIPE',
+          size: 'DN100',
+          schedule: '40',
+          material: 'A106'),
+      AiBomItem(
+          item: '2',
+          description: 'PIPE',
+          size: 'DN50',
+          schedule: missingWall ? null : '80',
+          material: 'A312 TP316L'),
+    ],
+  );
 }
 
 void main() {
@@ -278,6 +303,29 @@ void main() {
       expect(saved.map((s) => s.cutMm), unorderedEquals([348, 896, 448]));
       expect(saved.map((s) => s.diameterMm), everyElement(114.3));
       expect(saved.map((s) => s.wallThicknessMm), everyElement(6.02));
+      expect(project.diameterMm, 114.3);
+      expect(project.currentDiameterMm, 114.3);
+      expect(project.wallThicknessMm, 6.02);
+      for (final en in [true, false]) {
+        final csv = buildCutListCsv(
+            projectName: row.id,
+            materialGroup: project.materialGroup,
+            stockLengthMm: project.stockLengthMm,
+            sawKerfMm: project.sawKerfMm,
+            english: en,
+            segments: saved,
+            identity: project.identity);
+        final data = csv
+            .trim()
+            .split('\n')
+            .where((line) => !line.startsWith('#'))
+            .skip(1)
+            .map((line) => line.split(';'));
+        expect(data.map((r) => double.parse(r[4])), everyElement(114.3));
+        expect(data.map((r) => double.parse(r[5])), everyElement(6.02));
+        expect(data.map((r) => double.parse(r[8])),
+            unorderedEquals([348, 896, 448]));
+      }
     });
     await settleStorage(t);
   });
@@ -306,6 +354,74 @@ void main() {
     expect(find.textContaining('Redukcja'), findsWidgets);
     await settleStorage(t);
   });
+  for (final mode in [
+    'auto',
+    'two zones',
+    'manual',
+    'no schedule',
+    'material'
+  ]) {
+    testWidgets('shared size project defaults and undo — $mode', (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(1000, 3400);
+      addTearDown(t.view.reset);
+      final row = IsoScanRecord(
+          id: 'QA-choose-$mode', envelopeJson: '{}', createdAt: 5752);
+      final scan = mode == 'two zones'
+          ? conflictSheet(extra: true)
+          : headerFromBom(missingWall: mode == 'no schedule');
+      await t.runAsync(() => IsoScanDao().insert(row));
+      Future<void> reopen() => openDraft(t, row, scan: scan);
+      final od = find.widgetWithText(TextField, 'Średnica OD (mm)');
+      final wall = find.widgetWithText(TextField, 'Ścianka (mm)');
+      String value(Finder f) => t.widget<TextField>(f).controller!.text;
+      bool selected(String name) =>
+          t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, name)).selected;
+      await reopen();
+      expect(value(od), '114.3');
+      expect(value(wall), '6.02');
+      if (mode == 'manual') {
+        await t.enterText(wall, '5,7');
+        await settleStorage(t);
+        await reopen();
+      }
+      if (mode == 'material') {
+        await hit(t, find.text('CS — węglowa'));
+        await settleStorage(t);
+        await reopen();
+      }
+      await hit(t, keyOf('scan-size-span'));
+      final update = mode != 'manual' && mode != 'two zones';
+      expect(find.textContaining('domyślny rozmiar projektu'),
+          update ? findsOneWidget : findsNothing);
+      await hit(t, find.text('DN50'));
+      await settleStorage(t);
+      await reopen();
+      expect(value(od), update ? '60.3' : '114.3');
+      expect(
+          value(wall),
+          mode == 'manual'
+              ? '5,7'
+              : !update
+                  ? '6.02'
+                  : mode == 'no schedule'
+                      ? ''
+                      : '5.54');
+      expect(selected('SS — nierdzewna'), update && mode != 'material');
+      if (mode == 'no schedule') {
+        expect(find.text('wpisz wartość'), findsWidgets);
+      }
+      await hit(t, keyOf('scan-size-span'));
+      await hit(t, keyOf('scan-restore-dn'));
+      await settleStorage(t);
+      await reopen();
+      expect(value(od), '114.3');
+      expect(value(wall), mode == 'manual' ? '5,7' : '6.02');
+      expect(selected('CS — węglowa'), true);
+      expect(find.textContaining('CUT 1048.0'), findsNothing);
+      await settleStorage(t);
+    });
+  }
   testWidgets('a deliberate DN survives reopening and reaches the saved cut',
       (t) async {
     t.view.devicePixelRatio = 1;
@@ -339,6 +455,12 @@ void main() {
           (await ProjectDao().listAll()).singleWhere((p) => p.name == row.id);
       return (await SegmentDao().listForProject(project.id)).single;
     });
+    final p = await t.runAsync(() async =>
+        (await ProjectDao().listAll()).singleWhere((p) => p.name == row.id));
+    expect(p!.diameterMm, 60.3);
+    expect(p.currentDiameterMm, 60.3);
+    expect(p.wallThicknessMm, 3.91);
+    expect(p.lineNo, 'DN100-P-4');
     expect(saved!.wallThicknessMm, 3.91);
     expect(saved.diameterMm, 60.3);
     expect(saved.isoMm, 1200);

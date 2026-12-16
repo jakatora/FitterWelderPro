@@ -44,6 +44,11 @@ class ScanCutEdits {
   /// Old drafts stored prefilled values and manual entries identically.
   /// Only new drafts use pipe-only BOM rows scoped to the matching DN.
   final bool usesScopedPipeDefaults;
+
+  /// Only untouched suggestions can follow a shared DN correction. A draft
+  /// predating these flags may contain measurements, so keep its values.
+  final bool automaticSize;
+  final bool automaticMaterial;
   final String? material;
   /// Only explicit overrides belong to this draft. Untouched fields should
   /// follow a later archive rename or the original title block.
@@ -57,6 +62,8 @@ class ScanCutEdits {
   const ScanCutEdits({
     required this.scan,
     this.usesScopedPipeDefaults = true,
+    this.automaticSize = false,
+    this.automaticMaterial = false,
     required this.diameter,
     required this.wall,
     required this.gap,
@@ -78,6 +85,8 @@ class ScanCutEdits {
     return jsonEncode({
       'version': 2,
       if (usesScopedPipeDefaults) 'pipeBasis': 1,
+      if (automaticSize) 'automaticSize': true,
+      if (automaticMaterial) 'automaticMaterial': true,
       if (identification.isNotEmpty) 'identification': identification,
       'pipe': [diameter, wall, gap, material],
       'segments': {
@@ -175,6 +184,8 @@ class ScanCutEdits {
         scan: original.copyWith(segments: segments, components: components),
         identification: identification,
         usesScopedPipeDefaults: m['pipeBasis'] == 1,
+        automaticSize: m['pipeBasis'] == 1 && m['automaticSize'] == true,
+        automaticMaterial: m['pipeBasis'] == 1 && m['automaticMaterial'] == true,
         diameter: pipe[0] as String,
         wall: pipe[1] as String,
         gap: pipe[2] as String,

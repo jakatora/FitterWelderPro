@@ -3746,6 +3746,15 @@ bool _isClass150(String? pipeClass) {
   return (text: text, group: _materialGroup(text));
 }
 
+/// Defaults for a fitter-selected diameter on a single continuous run.
+/// Match its pipe rows again. A wall from another size is not a fallback.
+ScanProjectDraft scanDefaultsForDn(AiScanResult scan, int dn) {
+  final diameter = _rowForDn(dn)?.od;
+  if (diameter == null) throw ArgumentError.value(dn, 'dn');
+  return _inferProject(scan, _PipeTable(scan),
+      callerDiameterMm: diameter, callerWallThicknessMm: null);
+}
+
 ScanProjectDraft _inferProject(
   AiScanResult scan, _PipeTable pipes, {
   required double? callerDiameterMm,
