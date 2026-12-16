@@ -174,7 +174,10 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
     final mark = section.info.flowMark!;
     final a = Offset(section.x1, section.y1);
     final b = Offset(section.x2, section.y2);
-    return mark.evidence ?? Rect.fromCircle(center: mark.position(a,b), radius: 7);
+    final box = mark.reviewBox(a, b);
+    final sheet = Rect.fromLTWH(0, 0,
+        widget.drawing.width.toDouble(), widget.drawing.height.toDouble());
+    return box.overlaps(sheet) ? box.intersect(sheet) : box;
   }
 
   void _zoomArrow(PipeTrace section, int index) {
@@ -202,6 +205,9 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
             ? null
             : PidArrowReview(
                 original: section.info.flowMark!,
+                atEdge: section.info.flowMark!.touchesEdge(
+                    Offset(section.x1, section.y1), Offset(section.x2, section.y2),
+                    widget.drawing.width, widget.drawing.height),
                 delta: _arrowDelta(section),
                 save: (mark) async {
                   final saved = await save(section, mark);

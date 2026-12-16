@@ -90,6 +90,7 @@ void main() {
       await PidStore.refreshXml(revision(true), 2, owner,
           registeredPhoto: registered);
       final after = (await PidStore.get(id, owner))!.drawing.traces;
+      expect((await PidStore.get(id, owner))!.retainedArrows, 0);
       expect(after.map((p) => p.info.dn), ['40', '40', '40']);
       expect(after.map((p) => p.info.flowMark!.source), [
         PidFlowSource.user,
@@ -101,7 +102,9 @@ void main() {
       await PidStore.refreshXml(revision(true, offset: 5), 3, owner,
           registeredPhoto: registered);
       expect(await PidStore.xmlRevision(id, owner), registered ? 3 : 2);
-      final shifted = (await PidStore.get(id, owner))!.drawing.traces;
+      final retained = (await PidStore.get(id, owner))!;
+      expect(retained.retainedArrows, 2);
+      final shifted = retained.drawing.traces;
       for (final i in [0, 1]) {
         expect(
             PidStore.photoAnchor(shifted[i]), PidStore.photoAnchor(after[i]));

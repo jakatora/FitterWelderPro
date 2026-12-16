@@ -69,7 +69,11 @@ typedef PidCoverage = ({int unplaced, int artworkSkipped});
 
 class PidProject {
   PidProject(this.id, this.name, this.drawing, this.notes, this.origin,
-      [this.industry = PidIndustry.general, this.coverage]);
+      [this.industry = PidIndustry.general, this.coverage, this.retainedAnchors = const []]);
+  /// Ordered pipe coordinates for protected marks the new DEXPI reading
+  /// could not match. Kept in this owner's drawing database only.
+  final List<String> retainedAnchors;
+  int get retainedArrows => retainedAnchors.length;
   final PidCoverage? coverage;
   final PidIndustry industry;
   final String id, name, origin;
@@ -118,6 +122,13 @@ class PidStore {
           'CREATE TABLE IF NOT EXISTS source_regions(drawing TEXT NOT NULL, region TEXT NOT NULL, PRIMARY KEY(drawing,region))');
       await db.execute(
           'CREATE TABLE IF NOT EXISTS xml_import_versions(drawing TEXT PRIMARY KEY,revision INTEGER NOT NULL)');
+      await db.transaction((tx) async {
+        final fields = await tx.rawQuery('PRAGMA table_info(xml_import_versions)');
+        if (!fields.any((f) => f['name'] == 'retainedAnchors')) {
+          await tx.execute('ALTER TABLE xml_import_versions '
+              'ADD COLUMN retainedAnchors TEXT');
+        }
+      });
       await db.execute('CREATE TABLE IF NOT EXISTS xml_register_files('
           'id TEXT PRIMARY KEY,name TEXT NOT NULL,document BLOB NOT NULL,updated INTEGER NOT NULL)');
       await db.execute(
@@ -215,10 +226,14 @@ class PidStore {
           .cast<Map>()
           .map(PipeTrace.read)
           .toList();
-      final byLocation = <(String, String), PipeTrace>{
-        for (final p in source.drawing.traces)
-          if (p.info.drawingReference case final ref?) (ref.id, photoAnchor(p)): p
-      };
+      final byLocation = <(String, String), PipeTrace?>{};
+      for (final p in source.drawing.traces) {
+        final ref = p.info.drawingReference;
+        if (ref == null) continue;
+        final key = (ref.id, photoAnchor(p));
+        // Two objects at the same anchor do not identify a unique pipe.
+        byLocation[key] = byLocation.containsKey(key) ? null : p;
+      }
       // A catalogue update may refine the two display points of a tank. For
       // standalone XML its unique object ID survives that change. A pipe ID
       // can be shared by many strokes, so those still require an exact anchor.
@@ -241,13 +256,18 @@ class PidStore {
       // A standalone update replaces the whole background. Keep the saved sheet
       // if an arrow would be superimposed on a moved or reclassified stroke.
       // Registered photos retain their own background and can update other rows.
-      if (!registeredPhoto) {
-        for (final p in old.where(verifiedArrow)) {
-          final ref = p.info.drawingReference;
-          if (ref != null && byLocation[(ref.id, photoAnchor(p))]?.info.kind != PidKind.pipe) {
-            return;
-          }
-        }
+      final retained = old.where(verifiedArrow).where((p) {
+        final ref = p.info.drawingReference;
+        if (ref == null) return !registeredPhoto;
+        return byLocation[(ref.id, photoAnchor(p))]?.info.kind != PidKind.pipe;
+      }).map(retainedKey).toList();
+      if (retained.isNotEmpty && !registeredPhoto) {
+        owner.requireCurrent();
+        await tx.insert('xml_import_versions', {
+          'drawing': id, 'revision': previousRevision, 'retainedAnchors': jsonEncode(retained),
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+        owner.requireCurrent();
+        return;
       }
       final attachments = await tx.query('detail_photos',
           columns: ['anchor'], where: 'drawing=?', whereArgs: [id]);
@@ -290,8 +310,10 @@ class PidStore {
         owner.requireCurrent();
         await tx.update('drawings', {'parts':jsonEncode(next.map((p) => p.toJson()).toList())},
             where:'id=?', whereArgs:[id]);
-        await tx.insert('xml_import_versions', {'drawing':id,'revision':revision},
-            conflictAlgorithm: ConflictAlgorithm.replace);
+        await tx.insert('xml_import_versions', {
+          'drawing': id, 'revision': revision, 'retainedAnchors': jsonEncode(retained),
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+        owner.requireCurrent();
         return;
       }
       // Revision 2 first imports independently placed child sections. Earlier
@@ -399,6 +421,9 @@ class PidStore {
 
   // A close-up belongs to a location on this sheet, so correcting the
   // tag or identifying a previously unknown part keeps the photo attached.
+  static String retainedKey(PipeTrace line) =>
+      jsonEncode([line.info.drawingReference?.id, photoAnchor(line)]);
+
   static String photoAnchor(PipeTrace line) => jsonEncode([line.x1, line.y1, line.x2, line.y2]);
   // Coordinate anchors are JSON arrays. A legend belongs to its sheet as a whole.
   static const _legendAnchor = 'sheet-legend';
@@ -831,7 +856,9 @@ class PidStore {
       });
     }
     final rows = await database.rawQuery(
-        'SELECT drawings.*, c.unplaced, c.artworkSkipped FROM drawings LEFT JOIN xml_coverage AS c ON c.drawing=drawings.id WHERE drawings.id=?',
+        'SELECT drawings.*, c.unplaced, c.artworkSkipped, v.retainedAnchors '
+        'FROM drawings LEFT JOIN xml_coverage AS c ON c.drawing=drawings.id '
+        'LEFT JOIN xml_import_versions AS v ON v.drawing=drawings.id WHERE drawings.id=?',
         [id]);
     if (rows.isEmpty) return null;
     final r = rows.first;
@@ -939,7 +966,9 @@ class PidStore {
         PidIndustry.values.byName(r['industry'] as String),
         r['unplaced'] == null
             ? null
-            : (unplaced: r['unplaced'] as int, artworkSkipped: r['artworkSkipped'] as int));
+            : (unplaced: r['unplaced'] as int, artworkSkipped: r['artworkSkipped'] as int),
+        r['retainedAnchors'] == null ? const [] :
+            (jsonDecode(r['retainedAnchors'] as String) as List).cast<String>());
   }
 }
 

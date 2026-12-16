@@ -63,23 +63,48 @@ class _PidPartLocationState extends State<PidPartLocation> {
               final viewport = Size(bounds.maxWidth, math.max(1.0, bounds.maxHeight - controls));
               final fit = applyBoxFit(BoxFit.contain, const Size(4, 3),
                   widget.turns.isOdd ? viewport.flipped : viewport).destination;
-              final sheet = drawingRect(fit, widget.drawing);
+              // Allow all four corners of a cropped arrow's frame to stay
+              // visible on both the full sheet and the initial close-up.
+              final original = drawingRect(fit, widget.drawing);
+              final unit = original.width / widget.drawing.width;
+              final region = widget.region;
+              final extent = Size(widget.drawing.width.toDouble(), widget.drawing.height.toDouble());
+              final focus = widget.area && widget.minVisibleSpan > 0;
+              final edge = focus && (region.left * unit < 14 || region.top * unit < 14 ||
+                  (extent.width - region.right) * unit < 14 ||
+                  (extent.height - region.bottom) * unit < 14);
+              final gutter = edge ? math.min(18.0, fit.shortestSide * .095) : 0.0;
+              final content = (Offset.zero & fit).deflate(gutter);
+              final sheet = edge
+                  ? drawingRect(content.size, widget.drawing).shift(content.topLeft)
+                  : original;
               final toScreen = sheet.width / widget.drawing.width;
-              final rect = Rect.fromLTRB(
-                  widget.region.left * toScreen + sheet.left,
-                  widget.region.top * toScreen + sheet.top,
-                  widget.region.right * toScreen + sheet.left,
-                  widget.region.bottom * toScreen + sheet.top);
+              final requested = Rect.fromLTRB(
+                  region.left * toScreen + sheet.left,
+                  region.top * toScreen + sheet.top,
+                  region.right * toScreen + sheet.left,
+                  region.bottom * toScreen + sheet.top);
+              final rect = focus && requested.overlaps(sheet)
+                  ? requested.intersect(sheet)
+                  : requested;
               void zoomToRegion() {
-                final span = math.max(1.0, widget.minVisibleSpan * toScreen);
+                final span = math.max(1.0,
+                    widget.minVisibleSpan * toScreen * (edge ? 1.5 : 1));
                 final scale = math
                     .min(fit.width / math.max(span, rect.width / .52),
                         fit.height / math.max(span, rect.height / .52))
                     .clamp(1.0, 12.0);
-                final x =
-                    (fit.width / 2 - rect.center.dx * scale).clamp(fit.width * (1 - scale), 0.0);
-                final y =
-                    (fit.height / 2 - rect.center.dy * scale).clamp(fit.height * (1 - scale), 0.0);
+                // Clamp against actual image pixels (including letterboxing).
+                // If almost the entire sheet fits, keep that axis centered.
+                double pan(double centre, double length, double start, double end) {
+                  final lo = length - gutter - end * scale;
+                  final hi = gutter - start * scale;
+                  return lo >= hi ? length * (1 - scale) / 2
+                      : (length / 2 - centre * scale).clamp(lo, hi);
+                }
+                final limits = edge ? sheet : content;
+                final x = pan(rect.center.dx, fit.width, limits.left, limits.right);
+                final y = pan(rect.center.dy, fit.height, limits.top, limits.bottom);
                 transform.value = Matrix4.identity()
                   ..translateByDouble(x, y, 0, 1)
                   ..scaleByDouble(scale, scale, scale, 1);
@@ -110,11 +135,14 @@ class _PidPartLocationState extends State<PidPartLocation> {
                                     transformationController: transform,
                                     maxScale: 12,
                                     child: Stack(fit: StackFit.expand, children: [
-                                      pidPhotoContrast(
-                                          Image.memory(widget.drawing.displayImage,
-                                              fit: BoxFit.contain,
-                                              filterQuality: FilterQuality.high),
-                                          contrast),
+                                      Positioned.fromRect(
+                                        rect: edge ? sheet : Offset.zero & fit,
+                                        child: pidPhotoContrast(
+                                            Image.memory(widget.drawing.displayImage,
+                                                fit: BoxFit.contain,
+                                                filterQuality: FilterQuality.high),
+                                            contrast),
+                                      ),
                                       IgnorePointer(
                                           child: ValueListenableBuilder<Matrix4>(
                                               valueListenable: transform,

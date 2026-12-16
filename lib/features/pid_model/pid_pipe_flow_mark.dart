@@ -30,6 +30,17 @@ class PidPipeFlowMark {
       (false,false)=>pl?'w lewo i w górę':'up and left',
     };
   }
+  /// The evidence can extend beyond the photo. Never change the stored
+  /// location or fraction to fit the visible part of a cropped tip.
+  Rect reviewBox(Offset a, Offset b) =>
+      evidence ?? Rect.fromCircle(center: position(a, b), radius: 7);
+
+  bool touchesEdge(Offset a, Offset b, int width, int height) {
+    final box = reviewBox(a, b);
+    return box.left <= 0 || box.top <= 0 ||
+        box.right >= width || box.bottom >= height;
+  }
+
   Rect sourceArea(Offset a,Offset b) {
     final mark=evidence??Rect.fromCircle(center:position(a,b),radius:6);
     return mark.inflate(math.max(8,mark.longestSide*.50));

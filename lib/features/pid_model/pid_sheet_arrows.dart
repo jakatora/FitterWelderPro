@@ -28,10 +28,9 @@ class PidSheetArrows extends StatelessWidget {
     }
     final sheet = Rect.fromLTWH(
         0, 0, drawing.width.toDouble(), drawing.height.toDouble());
-    final centre = mark.position(Offset(p.x1, p.y1), Offset(p.x2, p.y2));
-    final box = mark.evidence ?? Rect.fromCircle(center: centre, radius: 7);
+    final box = mark.reviewBox(Offset(p.x1, p.y1), Offset(p.x2, p.y2));
     if (!box.isFinite || box.isEmpty || !sheet.overlaps(box)) return null;
-    return box;
+    return box.intersect(sheet);
   }
 
   static String _line(PidInfo info) =>

@@ -1,5 +1,9 @@
 import 'package:image/image.dart' as img;
 import 'dart:convert';
+import 'package:cut_list_app/features/pid_model/pid_info.dart';
+import 'package:cut_list_app/features/pid_model/pid_mesh.dart';
+import 'package:cut_list_app/features/pid_model/pid_photo_path_view.dart';
+import 'package:cut_list_app/features/pid_model/pid_engineering_data.dart';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:cut_list_app/features/pid_model/pid_reader.dart';
@@ -62,6 +66,58 @@ PidDrawing severalLines() {
   return PidDrawing(1080, 810, img.encodePng(pic), parts.reversed.toList());
 }
 
+PidDrawing cornerArrow({bool moved = false, bool pair = false}) {
+  final pic = img.Image(width: 800, height: 600);
+  img.fill(pic, color: img.ColorRgb8(246, 246, 242));
+  final ink = img.ColorRgb8(37, 54, 67);
+  final y = moved ? 100 : 6;
+  void line(int x, int h, int u, int v) =>
+      img.drawLine(pic, x1: x, y1: h, x2: u, y2: v, color: ink, thickness: 3);
+  line(0, y, 415, y);
+  line(0, y - 5, 6, y);
+  line(0, y + 5, 6, y);
+  line(0, y + 40, 415, y + 40);
+  img.drawString(pic, 'CW  DN 32',
+      font: img.arial14, x: 28, y: y + 4, color: ink);
+  final mark = PidPipeFlowMark(6 / 415, false, PidFlowSource.unreadable,
+      evidence: Rect.fromLTWH(-10, y - 16.0, 32, 32));
+  final p = section(0,
+      route: 'B-20',
+      dn: '32',
+      fluid: 'CW',
+      flow: mark,
+      source: PidSource.engineering);
+  final info = PidInfo.read({
+    ...p.info.toJson(),
+    'drawingReference': PidDrawingReference('test.xml', 'pipe', 'Pipe').json(),
+  });
+  final parts = [PipeTrace(0, y.toDouble(), 415, y.toDouble(), p.ink, info)];
+  if (pair) {
+    final row = 600 - y;
+    line(390, row, 799, row);
+    line(787, row - 5, 794, row);
+    line(787, row + 5, 794, row);
+    img.drawString(pic, 'DN 50',
+        font: img.arial14, x: 710, y: row - 24, color: ink);
+    parts.add(PipeTrace(
+        390,
+        row.toDouble(),
+        799,
+        row.toDouble(),
+        p.ink,
+        PidInfo.read({
+          ...info.toJson(),
+          'dn': '50',
+          'drawingReference':
+              PidDrawingReference('test.xml', 'other', 'Pipe').json(),
+          'flowMark': PidPipeFlowMark(404 / 409, true, PidFlowSource.user,
+                  evidence: Rect.fromLTWH(778, row - 16.0, 32, 32))
+              .json(),
+        })));
+  }
+  return PidDrawing(800, 600, img.encodePng(pic), parts);
+}
+
 Future<void> tap(WidgetTester t, Finder f) async {
   expect(f, findsOneWidget);
   await Scrollable.ensureVisible(t.element(f), alignment: .5);
@@ -110,6 +166,183 @@ void main() {
   });
 
   final sheet = severalLines();
+
+  testWidgets(
+      'near a corner show the visible crop and keep the original mark on save',
+      (t) async {
+    final owner = await LocalRecordOwner.capture();
+    final drawing = cornerArrow();
+    final original = drawing.traces.single;
+    expect(PidSheetArrows.region(original, drawing),
+        const Rect.fromLTRB(0, 0, 22, 22));
+    const id = 'edge-test';
+    await PidStore.put(PidProject(id, id, drawing, [], 'photo'), owner);
+    final log = PidWorkLog(id, owner);
+    await log.write(PidWorkLog.partKey(original), 'B-20', PidWorkState.started,
+        'private memo',
+        expected: null);
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.en),
+        child: const MaterialApp(home: PidModelPage())));
+    await t.pumpAndSettle();
+    await tap(t, find.text(id));
+    await tap(t, k('pid-sheet-arrows'));
+    await tap(t, k('pid-arrow-row-0'));
+    expect(k('pid-flow-edge'), findsOneWidget);
+    final viewer = k('location-view');
+    final image = find.descendant(of: viewer, matching: find.byType(Image));
+    void checkCorner() {
+      final p = t.getTopLeft(image) - t.getTopLeft(viewer);
+      expect(p.dx, inInclusiveRange(12, 24));
+      expect(p.dy, inInclusiveRange(12, 24));
+    }
+
+    checkCorner();
+    await tap(t, find.text('Full sheet'));
+    checkCorner();
+    await tap(t, find.text('Zoom to area'));
+    checkCorner();
+    await tap(t, k('pid-flow-unreadable'));
+    await tap(t, k('pid-flow-commit'));
+    expect(find.byType(PidPartLocation), findsNothing);
+    final reopened = (await PidStore.get(id, owner))!.drawing;
+    expect(reopened.preview, drawing.preview);
+    expect(reopened.traces.single.info.flowMark!.json(),
+        original.info.flowMark!.json());
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    await tap(t, k('pid-work-list'));
+    await tap(t, k('pid-work-export'));
+    await tap(t, find.text('Select all'));
+    await tap(t, k('pid-export-next'));
+    final file = File('${folder.path}/edge.csv');
+    FilePicker.platform = _Picker()..answer = () async => file.path;
+    await t.runAsync(() async {
+      await t.tap(k('pid-export-next'));
+    });
+    for (var i = 0; i < 60 && !file.existsSync(); i++) {
+      await t.runAsync(
+          () async => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pump(const Duration(milliseconds: 50));
+    }
+    await t.pumpAndSettle();
+    final csv = file.readAsStringSync();
+    expect(csv, contains('Direction unknown'));
+    expect(csv, contains('CW'));
+    expect(csv, contains('25.9%'));
+    expect(csv, contains('1.0%'));
+    expect(csv, isNot(contains('private memo')));
+    expect(csv, isNot(contains('user entry')));
+  });
+
+  testWidgets('a pipe path retains a cropped corner in all four orientations',
+      (t) async {
+    final drawing = cornerArrow();
+    final stroke = drawing.traces.single;
+    for (final turns in [0, 1, 2, 3]) {
+      PidPipeFlowMark? saved;
+      await t.pumpWidget(AppLanguageScope(
+          controller: AppLanguageController(AppLanguage.en),
+          child: MaterialApp(
+              home: PidPhotoPathView(
+                  key: ValueKey(turns),
+                  initial: stroke,
+                  drawing: drawing,
+                  parts: drawing.traces,
+                  industry: PidIndustry.general,
+                  radius: 1,
+                  bores: PidBoreScale.schematic,
+                  turns: turns,
+                  allowModel: false,
+                  saveArrow: (_, mark) async {
+                    saved = mark;
+                    return true;
+                  }))));
+      await t.pumpAndSettle();
+      await tap(t, k('photo-path-unreadable-0'));
+      expect(k('pid-flow-edge'), findsOneWidget);
+      final viewer = k('location-view');
+      final frame = t.getRect(viewer);
+      final image = t.renderObject<RenderBox>(
+          find.descendant(of: viewer, matching: find.byType(Image)));
+      final at = image.localToGlobal(Offset.zero);
+      final corner = [
+        frame.topLeft,
+        frame.topRight,
+        frame.bottomRight,
+        frame.bottomLeft
+      ][turns];
+      expect((at.dx - corner.dx).abs(), closeTo(18, 0.1));
+      expect((at.dy - corner.dy).abs(), closeTo(18, 0.1));
+      await tap(t, k('pid-flow-forward'));
+      expect(find.text('Save · ${['right', 'down', 'left', 'up'][turns]}'),
+          findsOneWidget);
+      await tap(t, k('pid-flow-commit'));
+      expect(saved!.source, PidFlowSource.user);
+      expect(saved!.forward, isTrue);
+      expect(saved!.fraction, 6 / 415);
+      expect(saved!.evidence, const Rect.fromLTRB(-10, -10, 22, 22));
+    }
+  });
+
+  for (final photo in [false, true]) {
+    testWidgets(
+        'a moved XML pipe explains why the previous arrow is retained, photo=$photo',
+        (t) async {
+      final owner = await LocalRecordOwner.capture();
+      final id = photo ? 'qa-dexpi-photo' : 'qa-xml';
+      PidProject revision(bool moved) => PidProject(
+          id,
+          id,
+          cornerArrow(moved: moved, pair: photo),
+          [],
+          photo ? 'photo' : 'dexpi',
+          PidIndustry.general,
+          (unplaced: 0, artworkSkipped: 0));
+      await PidStore.put(revision(false), owner, xmlRevision: 1);
+      await PidStore.refreshXml(revision(true), 2, owner,
+          registeredPhoto: photo);
+      await t.pumpWidget(AppLanguageScope(
+          controller: AppLanguageController(AppLanguage.pl),
+          child: const MaterialApp(home: PidModelPage())));
+      await t.pumpAndSettle();
+      await tap(t, find.text(id));
+      expect(k('pid-xml-retained'), findsOneWidget);
+      expect(
+          find.textContaining(
+              photo ? 'Zachowano oznaczenia' : 'Poprzednia wersja arkusza'),
+          findsOneWidget);
+      await tap(t, k('pid-xml-show-retained'));
+      final location = t.widget<PidPartLocation>(find.byType(PidPartLocation));
+      expect(location.region.center, const Offset(11, 11));
+      expect(location.drawing.traces.first.y1, 6);
+      if (photo) {
+        await tap(t, find.byTooltip('Następna strzałka'));
+        expect(
+            t
+                .widget<PidPartLocation>(find.byType(PidPartLocation))
+                .region
+                .center,
+            const Offset(789, 589));
+        expect(find.text('2 / 2'), findsOneWidget);
+        await tap(t, find.byTooltip('Poprzednia strzałka'));
+        expect(find.text('1 / 2'), findsOneWidget);
+      }
+      expect(k('pid-flow-commit'), findsNothing);
+      await tap(t, find.byType(CloseButton).last);
+      expect((await PidStore.get(id, owner))!.drawing.traces.first.y1, 6);
+      await PidStore.refreshXml(revision(false), 3, owner,
+          registeredPhoto: photo);
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pumpAndSettle();
+      await t.pumpWidget(AppLanguageScope(
+          controller: AppLanguageController(AppLanguage.pl),
+          child: const MaterialApp(home: PidModelPage())));
+      await t.pumpAndSettle();
+      await tap(t, find.text(id));
+      expect(k('pid-xml-retained'), findsNothing);
+    });
+  }
 
   testWidgets(
       'sorted by visible position on every rotation, no inferred arrow on a bare line',

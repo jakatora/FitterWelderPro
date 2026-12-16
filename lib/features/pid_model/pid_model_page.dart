@@ -222,6 +222,94 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     if (mounted && project == p) setState(() {});
   }
 
+  void _locateRetained(PidProject p) {
+    if (!widget.session.isCurrent || project != p) return;
+    final sheet = Rect.fromLTWH(0, 0, p.drawing.width.toDouble(), p.drawing.height.toDouble());
+    final keys = p.retainedAnchors.toSet();
+    final areas = <Rect>[];
+    for (final section in traces) {
+      final mark = section.info.flowMark;
+      if (mark == null || !keys.contains(PidStore.retainedKey(section))) continue;
+      final box = mark.reviewBox(Offset(section.x1, section.y1), Offset(section.x2, section.y2));
+      if (box.isFinite && !box.isEmpty && box.overlaps(sheet)) {
+        areas.add(box.intersect(sheet));
+      }
+    }
+    if (areas.isEmpty) {
+      notify(tr('Nie znaleziono oznaczenia na tym arkuszu.',
+          'Could not locate the mark on this sheet.'));
+      return;
+    }
+    var i = 0;
+    _showProjectDialog<void>(context: context, builder: (_) =>
+        StatefulBuilder(builder: (_, update) => PidPartLocation(
+          key: ValueKey(i),
+          drawing: p.drawing,
+          turns: turns,
+          region: areas[i].inflate(5),
+          title: tr('Zapisany arkusz', 'Saved sheet'),
+          zoomOnOpen: true,
+          minVisibleSpan: 72,
+          area: true,
+          footer: areas.length < 2 ? null : SafeArea(
+            top: false,
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              IconButton(
+                tooltip: tr('Poprzednia strzałka', 'Previous arrow'),
+                onPressed: i == 0 ? null : () => update(() => i--),
+                icon: const Icon(Icons.chevron_left)),
+              Flexible(child: Text('${i+1} / ${areas.length}')),
+              IconButton(
+                tooltip: tr('Następna strzałka', 'Next arrow'),
+                onPressed: i+1 == areas.length ? null : () => update(() => i++),
+                icon: const Icon(Icons.chevron_right)),
+            ]),
+          ),
+        )));
+  }
+
+  Widget _retainedDirections(PidProject p) {
+    final theme = Theme.of(context);
+    final count = p.retainedArrows;
+    final standalone = p.origin == 'dexpi';
+    return Container(
+      key: const Key('pid-xml-retained'),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        color: theme.colorScheme.tertiaryContainer,
+      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(Icons.warning_amber_rounded,
+            color: theme.colorScheme.onTertiaryContainer),
+        const SizedBox(width: 10),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text.rich(TextSpan(children: [
+          TextSpan(
+            text: standalone
+                ? tr('Poprzednia wersja arkusza', 'Previous sheet version')
+                : tr('Zachowano oznaczenia na zdjęciu', 'Photo markings retained'),
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          TextSpan(text: tr(
+              '\nStrzałki bez dopasowania w DEXPI · $count. Sprawdź przebieg rur w oryginale.',
+              '\nArrows without a matching pipe in DEXPI · $count. Check the original drawing.')),
+        ]), style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.onTertiaryContainer)),
+          const SizedBox(height: 4),
+          TextButton.icon(
+            key: const Key('pid-xml-show-retained'),
+            style: TextButton.styleFrom(foregroundColor: theme.colorScheme.onTertiaryContainer),
+            onPressed: busy ? null : () => _locateRetained(p),
+            icon: const Icon(Icons.zoom_in),
+            label: Text(tr('Pokaż na arkuszu', 'Show on sheet')),
+          ),
+        ])),
+      ]),
+    );
+  }
+
   Future<void> reopen(String id) async {
     final session = widget.session;
     setState(() { busy = true; error = ''; });
@@ -1296,7 +1384,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
       if (!mounted || project != current || !owner.isCurrent) return;
       setState(() {
         project = PidProject(current.id, current.name, current.drawing, current.notes,
-            current.origin, next, current.coverage);
+            current.origin, next, current.coverage, current.retainedAnchors);
         mesh = PipeMesh(traces, industry: next);
       });
     } catch (_) {
@@ -1658,6 +1746,9 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
             zoomOnOpen: true, area: true, minVisibleSpan: 72,
             footer: PidArrowReview(
               original: section.info.flowMark!, delta: delta,
+              atEdge: section.info.flowMark!.touchesEdge(
+                  Offset(section.x1, section.y1), Offset(section.x2, section.y2),
+                  image.width, image.height),
               save: (mark) async {
                 if (!dialog.mounted || !identical(snapshot, traces) ||
                     !identical(image, drawing) || !widget.session.isCurrent ||
@@ -3002,6 +3093,8 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                         upload
                                       ]),
                                   const SizedBox(height: 12),
+                                  if (project case final p? when p.retainedArrows > 0)
+                                    _retainedDirections(p),
                                   PidPhotoReader(key: ValueKey(('photo-reader',project?.id)),drawing:d,notes:project?.notes??const [],parts:traces,onPart:inspectPart,
                                       work:projectOwner == null || project == null ? null :
                                           PidWorkLog(project!.id, projectOwner!),

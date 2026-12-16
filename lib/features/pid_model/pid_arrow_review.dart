@@ -8,10 +8,12 @@ class PidArrowReview extends StatefulWidget {
   const PidArrowReview(
       {super.key,
       required this.original,
+      this.atEdge = false,
       required this.delta,
       required this.save});
   final PidPipeFlowMark original;
   final Offset delta;
+  final bool atEdge;
   final Future<bool> Function(PidPipeFlowMark) save;
 
   @override
@@ -102,8 +104,17 @@ class _PidArrowReviewState extends State<PidArrowReview> {
         child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Text(tr('Co widać na zdjęciu?', 'What does the photo show?'),
-                  style: theme.textTheme.titleSmall),
+              if (widget.atEdge)
+                Text(
+                  tr('Przy brzegu zdjęcia. Nie widać grotu? Wybierz „Nieczytelna”.',
+                      'At the photo edge. Can’t see the tip? Choose “Unreadable”.'),
+                  key: const Key('pid-flow-edge'),
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.titleSmall,
+                )
+              else
+                Text(tr('Co widać na zdjęciu?', 'What does the photo show?'),
+                    style: theme.textTheme.titleSmall),
               const SizedBox(height: 4),
               Wrap(spacing: 8, alignment: WrapAlignment.center, children: [
                 for (final item in _Choice.values) option(item),
