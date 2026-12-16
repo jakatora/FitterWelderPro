@@ -316,15 +316,15 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
     });
   }
 
-  void frameRegion(Rect region, {double minimumZoom = 1}) {
+  void frameRegion(Rect region, {double minimumZoom = 1, double marginFactor = 2.5}) {
     final viewSize = viewerKey.currentContext?.size;
     if (viewSize == null || viewSize.isEmpty) return;
     final page = drawingRect(viewSize, widget.drawing);
     final scale = page.width / widget.drawing.width;
     final centre = page.topLeft + region.center * scale;
     final zoom = math.min(
-      viewSize.width / math.max(1, region.width * scale * 2.5),
-      viewSize.height / math.max(1, region.height * scale * 2.5),
+      viewSize.width / math.max(1, region.width * scale * marginFactor),
+      viewSize.height / math.max(1, region.height * scale * marginFactor),
     ).clamp(minimumZoom, math.max(7.0, minimumZoom)).toDouble();
     _centerView(viewSize, centre, zoom);
   }
@@ -388,6 +388,13 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
       final session = LocalRecordSession.capture();
       final linesOnly = marks.every((m) =>
           m.note == null && m.part != null && _isLine(m.part!));
+      // A printed mark can also be a symbol misread as letters. Show the
+      // original pixels once and keep both choices available independently.
+      final mixed = marks.any((m) => m.part != null) &&
+          marks.any((m) => m.part == null && m.note != null);
+      final choices = mixed
+          ? [...marks.where((m) => m.part != null), ...marks.where((m) => m.part == null)]
+          : marks;
       final chosen = await showOwnerBoundBottomSheet<PhotoMark>(
         context: context,
         isScrollControlled: true,
@@ -402,7 +409,9 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                     : ctx.tr(pl: 'Który element chcesz sprawdzić?', en: 'Which item do you want to inspect?'),
                     style: Theme.of(ctx).textTheme.titleLarge),
               ),
-              for (final mark in marks)
+              if (mixed)
+                _OverlapSource(drawing: drawing, marks: marks, point: point),
+              for (final mark in choices)
                 _MarkChoice(mark: mark, polish: pl, guide: guide),
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
@@ -420,7 +429,15 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
       final currentZoom = transform.value.getMaxScaleOnAxis();
       final area = Rect.fromCenter(center: point,
           width: drawing.width * .16, height: drawing.height * .16);
-      frameRegion(area, minimumZoom: math.max(2.5, currentZoom));
+      final part = chosen.part;
+      final evidence = part?.info.evidence;
+      if (part != null && !_isLine(part) && evidence != null &&
+          !evidence.isEmpty && evidence.contains(point)) {
+        // A tap near one end of an assembly should still show both connections.
+        frameRegion(evidence, marginFactor: 1.22);
+      } else {
+        frameRegion(area, minimumZoom: math.max(2.5, currentZoom));
+      }
       selected = chosen;
     }
     setState(() {
@@ -776,6 +793,61 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
 }
 
 
+class _OverlapSource extends StatelessWidget {
+  const _OverlapSource({required this.drawing, required this.marks, required this.point});
+  final PidDrawing drawing;
+  final List<PhotoMark> marks;
+  final Offset point;
+
+  @override
+  Widget build(BuildContext context) {
+    final width = drawing.width.toDouble(), height = drawing.height.toDouble();
+    if (width <= 0 || height <= 0) return const SizedBox.shrink();
+    final page = Rect.fromLTWH(0, 0, width, height);
+    var region = Rect.fromCenter(center: point, width: width * .18, height: height * .08);
+    for (final mark in marks) {
+      final box = _workRegion(mark);
+      if (box.isFinite && box.contains(point)) region = region.expandToInclude(box);
+    }
+    region = region.intersect(page);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: AspectRatio(
+            aspectRatio: 3.2,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: LayoutBuilder(builder: (context, bounds) {
+                final w = bounds.maxWidth, h = bounds.maxHeight;
+                final scale = math.min(w / region.width, h / region.height) * .83;
+                // Keep the frame on the sheet at a page edge. Never mirror or
+                // rotate the photo, even if the OCR label was read sideways.
+                double offset(double size, double extent, double centre) =>
+                    extent <= size ? (size - extent) / 2 :
+                        (size / 2 - centre * scale).clamp(size - extent, 0.0).toDouble();
+                return Stack(key: const ValueKey('pid-overlap-source'), children: [
+                  Positioned(
+                    left: offset(w, width * scale, region.center.dx),
+                    top: offset(h, height * scale, region.center.dy),
+                    width: width * scale,
+                    height: height * scale,
+                    child: Image.memory(drawing.displayImage,
+                        fit: BoxFit.fill,
+                        semanticLabel: context.tr(pl: 'Zbliżenie z rysunku', en: 'Drawing close-up'),
+                        errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+                  ),
+                ]);
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _MarkChoice extends StatelessWidget {
   const _MarkChoice({required this.mark, required this.polish, required this.guide});
   final PhotoMark mark;
@@ -800,7 +872,9 @@ class _MarkChoice extends StatelessWidget {
         guideForMark(code ?? note?.text ?? '', guide)?.title(polish) ??
         info?.noun(polish) ??
         note?.caption(polish)?.split(RegExp(r'(?<=[.!?])\s+')).first ??
-        (polish ? 'Napis na rysunku' : 'Printed label');
+        (note != null && !note.pdfText
+            ? (polish ? 'Sprawdź odczyt tekstu' : 'Check text against drawing')
+            : (polish ? 'Napis na rysunku' : 'Printed label'));
     var icon = note != null ? Icons.text_fields : Icons.category_outlined;
     String? orientation;
     if (line) {

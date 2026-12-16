@@ -159,6 +159,66 @@ void main() {
     expect(opened.single, same(bare));
   });
 
+  testWidgets(
+      'compare a spurious OCR reading with the original assembly before choosing',
+      (t) async {
+    final raw = PidNote('OKN', const Rect.fromLTWH(144, 106, 12, 12));
+    const assembly = PipeTrace(134, 112, 166, 112, TraceInk.symbol,
+        PidInfo(kind: PidKind.evrb, evidence: box));
+    final opened = await open(t, [raw], [assembly]);
+    await point(t);
+    final crop = find.byKey(const ValueKey('pid-overlap-source'));
+    expect(crop, findsOneWidget);
+    final photo = t
+        .widget<Image>(find.descendant(of: crop, matching: find.byType(Image)));
+    expect(
+        (photo.image as MemoryImage).bytes,
+        same(t
+            .widget<PidPhotoReader>(find.byType(PidPhotoReader))
+            .drawing
+            .displayImage));
+    expect(find.byType(ListTile), findsNWidgets(2));
+    expect(t.getTopLeft(find.text('Zespół EVRB')).dy,
+        lessThan(t.getTopLeft(find.text('OKN')).dy));
+    expect(find.text('Sprawdź odczyt tekstu'), findsOneWidget);
+    expect(opened, isEmpty);
+    await t.ensureVisible(find.text('OKN'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('OKN'));
+    await t.pumpAndSettle();
+    expect(crop, findsNothing);
+    final details = find.text('Szczegóły');
+    await t.ensureVisible(details);
+    await t.pumpAndSettle();
+    await t.tap(details);
+    expect(opened.single, same(raw));
+  });
+
+  testWidgets(
+      'keep both ends of a wide assembly in view after an off-centre tap',
+      (t) async {
+    const wide = Rect.fromLTWH(38, 92, 130, 40);
+    const assembly = PipeTrace(38, 110, 168, 110, TraceInk.symbol,
+        PidInfo(kind: PidKind.evrb, evidence: wide));
+    await open(t, [PidNote('OKN', box)], [assembly]);
+    await point(t);
+    await t.tap(find.byType(ListTile).first);
+    await t.pumpAndSettle();
+    final finder = find.byType(InteractiveViewer);
+    final matrix =
+        t.widget<InteractiveViewer>(finder).transformationController!.value;
+    final view = t.getSize(finder);
+    final page =
+        applyBoxFit(BoxFit.contain, const Size(300, 225), view).destination;
+    final corner = (view.center(Offset.zero) - page.center(Offset.zero));
+    for (final p in [wide.topLeft, wide.bottomRight]) {
+      final shown =
+          MatrixUtils.transformPoint(matrix, corner + p * (page.width / 300));
+      expect((Offset.zero & view).deflate(4).contains(shown), isTrue);
+    }
+    expect(matrix.getMaxScaleOnAxis(), greaterThan(1));
+  });
+
   testWidgets('switching account closes the chooser without opening a record',
       (t) async {
     final opened = await open(t, [], [valve, pump]);
@@ -168,6 +228,22 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byType(ListTile), findsNothing);
     expect(find.text('Szczegóły'), findsNothing);
+    expect(opened, isEmpty);
+  });
+
+  testWidgets(
+      'switching account hides the photo crop and closes the chooser without opening a record',
+      (t) async {
+    final opened = await open(t, [PidNote('OKN', box)], [pump], pl: false);
+    await point(t);
+    expect(find.byType(ListTile), findsNWidgets(2));
+    expect(find.text('Check text against drawing'), findsOneWidget);
+    expect(find.byKey(const ValueKey('pid-overlap-source')), findsOneWidget);
+    await t.runAsync(() => account.signIn('B', 'fixture-password'));
+    await t.pumpAndSettle();
+    expect(find.byType(ListTile), findsNothing);
+    expect(find.byKey(const ValueKey('pid-overlap-source')), findsNothing);
+    expect(find.text('Details'), findsNothing);
     expect(opened, isEmpty);
   });
 
