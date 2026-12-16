@@ -316,7 +316,18 @@ class FeedbackStore {
   Future<bool> clearFor(LocalRecordOwner owner) => _serial(() async {
         try {
           final prefs = await SharedPreferences.getInstance();
-          if (prefs.containsKey(OwnedPrefs.keyFor(_cacheKey, owner))) {
+          await prefs.reload();
+          // A lost cache flag must not discard the only remaining evidence of
+          // photos. The queue or its recovery copy may be truncated, so check
+          // for the JSON field directly, without restoring a deleted session.
+          bool referencesPhotos(String key) {
+            final raw = prefs.get(OwnedPrefs.keyFor(key, owner));
+            return raw is String && raw.contains(RegExp(r'"photos"\s*:'));
+          }
+
+          if (prefs.containsKey(OwnedPrefs.keyFor(_cacheKey, owner)) ||
+              referencesPhotos(prefsKey) ||
+              referencesPhotos(corruptKey)) {
             await ReportPhotoCache.clear(owner);
           }
           final keys = [

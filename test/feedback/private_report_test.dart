@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:cut_list_app/database/local_record_owner.dart';
 import 'package:cut_list_app/feedback/report_photo_cache.dart';
 
 import 'package:cut_list_app/feedback/feedback_consent.dart';
@@ -459,6 +460,9 @@ void main() {
     'multiple',
     'before-logout',
     'damaged',
+    'after-first-file',
+    'lost-marker',
+    'backup-only',
     'partial'
   ]) {
     test(
@@ -504,7 +508,18 @@ void main() {
       final id = await consent.installId();
       await consent.grant();
       expect(await store.add(report('A'), approvedPhoto: photo), isTrue);
-      expect(files(), 2);
+      final twoPhotos = const {'after-first-file', 'lost-marker', 'backup-only'}
+          .contains(mode);
+      final originalOwner = await LocalRecordOwner.capture();
+      if (twoPhotos) {
+        final second = FeedbackSignal.create(
+            id: uid(10),
+            kind: FeedbackKind.explicit,
+            tool: 'home.problem',
+            text: 'Second private attachment');
+        expect(await store.add(second, approvedPhoto: photo), isTrue);
+      }
+      expect(files(), twoPhotos ? 3 : 2);
       // path_provider is unavailable on the simulated first launch.
       ReportPhotoCache.testDirectory = null;
       await expectLater(
@@ -513,7 +528,7 @@ void main() {
           throwsA(isA<AccountException>()));
       if (mode == 'recovered') await restart();
       expect(account.account, isNull);
-      expect(files(), 2);
+      expect(files(), twoPhotos ? 3 : 2);
       expect(await storage.read(key: 'railway_account_session_v1'), isNull);
       expect(await storage.read(key: FaultyReportStorage.ownerKey), isNull);
       final prefs = await SharedPreferences.getInstance();
@@ -541,6 +556,29 @@ void main() {
       }
       if (mode == 'partial') await prefs.remove(key);
       ReportPhotoCache.testDirectory = dir;
+      if (twoPhotos) {
+        // Simulate termination mid-directory, leaving the other file and
+        // a guest's photo with the exact same ID as the first one.
+        await ReportPhotoCache.remove(originalOwner, uid(9));
+        expect(files(), 2);
+        if (mode != 'after-first-file') {
+          const suffix = '.owner.account%3AA';
+          expect(await prefs.remove('feedback_photo_cache_v1$suffix'), isTrue);
+          if (mode == 'backup-only') {
+            const queue = '${FeedbackStore.prefsKey}$suffix';
+            final raw = prefs.getString(queue)!;
+            await prefs.setString('${FeedbackStore.corruptKey}$suffix',
+                raw.substring(0, raw.length - 1));
+            await prefs.remove(queue);
+          }
+          // No cache access yet. Keep the cleanup pending on this restart.
+          ReportPhotoCache.testDirectory = null;
+          await restart();
+          expect(await storage.read(key: journal), isNotNull);
+          expect(files(), 2);
+          ReportPhotoCache.testDirectory = dir;
+        }
+      }
       if (mode == 'switch' || mode == 'multiple') {
         await login('B');
         await consent.installId();
@@ -574,6 +612,7 @@ void main() {
       expect(await storage.read(key: journal), isNull);
       expect(await storage.read(key: 'railway_account_session_v1'), isNull);
       expect(files(), mode == 'changed' || mode == 'switch' ? 2 : 1);
+      expect((await store.photoFor((await store.list()).single))?.bytes, photo);
       await login('A');
       if (mode == 'changed') {
         expect((await store.list()).single.text, 'A');
