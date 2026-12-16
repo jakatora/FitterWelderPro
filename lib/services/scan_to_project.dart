@@ -617,6 +617,8 @@ class PlannedSegment {
 
   /// Where [dn] came from, for the review screen.
   final String? dnNote;
+  /// Contradictory printed sizes remain unresolved until the fitter chooses.
+  final ({int heading, int run})? dnConflict;
 
   /// Spool this run belongs to, as printed.
   final String? spoolId;
@@ -658,6 +660,7 @@ class PlannedSegment {
     this.diameterMm,
     this.wallThicknessMm,
     this.dnNote,
+    this.dnConflict,
     this.spoolId,
     String? label,
     List<String>? partIds,
@@ -698,6 +701,7 @@ class PlannedSegment {
         diameterMm: diameterMm,
         wallThicknessMm: wallThicknessMm,
         dnNote: dnNote,
+        dnConflict: dnConflict,
         spoolId: spoolId,
         label: label ?? this.label,
         partIds: partIds,
@@ -1329,6 +1333,7 @@ ScanPlan planFromScan(
 
   // ── Sizes ────────────────────────────────────────────────────────────
   final sizes = _resolveSizes(
+    headingDn: pipes.headingDn,
     segments: pipeSegments,
     components: components,
     incident: route.incident,
@@ -1639,7 +1644,18 @@ ScanPlan planFromScan(
 
     // ── Size of this run ─────────────────────────────────────────────
     final geo = dimensions[index];
-    if (!sizes.singleZone && dn == null) {
+    final dnConflict = sizes.conflicts[segmentId];
+    if (dnConflict != null) {
+      final heading = dnConflict.heading;
+      final run = dnConflict.run;
+      gaps.add(ScanIssue(
+        code: ScanIssueCode.diameterConflict,
+        blocking: true,
+        segmentId: segmentId,
+        pl: 'Numer linii: DN$heading. Odcinek: DN$run. Sprawdź rysunek i wybierz DN rury.',
+        en: 'Line number: DN$heading. Run: DN$run. Check the drawing and select the pipe size.',
+      ));
+    } else if (!sizes.singleZone && dn == null) {
       gaps.add(ScanIssue(
         code: ScanIssueCode.missingSegmentDiameter,
         blocking: true,
@@ -1767,7 +1783,7 @@ ScanPlan planFromScan(
           en: 'Unidentified component on the $label of segment $segmentId — '
               'pick it so the cut length can be computed.',
         ));
-      } else if (e.isAxial && e.takeoutMm == null && graphBlock == null) {
+      } else if (dnConflict == null && e.isAxial && e.takeoutMm == null && graphBlock == null) {
         final why = e.missingPl;
         gaps.add(ScanIssue(
           code: ScanIssueCode.missingTakeout,
@@ -1807,6 +1823,7 @@ ScanPlan planFromScan(
       diameterMm: geo.od,
       wallThicknessMm: geo.wall,
       dnNote: sizes.note[segmentId],
+      dnConflict: dnConflict,
       spoolId: spoolId,
       partIds: merge.parts[segmentId],
       isoNote: isoNote,
@@ -1814,7 +1831,7 @@ ScanPlan planFromScan(
       runIndex: runOf(index),
     );
 
-    if (stops != null) {
+    if (stops != null && dnConflict == null) {
       final cutMm = cutMmForStops(segment, stops);
       if (cutMm == null &&
           _validPipeBore(geo.od, geo.wall) &&
@@ -2100,6 +2117,7 @@ List<PlannedSegment> _numberBySpool(
 
 class _Sizes {
   final Map<String, int> zone = {};
+  final conflicts = <String, ({int heading, int run})>{};
   /// DN per segment id; null = not known.
   final Map<String, int?> dn = {};
 
@@ -2158,6 +2176,7 @@ class _SizeLink {
 }
 
 _Sizes _resolveSizes({
+  required int? headingDn,
   required List<AiSegment> segments,
   required Map<String, AiComponent> components,
   required Map<String, List<int>> incident,
@@ -2394,8 +2413,31 @@ _Sizes _resolveSizes({
   if (conflicted.isNotEmpty || zoneDn.values.whereType<int>().toSet().length > 1) {
     out.singleZone = false;
   }
-  if (roots.length > 1 && separators == 0 && oletSeparators == 0 &&
-      fromFitter.contains(true)) {
+  // A prefilled project OD is not a decision about a contradictory mark.
+  // Never apply that OD to both elbows of an unconfirmed run. An actual
+  // size transition or several independently sized runs are different cases.
+  if (headingDn != null && separators == 0 && oletSeparators == 0) {
+    final printed = segments
+        .map((s) => _printedDn(s, notation)).whereType<int>().toSet();
+    final run = printed.singleOrNull;
+    if (run != null && run != headingDn) {
+      final marked = <int>{};
+      final chosen = <int>{};
+      for (var i = 0; i < n; i++) {
+        if (fromFitter[i]) chosen.add(find(i));
+        if (explicit[i] == run) marked.add(find(i));
+      }
+      marked.removeAll(chosen);
+      for (var i = 0; i < n; i++) {
+        if (marked.contains(find(i))) {
+          out.conflicts[segments[i].id] = (heading: headingDn, run: run);
+        }
+      }
+    }
+  }
+  if (out.conflicts.isNotEmpty ||
+      (roots.length > 1 && separators == 0 && oletSeparators == 0 &&
+          fromFitter.contains(true))) {
     // Editing one isolated run is never a request to resize all other
     // unmarked runs. Keep their project size regardless of drawing order.
     out.singleZone = false;
@@ -2494,6 +2536,10 @@ _Sizes _resolveSizes({
     for (var i = 0; i < n; i++) {
       final root = find(i);
       final id = segments[i].id;
+      if (out.conflicts.containsKey(id)) {
+        out.dn[id] = null;
+        continue;
+      }
       out.dn[id] = conflicted.contains(root) ? explicit[i] : zoneDn[root];
       final note = conflicted.contains(root)
           ? (explicit[i] != null ? 'z rysunku (odcinek)' : null)
@@ -2601,6 +2647,7 @@ double? cutMmForSegment(PlannedSegment segment, DimRef ref) =>
 /// each side given explicitly (`leftStop` / `rightStop`) so the engine never
 /// has to guess which anchor was measured which way.
 double? cutMmForStops(PlannedSegment segment, ScanStops stops) {
+  if (segment.dnConflict != null) return null;
   if (!_validPipeBore(segment.diameterMm, segment.wallThicknessMm)) return null;
   if (segment.start.recheckMeasurement || segment.end.recheckMeasurement) {
     return null;
@@ -3780,9 +3827,11 @@ class _PipeTable {
     }
   }
 
+  // A bare number in a line identifier might just be a serial number.
+  int? get headingDn => _parseSizeToDn(scan.titleBlock.lineNumber, 'unknown');
+
   int? get mainDn {
-    // A bare number in a line identifier might just be a serial number.
-    final header = _parseSizeToDn(scan.titleBlock.lineNumber, 'unknown');
+    final header = headingDn;
     if (header != null) return header;
     for (final run in scan.segments) {
       if (run.auxiliary) continue;

@@ -1827,6 +1827,15 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
             (zone != null && _plan.sizeZones[pipe.sourceId] == zone)) pipe,
     ];
     final hasChoice = group.any((pipe) => _segDn.containsKey(pipe.sourceId));
+    final conflict = seg.dnConflict;
+    final options = [
+      if (conflict != null) ...[
+        kPipeWalls.firstWhere((r) => r.dn == conflict.run),
+        kPipeWalls.firstWhere((r) => r.dn == conflict.heading),
+      ],
+      for (final row in kPipeWalls)
+        if (row.dn != conflict?.run && row.dn != conflict?.heading) row,
+    ];
     final choice = await showOwnerBoundBottomSheet<({int? dn, bool wall})>(
       context: context,
       backgroundColor: _ReviewInk(context).card,
@@ -1872,8 +1881,13 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                   style: TextStyle(fontSize: 13, color: _ReviewInk(context).secondary),
                 ),
               ),
-              for (final row in kPipeWalls)
+              for (final row in options)
                 ListTile(
+                  subtitle: row.dn == conflict?.run
+                      ? Text(_tr('Na odcinku', 'On the run'))
+                      : row.dn == conflict?.heading
+                          ? Text(_tr('W numerze linii', 'In the line number'))
+                          : null,
                   leading: Icon(row.dn == seg.dn
                       ? Icons.radio_button_checked : Icons.radio_button_unchecked,
                       color: row.dn == seg.dn ? _ReviewInk(context).accent : _ReviewInk(context).muted),
@@ -2867,8 +2881,11 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   /// "DN80 · OD 88.9 × 5.49 · za redukcją…" — the run's own size, tappable.
   Widget _sizeLine(PlannedSegment seg,
       {required bool sizeMissing, required bool wallMissing}) {
-    final bad = sizeMissing || wallMissing;
-    final text = seg.dn == null
+    final conflict = seg.dnConflict;
+    final bad = sizeMissing || wallMissing || conflict != null;
+    final text = conflict != null
+        ? '${_tr('Wybierz DN', 'Select size')} · DN${conflict.run} / DN${conflict.heading}'
+        : seg.dn == null
         ? (sizeMissing
             ? _tr('DN? — wybierz średnicę odcinka', 'DN? — pick the run size')
             : _tr('DN nieznane', 'DN unknown'))
@@ -2919,12 +2936,14 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     final label = _endpointLabel(e);
     // What this end takes off (e.g. a weld-neck flange: −Y 76 mm) under the
     // confirmed reference, or the proposed one before that.
-    final detail = endpointDeductionText(seg,
-        start: isStart, polish: !_isEnglish);
+    final needsSize = seg.dnConflict != null;
+    final detail = needsSize
+        ? _tr('Najpierw wybierz DN', 'Select the pipe size first')
+        : endpointDeductionText(seg, start: isStart, polish: !_isEnglish);
 
     return InkWell(
       key: ValueKey('scan-end-${seg.sourceId}-${isStart ? "start" : "end"}'),
-      onTap: () => _editEnd(seg, isStart: isStart),
+      onTap: () => needsSize ? _editSize(seg) : _editEnd(seg, isStart: isStart),
       borderRadius: BorderRadius.circular(8),
       child: Container(
         constraints: const BoxConstraints(minHeight: 48),
@@ -2947,7 +2966,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                 color: bad ? _ReviewInk(context).red : _ReviewInk(context).secondary,
               ),
             ),
-            if (e.recheckMeasurement && previous != null)
+            if (!needsSize && e.recheckMeasurement && previous != null)
               OutlinedButton(
                 key: ValueKey('scan-recheck-${seg.sourceId}-${isStart ? "start" : "end"}'),
                 onPressed: () => _measureEnd(seg, e),

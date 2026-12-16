@@ -322,12 +322,19 @@ void main() {
     });
 
     test('SW bez klasy — jawna luka z wartościami obu klas', () {
-      final plan = planFromScan(AiScanResult(
+      final reading = AiScanResult(
         sizeNotation: 'DN',
         titleBlock: _tb(),
         segments: [_seg('s1', 'E1', null, 400, dn: 25)],
         components: [_c('E1', 'elbow90', endType: 'SW')],
-      ));
+      );
+      // The title says DN100. Only give DN25 socket dimensions after
+      // the fitter has checked the actual size on the run.
+      final pending = planFromScan(reading);
+      expect(pending.gapsFor('s1').single.code, ScanIssueCode.diameterConflict);
+      expect(pending.segments.single.cutMm, isNull);
+      final plan = planFromScan(reading,
+          fitter: const ScanFitterInput(segmentDn: {'s1': 25}));
       final gap = plan.gaps
           .singleWhere((g) => g.code == ScanIssueCode.missingTakeout);
       expect(gap.pl, contains('kl. 3000: 24.1'));
