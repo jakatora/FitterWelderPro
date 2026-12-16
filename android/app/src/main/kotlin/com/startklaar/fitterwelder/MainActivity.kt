@@ -38,11 +38,26 @@ class MainActivity : FlutterActivity() {
         registerPidPdf(flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "fitterwelder/pid_ocr")
             .setMethodCallHandler { call, result ->
-                val bytes = call.arguments as? ByteArray
-                if ((call.method != "read" && call.method != "readUpright") || bytes == null) { result.notImplemented(); return@setMethodCallHandler }
+                val tracked = call.method == "readTracked"
+                val args = call.arguments as? Map<*, *>
+                val bytes = (if (tracked) args?.get("bytes") else call.arguments) as? ByteArray
+                val id = if (tracked) args?.get("id") as? Number else null
+                if ((call.method != "read" && call.method != "readUpright" && id == null) || bytes == null) {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val progress = id?.let {
+                    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "fitterwelder/pid_ocr/$it")
+                }
                 Thread {
                     val output = try {
-                        recognizeDrawing(bytes, call.method == "readUpright")
+                        recognizeDrawing(bytes, call.method == "readUpright") { done ->
+                            if (progress != null) runOnUiThread {
+                                if (!isDestroyed && flutterEngine.dartExecutor.isExecutingDart) {
+                                    progress.invokeMethod("pass", done)
+                                }
+                            }
+                        }
                     } catch (e: Exception) {
                         // Let the reader keep the sheet available for manual review
                         // even when the native recognition client cannot initialize.
@@ -54,7 +69,9 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    private fun recognizeDrawing(bytes: ByteArray, uprightOnly: Boolean): Map<String, Any> {
+    private fun recognizeDrawing(
+        bytes: ByteArray, uprightOnly: Boolean, onPass: (Int) -> Unit
+    ): Map<String, Any> {
         val reader = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         try {
             val source = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
@@ -88,6 +105,7 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                         passes.add(mapOf("turns" to q, "notes" to notes))
+                        onPass(passes.size)
                     } finally {
                         if (rotated !== source) rotated.recycle()
                     }

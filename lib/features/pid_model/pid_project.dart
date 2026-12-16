@@ -13,6 +13,7 @@ import 'package:sqflite/sqflite.dart';
 import 'pid_info.dart';
 import 'pid_photo_registration.dart';
 import 'pid_pipe_flow_mark.dart';
+import 'pid_ocr_progress.dart';
 import 'pid_printed_arrow.dart' show printedPipeArrowOnRaster;
 import 'pid_catalog.dart';
 import 'pid_exchanger_outline.dart';
@@ -1214,10 +1215,14 @@ Future<List<Map>> _detailWords(Uint8List source, int turns, int longEdge) async 
   }).toList();
 }
 
-Future<Map?> localWords(Uint8List preview, {bool uprightOnly = false}) async {
+Future<Map?> localWords(Uint8List preview,
+    {bool uprightOnly = false, PidOcrProgress? progress}) async {
   if (kIsWeb) return null;
   if (Platform.isAndroid || Platform.isIOS) {
     try {
+      if (Platform.isAndroid && !uprightOnly && progress != null) {
+        return await progress.read(preview);
+      }
       return await const MethodChannel('fitterwelder/pid_ocr')
           .invokeMapMethod(
             Platform.isAndroid && uprightOnly ? 'readUpright' : 'read',
@@ -1515,12 +1520,14 @@ List<Map?> alignPidOcrExposures(List<Map?> readings) {
   ];
 }
 
-Future<Map?> readPidWords(Uint8List bytes, PidDrawing drawing) async {
+Future<Map?> readPidWords(Uint8List bytes, PidDrawing drawing,
+    {void Function(int)? onPass}) async {
+  final progress = onPass == null ? null : PidOcrProgress(onPass);
   final source = await compute(_ocrImage, bytes);
   final enhanced = compute(_contrast, source.$1);
   final passes = alignPidOcrExposures(await Future.wait([
-    localWords(source.$1),
-    enhanced.then(localWords),
+    localWords(source.$1, progress: progress),
+    enhanced.then((bytes) => localWords(bytes, progress: progress)),
   ]));
   final orientation = bestPidOcrPass(passes);
   if (orientation == null) return null;
@@ -1783,6 +1790,7 @@ enum PidReadStage { image, labels, geometry, save }
 Future<PidProject> scanPid(Uint8List bytes, String name,
     {String? pdfPageKey,
     List<PidNote> pdfLabels = const [],
+    void Function(int)? onPass,
     void Function(PidReadStage)? onStage}) async {
   final owner = await LocalRecordOwner.capture();
   final id = sha256.convert(bytes).toString();
@@ -1828,7 +1836,7 @@ Future<PidProject> scanPid(Uint8List bytes, String name,
     }
   }
   if (ref == null) onStage?.call(PidReadStage.labels);
-  final result = ref ?? await readPidWords(bytes, d);
+  final result = ref ?? await readPidWords(bytes, d, onPass: onPass);
   onStage?.call(PidReadStage.geometry);
   final turns = (result?['turns'] as int?) ?? 0;
   d = await compute(orientDrawing, (d, turns));

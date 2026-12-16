@@ -44,6 +44,7 @@ import 'pid_evrb_preview.dart';
 import 'pid_info.dart';
 import 'pid_catalog.dart';
 import 'pid_project.dart';
+import 'pid_ocr_progress.dart';
 import 'pid_sheet_backup.dart';
 import 'pid_backup_dialog.dart';
 import 'pid_saved_drawings.dart';
@@ -510,8 +511,21 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
   String name = '', error = '';
   bool busy = false, model = false, overlay = true;
   PidReadStage? progress;
+  int _passes = 0;
   void readStage(PidReadStage next) {
-    if (mounted) setState(() => progress = next);
+    if (!mounted || !widget.session.isCurrent) return;
+    setState(() {
+      progress = next;
+      _passes = 0;
+    });
+  }
+
+  void _readPass(int count) {
+    if (!mounted || !widget.session.isCurrent ||
+        !busy || progress != PidReadStage.labels) {
+      return;
+    }
+    setState(() => _passes = count);
   }
 
   _EditMode mode = _EditMode.inspect;
@@ -931,7 +945,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                 ? saved
                 : await scanPid(rendered.image,
                     '${file.name} · ${tr("strona", "page")} ${page + 1}/${first.count}',
-                    pdfPageKey: key, pdfLabels: labels, onStage: readStage);
+                    pdfPageKey: key, pdfLabels: labels, onStage: readStage, onPass: _readPass);
             if (readVector && labels.isNotEmpty) {
               final anchors = await document.vectors(page, labels);
               if (anchors != null) {
@@ -949,7 +963,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
         // photograph must not import it into the new owner's history.
         if (!mounted) return;
         owner.requireCurrent();
-        next = await scanPid(bytes, file.name, onStage: readStage);
+        next = await scanPid(bytes, file.name, onStage: readStage, onPass: _readPass);
       }
       if (!mounted) return;
       owner.requireCurrent();
@@ -3332,19 +3346,22 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                     ),
                                   ),
                                 if (busy) ...[
-                                  const LinearProgressIndicator(),
-                                  const SizedBox(height: 6),
-                                  Text(switch (progress) {
-                                    PidReadStage.image =>
-                                      tr('Odczytywanie linii arkusza…', 'Reading drawing lines…'),
-                                    PidReadStage.labels => tr('Odczytywanie oznaczeń i średnic…',
-                                        'Reading tags and pipe sizes…'),
-                                    PidReadStage.geometry => tr('Łączenie symboli z przewodami…',
-                                        'Matching symbols to lines…'),
-                                    PidReadStage.save =>
-                                      tr('Zapisywanie modelu…', 'Saving the model…'),
-                                    null => tr('Wczytywanie schematu…', 'Reading the diagram…')
-                                  }),
+                                  if (progress == PidReadStage.labels)
+                                    PidLabelProgress(completed: _passes,
+                                        pl: context.language == AppLanguage.pl)
+                                  else ...[
+                                    const LinearProgressIndicator(),
+                                    const SizedBox(height: 6),
+                                    Text(switch (progress) {
+                                      PidReadStage.image =>
+                                        tr('Odczytywanie linii arkusza…', 'Reading drawing lines…'),
+                                      PidReadStage.geometry => tr('Łączenie symboli z przewodami…',
+                                          'Matching symbols to lines…'),
+                                      PidReadStage.save =>
+                                        tr('Zapisywanie arkusza…', 'Saving the drawing…'),
+                                      _ => tr('Wczytywanie schematu…', 'Reading the diagram…')
+                                    }),
+                                  ],
                                   const SizedBox(height: 12),
                                 ],
                                 if (d == null) ...[
