@@ -6,6 +6,7 @@ import '../../i18n/app_language.dart';
 import 'pid_connection_view.dart' show PidConnectionMap, PidPathModel;
 import 'pid_info.dart';
 import 'pid_location.dart';
+import 'pid_arrow_review.dart';
 import 'pid_mesh.dart';
 import 'pid_photo_path.dart';
 import 'pid_pipe_flow_mark.dart';
@@ -13,7 +14,8 @@ import 'pid_reader.dart';
 
 class PidPhotoPathView extends StatefulWidget {
   const PidPhotoPathView({super.key,required this.initial,required this.drawing,required this.parts,
-    required this.industry,required this.radius,required this.bores,required this.turns, this.allowModel = true});
+    required this.industry,required this.radius,required this.bores,required this.turns, this.allowModel = true, this.saveArrow});
+  final Future<bool> Function(PipeTrace, PidPipeFlowMark)? saveArrow;
   final bool allowModel;
   final PipeTrace initial;
   final PidDrawing drawing;
@@ -142,8 +144,15 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
     showOwnerBoundDialog<void>(
       context: context,
       builder: (_) => PidPartLocation(
-        drawing: widget.drawing, region: _arrowBox(section), turns: widget.turns,
-        title: _arrowTitle(section, index), zoomOnOpen: true, area: true, minVisibleSpan: 72,
+        drawing: widget.drawing, region: _arrowBox(section).inflate(5), turns: widget.turns,
+        title: index < 0 ? tr('Kierunek', 'Direction') :
+            widget.saveArrow == null ? _arrowTitle(section, index) :
+            tr('Strzałka ${_letter(index)}', 'Arrow ${_letter(index)}'),
+        zoomOnOpen: true, area: true, minVisibleSpan: 72,
+        footer: widget.saveArrow == null ? null : PidArrowReview(
+          original: section.info.flowMark!, delta: _arrowDelta(section),
+          save: (mark) => widget.saveArrow!(section, mark),
+        ),
       ),
     );
   }
@@ -280,6 +289,8 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
     final conflictIndex = path.ends.indexWhere((e) => e.reason == PidPathBreak.arrows);
     final conflict = conflictIndex >= 0;
     final marks=path.strokes.where((p)=>p.info.flowMark?.visible==true).length;
+    final unclear = path.strokes.where((p) => p.info.flowMark?.source == PidFlowSource.unreadable);
+    final manual = path.strokes.where((p) => p.info.flowMark?.source == PidFlowSource.user);
     final info = widget.initial.info;
     final verified = path.strokes.every((p) => !p.info.needsReview &&
         p.info.route.isNotEmpty && !p.info.localRoute &&
@@ -314,13 +325,28 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
             label: Text(tr('Sprzeczne strzałki · porównaj', 'Arrows disagree · compare')),
           ),
         )
-      else if (marks == 0)
+      else if (marks == 0 && unclear.isEmpty)
         Text(tr('Kierunek do sprawdzenia na rysunku.', 'Check the direction on the drawing.')),
       const SizedBox(height:4),
       if (conflict)
         Text(tr('Zaznaczone odcinki · ${path.strokes.length}', 'Highlighted sections · ${path.strokes.length}'))
       else
         Text(tr('Odcinki rur · ${path.strokes.length}    Strzałki · $marks','Pipe sections · ${path.strokes.length}    Arrows · $marks')),
+      if (!conflict && widget.saveArrow != null)
+        for (final (index, section) in manual.indexed)
+          TextButton.icon(
+            key: ValueKey('photo-path-manual-$index'),
+            onPressed: () => _zoomArrow(section, -1),
+            icon: const Icon(Icons.edit_outlined),
+            label: Text('${tr('Wpis użytkownika','User entry')} · ${section.info.flowMark!.direction(Offset.zero, _arrowDelta(section), pl)}'),
+          ),
+      for (final (index, section) in unclear.indexed)
+        OutlinedButton.icon(
+          key: ValueKey('photo-path-unreadable-$index'),
+          onPressed: () => _zoomArrow(section, -1),
+          icon: const Icon(Icons.help_outline),
+          label: Text(tr('Kierunek nieustalony · sprawdź', 'Direction unknown · check')),
+        ),
       if(!verified)Padding(padding:const EdgeInsets.only(top:6),child:Text(
           tr('Przebieg odczytany ze zdjęcia. Porównaj zaznaczenie z linią na papierze.',
              'Path read from the photo. Check the highlight against the printed line.'))),

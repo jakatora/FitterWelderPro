@@ -8,6 +8,7 @@ import '../../services/help_search.dart' show normalizeForSearch;
 import 'pid_guide.dart';
 import 'pid_catalog.dart' show EvrbSlot;
 import 'pid_info.dart';
+import 'pid_pipe_flow_mark.dart';
 import 'pid_project.dart';
 import 'pid_work_log.dart';
 import 'pid_work_export.dart';
@@ -230,8 +231,11 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
           identical(old.work?.owner, widget.work?.owner) &&
           identical(old.notes, widget.notes) &&
           old.parts.length == widget.parts.length &&
-          old.parts.asMap().entries.every((e) =>
-              e.key == index || identical(e.value, widget.parts[e.key])) &&
+          // Comparing arrows may change a neighbouring section. Keep the
+          // originally selected pipe when it is still the identical object.
+          (identical(previous, widget.parts[index]) ||
+              old.parts.asMap().entries.every((e) =>
+                  e.key == index || identical(e.value, widget.parts[e.key]))) &&
           previous!.x1 == widget.parts[index].x1 &&
           previous.y1 == widget.parts[index].y1 &&
           previous.x2 == widget.parts[index].x2 &&
@@ -680,7 +684,9 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                           Text('DN ${p.info.dn}'),
                         if (p.info.pipeFluidCode.isNotEmpty)
                           Text('${tr('Kod medium', 'Fluid code')} · ${p.info.pipeFluidCode} (${p.info.fluidSource(pl)})'),
-                        if (p.info.kind == PidKind.pipe && flow?.visible != true)
+                        if (flow?.source == PidFlowSource.unreadable)
+                          Text(tr('Strzałka nieczytelna. Kierunek nieustalony.', 'Unreadable arrow. Direction unknown.'))
+                        else if (p.info.kind == PidKind.pipe && flow?.visible != true)
                           Text(tr('Kierunek przepływu do sprawdzenia na schemacie.',
                               'Check the flow direction on the drawing.')),
                       ],
@@ -696,7 +702,11 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                                 'Check this identification against the drawing.')),
                       if (p != null && flow != null && flow.visible)
                         Text(
-                            '${tr('Kierunek na arkuszu', 'Direction on sheet')} · ${flow.direction(Offset(p.x1, p.y1), Offset(p.x2, p.y2), pl)}'),
+                            [
+                              tr('Kierunek na arkuszu', 'Direction on sheet'),
+                              flow.direction(Offset(p.x1, p.y1), Offset(p.x2, p.y2), pl),
+                              if (flow.source == PidFlowSource.user) tr('wpis użytkownika', 'user entry'),
+                            ].join(' · ')),
                       if (p != null && widget.onTrace != null &&
                           p.info.kind == PidKind.pipe && p.length > 0)
                         FilledButton.tonalIcon(

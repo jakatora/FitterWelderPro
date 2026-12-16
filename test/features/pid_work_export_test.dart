@@ -5,6 +5,7 @@ import 'package:cut_list_app/features/pid_model/pid_work_export.dart';
 import 'package:image/image.dart' as img;
 import 'dart:convert';
 import 'package:cut_list_app/features/pid_model/pid_info.dart';
+import 'package:cut_list_app/features/pid_model/pid_pipe_flow_mark.dart';
 import 'package:cut_list_app/features/pid_model/pid_pipe_verification.dart';
 import 'package:cut_list_app/features/pid_model/pid_reader.dart';
 import 'dart:io';
@@ -138,46 +139,71 @@ void main() {
     await tap(t, key('export'));
   }
 
-  testWidgets(
-      'a verified line keeps its work item and reports the manual fluid source',
-      (t) async {
-    const pipe =
-        PipeTrace(30, 95, 155, 95, TraceInk.red, PidInfo(route: 'A-10'));
-    final id = PidWorkLog.partKey(pipe);
-    final original = [left, right, pipe];
-    expect(
-        await PidStore.applyReference('work', drawing.traces, original, owner),
-        isTrue);
-    await log.write(id, 'A-10', PidWorkState.started, 'private test',
-        expected: null);
-    final checked =
-        pipe.withInfo(verifyPhotoPipe(pipe.info, 'A-10', '32', 'R717')!);
-    expect(PidWorkLog.partKey(checked), id);
-    expect(
-        await PidStore.applyReference(
-            'work', original, [left, right, checked], owner),
-        isTrue);
-    await choose(t);
-    await tap(t, row(id));
-    await tap(t, next);
-    expect(find.textContaining('R717 (wpis użytkownika)'), findsOneWidget);
-    expect(find.textContaining('private test'), findsNothing);
-    final file = File('${folder.path}/manual.csv');
-    picker.answer = () async => file.path;
-    await t.runAsync(() async {
-      await t.tap(next);
+  for (final source in [PidFlowSource.user, PidFlowSource.unreadable]) {
+    testWidgets(
+        'a verified line keeps its work item and reports fluid and direction · $source',
+        (t) async {
+      const pipe =
+          PipeTrace(30, 95, 155, 95, TraceInk.red, PidInfo(route: 'A-10'));
+      final id = PidWorkLog.partKey(pipe);
+      final original = [left, right, pipe];
+      expect(
+          await PidStore.applyReference(
+              'work', drawing.traces, original, owner),
+          isTrue);
+      await log.write(id, 'A-10', PidWorkState.started, 'private test',
+          expected: null);
+      final verified = verifyPhotoPipe(pipe.info, 'A-10', '32', 'R717')!;
+      final checked = pipe.withInfo(PidInfo.read({
+        ...verified.toJson(),
+        'flowMark': PidPipeFlowMark(.5, false, source).json()
+      }));
+      expect(PidWorkLog.partKey(checked), id);
+      expect(
+          await PidStore.applyReference(
+              'work', original, [left, right, checked], owner),
+          isTrue);
+      await choose(t);
+      await tap(t, row(id));
+      await tap(t, next);
+      expect(find.textContaining('R717 (wpis użytkownika)'), findsOneWidget);
+      expect(find.textContaining('private test'), findsNothing);
+      final file = File('${folder.path}/manual.csv');
+      picker.answer = () async => file.path;
+      await t.runAsync(() async {
+        await t.tap(next);
+      });
+      for (var i = 0; i < 50 && !file.existsSync(); i++) {
+        await t.runAsync(
+            () async => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await t.pump(const Duration(milliseconds: 50));
+      }
+      await t.pumpAndSettle();
+      final csv = file.readAsStringSync();
+      expect(csv, contains('R717 (wpis użytkownika)'));
+      expect(csv, isNot(contains('DEXPI')));
+      expect(csv, isNot(contains('private test')));
+      if (source == PidFlowSource.user) {
+        expect(
+            csv, contains('Kierunek na arkuszu · w lewo (wpis użytkownika)'));
+      } else {
+        expect(csv, contains('Kierunek nieustalony'));
+        expect(csv, isNot(contains('w lewo')));
+      }
+      final signature = {
+        id: (
+          revision: (await log.read())[id]!.revision,
+          signature: PidWorkLog.partSignature(checked)
+        )
+      };
+      await log.checkExport(signature, 300, 225);
+      final reversed = PipeTrace(155, 95, 30, 95, TraceInk.red, checked.info);
+      expect(PidWorkLog.partKey(reversed), id);
+      await PidStore.edit('work', [left, right, reversed], owner);
+      await expectLater(log.checkExport(signature, 300, 225),
+          throwsA(isA<PidWorkConflict>()));
     });
-    for (var i = 0; i < 50 && !file.existsSync(); i++) {
-      await t.runAsync(
-          () async => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await t.pump(const Duration(milliseconds: 50));
-    }
-    await t.pumpAndSettle();
-    final csv = file.readAsStringSync();
-    expect(csv, contains('R717 (wpis użytkownika)'));
-    expect(csv, isNot(contains('DEXPI')));
-    expect(csv, isNot(contains('private test')));
-  });
+  }
 
   test('quoted UTF8 headers, formula-like text, delimiters and note omission',
       () {

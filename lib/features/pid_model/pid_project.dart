@@ -335,12 +335,15 @@ class PidStore {
 
   static Future<bool> applyReference(
       String id, List<PipeTrace> before, List<PipeTrace> after, LocalRecordOwner owner,
-      {(Uint8List, int)? legend}) async {
+      {(Uint8List, int)? legend, PidDrawing? drawing}) async {
     await _edits[(owner.key, id)];
     final store = await db(owner);
     String encode(List<PipeTrace> parts) => jsonEncode(parts.map((t) => t.toJson()).toList());
     return store.transaction((tx) async {
-      final rows = await tx.query('drawings', columns: ['parts'], where: 'id=?', whereArgs: [id]);
+      // A replacement scan can have identical traces and different arrowheads.
+      final rows = await tx.query('drawings', columns: ['parts'],
+          where: drawing == null ? 'id=?' : 'id=? AND w=? AND h=? AND COALESCE(detail,image)=?',
+          whereArgs: [id, if (drawing != null) ...[drawing.width, drawing.height, drawing.displayImage]]);
       if (rows.isEmpty) return false;
       final current = (jsonDecode(rows.single['parts'] as String) as List)
           .cast<Map>()

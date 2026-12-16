@@ -52,7 +52,15 @@ class _WorkExportState extends State<_WorkExportView> {
     final zone = _sheetPlace(point, drawing, widget.pl);
     final x = percent(100 * point.dx / drawing.width);
     final y = percent(100 * point.dy / drawing.height);
-    final title = _workTitle(mark, widget.pl);
+    final part = mark.part;
+    final flow = info?.flowMark;
+    final title = [
+      _workTitle(mark, widget.pl),
+      if (flow?.source == PidFlowSource.unreadable)
+        tr('Kierunek nieustalony', 'Direction unknown')
+      else if (part != null && flow != null && flow.source == PidFlowSource.user)
+        '${tr('Kierunek na arkuszu', 'Direction on sheet')} · ${flow.direction(Offset(part.x1,part.y1), Offset(part.x2,part.y2), widget.pl)} (${tr('wpis użytkownika','user entry')})',
+    ].join(' · ');
     final uncertain = info?.needsReview == true;
     return (
       title: uncertain

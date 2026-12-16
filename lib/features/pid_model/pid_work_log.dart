@@ -79,6 +79,10 @@ class PidWorkLog {
       i.dnOrigin,
       i.pipeFluidCode,
       if (i.pipeFluidCode.isNotEmpty) i.fluidSource(false),
+      // A reversal has the same location key, but changes the direction
+      // shown in the preview and must invalidate an open export.
+      if (i.flowMark case final flow?)
+        [flow.json(), part.x1, part.y1, part.x2, part.y2],
       i.needsReview,
       i.noun(true),
       i.noun(false),

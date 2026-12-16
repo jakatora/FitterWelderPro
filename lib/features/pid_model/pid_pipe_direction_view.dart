@@ -1,4 +1,5 @@
 import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/account_session_popup.dart';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'pid_detail_photo.dart' show PidSavedCloseUp;
@@ -81,7 +82,7 @@ class _PidPipeDirectionViewState extends State<PidPipeDirectionView> {
             label:Text(overlay?tr('Pokaż sam oryginał','Show original only'):tr('Pokaż wybrany kierunek','Show selected direction')),
             onPressed:()=>setState(()=>overlay=!overlay))),
           Align(alignment:Alignment.centerLeft,child:TextButton.icon(icon:const Icon(Icons.my_location),
-            label:Text(tr('Miejsce na całym arkuszu','Locate on full sheet')),onPressed:()=>showDialog<void>(context:context,
+            label:Text(tr('Miejsce na całym arkuszu','Locate on full sheet')),onPressed:()=>showOwnerBoundDialog<void>(context:context,
                 builder:(_)=>PidPartLocation(drawing:widget.drawing,region:observed?.evidence??Rect.fromPoints(a,b).inflate(2),title:pipe.info.label(pl))))),
           if(observed?.source==PidFlowSource.drawing) Text(tr('Kierunek sprawdzono na oznaczeniu z rysunku.','Direction verified from the drawing mark.')),
           if(observed?.source==PidFlowSource.suggestion) Text(tr('Odczyt ze zdjęcia sugeruje kierunek ${observed!.direction(a,b,true)}. Sprawdź grot i wybierz kierunek.', 'The photo suggests flow ${observed.direction(a,b,false)}. Check the arrowhead and choose a direction.')),

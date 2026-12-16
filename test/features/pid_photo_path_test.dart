@@ -375,6 +375,8 @@ void main() {
     }
 
     const directions = ['w prawo', 'w dół', 'w lewo', 'w górę'];
+    PidPipeFlowMark? recorded;
+    PipeTrace? chosen;
     for (var turns = 0; turns < 4; turns++) {
       await t.pumpWidget(AppLanguageScope(
           controller: AppLanguageController(AppLanguage.pl),
@@ -384,6 +386,11 @@ void main() {
                   drawing: sheet,
                   initial: gap,
                   parts: sheet.traces,
+                  saveArrow: (pipe, mark) async {
+                    chosen = pipe;
+                    recorded = mark;
+                    return true;
+                  },
                   industry: PidIndustry.general,
                   radius: 1,
                   bores: PidBoreScale.schematic,
@@ -433,7 +440,17 @@ void main() {
         expect(location.region.center,
             i == 1 ? const Offset(39, 105) : const Offset(176, 105));
         expect(location.zoomOnOpen, isTrue);
-        await t.tap(find.byType(CloseButton).last);
+        final forward = i == 2;
+        await tap(forward ? 'pid-flow-forward' : 'pid-flow-backward');
+        expect(
+            find.text(
+                'Zapisz · ${directions[(turns + (forward ? 0 : 2)) % 4]}'),
+            findsOneWidget);
+        await tap('pid-flow-commit');
+        expect(identical(chosen, i == 1 ? a : b), isTrue);
+        expect(recorded!.forward, forward);
+        expect(recorded!.source, PidFlowSource.user);
+        expect(recorded!.fraction, i == 1 ? .3 : .6);
         await t.pumpAndSettle();
         expect(find.text('Porównaj kierunki'), findsOneWidget);
       }
@@ -649,6 +666,157 @@ void main() {
       await t.pumpAndSettle();
     }
   });
+
+  for (final mode in ['correct', 'unknown', 'stale', 'image']) {
+    testWidgets('P&ID compare and save only arrow B · $mode', (t) async {
+      final owner = await LocalRecordOwner.capture();
+      final a = section(0,
+          flow: const PidPipeFlowMark(.5, true, PidFlowSource.drawing));
+      final b = section(2,
+          flow: const PidPipeFlowMark(.6, false, PidFlowSource.user,
+              evidence: Rect.fromLTWH(170, 99, 10, 12)));
+      final sheet = PidDrawing(
+          300,
+          225,
+          img.encodePng(img.Image(width: 300, height: 225)),
+          [a, section(1), b]);
+      final id = 'review-$mode';
+      addTearDown(() async {
+        await guestDatabase.delete('drawings', where: 'id=?', whereArgs: [id]);
+      });
+      await PidStore.put(PidProject(id, id, sheet, [], 'photo'), owner);
+      t.view.physicalSize = const Size(720, 1150);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      Future<void> tap(Finder f) async {
+        expect(f, findsOneWidget);
+        await Scrollable.ensureVisible(t.element(f), alignment: .5);
+        await t.pumpAndSettle();
+        await t.tap(f);
+        await t.pumpAndSettle();
+      }
+
+      Finder k(String key) => find.byKey(Key(key));
+      Future<void> open() async {
+        await t.pumpWidget(AppLanguageScope(
+            controller: AppLanguageController(AppLanguage.pl),
+            child: const MaterialApp(home: PidModelPage())));
+        await t.pumpAndSettle();
+        await tap(find.text(id));
+        await tap(k('pid-photo-search'));
+        await t.enterText(find.byType(TextField), 'medium Q10');
+        await t.pumpAndSettle();
+        await tap(find.byType(ListTile).first);
+        await tap(k('pid-reader-trace'));
+      }
+
+      await open();
+      await tap(k('photo-path-dispute'));
+      await tap(k('photo-path-arrow-2'));
+      expect(k('pid-flow-commit'), findsOneWidget);
+      expect(t.widget<FilledButton>(k('pid-flow-commit')).onPressed, isNull);
+      await tap(k('pid-flow-forward'));
+      await tap(find.byType(CloseButton).last);
+      expect(k('photo-path-dispute'), findsOneWidget);
+      expect(
+          (await PidStore.get(id, owner))!
+              .drawing
+              .traces
+              .last
+              .info
+              .flowMark!
+              .forward,
+          isFalse);
+      await tap(k('photo-path-arrow-2'));
+      if (mode == 'stale') {
+        await PidStore.edit(id, [a, section(1, dn: '32'), b], owner);
+      }
+      if (mode == 'image') {
+        await PidStore.put(
+            PidProject(
+                id,
+                id,
+                PidDrawing(300, 225, sheet.preview, sheet.traces,
+                    img.encodePng(img.Image(width: 420, height: 315))),
+                [],
+                'photo'),
+            owner);
+      }
+      final unknown = mode == 'unknown';
+      await tap(k(unknown ? 'pid-flow-unreadable' : 'pid-flow-forward'));
+      await tap(k('pid-flow-commit'));
+      final result = (await PidStore.get(id, owner))!.drawing;
+      expect(result.traces.first.toJson(), a.toJson());
+      if (mode == 'stale' || mode == 'image') {
+        expect(k('pid-flow-failed'), findsOneWidget);
+        expect(result.traces.last.toJson(), b.toJson());
+        if (mode == 'stale') expect(result.traces[1].info.dn, '32');
+        if (mode == 'image') expect(result.detail, isNotNull);
+        return;
+      }
+      expect(k('photo-path-dispute'), findsNothing);
+      expect(find.textContaining('Odcinki rur · 3'), findsOneWidget);
+      expect(result.traces[1].toJson(), sheet.traces[1].toJson());
+      expect(result.displayImage, sheet.displayImage);
+      final mark = result.traces.last.info.flowMark!;
+      expect(mark.fraction, .6);
+      expect(mark.evidence, b.info.flowMark!.evidence);
+      expect(
+          mark.source, unknown ? PidFlowSource.unreadable : PidFlowSource.user);
+      expect(mark.visible, !unknown);
+      if (!unknown) expect(mark.forward, isTrue);
+      expect(result.traces.last.toJson()..remove('flowMark'),
+          b.toJson()..remove('flowMark'));
+      await tap(find.byType(CloseButton).last);
+      expect(k('pid-reader-trace'), findsOneWidget);
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pumpAndSettle();
+      await open();
+      expect(k('photo-path-dispute'), findsNothing);
+      expect(
+          find.textContaining('Strzałki · ${unknown ? 1 : 2}'), findsOneWidget);
+      if (!unknown) {
+        await tap(k('photo-path-manual-0'));
+        await tap(k('pid-flow-unreadable'));
+        await tap(k('pid-flow-commit'));
+        expect(k('photo-path-unreadable-0'), findsOneWidget);
+        await tap(find.byType(CloseButton).last);
+        expect(k('pid-reader-trace'), findsOneWidget);
+        await tap(find.text('Szczegóły'));
+        await tap(k('pipe-local-direction'));
+        await tap(find.text('W lewo'));
+        await tap(find.text('Zapisz na odcinku'));
+        final changed = (await PidStore.get(id, owner))!.drawing;
+        expect(changed.traces.first.info.flowMark!.forward, isFalse);
+        expect(changed.traces.last.info.flowMark!.source,
+            PidFlowSource.unreadable);
+        await tap(k('follow-photo-pipe'));
+        await tap(k('photo-path-unreadable-0'));
+        await tap(k('pid-flow-forward'));
+        await tap(k('pid-flow-commit'));
+        expect(k('photo-path-dispute'), findsOneWidget);
+        await tap(find.byType(CloseButton).last);
+        expect(k('pid-reader-trace'), findsOneWidget);
+        expect(find.byType(AlertDialog), findsNothing);
+        await tap(find.text('Szczegóły'));
+        await tap(k('pipe-local-direction'));
+        await tap(find.text('Miejsce na całym arkuszu'));
+        expect(k('location-view'), findsOneWidget);
+        await t.runAsync(
+            () => AccountService.instance.signIn('other', 'fixture-password'));
+        await t.pumpAndSettle();
+        expect(k('location-view'), findsNothing);
+        expect(find.textContaining('Q10'), findsNothing);
+        await t.runAsync(() => AccountService.instance.signOut());
+        await t.pumpAndSettle();
+      } else {
+        await tap(k('photo-path-unreadable-0'));
+        await tap(k('pid-flow-backward'));
+        await tap(k('pid-flow-commit'));
+        expect(k('photo-path-dispute'), findsOneWidget);
+      }
+    });
+  }
 
   testWidgets(
       'open saved photo, filter exact fluid and DN, follow a pipe, compare its ends and return',

@@ -13,10 +13,12 @@ class PidPartLocation extends StatefulWidget {
       required this.region,
       required this.title,
       this.zoomOnOpen = false,
+      this.footer,
       this.turns = 0,
       this.minVisibleSpan = 0,
       this.area = false});
   final int turns;
+  final Widget? footer;
   // Keep the surroundings of a small point visible in drawing coordinates.
   final double minVisibleSpan;
   final bool area, zoomOnOpen;
@@ -41,6 +43,7 @@ class _PidPartLocationState extends State<PidPartLocation> {
     String tr(String pl, String en) => context.tr(pl: pl, en: en);
     return Dialog.fullscreen(
         child: Scaffold(
+            bottomNavigationBar: widget.footer,
             appBar: workshopAppBar(context,
                 leading: const CloseButton(),
                 title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),

@@ -1503,34 +1503,44 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
         legend: legend);
   }
 
+  Future<bool> _commitPhotoChange(PipeTrace part, PidInfo updated,
+      List<PipeTrace> before, {(Uint8List, int)? legend, PidDrawing? image}) async {
+    final sheet = project, owner = projectOwner;
+    final index = before.indexOf(part);
+    if (sheet == null || owner == null || index < 0) return false;
+    bool current() => mounted && widget.session.isCurrent && owner.isCurrent &&
+        project?.id == sheet.id && identical(traces, before) &&
+        (image == null || identical(image, drawing));
+    final next = part.withInfo(updated);
+    final after = [...before]..[index] = next;
+    await writes;
+    if (!current() ||
+        !await PidStore.applyReference(sheet.id, before, after, owner,
+            legend: legend, drawing: image) || !current()) {
+      return false;
+    }
+    loadingProject = true;
+    try {
+      setState(() {
+        traces = after;
+        selected = next;
+        history.clear();
+      });
+    } finally {
+      loadingProject = false;
+    }
+    return true;
+  }
+
   Future<void> confirmPhotoPart(PipeTrace part,
       Widget Function(Future<bool> Function(PidInfo) save) buildForm,
       {(Uint8List, int)? legend}) async {
     final sheet = project, owner = projectOwner, before = traces;
     final index = before.indexOf(part);
     if (sheet == null || owner == null || !owner.isCurrent || index < 0) return;
-    bool current() => mounted && owner.isCurrent && project?.id == sheet.id &&
-        identical(traces, before);
     Future<bool> save(PidInfo updated) async {
-      final next = part.withInfo(updated);
-      final after = [...before]..[index] = next;
-      await writes;
-      if (!current() ||
-          !await PidStore.applyReference(sheet.id, before, after, owner, legend:legend)) {
-        return false;
-      }
-      if (!current()) return false;
-      loadingProject = true;
-      try {
-        setState(() {
-          traces = after;
-          selected = next;
-          history.clear();
-        });
-      } finally {
-        loadingProject = false;
-      }
-      return true;
+      if (!mounted || !owner.isCurrent || project?.id != sheet.id) return false;
+      return _commitPhotoChange(part, updated, before, legend: legend);
     }
     await showDialog<void>(
       context: context,
@@ -1623,6 +1633,42 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
             savedLabels: saved));
   }
 
+  // The dialog owns its snapshot. A confirmed edit rebuilds the path from
+  // the original starting pipe, even when the changed arrow was far away.
+  Future<PipeTrace?> _photoPath(BuildContext ctx, PipeTrace start,
+      {bool allowModel = true}) async {
+    final image = drawing;
+    var parts = traces;
+    final index = parts.indexOf(start);
+    if (image == null || index < 0 || !widget.session.isCurrent) return null;
+    final destination = await _showProjectDialog<PipeTrace>(
+        context: ctx, builder: (_) => StatefulBuilder(builder: (dialog, redraw) {
+      final snapshot = parts;
+      Future<bool> save(PipeTrace section, PidPipeFlowMark mark) async {
+        if (!dialog.mounted || !identical(snapshot, traces) ||
+            !identical(image, drawing) || !widget.session.isCurrent ||
+            project?.origin == 'dexpi' || section.info.kind != PidKind.pipe ||
+            section.length <= 0 || section.info.flowMark == null) {
+          return false;
+        }
+        final updated = PidInfo.read({...section.info.toJson(), 'flowMark': mark.json()});
+        if (!await _commitPhotoChange(section, updated, snapshot, image: image)) return false;
+        if (dialog.mounted) redraw(() => parts = traces);
+        return true;
+      }
+      return PidPhotoPathView(
+        key: ObjectKey(snapshot), drawing: image, initial: snapshot[index], parts: snapshot,
+        turns: turns, industry: industry, radius: mesh.radius, bores: mesh.bores,
+        allowModel: allowModel, saveArrow: project?.origin == 'dexpi' ? null : save);
+    }));
+    if (!mounted || !widget.session.isCurrent || destination == null ||
+        !identical(image, drawing) || !identical(parts, traces) ||
+        !parts.contains(destination)) {
+      return null;
+    }
+    return destination;
+  }
+
   Future<void> tracePhotoPipe(PipeTrace part) async {
     final sheet = drawing;
     final parts = traces;
@@ -1631,18 +1677,8 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
         project?.origin == 'dexpi') {
       return;
     }
-    final next = await _showProjectDialog<PipeTrace>(
-      context: context,
-      builder: (_) => PidPhotoPathView(
-        drawing: sheet, initial: part, parts: parts, turns: turns,
-        industry: industry, radius: mesh.radius, bores: mesh.bores, allowModel: false,
-      ),
-    );
-    if (!mounted || !widget.session.isCurrent || next == null ||
-        !identical(sheet, drawing) || !identical(parts, traces) ||
-        !parts.contains(next)) {
-      return;
-    }
+    final next = await _photoPath(context, part, allowModel: false);
+    if (next == null) return;
     await inspectPart(next);
   }
 
@@ -1856,6 +1892,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     String? requestedRoute;
     PipeTrace? requestedComponent;
     PidPipeFlowMark? chosenFlow;
+    final directionSnapshot = traces, directionImage = drawing;
     final adjust = await _showProjectDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -2143,10 +2180,12 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                 drawing:drawing!,part:part,parts:traces,crop:(r,w,h)=>sourceCrop(r,width:w,height:h,
                                   paddingTop:0,margin:0,alignment:Alignment.center)));
                               if(line==null || !ctx.mounted)return;
-                              final dest=await _showProjectDialog<PipeTrace>(context:ctx,builder:(_)=>PidPhotoPathView(
-                                initial:line,drawing:drawing!,parts:traces,industry:industry,radius:mesh.radius,
-                                bores:mesh.bores,turns:turns));
-                              if(dest!=null && ctx.mounted){requestedComponent=dest;Navigator.pop(ctx);}
+                              final before = traces;
+                              final target = await _photoPath(ctx, line);
+                              if (ctx.mounted && (target != null || !identical(before, traces))) {
+                                requestedComponent = target;
+                                Navigator.pop(ctx);
+                              }
                             })
                         else if (info.equipmentReference case final reference?)
                           equipmentData(reference, pl, (line) {
@@ -2168,9 +2207,12 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                         if(info.kind==PidKind.pipe && project?.origin!='dexpi' && part.length>0)
                           FilledButton.tonalIcon(key:const ValueKey('follow-photo-pipe'),icon:const Icon(Icons.route_outlined),
                             label:Text(tr('Dokąd prowadzi rura?','Where does this pipe go?')),onPressed:() async{
-                              final next=await _showProjectDialog<PipeTrace>(context:ctx,builder:(_)=>PidPhotoPathView(
-                                drawing:drawing!,initial:part,parts:traces,turns:turns,industry:industry,radius:mesh.radius,bores:mesh.bores));
-                              if(next!=null && ctx.mounted){requestedComponent=next;Navigator.pop(ctx);}
+                              final before = traces;
+                              final target = await _photoPath(ctx, part);
+                              if (ctx.mounted && (target != null || !identical(before, traces))) {
+                                requestedComponent = target;
+                                Navigator.pop(ctx);
+                              }
                             }),
                         for (final route in routes.forPart(part))
                           TextButton.icon(
@@ -2254,11 +2296,22 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
             ));
     if (!mounted) return;
     if(chosenFlow case final value?){
-      final i=traces.indexOf(part);
-      if(i<0)return;
-      final updated=part.withInfo(PidInfo.read({...info.toJson(),'flowMark':value.json()}));
-      setState((){traces=[...traces]..[i]=updated;selected=updated;history.clear();});
-      await inspectPart(updated,onRoute:onRoute,insideFlow:insideFlow);
+      final index = directionSnapshot.indexOf(part);
+      if (index < 0 || directionImage == null || !widget.session.isCurrent) return;
+      final updated = PidInfo.read({...info.toJson(), 'flowMark': value.json()});
+      bool saved;
+      try {
+        saved = await _commitPhotoChange(part, updated, directionSnapshot, image: directionImage);
+      } catch (_) {
+        saved = false;
+      }
+      if (!mounted || !widget.session.isCurrent) return;
+      if (!saved) {
+        notify(tr('Nie zapisano kierunku. Otwórz ponownie aktualny arkusz.',
+            'Direction not saved. Reopen the current sheet.'));
+        return;
+      }
+      await inspectPart(traces[index],onRoute:onRoute,insideFlow:insideFlow);
       return;
     }
     if (similarChoice case final choice?) {
