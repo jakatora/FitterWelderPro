@@ -100,7 +100,8 @@ class AppDatabase {
   // v39: split-pipe heat records follow an identified saw piece.
   // v40: a saved cut list can point back to its exact local ISO reading.
   // v41: journal BR entries distinguish branch OD from header OD.
-  static const int _dbVersion = 41;
+  // v42: confirmed weld mark corrections, separate from the archived scan.
+  static const int _dbVersion = 42;
 
   /// The schema version [get] opens the database at.
   ///
@@ -171,6 +172,7 @@ class AppDatabase {
           "TEXT NOT NULL DEFAULT 'guest'");
       await _ensureColumn(connection, 'iso_drawings', 'site_photo_path', 'TEXT');
       await _ensureColumn(connection, 'projects', 'scan_ref', 'TEXT');
+      await _ensureColumn(connection, 'iso_scans', 'weld_numbers', 'TEXT');
       await connection.transaction((txn) => _ensureJournalOwners(txn));
       await _ensureColumn(connection, 'welder_certificates', 'owner_scope',
           "TEXT NOT NULL DEFAULT 'guest'");
@@ -599,6 +601,10 @@ CREATE TABLE IF NOT EXISTS projects (
 
     if (oldVersion < 41) {
       await _ensureColumn(db, 'weld_journal', 'header_od', 'TEXT');
+    }
+
+    if (oldVersion < 42) {
+      await _ensureColumn(db, 'iso_scans', 'weld_numbers', 'TEXT');
     }
 
     // Last, now that every column the indexes reference exists.
@@ -1421,6 +1427,7 @@ CREATE TABLE IF NOT EXISTS iso_scans (
   name TEXT,
   image_path TEXT,
   envelope_json TEXT NOT NULL,
+  weld_numbers TEXT,
   created_at INTEGER NOT NULL
 );
 ''');

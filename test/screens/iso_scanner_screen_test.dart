@@ -328,6 +328,61 @@ void main() {
     }
   }
 
+  testWidgets('archiwum odtwarza poprawione numery bez ponownego skanowania',
+      (tester) async {
+    tester.view.physicalSize = const Size(1100, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final envelope = _envelope();
+    (envelope['result'] as Map)['welds'] = [
+      for (final id in ['s1', 's2'])
+        {
+          'id': 'w-$id',
+          'number': 'FW-017',
+          'betweenIds': [id, 'E1'],
+          'jointType': 'BW',
+          'location': 'field',
+          'confidence': 'high',
+        },
+    ];
+    final row = IsoScanRecord(
+        id: 'scan-archive',
+        name: 'ISO-ARCH-17',
+        envelopeJson: jsonEncode(envelope),
+        createdAt: 123);
+    await tester.runAsync(() => IsoScanDao().insert(row));
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await settle(tester);
+    }
+
+    Future<void> open() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await settle(tester);
+      await tester.pumpWidget(app(const IsoScannerScreen()));
+      await settle(tester);
+      await tap(find.text('ISO-ARCH-17'));
+      await tap(find.byKey(const Key('scan-open-review')));
+      await tap(find.text('Spoiny (2)'));
+    }
+
+    await open();
+    await tap(find.byKey(const Key('scan-weld-numbers-FW-017')));
+    await tester.enterText(find.byKey(const Key('scan-number-1')), 'FW-018');
+    await tap(find.byKey(const Key('scan-apply-numbers')));
+    await settle(tester);
+    await open();
+    expect(find.textContaining('FW-017 / FW-018'), findsOneWidget);
+    expect(find.text('FW-018'), findsOneWidget);
+    await tester.runAsync(() async {
+      final original = (await IsoScanDao().listRecent()).single;
+      expect(original.projectRef, row.projectRef);
+      expect(original.envelopeJson, row.envelopeJson);
+    });
+  });
+
   testWidgets('zapisany odczyt otwiera się ponownie bez skanu', (tester) async {
     tester.view.physicalSize = const Size(1100, 2400);
     tester.view.devicePixelRatio = 1.0;

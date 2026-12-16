@@ -8,12 +8,13 @@
 /// path of a copy of the photo in `<documents>/heat_photos`, the folder the
 /// backup archive carries (`data_backup.dart`, `kPhotoPathColumns`).
 ///
-/// Only the reading is stored, not the fitter's corrections on the review
-/// screen: those end up in the project he saves from it.
+/// Confirmed duplicate weld decisions live alongside the original envelope.
+/// The project holds the other corrections from the review screen.
 library;
 
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
+import 'package:sqflite/sqflite.dart' show DatabaseExecutor;
 
 import '../domain/weld_journal/weld_entry.dart';
 import '../services/heat_photo_storage.dart';
@@ -91,6 +92,61 @@ class IsoScanRecord {
       );
 }
 
+class ScanNumbersChanged implements Exception {
+  const ScanNumbersChanged();
+}
+
+/// Optimistic token for an exact reading and profile. A backup may remap
+/// the local id, but must never apply a decision to a different revision.
+class ScanNumberDraft {
+  final String ref;
+  final String _profile;
+  final String? _stored;
+
+  const ScanNumberDraft._(this.ref, this._profile, this._stored);
+
+  String get _stamp => jsonEncode((jsonDecode(ref) as List).sublist(1));
+
+  Map<String, List<String?>> get choices {
+    if (_stored == null) return const {};
+    final data = jsonDecode(_stored);
+    if (data case {'version': 1, 'scan': String stamp, 'groups': Map<String, dynamic> groups}
+        when stamp == _stamp) {
+      final result = <String, List<String?>>{};
+      for (final entry in groups.entries) {
+        final values = entry.value;
+        if (values is! List || values.any((v) => v != null && v is! String)) {
+          throw const FormatException('Invalid weld numbers');
+        }
+        result[entry.key] = List<String?>.of(values.cast<String?>());
+      }
+      return result;
+    }
+    throw const FormatException('Unknown weld number draft');
+  }
+
+  static Future<ScanNumberDraft> _read(
+      DatabaseExecutor db, LocalRecordOwner owner, String ref) async {
+    owner.requireCurrent();
+    if (jsonDecode(ref) case [String id, int created, String _]) {
+      final rows = await db.query(IsoScanDao.table,
+          where: 'owner_scope = ? AND id = ? AND created_at = ?',
+          whereArgs: [owner.key, id, created]);
+      owner.requireCurrent();
+      if (rows.isNotEmpty && IsoScanRecord.fromRow(rows.single).projectRef == ref) {
+        return ScanNumberDraft._(ref, owner.key, rows.single['weld_numbers'] as String?);
+      }
+    }
+    throw const ScanNumbersChanged();
+  }
+
+  Future<void> check(DatabaseExecutor db, LocalRecordOwner owner) async {
+    if (_profile != owner.key || (await _read(db, owner, ref))._stored != _stored) {
+      throw const ScanNumbersChanged();
+    }
+  }
+}
+
 /// v34: odczyty należą do konta (`owner_scope`); limit [keep] liczy się
 /// osobno dla każdego konta.
 class IsoScanDao {
@@ -127,6 +183,28 @@ class IsoScanDao {
       if (record.projectRef == ref) return record;
     }
     return null;
+  }
+
+  Future<ScanNumberDraft> readNumbers(String ref) async {
+    final (owner, db) = await _owned.ownerAndDb();
+    return ScanNumberDraft._read(db, owner, ref);
+  }
+
+  Future<ScanNumberDraft> saveNumbers(
+      ScanNumberDraft expected, Map<String, List<String?>> choices) async {
+    final stored = choices.isEmpty ? null : jsonEncode({
+      'version': 1, 'scan': expected._stamp, 'groups': choices,
+    });
+    final (owner, db) = await _owned.ownerAndDb();
+    return db.transaction((txn) async {
+      await expected.check(txn, owner);
+      final id = (jsonDecode(expected.ref) as List).first as String;
+      final count = await txn.update(table, {'weld_numbers': stored},
+          where: _owned.where('id = ?'), whereArgs: [owner.key, id]);
+      owner.requireCurrent();
+      if (count != 1) throw const ScanNumbersChanged();
+      return ScanNumberDraft._(expected.ref, owner.key, stored);
+    });
   }
 
   Future<void> insert(IsoScanRecord r) async {

@@ -36,6 +36,7 @@ import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
 import '../database/project_dao.dart';
+import '../database/iso_scan_dao.dart';
 import '../domain/iso_notebook/iso_length_text.dart';
 import '../widgets/account_session_popup.dart';
 import '../widgets/local_record_scope.dart';
@@ -143,6 +144,8 @@ class _ScanReviewBody extends StatefulWidget {
   State<_ScanReviewBody> createState() => _ScanReviewScreenState();
 }
 
+enum _Marks { empty, reading, restored, saving, saved, reset, invalid, conflict, failedRead, failedSave, unavailable }
+
 enum _CutView { all, pending, excluded }
 
 class _ScanReviewScreenState extends State<_ScanReviewBody>
@@ -207,6 +210,15 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   late List<PlannedSegment> _segments;
   late ScanReviewGate _gate;
   late ScanWeldNumbers _numbers;
+  late final _archive = IsoScanDao(captureOwner: widget.session.captureOwner);
+  ScanNumberDraft? _numberDraft;
+  _Marks _marks = _Marks.empty;
+  bool get _writingMarks => _marks == _Marks.reading || _marks == _Marks.saving;
+  bool get _marksBlocked => _writingMarks || switch (_marks) {
+    _Marks.conflict || _Marks.failedRead || _Marks.failedSave ||
+    _Marks.invalid || _Marks.unavailable => true,
+    _ => false,
+  };
   Map<String, WeldNumbers> _numberChoices = {};
   List<PlannedWeld> get _welds => _numbers.active;
   late List<BomLine> _bom;
@@ -261,6 +273,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     ));
 
     _recompute();
+    if (widget.scanRef != null && _numbers.groups.isNotEmpty) {
+      _loadNumbers();
+    }
   }
 
   @override
@@ -356,7 +371,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     return null;
   }
 
-  bool get _canSave => !_saving && _gapMm != null && _gate.canSaveProject;
+  bool get _canSave => !_saving && !_writingMarks && _gapMm != null && _gate.canSaveProject;
 
   double get _totalCutMm {
     double sum = 0;
@@ -562,7 +577,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       3 => _spoolScroll,
       _ => _cutsScroll,
     };
-    if (!_canSave) return;
+    if (!_canSave || (withJournal && _marksBlocked)) return;
 
     final diameterMm = _diameterMm;
     final wallMm = _wallThicknessMm;
@@ -700,6 +715,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           : '';
       if (!mounted || !session.isCurrent) return;
       await projectDao.insertWithSegments(project, rows,
+          numberDraft: _numberDraft,
           journal: journal == null
               ? null
               : (dao: journalDao, plan: journal, stamp: stamp));
@@ -710,6 +726,12 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       if (scroll.hasClients) scroll.jumpTo(0);
       setState(() {
         _saving = false;
+        if (error is ScanNumbersChanged) {
+          _marks = _Marks.conflict;
+          _saveError = _tr('Zmieniono numery spoin. Projekt nie został zapisany.',
+              'Weld numbers changed. The project was not saved.');
+          return;
+        }
         _saveError = error is ScanJournalChanged
             ? _tr('Dziennik zmienił się po podglądzie. Nic nie zapisano. Ponów próbę i sprawdź numery spoin.',
                 'The journal changed after preview. Nothing was saved. Try again and check the weld numbers.')
@@ -2689,8 +2711,104 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         if (w.location == 'shop') _tr('warsztatowa', 'shop'),
       ].join(' · ');
 
+  Future<void> _loadNumbers() async {
+    if (_saving || _writingMarks || !widget.session.isCurrent) return;
+    setState(() => _marks = _Marks.reading);
+    try {
+      final draft = await _archive.readNumbers(widget.scanRef!);
+      if (!mounted || !widget.session.isCurrent) return;
+      _numberDraft = draft;
+      final Map<String, WeldNumbers> restored;
+      try {
+        restored = _numbers.restore(draft.choices);
+      } on FormatException {
+        _apply(() {
+          _numberChoices = {};
+          _marks = _Marks.invalid;
+        });
+        return;
+      }
+      _apply(() {
+        _numberChoices = restored;
+        _marks = restored.isEmpty ? _Marks.empty : _Marks.restored;
+        _saveError = null;
+      });
+    } catch (error) {
+      if (!mounted || !widget.session.isCurrent) return;
+      setState(() => _marks = error is ScanNumbersChanged
+          ? _Marks.unavailable : _Marks.failedRead);
+    }
+  }
+
+  Future<void> _storeNumbers() async {
+    final draft = _numberDraft;
+    if (draft == null || _saving || _writingMarks || !widget.session.isCurrent) return;
+    setState(() => _marks = _Marks.saving);
+    try {
+      final saved = await _archive.saveNumbers(draft, _numberChoices);
+      if (!mounted || !widget.session.isCurrent) return;
+      setState(() {
+        _numberDraft = saved;
+        _marks = _numberChoices.isEmpty ? _Marks.reset : _Marks.saved;
+        _saveError = null;
+      });
+    } catch (error) {
+      if (!mounted || !widget.session.isCurrent) return;
+      setState(() => _marks = error is ScanNumbersChanged
+          ? _Marks.conflict : _Marks.failedSave);
+    }
+  }
+
+  Widget _numberArchiveStatus() {
+    final ink = _ReviewInk(context);
+    final problem = _marksBlocked && !_writingMarks;
+    final color = problem ? ink.red : ink.secondary;
+    final message = switch (_marks) {
+      _Marks.reading => _tr('Wczytuję numery…', 'Loading weld numbers…'),
+      _Marks.saving => _tr('Zapisuję numery…', 'Saving weld numbers…'),
+      _Marks.empty => _tr('Zapamiętam poprawki numerów tylko dla tego skanu.',
+          'Number edits will be saved for this scan only.'),
+      _Marks.saved => _tr('Poprawki zapisane przy skanie.', 'Number edits saved with this scan.'),
+      _Marks.reset => _tr('Przywrócono numery ze skanu.', 'Original weld numbers restored.'),
+      _Marks.restored => _tr('Wczytano Twoje poprawki numerów.', 'Your number edits were restored.'),
+      _Marks.failedRead => _tr('Nie udało się odczytać poprawek.', 'Could not load number edits.'),
+      _Marks.failedSave => _tr('Poprawki są tylko na ekranie. Zapisz je przed wyjściem.',
+          'Edits are on screen only. Save them before leaving.'),
+      _Marks.conflict => _tr('Numery się zmieniły. Wczytanie zastąpi poprawki na ekranie.',
+          'Weld numbers changed. Reloading will replace your on-screen edits.'),
+      _Marks.invalid => _tr('Zapisane poprawki nie pasują do spoin. Przywróć oryginał i sprawdź numery.',
+          'Saved edits do not match these welds. Restore the original and check the numbers.'),
+      _Marks.unavailable => _tr('Brak tej wersji skanu. Możesz zapisać same cięcia.',
+          'Scan revision unavailable. You can still save cuts only.'),
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(problem ? Icons.warning_amber_rounded : Icons.bookmark_border,
+              size: 18, color: color),
+          const SizedBox(width: 6),
+          Expanded(child: Text(message, style: TextStyle(color: color, fontSize: 13))),
+        ]),
+        if (problem && _marks != _Marks.unavailable)
+          TextButton(
+            key: const Key('scan-number-recover'),
+            onPressed: _saving ? null : switch (_marks) {
+              _Marks.failedSave || _Marks.invalid => _storeNumbers,
+              _ => _loadNumbers,
+            },
+            child: Text(switch (_marks) {
+              _Marks.invalid => _tr('Przywróć numery ze skanu', 'Restore original numbers'),
+              _Marks.conflict => _tr('Wczytaj zapisane numery', 'Reload saved numbers'),
+              _ => _tr('Spróbuj ponownie', 'Retry'),
+            }),
+          ),
+      ]),
+    );
+  }
+
   Future<void> _editNumbers(WeldNumberGroup group) async {
-    if (_saving || !widget.session.isCurrent) return;
+    if (_saving || _marksBlocked || !widget.session.isCurrent) return;
     final result = await Navigator.of(context).push(
         ownerBoundPageRoute<WeldNumbers>(
             builder: (_) => ScanWeldNumberEditor(
@@ -2707,19 +2825,23 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         _numberChoices = {..._numberChoices, group.id: result};
       }
     });
+    await _storeNumbers();
   }
 
   Widget _numberButton(WeldNumberGroup group, {bool spools = false}) {
     final checked = _numberChoices[group.id];
-    final label = checked == null
-        ? _tr('Sprawdź numer', 'Check number')
+    final label = _marksBlocked ? _tr('Na ekranie', 'On screen')
+        : checked == null ? _tr('Sprawdź numer', 'Check number')
         : _tr('Zmień numery', 'Edit numbers');
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: OutlinedButton.icon(
         key: ValueKey('scan-${spools ? 'spools' : 'weld'}-numbers-${group.mark}'),
-        onPressed: () => _editNumbers(group),
-        icon: Icon(checked == null ? Icons.warning_amber_rounded : Icons.edit_outlined),
+        style: OutlinedButton.styleFrom(
+            disabledForegroundColor: _ReviewInk(context).secondary),
+        onPressed: _saving || _marksBlocked ? null : () => _editNumbers(group),
+        icon: Icon(_marksBlocked ? Icons.lock_outline
+            : checked == null ? Icons.warning_amber_rounded : Icons.edit_outlined),
         label: Text(checked == null
             ? '$label · ${group.mark} (×${group.rows.length})'
             : '$label · ${checked.map((n) => n ?? _tr('pominięto', 'skipped')).join(' / ')}'),
@@ -2742,10 +2864,10 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
             'Mapa spoin: ${_welds.length} (montażowych: $field). '
                 '${derived ? 'Rysunek nie oznacza spoin — po jednej na każdym '
                     'połączeniu rury z kształtką, numery W-001… nadane przez '
-                    'aplikację.' : _numberChoices.isEmpty ? 'Numery i typ z rysunku.' : 'Po weryfikacji numerów.'}',
+                    'aplikację.' : _numberChoices.isEmpty ? 'Numery i typ z rysunku.' : 'Uwzględniono poprawki numerów.'}',
             'Weld map: ${_welds.length} (field: $field). '
                 '${derived ? 'The drawing marks no welds — one per pipe-to-'
-                    'fitting joint, numbered W-001… by the app.' : _numberChoices.isNotEmpty ? 'Numbers reviewed.' : 'Numbers and '
+                    'fitting joint, numbered W-001… by the app.' : _numberChoices.isNotEmpty ? 'Includes number edits.' : 'Numbers and '
                     'type from the drawing.'}',
           ),
           style: TextStyle(fontSize: 13, color: _ReviewInk(context).secondary),
@@ -2768,6 +2890,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                   fontWeight: FontWeight.w600)),
           const SizedBox(height: 8),
         ],
+        if (widget.scanRef != null && _numbers.groups.isNotEmpty) _numberArchiveStatus(),
         for (final group in _numbers.groups) _numberButton(group),
         for (final w in _welds) _weldCard(w),
         if (_welds.isEmpty)
@@ -3043,6 +3166,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                   fontSize: 12.5, color: _ReviewInk(context).secondary),
             ),
           ),
+        if (widget.scanRef != null && _numbers.groups.isNotEmpty) _numberArchiveStatus(),
         for (final group in _numbers.groups) _numberButton(group, spools: true),
         for (final w in _welds) ...[
           if (w.needsSizeCheck && _sizeOptions(w).isNotEmpty)
@@ -3167,6 +3291,10 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       status = _tr('Zapiszę ${_gate.savable.length} z ${_segments.length} cięć',
           'Saving ${_gate.savable.length} of ${_segments.length} cuts');
       statusColor = _ReviewInk(context).amber;
+    } else if (withJournal && _marksBlocked) {
+      status = _writingMarks ? _tr('Proszę czekać…', 'Please wait…')
+          : _tr('Sprawdź numery spoin', 'Check weld numbers');
+      statusColor = _ReviewInk(context).amber;
     } else if (withJournal && pending > 0) {
       status =
           _tr('Spoiny do sprawdzenia · $pending', 'Welds to review · $pending');
@@ -3199,7 +3327,10 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       ],
     );
     final button = FilledButton.icon(
-      onPressed: _canSave ? () => _save(withJournal: withJournal) : null,
+      style: FilledButton.styleFrom(
+          disabledForegroundColor: _ReviewInk(context).secondary),
+      onPressed: _canSave && !(withJournal && _marksBlocked)
+          ? () => _save(withJournal: withJournal) : null,
       icon: _saving
           ? const SizedBox(
               width: 16,

@@ -475,6 +475,9 @@ void main() {
         envelopeJson: '{"result":{"titleBlock":{"revision":"B"}}}',
         createdAt: 12);
     await IsoScanDao().insert(scan);
+    final originalDraft = await IsoScanDao().readNumbers(scan.projectRef);
+    const marks = {'group': ['FW-017', null, 'W-018']};
+    await IsoScanDao().saveNumbers(originalDraft, marks);
     // This file only appears *after* export. A restored project may never
     // adopt another account's later photo with the same name.
     await IsoScanDao().insert(IsoScanRecord(
@@ -559,6 +562,10 @@ void main() {
     expect(readings.last.imagePath, isNull);
     expect(imported.id, isNot(scan.id));
     expect(copy.scanRef, imported.projectRef);
+    final draft = await scans.readNumbers(imported.projectRef);
+    expect(draft.choices, marks);
+    await scans.saveNumbers(draft, {});
+    expect((await scans.readNumbers(imported.projectRef)).choices, isEmpty);
     expect(await scans.forProject('pa', scan.projectRef), isNull);
     final sheet = await scans.forProject(copy.id, copy.scanRef!);
     expect(await File(sheet!.imagePath!).readAsString(), 'PHOTO-source-a.png');
@@ -614,6 +621,7 @@ void main() {
     expect((await ComponentLibraryDao().listAll()).single.id, 'el-a');
     final original = await scans.forProject('pa', scan.projectRef);
     expect(original!.imagePath, scan.imagePath);
+    expect((await scans.readNumbers(scan.projectRef)).choices, marks);
     expect(await File(original.imagePath!).readAsString(), 'NEW-A');
   });
 }

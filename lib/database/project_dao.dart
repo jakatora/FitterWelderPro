@@ -10,6 +10,7 @@ import '../services/heat_photo_storage.dart' show deleteUnusedHeatPhotos;
 import '../services/bar_nesting.dart' show splitCutLengths, CutPlanTooLarge, CutSplitImpossible;
 import 'cut_mark_dao.dart';
 import 'iso_drawing_dao.dart';
+import 'iso_scan_dao.dart';
 import 'local_record_owner.dart';
 import 'owned_table.dart';
 import 'segment_dao.dart';
@@ -100,11 +101,16 @@ class ProjectDao {
   /// rolls back its project, including when the user changes accounts.
   Future<void> insertWithSegments(Project p, List<Map<String, Object?>> segments,
       {({IsoDrawingRecord drawing, String batch})? sketch,
+      ScanNumberDraft? numberDraft,
       ({WeldJournalDao dao, WeldJournalImport plan, String stamp})? journal}) async {
     final (owner, db) = await _projects.ownerAndDb();
     await db.transaction((txn) async {
       owner.requireCurrent();
       await _owned.refuseForeign(txn, p.id, owner);
+      if (journal != null && numberDraft != null) {
+        if (p.scanRef != numberDraft.ref) throw const ScanNumbersChanged();
+        await numberDraft.check(txn, owner);
+      }
       await txn.insert('projects', {
         'id': p.id,
         'owner_scope': owner.key,

@@ -51,7 +51,18 @@ class ScanWeldNumbers {
   Set<String> reservedFor(WeldNumberGroup group) => _reserved.difference(
       {_key(group.mark), ...?choices[group.id]?.whereType<String>().map(_key)});
 
-  ScanWeldNumbers(List<PlannedWeld> raw, Map<String, WeldNumbers> answers) {
+  final List<PlannedWeld> _raw;
+
+  Map<String, WeldNumbers> restore(Map<String, WeldNumbers> answers) {
+    final result = ScanWeldNumbers(_raw, answers);
+    if (result.choices.length != answers.length) {
+      throw const FormatException('Changed weld group');
+    }
+    return result.choices;
+  }
+
+  ScanWeldNumbers(List<PlannedWeld> raw, Map<String, WeldNumbers> answers)
+      : _raw = raw {
     final byMark = <String, List<PlannedWeld>>{};
     for (final w in raw) {
       (byMark[_key(w.number)] ??= []).add(w);
