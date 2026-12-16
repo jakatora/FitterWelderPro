@@ -44,6 +44,8 @@ import 'pid_evrb_preview.dart';
 import 'pid_info.dart';
 import 'pid_catalog.dart';
 import 'pid_project.dart';
+import 'pid_sheet_backup.dart';
+import 'pid_backup_dialog.dart';
 import 'pid_saved_drawings.dart';
 import 'pid_schedule.dart';
 import 'pid_schedule_panel.dart';
@@ -455,6 +457,61 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
 
   void notify(String message) {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  bool _backupPending = false;
+  Future<void> _sheetBackup({required bool restore}) async {
+    final active = project, drawingParts = traces;
+    if (_backupPending || busy || (!restore && active == null)) return;
+    final session = widget.session;
+    setState(() => _backupPending = true);
+    bool current() => mounted && session.isCurrent && identical(active, project) &&
+        identical(drawingParts, traces);
+    try {
+      await writes;
+      final owner = await session.captureOwner();
+      if (!current()) return;
+      final sheet = restore
+          ? await pickPidSheet(owner, tr('Wybierz kopię P&ID', 'Choose P&ID backup'))
+          : await PidSheetBackup.capture(active!.id, owner);
+      if (!mounted || sheet == null || !current() || !owner.isCurrent) return;
+      if (!restore && !sheet.matches(drawingParts)) {
+        notify(tr('Zapisane elementy różnią się od widoku. Sprawdź zapis przed wykonaniem kopii.',
+            'Saved items differ from the current view. Check saved changes before backing up.'));
+        return;
+      }
+      final approved = await _showProjectDialog<bool>(
+          context: context, builder: (_) => PidBackupDialog(sheet: sheet, restore: restore));
+      if (approved != true || !current() || !owner.isCurrent) return;
+      if (restore) {
+        await sheet.restore();
+        if (!current()) return;
+        await refreshRecent();
+        if (!current()) return;
+        await reopen(sheet.id);
+        if (mounted && owner.isCurrent && project?.id == sheet.id) {
+          notify(tr('Przywrócono arkusz.', 'Sheet restored.'));
+        }
+      } else if (await savePidSheet(sheet, tr('Zapisz kopię P&ID', 'Save P&ID backup'), current) && current()) {
+        notify(tr('Zapisano kopię arkusza.', 'Sheet backup saved.'));
+      }
+    } catch (e) {
+      if (!current()) return;
+      notify(switch (e) {
+        PidSheetExists() => tr('Arkusz już istnieje. Zachowano lokalną wersję.',
+            'Sheet already exists. The local version was kept.'),
+        PidSheetOwnerMismatch() => tr('Kopia należy do innego profilu. Zmień profil i spróbuj ponownie.',
+            'This copy belongs to a different profile. Switch profiles and retry.'),
+        PidSheetTooLarge() => tr('Za duża kopia P&ID. Limit to 64 MB i 512 plików.',
+            'P&ID backup too large. Limit of 64 MB and 512 files.'),
+        _ => restore ? tr('Nie udało się przywrócić arkusza. Wybierz oryginalny ZIP z czytnika P&ID.',
+            'Could not restore the sheet. Choose the original ZIP from the P&ID reader.')
+          : tr('Nie zapisano kopii. Sprawdź wolne miejsce i spróbuj ponownie.',
+            'Backup failed. Check free space and retry.'),
+      });
+    } finally {
+      if (mounted) setState(() => _backupPending = false);
+    }
   }
 
   Future<void> attachPipeData() async {
@@ -3257,6 +3314,21 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                         'Dotknij nieodczytanego miejsca na zdjęciu, aby oznaczyć je ręcznie.',
                                         'Tap an unreadable area on the photo to mark it manually.')),
                                 ],
+                                Wrap(spacing: 8, children: [
+                                  if (project != null)
+                                    TextButton.icon(
+                                      key: const Key('pid-backup-save'),
+                                      icon: const Icon(Icons.folder_zip_outlined),
+                                      label: Text(tr('Kopia arkusza', 'Sheet backup')),
+                                      onPressed: busy || _backupPending ? null : () => _sheetBackup(restore: false),
+                                    ),
+                                  TextButton.icon(
+                                    key: const Key('pid-backup-read'),
+                                    icon: const Icon(Icons.restore),
+                                    label: Text(tr('Przywróć arkusz z ZIP', 'Restore sheet from ZIP')),
+                                    onPressed: busy || _backupPending ? null : () => _sheetBackup(restore: true),
+                                  ),
+                                ]),
                                 if (recent.isNotEmpty)
                                   ExpansionTile(
                                       key: ValueKey(('saved-drawings', d == null)),
