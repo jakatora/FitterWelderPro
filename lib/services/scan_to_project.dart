@@ -1340,9 +1340,20 @@ ScanPlan planFromScan(
     fitter: fitter,
     warnings: warnings,
   );
+  // A continuous pipe can span several takeoffs. Use every original
+  // schedule, even if a different one was retained for the merged graph.
+  final schedules = {
+    for (final seg in pipeSegments)
+      seg.id: <String?>{
+        for (final id in merge.parts[seg.id] ?? [seg.id])
+          if (_clean(originals[id]!.schedule) != null)
+            _normaliseSchedule(originals[id]!.schedule),
+      },
+  };
   final dimensions = [
     for (final seg in pipeSegments)
       _sizeColumns(
+        schedules: schedules[seg.id]!,
         pipes: pipes,
         seg: seg,
         dn: sizes.dn[seg.id],
@@ -1641,12 +1652,18 @@ ScanPlan planFromScan(
     } else if (dn != null &&
         geo.wall == null &&
         draft.wallThicknessMm != null) {
+      final series = schedules[segmentId]!;
+      final labels = series.map((s) => s == null ? 'SCH ?' : 'SCH $s').join(' / ');
       gaps.add(ScanIssue(
         code: ScanIssueCode.missingSegmentWall,
         blocking: true,
         segmentId: segmentId,
-        pl: 'Nieznana grubość ścianki. Dotknij DN$dn i wpisz grubość dla tego odcinka.',
-        en: 'Wall thickness unknown. Tap DN$dn and enter the thickness for this run.',
+        pl: series.length > 1
+            ? 'Na jednej rurze są różne oznaczenia ($labels). Sprawdź rysunek, dotknij DN$dn i wpisz grubość ścianki.'
+            : 'Nieznana grubość ścianki. Dotknij DN$dn i wpisz grubość dla tego odcinka.',
+        en: series.length > 1
+            ? 'Conflicting markings on one pipe ($labels). Check the drawing, tap DN$dn and enter the wall thickness.'
+            : 'Wall thickness unknown. Tap DN$dn and enter the thickness for this run.',
       ));
     }
 
@@ -2529,6 +2546,7 @@ bool _validPipeBore(double? od, double? wall) =>
 
 /// OD and wall of one run.
 ({double? od, double? wall}) _sizeColumns({
+  required Set<String?> schedules,
   required _PipeTable pipes,
   required AiSegment seg,
   required int? dn,
@@ -2537,7 +2555,7 @@ bool _validPipeBore(double? od, double? wall) =>
   required ScanFitterInput fitter,
 }) {
   final fitterWall = fitter.segmentWallMm[seg.id];
-  final ownSchedule = _normaliseSchedule(seg.schedule);
+  final ownSchedule = schedules.singleOrNull;
   double? tableWall(int? d, String? schedule) {
     if (d == null || schedule == null) return null;
     return _rowForDn(d)?.walls[schedule];
@@ -2551,7 +2569,7 @@ bool _validPipeBore(double? od, double? wall) =>
         (dn == null ? null : _rowForDn(dn)?.od);
     // A printed but unreadable series is not permission to use another
     // series from the heading. Require a measurement on this run.
-    final wall = fitterWall ?? (_clean(seg.schedule) == null
+    final wall = fitterWall ?? (schedules.isEmpty
         ? draft.wallThicknessMm : tableWall(dn ?? draft.dn, ownSchedule));
     return (od: od, wall: wall);
   }
@@ -2559,7 +2577,7 @@ bool _validPipeBore(double? od, double? wall) =>
   final row = _rowForDn(dn);
   return (
     od: row?.od,
-    wall: fitterWall ?? tableWall(dn, _clean(seg.schedule) != null
+    wall: fitterWall ?? tableWall(dn, schedules.isNotEmpty
         ? ownSchedule : pipes.schedule(dn)),
   );
 }
