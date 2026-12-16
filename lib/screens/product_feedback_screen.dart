@@ -39,19 +39,21 @@ class ProductFeedbackScreen extends StatelessWidget {
       this.module,
       this.initialProblem = false,
       this.parameters = const []})
-      : _copyText = null;
+      : _copyText = null, _copyTool = null;
 
   const ProductFeedbackScreen._copy({
     required this.sendReport,
     required this.module,
-    required this.initialProblem,
+    required String tool,
     required String text,
   })  : _copyText = text,
+        _copyTool = tool,
+        initialProblem = tool == 'home.problem',
         parameters = const [];
 
   final List<String> parameters;
 
-  final String? _copyText;
+  final String? _copyText, _copyTool;
 
   final ({String id, String name})? module;
   final bool initialProblem;
@@ -122,8 +124,8 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
           title: Text(
               dialog.tr(pl: 'Porzucić zgłoszenie?', en: 'Discard feedback?')),
           content: Text(dialog.tr(
-              pl: 'Po wyjściu stracisz niewysłaną treść.',
-              en: 'Leaving will erase your unsent text.')),
+              pl: 'Niewysłana treść i wybrane zdjęcie znikną z formularza.',
+              en: 'Leaving clears the unsent message and any selected photo from the form.')),
           actions: [
             TextButton(
               style: TextButton.styleFrom(
@@ -160,8 +162,11 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
   Set<String> _blocked = {};
   int _loadVersion = 0;
   final _field = GlobalKey<FormFieldState<String>>();
-  late bool _problem = widget.input.initialProblem;
-  // Mail delivery depends on home.idea / home.problem. The owner sees the
+  late String _tool = widget.input._copyTool ??
+      (widget.input.initialProblem ? 'home.problem' : 'home.idea');
+  bool get _problem => _tool == 'home.problem';
+  bool get _missing => _tool == 'home.tool';
+  // Mail delivery depends on the private report category. The owner sees the
   // report text, so include the public catalog name in the message itself.
   String get _prefix =>
       widget.input.module == null ? '' : '[${widget.input.module!.name}]\n';
@@ -200,7 +205,7 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
                 s.isExplicit &&
                 (widget.input.module == null ||
                     widget.input.module!.id == s.skill) &&
-                (s.tool == 'home.idea' || s.tool == 'home.problem'))
+                privateReportTools.contains(s.tool))
             .toList();
       });
     }
@@ -270,7 +275,7 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
             kind: FeedbackKind.explicit,
             text: '$_prefix${_text.text.trim()}',
             skill: widget.input.module?.id,
-            tool: _problem ? 'home.problem' : 'home.idea',
+            tool: _tool,
             lang: context.language);
     setState(() {
       _busy = true;
@@ -304,9 +309,13 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
       if (pending == null) {
         if (!await FeedbackStore.instance.add(signal, approvedPhoto: bytes)) {
           if (_active) {
-            setState(() => _notice = context.tr(
-                pl: 'Nie udało się zapisać zgłoszenia. Treść pozostała w formularzu.',
-                en: 'Could not save your feedback. Your text is still in the form.'));
+            setState(() => _notice = bytes != null
+                ? context.tr(
+                    pl: 'Nie zapisano zgłoszenia. Tekst i zdjęcie są w formularzu. Sprawdź wolne miejsce lub usuń zdjęcie i spróbuj ponownie.',
+                    en: 'Report not saved. Your text and photo are still here. Check free space or remove the photo and try again.')
+                : context.tr(
+                    pl: 'Nie udało się zapisać zgłoszenia. Treść pozostała w formularzu.',
+                    en: 'Could not save your feedback. Your text is still in the form.'));
           }
           return;
         }
@@ -410,7 +419,7 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
         await Navigator.of(context).push(ownerBoundPageRoute<void>(
           builder: (_) => ProductFeedbackScreen._copy(
             module: (id: id, name: moduleLabel),
-            initialProblem: item.tool == 'home.problem',
+            tool: item.tool!,
             sendReport: widget.input.sendReport,
             text: _copyBody(item),
           ),
@@ -420,7 +429,7 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
       }
       if (!sameForm || _text.text.trim().isNotEmpty) return;
       setState(() {
-        _problem = item.tool == 'home.problem';
+        _tool = item.tool!;
         _receipt = null;
         _retryId = null;
         _notice = null;
@@ -472,6 +481,8 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
           title: Text(item.text, maxLines: 3, overflow: TextOverflow.ellipsis),
           subtitle: Text(rejected
               ? tr(pl: 'Treść odrzucona', en: 'Content rejected')
+              : item.tool == 'home.tool'
+                  ? tr(pl: 'Rodzaj • brakujące narzędzie', en: 'Pending tool request')
               : item.tool == 'home.idea'
                   ? tr(pl: 'Rodzaj • pomysł', en: 'Pending idea')
                   : tr(pl: 'Rodzaj • problem', en: 'Pending issue')),
@@ -561,11 +572,16 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
                             key: const Key('community-ideas'),
                             onPressed: _busy
                                 ? null
-                                : () => Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                        builder: (_) => IdeaBoard(
-                                            moduleId:
-                                                widget.input.module?.id))),
+                                : () {
+                                    _focus.unfocus();
+                                    final hasDraft = _text.text.trim().isNotEmpty || _photo != null;
+                                    Navigator.of(context).push(MaterialPageRoute(
+                                      builder: (_) => IdeaBoard(
+                                        moduleId: widget.input.module?.id,
+                                        hasPrivateDraft: hasDraft,
+                                      ),
+                                    ));
+                                  },
                             icon: const Icon(Icons.how_to_vote_outlined),
                             label: Text(tr(
                                 pl: 'Pomysły społeczności',
@@ -589,30 +605,27 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
                               ]);
                         }),
                         const SizedBox(height: 12),
-                        SegmentedButton<bool>(
-                            style: const ButtonStyle(
-                                minimumSize:
-                                    WidgetStatePropertyAll(Size(0, 48))),
-                            showSelectedIcon: false,
-                            segments: [
-                              ButtonSegment(
-                                  value: false,
-                                  icon: const Icon(Icons.lightbulb_outline),
-                                  label: Text(tr(pl: 'Pomysł', en: 'Idea'))),
-                              ButtonSegment(
-                                  value: true,
-                                  icon: const Icon(Icons.build_outlined),
-                                  label: Text(tr(pl: 'Problem', en: 'Issue'))),
-                            ],
-                            selected: {_problem},
-                            onSelectionChanged: _busy
-                                ? null
-                                : (v) => setState(() {
-                                      _problem = v.single;
-                                      _retryId = null;
-                                      _notice = null;
-                                      _receipt = null;
-                                    })),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            for (final (key, label) in [
+                              ('home.idea', tr(pl: 'Pomysł', en: 'Idea')),
+                              ('home.problem', tr(pl: 'Problem', en: 'Issue')),
+                              ('home.tool', tr(pl: 'Brak narzędzia', en: 'Missing tool')),
+                            ])
+                              ChoiceChip(
+                                key: ValueKey(key),
+                                label: Text(label),
+                                selected: _tool == key,
+                                showCheckmark: true,
+                                onSelected: _busy ? null : (_) => setState(() {
+                                  _tool = key;
+                                  _retryId = _notice = _receipt = null;
+                                }),
+                              ),
+                          ],
+                        ),
                         const SizedBox(height: 20),
                         TextFormField(
                             key: _field,
@@ -640,14 +653,19 @@ class _ProductFeedbackScreenState extends State<_PrivateReportForm> {
                                     .always,
                                 hintMaxLines: 6,
                                 errorMaxLines: 6,
-                                labelText: _problem
+                                labelText: _missing
+                                    ? tr(pl: 'Jakiego narzędzia brakuje?', en: 'Which tool is missing?')
+                                    : _problem
                                     ? tr(
                                         pl: 'Co działa źle?',
                                         en: 'What went wrong?')
                                     : tr(
                                         pl: 'Czego Ci brakuje?',
                                         en: 'What would help you?'),
-                                hintText: _problem
+                                hintText: _missing
+                                    ? tr(pl: 'Co chcesz obliczyć? Podaj dane, jednostki i potrzebny wynik.',
+                                        en: 'What do you need to calculate? Include inputs, units and the result you need.')
+                                    : _problem
                                     ? tr(
                                         pl:
                                             'Co się stało? Jakiego wyniku oczekujesz?',

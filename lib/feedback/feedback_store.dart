@@ -153,7 +153,7 @@ class FeedbackStore {
             .where((e) =>
                 !diagnosticsOnly ||
                 !e.isExplicit ||
-                (e.tool != 'home.problem' && e.tool != 'home.idea'))
+                !privateReportTools.contains(e.tool))
             .take(max));
       });
 

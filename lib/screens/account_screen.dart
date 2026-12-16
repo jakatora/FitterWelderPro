@@ -1142,6 +1142,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
     final status = row['status'];
     final occurrences = int.tryParse(row['occurrences'].toString()) ?? 1;
     final label = switch(row['tool']) {
+      'home.tool' => context.tr(pl:'Brakujące narzędzie',en:'Missing tool'),
       'home.idea' => context.tr(pl:'Pomysł użytkownika',en:'User idea'),
       'home.problem' => context.tr(pl:'Problem w aplikacji',en:'App issue'),
       _ => row['tool'] ?? row['kind'] ?? context.tr(pl:'Raport',en:'Report'),

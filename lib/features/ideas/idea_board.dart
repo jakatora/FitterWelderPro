@@ -35,16 +35,24 @@ String _label(BuildContext c, String key) {
 }
 
 class IdeaBoard extends StatelessWidget {
-  const IdeaBoard({super.key, this.moduleId, this.reviewQueue = false});
+  const IdeaBoard(
+      {super.key,
+      this.moduleId,
+      this.reviewQueue = false,
+      this.hasPrivateDraft = false});
   final bool reviewQueue;
   final String? moduleId;
+  final bool hasPrivateDraft;
   @override
   Widget build(BuildContext context) => LocalRecordScope(
-      builder: (_, session) => _Board(session, moduleId, reviewQueue));
+      builder: (_, session) =>
+          _Board(session, moduleId, reviewQueue, hasPrivateDraft));
 }
 
 class _Board extends StatefulWidget {
-  const _Board(this.session, this.moduleId, this.reviewQueue);
+  const _Board(
+      this.session, this.moduleId, this.reviewQueue, this.hasPrivateDraft);
+  final bool hasPrivateDraft;
   final bool reviewQueue;
   final LocalRecordSession session;
   final String? moduleId;
@@ -153,6 +161,32 @@ class _BoardState extends State<_Board> {
 
   Future<void> signIn() async {
     final nav = Navigator.of(context);
+    if (widget.hasPrivateDraft) {
+      final login = await showOwnerBoundDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+                scrollable: true,
+                title:
+                    Text(tr('Masz prywatny szkic', 'You have a private draft')),
+                content: Text(tr(
+                    'Po zalogowaniu niezapisana treść i zdjęcie znikną z formularza. Możesz najpierw wysłać zgłoszenie bez logowania.',
+                    'Signing in clears the unsaved message and photo from the form. You can send your private report first without signing in.')),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: Text(
+                          tr('Przejdź do logowania', 'Continue to sign in'))),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: Text(tr('Wróć do szkicu', 'Back to draft'))),
+                ],
+              ));
+      if (!active || login == null) return;
+      if (!login) {
+        nav.pop();
+        return;
+      }
+    }
     await nav.push(MaterialPageRoute(
         builder: (_) => AccountScreen(onAuthenticated: () => nav.pop())));
     if (active) await load();

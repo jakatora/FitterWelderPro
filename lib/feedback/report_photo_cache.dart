@@ -30,7 +30,7 @@ class ReportPhotoCache {
   static Future<String> save(
       LocalRecordOwner owner, FeedbackSignal item, Uint8List bytes) async {
     if (!item.isExplicit ||
-        !const {'home.problem', 'home.idea'}.contains(item.tool) ||
+        !privateReportTools.contains(item.tool) ||
         bytes.length < 4 ||
         bytes.length > maxBytes ||
         bytes[0] != 255 ||

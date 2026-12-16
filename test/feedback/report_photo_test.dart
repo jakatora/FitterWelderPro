@@ -75,6 +75,37 @@ void main() {
     expect(files(), isEmpty);
     expect(await store.list(), isEmpty);
   });
+  test(
+      'missing tool is private through a cache failure, retry and diagnostic flush',
+      () async {
+    final item = FeedbackSignal.create(
+        id: uid(6),
+        kind: FeedbackKind.explicit,
+        text: 'Szukam kalkulatora',
+        tool: 'home.tool');
+    final blocked = File('${dir.path}/unwritable')
+      ..writeAsStringSync('occupied');
+    ReportPhotoCache.testDirectory = Directory(blocked.path);
+    expect(await store.add(item, approvedPhoto: data), isFalse);
+    expect(await store.list(), isEmpty);
+    expect(blocked.readAsStringSync(), 'occupied');
+    ReportPhotoCache.testDirectory = dir;
+    expect(await store.add(item, approvedPhoto: data), isTrue);
+    await FeedbackConsent.instance.grant();
+    final requests = <http.Request>[];
+    final client = MockClient((r) async {
+      requests.add(r);
+      return http.Response(
+          '{"accepted":1,"duplicates":0,"photo":"stored"}', 200);
+    });
+    await uploader.flush(client: client);
+    expect(requests, isEmpty);
+    expect((await store.photoFor(item))!.bytes, data);
+    expect((await uploader.sendExplicit(item.id, client: client)).sent, 1);
+    expect(
+        jsonDecode(requests.single.body)['items'].single['tool'], 'home.tool');
+    expect(await store.list(), isEmpty);
+  });
   test('account and guest with same ID cannot see or erase one another’s file',
       () async {
     final item = report();

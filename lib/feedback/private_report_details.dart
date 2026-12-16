@@ -43,10 +43,9 @@ class _DetailsState extends State<PrivateReportDetails> {
       tr(pl: 'Wynik w aplikacji', en: 'App result'),
       tr(pl: 'Oczekiwany wynik', en: 'Expected result'),
     ];
-    final options = [
-      if (!widget.problem) tr(pl: 'Brakuje narzędzia', en: 'Missing tool'),
-      ...widget.parameters,
-    ].where((option) => !widget.original.split('\n').contains(option)).toList();
+    final options = widget.parameters
+        .where((option) => !widget.original.split('\n').contains(option))
+        .toList();
     final parts = [
       if (widget.original.isNotEmpty) widget.original,
       for (final option in options)
@@ -130,8 +129,8 @@ class _DetailsState extends State<PrivateReportDetails> {
           const SizedBox(height: 8),
           Text(
               tr(
-                  pl: 'Po dodaniu możesz edytować tekst. Zdjęcia i pliki nie zostaną dołączone.',
-                  en: 'You can edit the text after adding it. No photos or files will be attached.'),
+                  pl: 'Po dodaniu możesz edytować treść. Zdjęcie wybierasz i zatwierdzasz oddzielnie.',
+                  en: 'You can edit the message afterwards. Choose and confirm a photo separately.'),
               style: theme.textTheme.bodySmall),
         ],
       ),

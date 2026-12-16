@@ -124,7 +124,7 @@ void main() {
         id: uid(2),
         kind: FeedbackKind.explicit,
         skill: 'iso_scanner',
-        tool: 'home.problem',
+        tool: 'home.tool',
         text: '[ISO] DN 100 · 60″ • prywatny pomiar 1220 mm');
     final bytes = img.encodeJpg(img.Image(width: 640, height: 360));
     expect(await store.add(item, approvedPhoto: bytes), isTrue);
@@ -157,6 +157,7 @@ void main() {
     final inbox = await auth.request('GET', '/reports');
     final report = (inbox['items'] as List).single;
     expect(report['text'], item.text);
+    expect(report['tool'], 'home.tool');
     expect(report['hasPhoto'], 1);
     expect(inbox['pendingIdeas'], 1);
     final pathPhoto = '/reports/${item.id}/photo';
@@ -183,6 +184,23 @@ void main() {
     final vote = await board().vote(public, true);
     expect(vote.votes, 1);
     expect((await board().vote(vote, true)).votes, 1);
+    expect((await board().list('supported', 'obrot')).items.single.id, idea.id);
+    expect((await board().vote(vote, false)).votes, 0);
+    expect((await board().list('supported', '')).items, isEmpty);
+    await auth.signOut();
+    await auth.signIn('review@example.invalid', pw);
+    final open = (await board().list('new', '')).items.single;
+    final planned = await board().decide(open, 'planned', 'Skaner ISO');
+    final working =
+        await board().decide(planned, 'working', 'Sprawdzamy obrót');
+    await expectLater(board().decide(planned, 'planned', 'Spóźniona zmiana'),
+        throwsA(isA<AccountException>()));
+    await board().decide(working, 'done', 'Wersja testowa • ISO → Obrót');
+    await auth.signOut();
+    expect((await board().list('done', 'obrot')).items.single.response,
+        'Wersja testowa • ISO → Obrót');
+    await auth.signIn('worker@example.invalid', pw);
+    await expectLater(board().withdraw(idea), throwsA(isA<AccountException>()));
     await auth.signOut();
     await auth.signIn('fitter@example.invalid', pw);
     await board().withdraw(idea);

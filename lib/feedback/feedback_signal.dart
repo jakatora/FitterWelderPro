@@ -27,6 +27,9 @@ import 'redact.dart';
 /// Wersja ciała żądania `POST /api/fitter/feedback`.
 const int kFeedbackPayloadVersion = 1;
 
+/// Reports for the owner are never part of a diagnostic upload.
+const privateReportTools = {'home.idea', 'home.problem', 'home.tool'};
+
 /// Maksymalna długość tekstu sygnału (po maskowaniu).
 const int kFeedbackTextMax = 500;
 
