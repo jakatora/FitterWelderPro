@@ -26,7 +26,28 @@ import 'scan_to_project.dart';
 /// Spoiny mapy spoin odczytu [scan], w kolejności mapy.
 List<ImportWeld> importWeldsFromScan(AiScanResult scan) {
   final map = weldMapOfScan(scan);
-  return [for (final w in map.welds) _importWeld(w, map.segments)];
+  return uniqueScanWelds(map.welds.map((w) => _importWeld(w, map.segments)));
+}
+
+/// On a single drawing, don't bill any occurrence of a repeated mark until
+/// the fitter resolves it. Keep all occurrences visible in the preview.
+/// General journal imports can span multiple drawings and have other rules.
+List<ImportWeld> uniqueScanWelds(Iterable<ImportWeld> source) {
+  final items = source.toList();
+  final seen = <String>{};
+  final repeated = <String>{};
+  String key(ImportWeld w) => w.ref.trim().toLowerCase();
+  for (final w in items) {
+    final mark = key(w);
+    if (mark.isNotEmpty && !seen.add(mark)) repeated.add(mark);
+  }
+  return [
+    for (final w in items)
+      if (repeated.contains(key(w)))
+        ImportWeld(ref: w.ref, skip: ImportSkipReason.repeatedNumber)
+      else
+        w
+  ];
 }
 
 ImportLocation _location(String? l) => switch (l) {
@@ -47,7 +68,24 @@ ImportWeld _importWeld(PlannedWeld w, List<PlannedSegment> segments) {
       location: _location(w.location),
     );
   }
-  final b = _branchSizes(w, segments);
+  final comp = w.componentId;
+  final pipes = [
+    for (final s in segments)
+      if (w.segmentIds.contains(s.sourceId) ||
+          (comp != null &&
+              (s.start.componentId == comp || s.end.componentId == comp)))
+        s
+  ];
+  final sizes = {for (final s in pipes) s.diameterMm};
+  final dimensions = {for (final s in pipes) (s.diameterMm, s.wallThicknessMm)};
+  if (sizes.length > 2 || dimensions.length > sizes.length) {
+    return ImportWeld(ref: w.number, skip: ImportSkipReason.ambiguousBranch);
+  }
+  if (pipes
+      .any((s) => (s.diameterMm ?? 0) <= 0 || (s.wallThicknessMm ?? 0) <= 0)) {
+    return ImportWeld(ref: w.number, skip: ImportSkipReason.noSize);
+  }
+  final b = _branchSizes(w, pipes);
   return ImportWeld(
     ref: w.number,
     jointType: type,
@@ -61,18 +99,11 @@ ImportWeld _importWeld(PlannedWeld w, List<PlannedSegment> segments) {
 
 /// Króciec i rura główna spoiny odgałęzienia [w] — patrz opis biblioteki.
 ({PlannedSegment branch, double? headerOd})? _branchSizes(
-    PlannedWeld w, List<PlannedSegment> segments) {
+    PlannedWeld w, List<PlannedSegment> known) {
   final comp = w.componentId;
   bool endsAtFitting(PlannedSegment s) =>
       comp != null &&
       (s.start.componentId == comp || s.end.componentId == comp);
-  final known = [
-    for (final s in segments)
-      if ((w.segmentIds.contains(s.sourceId) || endsAtFitting(s)) &&
-          (s.diameterMm ?? 0) > 0 &&
-          (s.wallThicknessMm ?? 0) > 0)
-        s,
-  ];
   if (known.isEmpty) return null;
   final sizes = known.map((s) => s.diameterMm!).toSet();
   if (sizes.length > 1) {

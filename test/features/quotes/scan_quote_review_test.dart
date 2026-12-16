@@ -1,0 +1,376 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:cut_list_app/services/account_service.dart';
+import 'package:http/testing.dart';
+import 'package:http/http.dart' as http;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:cut_list_app/database/db.dart';
+import 'package:cut_list_app/database/iso_scan_dao.dart';
+import 'package:cut_list_app/database/weld_journal_dao.dart';
+import 'package:cut_list_app/database/weld_quote_dao.dart';
+import 'package:cut_list_app/domain/quotes/quote_import.dart';
+import 'package:cut_list_app/services/scan_quote_import.dart';
+import 'package:cut_list_app/services/scan_to_project.dart';
+import 'package:cut_list_app/services/iso_scanner_ai.dart';
+import 'package:cut_list_app/database/project_dao.dart';
+import 'package:cut_list_app/models/project.dart';
+import 'package:cut_list_app/domain/quotes/weld_quote.dart';
+import 'package:cut_list_app/domain/weld_journal/weld_entry.dart';
+import 'package:cut_list_app/features/quotes/quote_edit_page.dart';
+import 'package:cut_list_app/i18n/app_language.dart';
+import 'package:cut_list_app/services/quote_settings.dart';
+
+import '../../support/test_database.dart';
+
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 6; i++) {
+    await flushTestDatabase(tester);
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+WeldEntry _weld(
+  String id, {
+  required String project,
+  required String package,
+  String type = 'BW',
+  String od = '114.3',
+  String t = '6.02',
+  String position = '',
+  String shopField = '',
+}) =>
+    WeldEntry(
+      id: id,
+      weldNo: id.toUpperCase(),
+      projectName: project,
+      pipeName: '',
+      material: '',
+      od: od,
+      t: t,
+      method: '',
+      welder: '',
+      date: '',
+      notes: '',
+      status: WeldStatus.pending,
+      testPackage: package,
+      jointType: type,
+      position: position,
+      shopField: shopField,
+    );
+
+WeldQuote _quote(QuoteSite site) => WeldQuote(
+      id: 'q-import',
+      number: 'WYC/2026/010',
+      title: 'Dokończenie instalacji',
+      site: site,
+      createdAt: DateTime(2026, 10, 17).millisecondsSinceEpoch,
+      updatedAt: DateTime(2026, 10, 17).millisecondsSinceEpoch,
+    );
+
+Future<void> _clean() async {
+  final db = await AppDatabase.get();
+  for (final t in [
+    'weld_quotes',
+    'weld_journal',
+    'weld_journal_history',
+    'weld_repairs',
+    'iso_scans',
+  ]) {
+    await db.delete(t);
+  }
+}
+
+Future<void> _openEditor(WidgetTester tester, WeldQuote quote) async {
+  tester.view.physicalSize = const Size(1080, 2400);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(AppLanguageScope(
+    controller: AppLanguageController(AppLanguage.pl),
+    child: MaterialApp(
+      home: QuoteEditPage(
+        quote: quote,
+        settings: const QuoteSettings(),
+        saveDelay: const Duration(milliseconds: 100),
+      ),
+    ),
+  ));
+  await tester.pumpAndSettle();
+}
+
+Future<List<QuoteJoint>> _savedJoints(WidgetTester tester) async {
+  await tester.pump(const Duration(milliseconds: 300));
+  await _settle(tester);
+  final rows = (await tester.runAsync(() => WeldQuoteDao().listAll()))!;
+  return rows.single.joints;
+}
+
+IsoScanRecord repeatedScan() {
+  final doc = jsonDecode(File('test/golden_iso/17-spoole-spoiny-montazowe.json')
+      .readAsStringSync());
+  final marks = doc['envelope']['result']['welds'];
+  marks.last['number'] = ' fw1 ';
+  return IsoScanRecord(
+      id: 'sheet',
+      name: 'Spool 17',
+      envelopeJson: jsonEncode(doc['envelope']),
+      createdAt: DateTime(2026, 12, 16, 7, 30).millisecondsSinceEpoch);
+}
+
+Future<void> seedQuoteScan() async {
+  await _clean();
+  final db = await AppDatabase.get();
+  await db.delete('projects');
+  final scan = repeatedScan();
+  await IsoScanDao().insert(scan);
+  final dao = WeldJournalDao();
+  for (final id in ['cut', 'other']) {
+    await ProjectDao().insert(Project(
+        id: id,
+        name: 'R-12',
+        materialGroup: 'SS',
+        diameterMm: 114.3,
+        wallThicknessMm: 6.02,
+        currentDiameterMm: 114.3,
+        stockLengthMm: 6000,
+        sawKerfMm: 1.5,
+        gapMm: 0,
+        createdAt: scan.createdAt + 100000,
+        updatedAt: scan.createdAt + 100000,
+        scanRef: id == 'cut' ? scan.projectRef : 'other-scan'));
+    for (final ref in ['FW-017', 'W-018', 'GONE']) {
+      await dao.insert(_weld('$id-$ref',
+              project: 'R-12',
+              package: '',
+              od: id == 'cut' ? '88.9' : '168.3',
+              t: '5.49',
+              shopField:
+                  ref == 'FW-017' ? WeldLocation.field : WeldLocation.shop)
+          .copyWith(
+              projectId: id,
+              weldNo: ref,
+              isoDrawing: 'ISO-P-3001',
+              isoRev: 'A',
+              spool: 'SP-02'));
+    }
+    await dao.softDelete('$id-GONE');
+  }
+  await db.update('weld_journal', {'owner_scope': 'account:other'},
+      where: 'id = ?', whereArgs: ['cut-GONE']);
+  await db.update('weld_journal', {'deleted_at': null},
+      where: 'id = ?', whereArgs: ['cut-GONE']);
+  await dao.softDelete('other-FW-017');
+}
+
+Finder qKey(String key) => find.byKey(ValueKey(key));
+Future<void> pressQuote(WidgetTester t, String key) async {
+  final f = qKey(key);
+  await t.ensureVisible(f);
+  await t.pumpAndSettle();
+  await t.tap(f);
+  await _settle(t);
+  await t.pumpAndSettle();
+}
+
+Future<void> _scanList(WidgetTester t) async {
+  await t.runAsync(seedQuoteScan);
+  await _openEditor(t, _quote(QuoteSite.shop));
+  await pressQuote(t, 'import-joints');
+  await pressQuote(t, 'import-source-scan');
+}
+
+void main() {
+  useTestDatabase();
+
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('two readings of one weld number are not two billable welds', () {
+    final scan = AiScanResult.fromEnvelope(repeatedScan().envelope!);
+    final plan = planQuoteImport(importWeldsFromScan(scan),
+        defaultPosition: WeldPosition.pa);
+    expect(plan.weldCount, 4);
+    expect(plan.skippedCount, 2);
+  });
+
+  test(
+      'separate sizes keep their OD and wall, an unmarked run stays unresolved',
+      () {
+    for (final order in [
+      [25, 50, 100],
+      [100, 50, 25]
+    ]) {
+      final scan = AiScanResult(
+          schemaVersion: 2,
+          sizeNotation: 'DN',
+          titleBlock: AiTitleBlock(schedule: 'Sch 40', material: 'A312 TP316L'),
+          segments: [
+            for (final n in order)
+              AiSegment(
+                  id: 'S$n',
+                  dn: n,
+                  dimensionMm: 500,
+                  confidence: AiConfidence.high),
+            AiSegment(id: 'X', dimensionMm: 300, confidence: AiConfidence.high)
+          ]);
+      final plan = planFromScan(scan);
+      expect({
+        for (final s in plan.segments)
+          s.sourceId: (s.dn, s.diameterMm, s.wallThicknessMm)
+      }, {
+        'S25': (25, 33.4, 3.38),
+        'S50': (50, 60.3, 3.91),
+        'S100': (100, 114.3, 6.02),
+        'X': (null, null, null)
+      });
+      expect(plan.gapsFor('X'), isNotEmpty);
+    }
+  });
+
+  test('BR does not select the smallest and largest pipe from three diameters',
+      () {
+    final scan = AiScanResult(
+        schemaVersion: 2,
+        sizeNotation: 'DN',
+        titleBlock: AiTitleBlock(schedule: 'Sch 40', material: 'A312 TP316L'),
+        segments: [
+          for (final n in [25, 50, 100])
+            AiSegment(
+                id: 'S$n',
+                dn: n,
+                dimensionMm: 500,
+                confidence: AiConfidence.high)
+        ],
+        weldMarks: [
+          AiWeld(
+              id: 'F1',
+              number: 'BR-21',
+              jointType: 'BR',
+              betweenIds: ['S25', 'S50', 'S100'],
+              confidence: AiConfidence.high)
+        ]);
+    final plan = planQuoteImport(importWeldsFromScan(scan),
+        defaultPosition: WeldPosition.pa);
+    expect(plan.weldCount, 0);
+    expect(plan.skipped.single.reason, ImportSkipReason.ambiguousBranch);
+  });
+
+  test('same OD with competing branch walls stays unresolved', () {
+    final scan = AiScanResult(
+        schemaVersion: 2,
+        sizeNotation: 'DN',
+        titleBlock: AiTitleBlock(schedule: 'Sch 40', material: 'A312 TP316L'),
+        segments: [
+          for (final n in [40, 80])
+            AiSegment(
+                id: 'S$n',
+                dn: 50,
+                schedule: 'Sch $n',
+                dimensionMm: 500,
+                confidence: AiConfidence.high)
+        ],
+        weldMarks: [
+          AiWeld(
+              id: 'F1',
+              number: 'BR-21',
+              jointType: 'BR',
+              betweenIds: ['S40', 'S80'],
+              confidence: AiConfidence.high)
+        ]);
+    expect(importWeldsFromScan(scan).single.skip,
+        ImportSkipReason.ambiguousBranch);
+  });
+
+  test(
+      'a journal is linked by owner, project ID and original scan, even after rename',
+      () async {
+    await seedQuoteScan();
+    final dao = IsoScanDao();
+    await dao.rename('sheet', 'New label');
+    final source = (await dao.quoteSources()).single;
+    expect(source.journals.single.entries.map((e) => e.weldNo),
+        ['FW-017', 'W-018']);
+    expect(source.journals.single.projectId, 'cut');
+    await WeldJournalDao().softDelete('cut-FW-017');
+    expect(
+        (await dao.quoteSources()).single.journals.single.entries.single.weldNo,
+        'W-018');
+    final db = await AppDatabase.get();
+    await db.update('iso_scans', {'envelope_json': '{}'},
+        where: 'id=?', whereArgs: ['sheet']);
+    expect((await dao.quoteSources()).single.journals, isEmpty);
+  });
+
+  testWidgets(
+      'compare raw scan and saved corrections, select just the linked journal, reload quote',
+      (t) async {
+    await _scanList(t);
+    expect(qKey('import-linked-other'), findsNothing);
+    await pressQuote(t, 'import-scan-sheet');
+    expect(qKey('import-duplicate-number'), findsOneWidget);
+    expect(find.text('4×'), findsOneWidget);
+    await pressQuote(t, 'import-back');
+    await pressQuote(t, 'import-linked-cut');
+    expect(qKey('import-duplicate-number'), findsNothing);
+    expect(find.text('2×'), findsOneWidget);
+    expect(find.textContaining('FW-017, W-018'), findsOneWidget);
+    await pressQuote(t, 'import-confirm');
+    final joint = (await _savedJoints(t)).single;
+    expect((joint.label, joint.count, joint.odMm, joint.wallMm),
+        ('R-12', 2, 88.9, 5.49));
+    await t.pump(const Duration(seconds: 5));
+  });
+
+  for (final linked in [false, true]) {
+    testWidgets(
+        'do not add outdated ${linked ? 'journal' : 'scan'} data, retry with fresh preview',
+        (t) async {
+      await _scanList(t);
+      await pressQuote(t, linked ? 'import-linked-cut' : 'import-scan-sheet');
+      await t.runAsync(() async {
+        if (linked) {
+          await WeldJournalDao().softDelete('cut-W-018');
+        } else {
+          await IsoScanDao().rename('sheet', 'Changed');
+        }
+      });
+      await pressQuote(t, 'import-confirm');
+      expect(
+          find.textContaining('Skan lub spoiny zmieniły się'), findsOneWidget);
+      expect(qKey('import-confirm'), findsNothing);
+      await t.tap(find.text('Spróbuj ponownie'));
+      await _settle(t);
+      await t.pumpAndSettle();
+      await pressQuote(t, 'import-linked-cut');
+      expect(find.text(linked ? '1×' : '2×'), findsOneWidget);
+      await t.pump(const Duration(seconds: 5));
+    });
+  }
+
+  testWidgets('switching accounts closes the private journal preview',
+      (t) async {
+    final old = AccountService.instance;
+    final client = MockClient((_) async =>
+        http.Response('{"account":{"id":"qa-other"},"token":"fixture"}', 200));
+    final guest = AccountService.forTesting(client);
+    AccountService.instance = guest;
+    addTearDown(() {
+      AccountService.instance = old;
+      guest.dispose();
+      client.close();
+    });
+    await t.runAsync(guest.load);
+    await _scanList(t);
+    await pressQuote(t, 'import-linked-cut');
+    expect(find.textContaining('FW-017, W-018'), findsOneWidget);
+    await t.runAsync(() async {
+      await guest.signIn('fixture', 'fixture');
+    });
+    await _settle(t);
+    await t.pumpAndSettle();
+    expect(find.textContaining('FW-017'), findsNothing);
+    expect(qKey('import-confirm'), findsNothing);
+  });
+}

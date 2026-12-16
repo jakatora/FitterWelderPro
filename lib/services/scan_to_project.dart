@@ -2175,6 +2175,11 @@ _Sizes _resolveSizes({
     }
   }
 
+  // Disconnected runs can have their own diameters without a reducer
+  // between them. Never use the first run's OD and wall for every DN.
+  if (conflicted.isNotEmpty || zoneDn.values.whereType<int>().toSet().length > 1) {
+    out.singleZone = false;
+  }
   if (out.singleZone) {
     // One size everywhere: the project's — the fitter's own value wins over
     // the drawing, as for the header.
@@ -2209,7 +2214,7 @@ _Sizes _resolveSizes({
       if (note != null) out.note[segments[i].id] = note;
     }
   } else {
-    if (separators == 0) {
+    if (separators == 0 && oletSeparators > 0) {
       // Only olets split the route: every zone that is not an olet's outlet
       // is the header the olets sit on — the line, the project's size.
       for (final root in roots) {

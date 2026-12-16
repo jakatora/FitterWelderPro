@@ -15,10 +15,24 @@ library;
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
+import '../domain/weld_journal/weld_entry.dart';
 import '../services/heat_photo_storage.dart';
 
 import 'local_record_owner.dart';
 import 'owned_table.dart';
+
+/// One saved project, linked by scan fingerprint and project id, never by name.
+typedef ScanJournalSource = ({
+  String projectId,
+  String name,
+  int createdAt,
+  List<WeldEntry> entries,
+});
+
+typedef ScanQuoteSource = ({
+  IsoScanRecord record,
+  List<ScanJournalSource> journals,
+});
 
 /// One stored reading.
 class IsoScanRecord {
@@ -157,6 +171,52 @@ class IsoScanDao {
         limit: limit);
     owner.requireCurrent();
     return rows.map(IsoScanRecord.fromRow).toList();
+  }
+
+  /// Read the sheet and its project journals from a single owner-scoped
+  /// snapshot. A renamed scan still matches, a replaced reading does not.
+  Future<List<ScanQuoteSource>> quoteSources({String? scanId}) async {
+    final (owner, db) = await _owned.ownerAndDb();
+    final result = await db.transaction((txn) async {
+      final rows = await txn.query(table,
+          where: _owned.where(scanId == null ? null : 'id = ?'),
+          whereArgs: [owner.key, if (scanId != null) scanId],
+          orderBy: 'created_at DESC, id DESC',
+          limit: keep);
+      if (rows.isEmpty) return <ScanQuoteSource>[];
+      final scans = rows.map(IsoScanRecord.fromRow);
+      final sources = {
+        for (final scan in scans) scan.projectRef: (
+          record: scan, journals: <ScanJournalSource>[]
+        )
+      };
+      final entries = await txn.rawQuery(
+          'SELECT w.id, w.weld_no, w.project_id, w.joint_type, w.od, w.t, '
+          'w.position, w.shop_field, w.iso_drawing, w.iso_rev, w.spool, '
+          'p.name AS cut_name, p.created_at AS cut_created, '
+          'p.scan_ref AS cut_ref FROM projects p JOIN weld_journal w '
+          'ON w.project_id = p.id AND w.owner_scope = p.owner_scope '
+          'WHERE p.owner_scope = ? AND w.deleted_at IS NULL '
+          'AND p.scan_ref IN (${List.filled(sources.length, '?').join(',')}) '
+          'ORDER BY p.created_at DESC, p.id, w.id',
+          [owner.key, ...sources.keys]);
+      for (final row in entries) {
+        final journals = sources[row['cut_ref']]!.journals;
+        final entry = WeldEntry.fromRow(row);
+        if (journals.isEmpty || journals.last.projectId != entry.projectId) {
+          journals.add((
+            projectId: entry.projectId!,
+            name: row['cut_name'] as String? ?? '',
+            createdAt: row['cut_created'] as int,
+            entries: <WeldEntry>[],
+          ));
+        }
+        journals.last.entries.add(entry);
+      }
+      return sources.values.toList();
+    });
+    owner.requireCurrent();
+    return result;
   }
 
   Future<bool> rename(String id, String name) async {

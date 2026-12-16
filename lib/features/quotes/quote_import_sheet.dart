@@ -6,6 +6,8 @@
 // domain/quotes/quote_import.dart; spoiny projektu CUT (reguły liczenia):
 // services/cut_quote_import.dart.
 
+import 'dart:convert';
+
 import '../../widgets/account_session_popup.dart';
 import '../../widgets/workshop_app_bar.dart';
 import '../../widgets/workspace_body.dart';
@@ -53,7 +55,37 @@ class _ScanItem {
   final IsoScanRecord record;
   final AiScanResult? scan;
   final String label;
-  const _ScanItem(this.record, this.scan, this.label);
+  final List<ScanJournalSource> journals;
+  const _ScanItem(this.record, this.scan, this.label, this.journals);
+}
+
+String _journalRevision(ScanJournalSource source) => jsonEncode([
+      source.projectId, source.name, source.createdAt,
+      for (final w in source.entries)
+        [w.id, w.weldNo, w.jointType, w.od, w.t, w.position, w.shopField,
+          w.isoDrawing, w.isoRev, w.spool]
+    ]);
+
+class _ScanChoice {
+  final _ScanItem item;
+  final ScanJournalSource? journal;
+  const _ScanChoice(this.item, this.journal);
+
+  bool matches(ScanQuoteSource fresh) {
+    if (item.record.projectRef != fresh.record.projectRef ||
+        item.record.name != fresh.record.name) {
+      return false;
+    }
+    final chosen = journal;
+    if (chosen == null) {
+      // If corrections appeared in the meantime, offer the choice again.
+      return jsonEncode(item.journals.map(_journalRevision).toList()) ==
+          jsonEncode(fresh.journals.map(_journalRevision).toList());
+    }
+    final current = fresh.journals
+        .where((j) => j.projectId == chosen.projectId).singleOrNull;
+    return current != null && _journalRevision(chosen) == _journalRevision(current);
+  }
 }
 
 /// Projekt CUT na liście: spoiny do wyceny i do sprawdzenia przy typach
@@ -107,7 +139,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
   String? _error;
 
   List<_ScanItem> _scans = const [];
-  _ScanItem? _scan;
+  _ScanChoice? _scan;
 
   List<WeldEntry> _journal = const [];
   String? _project;
@@ -144,7 +176,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
       _error = null;
     });
     try {
-      final rows = await _scanDao.listRecent();
+      final rows = await _scanDao.quoteSources();
       if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _scans = [for (final r in rows) _scanItem(r)];
@@ -161,7 +193,8 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     }
   }
 
-  _ScanItem _scanItem(IsoScanRecord r) {
+  _ScanItem _scanItem(ScanQuoteSource source) {
+    final r = source.record;
     final env = r.envelope;
     AiScanResult? scan;
     if (env != null) {
@@ -174,13 +207,17 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     final label = scan == null
         ? (r.name ?? '')
         : scanImportLabel(scan, fallbackName: r.name);
-    return _ScanItem(r, scan, label);
+    return _ScanItem(r, scan, label, source.journals);
   }
 
-  void _pickScan(_ScanItem item) {
+  void _pickScan(_ScanItem item, [ScanJournalSource? journal]) {
     final scan = item.scan;
     QuoteImportPlan? plan;
-    if (scan != null) {
+    if (journal != null) {
+      plan = planQuoteImport(
+          uniqueScanWelds(journal.entries.map(importWeldFromJournal)),
+          defaultPosition: _defaultPosition, stainless: _stainless);
+    } else if (scan != null) {
       try {
         plan = planQuoteImport(importWeldsFromScan(scan),
             defaultPosition: _defaultPosition, stainless: _stainless);
@@ -204,9 +241,10 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
             pl: 'Skan ISO ${_date(item.record.createdAt)}',
             en: 'ISO scan ${_date(item.record.createdAt)}');
     setState(() {
-      _scan = item;
+      _scan = _ScanChoice(item, journal);
       _stage = _Stage.preview;
-      _setPlan(plan!, label);
+      _setPlan(plan!, journal == null || journal.name.trim().isEmpty
+          ? label : journal.name.trim());
     });
   }
 
@@ -394,6 +432,31 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
   Future<void> _confirm() async {
     final plan = _plan;
     if (plan == null || _loading) return;
+    final choice = _scan;
+    if (choice != null) {
+      final generation = ++_loadGeneration;
+      setState(() => _loading = true);
+      try {
+        final fresh = await _scanDao.quoteSources(scanId: choice.item.record.id);
+        if (!mounted || generation != _loadGeneration) return;
+        if (fresh.length != 1 || !choice.matches(fresh.single)) {
+          throw StateError('ISO changed');
+        }
+      } catch (_) {
+        if (!mounted || generation != _loadGeneration) return;
+        setState(() {
+          _loading = false;
+          _stage = _Stage.scans;
+          _scan = null;
+          _plan = null;
+          _error = context.tr(
+            pl: 'Skan lub spoiny zmieniły się albo są niedostępne. Wczytaj dane ponownie i sprawdź podgląd.',
+            en: 'The scan or welds changed or are unavailable. Reload the data and check the preview.',
+          );
+        });
+        return;
+      }
+    }
     final item = _cut;
     if (item != null) {
       if (item.review!.changed && !_checkedRevision) return;
@@ -542,8 +605,8 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
           icon: Icons.document_scanner_outlined,
           title: context.tr(pl: 'Skan izometryku', en: 'Isometric scan'),
           subtitle: context.tr(
-              pl: 'Zapisany odczyt skanera ISO — mapa spoin z rysunku.',
-              en: 'A stored ISO scanner reading — the weld map of the drawing.'),
+              pl: 'Odczyt rysunku lub spoiny zapisane z niego w dzienniku.',
+              en: 'The original reading or welds saved to the journal from this scan.'),
           onTap: _openScans,
         ),
         _sourceTile(
@@ -917,6 +980,54 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     ];
   }
 
+  Widget _linkedScan(_ScanItem item) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(item.label.isEmpty ? _date(item.record.createdAt) : item.label,
+            style: TextStyle(color: context.calcTextSec, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 4),
+        Text(context.tr(
+          pl: 'Wybierz jedno źródło. Dziennik uwzględnia zapisane poprawki.',
+          en: 'Choose one source. The journal includes saved corrections.'),
+          style: TextStyle(color: context.calcTextSec)),
+        for (final journal in item.journals)
+          Padding(
+            padding: const EdgeInsets.only(top: 10, bottom: 6),
+            child: Material(
+              color: context.calcArc.withValues(alpha: .08),
+              borderRadius: BorderRadius.circular(12),
+              clipBehavior: Clip.antiAlias,
+              child: ListTile(
+                key: ValueKey('import-linked-${journal.projectId}'),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                minLeadingWidth: 0,
+                horizontalTitleGap: 8,
+                leading: Icon(Icons.menu_book_outlined, color: context.calcArc),
+                title: Text(_projectName(journal.name),
+                    style: TextStyle(color: context.calcArc, fontWeight: FontWeight.w800)),
+                subtitle: Text([
+                  context.tr(pl: 'Dziennik', en: 'Journal'),
+                  _weldCount(journal.entries.length),
+                  _date(journal.createdAt),
+                ].join(' · ')),
+                trailing: Icon(Icons.chevron_right, color: context.calcArc),
+                onTap: () => _pickScan(item, journal),
+              ),
+            ),
+          ),
+        if (item.scan != null)
+          OutlinedButton.icon(
+            key: ValueKey('import-scan-${item.record.id}'),
+            onPressed: () => _pickScan(item),
+            icon: const Icon(Icons.history),
+            label: Text(context.tr(
+                pl: 'Odczyt bez poprawek', en: 'Original scan readings')),
+          ),
+      ]),
+    );
+  }
+
   List<Widget> _scanStage() {
     if (_scans.isEmpty) {
       return [
@@ -938,6 +1049,9 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
             en: 'Pick a reading (newest first)'),
         children: [
           for (final item in _scans)
+            if (item.journals.isNotEmpty)
+              _linkedScan(item)
+            else
             ListTile(
               key: ValueKey('import-scan-${item.record.id}'),
               contentPadding: EdgeInsets.zero,
@@ -1084,6 +1198,8 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
           for (final s in plan.skipped)
             if (s.reason == r) s.weld.ref,
         ];
+    final repeated = refsFor(ImportSkipReason.repeatedNumber);
+    final branches = refsFor(ImportSkipReason.ambiguousBranch);
     final flanges = refsFor(ImportSkipReason.flangeType);
     final valves = refsFor(ImportSkipReason.valveEnds);
     final untyped = refsFor(ImportSkipReason.fittingType);
@@ -1093,7 +1209,16 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: Text(
-            '$_label  ·  ${_date(_scan!.record.createdAt)}',
+            [
+              if (_scan!.journal != null)
+                context.tr(pl: 'Dziennik spoin', en: 'Weld journal')
+              else
+                context.tr(pl: 'Odczyt bez poprawek', en: 'Original scan readings'),
+              _label,
+              if (_scan!.journal != null && _scan!.item.label != _label)
+                _scan!.item.label,
+              _date(_scan!.journal?.createdAt ?? _scan!.item.record.createdAt),
+            ].where((s) => s.isNotEmpty).join(' · '),
             style: TextStyle(
                 fontWeight: FontWeight.w700,
                 color: context.calcTextSec,
@@ -1113,7 +1238,11 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Text(
-            context.tr(
+            _scan != null && plan.groups.isEmpty
+                ? context.tr(
+                    pl: 'Brak spoin gotowych do wyceny.',
+                    en: 'No welds are ready to quote.')
+                : context.tr(
                 pl: 'Zaznaczone: ${selectedGroups.length} z ${plan.groups.length} '
                     'pozycji ($selectedWelds z ${plan.weldCount} ${plan.weldCount == 1 ? 'spoiny' : 'spoin'}). Etykieta '
                     'pozycji: „$_label”.',
@@ -1125,6 +1254,30 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
                 fontSize: 13, color: context.calcTextSec, height: 1.4),
           ),
         ),
+        if (repeated.isNotEmpty)
+          QuoteNotice(
+            adaptToDark: true,
+            key: const ValueKey('import-duplicate-number'),
+            icon: Icons.content_copy_rounded,
+            text: context.tr(
+              pl: 'Powtórzone numery. Pominięte odczyty: ${repeated.length}. '
+                  'Porównaj numery z rysunkiem. Poprawione spoiny możesz dodać z dziennika.'
+                  '${_refsText(repeated, en: false)}',
+              en: 'Repeated numbers skipped (${repeated.length} readings). '
+                  'Check the drawing. You can add corrected welds from the journal.'
+                  '${_refsText(repeated, en: true)}'),
+          ),
+        if (branches.isNotEmpty)
+          QuoteNotice(
+            adaptToDark: true,
+            key: const ValueKey('import-branch-conflict'),
+            icon: Icons.straighten,
+            text: context.tr(
+              pl: 'Pominięto niejednoznaczne odejścia. Sprawdź średnice i ścianki króćca oraz rury głównej.'
+                  '${_refsText(branches, en: false)}',
+              en: 'Ambiguous branches skipped. Check diameters and wall thicknesses on the branch and header.'
+                  '${_refsText(branches, en: true)}'),
+          ),
         if (noSize.isNotEmpty)
           QuoteNotice(
             adaptToDark: true,

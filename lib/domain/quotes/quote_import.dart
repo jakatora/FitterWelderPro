@@ -84,6 +84,12 @@ class ImportWeld {
 
 /// Dlaczego spoina nie weszła do wyceny.
 enum ImportSkipReason {
+  /// One sheet may contain two readings of the same physical joint.
+  repeatedNumber,
+
+  /// More than one plausible combination of branch and header sizes.
+  ambiguousBranch,
+
   /// Brak OD albo ścianki (dla BR: rozmiaru odgałęzienia) — nie zgadujemy.
   noSize,
 

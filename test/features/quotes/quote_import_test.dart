@@ -261,6 +261,8 @@ void main() {
     expect(find.text('H-L045 / 6G  ·  zmieniona ręcznie'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('import-confirm')));
+    // Confirmation now checks the current SQLite snapshot of this sheet.
+    await _settle(tester);
     await tester.pumpAndSettle();
     expect(find.text('6×'), findsOneWidget);
     expect(find.text('ISO-P-3001 rev A'), findsOneWidget);
