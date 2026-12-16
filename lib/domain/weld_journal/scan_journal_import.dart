@@ -9,12 +9,14 @@ class WeldJournalImport {
       required List<String> skipped,
       required List<String> repeated,
       required List<String> unlinked,
-      List<String> pendingSpools = const []})
+      List<String> pendingSpools = const [],
+      List<String> pendingSizes = const []})
       : toInsert = List.unmodifiable(toInsert),
         skipped = List.unmodifiable(skipped),
         repeated = List.unmodifiable(repeated),
         unlinked = List.unmodifiable(unlinked),
-        pendingSpools = List.unmodifiable(pendingSpools);
+        pendingSpools = List.unmodifiable(pendingSpools),
+        pendingSizes = List.unmodifiable(pendingSizes);
 
   final String drawingOrProject;
   final List<WeldEntry> toInsert;
@@ -22,9 +24,13 @@ class WeldJournalImport {
   final List<String> repeated;
   final List<String> unlinked;
   final List<String> pendingSpools;
+  final List<String> pendingSizes;
 
   int get omittedCount =>
-      skipped.length + repeated.length + unlinked.length + pendingSpools.length;
+      skipped.length +
+      repeated.length +
+      unlinked.length +
+      {...pendingSpools, ...pendingSizes}.length;
 }
 
 /// A reviewed number became occupied or a previously skipped weld disappeared.

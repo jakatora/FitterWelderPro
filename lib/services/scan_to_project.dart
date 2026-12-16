@@ -1224,6 +1224,7 @@ ScanPlan planFromScan(
     }
   }
 
+  final spoolIndex = ScanSpoolIndex(scan.spools);
   final planned = <PlannedSegment>[];
   final assumedLongRadius = <String>{};
   final reducersSeen = <String>{};
@@ -1294,16 +1295,21 @@ ScanPlan planFromScan(
         ));
       }
     }
-    final spoolIds = sources.map((s) => s.spoolId).whereType<String>().toSet();
-    String? spoolId = _spoolOf(seg, components);
+    final spoolIds = {
+      for (final part in sources) ...spoolIndex.options(part.spoolId),
+    };
+    if (spoolIds.isEmpty) {
+      spoolIds.addAll(spoolIndex.options(_spoolOf(seg, components)));
+    }
+    String? spoolId = spoolIds.singleOrNull;
     if (spoolIds.length > 1) {
       final choice = fitter.segmentSpool[segmentId];
       spoolId = spoolIds.contains(choice) ? choice : null;
       if (spoolId == null) {
         gaps.add(ScanIssue(
           code: ScanIssueCode.spoolConflict, blocking: true, segmentId: segmentId,
-          pl: 'Jedna rura ma różne oznaczenia spoolu. Porównaj je z rysunkiem.',
-          en: 'One pipe has different spool marks. Check them against the drawing.',
+          pl: 'Niejednoznaczny spool rury. Porównaj oznaczenia z rysunkiem.',
+          en: 'Ambiguous pipe spool. Check the marks on the drawing.',
         ));
       }
     }
@@ -1789,6 +1795,38 @@ SideStop? _drawingStop(ScanEndpoint e, String? ref) {
   return null;
 }
 
+/// The reader can return either the spool ID or a printed label. A reused
+/// label must never become a third spool or hide two cuts under one name.
+class ScanSpoolIndex {
+  final _byLabel = <String, Set<String>>{};
+  final _repeated = <String>{};
+  final labels = <String, String>{};
+
+  ScanSpoolIndex(List<AiSpool> spools) {
+    for (final spool in spools) {
+      (_byLabel[spool.display] ??= {}).add(spool.id);
+    }
+    for (final spool in spools) {
+      final name = spool.display;
+      if (_byLabel[name]!.length > 1 ||
+          _byLabel[spool.id]?.any((id) => id != spool.id) == true) {
+        _repeated.add(spool.id);
+      }
+      labels[spool.id] =
+          _repeated.contains(spool.id) ? '$name [${spool.id}]' : name;
+    }
+  }
+
+  bool hasRepeatedLabel(String id) => _repeated.contains(id);
+
+  Set<String> options(String? mark) {
+    if (mark == null) return const {};
+    final matches = _byLabel[mark];
+    if (matches == null) return {mark};
+    return {if (labels.containsKey(mark)) mark, ...matches};
+  }
+}
+
 String? _spoolOf(AiSegment seg, Map<String, AiComponent> components) {
   if (seg.spoolId != null) return seg.spoolId;
   final a = seg.fromId == null ? null : components[seg.fromId]?.spoolId;
@@ -1805,9 +1843,7 @@ String? _spoolOf(AiSegment seg, Map<String, AiComponent> components) {
 List<PlannedSegment> _numberBySpool(
     List<PlannedSegment> planned, AiScanResult scan) {
   final hasSpools = planned.any((s) => s.spoolId != null);
-  final display = <String, String>{
-    for (final s in scan.spools) s.id: s.display,
-  };
+  final display = ScanSpoolIndex(scan.spools).labels;
   var ordered = planned;
   if (hasSpools) {
     final rank = <String, int>{};

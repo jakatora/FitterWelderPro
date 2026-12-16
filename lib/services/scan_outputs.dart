@@ -210,6 +210,13 @@ class PlannedWeld {
   final String? spoolId;
   final WeldSpoolReview? spoolReview;
   bool get needsSpoolCheck => spoolReview != null && spoolId == null;
+
+  /// Different dimensions at this joint require an explicit pipe choice.
+  /// Spool ownership alone cannot locate a weld on a reducer.
+  final String? sizeReviewKey;
+  final String? sizeSegmentId;
+  bool get needsSizeCheck => sizeReviewKey != null && sizeSegmentId == null;
+  bool get needsReview => needsSpoolCheck || needsSizeCheck;
   final int? dn;
   final double? odMm;
   final double? wallMm;
@@ -231,6 +238,8 @@ class PlannedWeld {
     this.componentId,
     this.spoolId,
     this.spoolReview,
+    this.sizeReviewKey,
+    this.sizeSegmentId,
     this.dn,
     this.odMm,
     this.wallMm,
@@ -251,9 +260,10 @@ const Set<String> _notJoined = {
 /// The weld map of a scan: the welds marked on the drawing, or — when the
 /// drawing marks none — one weld at every pipe end joined to a fitting.
 List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
-    {Map<String, String> spoolChoices = const {}}) {
+    {Map<String, String> spoolChoices = const {},
+    Map<String, String> sizeChoices = const {}}) {
   final marked = <PlannedWeld>[];
-  final spoolNames = {for (final s in scan.spools) s.id: s.display};
+  final spoolIndex = ScanSpoolIndex(scan.spools);
   final byPart = <String, PlannedSegment>{};
   for (final s in segments) {
     for (final id in s.sourceParts) {
@@ -284,15 +294,25 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
     String? position,
     required AiConfidence confidence,
   }) {
-    final seg = segs.isEmpty ? null : segs.first;
+    final sizes = {
+      for (final s in segs) (s.dn, s.diameterMm, s.wallThicknessMm),
+    };
+    String? sizeKey;
+    PlannedSegment? seg = segs.firstOrNull;
+    if (sizes.length > 1) {
+      sizeKey = jsonEncode([
+        marked.length, number, componentId, spool,
+        for (final s in segs)
+          [s.sourceId, s.spoolId, s.dn, s.diameterMm, s.wallThicknessMm],
+      ]);
+      final choice = sizeChoices[sizeKey];
+      seg = segs.where((s) => s.sourceId == choice).singleOrNull;
+    }
     final pipes = segs.map((s) => s.spoolId).whereType<String>().toSet();
     // Some readers return a printed label instead of its internal spool id.
-    var printed = spool;
-    if (spool != null && !spoolNames.containsKey(spool)) {
-      final match = spoolNames.keys.where((id) => spoolNames[id] == spool);
-      if (match.length == 1) printed = match.single;
-    }
-    final options = {if (printed != null) printed, ...pipes};
+    final candidates = spoolIndex.options(spool);
+    final printed = candidates.singleOrNull;
+    final options = {...candidates, ...pipes};
     var assigned = printed ?? (pipes.length == 1 ? pipes.single : null);
     WeldSpoolReview? review;
     if (options.length > 1 && (printed == null || !pipes.contains(printed))) {
@@ -301,7 +321,8 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
         marked.length,
         number,
         componentId,
-        printed,
+        spool,
+        ...candidates,
         for (final s in segs) [s.sourceId, s.spoolId]
       ]);
       review = WeldSpoolReview(key, printed, options);
@@ -317,6 +338,8 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
       componentId: componentId,
       spoolId: assigned,
       spoolReview: review,
+      sizeReviewKey: sizeKey,
+      sizeSegmentId: sizeKey == null ? null : seg?.sourceId,
       dn: seg?.dn,
       odMm: seg?.diameterMm,
       wallMm: seg?.wallThicknessMm,
@@ -494,6 +517,8 @@ List<PlannedWeld> _numberMissing(List<PlannedWeld> welds) {
               componentId: w.componentId,
               spoolId: w.spoolId,
               spoolReview: w.spoolReview,
+              sizeReviewKey: w.sizeReviewKey,
+              sizeSegmentId: w.sizeSegmentId,
               dn: w.dn,
               odMm: w.odMm,
               wallMm: w.wallMm,
@@ -539,7 +564,7 @@ class ScanSpoolSummary {
 /// outside every spool end up in one last group (id null).
 List<ScanSpoolSummary> buildSpools(AiScanResult scan,
     List<PlannedSegment> segments, List<PlannedWeld> welds) {
-  final display = {for (final s in scan.spools) s.id: s.display};
+  final display = ScanSpoolIndex(scan.spools).labels;
   final order = <String?>[];
   void note(String? id) {
     if (!order.contains(id)) order.add(id);
@@ -987,6 +1012,7 @@ WeldJournalImport weldJournalEntries({
   final repeated = <String>[];
   final unlinked = <String>[];
   final pendingSpools = <String>[];
+  final pendingSizes = <String>[];
   final counts = <String, int>{};
   for (final weld in welds) {
     final key = weldJournalKey(keyBase, weld.number);
@@ -1008,10 +1034,9 @@ WeldJournalImport weldJournalEntries({
       skipped.add(w.number);
       continue;
     }
-    if (w.needsSpoolCheck) {
-      pendingSpools.add(w.number);
-      continue;
-    }
+    if (w.needsSpoolCheck) pendingSpools.add(w.number);
+    if (w.needsSizeCheck) pendingSizes.add(w.number);
+    if (w.needsReview) continue;
     final nde = <NdtMethod, WeldNdt>{};
     for (final m in NdtMethod.values) {
       if ((w.nde ?? '').toUpperCase().contains(m.code)) {
@@ -1057,5 +1082,6 @@ WeldJournalImport weldJournalEntries({
       skipped: skipped,
       repeated: repeated,
       unlinked: unlinked,
-      pendingSpools: pendingSpools);
+      pendingSpools: pendingSpools,
+      pendingSizes: pendingSizes);
 }
