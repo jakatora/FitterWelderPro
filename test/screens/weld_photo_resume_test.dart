@@ -61,6 +61,33 @@ void main() {
         (await SharedPreferences.getInstance()).containsKey(marker), isFalse);
   });
 
+  testWidgets(
+      'a recovered photo confirms publication only on a successful retry',
+      (t) async {
+    final fx = GameFixture()..loseConfirmation = true;
+    await fx.start(t);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await pendingWeld();
+    await open(t, const CommunityBoardScreen());
+    await until(t, () => by('weld-restore-use').evaluate().isNotEmpty);
+    await settle(t);
+    await press(t, by('weld-restore-use'));
+    await press(t, by('process-TIG'));
+    await t.enterText(by('weld-amps'), '120');
+    await press(t, by('weld-publish'));
+    await settle(t);
+    final success = find.text('Zagadka jest już na tablicy.');
+    expect(success, findsNothing);
+    expect(fx.sends, hasLength(2));
+    fx.loseConfirmation = false;
+    await press(t, by('weld-publish'));
+    await settle(t);
+    expect(success, findsOneWidget);
+    expect(find.byType(WeldComposer), findsNothing);
+    expect(fx.sends.map((r) => r.headers['idempotency-key']).toSet(),
+        hasLength(1));
+  });
+
   for (final action in ['use', 'skip', 'session']) {
     testWidgets('a recovered weld stays private on $action', (t) async {
       final fx = GameFixture();

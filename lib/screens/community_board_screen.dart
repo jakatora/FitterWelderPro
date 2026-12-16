@@ -137,9 +137,11 @@ class _CommunityBoardState extends State<CommunityBoardScreen> with WidgetsBindi
         ),
       );
       if (use != true || !active() || !mounted) return;
-      await Navigator.push(context, ownerBoundPageRoute<void>(
+      final added = await Navigator.push(context, ownerBoundPageRoute<bool>(
           builder: (_) => WeldComposer(recoveredPhoto: bytes)));
-      if (mounted && session.isCurrent) await _load();
+      if (!mounted || !session.isCurrent) return;
+      if (added == true) _confirmWeldPublication(context);
+      await _load();
     } catch (_) {
       if (mounted && active()) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
@@ -672,10 +674,12 @@ class _CommunityBoardState extends State<CommunityBoardScreen> with WidgetsBindi
     if (!await _contactAccount() || !mounted) return;
     final revision = _revision;
     if (!await ensureCommunityAccess(context) || !mounted || revision != _revision) return;
-    await Navigator.push(context, MaterialPageRoute(
+    final added = await Navigator.push(context, MaterialPageRoute(
       builder: (_) => add ? const WeldComposer() : WeldGameScreen(post:post),
     ));
-    if (mounted && revision == _revision) await _load();
+    if (!mounted || revision != _revision) return;
+    if (add && added == true) _confirmWeldPublication(context);
+    await _load();
   }
 
   Future<void> _newPost() async {
@@ -1121,7 +1125,9 @@ class _CommunityBoardState extends State<CommunityBoardScreen> with WidgetsBindi
 // Capture the session before navigation so the preview cannot follow a login.
 Future<void> _inspectBoardPhoto(BuildContext context, Widget photo) {
   final session = LocalRecordSession.capture();
-  FocusScope.of(context).unfocus();
+  // Clear the field itself before navigation. Unfocusing its route scope
+  // lets Android reopen the keypad over the actions when the photo closes.
+  FocusManager.instance.primaryFocus?.unfocus();
   return Navigator.of(context).push<void>(MaterialPageRoute(
       fullscreenDialog: true,
       builder: (context) => ListenableBuilder(

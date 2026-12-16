@@ -55,6 +55,8 @@ class GameFixture {
   Completer<void>? wait;
   final sends = <http.Request>[];
   int guesses = 0;
+  bool loseConfirmation = false;
+  final published = <String>{};
   Map<String, dynamic> message({bool mine = false}) => {
         'room': 'board',
         'id': 17,
@@ -109,6 +111,12 @@ class GameFixture {
         if (r.method == 'POST') {
           sends.add(r);
           if (old) return ok({}, 404);
+          final key = r.headers['idempotency-key']!;
+          if (published.isNotEmpty && !published.contains(key)) {
+            return ok({}, 409);
+          }
+          published.add(key);
+          if (loseConfirmation) return ok({}, 503);
           return ok({'message': message(mine: true)});
         }
         final v = r.url.queryParameters['view'];
@@ -242,6 +250,50 @@ void main() {
         fx.sends.first.headers['idempotency-key']);
     expect(find.text('start'), findsOneWidget);
   });
+  testWidgets(
+      'a lost confirmation can be recovered after reselecting a method, amending and restoring amperage',
+      (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(320, 640);
+    addTearDown(t.view.reset);
+    final fx = GameFixture()..loseConfirmation = true;
+    await fx.start(t);
+    await open(
+        t,
+        Builder(
+            builder: (c) => TextButton(
+                onPressed: () => Navigator.push(
+                    c,
+                    MaterialPageRoute(
+                        builder: (_) => WeldComposer(recoveredPhoto: sample))),
+                child: const Text('start'))));
+    await press(t, find.text('start'));
+    await press(t, by('process-TIG'));
+    await t.enterText(by('weld-amps'), '120');
+    await press(t, by('weld-publish'));
+    await settle(t);
+    expect(fx.published, hasLength(1));
+    expect(find.textContaining('Nie potwierdzono publikacji'), findsOneWidget);
+    expect(find.text('Ponów publikację'), findsOneWidget);
+    expect(by('weld-publish').hitTestable(), findsOneWidget);
+    await press(t, by('process-TIG'));
+    await t.enterText(by('weld-amps'), '121');
+    await press(t, by('weld-publish'));
+    expect(fx.sends.last.headers['idempotency-key'],
+        isNot(fx.sends.first.headers['idempotency-key']));
+    await press(t, by('process-MIG'));
+    await press(t, by('process-TIG'));
+    await t.enterText(by('weld-amps'), '0120');
+    await settle(t);
+    expect(find.text('Ponów publikację'), findsOneWidget);
+    fx.loseConfirmation = false;
+    await press(t, by('weld-publish'));
+    expect(fx.sends.last.headers['idempotency-key'],
+        fx.sends.first.headers['idempotency-key']);
+    expect(fx.sends.last.bodyBytes, fx.sends.first.bodyBytes);
+    expect(fx.published, hasLength(1));
+    expect(find.text('start'), findsOneWidget);
+  });
   testWidgets('inspect, zoom, fit and return without submitting a guess',
       (t) async {
     final fx = GameFixture();
@@ -267,10 +319,32 @@ void main() {
     expect(controller.value, Matrix4.identity());
     await press(t, find.byType(CloseButton));
     expect(find.text('133'), findsOneWidget);
+    expect(t.testTextInput.isVisible, isFalse);
     expect(fx.guesses, 0);
     expect(fx.sends, isEmpty);
   });
 
+  testWidgets(
+      'closing the challenge photo keeps amperage and the keypad dismissed',
+      (t) async {
+    final fx = GameFixture();
+    await fx.start(t);
+    await open(t, WeldComposer(recoveredPhoto: sample));
+    final position = t.getTopLeft(by('process-TIG'));
+    await t.runAsync(() async {
+      await precacheImage(MemoryImage(sample), t.element(by('weld-preview')));
+    });
+    await settle(t);
+    expect(t.getTopLeft(by('process-TIG')), position);
+    await t.enterText(by('weld-amps'), '120');
+    await settle(t);
+    expect(t.testTextInput.isVisible, isTrue);
+    await press(t, by('weld-preview'));
+    await press(t, find.byType(CloseButton));
+    expect(t.testTextInput.isVisible, isFalse);
+    expect(find.text('120'), findsOneWidget);
+    expect(fx.sends, isEmpty);
+  });
   testWidgets('an unpublished photo is hidden even with the preview open',
       (t) async {
     final fx = GameFixture();

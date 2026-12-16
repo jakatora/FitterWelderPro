@@ -1,5 +1,13 @@
 part of 'chat_screen.dart';
 
+void _confirmWeldPublication(BuildContext context) {
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+    content: Text(context.tr(
+        pl: 'Zagadka jest już na tablicy.',
+        en: 'Your challenge is on the board.')),
+  ));
+}
+
 class _WeldTile extends StatelessWidget {
   const _WeldTile({required this.score, required this.play, required this.add});
   final CommunityScore? score;
@@ -153,7 +161,8 @@ class _WeldGameState extends State<WeldGameScreen> with _GameSession {
   Future<void> _add() async {
     final added = await Navigator.push<bool>(
         context, MaterialPageRoute(builder: (_) => const WeldComposer()));
-    if (!current || added != true) return;
+    if (!mounted || !current || added != true) return;
+    _confirmWeldPublication(context);
     view = 'mine';
     selected = null;
     await _load();
@@ -683,10 +692,36 @@ class WeldComposer extends StatefulWidget {
 class _WeldComposerState extends State<WeldComposer> with _GameSession {
   final input = TextEditingController();
   late Uint8List? photo = widget.recoveredPhoto;
-  String? process, error, requestKey;
+  String? process, error;
   bool busy = false;
+  final _scroll = ScrollController();
+
+  // Local to this composer and session. A lost acknowledgement must be
+  // recoverable even after the author changes a field and then undoes it.
+  final _keys = <(String, String, int), String>{};
+  final _unconfirmed = <String>{};
+  String? _photoHash;
+
+  bool get _retrying {
+    final hash = _photoHash;
+    final method = process;
+    if (hash == null || method == null) return false;
+    final key = _keys[(hash, method, _ampValue(input.text))];
+    return key != null && _unconfirmed.contains(key);
+  }
+
+  void _showError(String message) {
+    setState(() => error = message);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!current || error == null || !_scroll.hasClients) return;
+      unawaited(_scroll.animateTo(_scroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 180), curve: Curves.easeOut));
+    });
+  }
+
   @override
   void dispose() {
+    _scroll.dispose();
     input.dispose();
     super.dispose();
   }
@@ -703,7 +738,7 @@ class _WeldComposerState extends State<WeldComposer> with _GameSession {
       if (bytes != null && current) {
         setState(() {
           photo = bytes;
-          requestKey = null;
+          _photoHash = _keys.isEmpty ? null : sha256.convert(bytes).toString();
         });
       }
     } catch (_) {
@@ -723,8 +758,9 @@ class _WeldComposerState extends State<WeldComposer> with _GameSession {
     final tr = context.tr;
     final amps = _ampValue(input.text);
     final method = process;
-    if (photo == null || method == null || amps < 1 || amps > 2000) {
-      setState(() => error = photo == null
+    final image = photo;
+    if (image == null || method == null || amps < 1 || amps > 2000) {
+      _showError(image == null
           ? tr(pl: 'Dodaj zdjęcie spoiny.', en: 'Add a weld photo.')
           : method == null
               ? tr(
@@ -739,34 +775,43 @@ class _WeldComposerState extends State<WeldComposer> with _GameSession {
       busy = true;
       error = null;
     });
+    String? requestKey;
     try {
       if (!await ensureCommunityAccess(context) || !current) return;
+      final hash = _photoHash ??= sha256.convert(image).toString();
+      requestKey = _keys
+          .putIfAbsent((hash, method, amps), ChatService.newIdempotencyKey);
       final m = await ChatService.instance.postMessage(
           room: 'board',
           text: '',
-          photo: photo,
+          photo: image,
           weld: (amps: amps, process: method),
-          idempotencyKey: requestKey ??= ChatService.newIdempotencyKey());
+          idempotencyKey: requestKey);
       if (!m.isWeld || !m.hasPhoto || m.mine != true) {
         throw const FormatException('Publication not confirmed');
       }
       if (mounted && current) Navigator.pop(context, true);
     } catch (e) {
       if (!current) return;
-      setState(() => error = switch (e is ApiException ? e.statusCode : null) {
-            409 => tr(
-                pl: 'To zdjęcie jest już w grze. Wybierz inne.',
-                en: 'This photo is already in play. Choose another.'),
-            429 => tr(
-                pl: 'Limit publikacji. Spróbuj później. Możesz dodać do 5 zagadek na dobę.',
-                en: 'Posting limit reached. Try later. Up to 5 challenges per day.'),
-            404 => tr(
-                pl: 'Gra jest chwilowo niedostępna. Zdjęcie nie trafiło do zwykłych wpisów.',
-                en: 'Game unavailable. Your photo was not sent as a regular post.'),
-            _ => tr(
-                pl: 'Nie potwierdzono publikacji. Sprawdź połączenie i spróbuj ponownie.',
-                en: 'Publication not confirmed. Check your connection and try again.')
-          });
+      final status = e is ApiException ? e.statusCode : null;
+      if (requestKey != null &&
+          (status == null || status >= 500 || status == 408)) {
+        _unconfirmed.add(requestKey);
+      }
+      _showError(switch (status) {
+        409 => tr(
+            pl: 'To zdjęcie jest już w grze. Wybierz inne.',
+            en: 'This photo is already in play. Choose another.'),
+        429 => tr(
+            pl: 'Limit publikacji. Spróbuj później. Możesz dodać do 5 zagadek na dobę.',
+            en: 'Posting limit reached. Try later. Up to 5 challenges per day.'),
+        404 => tr(
+            pl: 'Gra jest chwilowo niedostępna. Zdjęcie nie trafiło do zwykłych wpisów.',
+            en: 'Game unavailable. Your photo was not sent as a regular post.'),
+        _ => tr(
+            pl: 'Nie potwierdzono publikacji. Ponów bez zmiany danych, aby sprawdzić wynik.',
+            en: 'Publication not confirmed. Retry with the same details to check the result.')
+      });
     } finally {
       if (current) setState(() => busy = false);
     }
@@ -785,6 +830,7 @@ class _WeldComposerState extends State<WeldComposer> with _GameSession {
         body: WorkspaceBody(
             maxWidth: 580,
             child: ListView(
+                controller: _scroll,
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 36),
                 children: [
                   Text(tr(pl: 'Pokaż swoją spoinę', en: 'Show your weld'),
@@ -813,32 +859,42 @@ class _WeldComposerState extends State<WeldComposer> with _GameSession {
                                                   en: 'Weld preview')));
                                     }
                                   },
-                            child: Center(
-                                child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(16),
-                                    child: Stack(
-                                        alignment: Alignment.center,
-                                        children: [
-                                          ConstrainedBox(
-                                              constraints: const BoxConstraints(
-                                                  minWidth: 72,
-                                                  minHeight: 72,
-                                                  maxHeight: 212),
-                                              child: Image.memory(data,
-                                                  fit: BoxFit.contain,
-                                                  semanticLabel: tr(
-                                                      pl: 'Podgląd spoiny',
-                                                      en: 'Weld preview'))),
-                                          const Positioned(
-                                              right: 8,
-                                              bottom: 8,
-                                              child: CircleAvatar(
-                                                  radius: 18,
-                                                  backgroundColor:
-                                                      Colors.black87,
-                                                  child: Icon(Icons.zoom_in,
-                                                      color: Colors.white)))
-                                        ]))))),
+                            child: SizedBox(
+                                height: 212,
+                                child: Center(
+                                    child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(16),
+                                        child: Image.memory(data,
+                                            fit: BoxFit.contain,
+                                            semanticLabel: tr(
+                                                pl: 'Podgląd spoiny',
+                                                en: 'Weld preview'),
+                                            frameBuilder:
+                                                (context, child, frame, _) {
+                                          if (frame == null) {
+                                            return const SizedBox.square(
+                                                dimension: 28,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                        strokeWidth: 3));
+                                          }
+                                          return Stack(
+                                              alignment: Alignment.center,
+                                              children: [
+                                                child,
+                                                const Positioned(
+                                                    right: 8,
+                                                    bottom: 8,
+                                                    child: CircleAvatar(
+                                                        radius: 18,
+                                                        backgroundColor:
+                                                            Colors.black87,
+                                                        child: Icon(
+                                                            Icons.zoom_in,
+                                                            color:
+                                                                Colors.white)))
+                                              ]);
+                                        })))))),
                   if (data != null) const SizedBox(height: 10),
                   Wrap(spacing: 8, runSpacing: 6, children: [
                     OutlinedButton.icon(
@@ -875,18 +931,15 @@ class _WeldComposerState extends State<WeldComposer> with _GameSession {
                           onSelected: busy
                               ? null
                               : (_) => setState(() {
+                                    if (process != m) error = null;
                                     process = m;
-                                    requestKey = null;
                                   }))
                   ]),
                   const SizedBox(height: 16),
                   _AmpField(input,
                       enabled: !busy,
                       label: tr(pl: 'Prąd spawania', en: 'Welding current'),
-                      change: (_) {
-                    requestKey = null;
-                    if (error != null) setState(() => error = null);
-                  }),
+                      change: (_) => setState(() => error = null)),
                   const SizedBox(height: 10),
                   Text(tr(
                       pl: 'Zdjęcie i metoda pojawią się publicznie na tablicy. Gracz pozna wartość w amperach dopiero po odpowiedzi.',
@@ -895,14 +948,20 @@ class _WeldComposerState extends State<WeldComposer> with _GameSession {
                   if (error != null)
                     Padding(
                         padding: const EdgeInsets.only(bottom: 10),
-                        child: Text(error!,
-                            style: TextStyle(color: colors.error))),
+                        child: Semantics(
+                            liveRegion: true,
+                            child: Text(error!,
+                                style: TextStyle(color: colors.error)))),
                   FilledButton.icon(
                       key: const Key('weld-publish'),
                       onPressed: busy ? null : _send,
-                      icon: const Icon(Icons.bolt_rounded),
-                      label: Text(tr(
-                          pl: 'Opublikuj zagadkę', en: 'Publish challenge'))),
+                      icon:
+                          Icon(_retrying ? Icons.refresh : Icons.bolt_rounded),
+                      label: Text(_retrying
+                          ? tr(pl: 'Ponów publikację', en: 'Retry publication')
+                          : tr(
+                              pl: 'Opublikuj zagadkę',
+                              en: 'Publish challenge'))),
                   if (busy) const LinearProgressIndicator(),
                 ])));
   }
