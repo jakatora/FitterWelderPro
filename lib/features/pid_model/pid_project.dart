@@ -6,6 +6,7 @@ import '../../database/local_record_owner.dart';
 import '../../utils/decimal_parse.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show StringCharacters;
 import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import 'package:sqflite/sqflite.dart';
@@ -141,6 +142,12 @@ class PidStore {
           'drawing TEXT NOT NULL, anchor TEXT NOT NULL, label TEXT NOT NULL, '
           'state TEXT NOT NULL, memo TEXT NOT NULL, revision INTEGER NOT NULL, '
           'PRIMARY KEY(drawing,anchor))');
+      // A fitter's own names stay out of source drawings and portable ZIPs.
+      await db.execute('CREATE TABLE IF NOT EXISTS personal_titles('
+          'drawing TEXT PRIMARY KEY, title TEXT NOT NULL)');
+      await db.execute('CREATE TRIGGER IF NOT EXISTS delete_personal_title '
+          'AFTER DELETE ON drawings BEGIN '
+          'DELETE FROM personal_titles WHERE drawing=OLD.id; END');
       await db.execute('CREATE TRIGGER IF NOT EXISTS delete_field_work '
           'AFTER DELETE ON drawings BEGIN '
           'DELETE FROM field_work WHERE drawing=OLD.id; END');
@@ -746,8 +753,38 @@ class PidStore {
   }
 
   static Future<List<Map<String, Object?>>> recent([LocalRecordOwner? owner]) async => (await db(owner)).rawQuery(
-      "SELECT id,name,updated FROM (SELECT id,name,updated FROM drawings UNION ALL "
-      "SELECT id,name,updated FROM xml_register_files WHERE id LIKE 'register-%') ORDER BY updated DESC, id");
+      "SELECT d.id,d.name,d.updated,t.title AS personalTitle FROM "
+      "(SELECT id,name,updated FROM drawings UNION ALL "
+      "SELECT id,name,updated FROM xml_register_files WHERE id LIKE 'register-%') d "
+      "LEFT JOIN personal_titles t ON t.drawing=d.id ORDER BY d.updated DESC, d.id");
+
+  static const maxTitleLength = 64;
+
+  /// Do not overwrite another edit made while the naming dialog was open.
+  static Future<bool> setPersonalTitle(String id, LocalRecordOwner owner,
+      {required String? expected, required String value}) async {
+    final title = value.trim();
+    if (title.characters.length > maxTitleLength ||
+        RegExp(r'[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]').hasMatch(title)) {
+      throw const FormatException('title');
+    }
+    final store = await db(owner);
+    return store.transaction((tx) async {
+      owner.requireCurrent();
+      final rows = await tx.rawQuery(
+          'SELECT t.title FROM drawings d LEFT JOIN personal_titles t '
+          'ON t.drawing=d.id WHERE d.id=?', [id]);
+      if (rows.isEmpty || rows.single['title'] != expected) return false;
+      if (title.isEmpty) {
+        await tx.delete('personal_titles', where: 'drawing=?', whereArgs: [id]);
+      } else {
+        await tx.insert('personal_titles', {'drawing': id, 'title': title},
+            conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      owner.requireCurrent();
+      return true;
+    });
+  }
 
   static Future<void> keepXmlFile(String id, String name, Uint8List bytes, LocalRecordOwner owner) async {
     final store=await db(owner);

@@ -168,6 +168,38 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     }
   }
 
+  String? get _personalTitle => recent
+      .where((row) => row['id'] == project?.id)
+      .firstOrNull?['personalTitle'] as String?;
+
+  Future<void> _editTitle() async {
+    final active = project;
+    final owner = projectOwner;
+    if (busy || active == null || owner == null || !owner.isCurrent) return;
+    final before = _personalTitle;
+    final value = await _showProjectDialog<String>(
+        context: context,
+        builder: (_) => PidTitleDialog(file: active.name, current: before));
+    if (value == null || !mounted || !owner.isCurrent || project?.id != active.id) return;
+    try {
+      final saved = await PidStore.setPersonalTitle(active.id, owner,
+          expected: before, value: value);
+      if (!mounted || !owner.isCurrent) return;
+      await refreshRecent();
+      if (!saved && mounted && owner.isCurrent) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr(
+            'Rysunek zmienił się. Sprawdź zapisane rysunki.',
+            'The drawing changed. Check saved drawings.'))));
+      }
+    } catch (_) {
+      if (mounted && owner.isCurrent) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr(
+            'Nie udało się zapisać nazwy. Spróbuj ponownie.',
+            'Could not save the title. Try again.'))));
+      }
+    }
+  }
+
   int _openCount = 0;
 
   void display(PidProject p) {
@@ -3169,10 +3201,24 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                   ),
                                 ] else ...[
                                   Row(children: [
-                                    Expanded(child: Tooltip(message: name, child: Text(name,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: theme.textTheme.titleMedium))),
+                                    Expanded(child: Tooltip(
+                                        message: tr('Zmień nazwę w historii', 'Edit title in history'),
+                                        child: InkWell(
+                                          key: const Key('pid-edit-title'),
+                                          onTap: busy || projectOwner == null ? null : _editTitle,
+                                          borderRadius: BorderRadius.circular(8),
+                                          child: ConstrainedBox(
+                                            constraints: const BoxConstraints(minHeight: 48),
+                                            child: Row(children: [
+                                              Flexible(child: Text(pidDisplayName(context, name, _personalTitle),
+                                                  maxLines: 2, overflow: TextOverflow.ellipsis,
+                                                  style: theme.textTheme.titleMedium)),
+                                              const SizedBox(width: 6),
+                                              Icon(Icons.edit_outlined, size: 18,
+                                                  color: theme.colorScheme.primary),
+                                            ]),
+                                          ),
+                                        ))),
                                     if (box.maxWidth >= 800 && MediaQuery.textScalerOf(context).scale(14) <= 17)
                                       upload
                                     else ...[

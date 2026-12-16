@@ -15,6 +15,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../support/test_database.dart';
+import 'package:cut_list_app/database/iso_scan_dao.dart';
+import 'scan_archive_numbers_test.dart' show settleStorage;
+import 'scan_archive_cuts_test.dart' show openDraft;
 import 'scan_header_review_test.dart' show headerSample;
 import 'scan_multi_branch_test.dart' show enterMm;
 import 'scan_photo_comparison_test.dart' show hit, keyOf;
@@ -171,6 +174,73 @@ void main() {
       });
     }
   }
+
+  testWidgets(
+      'restored nested outlets preserve both pairs and deductions in cuts and welds',
+      (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(920, 2450);
+    addTearDown(t.view.reset);
+    const row =
+        IsoScanRecord(id: 'nested-resume', envelopeJson: '{}', createdAt: 41);
+    await t.runAsync(() => IsoScanDao().insert(row));
+    Future<void> reopen() => openDraft(t, row, scan: nested(noHint: true));
+    await reopen();
+    await enterMm(t, 'P+Q-start', '75');
+    await settleStorage(t);
+    await enterMm(t, 'R-start', '40');
+    await settleStorage(t);
+    await hit(t, find.text('Spoiny (2)'));
+    for (final n in [2, 1]) {
+      await pickPair(t, n);
+      await settleStorage(t);
+    }
+    await reopen();
+    for (final cut in [750, 575, 160]) {
+      expect(find.text('CUT $cut.0 mm'), findsOneWidget);
+    }
+    await hit(t, find.text('Spoiny (2)'));
+    expect(find.text('Pokaż parę rur'), findsNWidgets(2));
+    await hit(t, keyOf('scan-weld-size-BR-02'));
+    await hit(t, keyOf('scan-revoke-size'));
+    await settleStorage(t);
+    await reopen();
+    await hit(t, find.text('Spoiny (2)'));
+    expect(find.text('Pokaż parę rur'), findsOneWidget);
+    expect(find.text('Sprawdź parę rur'), findsOneWidget);
+    await pickPair(t, 2);
+    await settleStorage(t);
+    await reopen();
+    await hit(t, find.text('Spoiny (2)'));
+    await tapAndWait(
+        t, find.text('Zapisz ze spoinami'), find.text('Zapisać projekt?'));
+    await tapAndWait(t, find.text('Zapisz'), find.text('Lista cięć'));
+    await t.runAsync(() async {
+      final p =
+          (await ProjectDao().listAll()).singleWhere((p) => p.name == row.id);
+      final segments = await SegmentDao().listForProject(p.id);
+      expect(segments.map((s) => s.cutMm), unorderedEquals([750, 575, 160]));
+      final welds = (await WeldJournalDao().listAll())
+          .where((e) => e.projectId == p.id)
+          .toList();
+      expect(welds.map((w) => (w.od, w.headerOd)),
+          unorderedEquals([('60.3', '114.3'), ('33.4', '60.3')]));
+      final csv = buildWeldJournalCsv(welds.map(weldJournalRecordOf).toList());
+      expect(csv, contains('BR-01'));
+      expect(csv, contains('BR-02'));
+      final cutCsv = buildCutListCsv(
+          projectName: row.id,
+          materialGroup: 'SS',
+          stockLengthMm: 6000,
+          sawKerfMm: 3,
+          segments: segments,
+          english: false);
+      for (final mm in [750, 575, 160]) {
+        expect(cutCsv, contains(';$mm;'));
+      }
+    });
+    await settleStorage(t);
+  });
 
   testWidgets(
       'review each junction once, undo, detach, reopen cuts and export only the surviving BR',
