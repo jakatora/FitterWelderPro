@@ -1695,7 +1695,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   Future<void> _editEnd(PlannedSegment seg, {required bool isStart}) async {
     FocusManager.instance.primaryFocus?.unfocus();
     final endpoint = isStart ? seg.start : seg.end;
-    final canType = endpoint.componentId != null &&
+    final canType = seg.dnConflict == null && endpoint.componentId != null &&
         endpoint.isResolved &&
         (endpoint.isAxial || endpoint.isPhysical);
     final picked = await showOwnerBoundBottomSheet<_TypeChoice>(
@@ -1836,13 +1836,18 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     ];
     final hasChoice = group.any((pipe) => _segDn.containsKey(pipe.sourceId));
     final conflict = seg.dnConflict;
+    final marks = conflict?.choices ?? const <int>[];
+    final labels = {for (final pipe in group) pipe.sourceId: '#${pipe.label}'};
+    String markSource(int dn) {
+      final ids = conflict?.sources[dn];
+      if (ids == null) return _tr('Na odcinku', 'On the run');
+      return ids.map((id) => labels[id] ?? id).join(', ');
+    }
     final options = [
-      if (conflict != null) ...[
-        kPipeWalls.firstWhere((r) => r.dn == conflict.run),
-        kPipeWalls.firstWhere((r) => r.dn == conflict.heading),
-      ],
+      for (final dn in marks)
+        ...kPipeWalls.where((r) => r.dn == dn),
       for (final row in kPipeWalls)
-        if (row.dn != conflict?.run && row.dn != conflict?.heading) row,
+        if (!marks.contains(row.dn)) row,
     ];
     final choice = await showOwnerBoundBottomSheet<({int? dn, bool wall})>(
       context: context,
@@ -1891,8 +1896,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
               ),
               for (final row in options)
                 ListTile(
-                  subtitle: row.dn == conflict?.run
-                      ? Text(_tr('Na odcinku', 'On the run'))
+                  subtitle: conflict?.runs.contains(row.dn) == true
+                      ? Text(markSource(row.dn))
                       : row.dn == conflict?.heading
                           ? Text(_tr('W numerze linii', 'In the line number'))
                           : null,
@@ -2511,9 +2516,18 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   /// Cuts that stay out of the save until answered — each named with why.
   Widget _blockedCutsCard() {
     final lines = <String>[];
+    final mixed = <int, PlannedSegment>{};
     for (final seg in _gate.blocked.take(3)) {
       final gaps = _gate.gapsFor(seg.sourceId);
       for (final g in gaps) {
+        final zone = _plan.sizeZones[seg.sourceId];
+        if (zone != null && g.code == ScanIssueCode.diameterConflict &&
+            seg.dnConflict != null && seg.dnConflict!.heading == null) {
+          if (mixed.containsKey(zone)) continue;
+          mixed[zone] = seg;
+          lines.add(g.text(polish: !_isEnglish));
+          continue;
+        }
         lines.add('${_tr('Odcinek', 'Segment')} ${seg.label}: '
             '${g.text(polish: !_isEnglish)}');
       }
@@ -2533,6 +2547,20 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
               'Use “Only cuts to review” for the remaining ${_gate.blocked.length - 3}.'),
       ],
       textColor: _ReviewInk(context).red,
+      actions: [
+        for (final seg in mixed.values)
+          OutlinedButton.icon(
+            key: ValueKey('scan-zone-size-${seg.sourceId}'),
+            onPressed: () => _editSize(seg),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: _ReviewInk(context).accent,
+              side: BorderSide(color: _ReviewInk(context).accent),
+            ),
+            icon: const Icon(Icons.straighten),
+            label: Text(_tr('Wybierz wspólne DN · #${seg.label}',
+                'Choose shared DN · #${seg.label}')),
+          ),
+      ],
     );
   }
 
@@ -2541,6 +2569,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     required IconData icon,
     required String title,
     required List<String> lines,
+    List<Widget> actions = const [],
     required Color textColor,
   }) {
     return Container(
@@ -2576,6 +2605,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                 style: TextStyle(fontSize: 13.5, height: 1.35, color: textColor),
               ),
             ),
+          ...actions,
         ],
       ),
     );
@@ -2862,7 +2892,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
               if (seg.isBranch) _tag(_tr('ROZGAŁĘZIENIE', 'BRANCH'), _ReviewInk(context).amber),
               if (blocked) _tag(_tr('NIE CIĄĆ', 'DO NOT CUT'), _ReviewInk(context).red),
               Text(
-                seg.cutMm == null
+                seg.cutMm == null || sizeMissing
                     ? _tr('CUT — brak', 'CUT — none')
                     : '${blocked ? _tr("Szkic · ", "Est. · ") : ""}CUT ${seg.cutMm!.toStringAsFixed(1)} mm',
                 style: TextStyle(
@@ -2986,7 +3016,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     final conflict = seg.dnConflict;
     final bad = sizeMissing || wallMissing || conflict != null;
     final text = conflict != null
-        ? '${_tr('Wybierz DN', 'Select size')} · DN${conflict.run} / DN${conflict.heading}'
+        ? '${_tr('Wybierz DN', 'Select size')} · ${conflict.label}'
         : seg.dn == null
         ? (sizeMissing
             ? _tr('DN? — wybierz średnicę odcinka', 'DN? — pick the run size')
@@ -3039,13 +3069,16 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     // What this end takes off (e.g. a weld-neck flange: −Y 76 mm) under the
     // confirmed reference, or the proposed one before that.
     final needsSize = seg.dnConflict != null;
-    final detail = needsSize
+    final checkType = needsSize && seg.dnConflict!.heading == null;
+    final detail = checkType
+        ? _tr('Sprawdź typ elementu', 'Check fitting type')
+        : needsSize
         ? _tr('Najpierw wybierz DN', 'Select the pipe size first')
         : endpointDeductionText(seg, start: isStart, polish: !_isEnglish);
 
     return InkWell(
       key: ValueKey('scan-end-${seg.sourceId}-${isStart ? "start" : "end"}'),
-      onTap: () => needsSize ? _editSize(seg) : _editEnd(seg, isStart: isStart),
+      onTap: () => needsSize && !checkType ? _editSize(seg) : _editEnd(seg, isStart: isStart),
       borderRadius: BorderRadius.circular(8),
       child: Container(
         constraints: const BoxConstraints(minHeight: 48),

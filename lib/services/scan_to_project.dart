@@ -559,6 +559,18 @@ class ScanStops {
   }
 }
 
+/// Competing sizes on the same uninterrupted run or in the line heading.
+class ScanDnConflict {
+  final List<int> runs;
+  final int? heading;
+  final Map<int, List<String>> sources;
+  ScanDnConflict(Iterable<int> marks, {this.heading, this.sources = const {}})
+      : runs = List.unmodifiable(marks);
+
+  List<int> get choices => [...runs, if (heading case final dn?) dn];
+  String get label => choices.map((d) => 'DN$d').join(' / ');
+}
+
 /// One length of pipe between two ends, in route order.
 class PlannedSegment {
   /// [AiSegment.id] this came from.
@@ -618,7 +630,7 @@ class PlannedSegment {
   /// Where [dn] came from, for the review screen.
   final String? dnNote;
   /// Contradictory printed sizes remain unresolved until the fitter chooses.
-  final ({int heading, int run})? dnConflict;
+  final ScanDnConflict? dnConflict;
 
   /// Spool this run belongs to, as printed.
   final String? spoolId;
@@ -1334,6 +1346,13 @@ ScanPlan planFromScan(
   // ── Sizes ────────────────────────────────────────────────────────────
   final sizes = _resolveSizes(
     headingDn: pipes.headingDn,
+    mergedSizes: {
+      for (final entry in merge.parts.entries)
+        entry.key: {
+          for (final id in entry.value)
+            if (_printedDn(originals[id]!, scan.sizeNotation) case final dn?) dn,
+        },
+    },
     segments: pipeSegments,
     components: components,
     incident: route.incident,
@@ -1469,22 +1488,6 @@ ScanPlan planFromScan(
     final sources = sourceIds == null ? [seg] : [
       for (final id in sourceIds) originals[id]!,
     ];
-    if (sourceIds != null && _knownDn(fitter.segmentDn[segmentId]) == null) {
-      final diameters = sources
-          .map((s) => _printedDn(s, scan.sizeNotation))
-          .whereType<int>()
-          .toSet();
-      if (diameters.length > 1) {
-        final labels = diameters.map((d) => 'DN$d').join(' / ');
-        gaps.add(ScanIssue(
-          code: ScanIssueCode.diameterConflict,
-          blocking: true,
-          segmentId: segmentId,
-          pl: 'Różne średnice jednej rury ($labels). Sprawdź rysunek i stuknij DN, aby wybrać średnicę.',
-          en: 'Different sizes on one pipe ($labels). Check the drawing and tap DN to choose the size.',
-        ));
-      }
-    }
     final spoolIds = {
       for (final part in sources) ...spoolIndex.options(part.spoolId),
     };
@@ -1647,23 +1650,26 @@ ScanPlan planFromScan(
     final dnConflict = sizes.conflicts[segmentId];
     if (dnConflict != null) {
       final heading = dnConflict.heading;
-      final run = dnConflict.run;
+      final run = dnConflict.runs.singleOrNull;
+      final marks = dnConflict.label;
       gaps.add(ScanIssue(
         code: ScanIssueCode.diameterConflict,
         blocking: true,
         segmentId: segmentId,
-        pl: 'Numer linii: DN$heading. Odcinek: DN$run. Sprawdź rysunek i wybierz DN rury.',
-        en: 'Line number: DN$heading. Run: DN$run. Check the drawing and select the pipe size.',
+        pl: heading == null
+            ? 'Różne średnice ($marks). Jeśli na rysunku jest redukcja, popraw typ elementu na końcu odcinka. W przeciwnym razie wybierz wspólne DN.'
+            : 'Numer linii: DN$heading. Odcinek: DN$run. Sprawdź rysunek i wybierz DN rury.',
+        en: heading == null
+            ? 'Different sizes ($marks). If the drawing shows a reducer, edit the fitting at the pipe end. Otherwise select the shared DN.'
+            : 'Line number: DN$heading. Run: DN$run. Check the drawing and select the pipe size.',
       ));
     } else if (!sizes.singleZone && dn == null) {
       gaps.add(ScanIssue(
         code: ScanIssueCode.missingSegmentDiameter,
         blocking: true,
         segmentId: segmentId,
-        pl: 'Nie wiadomo, jaka średnica ma odcinek $segmentId (za zmianą '
-            'średnicy) — wybierz DN odcinka.',
-        en: 'The size of run $segmentId is not known (past a size change) — '
-            'pick its DN.',
+        pl: 'Brakuje średnicy. Sprawdź rysunek i wybierz DN tego odcinka.',
+        en: 'Size missing. Check the drawing and select the DN for this run.',
       ));
     } else if (dn != null &&
         geo.wall == null &&
@@ -2117,7 +2123,7 @@ List<PlannedSegment> _numberBySpool(
 
 class _Sizes {
   final Map<String, int> zone = {};
-  final conflicts = <String, ({int heading, int run})>{};
+  final conflicts = <String, ScanDnConflict>{};
   /// DN per segment id; null = not known.
   final Map<String, int?> dn = {};
 
@@ -2176,6 +2182,7 @@ class _SizeLink {
 }
 
 _Sizes _resolveSizes({
+  required Map<String, Set<int>> mergedSizes,
   required int? headingDn,
   required List<AiSegment> segments,
   required Map<String, AiComponent> components,
@@ -2377,7 +2384,7 @@ _Sizes _resolveSizes({
       for (final i in members)
         if (fromFitter[i]) explicit[i]!
     };
-    if (fitterVals.isNotEmpty) {
+    if (fitterVals.length == 1) {
       zoneDn[root] = fitterVals.first;
       zoneNote[root] = 'podane przez montera';
       continue;
@@ -2386,6 +2393,9 @@ _Sizes _resolveSizes({
     for (final i in members) {
       final e = explicit[i];
       if (e != null) values.putIfAbsent(e, () => 'z rysunku (odcinek)');
+      for (final dn in mergedSizes[segments[i].id] ?? const <int>{}) {
+        values.putIfAbsent(dn, () => 'z rysunku (odcinek)');
+      }
       for (final (dn, note) in fixed[i] ?? const <(int, String)>[]) {
         values.putIfAbsent(dn, () => note);
       }
@@ -2395,16 +2405,21 @@ _Sizes _resolveSizes({
       zoneNote[root] = values.values.single;
     } else if (values.length > 1) {
       conflicted.add(root);
-      final ids = members.map((i) => segments[i].id).join(', ');
-      final list = values.keys.map((d) => 'DN$d').join(' / ');
-      warnings.add(ScanIssue(
-        code: ScanIssueCode.diameterConflict,
-        blocking: false,
-        pl: 'Sprzeczne średnice na jednym ciągu ($ids): $list — każdy odcinek '
-            'dostaje swój odczyt, sprawdź na rysunku.',
-        en: 'Conflicting sizes on one run ($ids): $list — each segment keeps '
-            'its own reading; check the drawing.',
-      ));
+      // Without a size transition, both ends of a shared elbow need
+      // the same DN. Block only this zone, including runs without labels.
+      final conflict = ScanDnConflict(values.keys.toList()..sort(), sources: {
+        for (final dn in values.keys)
+          dn: [
+            for (final i in members)
+              if (explicit[i] == dn ||
+                  mergedSizes[segments[i].id]?.contains(dn) == true ||
+                  fixed[i]?.any((item) => item.$1 == dn) == true)
+                segments[i].id,
+          ],
+      });
+      for (final i in members) {
+        out.conflicts[segments[i].id] = conflict;
+      }
     }
   }
 
@@ -2416,9 +2431,12 @@ _Sizes _resolveSizes({
   // A prefilled project OD is not a decision about a contradictory mark.
   // Never apply that OD to both elbows of an unconfirmed run. An actual
   // size transition or several independently sized runs are different cases.
+  final printed = <int>{
+    for (final s in segments)
+      if (_printedDn(s, notation) case final dn?) dn,
+    for (final marks in mergedSizes.values) ...marks,
+  };
   if (headingDn != null && separators == 0 && oletSeparators == 0) {
-    final printed = segments
-        .map((s) => _printedDn(s, notation)).whereType<int>().toSet();
     final run = printed.singleOrNull;
     if (run != null && run != headingDn) {
       final marked = <int>{};
@@ -2429,8 +2447,8 @@ _Sizes _resolveSizes({
       }
       marked.removeAll(chosen);
       for (var i = 0; i < n; i++) {
-        if (marked.contains(find(i))) {
-          out.conflicts[segments[i].id] = (heading: headingDn, run: run);
+        if (marked.contains(find(i)) && !conflicted.contains(find(i))) {
+          out.conflicts[segments[i].id] = ScanDnConflict([run], heading: headingDn);
         }
       }
     }
@@ -2438,13 +2456,17 @@ _Sizes _resolveSizes({
   if (out.conflicts.isNotEmpty ||
       (roots.length > 1 && separators == 0 && oletSeparators == 0 &&
           fromFitter.contains(true))) {
-    // Editing one isolated run is never a request to resize all other
-    // unmarked runs. Keep their project size regardless of drawing order.
+    // The prefilled project size may be the first of several different
+    // readings. Do not copy it onto a separate pipe with no marks, even
+    // after its neighbour has been corrected.
     out.singleZone = false;
-    for (final root in roots) {
-      if (zoneDn[root] != null || conflicted.contains(root)) continue;
-      zoneDn[root] = draft.dn;
-      if (draft.dn != null) zoneNote[root] = 'średnica projektu';
+    if (separators == 0 && oletSeparators == 0 &&
+        (headingDn != null || printed.length < 2)) {
+      for (final root in roots) {
+        if (zoneDn[root] != null || conflicted.contains(root)) continue;
+        zoneDn[root] = draft.dn;
+        if (draft.dn != null) zoneNote[root] = 'średnica projektu';
+      }
     }
   }
   if (out.singleZone) {
@@ -2476,8 +2498,7 @@ _Sizes _resolveSizes({
       note = root == null ? null : zoneNote[root];
     }
     for (var i = 0; i < n; i++) {
-      out.dn[segments[i].id] =
-          conflicted.contains(find(i)) ? explicit[i] : dn;
+      out.dn[segments[i].id] = dn;
       if (note != null) out.note[segments[i].id] = note;
     }
   } else {
@@ -2504,7 +2525,7 @@ _Sizes _resolveSizes({
       for (final l in links) {
         final ra = find(l.a);
         final rb = find(l.b);
-        if (ra == rb) continue;
+        if (ra == rb || conflicted.contains(ra) || conflicted.contains(rb)) continue;
         for (final (from, to) in [(ra, rb), (rb, ra)]) {
           final known = zoneDn[from];
           if (known == null || zoneDn[to] != null) continue;
@@ -2540,10 +2561,8 @@ _Sizes _resolveSizes({
         out.dn[id] = null;
         continue;
       }
-      out.dn[id] = conflicted.contains(root) ? explicit[i] : zoneDn[root];
-      final note = conflicted.contains(root)
-          ? (explicit[i] != null ? 'z rysunku (odcinek)' : null)
-          : zoneNote[root];
+      out.dn[id] = zoneDn[root];
+      final note = zoneNote[root];
       if (note != null) out.note[id] = note;
     }
   }

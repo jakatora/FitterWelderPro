@@ -39,6 +39,38 @@ AiScanResult conflictSheet(
       segments: reverse ? runs.reversed.toList() : runs);
 }
 
+AiScanResult mixedLine({bool reverse = false, bool separate = false}) {
+  final runs = [
+    AiSegment(
+        id: 'left',
+        toId: 'a',
+        dn: 50,
+        dimensionMm: 500,
+        confidence: AiConfidence.high),
+    AiSegment(
+        id: 'span',
+        fromId: 'a',
+        toId: 'b',
+        dn: 80,
+        dimensionMm: 1200,
+        confidence: AiConfidence.high),
+    AiSegment(
+        id: 'right',
+        fromId: 'b',
+        dn: 100,
+        dimensionMm: 600,
+        confidence: AiConfidence.high),
+    if (separate)
+      AiSegment(
+          id: 'other',
+          dn: 150,
+          dimensionMm: 800,
+          confidence: AiConfidence.high),
+  ];
+  return conflictSheet(title: 'CW-21')
+      .copyWith(segments: reverse ? runs.reversed.toList() : runs);
+}
+
 void main() {
   useTestDatabase();
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -114,6 +146,64 @@ void main() {
       expect(planFromScan(scan).gapsFor('span'), isEmpty);
     }
   });
+  test(
+      'three conflicting marks across two elbows must not produce separate cuts',
+      () {
+    for (final reverse in [true, false]) {
+      final scan = mixedLine(reverse: reverse, separate: true);
+      for (final values in [
+        <String, int>{},
+        {'span': 50, 'right': 100}
+      ]) {
+        final plan =
+            planFromScan(scan, fitter: ScanFitterInput(segmentDn: values));
+        final other = plan.segments.singleWhere((s) => s.sourceId == 'other');
+        expect(other.dn, 150);
+        expect(other.cutMm, 800);
+        for (final s in plan.segments.where((s) => s != other)) {
+          expect(s.cutMm, isNull, reason: 'unexpected CUT for ${s.sourceId}');
+          expect(s.dn, isNull);
+          expect(s.dnConflict, isNotNull);
+          expect(plan.gapsFor(s.sourceId).single.code,
+              ScanIssueCode.diameterConflict);
+        }
+      }
+      final fixed = planFromScan(scan,
+          fitter: const ScanFitterInput(segmentDn: {'left': 50}));
+      expect({for (final s in fixed.segments) s.sourceId: s.cutMm},
+          {'left': 424, 'span': 1048, 'right': 524, 'other': 800});
+    }
+  });
+  test(
+      'an unmarked disconnected pipe never inherits one of the disputed readings',
+      () {
+    for (final reverse in [true, false]) {
+      final mixed = mixedLine(reverse: reverse);
+      final scan = mixed.copyWith(segments: [
+        ...mixed.segments,
+        AiSegment(id: 'loose', dimensionMm: 730, confidence: AiConfidence.high),
+      ]);
+      for (final choices in [
+        <String, int>{},
+        {'span': 80}
+      ]) {
+        final check = planFromScan(scan,
+            diameterMm: 60.3,
+            wallThicknessMm: 3.91,
+            fitter: ScanFitterInput(segmentDn: choices));
+        expect(check.gapsFor('loose').map((g) => g.code),
+            contains(ScanIssueCode.missingSegmentDiameter));
+        final fixed = planFromScan(scan,
+            diameterMm: 60.3,
+            wallThicknessMm: 3.91,
+            fitter: ScanFitterInput(segmentDn: {...choices, 'loose': 100}));
+        final pipe = fixed.segments.singleWhere((s) => s.sourceId == 'loose');
+        expect(pipe.dn, 100);
+        expect(pipe.diameterMm, 114.3);
+        expect(pipe.cutMm, 730);
+      }
+    }
+  });
   test('a size decision belongs to the whole connected run', () {
     final scan = conflictSheet().copyWith(segments: [
       AiSegment(
@@ -132,13 +222,89 @@ void main() {
     final before = planFromScan(scan, diameterMm: 114.3);
     for (final s in before.segments) {
       expect(s.cutMm, isNull);
-      expect(s.dnConflict, (heading: 100, run: 50));
+      expect(s.dnConflict?.heading, 100);
+      expect(s.dnConflict?.runs, [50]);
     }
     final after = planFromScan(scan,
         diameterMm: 114.3,
         fitter: const ScanFitterInput(segmentDn: {'right': 50}));
     expect(after.segments.map((e) => e.dn), [50, 50]);
     expect(after.segments.map((e) => e.cutMm), [500 - 76, 1000 - 2 * 76]);
+  });
+  testWidgets(
+      'choose one shared size, reopen, undo and resolve from a different end',
+      (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(1000, 3800);
+    addTearDown(t.view.reset);
+    const row = IsoScanRecord(
+        id: 'QA-zone-choice', envelopeJson: '{}', createdAt: 5749);
+    await t.runAsync(() => IsoScanDao().insert(row));
+    await openDraft(t, row, scan: mixedLine());
+    expect(find.text('Sprawdź typ elementu'), findsNWidgets(6));
+    await hit(t, keyOf('scan-zone-size-left'));
+    for (final dn in [50, 80, 100]) {
+      expect(find.text('DN$dn'), findsOneWidget);
+    }
+    await hit(t, find.text('DN50'));
+    await settleStorage(t);
+    await openDraft(t, row, scan: mixedLine());
+    for (final cut in [424, 1048, 524]) {
+      expect(find.textContaining('CUT $cut.0'), findsWidgets);
+    }
+    await hit(t, keyOf('scan-size-left'));
+    await hit(t, keyOf('scan-restore-dn'));
+    await settleStorage(t);
+    expect(find.text('Sprawdź typ elementu'), findsNWidgets(6));
+    await hit(t, keyOf('scan-size-right'));
+    await hit(t, find.text('DN100'));
+    await settleStorage(t);
+    await openDraft(t, row, scan: mixedLine());
+    for (final cut in [348, 896, 448]) {
+      expect(find.textContaining('CUT $cut.0'), findsWidgets);
+    }
+    await t.runAsync(() async {
+      await t.tap(find.text('Zapisz projekt'));
+    });
+    for (int i = 0; i < 30; i++) {
+      await flushTestDatabase(t);
+      await t.pump(const Duration(milliseconds: 100));
+      if (find.text('Lista cięć').evaluate().isNotEmpty) break;
+    }
+    await t.runAsync(() async {
+      final project =
+          (await ProjectDao().listAll()).singleWhere((p) => p.name == row.id);
+      final saved = await SegmentDao().listForProject(project.id);
+      expect(saved.map((s) => s.cutMm), unorderedEquals([348, 896, 448]));
+      expect(saved.map((s) => s.diameterMm), everyElement(114.3));
+      expect(saved.map((s) => s.wallThicknessMm), everyElement(6.02));
+    });
+    await settleStorage(t);
+  });
+  testWidgets(
+      'a missing reduction can be corrected instead of forcing the same size',
+      (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(1000, 3800);
+    addTearDown(t.view.reset);
+    const row = IsoScanRecord(
+        id: 'QA-zone-reducer', envelopeJson: '{}', createdAt: 5750);
+    final scan = mixedLine();
+    final two = scan.copyWith(segments: scan.segments.take(2).toList());
+    await t.runAsync(() => IsoScanDao().insert(row));
+    await openDraft(t, row, scan: two);
+    expect(keyOf('scan-zone-size-left'), findsOneWidget);
+    await hit(t, keyOf('scan-end-left-end'));
+    expect(find.text('Wpisz take-out od osi do końca'), findsNothing);
+    await hit(t, find.text('Redukcja').last);
+    await hit(t, keyOf('scan-confirm-shared'));
+    await settleStorage(t);
+    await openDraft(t, row, scan: two);
+    expect(keyOf('scan-zone-size-left'), findsNothing);
+    expect(find.textContaining('DN50 · OD 60.3'), findsWidgets);
+    expect(find.textContaining('DN80 · OD 88.9'), findsWidgets);
+    expect(find.textContaining('Redukcja'), findsWidgets);
+    await settleStorage(t);
   });
   testWidgets('a deliberate DN survives reopening and reaches the saved cut',
       (t) async {
