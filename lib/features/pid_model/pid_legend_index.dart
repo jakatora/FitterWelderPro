@@ -55,8 +55,8 @@ class PidLegendIndex extends StatefulWidget {
       required this.turns,
       this.originalPreview,
       this.canIdentify = false,
-      this.readText = readLegendCaptions});
-  final Future<List<List<String>>> Function(List<Uint8List>) readText;
+      this.readText});
+  final Future<List<List<String>>> Function(List<Uint8List>)? readText;
   final Uint8List bytes;
   final int turns;
   final Widget Function(BoxConstraints)? originalPreview;
@@ -91,7 +91,11 @@ class _PidLegendIndexState extends State<PidLegendIndex> {
     var captions = const <List<String>>[];
     if (mounted && cells.isNotEmpty) {
       try {
-        captions = await widget.readText([for (final c in cells) c.image]);
+        final images = [for (final c in cells) c.image];
+        captions = widget.readText == null
+            ? await readLegendCaptions(images,
+                dividers: [for (final c in cells) c.divider])
+            : await widget.readText!(images);
       } on Exception {
         // Keep all printed rows available even if a local OCR worker fails.
       }
@@ -288,6 +292,54 @@ class _PidLegendIndexState extends State<PidLegendIndex> {
   }
 }
 
+/// The meanings explain alternative readings, never a choice of valve.
+/// To proceed, the fitter must still compare the row and enter its caption.
+class _ConflictingCaptions extends StatelessWidget {
+  const _ConflictingCaptions(this.words, this.pl);
+  final List<String> words;
+  final bool pl;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return DecoratedBox(
+      key: const Key('legend-alternatives'),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        color: theme.colorScheme.surfaceContainerLow,
+        border: Border.all(color: theme.colorScheme.outlineVariant),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(context.tr(pl: 'Możliwe odczyty', en: 'Possible readings'),
+              style: theme.textTheme.titleSmall),
+          for (final (i, word) in words.indexed) ...[
+            if (i == 0)
+              const SizedBox(height: 8)
+            else
+              const Divider(height: 20),
+            SelectableText(word, style: theme.textTheme.bodyLarge),
+            Builder(builder: (context) {
+              final meaning = LegendReading([word]).title(pl);
+              if (meaning == word) return const SizedBox.shrink();
+              return Text(
+                  meaning.isEmpty
+                      ? context.tr(
+                          pl: 'Brak dokładnego dopasowania',
+                          en: 'No exact match')
+                      : meaning,
+                  style: theme.textTheme.bodyMedium
+                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant));
+            }),
+          ]
+        ]),
+      ),
+    );
+  }
+}
+
 class _InspectRow extends StatefulWidget {
   const _InspectRow(this.row, this.canIdentify, this.preview);
   final _Entry row;
@@ -300,6 +352,20 @@ class _InspectRow extends StatefulWidget {
 class _InspectRowState extends State<_InspectRow> {
   late final input = TextEditingController(text: widget.row.manual);
   bool zoom = false;
+  final photoKey = GlobalKey();
+
+  void toggleZoom() {
+    FocusScope.of(context).unfocus();
+    setState(() => zoom = !zoom);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final photo = photoKey.currentContext;
+      if (photo != null) {
+        Scrollable.ensureVisible(photo,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart);
+      }
+    });
+  }
   @override
   void dispose() {
     input.dispose();
@@ -356,6 +422,7 @@ class _InspectRowState extends State<_InspectRow> {
                                       style: style.titleSmall),
                                   const SizedBox(height: 6),
                                   Material(
+                                      key: photoKey,
                                       color: Colors.white,
                                       clipBehavior: Clip.antiAlias,
                                       borderRadius: BorderRadius.circular(10),
@@ -379,13 +446,14 @@ class _InspectRowState extends State<_InspectRow> {
                                           icon: Icon(zoom
                                               ? Icons.zoom_out
                                               : Icons.zoom_in),
-                                          onPressed: () =>
-                                              setState(() => zoom = !zoom),
+                                          onPressed: toggleZoom,
                                           label: Text(zoom
                                               ? tr('Cały wiersz', 'Fit row')
                                               : tr('Powiększ symbol',
                                                   'Enlarge symbol')))),
-                                  if (source.original.isNotEmpty)
+                                  if (source.conflicting)
+                                    _ConflictingCaptions(source.words, pl)
+                                  else if (source.original.isNotEmpty)
                                     SelectableText(source.original,
                                         style: style.bodyLarge),
                                   if (!source.reviewed) ...[

@@ -147,10 +147,11 @@ class PidStore {
     return database;
   }
 
-  static Future<void> put(PidProject p, LocalRecordOwner owner,
+  /// Returns false if another scan already created this sheet.
+  static Future<bool> put(PidProject p, LocalRecordOwner owner,
       {bool ifAbsent = false, int? xmlRevision}) async {
     final d = p.drawing;
-    await (await db(owner)).transaction((tx) async {
+    return (await db(owner)).transaction((tx) async {
       owner.requireCurrent();
       await tx.insert(
           'drawings',
@@ -171,7 +172,10 @@ class PidStore {
             'updated': DateTime.now().millisecondsSinceEpoch
           },
           conflictAlgorithm: ifAbsent ? ConflictAlgorithm.ignore : ConflictAlgorithm.replace);
-      if (ifAbsent && Sqflite.firstIntValue(await tx.rawQuery('SELECT changes()')) == 0) return;
+      if (ifAbsent && Sqflite.firstIntValue(await tx.rawQuery('SELECT changes()')) == 0) {
+        owner.requireCurrent();
+        return false;
+      }
       if (xmlRevision != null) {
         await tx.insert('xml_import_versions', {'drawing': p.id, 'revision': xmlRevision},
             conflictAlgorithm: ConflictAlgorithm.replace);
@@ -183,6 +187,8 @@ class PidStore {
       } else {
         await tx.delete('xml_coverage', where: 'drawing=?', whereArgs: [p.id]);
       }
+      owner.requireCurrent();
+      return true;
     });
   }
 
@@ -227,6 +233,22 @@ class PidStore {
         final id = part.info.drawingReference?.id;
         if (id != null) (byId[id] ??= []).add(part);
       }
+      bool verifiedArrow(PipeTrace line) {
+        final source = line.info.flowMark?.source;
+        return line.info.kind == PidKind.pipe &&
+            (source == PidFlowSource.user || source == PidFlowSource.unreadable);
+      }
+      // A standalone update replaces the whole background. Keep the saved sheet
+      // if an arrow would be superimposed on a moved or reclassified stroke.
+      // Registered photos retain their own background and can update other rows.
+      if (!registeredPhoto) {
+        for (final p in old.where(verifiedArrow)) {
+          final ref = p.info.drawingReference;
+          if (ref != null && byLocation[(ref.id, photoAnchor(p))]?.info.kind != PidKind.pipe) {
+            return;
+          }
+        }
+      }
       final attachments = await tx.query('detail_photos',
           columns: ['anchor'], where: 'drawing=?', whereArgs: [id]);
       final anchors = attachments.map((r) => r['anchor'] as String).toSet();
@@ -239,7 +261,15 @@ class PidStore {
           final exact = byLocation[(ref.id, key)];
           final single = byId[ref.id]?.singleOrNull;
           if (exact != null) {
-            result = exact;
+            if (!verifiedArrow(p)) {
+              result = exact;
+            } else if (exact.info.kind == PidKind.pipe) {
+              // The same ordered endpoints preserve fraction and direction.
+              result = exact.withInfo(PidInfo.read({
+                ...exact.info.toJson(),
+                'flowMark': p.info.flowMark!.json(),
+              }));
+            }
           } else if (!registeredPhoto && oldCounts[ref.id] == 1 &&
               occupied[key] == 1 && single != null &&
               !occupied.containsKey(photoAnchor(single)) && !anchors.contains(photoAnchor(single))) {
@@ -1603,9 +1633,15 @@ Future<PidProject> scanPid(Uint8List bytes, String name,
                   : 'image',
       id == reviewedSheetHash ? PidIndustry.refrigeration : industryFromLabels(notes));
   onStage?.call(PidReadStage.save);
-  await PidStore.put(p, owner);
+  // A second reader may have finished and the fitter corrected its arrows
+  // or attached a legend while OCR was running. Never replace those edits.
+  final inserted = await PidStore.put(p, owner, ifAbsent: true);
   owner.requireCurrent();
-  return p;
+  if (inserted) return p;
+  final current = await PidStore.get(projectId, owner);
+  owner.requireCurrent();
+  if (current == null) throw StateError('Drawing removed while reading');
+  return current;
 }
 
 Future<List<PipeTrace>> readPidPhotographicParts(PidDrawing drawing, List<PidNote> notes,

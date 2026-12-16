@@ -2,10 +2,10 @@ part of 'pid_project.dart';
 
 const _legendBand=108;
 
-Uint8List _legendTextAtlas(List<Uint8List> cells) {
+Uint8List _legendTextAtlas(List<(Uint8List,double?)> cells) {
   final atlas=img.Image(width:560,height:_legendBand*cells.length);
   img.fill(atlas,color:img.ColorRgb8(255,255,255));
-  for(final (i,bytes) in cells.indexed) {
+  for(final (i,(bytes,divider)) in cells.indexed) {
     final cell=img.decodePng(bytes)!;
     final w=cell.width,h=cell.height;
     final tone=Uint8List(w*h),sums=Uint32List((w+1)*(h+1));
@@ -39,6 +39,8 @@ Uint8List _legendTextAtlas(List<Uint8List> cells) {
         start=-1;leftInk+=cols[x];
       }
     }
+    // A real column rule outranks white gaps inside multi-word captions.
+    if (divider != null) cut = (w * divider).round() + 4;
     var l=w,r=-1,t=h,b=-1;
     for(var y=3;y<h-3;y++) {
       for(var x=cut;x<w-3;x++) {
@@ -60,12 +62,18 @@ Uint8List _legendTextAtlas(List<Uint8List> cells) {
 
 /// Two independent local readers are optional. Each suggestion keeps the
 /// original printed cell alongside it for the fitter to check.
-Future<List<List<String>>> readLegendCaptions(List<Uint8List> cells) async {
+Future<List<List<String>>> readLegendCaptions(List<Uint8List> cells,
+    {List<double?>? dividers}) async {
+  if (dividers != null && dividers.length != cells.length) {
+    throw ArgumentError('Expected one divider per legend row.');
+  }
   final result=[for(var i=0;i<cells.length;i++)<String>[]];
   final tess=await _localTesseract();
   for(var start=0;start<cells.length;start+=14){
     final batch=cells.sublist(start,math.min(cells.length,start+14));
-    final atlas=await compute(_legendTextAtlas,batch);
+    final atlas=await compute(_legendTextAtlas,[
+      for(final (i,bytes) in batch.indexed) (bytes,dividers?[start+i]),
+    ]);
     final recognized=await Future.wait<Object?>([
       localWords(atlas,uprightOnly:true),
       if(tess!=null)_tesseractWords(tess,atlas,['--psm','6'])
