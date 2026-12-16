@@ -530,9 +530,12 @@ class ScanStops {
       SideStop.face => polish ? 'czoło' : 'face',
       SideStop.end => polish ? 'koniec' : 'end',
     };
-    final a = side(startOpen ? SideStop.end : start);
-    final b = side(endOpen ? SideStop.end : end);
-    return '$a-$b';
+    if (!startOpen && !endOpen) return '${side(start)}-${side(end)}';
+    // "end" in the picker refers to the far end of a fitting.
+    final pipe = polish ? 'koniec rury' : 'pipe end';
+    final a = startOpen ? pipe : side(start);
+    final b = endOpen ? pipe : side(end);
+    return '$a – $b';
   }
 
   @override

@@ -118,7 +118,8 @@ void main() {
     await _replaceFlangeWith(tester, 'Otwarty koniec');
 
     // The centre sentinel used for take-out is not a physical axis here.
-    expect(find.text('oś-koniec'), findsOneWidget);
+    expect(find.text('oś – koniec rury'), findsOneWidget);
+    expect(find.text('oś-koniec'), findsNothing);
     expect(find.text('oś-oś'), findsNothing);
     // Stara odpowiedź „oś-czoło” znika z ekranu.
     expect(find.textContaining('Potwierdź, jak zmierzono'), findsNothing);
