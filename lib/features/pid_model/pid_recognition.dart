@@ -1376,7 +1376,9 @@ List<PipeTrace> withValveTags(List<PipeTrace> parts, List<PidNote> notes) {
     final dotted = _dottedPosition.hasMatch(raw);
     // V can also identify a vessel. Only associate it with an already
     // detected large valve when the tag is centred beside the body.
-    final shortV = RegExp(r'^V-\d{1,5}$', caseSensitive: false).hasMatch(raw);
+    // OCR can lose a thin hyphen. Keep the actual reading, including
+    // punctuation, and never infer a tag from an isolated V.
+    final shortV = RegExp(r'^V-?\d{1,5}$', caseSensitive: false).hasMatch(raw);
     if (!shortV && !dotted && !_valveCode.hasMatch(raw)) continue;
     final key = dotted ? componentTag(raw)! : raw.toUpperCase();
     if (reserved.contains(key)) continue;

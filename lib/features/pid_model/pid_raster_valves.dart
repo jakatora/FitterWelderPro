@@ -45,7 +45,9 @@ List<PipeTrace> _ringedValveSymbols(
             h / thick < .47 ||
             h / thick > 1.52 ||
             fill < .30 ||
-            fill > .94) continue;
+            fill > .94) {
+          continue;
+        }
         final gap = d.abs() - dia / 2 - l / 2;
         if (gap < -.8 || gap > math.max(3, .27 * dia)) continue;
         sides[d > 0 ? 1 : 0].add(
@@ -57,7 +59,9 @@ List<PipeTrace> _ringedValveSymbols(
           if ((a.cross + b.cross).abs() > .30 * thick ||
               (a.d + b.d).abs() > .33 * dia + 1 ||
               math.min(a.l, b.l) / math.max(a.l, b.l) < .57 ||
-              math.min(a.h, b.h) / math.max(a.h, b.h) < .62) continue;
+              math.min(a.h, b.h) / math.max(a.h, b.h) < .62) {
+            continue;
+          }
           if (math.min(a.taper, b.taper) < -.06 || math.max(a.taper, b.taper) < .16) {
             // Threaded ends may subdivide the shoulders into small pockets.
             bool endMark(double shoulder) => near.any((p) {
@@ -308,7 +312,16 @@ List<PipeTrace> readRasterValveSymbols((Uint8List, int, int, int) input) {
           final height = (a.height + b.height) / 2, count = (height * .85).round().clamp(4, 14);
           // A close-up also magnifies the printed stroke. Sample a wider
           // strip on large symbols, while requiring ink at the port centre.
-          final radius = height < 22 ? 2 : (height * .15).round().clamp(3, 8);
+          // A camera can spread the colour of the pipe across six or eight
+          // pixels beside a large bow tie. Sample the neighbouring paper too
+          // for a close pair of aligned wedges. Keep the centreline, broad
+          // background and hatching checks on both sides.
+          final closePair = gap <= wide * .6 &&
+              (a.center - b.center).abs() <= height * .10 &&
+              math.min(a.width, b.width) >= height * .45;
+          final radius = height < 22
+              ? 2
+              : (height * (closePair ? .23 : .15)).round().clamp(3, 8);
           if (!follows(start, mid, -1, count, radius: radius) ||
               !follows(end, mid, 1, count, radius: radius)) {
             continue;
@@ -323,7 +336,9 @@ List<PipeTrace> readRasterValveSymbols((Uint8List, int, int, int) input) {
               shift++) {
             for (final side in [-shift, shift]) {
               if (follows(start, mid + side, -1, inspect, thin: false) &&
-                  follows(end, mid + side, 1, inspect, thin: false)) doubleRail = true;
+                  follows(end, mid + side, 1, inspect, thin: false)) {
+                doubleRail = true;
+              }
             }
             if (doubleRail) break;
           }
@@ -342,7 +357,9 @@ List<PipeTrace> readRasterValveSymbols((Uint8List, int, int, int) input) {
                 for (final y in [mid.round() - s, mid.round() + s]) {
                   if (y >= 0 &&
                       y < (axis == 0 ? h : w) &&
-                      pixels[axis == 0 ? y * w + x : x * w + y] == 1) visible = true;
+                      pixels[axis == 0 ? y * w + x : x * w + y] == 1) {
+                    visible = true;
+                  }
                 }
               }
               if (visible) wide++;
