@@ -8,6 +8,8 @@
 /// renders these and the DAOs write them; tests check them directly.
 library;
 
+import 'dart:convert';
+
 import '../domain/weld_journal/weld_entry.dart';
 import '../domain/weld_journal/scan_journal_import.dart';
 import '../domain/weld_journal/weld_ndt.dart';
@@ -173,6 +175,17 @@ enum WeldSource {
   derived,
 }
 
+/// A weld at a spool boundary can belong to either side. Keep the mark
+/// on the drawing separate from the fitter's choice for the journal.
+class WeldSpoolReview {
+  final String key;
+  final String? printed;
+  final List<String> options;
+
+  WeldSpoolReview(this.key, this.printed, Iterable<String> ids)
+      : options = List.unmodifiable(ids);
+}
+
 /// One joint of the weld map.
 class PlannedWeld {
   /// Number as on the drawing, or `W-001`… when the app numbered it.
@@ -195,6 +208,8 @@ class PlannedWeld {
   final String? componentId;
 
   final String? spoolId;
+  final WeldSpoolReview? spoolReview;
+  bool get needsSpoolCheck => spoolReview != null && spoolId == null;
   final int? dn;
   final double? odMm;
   final double? wallMm;
@@ -215,6 +230,7 @@ class PlannedWeld {
     this.segmentIds = const [],
     this.componentId,
     this.spoolId,
+    this.spoolReview,
     this.dn,
     this.odMm,
     this.wallMm,
@@ -234,7 +250,10 @@ const Set<String> _notJoined = {
 
 /// The weld map of a scan: the welds marked on the drawing, or — when the
 /// drawing marks none — one weld at every pipe end joined to a fitting.
-List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments) {
+List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
+    {Map<String, String> spoolChoices = const {}}) {
+  final marked = <PlannedWeld>[];
+  final spoolNames = {for (final s in scan.spools) s.id: s.display};
   final byPart = <String, PlannedSegment>{};
   for (final s in segments) {
     for (final id in s.sourceParts) {
@@ -266,6 +285,29 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments)
     required AiConfidence confidence,
   }) {
     final seg = segs.isEmpty ? null : segs.first;
+    final pipes = segs.map((s) => s.spoolId).whereType<String>().toSet();
+    // Some readers return a printed label instead of its internal spool id.
+    var printed = spool;
+    if (spool != null && !spoolNames.containsKey(spool)) {
+      final match = spoolNames.keys.where((id) => spoolNames[id] == spool);
+      if (match.length == 1) printed = match.single;
+    }
+    final options = {if (printed != null) printed, ...pipes};
+    var assigned = printed ?? (pipes.length == 1 ? pipes.single : null);
+    WeldSpoolReview? review;
+    if (options.length > 1 && (printed == null || !pipes.contains(printed))) {
+      // Scope the answer to this exact reading, not only the weld number.
+      final key = jsonEncode([
+        marked.length,
+        number,
+        componentId,
+        printed,
+        for (final s in segs) [s.sourceId, s.spoolId]
+      ]);
+      review = WeldSpoolReview(key, printed, options);
+      final choice = spoolChoices[key];
+      assigned = options.contains(choice) ? choice : null;
+    }
     return PlannedWeld(
       number: number?.trim() ?? '',
       source: WeldSource.drawing,
@@ -273,7 +315,8 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments)
       jointType: jointType ?? '',
       segmentIds: [for (final s in segs) s.sourceId],
       componentId: componentId,
-      spoolId: spool ?? seg?.spoolId,
+      spoolId: assigned,
+      spoolReview: review,
       dn: seg?.dn,
       odMm: seg?.diameterMm,
       wallMm: seg?.wallThicknessMm,
@@ -284,7 +327,6 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments)
     );
   }
 
-  final marked = <PlannedWeld>[];
   for (final w in scan.weldMarks) {
     final segs = <PlannedSegment>[];
     String? comp;
@@ -451,6 +493,7 @@ List<PlannedWeld> _numberMissing(List<PlannedWeld> welds) {
               segmentIds: w.segmentIds,
               componentId: w.componentId,
               spoolId: w.spoolId,
+              spoolReview: w.spoolReview,
               dn: w.dn,
               odMm: w.odMm,
               wallMm: w.wallMm,
@@ -943,6 +986,7 @@ WeldJournalImport weldJournalEntries({
   final skipped = <String>[];
   final repeated = <String>[];
   final unlinked = <String>[];
+  final pendingSpools = <String>[];
   final counts = <String, int>{};
   for (final weld in welds) {
     final key = weldJournalKey(keyBase, weld.number);
@@ -962,6 +1006,10 @@ WeldJournalImport weldJournalEntries({
     }
     if (taken.contains(key)) {
       skipped.add(w.number);
+      continue;
+    }
+    if (w.needsSpoolCheck) {
+      pendingSpools.add(w.number);
       continue;
     }
     final nde = <NdtMethod, WeldNdt>{};
@@ -989,10 +1037,13 @@ WeldJournalImport weldJournalEntries({
       material: tb.material?.trim() ?? '',
       od: _fmtMm(w.odMm),
       t: _fmtMm(w.wallMm),
+      // A joint type (BW, SW...) says nothing about mechanization. Do not
+      // let the manual-entry form default appear as a fact on a scan PDF.
+      weldType: '',
       method: '',
       welder: '',
       date: '',
-      notes: w.source == WeldSource.drawing
+      notes: !w.numberAssigned && w.source == WeldSource.drawing
           ? 'Ze skanu ISO${w.dn == null ? '' : ' · DN${w.dn}'}'
           : 'Ze skanu ISO · numer nadany automatycznie'
               '${w.dn == null ? '' : ' · DN${w.dn}'}',
@@ -1001,6 +1052,10 @@ WeldJournalImport weldJournalEntries({
       ndt: nde,
     ));
   }
-  return WeldJournalImport(keyBase, toInsert: out, skipped: skipped,
-      repeated: repeated, unlinked: unlinked);
+  return WeldJournalImport(keyBase,
+      toInsert: out,
+      skipped: skipped,
+      repeated: repeated,
+      unlinked: unlinked,
+      pendingSpools: pendingSpools);
 }

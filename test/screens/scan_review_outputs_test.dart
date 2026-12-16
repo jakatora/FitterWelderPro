@@ -124,7 +124,7 @@ void main() {
     expect(find.text('W-001'), findsOneWidget);
     expect(find.text('W-002'), findsOneWidget);
     expect(find.textContaining('OD 114.3 × 3.05'), findsWidgets);
-    expect(_enabled(tester, 'Utwórz wpisy w dzienniku spoin'), isTrue);
+    expect(_enabled(tester, 'Zapisz ze spoinami'), isTrue);
 
     await tester.tap(find.text('Materiały'));
     await _settle(tester);
@@ -142,12 +142,12 @@ void main() {
     await _pump(t, ScanReviewScreen(scan: _scan(s2: AiConfidence.low), suggestedName: name));
     await t.tap(find.text('Spoiny (2)'));
     await _settle(t);
-    await t.tap(_button('Zapisz projekt'));
+    await t.tap(_button('Zapisz bez spoin'));
     await _settle(t);
     await t.binding.handlePopRoute();
     await _settle(t);
     expect(find.text('W-001'), findsOneWidget);
-    await t.tap(_button('Zapisz projekt'));
+    await t.tap(_button('Zapisz bez spoin'));
     await _settle(t);
     await t.tap(find.byKey(const Key('scan-check-excluded')));
     await _settle(t);
@@ -176,7 +176,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Suma CUT (2 z 2) · 2196.0 mm'), findsOneWidget);
     expect(find.textContaining('NIE CIĄĆ'), findsNothing);
-    await _tapAsync(t, _button('Zapisz projekt'));
+    await _tapAsync(t, _button('Zapisz bez spoin'));
     final cuts = await t.runAsync(() async {
       final project = (await ProjectDao().listAll()).singleWhere((p) => p.name == name);
       return SegmentDao().listForProject(project.id);
@@ -273,7 +273,7 @@ void main() {
             scan: _scan(drawing: drawing), suggestedName: 'existing'));
     await t.tap(find.text('Spoiny (2)'));
     await _settle(t);
-    await _tapAsync(t, _button('Utwórz wpisy w dzienniku spoin'));
+    await _tapAsync(t, _button('Zapisz ze spoinami'));
     expect(find.text('Bez nowych wpisów w dzienniku'), findsOneWidget);
     expect(find.text('Już w dzienniku · W-001, W-002'), findsOneWidget);
     await _tapAsync(t, _button('Zapisz tylko projekt'));
@@ -314,7 +314,7 @@ void main() {
           ScanReviewScreen(scan: _scan(drawing: drawing), suggestedName: name));
       await t.tap(find.text('Spoiny (2)'));
       await _settle(t);
-      final submit = _button('Utwórz wpisy w dzienniku spoin');
+      final submit = _button('Zapisz ze spoinami');
       final save = find.descendant(
           of: find.byType(AlertDialog),
           matching: find.widgetWithText(FilledButton, 'Zapisz'));
@@ -354,7 +354,7 @@ void main() {
                 ? 'Nie zapisano projektu'
                 : 'Dziennik zmienił się'),
             findsOneWidget);
-        expect(_enabled(t, 'Utwórz wpisy w dzienniku spoin'), isTrue);
+        expect(_enabled(t, 'Zapisz ze spoinami'), isTrue);
       } finally {
         if (failure == 'audit') {
           await t.runAsync(
@@ -390,7 +390,7 @@ void main() {
     });
   }
 
-  testWidgets('„Utwórz wpisy w dzienniku spoin": projekt + wpisy Oczekuje',
+  testWidgets('„Zapisz ze spoinami": projekt + wpisy Oczekuje',
       (tester) async {
     final name = 'SKAN-WELD-${DateTime.now().microsecondsSinceEpoch}';
     final drawing = 'ISO-$name';
@@ -399,7 +399,7 @@ void main() {
     await tester.tap(find.text('Spoiny (2)'));
     await _settle(tester);
 
-    await _tapAsync(tester, _button('Utwórz wpisy w dzienniku spoin'));
+    await _tapAsync(tester, _button('Zapisz ze spoinami'));
     expect(find.text('Zapisać projekt?'), findsOneWidget);
     expect(find.textContaining('Dziennik spoin: 2 (Oczekuje)'),
         findsOneWidget);

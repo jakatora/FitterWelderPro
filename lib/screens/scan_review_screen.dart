@@ -147,6 +147,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   late final TabController _tabs;
   final _cutsScroll = ScrollController(keepScrollOffset: false);
   final _weldScroll = ScrollController(keepScrollOffset: false);
+  final _spoolScroll = ScrollController(keepScrollOffset: false);
   _CutView _view = _CutView.all;
   /// Working copy of the scan. Every correction the fitter makes is written
   /// back here and the plan is rebuilt from it, so one code path (the
@@ -179,6 +180,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   /// The fitter's answers the planner itself takes into account.
   final Map<String, int> _segDn = {};
   final Map<String, String> _segSpool = {};
+  final Map<String, String> _weldSpool = {};
   final Map<String, double> _segWall = {};
   final Map<String, double> _takeouts = {};
 
@@ -247,6 +249,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     _tabs.dispose();
     _cutsScroll.dispose();
     _weldScroll.dispose();
+    _spoolScroll.dispose();
     _nameCtrl.dispose();
     _diaCtrl.dispose();
     _wallCtrl.dispose();
@@ -312,7 +315,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         (_view == _CutView.pending && !_segments.any(_needsReview))) {
       _view = _CutView.all;
     }
-    _welds = buildWeldMap(_scan, _segments);
+    _welds = buildWeldMap(_scan, _segments, spoolChoices: _weldSpool);
+    final checks = {for (final w in _welds) w.spoolReview?.key};
+    _weldSpool.removeWhere((key, _) => !checks.contains(key));
     _bom = compareBom(_scan, _segments);
     _spools = buildSpools(_scan, _segments, _welds);
   }
@@ -508,6 +513,11 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   /// are named in a confirmation before the save, so nothing is left out
   /// silently.
   Future<void> _save({bool withJournal = false}) async {
+    final scroll = switch (_tabs.index) {
+      1 => _weldScroll,
+      3 => _spoolScroll,
+      _ => _cutsScroll,
+    };
     if (!_canSave) return;
 
     final diameterMm = _diameterMm;
@@ -556,7 +566,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         if (!mounted) return;
         if (!session.isCurrent) return;
         debugPrint('Scan journal lookup: ${e.runtimeType}');
-        if (_weldScroll.hasClients) _weldScroll.jumpTo(0);
+        if (scroll.hasClients) scroll.jumpTo(0);
         setState(() {
           _saving = false;
           _saveError = _tr('Nie udało się wczytać dziennika spoin. Spróbuj ponownie.',
@@ -647,7 +657,6 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     } catch (error) {
       debugPrint('Scan project import: ${error.runtimeType}');
       if (!mounted || !session.isCurrent) return;
-      final scroll = withJournal ? _weldScroll : _cutsScroll;
       if (scroll.hasClients) scroll.jumpTo(0);
       setState(() {
         _saving = false;
@@ -719,6 +728,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         Text(_tr('Pominięte spoiny · $skipped', 'Welds skipped · $skipped'),
             style: TextStyle(
                 color: _ReviewInk(context).amber, fontWeight: FontWeight.w700)),
+      if (journal.pendingSpools.isNotEmpty)
+        notice(_tr('Pominięto bez wyboru spoolu', 'Skipped until a spool is chosen'), journal.pendingSpools),
       if (check.isNotEmpty)
         notice(_tr('Sprawdź na rysunku', 'Check on the drawing'), check),
       if (labels.length > 4)
@@ -837,62 +848,28 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       _scan.spools.where((s) => s.id == id).firstOrNull?.display ?? id;
 
   Future<void> _editSpool(PlannedSegment seg) async {
-    final marks = <String,List<String>>{};
+    final marks = <String, List<String>>{};
     final source = {for (final part in _scan.segments) part.id: part.spoolId};
     for (final id in seg.sourceParts) {
       final spool = source[id];
       if (spool != null) (marks[spool] ??= []).add(id);
     }
     if (marks.length < 2) return;
-    final path = widget.imagePath;
-    final title = _tr('Wybierz spool', 'Choose spool');
-    var selected = seg.spoolId;
-    Widget dialog(BuildContext ctx) => StatefulBuilder(builder: (ctx, update) {
-      final ink = _ReviewInk(ctx);
-      final fields = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(_tr(
-            'Sprawdź oznaczenie całej rury. Jeśli rysunek pokazuje osobne rury, anuluj wybór.',
-            'Check the mark for the whole pipe on the drawing. Cancel if the drawing shows separate pipes.')),
-          for (final mark in marks.entries)
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Material(
-                clipBehavior: Clip.antiAlias,
-                color: selected == mark.key ? ink.accent.withValues(alpha: .12) : ink.fitting,
-                borderRadius: BorderRadius.circular(12),
-                child: ListTile(
-                  key: ValueKey('scan-spool-choice-${mark.key}'),
-                  selected: selected == mark.key,
-                  selectedColor: ink.accent,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                  title: Text(_spoolName(mark.key), style: const TextStyle(fontWeight: FontWeight.w800)),
-                  subtitle: Text(mark.value.length == 1
-                      ? _tr('Odcinek · ${mark.value.single}', 'Span · ${mark.value.single}')
-                      : _tr('Odcinki · ${mark.value.join(", ")}', 'Spans · ${mark.value.join(", ")}')),
-                  trailing: Icon(selected == mark.key ? Icons.radio_button_checked : Icons.radio_button_off),
-                  onTap: () => update(() => selected = mark.key),
-                ),
-              ),
-            ),
-        ],
-      );
-      final actions = [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: Text(_tr('Anuluj', 'Cancel'))),
-        FilledButton(
-          key: const Key('scan-apply-spool'),
-          onPressed: selected == null ? null : () => Navigator.pop(ctx,selected),
-          child: Text(_tr('Potwierdź', 'Confirm')),
-        ),
-      ];
-      if (path != null) return ScanPhotoComparison(path: path, title: title, fields: fields, actions: actions);
-      return AlertDialog(scrollable: true, title: Text(title), content: fields, actions: actions);
-    });
-    final result = path == null
-        ? await showOwnerBoundDialog<String>(context: context, builder: dialog)
-        : await Navigator.of(context).push(ownerBoundPageRoute<String>(builder: dialog));
+    final result = await _chooseSpool(
+      title: _tr('Wybierz spool', 'Choose spool'),
+      instruction: _tr(
+          'Sprawdź oznaczenie całej rury. Jeśli rysunek pokazuje osobne rury, anuluj wybór.',
+          'Check the mark for the whole pipe on the drawing. Cancel if the drawing shows separate pipes.'),
+      selected: seg.spoolId,
+      choices: {
+        for (final mark in marks.entries)
+          mark.key: mark.value.length == 1
+              ? _tr('Odcinek · ${mark.value.single}',
+                  'Span · ${mark.value.single}')
+              : _tr('Odcinki · ${mark.value.join(", ")}',
+                  'Spans · ${mark.value.join(", ")}'),
+      },
+    );
     if (result == null || !mounted || !widget.session.isCurrent) return;
     _apply(() => _segSpool[seg.sourceId] = result);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -900,6 +877,100 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       final anchor = _segmentAnchors[seg.sourceId]?.currentContext;
       if (anchor != null) Scrollable.ensureVisible(anchor, alignment: .06);
     });
+  }
+
+  Future<void> _editWeldSpool(PlannedWeld weld) async {
+    final check = weld.spoolReview!;
+    String pipeLabels(String option) => weld.segmentIds
+        .map(_segmentById)
+        .whereType<PlannedSegment>()
+        .where((s) => s.spoolId == option)
+        .map((s) => s.label)
+        .join(', ');
+    final result = await _chooseSpool(
+      title:
+          _tr('Spool spoiny ${weld.number}', 'Spool for weld ${weld.number}'),
+      instruction: _tr(
+          'Porównaj oznaczenia na rysunku. Zmienisz tylko wpis spoiny w dzienniku. Oznaczenie rury pozostanie bez zmian.',
+          'Check the marks on the drawing. This choice applies only to the weld journal. The pipe keeps its mark.'),
+      selected: weld.spoolId,
+      choices: {
+        for (final option in check.options)
+          option: option == check.printed
+              ? _tr('Odczyt przy spoinie', 'Read at the weld')
+              : "${_tr('Rura', 'Pipe')} · ${pipeLabels(option)}",
+      },
+    );
+    if (result == null || !mounted || !widget.session.isCurrent) return;
+    _apply(() => _weldSpool[check.key] = result);
+  }
+
+  Future<String?> _chooseSpool({
+    required String title,
+    required String instruction,
+    required Map<String, String> choices,
+    required String? selected,
+  }) async {
+    final path = widget.imagePath;
+    Widget dialog(BuildContext ctx) => StatefulBuilder(builder: (ctx, update) {
+          final ink = _ReviewInk(ctx);
+          final fields = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(instruction),
+              for (final mark in choices.entries)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Material(
+                    clipBehavior: Clip.antiAlias,
+                    color: selected == mark.key
+                        ? ink.accent.withValues(alpha: .12)
+                        : ink.fitting,
+                    borderRadius: BorderRadius.circular(12),
+                    child: ListTile(
+                      key: ValueKey('scan-spool-choice-${mark.key}'),
+                      selected: selected == mark.key,
+                      selectedColor: ink.accent,
+                      contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 4),
+                      title: Text(_spoolName(mark.key),
+                          style: const TextStyle(fontWeight: FontWeight.w800)),
+                      subtitle: Text(mark.value),
+                      trailing: Icon(selected == mark.key
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_off),
+                      onTap: () => update(() => selected = mark.key),
+                    ),
+                  ),
+                ),
+            ],
+          );
+          final actions = [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(_tr('Anuluj', 'Cancel'))),
+            FilledButton(
+              key: const Key('scan-apply-spool'),
+              onPressed:
+                  selected == null ? null : () => Navigator.pop(ctx, selected),
+              child: Text(_tr('Potwierdź', 'Confirm')),
+            ),
+          ];
+          if (path != null) {
+            return ScanPhotoComparison(
+                path: path, title: title, fields: fields, actions: actions);
+          }
+          return AlertDialog(
+              scrollable: true,
+              title: Text(title),
+              content: fields,
+              actions: actions);
+        });
+    return path == null
+        ? await showOwnerBoundDialog<String>(context: context, builder: dialog)
+        : await Navigator.of(context)
+            .push(ownerBoundPageRoute<String>(builder: dialog));
   }
 
   Widget _headerSpan(BuildContext ctx, AiSegment part, int index, int count) {
@@ -1366,7 +1437,10 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
             _spoolsTab(),
           ],
         )),
-        bottomNavigationBar: _bottomBar(),
+        bottomNavigationBar: ListenableBuilder(
+          listenable: _tabs,
+          builder: (_, __) => _bottomBar(),
+        ),
       ),
     );
   }
@@ -2214,9 +2288,20 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
 
   // ── Welds tab ───────────────────────────────────────────────────────────
 
+  Widget _saveWithoutWelds() => Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: TextButton.icon(
+          onPressed: _canSave ? () => _save() : null,
+          icon: const Icon(Icons.playlist_add_check),
+          label: Text(_tr('Zapisz bez spoin', 'Save without welds')),
+        ),
+      );
+
   Widget _weldsTab() {
     final field = _welds.where((w) => w.isField).length;
-    final derived = _welds.isNotEmpty && _welds.first.source == WeldSource.derived;
+    final pending = _welds.where((w) => w.needsSpoolCheck);
+    final derived =
+        _welds.isNotEmpty && _welds.first.source == WeldSource.derived;
     return ListView(
       controller: _weldScroll,
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 20),
@@ -2236,27 +2321,23 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           style: TextStyle(fontSize: 13, color: _ReviewInk(context).secondary),
         ),
         const SizedBox(height: 10),
-        FilledButton.icon(
-          onPressed: _canSave && _welds.isNotEmpty
-              ? () => _save(withJournal: true)
-              : null,
-          icon: const Icon(Icons.menu_book),
-          label: Text(_tr('Utwórz wpisy w dzienniku spoin',
-              'Create weld journal entries')),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          _tr(
-            'Zapisze projekt i doda spoiny zapisanych cięć do dziennika '
-                '(status Oczekuje, powiązane z projektem). Spoiny już '
-                'wpisane dla tego rysunku są pomijane.',
-            'Saves the project and adds the welds of the saved cuts to the '
-                'journal (status Pending, linked to the project). Welds '
-                'already there for this drawing are skipped.',
+        if (_welds.isNotEmpty) ...[
+          Text(
+            _tr('Nowe spoiny z zapisanych cięć trafią do dziennika ze statusem „Oczekuje”. Istniejące wpisy pozostaną bez zmian.',
+                'New welds from saved cuts will be added to the journal as pending. Existing entries stay unchanged.'),
+            style: TextStyle(fontSize: 12.5, color: _ReviewInk(context).muted),
           ),
-          style: TextStyle(fontSize: 11.5, color: _ReviewInk(context).muted),
-        ),
-        const SizedBox(height: 10),
+          _saveWithoutWelds(),
+        ],
+        if (pending.isNotEmpty) ...[
+          Text(
+              _tr('Spoiny ze sprzecznymi oznaczeniami spoolu wymagają potwierdzenia. Inaczej zostaną pominięte.',
+                  'Welds with conflicting spool marks will be skipped until confirmed.'),
+              style: TextStyle(
+                  color: _ReviewInk(context).amber,
+                  fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+        ],
         for (final w in _welds) _weldCard(w),
         if (_welds.isEmpty)
           Text(_tr('Brak spoin do pokazania.', 'No welds to show.'),
@@ -2266,35 +2347,46 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   }
 
   Widget _weldCard(PlannedWeld w) {
-    final runs = w.segmentIds
-        .map((id) => _segmentById(id)?.label ?? id)
-        .join(', ');
+    final runs =
+        w.segmentIds.map((id) => _segmentById(id)?.label ?? id).join(', ');
     final loc = switch (w.location) {
       'field' => _tr('MONTAŻOWA', 'FIELD'),
       'shop' => _tr('WARSZTATOWA', 'SHOP'),
       _ => _tr('shop/field?', 'shop/field?'),
     };
     final unsure = w.needsNumberCheck;
+    final check = w.spoolReview;
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: _ReviewInk(context).card,
-        border: Border.all(color: unsure ? _ReviewInk(context).amber : _ReviewInk(context).border),
+        border: Border.all(
+            color: unsure || w.needsSpoolCheck
+                ? _ReviewInk(context).amber
+                : _ReviewInk(context).border),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 4,
+            runSpacing: 4,
             children: [
               Text(w.number,
                   style: const TextStyle(
                       fontSize: 15, fontWeight: FontWeight.w900)),
-              const SizedBox(width: 8),
-              _tag(loc, w.isField ? _ReviewInk(context).accent : _ReviewInk(context).secondary),
-              if (w.jointType.isNotEmpty) _tag(w.jointType, _ReviewInk(context).secondary),
-              if (w.numberAssigned) _tag(_tr('NR NADANY', 'AUTO NO.'), _ReviewInk(context).muted),
+              _tag(
+                  loc,
+                  w.isField
+                      ? _ReviewInk(context).accent
+                      : _ReviewInk(context).secondary),
+              if (w.jointType.isNotEmpty)
+                _tag(w.jointType, _ReviewInk(context).secondary),
+              if (w.numberAssigned)
+                _tag(_tr('NR NADANY', 'AUTO NO.'), _ReviewInk(context).muted),
             ],
           ),
           const SizedBox(height: 4),
@@ -2303,21 +2395,38 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
               if (w.dn != null) 'DN${w.dn}',
               if (w.odMm != null)
                 'OD ${_fmt(w.odMm)}${w.wallMm == null ? '' : ' × ${_fmt(w.wallMm)}'}',
-              if (_plan.project.materialText != null) _plan.project.materialText!,
+              if (_plan.project.materialText != null)
+                _plan.project.materialText!,
               if (runs.isNotEmpty) _tr('odcinek $runs', 'run $runs'),
-              if (w.spoolId != null) 'spool ${w.spoolId}',
+              if (w.spoolId != null) 'spool ${_spoolName(w.spoolId!)}',
               if (w.nde != null) 'NDE ${w.nde}',
               if (w.pwht == true) 'PWHT',
             ].join(' · '),
             style: TextStyle(fontSize: 12, color: _ReviewInk(context).muted),
           ),
+          if (check != null) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              key: ValueKey('scan-weld-spool-${w.number}'),
+              onPressed: () => _editWeldSpool(w),
+              icon: Icon(
+                  w.needsSpoolCheck
+                      ? Icons.warning_amber_rounded
+                      : Icons.edit_outlined,
+                  size: 18),
+              label: Text(w.needsSpoolCheck
+                  ? "${_tr('Wybierz spool', 'Choose spool')} · ${check.options.map(_spoolName).join(' / ')}"
+                  : _tr('Zmień spool spoiny', 'Change weld spool')),
+            ),
+          ],
           if (unsure)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(
                 _tr('Niepewny odczyt spoiny — sprawdź numer na rysunku.',
                     'Low-confidence weld reading — check its number.'),
-                style: TextStyle(fontSize: 12, color: _ReviewInk(context).amber),
+                style:
+                    TextStyle(fontSize: 12, color: _ReviewInk(context).amber),
               ),
             ),
         ],
@@ -2416,27 +2525,45 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   Widget _spoolsTab() {
     final included = _gate.savable.map((seg) => seg.sourceId).toSet();
     return ListView(
+      controller: _spoolScroll,
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 20),
       children: [
-        if (_scan.spools.isEmpty &&
-            _segments.every((s) => s.spoolId == null))
+        if (_saveError != null) _errorBanner(_saveError!),
+        if (_scan.spools.isEmpty && _segments.every((s) => s.spoolId == null))
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: Text(
               _tr('Rysunek nie dzieli trasy na spoole — cała trasa poniżej.',
                   'The drawing marks no spools — the whole route below.'),
-              style: TextStyle(fontSize: 12.5, color: _ReviewInk(context).secondary),
+              style: TextStyle(
+                  fontSize: 12.5, color: _ReviewInk(context).secondary),
             ),
           ),
-        for (final s in _spools) _spoolCard(s, included),
+        for (final w in _welds)
+          if (w.needsSpoolCheck)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: OutlinedButton.icon(
+                onPressed: () => _editWeldSpool(w),
+                icon: const Icon(Icons.warning_amber_rounded),
+                label: Text(_tr('Wybierz spool spoiny ${w.number}',
+                    'Choose spool for weld ${w.number}')),
+              ),
+            ),
+        for (final s in _spools)
+          if (s.segments.isNotEmpty || s.welds.isNotEmpty)
+            _spoolCard(s, included),
+        if (_welds.isNotEmpty) _saveWithoutWelds(),
       ],
     );
   }
 
   Widget _spoolCard(ScanSpoolSummary s, Set<String> included) {
     // A plausible number may still be blocked. Use exactly the CUT save set.
-    final cuts = s.segments.where((seg) => included.contains(seg.sourceId)).toList();
-    final total = cuts.fold<double>(0, (sum, seg) => sum + seg.cutMm!).toStringAsFixed(1);
+    final cuts =
+        s.segments.where((seg) => included.contains(seg.sourceId)).toList();
+    final total =
+        cuts.fold<double>(0, (sum, seg) => sum + seg.cutMm!).toStringAsFixed(1);
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
@@ -2449,38 +2576,51 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            s.id == null ? _tr('Poza spoolami', 'Outside spools') : s.label,
+            s.id != null
+                ? s.label
+                : s.welds.any((w) => w.needsSpoolCheck)
+                    ? _tr('Bez przypisanego spoolu', 'No spool assigned')
+                    : _tr('Poza spoolami', 'Outside spools'),
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900),
           ),
           const SizedBox(height: 4),
-          Text(
-            _tr(
-              'Suma CUT (${cuts.length} z ${s.segments.length}) · $total mm',
-              'Total CUT (${cuts.length} of ${s.segments.length}) · $total mm',
+          if (s.segments.isNotEmpty)
+            Text(
+              _tr(
+                'Suma CUT (${cuts.length} z ${s.segments.length}) · $total mm',
+                'Total CUT (${cuts.length} of ${s.segments.length}) · $total mm',
+              ),
+              style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: _ReviewInk(context).accent),
             ),
-            style: TextStyle(fontWeight: FontWeight.w700, color: _ReviewInk(context).accent),
-          ),
           Text(
             _tr(
-              'Spoiny na rysunku: ${s.welds.length} (montażowe: ${s.fieldWelds})',
-              'Welds on drawing: ${s.welds.length} (field: ${s.fieldWelds})',
+              'Spoiny: ${s.welds.length} (montażowe: ${s.fieldWelds})',
+              'Welds: ${s.welds.length} (field: ${s.fieldWelds})',
             ),
             style: TextStyle(fontSize: 12, color: _ReviewInk(context).muted),
           ),
           const SizedBox(height: 6),
           for (final seg in s.segments)
             if (included.contains(seg.sourceId))
-              Text('• ${seg.label}: CUT ${seg.cutMm!.toStringAsFixed(1)} mm${seg.dn == null ? "" : " · DN${seg.dn}"}',
+              Text(
+                  '• ${seg.label}: CUT ${seg.cutMm!.toStringAsFixed(1)} mm${seg.dn == null ? "" : " · DN${seg.dn}"}',
                   style: const TextStyle(fontSize: 12.5))
             else
-              Text('• ${seg.label}: ${_tr("NIE CIĄĆ · do sprawdzenia", "DO NOT CUT · needs review")}',
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: _ReviewInk(context).red)),
+              Text(
+                  '• ${seg.label}: ${_tr("NIE CIĄĆ · do sprawdzenia", "DO NOT CUT · needs review")}',
+                  style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: _ReviewInk(context).red)),
           if (s.welds.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(
                 '${_tr('Spoiny', 'Welds')}: ${s.welds.map((w) => w.isField ? '${w.number} (FW)' : w.number).join(', ')}',
-                style: TextStyle(fontSize: 12, color: _ReviewInk(context).secondary),
+                style: TextStyle(
+                    fontSize: 12, color: _ReviewInk(context).secondary),
               ),
             ),
         ],
@@ -2489,6 +2629,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   }
 
   Widget _bottomBar() {
+    final withJournal =
+        (_tabs.index == 1 || _tabs.index == 3) && _welds.isNotEmpty;
+    final pending = _welds.where((w) => w.needsSpoolCheck).length;
     final projectBlocked = _gate.projectGaps.length;
     final blockedCuts = _gate.blocked.length;
     final String status;
@@ -2507,6 +2650,10 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       status = _tr('Zapiszę ${_gate.savable.length} z ${_segments.length} cięć',
           'Saving ${_gate.savable.length} of ${_segments.length} cuts');
       statusColor = _ReviewInk(context).amber;
+    } else if (withJournal && pending > 0) {
+      status =
+          _tr('Spoiny do sprawdzenia · $pending', 'Welds to review · $pending');
+      statusColor = _ReviewInk(context).amber;
     } else {
       status = _tr('Gotowe do zapisu', 'Ready to save');
       statusColor = _ReviewInk(context).green;
@@ -2519,7 +2666,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           '${_tr('Suma CUT', 'Total CUT')}: '
           '${_totalCutMm.toStringAsFixed(1)} mm',
           style: TextStyle(
-              fontSize: 14, fontWeight: FontWeight.w900, color: _ReviewInk(context).accent),
+              fontSize: 14,
+              fontWeight: FontWeight.w900,
+              color: _ReviewInk(context).accent),
         ),
         const SizedBox(height: 2),
         Text(
@@ -2533,15 +2682,19 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       ],
     );
     final button = FilledButton.icon(
-      onPressed: _canSave ? () => _save() : null,
+      onPressed: _canSave ? () => _save(withJournal: withJournal) : null,
       icon: _saving
           ? const SizedBox(
               width: 16,
               height: 16,
               child: CircularProgressIndicator(strokeWidth: 2),
             )
-          : const Icon(Icons.playlist_add_check),
-      label: Text(_tr('Zapisz projekt', 'Save project')),
+          : Icon(withJournal ? Icons.menu_book : Icons.playlist_add_check),
+      label: Text(
+          withJournal
+              ? _tr('Zapisz ze spoinami', 'Save with welds')
+              : _tr('Zapisz projekt', 'Save project'),
+          textAlign: TextAlign.center),
     );
     return SafeArea(
       child: Container(
@@ -2552,7 +2705,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         ),
         child: LayoutBuilder(builder: (context, constraints) {
           final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-          if (constraints.maxWidth < 280 * scale) {
+          if (constraints.maxWidth < (withJournal ? 365 : 280) * scale) {
             return Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
