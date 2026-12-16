@@ -281,6 +281,8 @@ void main() {
     await press(t, by('weld-publish'));
     expect(fx.sends.last.headers['idempotency-key'],
         isNot(fx.sends.first.headers['idempotency-key']));
+    expect(find.textContaining('„Moje”'), findsOneWidget);
+    expect(by('weld-publish').hitTestable(), findsOneWidget);
     await press(t, by('process-MIG'));
     await press(t, by('process-TIG'));
     await t.enterText(by('weld-amps'), '0120');

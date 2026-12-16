@@ -180,14 +180,19 @@ void main() {
     await expectLater(chat.listMessages(thread), throwsA(isA<ApiException>()));
     expect((await chat.listMessageBatch('board')).score!.total, 0);
     final weldKey = ChatService.newIdempotencyKey();
-    Future<ChatMessage> weld() => chat.postMessage(
+    Future<ChatMessage> weld({String? key}) => chat.postMessage(
         room: 'board',
         text: '',
         photo: jpeg,
         weld: (amps: 120, process: 'TIG'),
-        idempotencyKey: weldKey);
+        idempotencyKey: key ?? weldKey);
     final w = await weld();
     expect((await weld()).id, w.id);
+    // New login and new publication key, same author and unchanged photo.
+    await switchTo(b);
+    final resumed = await weld(key: ChatService.newIdempotencyKey());
+    expect(resumed.id, w.id);
+    expect(resumed.mine, isTrue);
     expect(w.isWeld && w.hasPhoto, isTrue);
     expect((await chat.welds(view: 'mine')).items.single.answer, 120);
     await expectLater(chat.guessAmps(w.id, 120), throwsA(isA<ApiException>()));

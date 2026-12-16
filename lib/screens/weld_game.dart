@@ -800,8 +800,8 @@ class _WeldComposerState extends State<WeldComposer> with _GameSession {
       }
       _showError(switch (status) {
         409 => tr(
-            pl: 'To zdjęcie jest już w grze. Wybierz inne.',
-            en: 'This photo is already in play. Choose another.'),
+            pl: 'Nie udało się dodać zdjęcia. Sprawdź swoje zagadki w zakładce „Moje” lub wybierz inne zdjęcie.',
+            en: 'Could not add this photo. Check “My posts” for your challenge or choose a different photo.'),
         429 => tr(
             pl: 'Limit publikacji. Spróbuj później. Możesz dodać do 5 zagadek na dobę.',
             en: 'Posting limit reached. Try later. Up to 5 challenges per day.'),
@@ -809,8 +809,8 @@ class _WeldComposerState extends State<WeldComposer> with _GameSession {
             pl: 'Gra jest chwilowo niedostępna. Zdjęcie nie trafiło do zwykłych wpisów.',
             en: 'Game unavailable. Your photo was not sent as a regular post.'),
         _ => tr(
-            pl: 'Nie potwierdzono publikacji. Ponów bez zmiany danych, aby sprawdzić wynik.',
-            en: 'Publication not confirmed. Retry with the same details to check the result.')
+            pl: 'Nie potwierdzono publikacji. Ponów bez zmiany danych lub sprawdź zakładkę „Moje”.',
+            en: 'Publication not confirmed. Retry with the same details or check “My posts”.')
       });
     } finally {
       if (current) setState(() => busy = false);
