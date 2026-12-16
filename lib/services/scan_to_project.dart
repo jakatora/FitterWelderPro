@@ -30,6 +30,8 @@
 ///      actually known.
 library;
 
+import 'dart:convert';
+
 import '../data/pipe_schedules.dart';
 import '../models/iso_fitting.dart';
 import '../domain/iso_notebook/iso_length_text.dart';
@@ -338,7 +340,8 @@ class ScanProjectDraft {
 
   /// Whether every column `projects` requires is filled in.
   bool get isComplete =>
-      diameterMm != null && wallThicknessMm != null && materialGroup != null;
+      diameterMm != null && wallThicknessMm != null && materialGroup != null &&
+      _validPipeBore(diameterMm, wallThicknessMm);
 }
 
 /// One end of a planned pipe segment.
@@ -407,6 +410,10 @@ class ScanEndpoint {
   /// True when the take-out / body length was typed in by the fitter.
   final bool fromFitter;
 
+  /// A saved measurement belongs to a different size or connected port.
+  /// Never substitute the catalog dimension until the fitter decides.
+  final bool recheckMeasurement;
+
   /// A flange proposed as a weld neck only because nothing said otherwise
   /// (no `flangeType`, no WN / SO marking) — see
   /// [ScanIssueCode.flangeAssumedWeldNeck].
@@ -432,6 +439,7 @@ class ScanEndpoint {
     this.missingPl,
     this.missingEn,
     this.fromFitter = false,
+    this.recheckMeasurement = false,
     this.flangeTypeAssumed = false,
     this.valveTypeUnknown = false,
   });
@@ -744,6 +752,7 @@ class PlannedSegment {
       end.isResolved &&
       diameterMm != null &&
       wallThicknessMm != null &&
+      _validPipeBore(diameterMm, wallThicknessMm) &&
       anchorColumns != null;
 
   /// Value for `segments.iso_ref`, in the `START|END` encoding the segment
@@ -956,7 +965,31 @@ class ScanPlan {
   /// How many disconnected runs the segments fall into. 1 is a clean spool.
   final int runCount;
 
+  /// The resolved ports of each fitting, independent of route order.
+  final Map<String, String> fittingSizes;
+
+  /// Runs in the same connected constant-DN section share a local choice.
+  final Map<String, int> sizeZones;
+
+  /// Numeric context only, never raw drawing text from the saved edit.
+  static ({int? dn, double? od, double? wall})? measuredPipe(
+      String? record, String segmentId) {
+    if (record == null) return null;
+    try {
+      if (jsonDecode(record) case [_, _, _, Map<String, dynamic> ports]) {
+        if (ports[segmentId] case [int? dn, num? od, num? wall, _]) {
+          return (dn: dn, od: od?.toDouble(), wall: wall?.toDouble());
+        }
+      }
+    } on FormatException {
+      return null;
+    }
+    return null;
+  }
+
   const ScanPlan({
+    this.fittingSizes = const {},
+    this.sizeZones = const {},
     required this.project,
     required this.segments,
     required this.gaps,
@@ -1003,7 +1036,12 @@ class ScanFitterInput {
   /// of one run, mm, keyed by [takeoutKey].
   final Map<String, double> takeoutMm;
 
+  /// Saved measurements are scoped to the connected pipes. Callers providing
+  /// fresh values for a single calculation need no previous size record.
+  final Map<String, String>? measuredSizes;
+
   const ScanFitterInput({
+    this.measuredSizes,
     this.segmentDn = const {},
     this.segmentSpool = const {},
     this.segmentWallMm = const {},
@@ -1097,6 +1135,14 @@ ScanPlan planFromScan(
       blocking: true,
       pl: 'Podaj grubość ścianki — brak czytelnego schedule na rysunku.',
       en: 'Enter the wall thickness — no readable schedule on the drawing.',
+    ));
+  }
+  if (!_validPipeBore(draft.diameterMm, draft.wallThicknessMm)) {
+    gaps.add(const ScanIssue(
+      code: ScanIssueCode.missingWallThickness,
+      blocking: true,
+      pl: 'Sprawdź OD i ściankę projektu. Grubość musi być mniejsza niż połowa średnicy.',
+      en: 'Check the project OD and wall. The wall must be less than half the diameter.',
     ));
   }
   if (draft.materialGroup == null) {
@@ -1274,6 +1320,38 @@ ScanPlan planFromScan(
     fitter: fitter,
     warnings: warnings,
   );
+  final dimensions = [
+    for (final seg in pipeSegments)
+      _sizeColumns(
+        seg: seg,
+        dn: sizes.dn[seg.id],
+        singleZone: sizes.singleZone,
+        draft: draft,
+        fitter: fitter,
+      ),
+  ];
+  // A reducer or tee can change even when THIS pipe keeps its own DN.
+  // Compare every port by source id, not by the order of the drawing.
+  final fittingSizes = <String, String>{};
+  for (final entry in route.incident.entries) {
+    final node = entry.key;
+    final sorted = [...entry.value]
+      ..sort((a, b) => pipeSegments[a].id.compareTo(pipeSegments[b].id));
+    final ports = <String, List<Object?>>{};
+    for (final i in sorted) {
+      final id = pipeSegments[i].id;
+      final geo = dimensions[i];
+      ports[id] = [
+        sizes.dn[id],
+        if (geo.od?.isFinite == true) geo.od else null,
+        if (geo.wall?.isFinite == true) geo.wall else null,
+        roles[node]?[id]?.name,
+      ];
+    }
+    final component = components[node];
+    fittingSizes[node] = jsonEncode([node, component?.type,
+        component?.valveType, ports]);
+  }
   for (final node in sizes.ambiguousTees) {
     final c = components[node];
     final what = c?.label ?? c?.type ?? node;
@@ -1310,12 +1388,17 @@ ScanPlan planFromScan(
     _EndCtx ctxFor(String? node) {
       if (node == null || node.isEmpty) return _EndCtx(dn: dn);
       final tee = sizes.tee[node];
+      final key = ScanFitterInput.takeoutKey(node, segmentId);
+      final mm = fitter.takeoutMm[key];
+      final measured = fitter.measuredSizes;
       return _EndCtx(
+        recheckMeasurement: mm != null && measured != null &&
+            (measured[key] == null || measured[key] != fittingSizes[node]),
         dn: dn,
         role: roles[node]?[segmentId],
         runDn: tee?.run ?? sizes.reducerLarge[node],
         branchDn: tee?.branch,
-        fitterMm: fitter.takeoutMm[ScanFitterInput.takeoutKey(node, segmentId)],
+        fitterMm: mm,
       );
     }
 
@@ -1523,13 +1606,7 @@ ScanPlan planFromScan(
     }
 
     // ── Size of this run ─────────────────────────────────────────────
-    final geo = _sizeColumns(
-      seg: seg,
-      dn: dn,
-      singleZone: sizes.singleZone,
-      draft: draft,
-      fitter: fitter,
-    );
+    final geo = dimensions[index];
     if (!sizes.singleZone && dn == null) {
       gaps.add(ScanIssue(
         code: ScanIssueCode.missingSegmentDiameter,
@@ -1552,6 +1629,16 @@ ScanPlan planFromScan(
             'Podaj ściankę odcinka.',
         en: 'Run $segmentId is DN$dn — no schedule to look its wall up. '
             'Enter its wall.',
+      ));
+    }
+
+    if (!_validPipeBore(geo.od, geo.wall)) {
+      gaps.add(ScanIssue(
+        code: ScanIssueCode.missingSegmentWall,
+        blocking: true,
+        segmentId: segmentId,
+        pl: 'Sprawdź ściankę odcinka. Grubość musi być mniejsza niż połowa średnicy.',
+        en: 'Check the wall of this run. It must be less than half the diameter.',
       ));
     }
 
@@ -1620,7 +1707,21 @@ ScanPlan planFromScan(
     final graphBlock = graphBlocks[segmentId];
     if (graphBlock != null) gaps.add(graphBlock);
     for (final (label, e) in [('START', start), ('END', end)]) {
-      if (!e.isResolved) {
+      if (e.recheckMeasurement) {
+        final first = label == 'START';
+        gaps.add(ScanIssue(
+          code: ScanIssueCode.missingTakeout,
+          blocking: true,
+          segmentId: segmentId,
+          componentId: e.componentId,
+          pl: first
+              ? 'Sprawdź ręczny wymiar na początku rury dla bieżącego rozmiaru.'
+              : 'Sprawdź ręczny wymiar na końcu rury dla bieżącego rozmiaru.',
+          en: first
+              ? 'Check the start measurement for the current pipe size.'
+              : 'Check the end measurement for the current pipe size.',
+        ));
+      } else if (!e.isResolved) {
         gaps.add(ScanIssue(
           code: ScanIssueCode.missingTakeout,
           blocking: true,
@@ -1681,6 +1782,8 @@ ScanPlan planFromScan(
     if (stops != null) {
       final cutMm = cutMmForStops(segment, stops);
       if (cutMm == null &&
+          _validPipeBore(geo.od, geo.wall) &&
+          !start.recheckMeasurement && !end.recheckMeasurement &&
           isoMm != null &&
           start.isResolved &&
           end.isResolved &&
@@ -1743,6 +1846,8 @@ ScanPlan planFromScan(
 
   return ScanPlan(
     project: draft,
+    fittingSizes: fittingSizes,
+    sizeZones: sizes.zone,
     segments: _numberBySpool(planned, scan),
     gaps: gaps,
     warnings: warnings,
@@ -1959,6 +2064,7 @@ List<PlannedSegment> _numberBySpool(
 // ─────────────────────────────────────────────────────────────────────────
 
 class _Sizes {
+  final Map<String, int> zone = {};
   /// DN per segment id; null = not known.
   final Map<String, int?> dn = {};
 
@@ -2204,7 +2310,10 @@ _Sizes _resolveSizes({
   final zoneDn = <int, int?>{};
   final zoneNote = <int, String>{};
   final conflicted = <int>{};
-  final roots = {for (var i = 0; i < n; i++) find(i)};
+  for (var i = 0; i < n; i++) {
+    out.zone[segments[i].id] = find(i);
+  }
+  final roots = out.zone.values.toSet();
   out.singleZone =
       roots.length <= 1 || (separators == 0 && oletSeparators == 0);
 
@@ -2249,6 +2358,17 @@ _Sizes _resolveSizes({
   // between them. Never use the first run's OD and wall for every DN.
   if (conflicted.isNotEmpty || zoneDn.values.whereType<int>().toSet().length > 1) {
     out.singleZone = false;
+  }
+  if (roots.length > 1 && separators == 0 && oletSeparators == 0 &&
+      fromFitter.contains(true)) {
+    // Editing one isolated run is never a request to resize all other
+    // unmarked runs. Keep their project size regardless of drawing order.
+    out.singleZone = false;
+    for (final root in roots) {
+      if (zoneDn[root] != null || conflicted.contains(root)) continue;
+      zoneDn[root] = draft.dn;
+      if (draft.dn != null) zoneNote[root] = 'średnica projektu';
+    }
   }
   if (out.singleZone) {
     // One size everywhere: the project's — the fitter's own value wins over
@@ -2383,6 +2503,12 @@ _Sizes _resolveSizes({
   return out;
 }
 
+// Missing sizes have their own prompts. Never accept a closed or negative bore.
+bool _validPipeBore(double? od, double? wall) =>
+    (od == null || (od.isFinite && od > 0)) &&
+    (wall == null || (wall.isFinite && wall > 0)) &&
+    (od == null || wall == null || 2 * wall < od);
+
 /// OD and wall of one run.
 ({double? od, double? wall}) _sizeColumns({
   required AiSegment seg,
@@ -2398,7 +2524,8 @@ _Sizes _resolveSizes({
     return _rowForDn(d)?.walls[schedule];
   }
 
-  if (singleZone || (dn != null && dn == draft.dn)) {
+  // A manual DN can differ from the title block even on a single pipe.
+  if ((singleZone && dn == null) || (dn != null && dn == draft.dn)) {
     // The project's own size: its OD (the fitter's value when he gave one)
     // and wall, unless this run prints its own schedule.
     final od = draft.diameterMm ??
@@ -2435,6 +2562,10 @@ double? cutMmForSegment(PlannedSegment segment, DimRef ref) =>
 /// each side given explicitly (`leftStop` / `rightStop`) so the engine never
 /// has to guess which anchor was measured which way.
 double? cutMmForStops(PlannedSegment segment, ScanStops stops) {
+  if (!_validPipeBore(segment.diameterMm, segment.wallThicknessMm)) return null;
+  if (segment.start.recheckMeasurement || segment.end.recheckMeasurement) {
+    return null;
+  }
   final a = _resolvedAnchors(segment, stops);
   if (a == null) return null;
   final cut = PrefabEngine.anchoredCutMm(
@@ -2984,7 +3115,10 @@ class _EndCtx {
   /// Take-out / body length the fitter typed in for this end.
   final double? fitterMm;
 
+  final bool recheckMeasurement;
+
   const _EndCtx({
+    this.recheckMeasurement = false,
     this.dn,
     this.role,
     this.runDn,
@@ -3127,7 +3261,9 @@ ScanEndpoint _endpoint(
   String? missingEn;
   var fromFitter = false;
   if (kind == ScanEndKind.axial) {
-    if (ctx.fitterMm != null) {
+    if (ctx.recheckMeasurement) {
+      takeoutMm = null;
+    } else if (ctx.fitterMm != null) {
       takeoutMm = ctx.fitterMm;
       takeoutNote = 'wpisane przez montera';
       fromFitter = true;
@@ -3153,7 +3289,7 @@ ScanEndpoint _endpoint(
   // valve's, and borrowing one for the other is exactly the invented number
   // this layer exists to prevent.
   _Takeout? body;
-  if (behaviour.hasPhysicalBody) {
+  if (behaviour.hasPhysicalBody && !ctx.recheckMeasurement) {
     if (ctx.fitterMm != null) {
       body = _Takeout(ctx.fitterMm!, 'wpisane przez montera');
       fromFitter = true;
@@ -3197,6 +3333,7 @@ ScanEndpoint _endpoint(
     missingPl: missingPl,
     missingEn: missingEn,
     fromFitter: fromFitter,
+    recheckMeasurement: ctx.recheckMeasurement,
     valveTypeUnknown: !subtypeKnown,
     flangeTypeAssumed: tool == 'flange' &&
         proposedStop == SideStop.end &&

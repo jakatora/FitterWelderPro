@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:cut_list_app/database/db.dart';
 import 'package:cut_list_app/services/account_service.dart';
 import 'package:cut_list_app/services/cut_list_csv.dart';
@@ -11,11 +12,14 @@ import 'package:cut_list_app/screens/scan_review_screen.dart';
 import 'package:cut_list_app/services/iso_scanner_ai.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../support/test_database.dart';
 import 'scan_archive_numbers_test.dart' show settleStorage;
 import 'scan_photo_comparison_test.dart' show keyOf, hit;
-import 'scan_weld_spool_test.dart' show tapAndWait;
+import 'scan_weld_spool_test.dart' show tapAndWait, jointSample;
+import 'package:cut_list_app/database/weld_journal_dao.dart';
+import 'package:cut_list_app/services/weld_journal_export.dart';
 
 AiScanResult reviewFixture() => AiScanResult(
       sizeNotation: 'DN',
@@ -41,14 +45,15 @@ AiScanResult reviewFixture() => AiScanResult(
       ],
     );
 
-Future<void> openDraft(WidgetTester t, IsoScanRecord row) async {
+Future<void> openDraft(WidgetTester t, IsoScanRecord row,
+    {AiScanResult? scan}) async {
   await t.pumpWidget(const SizedBox.shrink());
   await t.pumpAndSettle();
   await t.pumpWidget(AppLanguageScope(
       controller: AppLanguageController(AppLanguage.pl),
       child: MaterialApp(
           home: ScanReviewScreen(
-              scan: reviewFixture(),
+              scan: scan ?? reviewFixture(),
               scanRef: row.projectRef,
               suggestedName: row.id))));
   await settleStorage(t);
@@ -70,6 +75,18 @@ Future<void> editCuts(WidgetTester t) async {
   await settleStorage(t);
   await t.enterText(
       find.widgetWithText(TextField, 'Gap (mm na spoinę)'), '2,5');
+  await settleStorage(t);
+}
+
+Future<void> changeRunSize(WidgetTester t, int dn) async {
+  await hit(t, keyOf('scan-size-s1'));
+  final tile = find.widgetWithText(ListTile, 'DN$dn');
+  await t.scrollUntilVisible(tile, 120,
+      scrollable: find
+          .descendant(
+              of: find.byType(BottomSheet), matching: find.byType(Scrollable))
+          .last);
+  await hit(t, tile);
   await settleStorage(t);
 }
 
@@ -140,6 +157,165 @@ void main() {
     addTearDown(t.view.reset);
   }
 
+  testWidgets('a different DN requires a new decision on the measured elbow',
+      (t) async {
+    screen(t);
+    const row =
+        IsoScanRecord(id: 'dn-check', envelopeJson: '{}', createdAt: 34);
+    await t.runAsync(() => IsoScanDao().insert(row));
+    await openDraft(t, row);
+    await editCuts(t);
+    await changeRunSize(t, 80);
+    expect(find.textContaining('DN80 · OD 88.9 × 3.05'), findsOneWidget);
+    expect(find.text('NIE CIĄĆ'), findsOneWidget);
+    expect(find.textContaining('1250.0 mm'), findsNothing);
+    await openDraft(t, row);
+    expect(find.text('NIE CIĄĆ'), findsOneWidget);
+    expect(find.text('CUT — brak'), findsOneWidget);
+    await hit(t, keyOf('scan-recheck-s1-start'));
+    expect(find.textContaining('DN100 na DN80'), findsOneWidget);
+    await hit(t, find.text('Anuluj'));
+    expect(find.text('NIE CIĄĆ'), findsOneWidget);
+    await hit(t, keyOf('scan-recheck-s1-start'));
+    await t.enterText(find.byType(TextField).last, '115');
+    await hit(t, find.text('Zapisz'));
+    await settleStorage(t);
+    await openDraft(t, row);
+    expect(find.text('CUT 1290.0 mm'), findsOneWidget);
+    await tapAndWait(t, find.text('Zapisz projekt'), find.text('Lista cięć'));
+    await t.runAsync(() async {
+      final p =
+          (await ProjectDao().listAll()).singleWhere((p) => p.name == row.id);
+      final seg = (await SegmentDao().listForProject(p.id)).single;
+      expect(seg.diameterMm, 88.9);
+      expect(seg.cutMm, 60 * 25.4 - 115 - 114 - 2 * 2.5);
+      final csv = buildCutListCsv(
+        projectName: row.id,
+        materialGroup: p.materialGroup,
+        stockLengthMm: p.stockLengthMm,
+        sawKerfMm: p.sawKerfMm,
+        segments: [seg],
+        identity: p.identity,
+        joinGapMm: p.gapMm,
+      );
+      final cells = csv.trim().split('\n').last.split(';');
+      expect(double.parse(cells[4]), 88.9);
+      expect(double.parse(cells[5]), 3.05);
+      expect(double.parse(cells[8]), 1290);
+    });
+    await settleStorage(t);
+  });
+  testWidgets(
+      'wall check rejects a closed bore, keeps the measurement on cancel and resets a local DN',
+      (t) async {
+    screen(t);
+    const row = IsoScanRecord(id: 'wall', envelopeJson: '{}', createdAt: 35);
+    await t.runAsync(() => IsoScanDao().insert(row));
+    await openDraft(t, row);
+    await editCuts(t);
+    await hit(t, keyOf('scan-size-s1'));
+    await hit(t, keyOf('scan-set-wall'));
+    await t.enterText(find.byType(TextField).last, '57,15');
+    await t.pumpAndSettle();
+    expect(find.textContaining('Ścianka musi być'), findsOneWidget);
+    expect(
+        t
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Zapisz'))
+            .onPressed,
+        isNull);
+    await t.enterText(find.byType(TextField).last, '4');
+    await hit(t, find.text('Zapisz'));
+    await settleStorage(t);
+    await openDraft(t, row);
+    await hit(t, keyOf('scan-recheck-s1-start'));
+    expect(find.textContaining('3.05 na 4 mm'), findsOneWidget);
+    await hit(t, find.text('Zapisz'));
+    await settleStorage(t);
+    expect(find.text('CUT 1212.0 mm'), findsOneWidget);
+    await changeRunSize(t, 80);
+    expect(find.textContaining('DN80 · OD 88.9 × 3.05'), findsOneWidget);
+    await hit(t, keyOf('scan-size-s1'));
+    await hit(t, keyOf('scan-restore-dn'));
+    await settleStorage(t);
+    await openDraft(t, row);
+    expect(find.textContaining('DN100 · OD 114.3 × 3.05'), findsOneWidget);
+    expect(keyOf('scan-recheck-s1-start'), findsOneWidget);
+    await hit(t, keyOf('scan-recheck-s1-start'));
+    await hit(t, keyOf('scan-remove-measurement'));
+    await settleStorage(t);
+    expect(find.text('CUT 1215.0 mm'), findsOneWidget);
+  });
+  testWidgets(
+      'v1 stored corrections with no measured size require checking only the old manual values',
+      (t) async {
+    screen(t);
+    const row =
+        IsoScanRecord(id: 'legacy-cuts', envelopeJson: '{}', createdAt: 36);
+    await t.runAsync(() => IsoScanDao().insert(row));
+    await openDraft(t, row);
+    await editCuts(t);
+    await t.runAsync(() async {
+      final dao = IsoScanDao();
+      final draft = await dao.readCuts(row.projectRef);
+      final old = jsonDecode(draft.inputs!) as Map<String, dynamic>;
+      old.remove('measuredSizes');
+      old['version'] = 1;
+      await dao.saveCuts(draft, jsonEncode(old));
+    });
+    await openDraft(t, row);
+    expect(find.text('NIE CIĄĆ'), findsOneWidget);
+    expect(keyOf('scan-recheck-s1-end'), findsNothing);
+    await hit(t, keyOf('scan-recheck-s1-start'));
+    expect(find.text('155'), findsOneWidget);
+    await hit(t, find.text('Zapisz'));
+    await settleStorage(t);
+    await openDraft(t, row);
+    expect(find.text('CUT 1212.0 mm'), findsOneWidget);
+  });
+  testWidgets(
+      'resume the merged A+B+C header and its weld spool then export the journal',
+      (t) async {
+    screen(t);
+    const row =
+        IsoScanRecord(id: 'header-spools', envelopeJson: '{}', createdAt: 37);
+    await t.runAsync(() => IsoScanDao().insert(row));
+    await openDraft(t, row, scan: jointSample());
+    Future<void> choose(String key) async {
+      await hit(t, keyOf(key));
+      await hit(t, keyOf('scan-spool-choice-s2'));
+      await hit(t, keyOf('scan-apply-spool'));
+      await settleStorage(t);
+    }
+
+    await choose('scan-spool-A+B+C');
+    await hit(t, find.text('Spoiny (2)'));
+    await choose('scan-weld-spool-FW-017');
+    await openDraft(t, row, scan: jointSample());
+    expect(find.text('CUT 1446.0 mm'), findsOneWidget);
+    await hit(t, find.text('Spoiny (2)'));
+    expect(find.textContaining('spool SP-02'), findsNWidgets(2));
+    await tapAndWait(
+        t, find.text('Zapisz ze spoinami'), find.text('Zapisać projekt?'));
+    expect(find.textContaining('FW-017 · SP-02'), findsOneWidget);
+    await tapAndWait(t, find.text('Zapisz'), find.text('Lista cięć'));
+    await t.runAsync(() async {
+      final project =
+          (await ProjectDao().listAll()).singleWhere((p) => p.name == row.id);
+      final part = (await SegmentDao().listForProject(project.id)).single;
+      expect(part.cutMm, 800 + 500 + 450 - 2 * 152);
+      expect(part.label, 'SP-02/1');
+      final rows = (await WeldJournalDao().listAll())
+          .where((e) => e.projectId == project.id)
+          .map(weldJournalRecordOf)
+          .toList();
+      expect(rows.map((e) => e.spool), ['SP-02', 'SP-02']);
+      final csv = buildWeldJournalCsv(rows);
+      expect('SP-02'.allMatches(csv).length, 2);
+      expect(csv, contains('FW-017'));
+      expect(csv, contains('W-018'));
+    });
+    await settleStorage(t);
+  });
   testWidgets('a reference decision survives reopen until confirmed reset',
       (t) async {
     screen(t);
@@ -267,36 +443,51 @@ void main() {
     expect(find.text('ODNIESIENIE?'), findsOneWidget);
   });
 
-  testWidgets('a new profile cannot apply or view restored cuts', (t) async {
-    screen(t);
-    final old = AccountService.instance;
-    final client = MockClient((_) async =>
-        http.Response('{"account":{"id":"qa-other"},"token":"fixture"}', 200));
-    final guest = AccountService.forTesting(client);
-    AccountService.instance = guest;
-    addTearDown(() {
-      AccountService.instance = old;
-      guest.dispose();
-      client.close();
+  for (final modal in [false, true]) {
+    testWidgets(
+        'a new profile cannot apply or view restored cuts (measurement dialog: $modal)',
+        (t) async {
+      screen(t);
+      FlutterSecureStorage.setMockInitialValues({});
+      final old = AccountService.instance;
+      final client = MockClient((_) async => http.Response(
+          '{"account":{"id":"qa-other"},"token":"fixture"}', 200));
+      final guest = AccountService.forTesting(client);
+      AccountService.instance = guest;
+      addTearDown(() {
+        AccountService.instance = old;
+        guest.dispose();
+        client.close();
+      });
+      await t.runAsync(guest.load);
+      expect(guest.account, isNull);
+      final row = IsoScanRecord(
+          id: 'owner-cuts-$modal',
+          envelopeJson: '{}',
+          createdAt: modal ? 38 : 32);
+      await t.runAsync(() => IsoScanDao().insert(row));
+      await openDraft(t, row);
+      await editCuts(t);
+      await openDraft(t, row);
+      expect(find.text('CUT 1212.0 mm'), findsOneWidget);
+      if (modal) {
+        await changeRunSize(t, 80);
+        await hit(t, keyOf('scan-recheck-s1-start'));
+        expect(find.textContaining('DN100 na DN80'), findsOneWidget);
+      }
+      await t.runAsync(() async {
+        final v = await IsoScanDao().readCuts(row.projectRef);
+        await guest.signIn('fixture', 'fixture');
+        await expectLater(IsoScanDao().readCuts(row.projectRef),
+            throwsA(isA<ScanCutsChanged>()));
+        await expectLater(
+            IsoScanDao().saveCuts(v, null), throwsA(isA<ScanCutsChanged>()));
+      });
+      await t.pumpAndSettle();
+      expect(find.textContaining('CUT 1212.0 mm'), findsNothing);
+      expect(find.textContaining('Konto zmieniło się'), findsOneWidget);
+      expect(find.textContaining('DN100 na DN80'), findsNothing);
+      expect(find.byType(TextField), findsNothing);
     });
-    await t.runAsync(guest.load);
-    const row =
-        IsoScanRecord(id: 'owner-cuts', envelopeJson: '{}', createdAt: 32);
-    await t.runAsync(() => IsoScanDao().insert(row));
-    await openDraft(t, row);
-    await editCuts(t);
-    await openDraft(t, row);
-    expect(find.text('CUT 1212.0 mm'), findsOneWidget);
-    await t.runAsync(() async {
-      final v = await IsoScanDao().readCuts(row.projectRef);
-      await guest.signIn('fixture', 'fixture');
-      await expectLater(IsoScanDao().readCuts(row.projectRef),
-          throwsA(isA<ScanCutsChanged>()));
-      await expectLater(
-          IsoScanDao().saveCuts(v, null), throwsA(isA<ScanCutsChanged>()));
-    });
-    await t.pumpAndSettle();
-    expect(find.textContaining('CUT 1212.0 mm'), findsNothing);
-    expect(find.textContaining('Konto zmieniło się'), findsOneWidget);
-  });
+  }
 }

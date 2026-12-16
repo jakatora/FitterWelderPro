@@ -42,6 +42,7 @@ class ScanCutEdits {
   final String? material;
   final Map<String, int> dn;
   final Map<String, double> thickness, takeouts;
+  final Map<String, String> measuredSizes;
   final Map<String, String> spools, weldSpools, weldSizes, headers;
   final Map<String, ScanStops> stops;
 
@@ -54,6 +55,7 @@ class ScanCutEdits {
     required this.dn,
     required this.thickness,
     required this.takeouts,
+    required this.measuredSizes,
     required this.spools,
     required this.weldSpools,
     required this.weldSizes,
@@ -64,7 +66,7 @@ class ScanCutEdits {
   String encode(AiScanResult original) {
     final unchanged = original.components.toSet();
     return jsonEncode({
-      'version': 1,
+      'version': 2,
       'pipe': [diameter, wall, gap, material],
       'segments': {
         for (final (i, s) in scan.segments.indexed)
@@ -82,6 +84,7 @@ class ScanCutEdits {
       'dn': dn,
       't': thickness,
       'takeouts': takeouts,
+      'measuredSizes': measuredSizes,
       'spools': spools,
       'weldSpools': weldSpools,
       'sizes': weldSizes,
@@ -97,7 +100,7 @@ class ScanCutEdits {
       {required bool Function(String, String?) validFitting}) {
     Never invalid() => throw const FormatException('Incompatible cut review');
     final m = jsonDecode(encoded) as Map<String, dynamic>;
-    if (m['version'] != 1) invalid();
+    if (m['version'] != 1 && m['version'] != 2) invalid();
     final pipe = m['pipe'] as List;
     if (pipe.length != 4 || !const {null, 'SS', 'CS'}.contains(pipe.last)) {
       invalid();
@@ -154,6 +157,8 @@ class ScanCutEdits {
         dn: Map<String, int>.from(field('dn')),
         thickness: lengths('t'),
         takeouts: lengths('takeouts'),
+        // Older drafts kept the value but not the size it was measured for.
+        measuredSizes: m['version'] == 1 ? {} : strings('measuredSizes'),
         spools: strings('spools'),
         weldSpools: strings('weldSpools'),
         weldSizes: strings('sizes'),

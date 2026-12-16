@@ -206,6 +206,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   final Map<String, String> _weldHeader = {};
   final Map<String, double> _segWall = {};
   final Map<String, double> _takeouts = {};
+  final Map<String, String> _measuredSizes = {};
 
   /// Segment ids where the planner refused to derive a reference on its own.
   Set<String> _refNeeded = const {};
@@ -296,6 +297,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   ScanCutEdits _cutInputs() => ScanCutEdits(
     scan: _scan, diameter: _diaCtrl.text, wall: _wallCtrl.text, gap: _gapCtrl.text,
     material: _materialGroup, dn: _segDn, thickness: _segWall, takeouts: _takeouts,
+    measuredSizes: _measuredSizes,
     spools: _segSpool, weldSpools: _weldSpool, weldSizes: _weldSize,
     headers: _weldHeader, stops: _refChoice,
   );
@@ -312,6 +314,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     _segDn..clear()..addAll(edits.dn);
     _segWall..clear()..addAll(edits.thickness);
     _takeouts..clear()..addAll(edits.takeouts);
+    _measuredSizes..clear()..addAll(edits.measuredSizes);
     _segSpool..clear()..addAll(edits.spools);
     _weldSpool..clear()..addAll(edits.weldSpools);
     _weldSize..clear()..addAll(edits.weldSizes);
@@ -484,6 +487,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         segmentSpool: Map.of(_segSpool),
         segmentWallMm: Map.of(_segWall),
         takeoutMm: Map.of(_takeouts),
+        measuredSizes: Map.of(_measuredSizes),
       ),
     );
 
@@ -664,7 +668,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       for (final pipe in affected) {
         _refChoice.remove(pipe.sourceId);
         if (existingId != null) {
-          _takeouts.remove(ScanFitterInput.takeoutKey(existingId, pipe.sourceId));
+          final key = ScanFitterInput.takeoutKey(existingId, pipe.sourceId);
+          _takeouts.remove(key);
+          _measuredSizes.remove(key);
         }
       }
 
@@ -1556,6 +1562,61 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     }
   }
 
+  Future<void> _measureEnd(PlannedSegment seg, ScanEndpoint endpoint) async {
+    final id = endpoint.componentId!;
+    final key = ScanFitterInput.takeoutKey(id, seg.sourceId);
+    final sizes = _plan.fittingSizes[id];
+    if (sizes == null) return;
+    final size = [
+      if (seg.dn != null) 'DN${seg.dn}',
+      if (seg.diameterMm != null) 'Ø ${_fmt(seg.diameterMm)}',
+      if (seg.wallThicknessMm != null) 't ${_fmt(seg.wallThicknessMm)} mm',
+    ].join(' · ');
+    final previous = ScanPlan.measuredPipe(_measuredSizes[key], seg.sourceId);
+    final to = _tr('na', 'to');
+    final transition = switch (previous) {
+      final old? when old.dn != null && seg.dn != null && old.dn != seg.dn =>
+        'DN${old.dn} $to DN${seg.dn}',
+      final old? when old.od != null && seg.diameterMm != null && old.od != seg.diameterMm =>
+        'Ø ${_fmt(old.od)} $to ${_fmt(seg.diameterMm)} mm',
+      final old? when old.wall != null && seg.wallThicknessMm != null && old.wall != seg.wallThicknessMm =>
+        't ${_fmt(old.wall)} $to ${_fmt(seg.wallThicknessMm)} mm',
+      _ => size,
+    };
+    final checking = endpoint.recheckMeasurement;
+    var clear = false;
+    final mm = await _askNumber(
+      title: endpoint.isAxial
+          ? _tr('Od osi do czoła · ${_endpointLabel(endpoint)}',
+              'Centre to face · ${_endpointLabel(endpoint)}')
+          : _tr('Długość korpusu · ${_endpointLabel(endpoint)}',
+              'Body length · ${_endpointLabel(endpoint)}'),
+      help: checking
+          ? _tr('$transition\nPotwierdź lub zmień pomiar.',
+              '$transition\nCheck or edit the value.')
+          : endpoint.missingPl != null && !_isEnglish
+              ? endpoint.missingPl!
+              : (endpoint.missingEn ??
+                  _tr('Wartość z karty producenta albo z pomiaru.',
+                      'From the manufacturer\'s data sheet or measured.')),
+      initial: _takeouts[key],
+      onClear: _takeouts.containsKey(key) ? () => clear = true : null,
+      unit: 'mm',
+    );
+    if (!mounted || !widget.session.isCurrent || sizes != _plan.fittingSizes[id]) return;
+    if (clear) {
+      _apply(() {
+        _takeouts.remove(key);
+        _measuredSizes.remove(key);
+      });
+    } else if (mm != null) {
+      _apply(() {
+        _takeouts[key] = mm;
+        _measuredSizes[key] = sizes;
+      });
+    }
+  }
+
   Future<void> _editEnd(PlannedSegment seg, {required bool isStart}) async {
     final endpoint = isStart ? seg.start : seg.end;
     final canType = endpoint.componentId != null &&
@@ -1582,24 +1643,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     if (picked == null || !mounted || !widget.session.isCurrent) return;
     if (identical(picked, _currentFitting(endpoint))) return;
     if (picked.typedValue) {
-      final id = endpoint.componentId!;
-      final key = ScanFitterInput.takeoutKey(id, seg.sourceId);
-      final mm = await _askNumber(
-        title: endpoint.isAxial
-            ? _tr('Od osi do czoła · ${_endpointLabel(endpoint)}',
-                'Centre to face · ${_endpointLabel(endpoint)}')
-            : _tr('Długość korpusu · ${_endpointLabel(endpoint)}',
-                'Body length · ${_endpointLabel(endpoint)}'),
-        help: endpoint.missingPl != null && !_isEnglish
-            ? endpoint.missingPl!
-            : (endpoint.missingEn ??
-                _tr('Wartość z karty producenta albo z pomiaru.',
-                    'From the manufacturer\'s data sheet or measured.')),
-        initial: _takeouts[key],
-        unit: 'mm',
-      );
-      if (mm == null || !mounted || !widget.session.isCurrent) return;
-      _apply(() => _takeouts[key] = mm);
+      await _measureEnd(seg, endpoint);
       return;
     }
     // Opening one end detaches that pipe only. Replacing a shared
@@ -1707,90 +1751,119 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     );
   }
 
-  /// DN (and, for a size other than the project's, the wall) of one run.
   Future<void> _editSize(PlannedSegment seg) async {
-    final options = kPipeWalls.map((r) => r.dn).toList();
-    final picked = await showOwnerBoundBottomSheet<int>(
+    final zone = _plan.sizeZones[seg.sourceId];
+    final group = [
+      for (final pipe in _segments)
+        if (pipe.sourceId == seg.sourceId ||
+            (zone != null && _plan.sizeZones[pipe.sourceId] == zone)) pipe,
+    ];
+    final hasChoice = group.any((pipe) => _segDn.containsKey(pipe.sourceId));
+    final choice = await showOwnerBoundBottomSheet<({int? dn, bool wall})>(
       context: context,
       backgroundColor: _ReviewInk(context).card,
       isScrollControlled: true,
       builder: (ctx) => SafeArea(
         child: ConstrainedBox(
-          constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(ctx).height * 0.7),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.8),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.symmetric(vertical: 12),
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-                child: Text(
-                  _tr('Średnica odcinka ${seg.label}',
-                      'Size of run ${seg.label}'),
-                  style: const TextStyle(
-                      fontSize: 15, fontWeight: FontWeight.w800),
-                ),
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: Text(_tr('Rozmiar odcinka ${seg.label}', 'Size of run ${seg.label}'),
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
               ),
+              if (seg.dn != null)
+                ListTile(
+                  key: const Key('scan-set-wall'),
+                  leading: const Icon(Icons.straighten),
+                  title: Text(_tr('Ścianka tego odcinka', 'Wall of this run')),
+                  subtitle: Text('DN${seg.dn}  ·  ${seg.wallThicknessMm == null
+                      ? _tr("Wpisz grubość", "Enter thickness")
+                      : "${_fmt(seg.wallThicknessMm)} mm"}'),
+                  trailing: const Icon(Icons.edit_outlined),
+                  onTap: () => Navigator.pop(ctx, (dn: null, wall: true)),
+                ),
+              if (hasChoice)
+                ListTile(
+                  key: const Key('scan-restore-dn'),
+                  leading: const Icon(Icons.restore),
+                  title: Text(_tr('Cofnij wybór DN', 'Reset selected DN')),
+                  onTap: () => Navigator.pop(ctx, (dn: null, wall: false)),
+                ),
+              const Divider(),
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
                 child: Text(
-                  _tr(
-                    'Odczytaj DN przy odcinku na rysunku. Wybór przenosi się '
-                        'przez redukcje na sąsiednie odcinki.',
-                    'Read the DN next to the run on the drawing. The choice '
-                        'carries through reducers to the next runs.',
-                  ),
-                  style: TextStyle(fontSize: 12.5, color: _ReviewInk(context).secondary),
+                  group.length > 1
+                      ? _tr('Wspólna średnica dla odcinków: ${group.map((p) => p.label).join(", ")}.',
+                          'Shared size for runs: ${group.map((p) => p.label).join(", ")}.')
+                      : _tr('Wybierz DN z rysunku.', 'Select the DN on the drawing.'),
+                  style: TextStyle(fontSize: 13, color: _ReviewInk(context).secondary),
                 ),
               ),
-              Flexible(
-                child: ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (final dn in options)
-                      ListTile(
-                        dense: true,
-                        leading: Icon(
-                          dn == seg.dn
-                              ? Icons.radio_button_checked
-                              : Icons.radio_button_unchecked,
-                          color: dn == seg.dn ? _ReviewInk(context).accent : _ReviewInk(context).muted,
-                        ),
-                        title: Text('DN$dn'),
-                        onTap: () => Navigator.pop(ctx, dn),
-                      ),
-                  ],
+              for (final row in kPipeWalls)
+                ListTile(
+                  leading: Icon(row.dn == seg.dn
+                      ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                      color: row.dn == seg.dn ? _ReviewInk(context).accent : _ReviewInk(context).muted),
+                  title: Text('DN${row.dn}'),
+                  trailing: Text('Ø ${_fmt(row.od)} mm'),
+                  onTap: () => Navigator.pop(ctx, (dn: row.dn, wall: false)),
                 ),
-              ),
             ],
           ),
         ),
       ),
     );
-    if (picked == null) return;
-    _apply(() => _segDn[seg.sourceId] = picked);
+    if (choice == null || !mounted || !widget.session.isCurrent) return;
+    if (choice.wall) {
+      await _editWall(seg);
+      return;
+    }
+    final picked = choice.dn;
+    _apply(() {
+      for (final pipe in group) {
+        if (pipe.dn != picked) _segWall.remove(pipe.sourceId);
+        if (picked == null) {
+          _segDn.remove(pipe.sourceId);
+        } else if (_segDn.containsKey(pipe.sourceId)) {
+          _segDn[pipe.sourceId] = picked;
+        }
+      }
+      if (picked != null) _segDn[seg.sourceId] = picked;
+    });
   }
 
   Future<void> _editWall(PlannedSegment seg) async {
+    var clear = false;
     final mm = await _askNumber(
       title: _tr('Ścianka odcinka ${seg.label}', 'Wall of run ${seg.label}'),
       help: _tr(
-        'Rysunek nie podaje schedule dla DN${seg.dn ?? '?'} — wpisz ściankę '
-            'z tabelki rysunku albo z pomiaru.',
-        'The drawing gives no schedule for DN${seg.dn ?? '?'} — enter the '
-            'wall from the drawing or measured.',
+        'DN${seg.dn} · Wpisz grubość z rysunku lub pomiaru dla tej rury.',
+        'DN${seg.dn} · Enter the wall shown on the drawing or measured on this pipe.',
       ),
       initial: _segWall[seg.sourceId] ?? seg.wallThicknessMm,
+      outsideDiameter: seg.diameterMm,
+      onClear: _segWall.containsKey(seg.sourceId) ? () => clear = true : null,
       unit: 'mm',
     );
-    if (mm == null) return;
-    _apply(() => _segWall[seg.sourceId] = mm);
+    if (!mounted || !widget.session.isCurrent) return;
+    if (clear) {
+      _apply(() => _segWall.remove(seg.sourceId));
+    } else if (mm != null) {
+      _apply(() => _segWall[seg.sourceId] = mm);
+    }
   }
 
   Future<double?> _askNumber({
     required String title,
     required String help,
     double? initial,
+    VoidCallback? onClear,
+    double? outsideDiameter,
     required String unit,
   }) {
     return showOwnerBoundDialog<double>(
@@ -1799,6 +1872,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         title: title,
         help: help,
         initial: initial,
+        onClear: onClear,
+        outsideDiameter: outsideDiameter,
         unit: unit,
         tr: _tr,
       ),
@@ -2395,7 +2470,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            _tr('Projekt', 'Project'),
+            _segments.any((s) => s.dn != null && s.dn != draft.dn)
+                ? _tr('Projekt · rozmiar domyślny', 'Project · default size')
+                : _tr('Projekt', 'Project'),
             style: TextStyle(
                 fontSize: 13, fontWeight: FontWeight.w800, color: _ReviewInk(context).secondary),
           ),
@@ -2661,7 +2738,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                 ),
             OutlinedButton.icon(
                   key: ValueKey('scan-measure-${seg.sourceId}'),
-                  onPressed: needsRef ? () => _editDimRef(seg) : null,
+                  onPressed: needsRef && !seg.start.recheckMeasurement && !seg.end.recheckMeasurement
+                      ? () => _editDimRef(seg) : null,
                   icon: Icon(
                     seg.stops == null ? Icons.help_outline : Icons.check,
                     size: 18,
@@ -2728,20 +2806,18 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           ].join(' · ');
     return InkWell(
       key: ValueKey('scan-size-${seg.sourceId}'),
-      onTap: () => wallMissing ? _editWall(seg) : _editSize(seg),
+      onTap: () => _editSize(seg),
       borderRadius: BorderRadius.circular(6),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: Row(
           children: [
-            Icon(Icons.circle_outlined,
-                size: 14, color: bad ? _ReviewInk(context).red : _ReviewInk(context).muted),
+            Icon(Icons.edit_outlined,
+                size: 16, color: bad ? _ReviewInk(context).red : _ReviewInk(context).muted),
             const SizedBox(width: 6),
             Expanded(
               child: Text(
                 text,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 12,
                   color: bad ? _ReviewInk(context).red : _ReviewInk(context).muted,
@@ -2757,7 +2833,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
 
   Widget _endButton(PlannedSegment seg, {required bool isStart}) {
     final e = isStart ? seg.start : seg.end;
-    final bad = !e.isResolved || (e.isAxial && e.takeoutMm == null);
+    final bad = e.recheckMeasurement || !e.isResolved || (e.isAxial && e.takeoutMm == null);
+    final previous = _takeouts[ScanFitterInput.takeoutKey(e.componentId ?? '', seg.sourceId)];
     final label = _endpointLabel(e);
     // What this end takes off (e.g. a weld-neck flange: −Y 76 mm) under the
     // confirmed reference, or the proposed one before that.
@@ -2789,7 +2866,19 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                 color: bad ? _ReviewInk(context).red : _ReviewInk(context).secondary,
               ),
             ),
-            if (detail != label) ...[
+            if (e.recheckMeasurement && previous != null)
+              OutlinedButton(
+                key: ValueKey('scan-recheck-${seg.sourceId}-${isStart ? "start" : "end"}'),
+                onPressed: () => _measureEnd(seg, e),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  foregroundColor: _ReviewInk(context).red,
+                  side: BorderSide(color: _ReviewInk(context).red),
+                ),
+                child: Text(_tr('Sprawdź ${_fmt(previous)}\u00a0mm', 'Check ${_fmt(previous)}\u00a0mm'),
+                    textAlign: TextAlign.center),
+              )
+            else if (detail != label) ...[
               const SizedBox(height: 2),
               Text(
                 detail,
@@ -3518,7 +3607,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          _gapMm == null
+          _gapMm == null || _gate.savable.isEmpty
               ? _tr('Brak wyniku CUT', 'CUT unavailable')
               : '${_tr('Suma CUT', 'Total CUT')}: ${_totalCutMm.toStringAsFixed(1)} mm',
           style: TextStyle(
@@ -3938,7 +4027,13 @@ class _NumberDialog extends StatefulWidget {
   final String unit;
   final String Function(String pl, String en) tr;
 
+  final VoidCallback? onClear;
+
+  final double? outsideDiameter;
+
   const _NumberDialog({
+    this.outsideDiameter,
+    this.onClear,
     required this.title,
     required this.help,
     required this.initial,
@@ -3968,10 +4063,14 @@ class _NumberDialogState extends State<_NumberDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final ok = _value != null;
+    final value = _value;
+    final od = widget.outsideDiameter;
+    final invalidWall = value != null && od != null && 2 * value >= od;
+    final ok = value != null && !invalidWall;
     return AlertDialog(
       backgroundColor: _ReviewInk(context).card,
       scrollable: true,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       title: Text(widget.title,
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
       content: Column(
@@ -3989,8 +4088,12 @@ class _NumberDialogState extends State<_NumberDialog> {
             onChanged: (_) => setState(() {}),
             decoration: InputDecoration(
               suffixText: widget.unit,
+              errorMaxLines: 4,
               errorText: _ctrl.text.trim().isEmpty || ok
                   ? null
+                  : invalidWall
+                  ? widget.tr('Ścianka musi być cieńsza niż połowa Ø ${_fmt(od)} mm.',
+                      'Wall must be less than half of Ø ${_fmt(od)} mm.')
                   : widget.tr('Wpisz liczbę większą od zera.',
                       'Enter a number greater than zero.'),
             ),
@@ -3998,6 +4101,15 @@ class _NumberDialogState extends State<_NumberDialog> {
         ],
       ),
       actions: [
+        if (widget.onClear != null)
+          TextButton(
+            key: const Key('scan-remove-measurement'),
+            onPressed: () {
+              widget.onClear!();
+              Navigator.pop(context);
+            },
+            child: Text(widget.tr('Usuń ręczny pomiar', 'Remove measurement')),
+          ),
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: Text(widget.tr('Anuluj', 'Cancel'),
