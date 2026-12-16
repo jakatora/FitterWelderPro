@@ -2,7 +2,7 @@ import 'package:cut_list_app/database/iso_drawing_dao.dart';
 import 'package:cut_list_app/database/iso_scan_dao.dart';
 import 'package:cut_list_app/database/weld_quote_dao.dart';
 import 'package:cut_list_app/domain/quotes/weld_quote.dart';
-import 'package:cut_list_app/domain/quotes/quote_import.dart' show importWeldFromJournal, JournalImportFilter;
+import 'package:cut_list_app/domain/quotes/quote_import.dart' show importWeldFromJournal, JournalImportFilter, planQuoteImport, quoteJointsFromImport;
 import 'package:cut_list_app/domain/quotes/weld_geometry.dart';
 import 'package:cut_list_app/services/cut_quote_import.dart';
 import 'package:cut_list_app/services/scan_quote_import.dart';
@@ -451,6 +451,43 @@ void main() {
     expect((await coupons.listAll()).single.id, 'c-a');
     expect((await wpsDao.listAll()).single.id, 'w-a');
     expect((await WeldJournalDao().listAll()).single.couponId, 'c-a');
+  });
+
+  test('ZIP follows manual journal rows even without any linked project', () async {
+    AccountService.instance = account;
+    await account.signIn('A', 'fixture-password');
+    final dao = WeldJournalDao();
+    await dao.insert(weld('manual-a', project: '', weldNo: 'W1', iso: 'ISO-3')
+        .copyWith(jointType: 'BW', od: '114.3', t: '6.02'));
+    final source = (await dao.pricingSources()).single;
+    final plan = planQuoteImport(journalPricingWelds(source, const JournalImportFilter()),
+        defaultPosition: WeldPosition.pa);
+    final items = quoteJointsFromImport(plan,
+        selected: {plan.groups.single.key}, newId: () => 'joint');
+    final first = items.single.journalRows.single;
+    await WeldQuoteDao().save(WeldQuote(id: 'q', createdAt: 1, updatedAt: 1, joints: items));
+    final archive = await (await DataBackup.createBackupFile())
+        .copy(p.join(sandbox.path, 'manual-journal.zip'));
+
+    await account.signIn('B', 'fixture-password');
+    expect(await readJournalRevisions({first.key}), isEmpty);
+    await DataBackup.restore(archive.path);
+    final copy = (await WeldQuoteDao().listAll()).single;
+    final second = copy.joints.single.journalRows.single;
+    expect(second.key, isNot(first.key));
+    expect(second.revision, first.revision);
+    final restored = (await dao.listAll()).single;
+    expect(restored.id, isNot('manual-a'));
+    final rows = journalPricingWelds((await dao.pricingSources()).single,
+        const JournalImportFilter());
+    expect(JournalReview(rows, copy).remaining, isEmpty);
+    expect(await readJournalRevisions({first.key, second.key}), {second.key: second.revision});
+    await dao.update(restored.copyWith(t: '9.5'));
+    expect((await readJournalRevisions({second.key}))[second.key], isNot(first.revision));
+
+    await account.signIn('A', 'fixture-password');
+    expect(await readJournalRevisions({first.key, second.key}), {first.key: first.revision});
+    expect((await dao.listAll()).single.t, '6.02');
   });
 
   test(

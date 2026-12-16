@@ -115,6 +115,7 @@ import 'dart:typed_data';
 import 'dart:ui' show Rect;
 
 import 'package:crypto/crypto.dart' show Digest, sha256;
+import '../domain/quotes/journal_ref.dart';
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -1460,6 +1461,11 @@ Future<void> _refill(
       }
     }
 
+    final remappedJournalKeys = {
+      for (final MapEntry(key: oldId, value: newId) in journalIdMap.entries)
+        if (oldId is String) JournalRef.keyFor(oldId): JournalRef.keyFor(newId),
+    };
+
     // Rejestr uprawnień (schema32), log kuponów i biblioteka WPS (schema33):
     // wiersz z kopii, którego id na telefonie należy do INNEGO właściciela,
     // dostaje nowe id, a jego historia / wersje i odwołania z dziennika idą
@@ -1603,17 +1609,28 @@ Future<void> _refill(
           }
           ownedRow = child;
         }
-        if (entry.key == 'weld_quotes' && projectTree != null &&
-            projectTree.projectMap.isNotEmpty && ownedRow['data_json'] is String) {
+        if (entry.key == 'weld_quotes' && ownedRow['data_json'] is String &&
+            (remappedJournalKeys.isNotEmpty || projectTree?.projectMap.isNotEmpty == true)) {
           // Follow the restored CUT project, never a colliding id in another account.
           try {
             final payload = jsonDecode(ownedRow['data_json'] as String);
             if (payload is Map && payload['joints'] is List) {
               var changed = false;
               for (final item in payload['joints'] as List) {
-                final origin = item is Map ? item['cutOrigin'] : null;
+                if (item is! Map) continue;
+                final refs = item['journalRows'];
+                if (refs is List && remappedJournalKeys.isNotEmpty) {
+                  for (final ref in refs) {
+                    if (ref is! Map) continue;
+                    final newKey = remappedJournalKeys[ref['key']];
+                    if (newKey == null) continue;
+                    ref['key'] = newKey;
+                    changed = true;
+                  }
+                }
+                final origin = item['cutOrigin'];
                 if (origin is! Map) continue;
-                final mapped = projectTree.projectMap[origin['project']];
+                final mapped = projectTree?.projectMap[origin['project']];
                 if (mapped == null) continue;
                 origin['project'] = mapped;
                 changed = true;

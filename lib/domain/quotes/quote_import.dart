@@ -36,6 +36,7 @@ import '../weld_journal/weld_dimensions.dart';
 export '../weld_journal/weld_dimensions.dart' show parseJournalDimensionMm;
 import '../weld_journal/weld_entry.dart';
 import 'weld_geometry.dart';
+import 'journal_ref.dart';
 import 'weld_quote.dart';
 
 /// Warsztat (prefabrykacja) / obiekt (montaż) — informacja przy grupie.
@@ -69,6 +70,7 @@ class ImportWeld {
   final ImportSkipReason? skip;
 
   final String? cutSlot;
+  final JournalRef? journalRow;
 
   /// Null keeps legacy label inference. An empty value means the source
   /// does not specify a unique schedule, so display only DN and dimensions.
@@ -76,6 +78,7 @@ class ImportWeld {
 
   const ImportWeld({
     this.cutSlot,
+    this.journalRow,
     this.sourceSchedule,
     this.ref = '',
     this.jointType = '',
@@ -225,9 +228,11 @@ class QuoteImportGroup {
   final List<String> refs;
 
   final List<String> cutSlots;
+  final List<JournalRef> journalRows;
 
   const QuoteImportGroup({
     this.cutSlots = const [],
+    this.journalRows = const [],
     required this.key,
     required this.kind,
     required this.odMm,
@@ -332,6 +337,7 @@ class _GroupBuilder {
   int count = 0, shop = 0, field = 0, kindAssumed = 0, positionAssumed = 0;
   final List<String> refs = [];
   final List<String> cutSlots = [];
+  final journalRows = <JournalRef>[];
   final schedules = <String?>{};
 
   _GroupBuilder(this.key, this.kind, this.od, this.wall, this.throat,
@@ -392,6 +398,7 @@ QuoteImportPlan planQuoteImport(
     if (mapped == null) g.positionAssumed++;
     final ref = w.ref.trim();
     if (ref.isNotEmpty) g.refs.add(ref);
+    if (w.journalRow case final row?) g.journalRows.add(row);
   }
   final list = groups.values.toList()
     ..sort((a, b) {
@@ -425,6 +432,7 @@ QuoteImportPlan planQuoteImport(
           positionAssumedCount: g.positionAssumed,
           refs: List.unmodifiable(g.refs),
           cutSlots: List.unmodifiable(g.cutSlots),
+          journalRows: List.unmodifiable(g.journalRows),
         ),
     ],
     skipped: List.unmodifiable(skipped),
@@ -454,6 +462,7 @@ List<QuoteJoint> quoteJointsFromImport(
     for (final g in plan.groups)
       if (selected.contains(g.key))
         g.toJoint(id: newId(), label: l, position: positions[g.key]).copyWith(
+          journalRows: g.journalRows,
           scanOrigin: () => scan == null ? null : ScanOrigin(scan.sheet, scan.revision, [
             for (final ref in g.refs) ref.trim(),
             if (g.refs.length < g.count) '',
@@ -469,9 +478,17 @@ List<QuoteJoint> quoteJointsFromImport(
 
 /// BR stores branch OD and wall separately from header OD since v41.
 /// Legacy rows with no header keep the existing manual review warning.
-ImportWeld importWeldFromJournal(WeldEntry e, {bool linkedScan = false}) => ImportWeld(
+ImportWeld importWeldFromJournal(WeldEntry e, {bool linkedScan = false,
+    bool repeated = false}) {
+  final row = JournalRef.fromEntry(e);
+  final ref = linkedScan ? e.weldNo : row.label;
+  if (repeated) {
+    return ImportWeld(ref: ref, skip: ImportSkipReason.repeatedNumber);
+  }
+  return ImportWeld(
+      journalRow: row,
       sourceSchedule: linkedScan ? '' : null,
-      ref: e.weldNo,
+      ref: ref,
       jointType: e.jointType,
       odMm: parseJournalDimensionMm(e.od),
       headerOdMm: e.jointType == WeldJointType.branch
@@ -487,6 +504,7 @@ ImportWeld importWeldFromJournal(WeldEntry e, {bool linkedScan = false}) => Impo
         _ => ImportLocation.unknown,
       },
     );
+}
 
 /// Spoina jeszcze niewykonana: bez daty spawania i bez stempla spawacza
 /// (np. wpis zaplanowany z mapy spoin skanu).

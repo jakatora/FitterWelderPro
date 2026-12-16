@@ -1,4 +1,7 @@
 import 'dart:io';
+import 'package:cut_list_app/database/weld_journal_dao.dart';
+import 'package:cut_list_app/domain/quotes/quote_import.dart';
+import '../../support/weld_fixtures.dart';
 import 'package:cut_list_app/database/db.dart';
 import 'package:cut_list_app/database/iso_scan_dao.dart';
 import 'package:cut_list_app/services/scan_quote_import.dart';
@@ -135,6 +138,55 @@ void main() {
                         beforeExport: () async {})))));
     await settle(t);
   }
+
+  testWidgets('journal prices survive progress, recheck edits during PDF export', (t) async {
+    final dao = WeldJournalDao();
+    final entry = weld('private-id', project: '', iso: 'ISO-A', weldNo: 'W1')
+        .copyWith(od: '114.3', t: '6.02', jointType: 'BW');
+    final quote = (await t.runAsync(() async {
+      await (await AppDatabase.get()).delete('weld_journal');
+      await dao.insert(entry);
+      final plan = planQuoteImport([importWeldFromJournal(entry)],
+          defaultPosition: WeldPosition.pa);
+      final joints = quoteJointsFromImport(plan,
+          selected: {plan.groups.single.key}, newId: () => 'w');
+      await dao.update(entry.copyWith(date: '2026-12-16', notes: 'ok'));
+      return linked('').copyWith(joints: joints);
+    }))!;
+    await open(t, quote);
+    expect(k('quote-cut-outdated'), findsNothing);
+    await t.runAsync(() => dao.update(entry.copyWith(material: 'P235GH')));
+    await t.tap(k('pdf-client'));
+    await settle(t);
+    expect(sends, isEmpty);
+    expect(find.textContaining('ISO-A / W1'), findsWidgets);
+    await t.runAsync(() => dao.update(entry.copyWith(t: '9.53')));
+    await t.tap(k('cut-export-continue'));
+    await settle(t);
+    expect(sends, isEmpty);
+    expect(changes, isEmpty);
+    expect(find.textContaining('podczas potwierdzania'), findsOneWidget);
+    await t.runAsync(() => dao.softDelete(entry.id));
+    await t.tap(k('pdf-client'));
+    await settle(t);
+    expect(k('cut-export-warning'), findsOneWidget);
+    await t.tap(k('cut-export-back'));
+    await settle(t);
+    expect(sends, isEmpty);
+    expect(changes, isEmpty);
+    await t.runAsync(() => dao.insert(entry.copyWith(id: 'replacement')));
+    await t.tap(k('pdf-client'));
+    await settle(t);
+    expect(k('cut-export-warning'), findsOneWidget);
+    await t.tap(k('cut-export-continue'));
+    for (var i = 0; i < 10 && sends.isEmpty; i++) {
+      await settle(t);
+    }
+    final pdf = File(((sends.single.arguments as Map)['paths'] as List).single as String);
+    expect(pdf.path, startsWith(sandbox.path));
+    expect(pdf.readAsBytesSync().take(4), [37, 80, 68, 70]);
+    expect(changes, [QuoteStatus.sent]);
+  });
 
   testWidgets('ISO checks the saved number decision again before export', (t) async {
     final quote = (await t.runAsync(() async {

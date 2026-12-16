@@ -66,7 +66,8 @@ String _journalRevision(ScanJournalSource source) => jsonEncode([
       source.projectId, source.name, source.createdAt,
       for (final w in source.entries)
         [w.id, w.weldNo, w.jointType, w.od, w.t, w.headerOd, w.position, w.shopField,
-          w.isoDrawing, w.isoRev, w.spool]
+          w.isoDrawing, w.isoRev, w.spool, w.material, w.method, w.pipeName,
+          w.projectName, w.testPackage]
     ]);
 
 class _ScanChoice {
@@ -153,6 +154,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
   List<JournalPricingSource> _journal = const [];
   JournalPricingSource? _journalSource;
   ScanQuoteUsage? _journalUsage;
+  int _excludedJournalRows = 0;
   ScanQuoteUsage? get _usage =>
       _stage == _Stage.journal ? _journalUsage : _scan?.usage;
 
@@ -252,9 +254,13 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     final choice = _ScanChoice(item, journal, reviewed, widget.quote);
     final scan = item.scan;
     QuoteImportPlan? plan;
+    _excludedJournalRows = 0;
     if (journal != null) {
-      plan = planQuoteImport(
-          choice.usage.remaining(uniqueScanWelds(journal.entries.map((w) => importWeldFromJournal(w, linkedScan: true)))),
+      final review = JournalReview(
+          choice.usage.remaining(uniqueScanWelds(journal.entries.map((w) =>
+              importWeldFromJournal(w, linkedScan: true)))), widget.quote);
+      _excludedJournalRows = review.excluded;
+      plan = planQuoteImport(review.remaining,
           defaultPosition: _defaultPosition, stainless: _stainless);
     } else if (scan != null) {
       try {
@@ -330,7 +336,9 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     final welds = journalPricingWelds(source, filter);
     final usage = ScanQuoteUsage.forJournal(source, widget.quote);
     _journalUsage = usage;
-    final plan = planQuoteImport(usage?.remaining(welds) ?? welds,
+    final review = JournalReview(usage?.remaining(welds) ?? welds, widget.quote);
+    _excludedJournalRows = review.excluded;
+    final plan = planQuoteImport(review.remaining,
         defaultPosition: _defaultPosition, stainless: _stainless);
     final label = journalImportLabel(JournalImportFilter(
         project: source.name, testPackage: _package));
@@ -1412,6 +1420,8 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
           for (final s in plan.skipped)
             if (s.reason == r) s.weld.ref,
         ];
+    final journalUsed = _excludedJournalRows > 0 &&
+        (_stage == _Stage.journal || _scan?.journal != null);
     final repeated = refsFor(ImportSkipReason.repeatedNumber);
     final branches = refsFor(ImportSkipReason.ambiguousBranch);
     final flanges = refsFor(ImportSkipReason.flangeType);
@@ -1474,9 +1484,19 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
             pl: 'Pominięto spoiny już dodane z tego arkusza.',
             en: 'Welds already added from this sheet were excluded.'),
         ),
+      if (journalUsed)
+        QuoteNotice(
+          key: const ValueKey('import-journal-used'),
+          adaptToDark: true,
+          icon: Icons.check_circle_outline,
+          color: context.calcArc,
+          text: context.tr(
+            pl: 'Pominięto wpisy z dziennika już ujęte w wycenie ($_excludedJournalRows).',
+            en: 'Journal entries already in this quote were skipped ($_excludedJournalRows).'),
+        ),
       if (plan.isEmpty && _usage?.conflict == true)
         const SizedBox.shrink()
-      else if (plan.isEmpty && ((_cut?.review?.used.isNotEmpty ?? false) || _usage?.used.isNotEmpty == true))
+      else if (plan.isEmpty && (journalUsed || (_cut?.review?.used.isNotEmpty ?? false) || _usage?.used.isNotEmpty == true))
         Text(context.tr(pl: 'Brak nowych spoin przy tym wyborze.', en: 'No new welds for this selection.'))
       else if (plan.isEmpty)
         QuoteNotice(

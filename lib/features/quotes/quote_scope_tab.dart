@@ -88,7 +88,8 @@ class QuoteScopeTab extends StatelessWidget {
     final list = [...quote.joints];
     final i = list.indexWhere((x) => x.id == j.id);
     list.insert(
-        i + 1, j.copyWith(id: const Uuid().v4(), cutOrigin: () => null, scanOrigin: () => null));
+        i + 1, j.copyWith(id: const Uuid().v4(), cutOrigin: () => null,
+            scanOrigin: () => null, journalRows: const []));
     onChanged(quote.copyWith(joints: list));
   }
 
@@ -186,7 +187,7 @@ class QuoteScopeTab extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
-        if (quote.joints.any((j) => j.cutOrigin != null || j.scanOrigin != null)) QuoteCutStatus(quote),
+        if (quote.joints.any((j) => j.hasSource)) QuoteCutStatus(quote),
         if (invalid > 0)
           QuoteNotice(
             adaptToDark: true,
@@ -384,6 +385,17 @@ class _JointCard extends StatelessWidget {
                         Text(joint.label.trim(),
                             style: TextStyle(
                                 fontSize: 12.5, color: context.calcTextSec)),
+                      if (joint.journalRows.isNotEmpty && joint.scanOrigin == null) ...[
+                        const SizedBox(height: 4),
+                        Text([
+                          if (!const {'Dziennik spoin', 'Weld journal'}.contains(joint.label.trim()))
+                            context.tr(pl: 'Dziennik', en: 'Journal'),
+                          joint.journalRows.map((r) => r.label).join(', '),
+                        ].join(' · '),
+                            maxLines: 3, overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12.5, color: context.calcArc,
+                                fontWeight: FontWeight.w600)),
+                      ],
                       if (joint.scanOrigin case final origin?) ...[
                         const SizedBox(height: 4),
                         Text([

@@ -13,6 +13,7 @@ import 'package:cut_list_app/database/iso_scan_dao.dart';
 import 'package:cut_list_app/database/weld_journal_dao.dart';
 import 'package:cut_list_app/database/weld_quote_dao.dart';
 import 'package:cut_list_app/domain/quotes/quote_import.dart';
+import 'package:cut_list_app/domain/quotes/quote_calculator.dart';
 import 'package:cut_list_app/services/scan_quote_import.dart';
 import 'package:cut_list_app/services/scan_outputs.dart';
 import 'package:cut_list_app/services/scan_weld_numbers.dart';
@@ -198,6 +199,85 @@ void main() {
   useTestDatabase();
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('manual rows distinguish blanks, drawings, packages and edited work', () async {
+    await _clean();
+    final dao = WeldJournalDao();
+    for (final (id, drawing, no) in [
+      ('a', 'ISO-A', 'W1'), ('b', ' iso-A ', ' w1 '),
+      ('c', 'ISO-B', 'W1'), ('d', '', ''), ('e', '', ''),
+    ]) {
+      await dao.insert(_weld(id, project: '', package: id)
+          .copyWith(isoDrawing: drawing, weldNo: no));
+    }
+    final source = (await dao.pricingSources()).single;
+    List<ImportWeld> select(String? package) => journalPricingWelds(
+        source, JournalImportFilter(testPackage: package));
+    expect(select('a').single.skip, ImportSkipReason.repeatedNumber);
+    expect(select('b').single.skip, ImportSkipReason.repeatedNumber);
+    expect(select('c').single.skip, isNull);
+    final rows = select(null);
+    final plan = planQuoteImport(rows, defaultPosition: WeldPosition.pa);
+    expect(plan.weldCount, 3);
+    final priced = quoteJointsFromImport(plan,
+        selected: {plan.groups.single.key}, newId: () => 'id');
+    final joint = priced.single;
+    expect(joint.journalRows.map((e) => e.key).toSet().length, 3);
+    final quote = _quote(QuoteSite.shop).copyWith(joints: [
+      joint.copyWith(count: 4, label: 'New name')
+    ]);
+    expect(JournalReview(rows, quote).excluded, 3);
+    expect(JournalReview(rows, quote.copyWith(joints: [])).excluded, 0);
+    final blank = (await dao.getById('e'))!;
+    await dao.update(blank.copyWith(weldNo: 'FW-002', t: '4', projectName: 'A'));
+    final renamed = (await dao.pricingSources()).singleWhere((s) => s.name == 'A');
+    expect(JournalReview(journalPricingWelds(renamed, const JournalImportFilter()),
+        quote).remaining, isEmpty);
+    final latest = await readJournalRevisions(joint.journalRows.map((r) => r.key).toSet());
+    expect(joint.journalRows.where((r) => latest[r.key] != r.revision), hasLength(1));
+  });
+
+  testWidgets('manual journal reopens without billing previously priced rows',
+      (t) async {
+    await t.runAsync(() async {
+      await _clean();
+      final dao = WeldJournalDao();
+      for (final drawing in ['A', 'B']) {
+        await dao.insert(_weld('private-row-$drawing', project: '', package: '')
+            .copyWith(weldNo: 'W1', isoDrawing: 'ISO-$drawing',
+              date: drawing == 'A' ? '' : '2026-12-16'));
+      }
+    });
+    await _openEditor(t, _quote(QuoteSite.shop));
+    Future<void> start() async {
+      await pressQuote(t, 'import-joints');
+      await pressQuote(t, 'import-source-journal');
+    }
+    await start();
+    await pressQuote(t, 'import-only-open');
+    expect(find.text('1×'), findsOneWidget);
+    await pressQuote(t, 'import-confirm');
+    final joints = await _savedJoints(t);
+    expect(joints.single.count, 1);
+    expect(jsonEncode(joints.single.toJson()), isNot(contains('private-row-')));
+    await t.pumpWidget(const SizedBox.shrink());
+    await _openEditor(t, _quote(QuoteSite.shop).copyWith(joints: joints));
+    await start();
+    expect(find.text('2×'), findsNothing);
+    expect(find.textContaining('ISO-B'), findsWidgets);
+    await pressQuote(t, 'import-confirm');
+    final all = await _savedJoints(t);
+    expect(all.fold<int>(0, (n, j) => n + j.count), 2);
+    // Two independent 114.3 × 6.02 BW joints. Each groove with its cap and
+    // penetration contributes 14,088.64 mm³ at 7.85 g/cm³.
+    final total = computeQuote(_quote(QuoteSite.shop).copyWith(joints: all));
+    expect(total.weldCount, 2);
+    expect(total.depositedKg, closeTo(0.221191645, 1e-8));
+    await start();
+    expect(qKey('import-confirm'), findsNothing);
+    expect(qKey('import-journal-used'), findsOneWidget);
+    await t.pump(const Duration(seconds: 5));
+  });
 
   for (final skip in [true, false]) {
     testWidgets('quote reviewed numbers without a CUT, omit=$skip', (t) async {

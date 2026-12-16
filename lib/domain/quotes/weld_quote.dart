@@ -14,6 +14,7 @@ library;
 
 import 'dart:convert';
 
+import 'journal_ref.dart';
 import 'quote_process.dart';
 import 'quote_rounding.dart';
 import 'weld_geometry.dart';
@@ -281,10 +282,15 @@ class QuoteJoint {
 
   final CutOrigin? cutOrigin;
   final ScanOrigin? scanOrigin;
+  final List<JournalRef> journalRows;
+
+  bool get hasSource =>
+      scanOrigin != null || cutOrigin != null || journalRows.isNotEmpty;
 
   const QuoteJoint({
     this.cutOrigin,
     this.scanOrigin,
+    this.journalRows = const [],
     required this.id,
     required this.kind,
     this.label = '',
@@ -307,6 +313,7 @@ class QuoteJoint {
   QuoteJoint copyWith({
     CutOrigin? Function()? cutOrigin,
     ScanOrigin? Function()? scanOrigin,
+    List<JournalRef>? journalRows,
     String? id,
     JointKind? kind,
     String? label,
@@ -328,6 +335,7 @@ class QuoteJoint {
       QuoteJoint(
         cutOrigin: cutOrigin != null ? cutOrigin() : this.cutOrigin,
         scanOrigin: scanOrigin != null ? scanOrigin() : this.scanOrigin,
+        journalRows: journalRows ?? this.journalRows,
         id: id ?? this.id,
         kind: kind ?? this.kind,
         label: label ?? this.label,
@@ -398,6 +406,7 @@ class QuoteJoint {
         'id': id,
         if (cutOrigin != null) 'cutOrigin': cutOrigin!.toJson(),
         if (scanOrigin != null) 'scanOrigin': scanOrigin!.toJson(),
+        if (journalRows.isNotEmpty) 'journalRows': [for (final row in journalRows) row.toJson()],
         'kind': kind.code,
         'label': label,
         'size': sizeLabel,
@@ -419,6 +428,7 @@ class QuoteJoint {
   static QuoteJoint fromJson(Map<String, Object?> j) => QuoteJoint(
         cutOrigin: CutOrigin.read(j['cutOrigin']),
         scanOrigin: ScanOrigin.read(j['scanOrigin']),
+        journalRows: JournalRef.read(j['journalRows']),
         id: _str(j['id']),
         kind: JointKind.fromCode(_strOrNull(j['kind'])),
         label: _str(j['label']),

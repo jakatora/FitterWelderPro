@@ -18,6 +18,7 @@ import 'package:crypto/crypto.dart';
 import '../database/iso_scan_dao.dart';
 import '../database/weld_journal_dao.dart';
 import '../domain/quotes/weld_quote.dart';
+import '../domain/quotes/journal_ref.dart';
 import '../domain/weld_journal/weld_entry.dart';
 import '../domain/quotes/quote_import.dart';
 import 'scan_weld_numbers.dart';
@@ -121,22 +122,68 @@ String journalPreviewStamp(JournalPricingSource source) => jsonEncode([
       source.createdAt,
       source.name,
       for (final e in source.entries)
-        [e.id, _pricingRow(e), e.testPackage, isJournalWeldOpen(e)],
+        [e.id, JournalRef.fromEntry(e).revision, isJournalWeldOpen(e)],
     ]);
 
 List<ImportWeld> journalPricingWelds(
     JournalPricingSource source, JournalImportFilter filter) {
   final linked = ScanNumberDraft.sheetFor(source.scanRef) != null;
-  final rows =
-      source.entries.map((w) => importWeldFromJournal(w, linkedScan: linked));
-  // Detect collisions across the whole ISO before reducing to one package.
-  final welds = linked ? uniqueScanWelds(rows) : rows.toList();
+  // A standalone journal can span drawings. Check the entire source before
+  // selecting a test package so a repeated weld cannot hide in another one.
+  final duplicateIds = _repeatedJournalRows(source.entries, linked: linked);
   final selected =
       journalEntriesForImport(source.entries, filter).map((e) => e.id).toSet();
   return [
-    for (final (i, row) in source.entries.indexed)
-      if (selected.contains(row.id)) welds[i],
+    for (final row in source.entries)
+      if (selected.contains(row.id))
+        importWeldFromJournal(row,
+            linkedScan: linked, repeated: duplicateIds.contains(row.id)),
   ];
+}
+
+Set<String> _repeatedJournalRows(List<WeldEntry> entries, {required bool linked}) {
+  final seen = <(String, String), String>{};
+  final repeated = <String>{};
+  for (final e in entries) {
+    final mark = e.weldNo.trim().toLowerCase();
+    if (mark.isEmpty) continue;
+    final drawing = linked ? '' : e.isoDrawing.trim().toLowerCase();
+    final first = seen.putIfAbsent((drawing, mark), () => e.id);
+    if (first != e.id) repeated.addAll([first, e.id]);
+  }
+  return repeated;
+}
+
+class JournalReview {
+  final remaining = <ImportWeld>[];
+  int excluded = 0;
+
+  JournalReview(Iterable<ImportWeld> rows, WeldQuote quote) {
+    final used = {for (final j in quote.joints) for (final r in j.journalRows) r.key};
+    for (final row in rows) {
+      if (used.contains(row.journalRow?.key)) {
+        excluded++;
+      } else {
+        remaining.add(row);
+      }
+    }
+  }
+}
+
+Future<Map<String, String>> readJournalRevisions(Set<String> keys) async {
+  if (keys.isEmpty) return {};
+  final result = <String, String>{};
+  for (final source in await WeldJournalDao().pricingSources()) {
+    final collisions = _repeatedJournalRows(source.entries,
+        linked: ScanNumberDraft.sheetFor(source.scanRef) != null);
+    for (final row in source.entries) {
+      final key = JournalRef.keyFor(row.id);
+      if (!keys.contains(key)) continue;
+      final revision = JournalRef.fromEntry(row).revision;
+      result[key] = collisions.contains(row.id) ? 'duplicate-$revision' : revision;
+    }
+  }
+  return result;
 }
 
 Future<Set<(String, String)>> readScanPricingRevisions(

@@ -19,11 +19,17 @@ Set<(String, String)> _scanSources(WeldQuote quote) => {
         if (j.scanOrigin case final origin?) (origin.sheet, origin.revision),
     };
 
+Set<String> _journalKeys(WeldQuote quote) => {
+      for (final j in quote.joints)
+        for (final row in j.journalRows) row.key,
+    };
+
 class _Review {
+  final Map<String, String> journal;
   final Map<String, String> revisions;
   final bool failed;
   final Set<(String, String)> scans;
-  const _Review(this.revisions, this.scans, {this.failed = false});
+  const _Review(this.revisions, this.scans, this.journal, {this.failed = false});
 
   static Future<_Review> read(WeldQuote quote) async {
     final ids = _sources(quote).map((e) => e.$1).toSet();
@@ -41,16 +47,25 @@ class _Review {
     } catch (_) {
       failed = true;
     }
-    return _Review(cuts, scans, failed: failed);
+    Map<String, String> journal = {};
+    try {
+      journal = await readJournalRevisions(_journalKeys(quote));
+    } catch (_) {
+      failed = true;
+    }
+    return _Review(cuts, scans, journal, failed: failed);
   }
 
   String? warning(BuildContext context, WeldQuote quote) {
     final changed = <String>{}, missing = <String>{};
-    final staleScans = <String>{};
+    final staleScans = <String>{}, staleRows = <String>{};
     for (final j in quote.joints) {
       final scan = j.scanOrigin;
       if (scan != null && !scans.contains((scan.sheet, scan.revision))) {
         staleScans.add(j.label.trim().isEmpty ? 'Ø${j.odMm} mm' : j.label.trim());
+      }
+      for (final row in j.journalRows) {
+        if (journal[row.key] != row.revision) staleRows.add(row.label);
       }
       final origin = j.cutOrigin;
       if (origin == null) continue;
@@ -59,8 +74,14 @@ class _Review {
       final label = j.label.trim().isEmpty ? 'Ø${j.odMm} mm' : j.label.trim();
       (latest == null ? missing : changed).add(label);
     }
-    if (changed.isEmpty && missing.isEmpty && staleScans.isEmpty) return null;
+    if (changed.isEmpty && missing.isEmpty && staleScans.isEmpty && staleRows.isEmpty) {
+      return null;
+    }
     return [
+      if (staleRows.isNotEmpty)
+        context.tr(
+            pl: 'Zmieniono wpisy w dzienniku lub nie można ich potwierdzić: ${staleRows.join(', ')}.',
+            en: 'Journal entries changed or cannot be verified: ${staleRows.join(', ')}.'),
       if (staleScans.isNotEmpty)
         context.tr(
             pl: 'Zmieniono dane ISO lub nie można ich sprawdzić dla pozycji: ${staleScans.join(', ')}.',
@@ -74,8 +95,12 @@ class _Review {
             pl: 'Nie można sprawdzić projektu CUT dla pozycji: ${missing.join(', ')}.',
             en: 'Cannot verify the CUT project for: ${missing.join(', ')}.'),
       context.tr(
-          pl: 'Sprawdź wymiary i liczbę spoin. Kwoty pozostały bez zmian.',
-          en: 'Review dimensions and weld counts. Amounts are unchanged.'),
+          pl: staleRows.isEmpty
+              ? 'Sprawdź wymiary i liczbę spoin. Kwoty pozostały bez zmian.'
+              : 'Sprawdź zakres, wymiary, materiał i metodę. Kwoty pozostały bez zmian.',
+          en: staleRows.isEmpty
+              ? 'Review dimensions and weld counts. Amounts are unchanged.'
+              : 'Check scope, dimensions, material and process. Amounts are unchanged.'),
     ].join(' ');
   }
 }
@@ -83,7 +108,7 @@ class _Review {
 /// Never use a previous screen check to approve a new export.
 Future<bool> confirmQuoteCut(
     BuildContext context, WeldQuote quote, LocalRecordSession session) async {
-  if (!quote.joints.any((j) => j.cutOrigin != null || j.scanOrigin != null)) return true;
+  if (!quote.joints.any((j) => j.hasSource)) return true;
   final review = await _Review.read(quote);
   if (!context.mounted ||
       !session.isCurrent ||
@@ -119,6 +144,7 @@ Future<bool> confirmQuoteCut(
   if (!context.mounted || !session.isCurrent) return false;
   if (current.failed != review.failed ||
       !setEquals(current.scans, review.scans) ||
+      !mapEquals(current.journal, review.journal) ||
       !mapEquals(current.revisions, review.revisions)) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(context.tr(
@@ -166,7 +192,8 @@ class _QuoteCutStatusState extends State<QuoteCutStatus>
   @override
   void didUpdateWidget(QuoteCutStatus oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!setEquals(_sources(oldWidget.quote), _sources(widget.quote)) ||
+    if (!setEquals(_journalKeys(oldWidget.quote), _journalKeys(widget.quote)) ||
+        !setEquals(_sources(oldWidget.quote), _sources(widget.quote)) ||
         !setEquals(_scanSources(oldWidget.quote), _scanSources(widget.quote))) {
       _review = _Review.read(widget.quote);
     }
