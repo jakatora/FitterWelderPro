@@ -20,7 +20,7 @@ Future<void> deleteAccountWithReports(
   }
   await FeedbackUploader.instance.withUploadsPaused(() async {
     owner.requireCurrent();
-    final clear = await prepareAccountCleanup();
+    final clear = await prepareAccountCleanup(bound: owner);
     final String? id;
     try {
       id = await FeedbackConsent.instance.storedInstallId(owner: owner);
@@ -38,9 +38,11 @@ Future<void> deleteAccountWithReports(
 
 /// Freeze the local keys before requesting deletion. A late server reply must
 /// clear the original account's retry copy even if a different user signed in.
-Future<Future<void> Function()> prepareAccountCleanup() async {
-  final owner = await LocalRecordOwner.capture();
-  final clearLegacy = await LegacyVoiceData.prepareAccountDeletion();
+Future<Future<void> Function()> prepareAccountCleanup(
+    {LocalRecordOwner? bound}) async {
+  final owner = bound ?? await LocalRecordOwner.capture();
+  final clearLegacy =
+      await LegacyVoiceData.prepareAccountDeletion(bound: owner);
   owner.requireCurrent();
   final key = OwnedPrefs.keyFor(IdeaService.draftKey, owner);
   Future<void> clearIdea() async {

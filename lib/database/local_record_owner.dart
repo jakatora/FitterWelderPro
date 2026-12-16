@@ -12,7 +12,7 @@ class LocalRecordOwner {
   static Future<LocalRecordOwner> capture() async {
     final account = AccountService.instance;
     final revision = account.sessionRevision;
-    await account.load();
+    await account.loadIdentity();
     if (!identical(account, AccountService.instance) ||
         revision != account.sessionRevision) {
       throw AccountException(
@@ -29,6 +29,19 @@ class LocalRecordOwner {
     }
     return LocalRecordOwner._(
         id is String ? 'account:$id' : guest, account, account.sessionRevision);
+  }
+
+  /// During restoration load() itself is pending. Only the exact cached
+  /// identity may be used for a server-confirmed cleanup, never a guest.
+  static LocalRecordOwner restoring(AccountService account) {
+    final id = account.localOwnerId;
+    if (!identical(account, AccountService.instance) ||
+        !account.needsIdentityRefresh ||
+        id == null ||
+        id.trim().isEmpty) {
+      throw StateError('No matching session to restore');
+    }
+    return LocalRecordOwner._('account:$id', account, account.sessionRevision);
   }
 
   /// The captured session is still the one in use (no sign-in/out since).

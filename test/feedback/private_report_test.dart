@@ -13,6 +13,8 @@ import 'package:cut_list_app/widgets/workshop_app_bar.dart';
 import 'package:cut_list_app/services/account_cleanup.dart';
 import 'package:cut_list_app/services/account_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -257,6 +259,173 @@ void main() {
     expect((await store.list()).single.text, 'keep this');
     expect(await FeedbackConsent.instance.storedInstallId(), id);
   });
+
+  for (final broken in ['too-short', 17]) {
+    test('invalid stored report ID $broken blocks deletion without replacement',
+        () async {
+      seedFeedback();
+      var calls = 0;
+      account = AccountService.forTesting(MockClient((request) async {
+        if (!request.url.path.endsWith('/login')) calls++;
+        return http.Response('{"token":"test","account":{"id":"A"}}', 200);
+      }));
+      AccountService.instance = account;
+      await login('A');
+      final prefs = await SharedPreferences.getInstance();
+      const key = '${FeedbackConsent.installIdKey}.owner.account%3AA';
+      if (broken is String) {
+        await prefs.setString(key, broken);
+      } else {
+        await prefs.setInt(key, broken as int);
+      }
+      await store.add(report('A'));
+      await expectLater(
+          deleteAccountWithReports(account, 'private', account.sessionRevision),
+          throwsA(isA<AccountException>()));
+      expect(calls, 0);
+      expect(account.account!['id'], 'A');
+      expect(prefs.get(key), broken);
+      expect((await store.list()).single.text, 'A');
+    });
+  }
+
+  for (final mode in [
+    'offline',
+    'missing',
+    'changed',
+    'invalid',
+    'switched',
+    'changed-in-flight',
+    'expired',
+    'partial',
+    'no-id'
+  ]) {
+    test('lost deletion replies on cold start with $mode', () async {
+      seedFeedback();
+      final consent = FeedbackConsent.instance;
+      final calls = <http.Request>[];
+      final receiptStarted = Completer<void>();
+      final receiptRelease = Completer<void>();
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/login')) {
+          return http.Response(
+              '{"token":"t-$user","account":{"id":"$user"}}', 200);
+        }
+        calls.add(req);
+        if (req.method == 'DELETE') {
+          final cached = await const FlutterSecureStorage()
+              .read(key: 'railway_account_local_owner_v1');
+          expect(jsonDecode(cached!)['receiptBinding'], isA<String>());
+          expect(cached, isNot(contains('password')));
+          throw http.ClientException('Lost');
+        }
+        if (calls.length == 2) throw http.ClientException('Lost');
+        if (req.url.path.endsWith('/deletion-receipt')) {
+          if (mode == 'switched' || mode == 'changed-in-flight') {
+            receiptStarted.complete();
+            await receiptRelease.future;
+          }
+          if (mode == 'offline' && calls.length == 3) {
+            throw http.ClientException('No connection');
+          }
+          if (mode == 'missing') return http.Response('{}', 404);
+          if (mode == 'partial' || mode == 'no-id') {
+            return http.Response('{"ok":true}', 200);
+          }
+          return http.Response('{"ok":true,"feedbackErased":true}', 200);
+        }
+        return http.Response('{"account":{"id":"A"}}', 200);
+      });
+      void restart() {
+        account = AccountService.forTesting(client);
+        AccountService.instance = account;
+      }
+
+      restart();
+      await account.load();
+      await store.add(report('guest'));
+      await login('B');
+      await store.add(report('B'));
+      await login('A');
+      await store.add(report('A'));
+      final id = mode == 'no-id' ? null : await consent.installId();
+      await expectLater(
+          deleteAccountWithReports(
+              account, 'password', account.sessionRevision),
+          throwsA(isA<AccountException>()));
+      final prefs = await SharedPreferences.getInstance();
+      const key = '${FeedbackConsent.installIdKey}.owner.account%3AA';
+      if (mode == 'changed' || mode == 'invalid') {
+        await prefs.setString(
+            key, mode == 'invalid' ? 'x' : 'different_identifier_112233');
+      }
+      if (mode == 'expired') {
+        const storage = FlutterSecureStorage();
+        const key = 'railway_account_local_owner_v1';
+        final json = jsonDecode((await storage.read(key: key))!);
+        json['deletionAt'] = DateTime.now()
+            .subtract(const Duration(hours: 25))
+            .millisecondsSinceEpoch;
+        await storage.write(key: key, value: jsonEncode(json));
+      }
+      restart();
+      final load = account.load();
+      if (mode == 'switched' || mode == 'changed-in-flight') {
+        await receiptStarted.future.timeout(const Duration(seconds: 2));
+        if (mode == 'switched') {
+          await login('B');
+        } else {
+          await prefs.setString(key, 'replacement_identifier_112233');
+        }
+        receiptRelease.complete();
+      }
+      await load.timeout(const Duration(seconds: 3));
+      if (mode == 'offline') {
+        expect(account.needsIdentityRefresh, isTrue);
+        expect(calls, hasLength(3));
+        await account.refreshIdentity();
+      }
+      final receipts =
+          calls.where((r) => r.url.path.endsWith('/deletion-receipt'));
+      expect(calls.where((r) => r.method == 'DELETE'), hasLength(1));
+      expect(
+          receipts,
+          hasLength(switch (mode) {
+            'offline' => 3,
+            'changed' || 'expired' || 'invalid' => 1,
+            _ => 2,
+          }));
+      for (final r in receipts) {
+        expect(r.headers['Authorization'], 'Bearer t-A');
+        expect(r.headers['X-Feedback-Id'], id);
+        expect(r.body, isEmpty);
+        expect(r.method, 'GET');
+      }
+      if (mode == 'switched') {
+        expect(account.account!['id'], 'B');
+        expect((await store.list()).single.text, 'B');
+      } else if (mode == 'offline' || mode == 'no-id') {
+        expect(account.needsIdentityRefresh, isFalse);
+        expect(account.account, isNull);
+        expect((await store.list()).single.text, 'guest');
+        await login('A');
+        expect(await store.list(), isEmpty);
+      } else {
+        expect((await store.list()).single.text, 'A');
+        if (mode == 'changed-in-flight') {
+          expect(
+              await consent.storedInstallId(), 'replacement_identifier_112233');
+        }
+        if (mode != 'partial') expect(account.account!['id'], 'A');
+        if (mode == 'missing') {
+          restart();
+          await account.load();
+          expect(receipts, hasLength(2));
+          expect((await store.list()).single.text, 'A');
+        }
+      }
+    });
+  }
 
   test('no report ID needed for a new account and guest reports stay separate',
       () async {

@@ -22,11 +22,13 @@ class LegacyVoiceData {
         .delete(key: 'assistant_corrections_v1_$digest');
   }
 
-  static Future<Future<void> Function()> prepareAccountDeletion() async {
-    final owner = await LocalRecordOwner.capture();
+  static Future<Future<void> Function()> prepareAccountDeletion(
+      {LocalRecordOwner? bound}) async {
+    final owner = bound ?? await LocalRecordOwner.capture();
     owner.requireCurrent();
-    if (owner.key == LocalRecordOwner.guest)
+    if (owner.key == LocalRecordOwner.guest) {
       throw StateError('No account to delete');
+    }
     // AccountService executes this callback after deleting the captured account.
     return () async {
       await Future.wait([
@@ -71,7 +73,9 @@ class LegacyVoiceData {
               row['kind'] is! String ||
               row['summary'] is! String ||
               row['recordId'] is! String ||
-              row['at'] is! num)) return false;
+              row['at'] is! num)) {
+        return false;
+      }
       final otherOwners = rows
           .where((row) => (row['ownerScope'] ?? LocalRecordOwner.guest) != key)
           .toList();

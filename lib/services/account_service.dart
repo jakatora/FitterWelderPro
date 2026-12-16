@@ -1,5 +1,9 @@
 import '../legal/legal_version.dart';
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
+import '../database/local_record_owner.dart';
+import '../feedback/feedback_consent.dart';
+import 'account_cleanup.dart';
 import 'trade_fields.dart';
 import 'package:uuid/uuid.dart';
 import 'package:flutter/foundation.dart';
@@ -48,6 +52,8 @@ class AccountService extends ChangeNotifier {
   }
 
   Future<void>? _loading;
+  Future<void>? _recoveredCleanup;
+  (int, String)? _pendingReceipt;
   bool _loaded = false;
   int _sessionRevision = 0;
   int _profileRevision = 0;
@@ -147,6 +153,11 @@ class AccountService extends ChangeNotifier {
     await load();
     if (!needsIdentityRefresh) return;
     final revision = _sessionRevision;
+    if (_pendingReceipt != null && await _recoverDeletion(revision)) {
+      await _recoveredCleanup;
+      return;
+    }
+    _requireSession(revision);
     final response = await request('GET', '/me');
     _requireSession(revision);
     account = _confirmedIdentity(response, expectedOwner: _localOwnerId);
@@ -182,7 +193,14 @@ class AccountService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> load() {
+  Future<void> load() async {
+    await loadIdentity();
+    await _recoveredCleanup;
+  }
+
+  /// Readers in a local write queue must only wait for identity resolution.
+  /// A confirmed deletion drains those same queues after switching to guest.
+  Future<void> loadIdentity() {
     if (_loaded) return Future.value();
     return _loading ??= _restore().then((_) {
       _loaded = true;
@@ -206,13 +224,23 @@ class AccountService extends ChangeNotifier {
       final owner = jsonDecode(cached ?? '{}');
       final id = owner is Map && owner['token'] == stored ? owner['id'] : null;
       _localOwnerId = id is String && id.isNotEmpty ? id : null;
+      if (_localOwnerId != null &&
+          owner['deletionAt'] is int &&
+          owner['receiptBinding'] is String) {
+        _pendingReceipt =
+            (owner['deletionAt'] as int, owner['receiptBinding'] as String);
+      }
     } catch (_) {
       _localOwnerId = null;
     }
     _sessionRevision++;
     final restoredRevision = _sessionRevision;
-    notifyListeners();
     try {
+      if (_pendingReceipt != null && await _recoverDeletion(restoredRevision)) {
+        return;
+      }
+      _requireSession(restoredRevision);
+      notifyListeners();
       final r = await request('GET', '/me');
       _requireSession(restoredRevision);
       account = _confirmedIdentity(r, expectedOwner: _localOwnerId);
@@ -220,6 +248,9 @@ class AccountService extends ChangeNotifier {
       notifyListeners();
     } catch (_) {
       // A network failure must not erase a valid session.
+      if (_pendingReceipt != null && restoredRevision == _sessionRevision) {
+        notifyListeners();
+      }
     }
   }
 
@@ -300,6 +331,80 @@ class AccountService extends ChangeNotifier {
     return data;
   }
 
+  String _receiptBinding(String token, String id, String? feedbackId, int at) =>
+      sha256
+          .convert(
+              utf8.encode(jsonEncode([_baseUrl, token, id, feedbackId, at])))
+          .toString();
+
+  http.Request _deletionRequest(String token, String? feedbackId,
+      {required bool check}) {
+    final path = check ? 'deletion-receipt' : 'me';
+    return http.Request(check ? 'GET' : 'DELETE',
+        Uri.parse('$_baseUrl/api/fitter/account/$path'))
+      ..followRedirects = false
+      ..headers.addAll({
+        'Authorization': 'Bearer $token',
+        if (feedbackId != null) 'X-Feedback-Id': feedbackId,
+      });
+  }
+
+  static bool _deletionConfirmed(http.Response? response, String? feedbackId) {
+    if (response == null || response.statusCode != 200) return false;
+    final data = _responseObject(response);
+    return data?['ok'] == true &&
+        (feedbackId == null || data?['feedbackErased'] == true);
+  }
+
+  // Check before /me: after a committed deletion that request would return
+  // 401 and discard the only session capable of proving what was removed.
+  Future<bool> _recoverDeletion(int revision) async {
+    final pending = _pendingReceipt;
+    final token = _token;
+    final id = _localOwnerId;
+    if (pending == null || token == null || id == null) return false;
+    final (at, binding) = pending;
+    final age = DateTime.now().millisecondsSinceEpoch - at;
+    if (age < 0 || age >= const Duration(days: 1).inMilliseconds) {
+      _pendingReceipt = null;
+      return false;
+    }
+    final owner = LocalRecordOwner.restoring(this);
+    final consent = FeedbackConsent.instance;
+    final String? feedbackId;
+    try {
+      feedbackId = await consent.storedInstallId(owner: owner);
+    } on FormatException {
+      // Never send or replace an unreadable ID. A normal profile check can
+      // still restore a session if the deletion never reached the server.
+      return false;
+    }
+    owner.requireCurrent();
+    if (_receiptBinding(token, id, feedbackId, at) != binding) return false;
+    final receipt =
+        await _send(_deletionRequest(token, feedbackId, check: true));
+    owner.requireCurrent();
+    if (receipt.statusCode == 404) {
+      _pendingReceipt = null;
+      return false;
+    }
+    if (!_deletionConfirmed(receipt, feedbackId)) {
+      throw _responseError(receipt.statusCode, _responseObject(receipt));
+    }
+    final clear = await prepareAccountCleanup(bound: owner);
+    final currentId = await consent.storedInstallId(owner: owner);
+    owner.requireCurrent();
+    if (currentId != feedbackId) return false;
+    try {
+      await _eraseSession();
+    } finally {
+      _recoveredCleanup = clear().catchError((Object error) {
+        debugPrint('Account cleanup: ${error.runtimeType}');
+      });
+    }
+    return true;
+  }
+
   /// Removes local account data only after the server confirms deletion.
   /// A later login is never invalidated by an older deletion response.
   Future<void> deleteAccount(
@@ -311,21 +416,27 @@ class AccountService extends ChangeNotifier {
     _requireSession(expectedRevision);
     final token = _token;
     if (token == null) throw AccountException('Zaloguj się / Sign in');
-    http.Request requestFor(String method, String path) =>
-        http.Request(method, Uri.parse('$_baseUrl/api/fitter/account/$path'))
-          ..followRedirects = false
-          ..headers.addAll({
-            'Authorization': 'Bearer $token',
-            if (feedbackId != null) 'X-Feedback-Id': feedbackId,
-          });
-    bool confirmed(http.Response? response) {
-      if (response == null || response.statusCode != 200) return false;
-      final data = _responseObject(response);
-      return data?['ok'] == true &&
-          (feedbackId == null || data?['feedbackErased'] == true);
+    final id = _localOwnerId;
+    if (id == null || account?['id'] != id) {
+      throw AccountException('Zaloguj się / Sign in');
     }
-
-    final req = requestFor('DELETE', 'me')
+    final at = DateTime.now().millisecondsSinceEpoch;
+    final binding = _receiptBinding(token, id, feedbackId, at);
+    // Persist the intent before sending, even if the OS kills the process
+    // mid-request. Neither the password nor a report identifier is copied.
+    await _stored(() async {
+      _requireSession(expectedRevision);
+      await _storage.write(
+          key: _ownerKey,
+          value: jsonEncode({
+            'token': token,
+            'id': id,
+            'deletionAt': at,
+            'receiptBinding': binding,
+          }));
+    });
+    _requireSession(expectedRevision);
+    final req = _deletionRequest(token, feedbackId, check: false)
       ..headers['Content-Type'] = 'application/json'
       ..body = jsonEncode({
         'password': password,
@@ -339,18 +450,29 @@ class AccountService extends ChangeNotifier {
     } on Exception {
       // The server might have committed before the connection dropped.
     }
-    if (!confirmed(response)) {
+    if (!_deletionConfirmed(response, feedbackId)) {
       final status = response?.statusCode;
       http.Response? receipt;
       if (status == null || status == 401 || status >= 500 || status < 300) {
         // Read-only, with the original session. Never replay the password.
         try {
-          receipt = await _send(requestFor('GET', 'deletion-receipt'));
+          receipt =
+              await _send(_deletionRequest(token, feedbackId, check: true));
         } on Exception {
           // Local data must be retained without a positive acknowledgement.
         }
       }
-      if (!confirmed(receipt)) {
+      if (!_deletionConfirmed(receipt, feedbackId)) {
+        if (status != null &&
+            status >= 400 &&
+            status < 500 &&
+            (status != 401 || receipt?.statusCode == 404)) {
+          await _stored(() async {
+            if (expectedRevision == _sessionRevision) {
+              await _writeOwnerCache(token, id);
+            }
+          });
+        }
         if (response != null && response.statusCode >= 400) {
           throw _responseError(response.statusCode, _responseObject(response));
         }
@@ -419,6 +541,7 @@ class AccountService extends ChangeNotifier {
                     'Logowanie anulowane / Sign-in cancelled');
               }
               _token = token;
+              _pendingReceipt = null;
               _localOwnerId = id;
               _loaded = true;
               account = identity;
@@ -502,6 +625,7 @@ class AccountService extends ChangeNotifier {
     _authEpoch++;
     _loaded = true;
     _token = null;
+    _pendingReceipt = null;
     _localOwnerId = null;
     account = null;
     _sessionRevision++;

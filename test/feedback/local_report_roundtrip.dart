@@ -67,6 +67,12 @@ class LoopbackClient extends http.BaseClient {
       expect(source.body, isEmpty);
     }
     final result = await _io.send(request);
+    if (url.path.endsWith('/deletion-receipt') && checks == 2) {
+      expect(result.statusCode, 200);
+      await result.stream.drain<void>();
+      throw const SocketException(
+          'Lost confirmation for the account with reports');
+    }
     if (source.method == 'DELETE' && url.path.endsWith('/account/me')) {
       deletions++;
       expect(result.statusCode, 200);
@@ -131,7 +137,7 @@ void main() {
     seedFeedback({
       FeedbackStore.prefsKey: queueJson([guestReport])
     });
-    final auth = AccountService.forTesting(local, baseUrl: url);
+    var auth = AccountService.forTesting(local, baseUrl: url);
     AccountService.instance = auth;
     await auth.load();
     final store = FeedbackStore.instance;
@@ -216,7 +222,11 @@ void main() {
         'Wersja testowa • ISO → Obrót');
     await auth.signIn('worker@example.invalid', pw);
     await expectLater(board().withdraw(idea), throwsA(isA<AccountException>()));
-    await auth.signOut();
+    // Immediate confirmation after a lost DELETE, no private report ID.
+    await deleteAccountWithReports(auth, pw, auth.sessionRevision);
+    expect(local.deletions, 1);
+    expect(local.checks, 1);
+    expect(auth.account, isNull);
     await auth.signIn('fitter@example.invalid', pw);
     await board().withdraw(idea);
     expect((await board().list('top', '')).items, isEmpty);
@@ -243,9 +253,24 @@ void main() {
     expect(await store.add(unsent, approvedPhoto: bytes), isTrue);
     expect(folder.listSync(recursive: true).whereType<File>(), hasLength(1));
     expect(await consent.storedInstallId(), isNotNull);
-    await deleteAccountWithReports(auth, pw, auth.sessionRevision);
-    expect(local.deletions, 1);
-    expect(local.checks, 1);
+    final originalId = await consent.storedInstallId();
+    await expectLater(deleteAccountWithReports(auth, pw, auth.sessionRevision),
+        throwsA(isA<AccountException>()));
+    expect(local.checks, 2);
+    expect((await store.photoFor(unsent))!.bytes, bytes);
+    final persisted = await const FlutterSecureStorage().readAll();
+    expect(persisted.values.join(), isNot(contains(pw)));
+    expect(persisted.values.join(), isNot(contains(originalId!)));
+    auth = AccountService.forTesting(local, baseUrl: url);
+    AccountService.instance = auth;
+    // The tools and the settings tab can start reading at the same time.
+    await Future.wait<Object?>([
+      store.list(),
+      consent.read(),
+      auth.load().then((_) => null),
+    ]).timeout(const Duration(seconds: 5));
+    expect(local.deletions, 2);
+    expect(local.checks, 3);
     expect(auth.account, isNull);
     expect(await consent.storedInstallId(owner: authorOwner), isNull);
     expect(folder.listSync(recursive: true).whereType<File>(), isEmpty);
