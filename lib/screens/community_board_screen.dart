@@ -10,7 +10,7 @@ class CommunityBoardScreen extends StatefulWidget {
   State<CommunityBoardScreen> createState() => _CommunityBoardState();
 }
 
-class _CommunityBoardState extends State<CommunityBoardScreen> {
+class _CommunityBoardState extends State<CommunityBoardScreen> with WidgetsBindingObserver {
   final _chat = ChatService.instance;
   final _account = AccountService.instance;
   List<ChatMessage> _posts = [];
@@ -78,7 +78,77 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
     _revision = _account.sessionRevision;
     _account.addListener(_identityChanged);
     BoardBookmarks.changed.addListener(_bookmarkChanged);
+    WidgetsBinding.instance.addObserver(this);
     _load();
+  }
+
+  bool _recoveringWeld = false;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_resumeWeld());
+  }
+
+  Future<void> _resumeWeld() async {
+    if (!mounted || _recoveringWeld || kIsWeb ||
+        defaultTargetPlatform != TargetPlatform.android) {
+      return;
+    }
+    final session = LocalRecordSession.capture();
+    bool active() => mounted && session.isCurrent &&
+        _account.account != null && hasCommunityAccess &&
+        widget.section == BoardSection.feed &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+        TickerMode.valuesOf(context).enabled && ModalRoute.isCurrentOf(context) == true;
+    if (!active()) return;
+    _recoveringWeld = true;
+    try {
+      final owner = await session.captureOwner();
+      if (!active()) return;
+      final bytes = await recoverWeldPhoto(owner);
+      if (bytes == null || !active() || !mounted) return;
+      final use = await showOwnerBoundDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          scrollable: true,
+          title: Text(
+            ctx.tr(pl: 'Odzyskano zdjęcie spoiny', en: 'Weld photo recovered'),
+            style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+          ),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(ctx.tr(
+                pl: 'Dodać do szkicu zagadki? Zdjęcie nadal jest prywatne.',
+                en: 'Add to your challenge draft? The photo is still private.')),
+            const SizedBox(height: 12),
+            Image.memory(bytes,
+                height: math.min(156.0, MediaQuery.sizeOf(ctx).height * .20),
+                fit: BoxFit.contain),
+          ]),
+          actions: [
+            TextButton(
+              key: const Key('weld-restore-skip'),
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(ctx.tr(pl: 'Pomiń', en: 'Skip'))),
+            FilledButton(
+              key: const Key('weld-restore-use'),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(ctx.tr(pl: 'Użyj', en: 'Use'))),
+          ],
+        ),
+      );
+      if (use != true || !active() || !mounted) return;
+      await Navigator.push(context, ownerBoundPageRoute<void>(
+          builder: (_) => WeldComposer(recoveredPhoto: bytes)));
+      if (mounted && session.isCurrent) await _load();
+    } catch (_) {
+      if (mounted && active()) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+            context.tr(pl: 'Nie udało się odzyskać zdjęcia. Wybierz je ponownie.',
+                en: 'Could not recover the photo. Choose it again.'))));
+      }
+    } finally {
+      _recoveringWeld = false;
+    }
   }
 
   void _identityChanged() {
@@ -103,6 +173,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
   void dispose() {
     _search.dispose();
     _account.removeListener(_identityChanged);
+    WidgetsBinding.instance.removeObserver(this);
     BoardBookmarks.changed.removeListener(_bookmarkChanged);
     super.dispose();
   }
@@ -179,6 +250,9 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final active = TickerMode.valuesOf(context).enabled;
+    if (active && ModalRoute.isCurrentOf(context) == true) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _resumeWeld());
+    }
     if (active && _wasActive == false && !_threadOpen) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _load();

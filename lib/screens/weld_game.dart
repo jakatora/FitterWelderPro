@@ -671,8 +671,10 @@ class _RoundState extends State<_RoundCard> with _GameSession {
 class WeldComposer extends StatefulWidget {
   const WeldComposer(
       {super.key,
-      this.choosePhoto = pickBoardPhoto,
-      this.capturePhoto = takeBoardPhoto});
+      this.recoveredPhoto,
+      this.choosePhoto = pickWeldPhoto,
+      this.capturePhoto = takeWeldPhoto});
+  final Uint8List? recoveredPhoto;
   final Future<Uint8List?> Function() choosePhoto, capturePhoto;
   @override
   State<WeldComposer> createState() => _WeldComposerState();
@@ -680,7 +682,7 @@ class WeldComposer extends StatefulWidget {
 
 class _WeldComposerState extends State<WeldComposer> with _GameSession {
   final input = TextEditingController();
-  Uint8List? photo;
+  late Uint8List? photo = widget.recoveredPhoto;
   String? process, error, requestKey;
   bool busy = false;
   @override

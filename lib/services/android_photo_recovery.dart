@@ -20,6 +20,7 @@ class AndroidPhotoRecovery {
     String? projectId,
     String? isoDrawing,
     DrawingTarget? drawingTarget,
+    bool weldChallenge = false,
   }) async {
     if (!_android) return open();
     if (_busy) throw StateError('A photo picker is already open');
@@ -32,7 +33,18 @@ class AndroidPhotoRecovery {
         throw ArgumentError(
             'Expected exactly one drawing destination with an owner');
       }
-      if (owner != null &&
+      if (weldChallenge) {
+        if (owner == null ||
+            owner.key == LocalRecordOwner.guest ||
+            projectId != null ||
+            isoDrawing != null ||
+            drawingTarget != null) {
+          throw ArgumentError('Expected only the signed-in weld author');
+        }
+        if (!await prefs.setStringList(_key, [owner.key, 'board', 'weld'])) {
+          throw StateError('Could not remember the weld author');
+        }
+      } else if (owner != null &&
           (projectId != null || isoDrawing != null || drawingTarget != null)) {
         final destination = drawingTarget != null
             ? [owner.key, 'drawing', drawingTarget.name]
@@ -98,6 +110,14 @@ class AndroidPhotoRecovery {
   ) =>
       _recover(owner, [owner.key, 'drawing', target.name], retrieve);
 
+  static Future<String?> recoverWeldPhoto(
+    LocalRecordOwner owner,
+    Future<String?> Function() retrieve,
+  ) async {
+    if (owner.key == LocalRecordOwner.guest) return null;
+    return _recover(owner, [owner.key, 'board', 'weld'], retrieve);
+  }
+
   static Future<String?> recoverHeatPhoto(
     LocalRecordOwner owner,
     String projectId,
@@ -126,11 +146,24 @@ class AndroidPhotoRecovery {
         return null;
       }
       // A malformed or cancelled result must not poison later launches.
-      final String? path;
+      String? path;
       try {
         path = await retrieve();
+        // Android may resume the activity while the picker is still copying
+        // the file on a worker thread. Only poll an empty result. Never retry
+        // an exception, reuse a consumed photo or cross an account change.
+        for (final ms in const [140, 320, 720, 1150]) {
+          if (path != null) break;
+          owner.requireCurrent();
+          await Future<void>.delayed(Duration(milliseconds: ms));
+          owner.requireCurrent();
+          if (!listEquals(prefs.getStringList(_key), destination)) return null;
+          path = await retrieve();
+        }
       } finally {
-        await prefs.remove(_key);
+        if (listEquals(prefs.getStringList(_key), destination)) {
+          await prefs.remove(_key);
+        }
       }
       owner.requireCurrent();
       return path;

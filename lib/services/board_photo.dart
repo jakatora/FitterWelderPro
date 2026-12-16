@@ -3,7 +3,44 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
+import '../database/local_record_owner.dart';
 import 'android_photo_recovery.dart';
+
+@visibleForTesting
+ImagePicker? debugWeldPicker;
+
+Future<Uint8List?> pickWeldPhoto() => _pickWeldPhoto(ImageSource.gallery);
+Future<Uint8List?> takeWeldPhoto() => _pickWeldPhoto(ImageSource.camera);
+
+Future<Uint8List?> _pickWeldPhoto(ImageSource source) async {
+  final owner = await LocalRecordOwner.capture();
+  owner.requireCurrent();
+  final file = await AndroidPhotoRecovery.pick(
+      () => (debugWeldPicker ?? ImagePicker())
+          .pickImage(source: source, requestFullMetadata: false),
+      owner: owner,
+      weldChallenge: true);
+  if (file == null) return null;
+  owner.requireCurrent();
+  final bytes = await prepareBoardPhoto(file);
+  owner.requireCurrent();
+  return bytes;
+}
+
+Future<Uint8List?> recoverWeldPhoto(LocalRecordOwner owner) async {
+  final path = await AndroidPhotoRecovery.recoverWeldPhoto(owner, () async {
+    final result = await (debugWeldPicker ?? ImagePicker()).retrieveLostData();
+    if (result.isEmpty) return null;
+    if (result.exception case final error?) throw error;
+    if ((result.files?.length ?? 0) > 1) throw const FormatException();
+    return result.file?.path ?? result.files?.singleOrNull?.path;
+  });
+  if (path == null) return null;
+  final bytes = await prepareBoardPhoto(XFile(path));
+  owner.requireCurrent();
+  return bytes;
+}
+
 
 bool get canTakeBoardPhoto => ImagePicker().supportsImageSource(ImageSource.camera);
 

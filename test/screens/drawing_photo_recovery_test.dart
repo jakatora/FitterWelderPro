@@ -594,7 +594,7 @@ void main() {
     picker.path = null;
     imageSlot(DrawingTarget.pid);
     await t.pumpWidget(app(pid: true));
-    await until(t, () => picker.recovered == 1);
+    await until(t, () => picker.recovered == 5);
     await settleStorage(t);
     expect(keyOf('drawing-recovery'), findsNothing);
     expect(
