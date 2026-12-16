@@ -179,6 +179,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
 
   void _selectJournalProject(String? name) {
     _project = name;
+    _batch = null;
     _package = null;
     _journalSource = _variants.singleOrNull;
     _recomputeJournal();
@@ -186,6 +187,8 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
   String? _project;
   String? _package;
   bool _onlyOpen = false;
+  JournalBatch? _batch;
+  JournalImportBatches? _batches;
 
   List<_CutItem> _cutProjects = const [];
   _CutItem? _cut;
@@ -261,6 +264,8 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
   }
 
   void _pickScan(_ScanItem item, {ScanJournalSource? journal, bool reviewed = false}) {
+    _batch = null;
+    _batches = null;
     final choice = _ScanChoice(item, journal, reviewed, widget.quote);
     final scan = item.scan;
     QuoteImportPlan? plan;
@@ -270,8 +275,9 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
           choice.usage.remaining(uniqueScanWelds(journal.entries.map((w) =>
               importWeldFromJournal(w, linkedScan: true)))), widget.quote);
       _excludedJournalRows = review.excluded;
-      plan = planQuoteImport(review.remaining,
+      _batches = JournalImportBatches(review.remaining,
           defaultPosition: _defaultPosition, stainless: _stainless);
+      plan = _batches!.all;
     } else if (scan != null) {
       try {
         final welds = reviewed ? importReviewedWelds(scan, item.edits!) : importWeldsFromScan(scan);
@@ -348,8 +354,9 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     _journalUsage = usage;
     final review = JournalReview(usage?.remaining(welds) ?? welds, widget.quote);
     _excludedJournalRows = review.excluded;
-    final plan = planQuoteImport(review.remaining,
+    _batches = JournalImportBatches(review.remaining,
         defaultPosition: _defaultPosition, stainless: _stainless);
+    final plan = _batches!.planFor(_batch);
     final label = journalImportLabel(JournalImportFilter(
         project: source.name, testPackage: _package));
     _setPlan(plan, label.isNotEmpty
@@ -468,6 +475,8 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     _loadGeneration++;
     setState(() {
       _loading = false;
+      _batches = null;
+      _batch = null;
       switch (_stage) {
         case _Stage.source:
           break;
@@ -516,8 +525,8 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     return (label: label, edited: label != original);
   }
 
-  Map<IsoComparison, Set<String>> _overlaps(QuoteImportPlan plan) =>
-      compareIsoImports(
+  Map<IsoComparison, IsoReviewMarks> _overlaps(QuoteImportPlan plan) =>
+      reviewIsoImports(
         widget.quote,
         plan.groups.where((group) => _selected.contains(group.key)),
         sheet: _usage?.sheet ?? _cutSheet,
@@ -1175,11 +1184,96 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     ];
   }
 
+  String _batchLabel(JournalBatch batch) {
+    final place = switch (batch.site) {
+      ImportLocation.shop => context.tr(pl: 'Warsztat', en: 'Shop'),
+      ImportLocation.field => context.tr(pl: 'Na obiekcie', en: 'Field'),
+      ImportLocation.unknown => context.tr(pl: 'Brak miejsca', en: 'Location unknown'),
+    };
+    final grade = batch.grade.isEmpty
+        ? context.tr(pl: 'brak materiału', en: 'material unknown')
+        : batch.grade;
+    return '$place · $grade';
+  }
+
+  Future<void> _chooseBatch(JournalImportBatches batches) async {
+    final choices = batches.choices;
+    final picked = await showOwnerBoundBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * .8),
+          child: ListView.builder(
+            shrinkWrap: true,
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            itemCount: choices.length + 2,
+            itemBuilder: (_, index) {
+              if (index == 0) {
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  child: Text(ctx.tr(pl: 'Materiał i miejsce pracy', en: 'Material and work site'),
+                      style: Theme.of(ctx).textTheme.titleLarge),
+                );
+              }
+              final i = index - 2;
+              final batch = i < 0 ? null : choices[i];
+              final chosen = _batch == batch;
+              return ListTile(
+                key: ValueKey(i < 0 ? 'batch-all' : 'batch-option-$i'),
+                leading: Icon(chosen ? Icons.radio_button_checked : Icons.radio_button_off),
+                selected: chosen,
+                title: Text(batch == null
+                    ? ctx.tr(pl: 'Wszystkie spoiny', en: 'All welds')
+                    : _batchLabel(batch)),
+                subtitle: Text(_weldCount(batch == null ? batches.all.weldCount : batches.count(batch))),
+                onTap: () => Navigator.pop(ctx, i),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    if (!mounted || picked == null || !identical(batches, _batches)) return;
+    final next = picked < 0 ? null : choices[picked];
+    if (next == _batch) return;
+    setState(() {
+      // A geometry key may be shared by different welds. Only narrowing
+      // from all rows guarantees a position override still applies.
+      final narrowing = _batch == null;
+      _batch = next;
+      _setPlan(batches.planFor(next), _label, keepSelection: narrowing);
+    });
+  }
+
+  Widget _batchPicker(JournalImportBatches batches) {
+    final batch = _batch;
+    final title = batch == null
+        ? context.tr(pl: 'Wybierz materiał i miejsce', en: 'Filter by material and site')
+        : _batchLabel(batch);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: OutlinedButton(
+        key: const ValueKey('import-batch'),
+        onPressed: () => _chooseBatch(batches),
+        style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12)),
+        child: Row(children: [
+          const Icon(Icons.filter_list),
+          const SizedBox(width: 10),
+          Expanded(child: Text(title)),
+          const Icon(Icons.expand_more),
+        ]),
+      ),
+    );
+  }
+
   Widget _journalSettings(List<QuoteImportGroup> selected) {
     final materials = {for (final g in selected) ...g.journalMaterials};
     final unknown = materials.remove('');
     final field = selected.fold(0, (n, g) => n + g.fieldCount);
     final shop = selected.fold(0, (n, g) => n + g.shopCount);
+    final noLocation = selected.fold(0, (n, g) => n + g.count) - shop - field;
     final site = widget.quote.site;
     final material = widget.quote.material;
     final grades = [
@@ -1195,10 +1289,12 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
       icon: Icons.fact_check_outlined,
       text: [
         context.tr(pl: 'Dziennik · $grades', en: 'Journal · $grades'),
-        if (siteMismatch)
+        if (siteMismatch || noLocation > 0)
           [
             if (field > 0) context.tr(pl: 'Na obiekcie · $field', en: 'Field · $field'),
             if (shop > 0) context.tr(pl: 'Warsztat · $shop', en: 'Shop · $shop'),
+            if (noLocation > 0)
+              context.tr(pl: 'Nie podano miejsca · $noLocation', en: 'Location unknown · $noLocation'),
           ].join('   '),
         context.tr(
             pl: 'Wycena · ${material.labelPl} · ${site.labelPl}',
@@ -1447,6 +1543,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
           onTap: () => setState(() {
             if (chosen) return;
             _journalSource = source;
+            _batch = null;
             _package = null;
             _recomputeJournal();
           }),
@@ -1629,6 +1726,9 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
             archiveInfo,
           ].join('\n'), style: TextStyle(color: context.calcTextSec)),
         ),
+      if (_batches case final batches?
+          when _batch != null || batches.choices.length > 1)
+        _batchPicker(batches),
       if (selectedGroups.any((g) => g.journalRows.isNotEmpty))
         _journalSettings(selectedGroups)
       else if (plan.groups.isNotEmpty && _scan?.journal == null && _scan?.item.scan != null)
@@ -1674,7 +1774,15 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
             pl: 'Pominięto wpisy z dziennika już ujęte w wycenie ($_excludedJournalRows).',
             en: 'Journal entries already in this quote were skipped ($_excludedJournalRows).'),
         ),
-      if (plan.isEmpty && _usage?.conflict == true)
+      if (_batch != null && plan.groups.isEmpty)
+        QuoteNotice(
+          adaptToDark: true,
+          key: const ValueKey('import-batch-empty'),
+          text: context.tr(
+            pl: 'Brak spoin dla tego materiału i miejsca. Zmień zakres lub filtry dziennika.',
+            en: 'No welds for this material and location. Change the scope or journal filters.'),
+        ),
+      if (plan.isEmpty && (_usage?.conflict == true || _batch != null))
         const SizedBox.shrink()
       else if (plan.isEmpty && (journalUsed || (_cut?.review?.used.isNotEmpty ?? false) || _usage?.used.isNotEmpty == true))
         Text(context.tr(pl: 'Brak nowych spoin przy tym wyborze.', en: 'No new welds for this selection.'))
@@ -2001,7 +2109,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
 class _IsoReviewSheet extends StatelessWidget {
   const _IsoReviewSheet(this.matches, this.quantity);
   final String quantity;
-  final Map<IsoComparison, Set<String>> matches;
+  final Map<IsoComparison, IsoReviewMarks> matches;
 
   @override
   Widget build(BuildContext context) {
@@ -2023,6 +2131,19 @@ class _IsoReviewSheet extends StatelessWidget {
       ].join(' · ');
     }
 
+    final separatePages = matches.entries.every((e) =>
+        e.value.repeated.isEmpty &&
+        e.value.before.isNotEmpty && e.value.after.isNotEmpty &&
+        e.key.beforePage?.label != null && e.key.afterPage?.label != null &&
+        e.key.beforePage!.label != e.key.afterPage!.label &&
+        e.key.before == e.key.after);
+
+    Widget marks(Set<String> values) => Text(
+        _QuoteImportSheetState._refsText(values.toList()..sort(compareWeldNos),
+                en: context.language == AppLanguage.en)
+            .trim(),
+        style: Theme.of(context).textTheme.labelLarge);
+
     final text = Theme.of(context).textTheme;
     return SafeArea(
         child: ConstrainedBox(
@@ -2033,12 +2154,16 @@ class _IsoReviewSheet extends StatelessWidget {
           padding: const EdgeInsets.all(20),
           children: [
             Text(
-                context.tr(
-                    pl: 'Możliwe podwójne naliczenie',
-                    en: 'Possible double counting'),
+                separatePages
+                    ? context.tr(pl: 'Ten sam rysunek ISO', en: 'Same ISO drawing')
+                    : context.tr(pl: 'Możliwe podwójne naliczenie',
+                        en: 'Possible double counting'),
                 style: text.titleLarge),
             const SizedBox(height: 8),
-            Text(context.tr(
+            Text(separatePages
+                ? context.tr(pl: 'Do dodania · $quantity. Sprawdź, czy to osobny zakres.',
+                    en: 'Adding · $quantity. Check that this is separate work.')
+                : context.tr(
                 pl: 'Do dodania · $quantity. Sprawdź, czy te prace są już w wycenie. Poprzednie pozycje pozostaną bez zmian.',
                 en: 'Adding · $quantity. Check whether this work is already in the quote. Existing items will stay unchanged.')),
             for (final entry in matches.entries) ...[
@@ -2052,17 +2177,23 @@ class _IsoReviewSheet extends StatelessWidget {
               Text(context.tr(
                   pl: 'W wycenie · ${source(entry.key.priorKind, entry.key.before, entry.key.beforePage)}',
                   en: 'In quote · ${source(entry.key.priorKind, entry.key.before, entry.key.beforePage)}')),
+              if (entry.value.repeated.isEmpty && entry.value.before.isNotEmpty) ...[
+                marks(entry.value.before),
+                const SizedBox(height: 8),
+              ],
               Text(context.tr(
                   pl: 'Do dodania · ${source(entry.key.nextKind, entry.key.after, entry.key.afterPage)}',
                   en: 'Adding · ${source(entry.key.nextKind, entry.key.after, entry.key.afterPage)}')),
-              if (entry.value.isNotEmpty) ...[
+              if (entry.value.repeated.isEmpty && entry.value.after.isNotEmpty)
+                marks(entry.value.after),
+              if (entry.value.repeated.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Text(
                     context.tr(
-                        pl: 'Te same oznaczenia (${entry.value.length})',
-                        en: 'Repeated marks (${entry.value.length})'),
+                        pl: 'Te same oznaczenia (${entry.value.repeated.length})',
+                        en: 'Repeated marks (${entry.value.repeated.length})'),
                     style: text.labelLarge),
-                Text((entry.value.toList()..sort(compareWeldNos)).join(', ')),
+                Text((entry.value.repeated.toList()..sort(compareWeldNos)).join(', ')),
                 if (entry.key.beforePage?.label != null &&
                     entry.key.afterPage?.label != null &&
                     entry.key.beforePage!.label != entry.key.afterPage!.label) ...[
@@ -2071,7 +2202,7 @@ class _IsoReviewSheet extends StatelessWidget {
                       pl: 'Różne arkusze mogą pokazywać tę samą spoinę. Porównaj miejsce połączenia przed dodaniem.',
                       en: 'Different sheets can show the same weld. Check the joint location before adding it.')),
                 ],
-              ] else
+              ] else if (!separatePages)
                 Text(context.tr(
                     pl: 'Porównaj zakres na rysunku. Numery spoin mogły się zmienić.',
                     en: 'Compare the work on the drawing. Weld numbers may have changed.')),

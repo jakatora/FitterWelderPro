@@ -329,6 +329,50 @@ class QuoteImportPlan {
   bool get isEmpty => totalCount == 0;
 }
 
+/// The grade is exactly the trimmed journal value. An empty grade or an
+/// unknown location is its own choice, never shorthand for all rows.
+typedef JournalBatch = ({ImportLocation site, String grade});
+
+/// Only use after checking duplicate marks and removing already priced rows.
+/// Regroup the chosen rows from scratch so refs, counts, assumed positions
+/// and scan origins all describe the same work.
+class JournalImportBatches {
+  final WeldPosition defaultPosition;
+  final bool stainless;
+  final QuoteImportPlan all;
+  final _rows = <JournalBatch, List<ImportWeld>>{};
+
+  JournalImportBatches(List<ImportWeld> rows,
+      {required this.defaultPosition, required this.stainless})
+      : all = planQuoteImport(rows,
+            defaultPosition: defaultPosition, stainless: stainless) {
+    final skipped = {for (final item in all.skipped) item.weld};
+    for (final row in rows) {
+      if (skipped.contains(row) || row.journalRow == null) continue;
+      final key = (site: row.location, grade: row.journalMaterial.trim());
+      (_rows[key] ??= []).add(row);
+    }
+  }
+
+  late final choices = List<JournalBatch>.unmodifiable(_rows.keys.toList()
+    ..sort((a, b) {
+      final order = a.site.index.compareTo(b.site.index);
+      if (order != 0) return order;
+      if (a.grade.isEmpty != b.grade.isEmpty) return a.grade.isEmpty ? 1 : -1;
+      return a.grade.compareTo(b.grade);
+    }));
+
+  int count(JournalBatch batch) => _rows[batch]?.length ?? 0;
+
+  QuoteImportPlan planFor(JournalBatch? batch) {
+    if (batch == null) return all;
+    final plan = planQuoteImport(_rows[batch] ?? const [],
+        defaultPosition: defaultPosition, stainless: stainless);
+    // Keep source-wide warnings even if a duplicate is in another batch.
+    return QuoteImportPlan(groups: plan.groups, skipped: all.skipped);
+  }
+}
+
 double? _positive(double? v) => v != null && v.isFinite && v > 0 ? v : null;
 
 String _k(double v) => v.toStringAsFixed(2);
@@ -473,8 +517,31 @@ Map<IsoComparison, Set<String>> compareIsoImports(
   IsoIssue? issue,
   Map<String, IsoIssue> archived = const {},
   ScanSheetSnapshot? page,
+}) =>
+    reviewIsoImports(quote, selected, sheet: sheet, cutProject: cutProject,
+        issue: issue, archived: archived, page: page)
+    .map((key, marks) => MapEntry(key, marks.repeated));
+
+/// A common ISO number warrants review even if the weld numbers changed.
+/// Store the two sets separately so the user can check them on the sheet.
+class IsoReviewMarks {
+  final before = <String>{};
+  final repeated = <String>{};
+  final Set<String> after;
+
+  IsoReviewMarks(Iterable<String> next) : after = next.toSet();
+}
+
+Map<IsoComparison, IsoReviewMarks> reviewIsoImports(
+  WeldQuote quote,
+  Iterable<QuoteImportGroup> selected, {
+  String? sheet,
+  String? cutProject,
+  IsoIssue? issue,
+  Map<String, IsoIssue> archived = const {},
+  ScanSheetSnapshot? page,
 }) {
-  final warnings = <IsoComparison, Set<String>>{};
+  final warnings = <IsoComparison, IsoReviewMarks>{};
   if (quote.joints.isEmpty) return warnings;
 
   // Aggregate only the selected welds. Journal groups may span drawings.
@@ -555,7 +622,9 @@ Map<IsoComparison, Set<String>> compareIsoImports(
           priorKind: priorKind,
           nextKind: nextKind,
         );
-        (warnings[match] ??= <String>{}).addAll(common);
+        final review = warnings[match] ??= IsoReviewMarks(refs.values);
+        review.before.addAll(marks.map((s) => s.trim()).where((s) => s.isNotEmpty));
+        review.repeated.addAll(common);
       }
     }
 

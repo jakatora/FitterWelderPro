@@ -462,6 +462,206 @@ void main() {
     });
   }
 
+  for (final linked in [false, true]) {
+    testWidgets('separate a workshop grade before grouping equal sizes · linked=$linked',
+        (t) async {
+      await t.runAsync(() async {
+        await seedQuoteScan();
+        final dao = WeldJournalDao();
+        for (final id in ['cut-W-018', 'cut-FW-017']) {
+          final row = (await dao.getById(id))!;
+          await dao.update(row.copyWith(material: ' 1.4404 '));
+        }
+        final row = (await dao.getById('cut-W-018'))!;
+        await dao.insert(_weld('other-grade',
+            project: row.projectName, package: '', od: row.od, t: row.t,
+            shopField: WeldLocation.shop).copyWith(
+                projectId: 'cut', weldNo: 'W-019', material: '1.4301'));
+        await dao.insert(_weld('unknown',
+            project: row.projectName, package: '', od: row.od, t: row.t)
+            .copyWith(projectId: 'cut', weldNo: 'W-020'));
+      });
+      await _openEditor(t, _quote(QuoteSite.shop));
+      Future<void> start(bool scan) async {
+        await pressQuote(t, 'import-joints');
+        await pressQuote(t, scan ? 'import-source-scan' : 'import-source-journal');
+        await pressQuote(t, scan ? 'import-linked-cut' : 'journal-choice-cut');
+      }
+
+      await start(linked);
+      expect(find.text('4×'), findsOneWidget);
+      await pressQuote(t, 'import-batch');
+      expect(find.descendant(of: qKey('batch-option-1'),
+          matching: find.text('Warsztat · 1.4404')), findsOneWidget);
+      expect(qKey('batch-option-3'), findsOneWidget);
+      expect(qKey('batch-option-4'), findsNothing);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(find.text('4×'), findsOneWidget);
+      await pressQuote(t, 'import-batch');
+      await pressQuote(t, 'batch-option-1');
+      expect(find.text('1×'), findsOneWidget);
+      final group = find.byWidgetPredicate(
+          (w) => w.key is ValueKey<String> &&
+              (w.key as ValueKey<String>).value.startsWith('import-group-'));
+      expect(find.descendant(of: group, matching: find.textContaining('W-018')), findsOneWidget);
+      expect(find.descendant(of: group, matching: find.textContaining('FW-017')), findsNothing);
+      await pressQuote(t, 'import-confirm');
+      final first = (await _savedJoints(t)).single;
+      expect(first.count, 1);
+      expect(first.journalRows.single.label, contains('W-018'));
+      expect(first.scanOrigin!.marks, ['W-018']);
+      expect(jsonEncode(first.toJson()), isNot(contains('1.4404')));
+      await start(!linked);
+      expect(find.text('3×'), findsOneWidget);
+      await pressQuote(t, 'import-batch');
+      await pressQuote(t, 'batch-option-2');
+      expect(find.textContaining('W-020'), findsWidgets);
+      expect(find.textContaining('Nie podano miejsca · 1'), findsOneWidget);
+      await pressQuote(t, 'import-confirm');
+      final next = await _savedJoints(t);
+      expect(next, hasLength(2));
+      expect(next.last.journalRows.single.label, contains('W-020'));
+      expect(next.first.journalRows.single.key, first.journalRows.single.key);
+    });
+  }
+
+  testWidgets('a position override must not move to different welds of the same size', (t) async {
+    await _scanList(t);
+    await pressQuote(t, 'import-linked-cut');
+    Future<void> choose(String key) async {
+      await pressQuote(t, 'import-batch');
+      await pressQuote(t, key);
+    }
+
+    Future<void> incline() async {
+      final menu = find.byTooltip('Pozycja spawania');
+      await t.ensureVisible(menu);
+      await t.pumpAndSettle();
+      await t.tap(menu);
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(
+          CheckedPopupMenuItem<WeldPosition>, WeldPosition.hl045.labelPl));
+      await t.pumpAndSettle();
+      expect(find.textContaining('zmieniona ręcznie'), findsOneWidget);
+    }
+
+    await incline();
+    await choose('batch-option-0');
+    expect(find.textContaining('zmieniona ręcznie'), findsOneWidget);
+    await choose('batch-option-1');
+    expect(find.textContaining('zmieniona ręcznie'), findsNothing);
+    await incline();
+    await choose('batch-all');
+    expect(find.textContaining('zmieniona ręcznie'), findsNothing);
+    await pressQuote(t, 'import-confirm');
+    final saved = (await _savedJoints(t)).single;
+    expect((saved.count, saved.position), (2, WeldPosition.pa));
+    await t.pump(const Duration(seconds: 5));
+  });
+
+  test('duplicate checks and missing sizes survive selecting just the workshop', () {
+    final welds = uniqueScanWelds([
+      for (final (id, number, location, od) in [
+        ('one', 'W1', WeldLocation.shop, '60.3'),
+        ('two', 'w1', WeldLocation.field, '60.3'),
+        ('bad', 'W3', WeldLocation.shop, ''),
+        ('ok', 'W4', WeldLocation.shop, '60.3'),
+        ('other', 'W5', WeldLocation.field, '60.3'),
+      ])
+        importWeldFromJournal(_weld(id, project: 'P', package: '',
+                od: od, t: '3.2', shopField: location)
+            .copyWith(weldNo: number), linkedScan: true)
+    ]);
+    final batches = JournalImportBatches(welds,
+        defaultPosition: defaultImportPosition(QuoteSite.shop), stainless: false);
+    expect(batches.choices, hasLength(2));
+    final workshop = batches.planFor(batches.choices.first);
+    expect(workshop.weldCount, 1);
+    expect(workshop.groups.single.refs, ['W4']);
+    expect(workshop.skippedFor(ImportSkipReason.repeatedNumber), 2);
+    expect(workshop.skippedFor(ImportSkipReason.noSize), 1);
+    expect(batches.planFor(null).weldCount, 2);
+  });
+
+  for (final linked in [false, true]) {
+    testWidgets('changed grade invalidates the narrowed preview · linked=$linked', (t) async {
+      await t.runAsync(seedQuoteScan);
+      await _openEditor(t, _quote(QuoteSite.shop));
+      await pressQuote(t, 'import-joints');
+      await pressQuote(t, linked ? 'import-source-scan' : 'import-source-journal');
+      await pressQuote(t, linked ? 'import-linked-cut' : 'journal-choice-cut');
+      await pressQuote(t, 'import-batch');
+      await pressQuote(t, 'batch-option-0');
+      await t.runAsync(() async {
+        final dao = WeldJournalDao();
+        final row = (await dao.getById('cut-W-018'))!;
+        await dao.update(row.copyWith(material: 'P235GH'));
+      });
+      await pressQuote(t, 'import-confirm');
+      expect(find.textContaining(linked ? 'Skan lub spoiny zmieniły się' : 'Dziennik zmienił się'),
+          findsOneWidget);
+      expect(qKey('import-confirm'), findsNothing);
+      expect(qKey('import-batch'), findsNothing);
+    });
+  }
+
+  testWidgets('switching open welds must not silently broaden a selected site', (t) async {
+    await t.runAsync(() async {
+      await seedQuoteScan();
+      final dao = WeldJournalDao();
+      final row = (await dao.getById('cut-W-018'))!;
+      await dao.update(row.copyWith(date: '2026-12-16'));
+    });
+    await _openEditor(t, _quote(QuoteSite.shop));
+    await pressQuote(t, 'import-joints');
+    await pressQuote(t, 'import-source-journal');
+    await pressQuote(t, 'journal-choice-cut');
+    await pressQuote(t, 'import-batch');
+    await pressQuote(t, 'batch-option-0');
+    await pressQuote(t, 'import-only-open');
+    expect(qKey('import-confirm'), findsNothing);
+    expect(qKey('import-batch-empty'), findsOneWidget);
+    await pressQuote(t, 'import-batch');
+    await pressQuote(t, 'batch-all');
+    expect(find.textContaining('FW-017'), findsWidgets);
+    expect(qKey('import-confirm'), findsOneWidget);
+  });
+
+  testWidgets('compare only the picked shop welds across sheets with different marks',
+      (t) async {
+    await t.runAsync(() async {
+      await seedSeparateSheets();
+      final dao = WeldJournalDao();
+      final row = (await dao.getById('other-W-018'))!;
+      await dao.update(row.copyWith(weldNo: 'W-019'));
+    });
+    await _openEditor(t, _quote(QuoteSite.shop));
+    for (final id in ['cut', 'other']) {
+      await pressQuote(t, 'import-joints');
+      await pressQuote(t, 'import-source-scan');
+      await pressQuote(t, 'import-linked-$id');
+      await pressQuote(t, 'import-batch');
+      await pressQuote(t, 'batch-option-0');
+      await pressQuote(t, 'import-confirm');
+      if (id == 'cut') {
+        expect((await _savedJoints(t)).single.count, 1);
+      }
+    }
+    final review = find.byType(BottomSheet).last;
+    expect(find.descendant(of: review, matching: find.text('Ten sam rysunek ISO')), findsOneWidget);
+    expect(find.descendant(of: review, matching: find.text('Spoiny: W-018.')), findsOneWidget);
+    expect(find.descendant(of: review, matching: find.text('Spoiny: W-019.')), findsOneWidget);
+    expect(find.textContaining('Te same oznaczenia'), findsNothing);
+    expect(find.textContaining('FW-017'), findsNothing);
+    await pressQuote(t, 'iso-review-cancel');
+    expect((await _savedJoints(t)).single.count, 1);
+    await pressQuote(t, 'import-confirm');
+    await pressQuote(t, 'iso-review-add');
+    final joints = await _savedJoints(t);
+    expect(joints.expand((j) => j.scanOrigin!.marks), ['W-018', 'W-019']);
+  });
+
   testWidgets(
     'FW-017 on two sheets of one revision needs a separate pricing decision',
     (t) async {
@@ -1089,12 +1289,15 @@ void main() {
         await pressQuote(t, 'import-linked-cut');
       }
       expect(find.textContaining('FW-017, W-018'), findsWidgets);
+      await pressQuote(t, 'import-batch');
+      expect(qKey('batch-all'), findsOneWidget);
       await t.runAsync(() async {
         await guest.signIn('fixture', 'fixture');
       });
       await _settle(t);
       await t.pumpAndSettle();
       expect(find.textContaining('FW-017'), findsNothing);
+      expect(qKey('batch-all'), findsNothing);
       expect(qKey('import-confirm'), findsNothing);
     });
   }
