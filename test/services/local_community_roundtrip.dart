@@ -120,6 +120,7 @@ void main() {
     expect(
         (await chat.listMessageBatch(thread)).question!.answer!.id, other.id);
 
+    expect((await chat.listMessageBatch('board')).score!.posts, 3);
     await chat.report(reply.id);
     await ReportedMessages.instance.add(reply.id);
     ReportedMessages.instance.resetForTest();
@@ -161,6 +162,7 @@ void main() {
     expect(
         await BoardBookmarks.read(await LocalRecordOwner.capture()), [post.id]);
     expect((await CommunityActivity.page(null)).items.first.kind, 'accepted');
+    expect((await chat.listMessageBatch('board')).score!.answers, 10);
     final muted = await chat.postMessage(room: thread, text: 'Rewizja C');
     await switchTo(a);
     expect((await CommunityActivity.page(null)).items.map((e) => e.commentId),
@@ -176,5 +178,36 @@ void main() {
     expect((await local.get(photo, headers: await auth.headers())).statusCode,
         404);
     await expectLater(chat.listMessages(thread), throwsA(isA<ApiException>()));
+    expect((await chat.listMessageBatch('board')).score!.total, 0);
+    final weldKey = ChatService.newIdempotencyKey();
+    Future<ChatMessage> weld() => chat.postMessage(
+        room: 'board',
+        text: '',
+        photo: jpeg,
+        weld: (amps: 120, process: 'TIG'),
+        idempotencyKey: weldKey);
+    final w = await weld();
+    expect((await weld()).id, w.id);
+    expect(w.isWeld && w.hasPhoto, isTrue);
+    expect((await chat.welds(view: 'mine')).items.single.answer, 120);
+    await expectLater(chat.guessAmps(w.id, 120), throwsA(isA<ApiException>()));
+    await switchTo(a);
+    final unseen = (await chat.welds(view: 'pending')).items.single;
+    expect(unseen.answer, isNull);
+    expect(unseen.post.isWeld, isTrue);
+    final hit = await chat.guessAmps(w.id, 126);
+    expect(hit.score.total, 10);
+    expect(hit.item.answer, 120);
+    expect((await chat.guessAmps(w.id, 120)).item.guess, 126);
+    expect((await chat.welds(view: 'pending')).items, isEmpty);
+    expect((await chat.welds(view: 'played')).items.single.points, 10);
+    await switchTo(b);
+    expect((await chat.welds(post: w.id)).items.single.attempts, 1);
+    expect((await chat.listMessageBatch('board')).score!.total, 0);
+    await switchTo(a);
+    expect((await chat.listMessageBatch('board')).score!.total, 10);
+    await hide(w.id);
+    expect((await chat.welds()).score.total, 0);
+    await expectLater(chat.welds(post: w.id), throwsA(isA<ApiException>()));
   }, timeout: const Timeout(Duration(seconds: 70)));
 }

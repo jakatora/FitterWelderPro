@@ -37,6 +37,7 @@ import '../services/trade_fields.dart';
 import '../theme/app_theme.dart' show kMinTapTarget, kTextMut;
 
 part 'community_board_screen.dart';
+part 'weld_game.dart';
 
 Future<void> openActivityPost(BuildContext context,int id) async {
   final batch=await ChatService.instance.listMessageBatch('board',beforeId:id+1,limit:1);

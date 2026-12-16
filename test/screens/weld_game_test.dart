@@ -1,0 +1,263 @@
+import 'dart:convert';
+import 'package:cut_list_app/services/blocked_users.dart';
+import 'package:cut_list_app/i18n/app_language.dart';
+import 'package:cut_list_app/screens/chat_screen.dart';
+import 'package:cut_list_app/services/api_client.dart';
+import 'package:cut_list_app/services/legal_consent.dart';
+import 'package:cut_list_app/services/premium_service.dart';
+import 'package:cut_list_app/theme/app_theme.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../support/test_account.dart';
+
+import 'dart:async';
+import 'dart:ui' as ui;
+import 'dart:io';
+import 'package:cut_list_app/services/account_service.dart';
+import 'package:cut_list_app/config/backend_config.dart';
+
+final sample = File('assets/workshop/kolnierz.jpg').readAsBytesSync();
+Future<void> seedPhoto(WidgetTester t) async {
+  final key =
+      NetworkImage('${BackendConfig.baseUrl}/api/fitter/chat/board/17/photo');
+  final image = await t.runAsync(() async {
+    final codec = await ui.instantiateImageCodec(sample);
+    final frame = await codec.getNextFrame();
+    codec.dispose();
+    return frame.image;
+  });
+  PaintingBinding.instance.imageCache.putIfAbsent(
+      key,
+      () =>
+          OneFrameImageStreamCompleter(Future.value(ImageInfo(image: image!))));
+}
+
+class GameFixture {
+  bool mine = false;
+  bool played = false, fail = false, old = false, blocked = false;
+  Completer<void>? wait;
+  final sends = <http.Request>[];
+  int guesses = 0;
+  Map<String, dynamic> message({bool mine = false}) => {
+        'room': 'board',
+        'id': 17,
+        'device_id': 'd17',
+        'author_id': 'a_17',
+        'mine': mine,
+        'nickname': 'Anna Kowalska',
+        'text': 'TIG',
+        'created_at': '2026-12-15T10:00:00Z',
+        'has_photo': true,
+        'is_weld': true
+      };
+  Map<String, dynamic> get item => {
+        'post': message(),
+        'process': 'TIG',
+        'attempts': played ? 9 : 8,
+        if (played) ...{'guess': 126, 'answer': 120, 'points': 10}
+      };
+  Map<String, dynamic> get score => {
+        'posts': 3,
+        'answers': 10,
+        'guesses': played ? 10 : 0,
+        'total': played ? 23 : 13,
+        'played': played ? 1 : 0,
+        'exact': 0
+      };
+  http.Response ok(Object o, [int status = 200]) =>
+      http.Response.bytes(utf8.encode(jsonEncode(o)), status,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+  Future<void> start(WidgetTester t) async {
+    SharedPreferences.setMockInitialValues({});
+    PremiumService.instance.resetForTest();
+    BlockedUsers.instance.resetForTest();
+    ReportedMessages.instance.resetForTest();
+    LegalConsent.instance.resetForTest();
+    await seedSignedInAccount();
+    await LegalConsent.instance.accept();
+    if (blocked) await BlockedUsers.instance.block('a_17', 'Anna');
+    await seedPhoto(t);
+    ApiClient.instance.debugSetClient(MockClient((r) async {
+      final p = r.url.path;
+      if (p.endsWith('/device/register')) {
+        return ok({'registered': true, 'author_id': 'a_me'}, 201);
+      }
+      if (p.endsWith('/chat/messages')) {
+        return ok({
+          'messages': [message()],
+          'score': score
+        });
+      }
+      if (p.endsWith('/board/welds')) {
+        if (r.method == 'POST') {
+          sends.add(r);
+          if (old) return ok({}, 404);
+          return ok({'message': message(mine: true)});
+        }
+        final v = r.url.queryParameters['view'];
+        return ok({
+          'score': score,
+          'items': [
+            if (v == 'mine' && mine)
+              {
+                'post': message(mine: true),
+                'answer': 120,
+                'process': 'TIG',
+                'attempts': 11
+              }
+            else if (v == null || v == (played ? 'played' : 'pending'))
+              item
+          ]
+        });
+      }
+      if (p.endsWith('/board/17/guess')) {
+        guesses++;
+        final barrier = wait;
+        if (barrier != null) await barrier.future;
+        played = true;
+        if (fail) return ok({}, 429);
+        return ok({'item': item, 'score': score});
+      }
+      throw StateError('Unexpected endpoint: $p');
+    }));
+    addTearDown(() => ApiClient.instance.debugSetClient(null));
+  }
+}
+
+Future<void> settle(WidgetTester t) async {
+  for (var i = 0; i < 7; i++) {
+    await t.pump(const Duration(milliseconds: 110));
+  }
+}
+
+Finder by(String key) => find.byKey(Key(key));
+Future<void> press(WidgetTester t, Finder f) async {
+  await t.ensureVisible(f);
+  await settle(t);
+  await t.tap(f);
+  await settle(t);
+}
+
+Future<void> open(WidgetTester t, Widget page) async {
+  await t.pumpWidget(AppLanguageScope(
+      controller: AppLanguageController(AppLanguage.pl),
+      child: MaterialApp(theme: buildAppTheme(), home: page)));
+  await settle(t);
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets(
+      'board to guess, failed acknowledgement, retry, results and score refresh',
+      (t) async {
+    final fx = GameFixture()..fail = true;
+    await fx.start(t);
+    await open(t, const CommunityBoardScreen());
+    expect(find.textContaining('13 pkt'), findsOneWidget);
+    await press(t, by('weld-play'));
+    expect(find.textContaining('120 A'), findsNothing);
+    for (final invalid in ['0', '-120', '120,5', '12.8', '12000', '0xFF']) {
+      await t.enterText(by('weld-amps'), invalid);
+      await press(t, by('guess-17'));
+      expect(fx.guesses, 0);
+    }
+    await t.enterText(by('weld-amps'), '126');
+    await press(t, by('guess-17'));
+    expect(find.textContaining('Nie udało się potwierdzić'), findsOneWidget);
+    fx.fail = false;
+    await press(t, by('guess-17'));
+    expect(fx.guesses, 2);
+    expect(find.textContaining('120 A'), findsOneWidget);
+    expect(find.textContaining('Różnica 6 A'), findsOneWidget);
+    expect(by('weld-amps'), findsNothing);
+    await t.drag(find.byType(ListView), const Offset(0, 700));
+    await settle(t);
+    await press(t, by('weld-played'));
+    expect(find.textContaining('126 A'), findsOneWidget);
+    t.state<ScrollableState>(find.byType(Scrollable).first).position.jumpTo(0);
+    await settle(t);
+    await press(t, by('weld-rules'));
+    expect(find.textContaining('Gra 10'), findsOneWidget);
+    await t.pageBack();
+    await settle(t);
+    expect(find.textContaining('23 pkt'), findsOneWidget);
+    await t.drag(find.byType(ListView), const Offset(0, -420));
+    await settle(t);
+    await press(t, find.text('Ile amperów? · TIG'));
+    expect(by('result-17'), findsOneWidget);
+  });
+  testWidgets('no publication without a photo and no ordinary post fallback',
+      (t) async {
+    final fx = GameFixture()..old = true;
+    await fx.start(t);
+    await open(
+        t,
+        Builder(
+            builder: (c) => TextButton(
+                onPressed: () => Navigator.push(
+                    c,
+                    MaterialPageRoute(
+                        builder: (_) =>
+                            WeldComposer(choosePhoto: () async => sample))),
+                child: const Text('start'))));
+    await press(t, find.text('start'));
+    await press(t, by('weld-publish'));
+    expect(fx.sends, isEmpty);
+    await press(t, by('weld-pick'));
+    await press(t, by('process-TIG'));
+    await t.enterText(by('weld-amps'), '2001');
+    await press(t, by('weld-publish'));
+    expect(fx.sends, isEmpty);
+    await t.enterText(by('weld-amps'), '120');
+    await press(t, by('weld-publish'));
+    expect(
+        find.textContaining('Gra jest chwilowo niedostępna'), findsOneWidget);
+    final body = jsonDecode(utf8.decode(fx.sends.single.bodyBytes));
+    expect(body['amps'], 120);
+    expect(body['process'], 'TIG');
+    expect(body['text'], '');
+    expect(body['photo'], base64Encode(sample));
+    fx.old = false;
+    await press(t, by('weld-publish'));
+    expect(fx.sends.length, 2);
+    expect(fx.sends.last.headers['idempotency-key'], isNotNull);
+    expect(fx.sends.last.headers['idempotency-key'],
+        fx.sends.first.headers['idempotency-key']);
+    expect(find.text('start'), findsOneWidget);
+  });
+  testWidgets('own challenge shows the answer and count but cannot be played',
+      (t) async {
+    final fx = GameFixture()..mine = true;
+    await fx.start(t);
+    await open(t, const WeldGameScreen());
+    await press(t, by('weld-mine'));
+    expect(find.textContaining('Twoja zagadka · 120 A'), findsOneWidget);
+    expect(find.textContaining('Liczba prób · 11'), findsOneWidget);
+    expect(by('weld-amps'), findsNothing);
+    expect(by('guess-17'), findsNothing);
+  });
+  testWidgets('blocked author does not appear in the game', (t) async {
+    final fx = GameFixture()..blocked = true;
+    await fx.start(t);
+    await open(t, const WeldGameScreen());
+    expect(find.textContaining('Na razie nie ma'), findsOneWidget);
+    expect(by('guess-17'), findsNothing);
+  });
+  testWidgets('late response after account change cannot reveal the result',
+      (t) async {
+    final fx = GameFixture()..wait = Completer<void>();
+    await fx.start(t);
+    await open(t, const WeldGameScreen());
+    await t.enterText(by('weld-amps'), '126');
+    await press(t, by('guess-17'));
+    expect(fx.guesses, 1);
+    await AccountService.instance.forgetSession();
+    fx.wait!.complete();
+    await settle(t);
+    expect(by('result-17'), findsNothing);
+    expect(find.textContaining('Konto się zmieniło'), findsOneWidget);
+  });
+}

@@ -15,6 +15,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
   final _account = AccountService.instance;
   List<ChatMessage> _posts = [];
   int? _cursor;
+  CommunityScore? _score;
   List<int> _saved = [];
   final _search = TextEditingController();
   String get _query => _search.text.trim();
@@ -94,6 +95,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
     _contactRequest++;
     _saved = [];
     _cursor = null;
+    _score = null;
     _load();
   }
 
@@ -130,6 +132,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
       final saved = await BoardBookmarks.read(owner);
       final isSaved = widget.section == BoardSection.saved;
       final rows = <ChatMessage>[];
+      CommunityScore? score;
       int? next;
       if (isSaved) {
         final offset = older ? _cursor ?? 0 : 0;
@@ -147,6 +150,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
         final batch = await _chat.listMessageBatch('board',
             limit: 25, beforeId: older ? _cursor : null);
         rows.addAll(batch.messages.reversed);
+        score = batch.score;
         next = rows.length == 25 ? rows.last.id : null;
       }
       owner.requireCurrent();
@@ -155,6 +159,7 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
         _posts = [if (older) ..._posts, ...rows];
         _saved = saved;
         _cursor = next;
+        if (!older) _score = score;
       });
     } catch (_) {
       if (mounted && req == _request) {
@@ -589,6 +594,16 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
     }
   }
 
+  Future<void> _openGame({int? post, bool add = false}) async {
+    if (!await _contactAccount() || !mounted) return;
+    final revision = _revision;
+    if (!await ensureCommunityAccess(context) || !mounted || revision != _revision) return;
+    await Navigator.push(context, MaterialPageRoute(
+      builder: (_) => add ? const WeldComposer() : WeldGameScreen(post:post),
+    ));
+    if (mounted && revision == _revision) await _load();
+  }
+
   Future<void> _newPost() async {
     if (_account.account == null) {
       await Navigator.push(
@@ -697,6 +712,8 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                           ]),
                       const SizedBox(height: 14),
                       if (feed) ...[
+                        _WeldTile(score:_score, play:()=>_openGame(), add:()=>_openGame(add:true)),
+                        const SizedBox(height: 10),
                         const ProductFeedbackTile(),
                         const SizedBox(height: 12),
                       ],
@@ -957,7 +974,12 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
                                             ),
                                           ),
                                         if (m.hasPhoto) _BoardPhoto(m.id),
-                                        if (m.text.isNotEmpty)
+                                        if (m.isWeld)
+                                          TextButton.icon(
+                                            onPressed: () => _openGame(post:m.id),
+                                            icon: const Icon(Icons.bolt_rounded),
+                                            label: Text([tr(pl:'Ile amperów?', en:'Guess the amps'), if(m.text!='⚡') m.text].join(' · ')))
+                                        else if (m.text.isNotEmpty)
                                           Padding(
                                               padding:
                                                   const EdgeInsets.symmetric(
@@ -1022,7 +1044,9 @@ class _CommunityBoardState extends State<CommunityBoardScreen> {
 }
 
 class _BoardPhoto extends StatelessWidget {
-  const _BoardPhoto(this.id);
+  const _BoardPhoto(this.id, {super.key, this.full = false, this.onReady, this.retry});
+  final bool full;
+  final VoidCallback? onReady, retry;
   final int id;
   @override
   Widget build(BuildContext context) {
@@ -1032,9 +1056,17 @@ class _BoardPhoto extends StatelessWidget {
     Widget photo(BoxFit fit) => Image.network(url,
         fit: fit,
         semanticLabel: label,
-        errorBuilder: (_, __, ___) => Center(
-            child:
-                Text(tr(pl: 'Zdjęcie niedostępne', en: 'Photo unavailable'))));
+        frameBuilder: !full ? null : (_, child, frame, __) {
+          if (frame == null) return const Center(child: CircularProgressIndicator());
+          if (onReady != null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) => onReady!());
+          }
+          return child;
+        },
+        errorBuilder: (_, __, ___) => Center(child: retry == null
+            ? Text(tr(pl: 'Zdjęcie niedostępne', en: 'Photo unavailable'))
+            : TextButton.icon(onPressed: retry, icon: const Icon(Icons.refresh),
+                label: Text(tr(pl: 'Wczytaj zdjęcie ponownie', en: 'Retry photo')))));
     return Padding(
         padding: const EdgeInsets.only(top: 8, bottom: 8),
         child: ClipRRect(
@@ -1059,7 +1091,7 @@ class _BoardPhoto extends StatelessWidget {
                                           .closeButtonLabel))
                                 ]))),
                     child: AspectRatio(
-                        aspectRatio: 1.65, child: photo(BoxFit.cover))))));
+                        aspectRatio: full ? 1.45 : 1.65, child: photo(full ? BoxFit.contain : BoxFit.cover))))));
   }
 }
 

@@ -16,6 +16,8 @@ import 'legal_consent.dart';
 import 'premium_service.dart';
 import 'user_profile.dart';
 
+part 'weld_game.dart';
+
 // Public chat for Fitter Welder Pro. Polls the Railway backend at
 // /api/fitter/chat — no accounts; device_id + install secret identify the
 // install (nagłówki X-Device-Id / X-Install-Secret), nickname signs messages.
@@ -77,10 +79,11 @@ class ChatMessageBatch {
   final DateTime? retainedSince;
   final bool supportsIdCursor;
   final BoardQuestion? question;
+  final CommunityScore? score;
   final String? visibility;
   final bool replaceHistory;
   const ChatMessageBatch(this.messages,
-      {this.retainedSince, this.supportsIdCursor = false, this.question,
+      {this.retainedSince, this.supportsIdCursor = false, this.question, this.score,
       this.visibility, this.replaceHistory = false});
 }
 
@@ -109,6 +112,7 @@ class ChatMessage {
   final bool liked;
   final bool hasPhoto;
   final bool isQuestion;
+  final bool isWeld;
   final bool answered;
   const ChatMessage({
     required this.id,
@@ -120,6 +124,7 @@ class ChatMessage {
     required this.flags,
     this.hasPhoto=false,
     this.isQuestion = false,
+    this.isWeld = false,
     this.answered = false,
     this.likes=0, this.comments=0, this.liked=false,
     this.authorId,
@@ -146,6 +151,7 @@ class ChatMessage {
       flags: j['flags'] as int? ?? 0,
       hasPhoto:j['has_photo'] == true,
       isQuestion: j['is_question'] == true,
+      isWeld: j['is_weld'] == true,
       answered: j['answered'] == true,
       likes:j['likes'] as int? ?? 0, comments:j['comments'] as int? ?? 0, liked:j['liked'] == true,
     );
@@ -153,7 +159,7 @@ class ChatMessage {
 
   ChatMessage withActivity(Map<String,dynamic> activity) => ChatMessage(
     id:id,room:room,deviceId:deviceId,nickname:nickname,text:text,createdAt:createdAt,flags:flags,
-    isQuestion: isQuestion,
+    isQuestion: isQuestion, isWeld: isWeld,
     answered: activity['answered'] as bool? ?? answered,
     hasPhoto:hasPhoto,authorId:authorId,mine:mine,professionalProfile:professionalProfile,
     likes:activity['likes'] as int,comments:activity['comments'] as int,liked:activity['liked'] as bool,
@@ -341,6 +347,7 @@ class ChatService {
           query: {
             'room': room,
             'limit': '${math.min(limit, 200)}',
+            if (room == 'board' && beforeId == null && account.account != null) 'score': '1',
             if (sinceIso != null) 'since': sinceIso,
             if (afterId != null) 'after_id': '$afterId',
             if (afterId != null && visibility != null && room != 'board')
@@ -374,6 +381,7 @@ class ChatService {
     return ChatMessageBatch(messages,
         visibility: marker as String?,
         replaceHistory: replace,
+        score: body['score'] is Map<String, dynamic> ? CommunityScore.fromJson(body['score']) : null,
         question: BoardQuestion.parse(body['question'], room),
         retainedSince: cutoff is String ? DateTime.tryParse(cutoff)?.toUtc() : null,
         supportsIdCursor: body['cursor_version'] == 1);
@@ -391,6 +399,7 @@ class ChatService {
     required String text,
     Uint8List? photo,
     bool isQuestion = false,
+    ({int amps, String process})? weld,
     String? idempotencyKey,
   }) async {
     final account = AccountService.instance;
@@ -415,7 +424,7 @@ class ChatService {
     _requireChatSession(account, revision);
     final body = await ApiClient.instance
         .postJson(
-          isQuestion
+          weld != null ? '/api/fitter/chat/board/welds' : isQuestion
               ? '/api/fitter/chat/board/questions'
               : photo == null ? BackendConfig.chatMessages : '/api/fitter/chat/board/photo-posts',
           body: {
@@ -424,6 +433,7 @@ class ChatService {
             'nickname': nick,
             'text': text,
             if (photo != null) 'photo': base64Encode(photo),
+            if (weld != null) ...{'process':weld.process, 'amps':weld.amps},
           },
           headers: {
             ...headers,
