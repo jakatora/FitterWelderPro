@@ -178,6 +178,11 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
   static const _maxPhotoBytes = 25 * 1024 * 1024;
   bool _renaming = false;
   bool get _readingSaved => _stored != null;
+  bool get _nameDirty => _readingSaved && _projectName.text.trim() != _stored!.name;
+  // A reopened record without its file has no preview. Only a fresh analysis
+  // has both an in-memory original and an unfinished local save.
+  bool get _needsSave => _lastScan?.envelope != null && _preview != null &&
+      _stored?.row.imagePath == null;
   String? _imagePath;
   IsoReferencePhoto? _preview;
   void _replacePreview(IsoReferencePhoto? next) {
@@ -271,7 +276,60 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
       await _loadSavedScans();
     } catch (e) {
       if (kept != null) await deleteUnusedHeatPhoto(kept);
-      debugPrint('ISO scanner: storing the scan failed: $e');
+      debugPrint('ISO scanner: storing the scan failed: ${e.runtimeType}');
+    }
+  }
+
+  /// Retry persistence only. Never call the scanner, consume a second scan
+  /// or trust a gallery path that may already refer to a different file.
+  Future<void> _retrySave() async {
+    final photo = _preview;
+    final result = _lastScan;
+    if (photo == null || result == null || !_needsSave || _restoring ||
+        _choosingPhoto || _renaming || _aiBusy || !widget.session.isCurrent) {
+      return;
+    }
+    final saved = _stored;
+    bool current() => mounted && widget.session.isCurrent &&
+        identical(result, _lastScan) && identical(_preview, photo);
+    setState(() => _restoring = true);
+    String? pending;
+    try {
+      if (saved == null) {
+        await _persistScan(result, photo);
+      } else {
+        final copy = pending = await photo.saveCopy();
+        if (!current()) return;
+        // The archive may have been replaced, deleted, or restored elsewhere.
+        if (!await _scans.restorePhoto(saved.row, copy)) {
+          if (current()) {
+            _toast(_tr('Odczyt zmienił się. Otwórz archiwum ponownie.',
+                'Reading changed. Reopen the archive.'));
+            await _loadSavedScans();
+          }
+          return;
+        }
+        pending = null;
+        if (!current()) return;
+        setState(() {
+          final row = IsoScanRecord.fromRow({...saved.row.toRow(), 'image_path': copy});
+          _stored = (row: row, name: saved.name);
+          _imagePath = copy;
+        });
+        await _loadSavedScans();
+      }
+    } catch (e) {
+      debugPrint('ISO scanner: retry failed: ${e.runtimeType}');
+    } finally {
+      if (pending != null) await deleteUnusedHeatPhoto(pending);
+      if (mounted) setState(() => _restoring = false);
+    }
+    if (!current()) return;
+    if (_needsSave) {
+      _toast(_tr('Sprawdź wolne miejsce i ponów zapis.',
+          'Check your available storage and retry saving.'));
+    } else {
+      await Haptic.saved();
     }
   }
 
@@ -319,27 +377,30 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
 
   Future<void> _saveReadingName() async {
     final record = _stored;
-    if (record == null || _renaming || !widget.session.isCurrent) return;
+    if (record == null || _renaming || _restoring || !widget.session.isCurrent) return;
     final typed = _projectName.text.trim();
     final name = typed.isEmpty ? _lineName(_lastScan?.titleBlock.lineNumber) : typed;
     setState(() => _renaming = true);
     try {
-      final saved = await _scans.rename(record.row.id, name);
-      if (!mounted || !widget.session.isCurrent || _stored?.row.id != record.row.id) return;
+      final saved = await _scans.rename(record.row.id, name, expected: record.row);
+      if (!mounted || !widget.session.isCurrent || !identical(_stored?.row, record.row)) return;
       if (!saved) {
-        _toast(_tr('Tego skanu nie ma już w archiwum.', 'This scan is no longer in the archive.'));
+        _toast(_tr('Skan lub jego nazwa zmieniły się. Otwórz archiwum ponownie.',
+            'The scan or its name changed. Reopen the archive.'));
+        await _loadSavedScans();
         return;
       }
       setState(() {
-        _stored = (row: _stored!.row, name: name);
+        final row = IsoScanRecord.fromRow({..._stored!.row.toRow(), 'name': name});
+        _stored = (row: row, name: name);
         if (_projectName.text.trim() == typed && typed != name) _projectName.text = name;
       });
       await _loadSavedScans();
-      if (mounted && widget.session.isCurrent && _stored?.row.id == record.row.id) {
+      if (mounted && widget.session.isCurrent && _stored?.row.projectRef == record.row.projectRef) {
         _toast(_tr('Nazwa skanu zapisana.', 'Scan name saved.'));
       }
     } catch (e) {
-      if (mounted && widget.session.isCurrent && _stored?.row.id == record.row.id) {
+      if (mounted && widget.session.isCurrent && _stored?.row.projectRef == record.row.projectRef) {
         _toast(_tr('Nie udało się zapisać nazwy. Spróbuj ponownie.',
             'Could not save the name. Try again.'));
       }
@@ -582,7 +643,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
 
   // ── AI analysis ─────────────────────────────────────────────────────────
   Future<void> _runAiAnalysis() async {
-    if (_aiBusy || _restoring || _choosingPhoto || !widget.session.isCurrent) return;
+    if (_aiBusy || _restoring || _choosingPhoto || _needsSave || !widget.session.isCurrent) return;
     final photo = _preview;
     if (photo == null) return;
     bool current() => mounted && widget.session.isCurrent && identical(_preview, photo);
@@ -695,13 +756,6 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
         );
       });
 
-      if (!_readingSaved) {
-        _toast(_tr('Odczyt jest dostępny na ekranie, ale nie udało się go zapisać w historii.',
-            'The reading is on screen but could not be saved to history.'));
-      } else if (_stored?.row.imagePath == null) {
-        _toast(_tr('Zapisano odczyt bez zdjęcia. Aby porównać wymiary, przywróć zdjęcie z archiwum.',
-            'Reading saved without a photo. Restore the photo from history to compare dimensions.'));
-      }
       // If there are uncertainties or missing inputs, prompt the user.
       if (result.needsUserInput.isNotEmpty || result.uncertainty.isNotEmpty) {
         await _showAiReview(result);
@@ -1037,22 +1091,26 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
   }
 
   bool get _isDirty => _readingSaved
-      ? _projectName.text.trim() != _stored!.name
+      ? _nameDirty || _needsSave
       : _imagePath != null || _lastScan != null || _projectName.text.trim().isNotEmpty;
 
   Future<bool> _confirmDiscard({bool replacing = false}) async {
-    final stored = _readingSaved;
+    final message = switch ((_needsSave, _readingSaved)) {
+      (true, true) => _tr('W archiwum pozostanie odczyt bez zdjęcia. Niezapisane zmiany zostaną utracone.',
+          'The archive will keep the reading without its photo. Unsaved changes will be lost.'),
+      (true, false) => _tr('Stracisz niezapisany odczyt. Wróć, aby ponowić zapis bez skanowania.',
+          'You will lose this unsaved reading. Go back to retry saving without scanning.'),
+      (false, true) => _tr('Zmieniona nazwa nie została zapisana. Odczyt pozostanie w archiwum.',
+          'The edited name has not been saved. The reading will stay in the archive.'),
+      (false, false) => _tr('Bieżące zmiany w skanerze zostaną utracone.',
+          'Your current changes in the scanner will be lost.'),
+    };
     final ok = await showOwnerBoundDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(replacing ? _tr('Zastąpić bieżący odczyt?', 'Replace the current reading?')
             : _tr('Wyjść ze skanera?', 'Leave the scanner?')),
-        content: Text(stored
-            ? _tr(
-                'Zmieniona nazwa nie została zapisana. Odczyt pozostanie w archiwum.',
-                'The edited name has not been saved. The reading will stay in the archive.')
-            : _tr('Bieżące zmiany w skanerze zostaną utracone.',
-                'Your current changes in the scanner will be lost.')),
+        content: Text(message),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -1071,7 +1129,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
   /// Whether a scan result is on hand that the planner can work from.
   bool get _canOpenReview {
     final scan = _lastScan;
-    return !_aiBusy && scan != null && !scan.isError && scan.segments.isNotEmpty;
+    return !_aiBusy && !_restoring && scan != null && !scan.isError && scan.segments.isNotEmpty;
   }
 
   void _openPreview() {
@@ -1116,6 +1174,45 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
       featureName: _tr('Skaner izometryku', 'Isometric scanner'),
       alwaysEnforced: true,
       child: _buildScannerScaffold(context),
+    );
+  }
+
+  Widget _saveWarning() {
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: colors.errorContainer,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(
+            _readingSaved
+                ? _tr('Zapisano odczyt bez zdjęcia', 'Reading saved without its photo')
+                : _tr('Odczyt nie jest zapisany', 'Reading not saved'),
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(color: colors.onErrorContainer),
+          ),
+          const SizedBox(height: 4),
+          Text(_tr('Ponów zapis na urządzeniu bez wysyłania zdjęcia i zużywania kolejnego skanu.',
+              'Save on this device without uploading the photo or using another scan.'),
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: colors.onErrorContainer)),
+          const SizedBox(height: 10),
+          FilledButton.icon(
+            key: const Key('iso-save-retry'),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(0, 48),
+              animationDuration: Duration.zero,
+              disabledForegroundColor: colors.onErrorContainer,
+              disabledBackgroundColor: colors.onErrorContainer.withValues(alpha: .08),
+            ),
+            onPressed: _restoring || _renaming ? null : _retrySave,
+            icon: Icon(_restoring ? Icons.hourglass_top : Icons.save_outlined,
+                color: _restoring ? colors.onErrorContainer : null),
+            label: Text(
+              _restoring ? _tr('Zapisuję…', 'Saving…') : _tr('Ponów zapis', 'Retry save'),
+              style: _restoring ? TextStyle(color: colors.onErrorContainer) : null,
+            ),
+          ),
+        ]),
+      ),
     );
   }
 
@@ -1332,7 +1429,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     return PopScope(
       canPop: !_isDirty,
       onPopInvokedWithResult: (didPop, result) async {
-        if (didPop) return;
+        if (didPop || (_restoring && _needsSave)) return;
         final nav = Navigator.of(context);
         final discard = await _confirmDiscard();
         if (discard && mounted) nav.pop();
@@ -1355,7 +1452,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                   : const Icon(Icons.auto_awesome),
               tooltip: _tr('Analizuj AI', 'Analyse with AI'),
               onPressed:
-                  (_preview == null || _aiBusy || _restoring) ? null : _runAiAnalysis,
+                  (_preview == null || _aiBusy || _restoring || _needsSave) ? null : _runAiAnalysis,
             ),
             // The way out that ends in a cut list instead of a clipboard.
             // Only live once a scan actually came back — a hand-typed segment
@@ -1380,6 +1477,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                   controller: _pageScroll,
                   child: Column(
                     children: [
+                      if (!_aiBusy && _needsSave) _saveWarning(),
                       // ── Image viewer / pick button ─────────────────────────────────
                       if (_lastScan != null && _imagePath == null)
                         Padding(
@@ -1455,46 +1553,18 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                                     ),
                                   ),
                                 ),
-                              // Small banner with last AI status while idle.
-                              if (!_aiBusy && _aiStatus != null)
-                                Positioned(
-                                  left: 8,
-                                  right: 8,
-                                  bottom: 8,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 10, vertical: 6),
-                                    decoration: BoxDecoration(
-                                      color:
-                                          Colors.black.withValues(alpha: 0.65),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        const Icon(Icons.auto_awesome,
-                                            size: 14, color: _kOrange),
-                                        const SizedBox(width: 6),
-                                        Expanded(
-                                          child: Text(
-                                            _aiStatus!,
-                                            style: const TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 11),
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
                             ],
                           ),
                         ),
                       ),
 
                       // ── What the scan costs and what it needs ──────────────────────
-                      _scanBudgetStrip(),
+                      if (!_aiBusy && _aiStatus != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                          child: Text(_aiStatus!, style: Theme.of(context).textTheme.bodyMedium),
+                        ),
+                      if (!_needsSave) _scanBudgetStrip(),
 
                       // ── Before the first scan: where the photo goes, and that the
                       //    result has to be checked ────────────────────────────────────
@@ -1530,11 +1600,11 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                         ),
                       ),
 
-                      if (_readingSaved && _isDirty)
+                      if (_nameDirty)
                         Align(alignment: Alignment.centerRight, child: TextButton.icon(
                           icon: const Icon(Icons.save_outlined),
                           label: Text(_tr('Zapisz nazwę w archiwum', 'Save name in archive')),
-                          onPressed: _renaming || _aiBusy ? null : _saveReadingName,
+                          onPressed: _renaming || _aiBusy || _restoring ? null : _saveReadingName,
                         )),
 
                       // ── What was read, and the one way to a cut list ───────────────

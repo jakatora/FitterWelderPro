@@ -388,12 +388,23 @@ class IsoScanDao {
     return result;
   }
 
-  Future<bool> rename(String id, String name) async {
+  /// An open form must not rename a replacement with a reused id or undo a
+  /// more recent rename. Reattaching the photo alone keeps the same reading.
+  Future<bool> rename(String id, String name, {IsoScanRecord? expected}) async {
+    if (expected != null && id != expected.id) return false;
     final (owner, db) = await _owned.ownerAndDb();
     return db.transaction((txn) async {
       owner.requireCurrent();
       final changed = await txn.update(table, {'name': name.trim()},
-          where: _owned.where('id = ?'), whereArgs: [owner.key, id]);
+          where: _owned.where(expected == null
+              ? 'id = ?'
+              : 'id = ? AND created_at = ? AND envelope_json = ? AND name IS ?'),
+          whereArgs: [
+            owner.key, id,
+            if (expected != null) ...[
+              expected.createdAt, expected.envelopeJson, expected.name,
+            ],
+          ]);
       owner.requireCurrent();
       return changed == 1;
     });
