@@ -29,7 +29,8 @@ void main() {
     'starsze',
     'usunięte',
     'zablokowane',
-    'zgłoszone'
+    'zgłoszone',
+    'zgłoszony komentarz'
   ]) {
     testWidgets('otwarcie z powiadomienia systemowego: $scenario', (t) async {
       SharedPreferences.setMockInitialValues({});
@@ -40,6 +41,9 @@ void main() {
         await BlockedUsers.instance.block('a2', 'Jan');
       }
       if (scenario == 'zgłoszone') await ReportedMessages.instance.add(91);
+      if (scenario == 'zgłoszony komentarz') {
+        await ReportedMessages.instance.add(191);
+      }
       final opened = <int>[], read = <int>[], cursors = <String?>[];
       Map<String, dynamic> item(int id, int post) => {
             'id': id,
@@ -48,6 +52,7 @@ void main() {
             'author_id': 'a2',
             'name': 'Jan',
             'post_id': post,
+            if (scenario == 'zgłoszony komentarz') 'comment_id': 100 + post,
             'seen': false,
           };
       ApiClient.instance.debugSetClient(MockClient((request) async {
@@ -85,6 +90,43 @@ void main() {
       }
     });
   }
+
+  testWidgets('reporting one comment hides only its alert, even inside a thread', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    BlockedUsers.instance.resetForTest();
+    ReportedMessages.instance.resetForTest();
+    await seedSignedInAccount();
+    final reads = <String>[];
+    ApiClient.instance.debugSetClient(MockClient((request) async {
+      if (request.method == 'POST') {
+        reads.add(request.url.path);
+        return http.Response('{}', 200);
+      }
+      return http.Response(jsonEncode({
+        'items': [
+          for (final (id, name) in [(12, 'Adam'), (11, 'Ewa')])
+            {'id': id, 'name': name, 'author_id': 'a$id', 'kind': 'comment',
+              'post_id': 3, 'comment_id': id + 50, 'created_at': 1, 'seen': false},
+        ]
+      }), 200);
+    }));
+    addTearDown(() => ApiClient.instance.debugSetClient(null));
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(home: CommunityActivityScreen(openPost: (id) async {
+          expect(id, 3);
+          await ReportedMessages.instance.add(62);
+        }))));
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining('Adam komentuje'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Adam komentuje'), findsNothing);
+    expect(find.textContaining('Ewa komentuje'), findsOneWidget);
+    expect(reads, isEmpty);
+    await BlockedUsers.instance.block('a11', 'Ewa');
+    await t.pumpAndSettle();
+    expect(find.textContaining('Ewa komentuje'), findsNothing);
+  });
 
   testWidgets('zaproszenie otwiera aktualną relację z właściwym autorem',
       (t) async {

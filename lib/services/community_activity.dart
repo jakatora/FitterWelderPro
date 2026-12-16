@@ -1,4 +1,5 @@
 import 'api_client.dart';
+import 'blocked_users.dart';
 import 'community_session.dart';
 
 class ActivityItem {
@@ -8,11 +9,22 @@ class ActivityItem {
         author = j['author_id'] as String,
         name = j['name'] as String,
         postId = j['post_id'] as int?,
+        commentId = j['kind'] == 'comment' ? j['comment_id'] as int? : null,
         seen = j['seen'] == true,
         at = DateTime.fromMillisecondsSinceEpoch(j['created_at'] as int)
             .toLocal();
   final int id;
-  final int? postId;
+  final int? postId, commentId;
+
+  // Older servers only include the parent. Never hide all comments on a
+  // post just because the user reported one reply.
+  bool get hiddenOnDevice {
+    final reports = ReportedMessages.instance;
+    return BlockedUsers.instance.isBlocked(author) ||
+        (postId != null && reports.isReported(postId!)) ||
+        (commentId != null && reports.isReported(commentId!));
+  }
+
   final String kind, author, name;
   final DateTime at;
   final bool seen;

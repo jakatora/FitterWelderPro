@@ -127,14 +127,29 @@ class _ActivityState extends _SessionPage<CommunityActivityScreen> {
   int request = 0, openAttempt = 0;
   late int? pendingActivityId = widget.initialActivityId;
 
-  bool visible(ActivityItem item) =>
-      !BlockedUsers.instance.isBlockedAny([item.author]) &&
-      (item.postId == null ||
-          !ReportedMessages.instance.isReported(item.postId!));
+  bool visible(ActivityItem item) => !item.hiddenOnDevice;
+  late final StreamSubscription<List<BlockedUser>> _blocks;
+  late final StreamSubscription<int> _reports;
+
   @override
   void initState() {
     super.initState();
+    _blocks = BlockedUsers.instance.changes.listen((_) => _hideLocal());
+    _reports = ReportedMessages.instance.reports.listen((_) => _hideLocal());
     load();
+  }
+
+  void _hideLocal() {
+    if (mounted && sessionCurrent) {
+      setState(() => items.removeWhere((item) => !visible(item)));
+    }
+  }
+
+  @override
+  void dispose() {
+    _blocks.cancel();
+    _reports.cancel();
+    super.dispose();
   }
 
   Future<void> load({bool older = false}) async {
@@ -227,7 +242,7 @@ class _ActivityState extends _SessionPage<CommunityActivityScreen> {
         }
         opened = true;
       }
-      if (!sessionCurrent || item.seen || read.contains(item.id)) return;
+      if (!sessionCurrent || !visible(item) || item.seen || read.contains(item.id)) return;
       await CommunityActivity.read([item.id]);
       if (!sessionCurrent || sequence != request) return;
       setState(() {
