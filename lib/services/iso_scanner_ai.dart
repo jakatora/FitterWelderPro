@@ -410,8 +410,10 @@ class AiComponent {
     this.spoolId,
   });
 
-  /// Copy with a new type / valve type / confidence; everything else kept.
+  /// Copy selected fields while preserving ports and weld metadata.
   AiComponent copyWith({
+    String? sizeLarge,
+    String? sizeSmall,
     String? id,
     String? type,
     Object? valveType = _keepC,
@@ -434,8 +436,8 @@ class AiComponent {
         isField: isField,
         instrumentTag: instrumentTag,
         confidence: confidence ?? this.confidence,
-        sizeLarge: sizeLarge,
-        sizeSmall: sizeSmall,
+        sizeLarge: sizeLarge ?? this.sizeLarge,
+        sizeSmall: sizeSmall ?? this.sizeSmall,
         endType: endType,
         flangeType: flangeType,
         rating: rating,

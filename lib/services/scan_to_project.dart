@@ -559,15 +559,34 @@ class ScanStops {
   }
 }
 
+/// Pipe sizes adjacent to a two-port reducer. The order follows the
+/// drawing, not an assumed flow direction or the order of nominal sizes.
+class ScanReducerMismatch {
+  final String id;
+  final int large, small;
+  final ({String id, int? dn}) a, b;
+  const ScanReducerMismatch(this.id, this.large, this.small, this.a, this.b);
+
+  String get size => 'DN$large × DN$small';
+  String get pipes => 'DN${a.dn ?? "?"} / DN${b.dn ?? "?"}';
+  String message(bool pl) => pl
+      ? 'Redukcja $id ($size). Rury $pipes. Sprawdź oba końce na rysunku.'
+      : 'Reducer $id ($size). Pipes $pipes. Check both ends on the drawing.';
+}
+
 /// Competing sizes on the same uninterrupted run or in the line heading.
 class ScanDnConflict {
   final List<int> runs;
   final int? heading;
   final Map<int, List<String>> sources;
-  ScanDnConflict(Iterable<int> marks, {this.heading, this.sources = const {}})
+  final ScanReducerMismatch? reducer;
+  ScanDnConflict(Iterable<int> marks, {this.heading, this.sources = const {}, this.reducer})
       : runs = List.unmodifiable(marks);
 
-  List<int> get choices => [...runs, if (heading case final dn?) dn];
+  List<int> get choices => [
+    if (reducer case final r?) ...[r.large, if (r.small != r.large) r.small] else ...runs,
+    if (heading case final dn?) dn,
+  ];
   String get label => choices.map((d) => 'DN$d').join(' / ');
 }
 
@@ -1656,12 +1675,13 @@ ScanPlan planFromScan(
         code: ScanIssueCode.diameterConflict,
         blocking: true,
         segmentId: segmentId,
-        pl: heading == null
+        componentId: dnConflict.reducer?.id,
+        pl: dnConflict.reducer?.message(true) ?? (heading == null
             ? 'Różne średnice ($marks). Jeśli na rysunku jest redukcja, popraw typ elementu na końcu odcinka. W przeciwnym razie wybierz wspólne DN.'
-            : 'Numer linii: DN$heading. Odcinek: DN$run. Sprawdź rysunek i wybierz DN rury.',
-        en: heading == null
+            : 'Numer linii: DN$heading. Odcinek: DN$run. Sprawdź rysunek i wybierz DN rury.'),
+        en: dnConflict.reducer?.message(false) ?? (heading == null
             ? 'Different sizes ($marks). If the drawing shows a reducer, edit the fitting at the pipe end. Otherwise select the shared DN.'
-            : 'Line number: DN$heading. Run: DN$run. Check the drawing and select the pipe size.',
+            : 'Line number: DN$heading. Run: DN$run. Check the drawing and select the pipe size.'),
       ));
     } else if (!sizes.singleZone && dn == null) {
       gaps.add(ScanIssue(
@@ -1873,10 +1893,10 @@ ScanPlan planFromScan(
     warnings.add(ScanIssue(
       code: ScanIssueCode.takeoutAssumedLongRadius,
       blocking: false,
-      pl: 'Dla ${assumedLongRadius.length} kolan 90° przyjęto długi promień '
-          '(LR) — jeśli na budowie są SR, popraw take-out.',
-      en: 'Long radius (LR) assumed for ${assumedLongRadius.length} 90° '
-          'elbows — correct the take-out if the job uses SR.',
+      pl: 'Kolana 90° (${assumedLongRadius.length} szt.). Przyjęto długi promień (LR). '
+          'Dla krótkiego promienia (SR) popraw odjęcie.',
+      en: '90° elbows (${assumedLongRadius.length}). Long radius (LR) assumed. '
+          'For short radius (SR), adjust the take-out.',
     ));
   }
   if (socketWeldSeen && gap > 0) {
@@ -2469,6 +2489,7 @@ _Sizes _resolveSizes({
       }
     }
   }
+  if (links.isNotEmpty) out.singleZone = false;
   if (out.singleZone) {
     // One size everywhere: the project's — the fitter's own value wins over
     // the drawing, as for the header.
@@ -2519,34 +2540,24 @@ _Sizes _resolveSizes({
     }
     // Carry sizes through reducers until nothing changes.
     var changed = true;
-    final mismatched = <String>{};
     while (changed) {
       changed = false;
       for (final l in links) {
         final ra = find(l.a);
         final rb = find(l.b);
-        if (ra == rb || conflicted.contains(ra) || conflicted.contains(rb)) continue;
+        if (ra == rb || l.large == l.small ||
+            conflicted.contains(ra) || conflicted.contains(rb)) {
+          continue;
+        }
         for (final (from, to) in [(ra, rb), (rb, ra)]) {
           final known = zoneDn[from];
           if (known == null || zoneDn[to] != null) continue;
-          final c = components[l.node];
-          final what = c?.label ?? c?.type ?? l.node;
+          final what = l.node;
           if (known == l.large) {
             zoneDn[to] = l.small;
           } else if (known == l.small) {
             zoneDn[to] = l.large;
           } else {
-            if (mismatched.add(l.node)) {
-              warnings.add(ScanIssue(
-                code: ScanIssueCode.diameterConflict,
-                blocking: false,
-                componentId: l.node,
-                pl: 'Redukcja "$what" (DN${l.large}×${l.small}) nie pasuje do '
-                    'DN$known odcinka przy niej — sprawdź rysunek.',
-                en: 'Reducer "$what" (DN${l.large}×${l.small}) does not fit '
-                    'the DN$known run at it — check the drawing.',
-              ));
-            }
             continue;
           }
           zoneNote[to] = 'za redukcją "$what" DN${l.large}×${l.small}';
@@ -2554,9 +2565,31 @@ _Sizes _resolveSizes({
         }
       }
     }
+    // Propagation alone cannot validate a reducer when BOTH sizes were
+    // read, or after a manual edit. Check the unordered pair at the end.
+    final failures = <int, ScanReducerMismatch>{};
+    for (final l in links) {
+      final ra = find(l.a), rb = find(l.b);
+      final a = zoneDn[ra], b = zoneDn[rb];
+      if (a == null && b == null) continue;
+      if (l.large != l.small &&
+          ((a == l.large && b == l.small) || (a == l.small && b == l.large))) {
+        continue;
+      }
+      final failure = ScanReducerMismatch(l.node, l.large, l.small,
+          (id: segments[l.a].id, dn: a), (id: segments[l.b].id, dn: b));
+      // A pre-existing conflict on one side must remain actionable, but
+      // must not allow the other side through unchecked.
+      if (!conflicted.contains(ra)) failures.putIfAbsent(ra, () => failure);
+      if (!conflicted.contains(rb)) failures.putIfAbsent(rb, () => failure);
+    }
     for (var i = 0; i < n; i++) {
       final root = find(i);
       final id = segments[i].id;
+      if (failures[root] case final failure?) {
+        out.conflicts[id] = ScanDnConflict(
+            [if (zoneDn[root] case final dn?) dn], reducer: failure);
+      }
       if (out.conflicts.containsKey(id)) {
         out.dn[id] = null;
         continue;
@@ -3325,10 +3358,10 @@ ScanEndpoint _endpoint(
       code: ScanIssueCode.reducerChangesDiameter,
       blocking: false,
       componentId: componentId,
-      pl: 'Redukcja w trasie${large == null ? '' : ' (duży koniec DN$large)'} '
-          '— za nią zmienia się średnica; każdy odcinek ma swoją DN.',
-      en: 'Reducer in the route${large == null ? '' : ' (large end DN$large)'} '
-          '— the size changes past it; every run carries its own DN.',
+      pl: 'Redukcja $componentId${large == null ? '' : ' (większy koniec DN$large)'}. '
+          'Sprawdź DN po obu stronach.',
+      en: 'Reducer $componentId${large == null ? '' : ' (large end DN$large)'}. '
+          'Check the DN on both sides.',
     ));
   }
 

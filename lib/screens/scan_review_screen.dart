@@ -63,6 +63,8 @@ import '../widgets/scan_photo_comparison.dart';
 import '../widgets/number_field.dart';
 import '../widgets/project_identity_fields.dart';
 
+enum _ReducerAction { first, second, resize }
+
 // Shared by the review cards, correction dialogs and pickers.
 class _ReviewInk {
   _ReviewInk(BuildContext context) : theme = Theme.of(context);
@@ -222,6 +224,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   /// back here and the plan is rebuilt from it, so one code path (the
   /// planner) decides what a corrected drawing means.
   late AiScanResult _scan;
+  late AiScanResult _reviewedScan;
+  final _reducers = <String, ReducerSize>{};
+  final _reducerAnchors = <String, GlobalKey>{};
   late final _spoolIndex = ScanSpoolIndex(_scan.spools);
 
   late final TextEditingController _nameCtrl;
@@ -359,6 +364,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
 
   ScanCutEdits _cutInputs() => ScanCutEdits(
     automaticSize: _automaticSize,
+    reducers: _reducers,
     automaticMaterial: _automaticMaterial,
     identification: {
       for (final e in _identification.entries)
@@ -377,6 +383,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       e.value.text = edits.identification[e.key] ?? _initialIdentification[e.key]!;
     }
     _scan = edits.scan;
+    _reducers..clear()..addAll(edits.reducers);
     _automaticSize = edits.automaticSize && widget.initialDiameterMm == null &&
         widget.initialWallThicknessMm == null;
     _automaticMaterial = edits.automaticMaterial;
@@ -560,8 +567,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   /// Rebuilds the plan from the (possibly corrected) scan and re-applies the
   /// fitter's answers on top of it.
   void _recompute() {
+    _reviewedScan = withReducerSizes(_scan, _reducers);
     final base = planFromScan(
-      _scan,
+      _reviewedScan,
       diameterMm: _diameterMm,
       wallThicknessMm: _wallThicknessMm,
       gapMm: _gapMm ?? 0,
@@ -601,7 +609,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         (_view == _CutView.pending && !_segments.any(_needsReview))) {
       _view = _CutView.all;
     }
-    final rawWelds = buildWeldMap(_scan, _segments,
+    final rawWelds = buildWeldMap(_reviewedScan, _segments,
         spoolChoices: _weldSpool, sizeChoices: _weldSize,
         headerChoices: _weldHeader);
     _numbers = ScanWeldNumbers(rawWelds, _numberChoices);
@@ -611,8 +619,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     _weldHeader.removeWhere((key, _) => !sizes.contains(key));
     final checks = {for (final w in rawWelds) w.spoolReview?.key};
     _weldSpool.removeWhere((key, _) => !checks.contains(key));
-    _bom = compareBom(_scan, _segments);
-    _spools = buildSpools(_scan, _segments, _welds);
+    _bom = compareBom(_reviewedScan, _segments);
+    _spools = buildSpools(_reviewedScan, _segments, _welds);
   }
 
   PlannedSegment? _segmentById(String? id) {
@@ -748,6 +756,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           .toList(growable: false);
       if (source.isEmpty) return;
       final existingId = ref.isFrom ? source.first.fromId : source.first.toId;
+      if (!detachOutlet && existingId != null) _reducers.remove(existingId);
       for (final pipe in affected) {
         _refChoice.remove(pipe.sourceId);
         if (existingId != null) {
@@ -844,7 +853,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         journal = weldJournalEntries(
           welds: _welds,
           excluded: _numbers.excluded.map(_numberLabel).toList(),
-          scan: _scan,
+          scan: _reviewedScan,
           projectId: projectId,
           projectName: name,
           savedSegmentIds: savable.map((s) => s.sourceId).toSet(),
@@ -917,7 +926,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       );
       final rows = <Map<String, Object?>>[];
 
-      final fittings = scanFittingsFor(_scan, savable);
+      final fittings = scanFittingsFor(_reviewedScan, savable);
       for (var i = 0; i < savable.length; i++) {
         // One pure function builds the row, so what is saved here is exactly
         // what the segment builder reads back on "edit": each side's stop in
@@ -1836,6 +1845,92 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     );
   }
 
+  void _resizeReducer(String id, ReducerSize? size) {
+    _apply(() {
+      if (size == null) {
+        _reducers.remove(id);
+      } else {
+        _reducers[id] = size;
+      }
+      // A face-to-face measurement belongs to the old body.
+      for (final pipe in _segments) {
+        if (pipe.start.componentId != id && pipe.end.componentId != id) continue;
+        final key = ScanFitterInput.takeoutKey(id, pipe.sourceId);
+        _takeouts.remove(key);
+        _measuredSizes.remove(key);
+        _refChoice.remove(pipe.sourceId);
+      }
+    });
+    if (size == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.session.isCurrent || _tabs.index != 0) return;
+      final anchor = _reducerAnchors[id]?.currentContext;
+      if (anchor != null) Scrollable.ensureVisible(anchor, alignment: .08);
+    });
+  }
+
+  Future<void> _reviewReducer(ScanReducerMismatch r) async {
+    final first = _segments.singleWhere((s) => s.sourceId == r.a.id);
+    final second = _segments.singleWhere((s) => s.sourceId == r.b.id);
+    final a = r.a.dn, b = r.b.dn;
+    final ReducerSize? size = a == null || b == null || a == b
+        ? null : a > b ? (large: a, small: b) : (large: b, small: a);
+    final action = await showOwnerBoundDialog<_ReducerAction>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+        title: Text(_tr('Redukcja ${r.id}', 'Reducer ${r.id}')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(r.size, style: const TextStyle(fontWeight: FontWeight.w800)),
+            const SizedBox(height: 8),
+            Text(_tr('Porównaj oba końce z rysunkiem. Wybierz rurę, żeby poprawić DN.',
+                'Compare both ends with the drawing. Select a pipe to change its DN.')),
+            for (final (leg, pipe, choice) in [
+              (r.a, first, _ReducerAction.first),
+              (r.b, second, _ReducerAction.second),
+            ])
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: OutlinedButton.icon(
+                  key: ValueKey('scan-reducer-side-${pipe.sourceId}'),
+                  onPressed: () => Navigator.pop(ctx, choice),
+                  icon: const Icon(Icons.edit_outlined),
+                  label: Text('${_tr('Rura #${pipe.label}', 'Pipe #${pipe.label}')} · DN${leg.dn ?? "?"}'),
+                ),
+              ),
+            const Divider(height: 28),
+            if (size != null) ...[
+              Text(_tr('Jeśli obie rury są poprawne, potwierdź rozmiar redukcji z rysunku. Sprawdź ponownie jej odjęcia.',
+                  'If both pipes are correct, confirm the reducer size on the drawing. Recheck its deductions.')),
+              const SizedBox(height: 10),
+              FilledButton(
+                key: const ValueKey('scan-reducer-confirm'),
+                onPressed: () => Navigator.pop(ctx, _ReducerAction.resize),
+                child: Text('${_tr('Zmień redukcję na', 'Change reducer to')} DN${size.large} × DN${size.small}', textAlign: TextAlign.center),
+              ),
+            ] else
+              Text(_tr('Redukcja wymaga dwóch różnych DN. Jeśli to inny element, zmień jego typ na końcu odcinka.',
+                  'A reducer needs two different sizes. For a different fitting, change its type at the pipe end.')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx),
+              child: Text(_tr('Anuluj', 'Cancel'))),
+        ],
+      ),
+    );
+    if (!mounted || !widget.session.isCurrent || action == null) return;
+    if (action == _ReducerAction.resize) {
+      if (size != null) _resizeReducer(r.id, size);
+    } else {
+      await _editSize(action == _ReducerAction.first ? first : second);
+    }
+  }
+
   Future<void> _editSize(PlannedSegment seg) async {
     final zone = _plan.sizeZones[seg.sourceId];
     final group = [
@@ -1849,6 +1944,13 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     final marks = conflict?.choices ?? const <int>[];
     final labels = {for (final pipe in group) pipe.sourceId: '#${pipe.label}'};
     String markSource(int dn) {
+      final reducer = conflict?.reducer;
+      if (reducer != null) {
+        final other = group.any((pipe) => pipe.sourceId == reducer.a.id)
+            ? reducer.b.dn : reducer.a.dn;
+        if (other == dn) return _tr('DN drugiej rury', 'Other pipe size');
+        return _tr('Redukcja ${reducer.id}', 'Reducer ${reducer.id}');
+      }
       final ids = conflict?.sources[dn];
       if (ids == null) return _tr('Na odcinku', 'On the run');
       return ids.map((id) => labels[id] ?? id).join(', ');
@@ -1913,7 +2015,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                 ),
               for (final row in options)
                 ListTile(
-                  subtitle: conflict?.runs.contains(row.dn) == true
+                  subtitle: (conflict?.reducer == null
+                          ? conflict?.runs.contains(row.dn) == true
+                          : marks.contains(row.dn))
                       ? Text(markSource(row.dn))
                       : row.dn == conflict?.heading
                           ? Text(_tr('W numerze linii', 'In the line number'))
@@ -2283,7 +2387,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     // belong to the drawing as a whole.
     final warnings = <String>[
       ..._plan.warnings
-          .where((w) => w.segmentId == null)
+          .where((w) => w.segmentId == null &&
+              !(w.code == ScanIssueCode.reducerChangesDiameter &&
+                _segments.any((s) => s.dnConflict?.reducer?.id == w.componentId)))
           .map((w) => w.text(polish: !_isEnglish)),
       ..._scan.uncertainty,
     ];
@@ -2347,6 +2453,14 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
               ),
             ),
           if (!filtered && _gate.blocked.isNotEmpty) _blockedCutsCard(),
+          for (final e in _reducers.entries)
+            Align(key: _reducerAnchors.putIfAbsent(e.key, GlobalKey.new),
+                alignment: Alignment.centerLeft, child: TextButton.icon(
+              key: ValueKey('scan-reducer-reset-${e.key}'),
+              onPressed: () => _resizeReducer(e.key, null),
+              icon: const Icon(Icons.restore),
+              label: Text('${_tr('Cofnij zmianę redukcji', 'Undo reducer change')} ${e.key} · DN${e.value.large} × DN${e.value.small}'),
+            )),
           if (!excluded && warnings.isNotEmpty) _warningsCard(warnings),
           if (!filtered && glance.isNotEmpty)
             _issueCard(
@@ -2542,10 +2656,19 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   Widget _blockedCutsCard() {
     final lines = <String>[];
     final mixed = <int, PlannedSegment>{};
+    final reducers = <String, ScanReducerMismatch>{};
     for (final seg in _gate.blocked.take(3)) {
       final gaps = _gate.gapsFor(seg.sourceId);
       for (final g in gaps) {
         final zone = _plan.sizeZones[seg.sourceId];
+        final reducer = seg.dnConflict?.reducer;
+        if (g.code == ScanIssueCode.diameterConflict && reducer != null) {
+          if (!reducers.containsKey(reducer.id)) {
+            reducers[reducer.id] = reducer;
+            lines.add(g.text(polish: !_isEnglish));
+          }
+          continue;
+        }
         if (zone != null && g.code == ScanIssueCode.diameterConflict &&
             seg.dnConflict != null && seg.dnConflict!.heading == null) {
           if (mixed.containsKey(zone)) continue;
@@ -2573,6 +2696,13 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       ],
       textColor: _ReviewInk(context).red,
       actions: [
+        for (final r in reducers.values)
+          OutlinedButton.icon(
+            key: ValueKey('scan-reducer-review-${r.id}'),
+            onPressed: () => _reviewReducer(r),
+            icon: const Icon(Icons.compare_arrows),
+            label: Text(_tr('Sprawdź redukcję ${r.id}', 'Check reducer ${r.id}')),
+          ),
         for (final seg in mixed.values)
           OutlinedButton.icon(
             key: ValueKey('scan-zone-size-${seg.sourceId}'),
@@ -3040,7 +3170,10 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       {required bool sizeMissing, required bool wallMissing}) {
     final conflict = seg.dnConflict;
     final bad = sizeMissing || wallMissing || conflict != null;
-    final text = conflict != null
+    final reducer = conflict?.reducer;
+    final text = reducer != null
+        ? '${_tr('Sprawdź redukcję ${reducer.id}', 'Check reducer ${reducer.id}')} · DN${conflict!.runs.singleOrNull ?? "?"}'
+        : conflict != null
         ? '${_tr('Wybierz DN', 'Select size')} · ${conflict.label}'
         : seg.dn == null
         ? (sizeMissing
@@ -3061,7 +3194,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           ].join(' · ');
     return InkWell(
       key: ValueKey('scan-size-${seg.sourceId}'),
-      onTap: () => _editSize(seg),
+      onTap: () => reducer == null ? _editSize(seg) : _reviewReducer(reducer),
       borderRadius: BorderRadius.circular(6),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
@@ -3154,6 +3287,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
 
   String _endpointLabel(ScanEndpoint e) {
     if (e.componentId == null) return _tr('otwarty koniec', 'open end');
+    if (_reducers[e.componentId] case final size?) {
+      return '${_tr("Redukcja", "Reducer")} ${e.componentId} · DN${size.large} × DN${size.small}';
+    }
     final raw = e.label?.trim();
     final role = switch (e.role) {
       PortRole.run => _tr(' (przelot)', ' (run)'),

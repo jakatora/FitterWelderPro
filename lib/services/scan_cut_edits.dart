@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/widgets.dart' show StringCharacters;
+import '../data/pipe_schedules.dart';
 import 'iso_scanner_ai.dart';
 import 'prefab_engine.dart' show SideStop;
 import 'scan_to_project.dart';
@@ -35,6 +36,20 @@ AiComponent correctedScanFitting(
       spoolId: keep?.spoolId,
     );
 
+/// Keep the original reading reversible, including inch labels and end types.
+typedef ReducerSize = ({int large, int small});
+
+AiScanResult withReducerSizes(AiScanResult scan, Map<String, ReducerSize> sizes) {
+  if (sizes.isEmpty) return scan;
+  return scan.copyWith(components: [
+    for (final c in scan.components)
+      if (sizes[c.id] case final size? when scanToolName(c) == 'reducer')
+        c.copyWith(sizeLarge: 'DN${size.large}', sizeSmall: 'DN${size.small}')
+      else
+        c,
+  ]);
+}
+
 /// Inputs only. The cut length, review gate, totals and journal are rebuilt
 /// from the original reading. The original photograph and response stay intact.
 class ScanCutEdits {
@@ -54,6 +69,7 @@ class ScanCutEdits {
   /// follow a later archive rename or the original title block.
   final Map<String, String> identification;
   final Map<String, int> dn;
+  final Map<String, ReducerSize> reducers;
   final Map<String, double> thickness, takeouts;
   final Map<String, String> measuredSizes;
   final Map<String, String> spools, weldSpools, weldSizes, headers;
@@ -70,6 +86,7 @@ class ScanCutEdits {
     required this.material,
     this.identification = const {},
     required this.dn,
+    this.reducers = const {},
     required this.thickness,
     required this.takeouts,
     required this.measuredSizes,
@@ -103,6 +120,9 @@ class ScanCutEdits {
           if (!unchanged.contains(c)) c.id: [c.type, c.valveType],
       },
       'dn': dn,
+      if (reducers.isNotEmpty) 'reducers': {
+        for (final e in reducers.entries) e.key: [e.value.large, e.value.small],
+      },
       't': thickness,
       'takeouts': takeouts,
       'measuredSizes': measuredSizes,
@@ -157,6 +177,20 @@ class ScanCutEdits {
         else
           invalid(),
     ];
+    final reducers = <String, ReducerSize>{};
+    if (m.containsKey('reducers')) {
+      final known = kPipeWalls.map((r) => r.dn).toSet();
+      for (final e in field('reducers').entries) {
+        final c = components.where((c) => c.id == e.key).singleOrNull;
+        if (c == null || scanToolName(c) != 'reducer') invalid();
+        if (e.value case [int large, int small]
+            when large > small && known.contains(large) && known.contains(small)) {
+          reducers[e.key] = (large: large, small: small);
+        } else {
+          invalid();
+        }
+      }
+    }
     final ids = components.map((c) => c.id).toSet();
     final seen = <String>{};
     AiSegment apply(AiSegment s) {
@@ -183,6 +217,7 @@ class ScanCutEdits {
     return ScanCutEdits(
         scan: original.copyWith(segments: segments, components: components),
         identification: identification,
+        reducers: reducers,
         usesScopedPipeDefaults: m['pipeBasis'] == 1,
         automaticSize: m['pipeBasis'] == 1 && m['automaticSize'] == true,
         automaticMaterial: m['pipeBasis'] == 1 && m['automaticMaterial'] == true,
