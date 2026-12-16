@@ -468,6 +468,8 @@ class _PhotoSearchState extends State<_PhotoSearch> {
                               maxLines: 2, overflow: TextOverflow.ellipsis),
                           subtitle: Text(
                             [
+                              if (!arrows)
+                                if (info?.lineContext(hit.title, pl) case final line?) line,
                               if (description != null &&
                                   description != hit.title)
                                 description,

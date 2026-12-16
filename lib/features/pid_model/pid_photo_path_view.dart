@@ -476,6 +476,8 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
     final list = active != null ? _pointActions(active) : SingleChildScrollView(padding:const EdgeInsets.fromLTRB(16,16,16,20),
         child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Text(title,style:Theme.of(context).textTheme.titleLarge),
+      if (info.tag.trim().isNotEmpty)
+        if (info.lineContext(info.tag, pl) case final line?) Text(line),
       if (info.pipeFluidCode.isNotEmpty)
         Text('${tr('Kod medium', 'Fluid code')} · ${info.pipeFluidCode} (${info.fluidSource(pl)})'),
       if (conflict && !model)

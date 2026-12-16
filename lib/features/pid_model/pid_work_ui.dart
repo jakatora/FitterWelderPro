@@ -45,6 +45,8 @@ String _workTitle(PhotoMark mark, bool pl) {
     else if (!info.routeConflict && info.route.isNotEmpty)
       info.routeLabel(pl),
     if (_searchableDn(info).isNotEmpty) 'DN\u00a0${_searchableDn(info)}',
+    if (info.tag.trim().isNotEmpty)
+      if (info.lineContext(info.tag, pl) case final line?) '· $line',
   ].join(' ');
 }
 

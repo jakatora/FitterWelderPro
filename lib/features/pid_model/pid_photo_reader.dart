@@ -32,6 +32,13 @@ PhotoMark? markAt(
 bool _isLine(PipeTrace part) =>
     part.info.kind == PidKind.pipe || part.info.kind == PidKind.instrumentLine;
 
+Rect _includeArrow(Rect area, PipeTrace? line) {
+  final arrow = line?.info.flowMark;
+  if (line == null || arrow == null || !arrow.visible) return area;
+  return area.expandToInclude(arrow.sourceArea(
+      Offset(line.x1, line.y1), Offset(line.x2, line.y2)));
+}
+
 Map<String, Set<Rect>> _labelPositions(List<PidNote> notes) {
   final positions = <String, Set<Rect>>{};
   for (final n in notes) {
@@ -238,7 +245,17 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
       await editWork(selected.anchor, selected.label);
       return;
     }
-    frameRegion(_workRegion(mark));
+    final region = _workRegion(mark);
+    final area = _includeArrow(region, mark.part);
+    if (area != region && area.longestSide <= region.longestSide * 6) {
+      // A job is anchored at the label, but the flow arrow can be at
+      // the opposite end of the pipe. Keep both in the same viewport.
+      frameRegion(area,
+          marginFactor:
+              math.max(1.22, 2.5 * region.longestSide / area.longestSide));
+    } else {
+      frameRegion(region);
+    }
     setState(() {
       pinned=mark;
       selection=null;
@@ -377,13 +394,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
       // Keep adjacent occurrences in a stable frame when paging. A distant
       // occurrence must never shrink this one to a dot on a large sheet.
       final tag = hit.mark.note!.text.trim().toUpperCase();
-      Rect withArrow(_PhotoHit item) {
-        final line = item.mark.part;
-        final arrow = line?.info.flowMark;
-        if (line == null || arrow == null || !arrow.visible) return item.region;
-        return item.region.expandToInclude(arrow.sourceArea(
-            Offset(line.x1, line.y1), Offset(line.x2, line.y2)));
-      }
+      Rect withArrow(_PhotoHit item) => _includeArrow(item.region, item.mark.part);
 
       final limit = hit.region.longestSide * 6;
       var area = withArrow(hit);
@@ -663,6 +674,19 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
             for (final note in widget.notes)
               _viewRect(note.box.scaleOnSheet(rect.topLeft, scale),
                   sourceSize, widget.turns),
+          // A neighbouring pipe can carry a separate printed line number
+          // even if OCR found only the two identical tags.
+          if (arrowAreas.length > 1 && p != null && p.info.tag.isNotEmpty)
+            for (final other in widget.parts)
+              if (other != p && _isLine(other) &&
+                  other.info.tag.toUpperCase() == p.info.tag.toUpperCase() &&
+                  (other.x1 == other.x2 || other.y1 == other.y2))
+                _viewRect(
+                  Rect.fromPoints(Offset(other.x1, other.y1),
+                          Offset(other.x2, other.y2))
+                      .inflate(2)
+                      .scaleOnSheet(rect.topLeft, scale),
+                  sourceSize, widget.turns),
         ];
         final highlight = n?.box ??
             info?.evidence ??
@@ -923,7 +947,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                             key: const ValueKey('pid-repeated-label')),
                       if (p != null && _isLine(p)) ...[
                         if (p.info.route.isNotEmpty && !p.info.routeConflict)
-                          Text('${tr('Linia', 'Line')} · ${p.info.route}'),
+                          Text('${tr('Linia', 'Line')} · ${p.info.routeLabel(pl)}'),
                         if (p.info.dn.isNotEmpty && p.info.dnOrigin != 'conflict')
                           Text('DN ${p.info.dn}'),
                         if (p.info.pipeFluidCode.isNotEmpty)

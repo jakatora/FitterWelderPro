@@ -446,6 +446,20 @@ class PidInfo {
                               'Instrument',
                               'EVRB assembly'
                             ])[kind.index]);
+  // Two neighbouring pipes can share a tag, medium and DN. A local
+  // identifier is not the number printed on the drawing.
+  String? lineContext(String title, bool pl) {
+    if (routeConflict || localRoute ||
+        (kind != PidKind.pipe && kind != PidKind.instrumentLine)) {
+      return null;
+    }
+    final number = route.trim();
+    if (number.isEmpty || number.toUpperCase() == title.trim().toUpperCase()) {
+      return null;
+    }
+    return pl ? 'Linia $number' : 'Line $number';
+  }
+
   String routeLabel(bool pl) => localRoute && route.isNotEmpty ? (pl ? 'nr w aplikacji $route' : 'app ID $route') : route;
   String label(bool pl) => [noun(pl), tag.isNotEmpty ? tag : routeLabel(pl), if (dn.isNotEmpty) 'DN $dn']
       .where((s) => s.isNotEmpty)
