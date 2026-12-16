@@ -153,18 +153,20 @@ void main() {
         'Prowadzenie grani / Root backing',
         'Przenoszenie metalu / Metal transfer',
         'Wyrób / Product form',
+        'OD rury głównej / Header OD (mm)',
       ]);
     });
 
-    test('v28: grań, przenoszenie i wyrób to trzy ostatnie kolumny', () {
+    test('v41 adds header OD after the original v28 columns', () {
       final h = weldJournalCsvHeaders;
-      expect(h.sublist(h.length - 3), [
+      expect(h.last, 'OD rury głównej / Header OD (mm)');
+      expect(h.sublist(h.length - 4, h.length - 1), [
         'Prowadzenie grani / Root backing',
         'Przenoszenie metalu / Metal transfer',
         'Wyrób / Product form',
       ]);
       // Kolumna sprzed v28 (ostatnia z v25) stoi tam, gdzie stała.
-      expect(h.indexOf('Uwagi QC / QC remarks'), h.length - 4);
+      expect(h.indexOf('Uwagi QC / QC remarks'), h.length - 5);
     });
 
     test('v28: wartości czytelne — kody ISO 9606-1 jak w edytorze', () {
@@ -214,7 +216,7 @@ void main() {
     test('v28: nie podano (NULL w bazie) → puste komórki', () {
       final cells = _rows(buildWeldJournalCsv([_rec()]))[1].split(';');
       expect(cells.length, weldJournalCsvHeaders.length);
-      expect(cells.sublist(cells.length - 3), ['', '', '']);
+      expect(cells.sublist(cells.length - 4, cells.length - 1), ['', '', '']);
     });
 
     test('v28: pola z WeldEntry trafiają do rekordu eksportu', () {
@@ -240,7 +242,7 @@ void main() {
         'product_form': 'T',
       })));
       final cells = _rows(buildWeldJournalCsv([filled]))[1].split(';');
-      expect(cells.sublist(cells.length - 3),
+      expect(cells.sublist(cells.length - 4, cells.length - 1),
           ['ss gb', 'zwarciowe / dip', 'rura (T) / pipe (T)']);
       // Wcześniejsze kolumny bez zmian: nr spoiny pierwszy, status na miejscu.
       expect(cells.first, 'W-010');

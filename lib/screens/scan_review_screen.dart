@@ -185,6 +185,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   final Map<String, String> _segSpool = {};
   final Map<String, String> _weldSpool = {};
   final Map<String, String> _weldSize = {};
+  final Map<String, String> _weldHeader = {};
   final Map<String, double> _segWall = {};
   final Map<String, double> _takeouts = {};
 
@@ -323,11 +324,13 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       _view = _CutView.all;
     }
     final rawWelds = buildWeldMap(_scan, _segments,
-        spoolChoices: _weldSpool, sizeChoices: _weldSize);
+        spoolChoices: _weldSpool, sizeChoices: _weldSize,
+        headerChoices: _weldHeader);
     _numbers = ScanWeldNumbers(rawWelds, _numberChoices);
     _numberChoices = _numbers.choices;
     final sizes = {for (final w in rawWelds) w.sizeReviewKey};
     _weldSize.removeWhere((key, _) => !sizes.contains(key));
+    _weldHeader.removeWhere((key, _) => !sizes.contains(key));
     final checks = {for (final w in rawWelds) w.spoolReview?.key};
     _weldSpool.removeWhere((key, _) => !checks.contains(key));
     _bom = compareBom(_scan, _segments);
@@ -734,7 +737,11 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           if (entry.spool.isNotEmpty &&
               !(reviewed[entry.weldNo]?.contains(' · ${entry.spool}/') ?? false))
             entry.spool,
-          if (chosenSizes[entry.weldNo] case final pipe?) _sizeLabel(pipe),
+          if (chosenSizes[entry.weldNo] case final pipe?)
+            entry.headerOd.isEmpty ? _sizeLabel(pipe)
+                : "${_tr('Króciec ${pipe.label}', 'Branch ${pipe.label}')} · ${_sizeLabel(pipe)}",
+          if (entry.headerOd.isNotEmpty)
+            _tr('Rura główna Ø ${entry.headerOd} mm', 'Header Ø ${entry.headerOd} mm'),
         ].join(' · '),
     ];
     Widget notice(String reason, List<String> numbers) => Padding(
@@ -983,27 +990,73 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           _tr('Brak wymiarów', 'Dimensions missing'),
       ].join(' · ');
 
+  String _pairSize(PlannedSegment pipe) =>
+      _sizeLabel(pipe)
+          .replaceAll(' mm', '\u00a0mm')
+          .replaceAll('Ø ', 'Ø\u00a0')
+          .replaceAll('t ', 't\u00a0');
+
+  List<PlannedSegment> _sizeOptions(PlannedWeld weld, {PlannedSegment? branch}) {
+    final pipes = weld.segmentIds.map(_segmentById).whereType<PlannedSegment>().toList();
+    if (!weld.isBranch) return pipes;
+    return [
+      for (final pipe in pipes)
+        if (branch == null
+            ? pipes.any((main) => validBranchPair(pipe, main))
+            : validBranchPair(branch, pipe)) pipe,
+    ];
+  }
+
   Future<void> _editWeldSize(PlannedWeld weld) async {
     final key = weld.sizeReviewKey!;
-    final pipes = weld.segmentIds.map(_segmentById).whereType<PlannedSegment>();
-    final result = await _chooseJournalOrPipeValue(
-      title: _tr(
-          'Wymiary spoiny ${weld.number}', 'Weld dimensions ${weld.number}'),
-      instruction: _tr(
-          'Wskaż rurę przy spoinie. Sprawdź średnicę (Ø) i ściankę (t). Wybór dotyczy tylko dziennika.',
-          'Select the pipe at the weld. Check diameter (Ø) and wall (t). Only the journal entry will change.'),
-      selected: weld.sizeSegmentId,
-      dimensions: {for (final s in pipes) s.sourceId: _sizeLabel(s)},
-      choices: {
+    Future<String?> choose(String title, String instruction,
+        List<PlannedSegment> pipes, String? selected, {bool next = false}) {
+      final dimensions = {
         for (final s in pipes)
-          s.sourceId: [
-            _tr('Odcinek ${s.label}', 'Run ${s.label}'),
-            if (s.cutMm != null) 'CUT ${_fmt(s.cutMm)} mm',
-          ].join(' · '),
-      },
+          s.sourceId: weld.isBranch ? _pairSize(s) : _sizeLabel(s),
+      };
+      return _chooseJournalOrPipeValue(
+        title: title,
+        instruction: instruction,
+        selected: dimensions.containsKey(selected) ? selected : null,
+        next: next,
+        dimensions: dimensions,
+        choices: {
+          for (final s in pipes)
+            s.sourceId: [
+              _tr('Odcinek ${s.label}', 'Run ${s.label}'),
+              if (s.cutMm != null) 'CUT ${_fmt(s.cutMm)} mm',
+            ].join(' · '),
+        },
+      );
+    }
+    final result = await choose(
+      weld.isBranch ? _tr('1/2 · Króciec', '1/2 · Branch') :
+          _tr('Wymiary spoiny ${weld.number}', 'Weld dimensions ${weld.number}'),
+      weld.isBranch ? _tr('${weld.number} · Wskaż odgałęzienie na rysunku.',
+          '${weld.number} · Choose the branch shown on the drawing.') :
+          _tr('Wskaż rurę przy spoinie. Sprawdź średnicę (Ø) i ściankę (t). Wybór dotyczy tylko dziennika.',
+          'Select the pipe at the weld. Check diameter (Ø) and wall (t). Only the journal entry will change.'),
+      _sizeOptions(weld), weld.sizeSegmentId, next: weld.isBranch,
     );
     if (result == null || !mounted || !widget.session.isCurrent) return;
-    _apply(() => _weldSize[key] = result);
+    String? main;
+    if (weld.isBranch) {
+      final branch = _segmentById(result)!;
+      final label = '${branch.label} · ${_pairSize(branch)}';
+      main = await choose(
+        _tr('2/2 · Rura główna', '2/2 · Header'),
+        _tr('Króciec $label\nWskaż rurę, do której dochodzi króciec.',
+            'Branch $label\nSelect the pipe the branch joins.'),
+        _sizeOptions(weld, branch: branch),
+        result == weld.sizeSegmentId ? weld.headerSegmentId : null,
+      );
+      if (main == null || !mounted || !widget.session.isCurrent) return;
+    }
+    _apply(() {
+      _weldSize[key] = result;
+      if (main != null) _weldHeader[key] = main;
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !widget.session.isCurrent || _tabs.index != 1) return;
       final card = _weldAnchors[key]?.currentContext;
@@ -1016,6 +1069,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     required String instruction,
     required Map<String, String> choices,
     Map<String, String>? dimensions,
+    bool next = false,
     required String? selected,
   }) async {
     final path = widget.imagePath;
@@ -1065,7 +1119,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                   : const Key('scan-apply-size'),
               onPressed:
                   selected == null ? null : () => Navigator.pop(ctx, selected),
-              child: Text(_tr('Potwierdź', 'Confirm')),
+              child: Text(next ? _tr('Dalej', 'Next') : _tr('Potwierdź', 'Confirm')),
             ),
           ];
           if (path != null) {
@@ -2521,6 +2575,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
 
   Widget _weldCard(PlannedWeld w) {
     final selected = _segmentById(w.sizeSegmentId);
+    final header = _segmentById(w.headerSegmentId);
+    final missingPair = w.isBranch && w.needsSizeCheck && _sizeOptions(w).isEmpty;
     final runs = selected?.label ??
         w.segmentIds.map((id) => _segmentById(id)?.label ?? id).join(', ');
     final loc = switch (w.location) {
@@ -2569,28 +2625,49 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           const SizedBox(height: 4),
           Text(
             [
-              if (w.dn != null) 'DN${w.dn}',
-              if (w.odMm != null)
+              if (header == null && w.dn != null) 'DN${w.dn}',
+              if (header == null && w.odMm != null)
                 'OD ${_fmt(w.odMm)}${w.wallMm == null ? '' : ' × ${_fmt(w.wallMm)}'}',
               if (_plan.project.materialText != null)
                 _plan.project.materialText!,
-              if (runs.isNotEmpty) _tr('odcinek $runs', 'run $runs'),
+              if (header == null && runs.isNotEmpty) _tr('odcinek $runs', 'run $runs'),
               if (w.spoolId != null) 'spool ${_spoolName(w.spoolId!)}',
               if (w.nde != null) 'NDE ${w.nde}',
               if (w.pwht == true) 'PWHT',
             ].join(' · '),
             style: TextStyle(fontSize: 12, color: _ReviewInk(context).muted),
           ),
-          if (w.sizeReviewKey != null) ...[
+          if (header != null && selected != null)
+            for (final (label, pipe) in [
+              (_tr('Króciec', 'Branch'), selected),
+              (_tr('Rura główna', 'Header'), header),
+            ])
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text.rich(TextSpan(children: [
+                  TextSpan(text: '$label · ', style: const TextStyle(fontWeight: FontWeight.w700)),
+                  TextSpan(text: _tr('odcinek ${pipe.label}', 'run ${pipe.label}')),
+                  TextSpan(text: '\n${_pairSize(pipe)}'),
+                ])),
+              ),
+          if (missingPair)
+            Text(_tr('Brak dwóch pasujących rur. Sprawdź DN i ścianki w Cięciach. Spoina nie trafi do dziennika.',
+                'No matching pipe pair. Check DN and walls in Cuts. This weld will be skipped.'),
+                style: TextStyle(color: _ReviewInk(context).amber))
+          else if (w.sizeReviewKey != null) ...[
             const SizedBox(height: 8),
-            if (w.needsSizeCheck)
+            if (w.needsSizeCheck && !w.isBranch)
               Text(_tr('Rury mają różne wymiary.', 'The pipes have different dimensions.'),
                   style: TextStyle(color: _ReviewInk(context).amber)),
             OutlinedButton.icon(
               key: ValueKey('scan-weld-size-${w.number}'),
               onPressed: () => _editWeldSize(w),
               icon: const Icon(Icons.straighten, size: 18),
-              label: Text(w.needsSizeCheck
+              label: Text(w.isBranch
+                  ? w.needsSizeCheck
+                      ? _tr('Wskaż króciec i rurę główną', 'Select branch and header')
+                      : _tr('Zmień parę rur', 'Change pipe pair')
+                  : w.needsSizeCheck
                   ? _tr('Wybierz wymiary rury', 'Choose pipe dimensions')
                   : _tr('Zmień wybór rury', 'Change pipe selection')),
             ),
@@ -2732,7 +2809,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           ),
         for (final group in _numbers.groups) _numberButton(group, spools: true),
         for (final w in _welds) ...[
-          if (w.needsSizeCheck)
+          if (w.needsSizeCheck && _sizeOptions(w).isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: OutlinedButton.icon(

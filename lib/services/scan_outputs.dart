@@ -216,6 +216,9 @@ class PlannedWeld {
   /// Spool ownership alone cannot locate a weld on a reducer.
   final String? sizeReviewKey;
   final String? sizeSegmentId;
+  final String? headerSegmentId;
+  final double? headerOdMm;
+  bool get isBranch => jointType.trim().toUpperCase() == WeldJointType.branch;
   bool get needsSizeCheck => sizeReviewKey != null && sizeSegmentId == null;
   bool get needsReview => needsSpoolCheck || needsSizeCheck;
   final int? dn;
@@ -242,6 +245,8 @@ class PlannedWeld {
     this.spoolReview,
     this.sizeReviewKey,
     this.sizeSegmentId,
+    this.headerSegmentId,
+    this.headerOdMm,
     this.dn,
     this.odMm,
     this.wallMm,
@@ -264,6 +269,8 @@ class PlannedWeld {
         spoolReview: spoolReview,
         sizeReviewKey: sizeReviewKey,
         sizeSegmentId: sizeSegmentId,
+        headerSegmentId: headerSegmentId,
+        headerOdMm: headerOdMm,
         dn: dn,
         odMm: odMm,
         wallMm: wallMm,
@@ -281,11 +288,25 @@ const Set<String> _notJoined = {
   'flowArrow', 'text',
 };
 
+/// Only offer a complete pair. Equal nominal sizes still need distinct pipes.
+bool validBranchPair(PlannedSegment branch, PlannedSegment header) {
+  bool measured(PlannedSegment pipe) =>
+      pipe.sourceId.trim().isNotEmpty &&
+      (pipe.diameterMm?.isFinite ?? false) &&
+      (pipe.wallThicknessMm?.isFinite ?? false) &&
+      pipe.wallThicknessMm! > 0 &&
+      pipe.diameterMm! > 2 * pipe.wallThicknessMm!;
+  return branch.sourceId != header.sourceId &&
+      measured(branch) && measured(header) &&
+      header.diameterMm! >= branch.diameterMm!;
+}
+
 /// The weld map of a scan: the welds marked on the drawing, or — when the
 /// drawing marks none — one weld at every pipe end joined to a fitting.
 List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
     {Map<String, String> spoolChoices = const {},
-    Map<String, String> sizeChoices = const {}}) {
+    Map<String, String> sizeChoices = const {},
+    Map<String, String> headerChoices = const {}}) {
   final marked = <PlannedWeld>[];
   final spoolIndex = ScanSpoolIndex(scan.spools);
   final byPart = <String, PlannedSegment>{};
@@ -323,14 +344,23 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
     };
     String? sizeKey;
     PlannedSegment? seg = segs.firstOrNull;
-    if (sizes.length > 1) {
+    final branch = jointType?.trim().toUpperCase() == WeldJointType.branch;
+    PlannedSegment? header;
+    if (sizes.length > 1 || branch) {
       sizeKey = jsonEncode([
-        marked.length, number, componentId, spool,
+        marked.length, number, componentId, spool, jointType,
         for (final s in segs)
           [s.sourceId, s.spoolId, s.dn, s.diameterMm, s.wallThicknessMm],
       ]);
       final choice = sizeChoices[sizeKey];
       seg = segs.where((s) => s.sourceId == choice).singleOrNull;
+      if (branch) {
+        final main = headerChoices[sizeKey];
+        header = segs.where((s) => s.sourceId == main).singleOrNull;
+        if (header == null || seg == null || !validBranchPair(seg, header)) {
+          seg = header = null;
+        }
+      }
     }
     final pipes = segs.map((s) => s.spoolId).whereType<String>().toSet();
     // Some readers return a printed label instead of its internal spool id.
@@ -357,13 +387,15 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
       number: number?.trim() ?? '',
       source: WeldSource.drawing,
       location: location,
-      jointType: jointType ?? '',
+      jointType: branch ? WeldJointType.branch : jointType ?? '',
       segmentIds: [for (final s in segs) s.sourceId],
       componentId: componentId,
       spoolId: assigned,
       spoolReview: review,
       sizeReviewKey: sizeKey,
       sizeSegmentId: sizeKey == null ? null : seg?.sourceId,
+      headerSegmentId: header?.sourceId,
+      headerOdMm: header?.diameterMm,
       dn: seg?.dn,
       odMm: seg?.diameterMm,
       wallMm: seg?.wallThicknessMm,
@@ -392,6 +424,15 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
     // Never use the first pipe as a substitute for an unresolved endpoint.
     if (incomplete) {
       segs.clear();
+    } else if (comp != null &&
+        w.jointType?.trim().toUpperCase() == WeldJointType.branch) {
+      final fitting = comp;
+      for (final pipe in segments) {
+        if ((pipe.start.componentId == fitting || pipe.end.componentId == fitting ||
+            _mergedAt(pipe, scan, fitting)) && !segs.contains(pipe)) {
+          segs.add(pipe);
+        }
+      }
     } else if (segs.isEmpty && comp != null && w.betweenIds.length == 1) {
       final adjacent = touching(comp);
       if (adjacent.length == 1) segs.add(adjacent.single);
@@ -484,18 +525,23 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
   for (final c in components.values) {
     if (!isOletComponent(c)) continue;
     final header = segments.where((s) => _mergedAt(s, scan, c.id));
-    final h = header.isEmpty ? null : header.first;
+    final h = header.singleOrNull;
+    final outlet = touching(c.id).singleOrNull;
+    final linked = h != null && outlet != null && validBranchPair(outlet, h);
     derived.add(PlannedWeld(
       number: '',
       source: WeldSource.derived,
       location: h == null ? null : 'shop',
       jointType: WeldJointType.branch,
-      segmentIds: h == null ? const [] : [h.sourceId],
+      segmentIds: linked ? [outlet.sourceId, h.sourceId] : const [],
       componentId: c.id,
       spoolId: h?.spoolId ?? c.spoolId,
-      dn: h?.dn,
-      odMm: h?.diameterMm,
-      wallMm: h?.wallThicknessMm,
+      sizeSegmentId: linked ? outlet.sourceId : null,
+      headerSegmentId: linked ? h.sourceId : null,
+      headerOdMm: linked ? h.diameterMm : null,
+      dn: linked ? outlet.dn : null,
+      odMm: linked ? outlet.diameterMm : null,
+      wallMm: linked ? outlet.wallThicknessMm : null,
     ));
   }
   return _numberMissing(derived);
@@ -1032,7 +1078,10 @@ WeldJournalImport weldJournalEntries({
       repeated.add(w.number);
       continue;
     }
-    if (w.segmentIds.isEmpty || !w.segmentIds.every(savedSegmentIds.contains)) {
+    final requiredIds = w.headerSegmentId == null
+        ? w.segmentIds
+        : [w.sizeSegmentId!, w.headerSegmentId!];
+    if (requiredIds.isEmpty || !requiredIds.every(savedSegmentIds.contains)) {
       unlinked.add(w.number);
       continue;
     }
@@ -1067,6 +1116,7 @@ WeldJournalImport weldJournalEntries({
       position: position,
       material: tb.material?.trim() ?? '',
       od: _fmtMm(w.odMm),
+      headerOd: _fmtMm(w.headerOdMm),
       t: _fmtMm(w.wallMm),
       // A joint type (BW, SW...) says nothing about mechanization. Do not
       // let the manual-entry form default appear as a fact on a scan PDF.

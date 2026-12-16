@@ -353,7 +353,7 @@ QuoteImportPlan planQuoteImport(
     // pozycji, której wycena nie policzy.
     final probe = _joint(
         id: '', kind: kind, od: od, wall: wall, throat: throat, header: header);
-    if (!probe.isValid) {
+    if (!probe.isValid || (header > 0 && header < od)) {
       skipped.add(ImportSkipped(w, ImportSkipReason.badSize));
       continue;
     }
@@ -455,12 +455,14 @@ double? parseJournalDimensionMm(String raw) {
   return _positive(parseDecimal(t));
 }
 
-/// Spoina dziennika jako [ImportWeld]. Dziennik ma jedno OD — dla BR to OD
-/// odgałęzienia; rura główna nieznana (do uzupełnienia w pozycji).
+/// BR stores branch OD and wall separately from header OD since v41.
+/// Legacy rows with no header keep the existing manual review warning.
 ImportWeld importWeldFromJournal(WeldEntry e) => ImportWeld(
       ref: e.weldNo,
       jointType: e.jointType,
       odMm: parseJournalDimensionMm(e.od),
+      headerOdMm: e.jointType == WeldJointType.branch
+          ? parseJournalDimensionMm(e.headerOd) : null,
       wallMm: parseJournalDimensionMm(e.t),
       position: e.position,
       location: switch (e.shopField.trim().toUpperCase()) {

@@ -166,6 +166,7 @@ const Map<String, List<String>> _expectedSchema = <String, List<String>>{
     'pipe_name',
     'material',
     'od',
+    'header_od',
     't',
     'method',
     'welder',
@@ -895,6 +896,7 @@ Future<void> _buildV27(Database db) async {
   const integer = {'pwht_required', 'deleted_at'};
   final columns = _expectedSchema['weld_journal']!
       .where((c) => c != 'id')
+      .where((c) => c != 'header_od')
       .where((c) => !AppDatabase.kWeldJournalV28Columns.containsKey(c))
       .map((c) => '  $c ${integer.contains(c) ? 'INTEGER' : 'TEXT'}')
       .join(',\n');

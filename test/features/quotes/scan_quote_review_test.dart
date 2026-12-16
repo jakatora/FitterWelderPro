@@ -323,6 +323,37 @@ void main() {
     await t.pump(const Duration(seconds: 5));
   });
 
+  testWidgets('a changed header alone forces a new preview before pricing BR',
+      (t) async {
+    await t.runAsync(() async {
+      await seedQuoteScan();
+      final db = await AppDatabase.get();
+      await db.update('weld_journal', {'joint_type': 'BR', 'header_od': '114.3'},
+          where: 'project_id = ?', whereArgs: ['cut']);
+    });
+    await _openEditor(t, _quote(QuoteSite.shop));
+    await pressQuote(t, 'import-joints');
+    await pressQuote(t, 'import-source-scan');
+    await pressQuote(t, 'import-linked-cut');
+    await t.runAsync(() async {
+      final db = await AppDatabase.get();
+      await db.update('weld_journal', {'header_od': '168.3'},
+          where: 'project_id = ?', whereArgs: ['cut']);
+    });
+    await pressQuote(t, 'import-confirm');
+    expect(find.textContaining('Skan lub spoiny zmieniły się'), findsOneWidget);
+    expect(qKey('import-confirm'), findsNothing);
+    await t.tap(find.text('Spróbuj ponownie'));
+    await _settle(t);
+    await t.pumpAndSettle();
+    await pressQuote(t, 'import-linked-cut');
+    await pressQuote(t, 'import-confirm');
+    final joint = (await _savedJoints(t)).single;
+    expect((joint.count, joint.odMm, joint.wallMm, joint.headerOdMm),
+        (2, 88.9, 5.49, 168.3));
+    await t.pump(const Duration(seconds: 5));
+  });
+
   for (final linked in [false, true]) {
     testWidgets(
         'do not add outdated ${linked ? 'journal' : 'scan'} data, retry with fresh preview',

@@ -139,6 +139,7 @@ const Map<String, (String, String)> _labels = {
   'position': ('Pozycja', 'Position'),
   'material': ('Materiał', 'Material'),
   'od': ('OD (mm)', 'OD (mm)'),
+  'header_od': ('OD rury głównej (mm)', 'Header OD (mm)'),
   't': ('t (mm)', 't (mm)'),
   'heat_no1': ('Nr wytopu 1', 'Heat no. 1'),
   'heat_no2': ('Nr wytopu 2', 'Heat no. 2'),

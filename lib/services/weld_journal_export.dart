@@ -58,6 +58,7 @@ class WeldJournalRecord {
 
   /// Outside diameter in millimetres, as typed ("60.3" or "60,3").
   final String od;
+  final String headerOd;
 
   /// Wall thickness in millimetres, as typed.
   final String t;
@@ -141,6 +142,7 @@ class WeldJournalRecord {
     this.pipeName = '',
     this.material = '',
     this.od = '',
+    this.headerOd = '',
     this.t = '',
     this.method = '',
     this.welder = '',
@@ -200,6 +202,7 @@ WeldJournalRecord weldJournalRecordOf(
       pipeName: e.pipeName,
       material: e.material,
       od: e.od,
+      headerOd: e.headerOd,
       t: e.t,
       method: e.method,
       welder: e.welder,
@@ -434,6 +437,7 @@ final List<_CsvColumn> _csvColumns = <_CsvColumn>[
   _CsvColumn('Przenoszenie metalu / Metal transfer',
       (r) => _csvMetalTransfer(r.metalTransfer)),
   _CsvColumn('Wyrób / Product form', (r) => _csvProductForm(r.productForm)),
+  _CsvColumn('OD rury głównej / Header OD (mm)', (r) => r.headerOd),
 ];
 
 /// Header labels in export order. Exposed so a test can pin the order down —
@@ -1077,7 +1081,8 @@ class WeldJournalExport {
               // v28: wyrób · grań · przenoszenie — tylko gdy podane.
               weldJournalIsoDetails(r),
             ].where((s) => s.isNotEmpty).join('\n')),
-            _cell(_join(r.material, _join(r.od, r.t, ' x '), ' · ')),
+            _cell(_join(_join(r.material, _join(r.od, r.t, ' x '), ' · '),
+                r.headerOd.isEmpty ? '' : 'Główna / Header\nOD ${r.headerOd} mm', '\n')),
             _cell(_join(r.heatNo1, r.heatNo2, ' / ')),
             _cell([
               _join(r.method, r.weldType, ' · '),

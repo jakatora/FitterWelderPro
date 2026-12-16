@@ -62,7 +62,7 @@ class _ScanItem {
 String _journalRevision(ScanJournalSource source) => jsonEncode([
       source.projectId, source.name, source.createdAt,
       for (final w in source.entries)
-        [w.id, w.weldNo, w.jointType, w.od, w.t, w.position, w.shopField,
+        [w.id, w.weldNo, w.jointType, w.od, w.t, w.headerOd, w.position, w.shopField,
           w.isoDrawing, w.isoRev, w.spool]
     ]);
 

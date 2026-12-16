@@ -99,7 +99,8 @@ class AppDatabase {
   // v38: private site photo on a drawing, separate from the exported sketch.
   // v39: split-pipe heat records follow an identified saw piece.
   // v40: a saved cut list can point back to its exact local ISO reading.
-  static const int _dbVersion = 40;
+  // v41: journal BR entries distinguish branch OD from header OD.
+  static const int _dbVersion = 41;
 
   /// The schema version [get] opens the database at.
   ///
@@ -594,6 +595,10 @@ CREATE TABLE IF NOT EXISTS projects (
 
     if (oldVersion < 40) {
       await _ensureColumn(db, 'projects', 'scan_ref', 'TEXT');
+    }
+
+    if (oldVersion < 41) {
+      await _ensureColumn(db, 'weld_journal', 'header_od', 'TEXT');
     }
 
     // Last, now that every column the indexes reference exists.
@@ -1110,6 +1115,7 @@ CREATE TABLE IF NOT EXISTS weld_journal (
   pipe_name TEXT,
   material TEXT,
   od TEXT,
+  header_od TEXT,
   t TEXT,
   method TEXT,
   welder TEXT,

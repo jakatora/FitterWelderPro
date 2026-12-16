@@ -191,7 +191,7 @@ class IsoScanDao {
         )
       };
       final entries = await txn.rawQuery(
-          'SELECT w.id, w.weld_no, w.project_id, w.joint_type, w.od, w.t, '
+          'SELECT w.id, w.weld_no, w.project_id, w.joint_type, w.od, w.t, w.header_od, '
           'w.position, w.shop_field, w.iso_drawing, w.iso_rev, w.spool, '
           'p.name AS cut_name, p.created_at AS cut_created, '
           'p.scan_ref AS cut_ref FROM projects p JOIN weld_journal w '

@@ -8,25 +8,18 @@
 /// gdy rysunek go nie podaje (brak DN, brak schedule) — zostaje pusty
 /// i spoina trafia do pominiętych, nic nie jest zgadywane.
 ///
-/// Odgałęzienie (BR) wymaga dwóch rozmiarów: króćca i rury głównej. Mapa
-/// spoin podaje jeden (dla oletu wyprowadzonego z trasy — rury głównej),
-/// więc oba są brane z odcinków spoiny i odcinków, które kończą się na jej
-/// kształtce: dwa różne rozmiary → mniejszy to króciec, większy rura
-/// główna; jeden rozmiar → króciec to odcinek kończący się na kształtce
-/// (rura główna przechodzi przez olet). Gdy znany jest tylko rozmiar rury
-/// głównej — rozmiaru króćca nie ma i spoina jest pominięta.
+/// Ról króćca i rury głównej nie ustalamy po wielkości. Wynik ręcznego
+/// wyboru na skanie jest dostępny w dzienniku powiązanego projektu.
 library;
 
 import '../domain/quotes/quote_import.dart';
-import '../domain/weld_journal/weld_entry.dart' show WeldJointType;
 import 'iso_scanner_ai.dart';
 import 'scan_outputs.dart';
-import 'scan_to_project.dart';
 
 /// Spoiny mapy spoin odczytu [scan], w kolejności mapy.
 List<ImportWeld> importWeldsFromScan(AiScanResult scan) {
   final map = weldMapOfScan(scan);
-  return uniqueScanWelds(map.welds.map((w) => _importWeld(w, map.segments)));
+  return uniqueScanWelds(map.welds.map(_importWeld));
 }
 
 /// On a single drawing, don't bill any occurrence of a repeated mark until
@@ -56,74 +49,18 @@ ImportLocation _location(String? l) => switch (l) {
       _ => ImportLocation.unknown,
     };
 
-ImportWeld _importWeld(PlannedWeld w, List<PlannedSegment> segments) {
-  final type = w.jointType.trim().toUpperCase();
-  if (type != WeldJointType.branch) {
-    return ImportWeld(
-      ref: w.number,
-      jointType: type,
-      odMm: w.odMm,
-      wallMm: w.wallMm,
-      position: w.position ?? '',
-      location: _location(w.location),
-    );
-  }
-  final comp = w.componentId;
-  final pipes = [
-    for (final s in segments)
-      if (w.segmentIds.contains(s.sourceId) ||
-          (comp != null &&
-              (s.start.componentId == comp || s.end.componentId == comp)))
-        s
-  ];
-  final sizes = {for (final s in pipes) s.diameterMm};
-  final dimensions = {for (final s in pipes) (s.diameterMm, s.wallThicknessMm)};
-  if (sizes.length > 2 || dimensions.length > sizes.length) {
+ImportWeld _importWeld(PlannedWeld w) {
+  if (w.isBranch && w.needsSizeCheck) {
     return ImportWeld(ref: w.number, skip: ImportSkipReason.ambiguousBranch);
   }
-  if (pipes
-      .any((s) => (s.diameterMm ?? 0) <= 0 || (s.wallThicknessMm ?? 0) <= 0)) {
-    return ImportWeld(ref: w.number, skip: ImportSkipReason.noSize);
-  }
-  final b = _branchSizes(w, pipes);
   return ImportWeld(
     ref: w.number,
-    jointType: type,
-    odMm: b?.branch.diameterMm,
-    wallMm: b?.branch.wallThicknessMm,
-    headerOdMm: b?.headerOd,
+    jointType: w.jointType.trim().toUpperCase(),
+    odMm: w.odMm,
+    wallMm: w.wallMm,
+    headerOdMm: w.headerOdMm,
     position: w.position ?? '',
     location: _location(w.location),
-  );
-}
-
-/// Króciec i rura główna spoiny odgałęzienia [w] — patrz opis biblioteki.
-({PlannedSegment branch, double? headerOd})? _branchSizes(
-    PlannedWeld w, List<PlannedSegment> known) {
-  final comp = w.componentId;
-  bool endsAtFitting(PlannedSegment s) =>
-      comp != null &&
-      (s.start.componentId == comp || s.end.componentId == comp);
-  if (known.isEmpty) return null;
-  final sizes = known.map((s) => s.diameterMm!).toSet();
-  if (sizes.length > 1) {
-    known.sort((a, b) => a.diameterMm!.compareTo(b.diameterMm!));
-    return (branch: known.first, headerOd: known.last.diameterMm);
-  }
-  if (comp == null) {
-    // Wstawka bez kształtki: spawany jest odcinek spoiny; dwa odcinki
-    // jednego rozmiaru = króciec równy rurze głównej.
-    return (
-      branch: known.first,
-      headerOd: known.length > 1 ? known.last.diameterMm : null,
-    );
-  }
-  final branch = known.where(endsAtFitting).toList();
-  if (branch.isEmpty) return null;
-  final header = known.where((s) => !endsAtFitting(s)).toList();
-  return (
-    branch: branch.first,
-    headerOd: header.isEmpty ? null : header.first.diameterMm,
   );
 }
 

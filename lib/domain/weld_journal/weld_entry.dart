@@ -124,6 +124,9 @@ class WeldEntry {
 
   final String material;
   final String od;
+  /// Outside diameter of the main pipe for BR. OD and t describe the branch.
+  /// Empty for historical records without a confirmed header.
+  final String headerOd;
   final String t;
 
   /// Welding process: TIG / MIG/MAG / MMA / Tandem, or empty.
@@ -212,6 +215,7 @@ class WeldEntry {
     required this.pipeName,
     required this.material,
     required this.od,
+    this.headerOd = '',
     required this.t,
     required this.method,
     required this.welder,
@@ -286,6 +290,7 @@ class WeldEntry {
         'pipe_name': pipeName,
         'material': material,
         'od': od,
+        'header_od': headerOd.isEmpty ? null : headerOd,
         't': t,
         'method': method,
         'welder': welder,
@@ -344,6 +349,7 @@ class WeldEntry {
       pipeName: _s(r['pipe_name']),
       material: _s(r['material']),
       od: _s(r['od']),
+      headerOd: _s(r['header_od']),
       t: _s(r['t']),
       // Legacy rows were written with a TIG default; keep reading them so.
       method: (r['method'] as String?) ?? 'TIG',
@@ -419,6 +425,7 @@ class WeldEntry {
     String? position,
     String? material,
     String? od,
+    String? headerOd,
     String? t,
     String? method,
     String? welder,
@@ -470,6 +477,8 @@ class WeldEntry {
         position: position ?? this.position,
         material: material ?? this.material,
         od: od ?? this.od,
+        headerOd: (jointType ?? this.jointType) == WeldJointType.branch
+            ? headerOd ?? this.headerOd : '',
         t: t ?? this.t,
         method: method ?? this.method,
         welder: welder ?? this.welder,
@@ -525,6 +534,7 @@ final List<String> weldAuditFieldKeys = List.unmodifiable([
   'position',
   'material',
   'od',
+  'header_od',
   't',
   'heat_no1',
   'heat_no2',
