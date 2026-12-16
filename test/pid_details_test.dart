@@ -284,6 +284,26 @@ void main() {
     expect(bestPidOcrPass([contrast, contrast]), same(contrast));
     expect(bestPidOcrPass([null, null]), isNull);
   });
+  test('a vertical OCR line must not vote against the upright sheet', () {
+    Map reading(int turns, bool aligned) => {
+          'turns': turns,
+          'notes': [
+            for (final tag in ['DN 50', 'HG01-50-ST-28', 'TIC', '02.00.12'])
+              {'text': tag, 'upright': aligned},
+            if (turns == 0) {'text': 'DN 15', 'upright': true},
+          ],
+        };
+    final options = [reading(0, false), reading(3, true), reading(1, false)];
+    final page = alignPidOcrExposures([
+      {'orientations': options},
+      null,
+    ]);
+    expect(page.first!['turns'], 3);
+    expect(page.first!['crosswise'], options);
+    expect(page.last, isNull);
+    expect(bestPidOcrPass(options)!['turns'], 3);
+    expect(bestPidOcrPass([reading(1, false), reading(0, true)])!['turns'], 0);
+  });
   test('raw and contrasted readings must share a page orientation before boxes can be merged', () {
     Map pass(int turns, List<String> texts) => {
       'turns': turns, 'notes': [for (final t in texts) {'text': t}]

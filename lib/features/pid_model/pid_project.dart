@@ -1098,7 +1098,11 @@ Future<Map?> localWords(Uint8List preview, {bool uprightOnly = false}) async {
   if (kIsWeb) return null;
   if (Platform.isAndroid || Platform.isIOS) {
     try {
-      return await const MethodChannel('fitterwelder/pid_ocr').invokeMapMethod('read', preview);
+      return await const MethodChannel('fitterwelder/pid_ocr')
+          .invokeMapMethod(
+            Platform.isAndroid && uprightOnly ? 'readUpright' : 'read',
+            preview,
+          );
     } on PlatformException {
       return null;
     } on MissingPluginException {
@@ -1353,6 +1357,7 @@ final _printedTag = RegExp(r'\b\d{2}[. ]\d{2}[. ]\d{2}\b');
 final _clearEquipmentTag = RegExp(r'^[A-Z]{1,4}[- ]\d{1,5}$');
 int _orientationEvidence(Map pass) {
   final readings = (pass['notes'] as List).cast<Map>()
+      .where((r) => r['upright'] != false)
       .map((r) => (r['text'] as String).trim()).toSet();
   var score = 0;
   for (final s in readings) {
