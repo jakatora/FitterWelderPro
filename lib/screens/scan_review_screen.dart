@@ -357,10 +357,27 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   }
 
   void _apply(void Function() change) {
+    final priorPairs = _weldHeader.length;
     setState(() {
       change();
       _recompute();
     });
+    if (_weldHeader.length < priorPairs && _tabs.index != 1) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          key: const Key('scan-review-branch-again'),
+          elevation: 0,
+          content: Text(_tr('Sprawdź ponownie parę rur BR.',
+              'Recheck the branch and header.')),
+          action: SnackBarAction(
+            label: _tr('Spoiny', 'Welds'),
+            onPressed: () {
+              if (mounted && widget.session.isCurrent) _tabs.animateTo(1);
+            },
+          ),
+        ));
+    }
   }
 
   // ── Corrections on the scan ─────────────────────────────────────────────
@@ -1278,7 +1295,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
             ? _tr('Początek odcinka ${seg.label}',
                 'Start of segment ${seg.label}')
             : _tr('Koniec odcinka ${seg.label}', 'End of segment ${seg.label}'),
-        currentType: endpoint.rawType,
+        current: _currentFitting(endpoint),
         offerTypedValue: canType,
         typedValueLabel: endpoint.isAxial
             ? _tr('Wpisz take-out (oś → koniec) ręcznie',
@@ -1288,6 +1305,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       ),
     );
     if (picked == null || !mounted || !widget.session.isCurrent) return;
+    if (identical(picked, _currentFitting(endpoint))) return;
     if (picked.typedValue) {
       final id = endpoint.componentId!;
       final key = ScanFitterInput.takeoutKey(id, seg.sourceId);
@@ -2217,20 +2235,22 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
               ),
             ),
           const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: _endButton(seg, isStart: true),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: Icon(Icons.arrow_forward, size: 16, color: _ReviewInk(context).muted),
-              ),
-              Expanded(
-                child: _endButton(seg, isStart: false),
-              ),
-            ],
-          ),
+          LayoutBuilder(builder: (context, bounds) {
+            final narrow = bounds.maxWidth < MediaQuery.textScalerOf(context).scale(13) * 21;
+            final start = _endButton(seg, isStart: true);
+            final end = _endButton(seg, isStart: false);
+            final arrow = Icon(narrow ? Icons.arrow_downward : Icons.arrow_forward,
+                size: 16, color: _ReviewInk(context).muted);
+            if (narrow) {
+              return Column(crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [start, arrow, end]);
+            }
+            return Row(children: [
+              Expanded(child: start),
+              Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: arrow),
+              Expanded(child: end),
+            ]);
+          }),
           const SizedBox(height: 10),
           _pair(
             OutlinedButton.icon(
@@ -2322,6 +2342,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                 .replaceFirst('średnica projektu (rura główna)', 'project size (main pipe)')
                 .replaceFirst('średnica projektu', 'project size')
                 .replaceFirst('podane przez montera', 'entered by fitter')
+                .replaceFirst('z rysunku (odcinek)', 'on the drawing')
                 .replaceFirst('za redukcją', 'after reducer'),
           ].join(' · ');
     return InkWell(
@@ -2367,6 +2388,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       onTap: () => _editEnd(seg, isStart: isStart),
       borderRadius: BorderRadius.circular(8),
       child: Container(
+        constraints: const BoxConstraints(minHeight: 48),
+        alignment: AlignmentDirectional.centerStart,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
           color: bad ? _ReviewInk(context).red.withValues(alpha: 0.12) : _ReviewInk(context).fitting,
@@ -2374,6 +2397,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           borderRadius: BorderRadius.circular(8),
         ),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
@@ -2384,12 +2408,14 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                 color: bad ? _ReviewInk(context).red : _ReviewInk(context).secondary,
               ),
             ),
-            const SizedBox(height: 2),
-            Text(
-              detail,
-              style: TextStyle(
-                  fontSize: 11.5, color: bad ? _ReviewInk(context).red : _ReviewInk(context).muted),
-            ),
+            if (detail != label) ...[
+              const SizedBox(height: 2),
+              Text(
+                detail,
+                style: TextStyle(
+                    fontSize: 11.5, color: bad ? _ReviewInk(context).red : _ReviewInk(context).muted),
+              ),
+            ],
           ],
         ),
       ),
@@ -2404,18 +2430,30 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       PortRole.branch => _tr(' (odgałęzienie)', ' (branch)'),
       null => '',
     };
-    if (raw != null && raw.isNotEmpty) return '$raw$role';
-    return '${_typeLabel(e.rawType) ?? _tr('element', 'component')}$role';
+    final choice = _currentFitting(e);
+    final type = e.valveTypeUnknown
+        ? _tr('Zawór · sprawdź typ', 'Valve · check type')
+        : choice != null
+            ? _tr(choice.pl, choice.en)
+            : e.rawType ?? _tr('element', 'component');
+    if (raw == null || raw.isEmpty || raw == type) return '$type$role';
+    if (e.valveTypeUnknown || choice?.valveType != null) {
+      return '$raw · $type$role';
+    }
+    return '$raw$role';
   }
 
-  String? _typeLabel(String? type) {
-    if (type == null) return null;
+  _TypeChoice? _currentFitting(ScanEndpoint end) {
+    if (end.valveTypeUnknown) return null;
     for (final choice in _kScanTypeChoices) {
-      if (choice.type == type) {
-        return _isEnglish ? choice.en : choice.pl;
+      if (choice.valveType != null) {
+        if (end.tool == '${choice.valveType}Valve') return choice;
+      } else if (choice.type == end.rawType &&
+          (choice.type != null || end.componentId == null)) {
+        return choice;
       }
     }
-    return type;
+    return null;
   }
 
   Widget _noteLine(IconData icon, Color color, String text) {
@@ -3072,7 +3110,7 @@ const List<_TypeChoice> _kScanTypeChoices = [
 
 class _TypePickerSheet extends StatelessWidget {
   final String title;
-  final String? currentType;
+  final _TypeChoice? current;
   final String Function(String pl, String en) tr;
 
   /// Offer "type the take-out / body length by hand" first — for an end
@@ -3082,7 +3120,7 @@ class _TypePickerSheet extends StatelessWidget {
 
   const _TypePickerSheet({
     required this.title,
-    required this.currentType,
+    required this.current,
     required this.tr,
     this.offerTypedValue = false,
     this.typedValueLabel = '',
@@ -3112,20 +3150,15 @@ class _TypePickerSheet extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: Text(
                 tr(
-                  'Czego nie ma w tabeli take-outów, tego nie policzę — '
-                      'wtedy wskaż punkt, do którego wymiar jest mierzony '
-                      '(np. spoinę albo otwarty koniec).',
-                  'What is not in the take-out tables cannot be computed — '
-                      'then pick the point the dimension is measured to '
-                      '(a weld or an open end).',
+                  'Wybierz element z rysunku. Jeśli brakuje wymiaru, wpisz go z karty producenta lub pomiaru.',
+                  'Select the fitting shown. Use a measurement or the manufacturer’s data for missing dimensions.',
                 ),
                 style: TextStyle(fontSize: 12, color: _ReviewInk(context).secondary),
               ),
             ),
             Flexible(
-              child: ListView(
-                shrinkWrap: true,
-                children: [
+              child: SingleChildScrollView(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
                   if (offerTypedValue)
                     ListTile(
                       dense: true,
@@ -3138,18 +3171,22 @@ class _TypePickerSheet extends StatelessWidget {
                     ),
                   for (final choice in _kScanTypeChoices)
                     ListTile(
+                      key: choice == current ? const Key('scan-current-fitting') : null,
+                      selected: choice == current,
+                      selectedColor: _ReviewInk(context).accent,
+                      trailing: choice == current ? const Icon(Icons.check) : null,
                       dense: true,
                       leading: Icon(
                         choice.type == null
                             ? Icons.horizontal_rule
                             : Icons.settings_input_component,
                         size: 20,
-                        color: choice.type == currentType ? _ReviewInk(context).accent : _ReviewInk(context).muted,
+                        color: choice == current ? _ReviewInk(context).accent : _ReviewInk(context).muted,
                       ),
                       title: Text(english ? choice.en : choice.pl),
                       onTap: () => Navigator.pop(context, choice),
                     ),
-                ],
+                ]),
               ),
             ),
           ],

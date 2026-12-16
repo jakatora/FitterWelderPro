@@ -320,6 +320,15 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
     for (final c in scan.components)
       if (c.id.isNotEmpty) c.id: c,
   };
+  // A corrected valve can keep its ID and both diameters. Keep the two
+  // manual BR roles only for the same fitting and the same connected pipes.
+  Object? fitting(String? id) {
+    if (id == null) return null;
+    final c = components[id];
+    return [id, c?.type, c?.valveType, c?.flangeType, c?.endType,
+      c?.branchId, c?.runIds, c?.connectedTo];
+  }
+
   List<PlannedSegment> touching(String componentId) => [
         for (final s in segments)
           if (s.start.componentId == componentId ||
@@ -349,8 +358,16 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments,
     if (sizes.length > 1 || branch) {
       sizeKey = jsonEncode([
         marked.length, number, componentId, spool, jointType,
+        if (branch) fitting(componentId),
         for (final s in segs)
-          [s.sourceId, s.spoolId, s.dn, s.diameterMm, s.wallThicknessMm],
+          [
+            s.sourceId, s.spoolId, s.dn, s.diameterMm, s.wallThicknessMm,
+            if (branch) ...[
+              s.sourceParts,
+              fitting(s.start.componentId), s.start.role?.name,
+              fitting(s.end.componentId), s.end.role?.name,
+            ],
+          ],
       ]);
       final choice = sizeChoices[sizeKey];
       seg = segs.where((s) => s.sourceId == choice).singleOrNull;

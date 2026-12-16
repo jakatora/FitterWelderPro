@@ -705,6 +705,24 @@ void main() {
       expect(_codes(plan.warnings), contains(ScanIssueCode.valveTypeUnknown));
     });
 
+    test('an ambiguous or conflicting valve must not select a body length', () {
+      for (final (raw, subtype) in [
+        ('valve', 'ball / gate'),
+        ('valve', 'globe?'),
+        ('gateValve', 'check'),
+        ('valve', 'not gate'),
+      ]) {
+        final plan = planFromScan(_scan(
+          components: [_comp('e1', 'elbow90'), _comp('v1', raw, valveType: subtype)],
+          segments: [_seg('s1', from: 'e1', to: 'v1', mm: 1000)],
+        ));
+        final end = plan.segments.single.end;
+        expect(end.valveTypeUnknown, isTrue, reason: '$raw - $subtype');
+        expect(end.bodyLengthMm, isNull);
+        expect(_codes(plan.warnings), contains(ScanIssueCode.valveTypeUnknown));
+      }
+    });
+
     test('a gate valve on a Class 150 line picks up its face-to-face', () {
       final plan = planFromScan(_scan(
         components: [

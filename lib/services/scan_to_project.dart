@@ -411,6 +411,9 @@ class ScanEndpoint {
   /// [ScanIssueCode.flangeAssumedWeldNeck].
   final bool flangeTypeAssumed;
 
+  /// The generic valve body has a geometry fallback, not an identified type.
+  final bool valveTypeUnknown;
+
   const ScanEndpoint({
     this.componentId,
     this.rawType,
@@ -429,6 +432,7 @@ class ScanEndpoint {
     this.missingEn,
     this.fromFitter = false,
     this.flangeTypeAssumed = false,
+    this.valveTypeUnknown = false,
   });
 
   /// An open end of the spool — nothing is fitted here.
@@ -2828,11 +2832,8 @@ String? scanToolName(AiComponent c) {
   final n = _normaliseType(c.type);
   final tool = _typeAliases[n];
   if (tool == 'flange' && c.flangeType == 'BL') return 'blindFlange';
-  if (tool != null) return tool;
-  if (n == 'valve' || n.endsWith('valve')) {
-    return _valveToolName(c.valveType ?? c.type).tool;
-  }
-  return null;
+  if (n.endsWith('valve')) return _valveToolName(c).tool;
+  return tool;
 }
 
 /// A size callout read into a DN — the planner's own parser, public for the
@@ -2858,16 +2859,27 @@ bool scanIsSlipOnFlange(AiComponent c) => _isSlipOnLike(c);
 /// face-to-face table applies. So an unknown subtype still classifies — via
 /// `gateValve`, chosen purely as a representative of the group — but it gets
 /// no dimension out of the catalogue and raises a warning.
-_ValveTool _valveToolName(String? valveType) {
-  final t = _normaliseType(valveType ?? '');
-  if (t.contains('gate')) return const _ValveTool('gateValve', true);
-  if (t.contains('ball')) return const _ValveTool('ballValve', true);
-  if (t.contains('check')) return const _ValveTool('checkValve', true);
-  if (t.contains('globe')) return const _ValveTool('globeValve', true);
-  if (t.contains('butterfly')) {
-    return const _ValveTool('butterflyValve', true);
+_ValveTool _valveToolName(AiComponent valve) {
+  const unknown = _ValveTool('gateValve', false);
+  String? exact(String raw) {
+    // The usual normaliser drops question marks and slashes. Preserve
+    // uncertainty instead of turning "globe?" or "ball / gate" into a size.
+    if (!RegExp(r'^[A-Za-z _-]+$').hasMatch(raw.trim())) return null;
+    final type = _normaliseType(raw);
+    final key = type.endsWith('valve') ? type : '${type}valve';
+    return _typeAliases[key];
   }
-  return const _ValveTool('gateValve', false);
+
+  final declared = exact(valve.type);
+  final subtype = valve.valveType?.trim();
+  if (subtype == null || subtype.isEmpty) {
+    return declared == null ? unknown : _ValveTool(declared, true);
+  }
+  final specified = exact(subtype);
+  if (specified == null || (declared != null && declared != specified)) {
+    return unknown;
+  }
+  return _ValveTool(specified, true);
 }
 
 class _ValveTool {
@@ -2938,8 +2950,8 @@ ScanEndpoint _endpoint(
   final normalised = _normaliseType(component.type);
   String? tool = _typeAliases[normalised];
   var subtypeKnown = true;
-  if (tool == null && (normalised == 'valve' || normalised.endsWith('valve'))) {
-    final v = _valveToolName(component.valveType ?? component.type);
+  if (normalised.endsWith('valve')) {
+    final v = _valveToolName(component);
     tool = v.tool;
     subtypeKnown = v.subtypeKnown;
   }
@@ -3106,6 +3118,7 @@ ScanEndpoint _endpoint(
     missingPl: missingPl,
     missingEn: missingEn,
     fromFitter: fromFitter,
+    valveTypeUnknown: !subtypeKnown,
     flangeTypeAssumed: tool == 'flange' &&
         proposedStop == SideStop.end &&
         !_isWeldNeckMarked(component),

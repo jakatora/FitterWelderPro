@@ -101,6 +101,119 @@ void main() {
         isTrue);
   });
 
+  for (final entry in <String?, String>{
+    null: 'Zawór · sprawdź typ',
+    'gate': 'Zawór zasuwowy',
+    'check': 'Zawór zwrotny',
+    'ball': 'Zawór kulowy',
+    'globe': 'Zawór grzybkowy',
+    'butterfly': 'Przepustnica',
+  }.entries) {
+    testWidgets('a valve is labelled exactly as identified: ${entry.key}',
+        (t) async {
+      final base = branchReading();
+      final sample = base.copyWith(
+        components: [AiComponent(id: 'V', type: 'valve', valveType: entry.key)],
+        segments: [
+          for (final p in base.segments)
+            p.id == 'S50' ? p.copyWith(toId: 'V') : p
+        ],
+      );
+      await start(t, 'VALVE', reading: sample);
+      await hit(t, find.text('Cięcia (3)'));
+      final end = keyOf('scan-end-S50-end');
+      expect(find.descendant(of: end, matching: find.text(entry.value)),
+          findsOneWidget);
+      await hit(t, end);
+      final active = find.byKey(const Key('scan-current-fitting'));
+      expect(active, entry.key == null ? findsNothing : findsOneWidget);
+      if (entry.key != null) {
+        expect(find.descendant(of: active, matching: find.text(entry.value)),
+            findsOneWidget);
+      }
+    });
+  }
+
+  test('BR review follows the fitting even if the ID and DN stay the same', () {
+    final base = branchReading();
+    AiScanResult variant(String? kind, {String unrelated = 'check'}) =>
+        base.copyWith(components: [
+          AiComponent(id: 'V', type: 'valve', valveType: kind),
+          AiComponent(id: 'Y', type: 'valve', valveType: unrelated),
+        ], segments: [
+          for (final pipe in base.segments)
+            pipe.id == 'S50'
+                ? pipe.copyWith(toId: kind == null ? null : 'V')
+                : pipe,
+          AiSegment(id: 'other', toId: 'Y', dimensionMm: 900, dn: 50),
+        ]);
+    final source = variant('gate');
+    final key = buildWeldMap(source, planFromScan(source).segments)
+        .single
+        .sizeReviewKey!;
+    PlannedWeld review(AiScanResult scan) =>
+        buildWeldMap(scan, planFromScan(scan).segments,
+            sizeChoices: {key: 'S50'}, headerChoices: {key: 'S100'}).single;
+    expect(review(variant('gate', unrelated: 'ball')).needsSizeCheck, isFalse);
+    for (final kind in ['ball', null]) {
+      final scan = variant(kind);
+      final weld = review(scan);
+      expect(weld.needsSizeCheck, isTrue);
+      expect(weld.headerOdMm, isNull);
+      expect(
+          weldJournalEntries(
+              scan: scan,
+              welds: [weld],
+              projectId: 'p',
+              projectName: 'ISO',
+              savedSegmentIds: {'S25', 'S50', 'S100'},
+              existing: const [],
+              newId: () => 'id').toInsert,
+          isEmpty);
+    }
+  });
+
+  testWidgets(
+      'a changed BR end prompts a return to Welds and drops both pipe roles',
+      (t) async {
+    await start(t, 'RECHECK');
+    final edit = keyOf('scan-weld-size-BR-21');
+    Future<void> choose() async {
+      await hit(t, edit);
+      for (final pipe in ['S50', 'S100']) {
+        await hit(t, keyOf('scan-size-choice-$pipe'));
+        await hit(t, keyOf('scan-apply-size'));
+      }
+      expect(find.text('Zmień parę rur'), findsOneWidget);
+    }
+
+    await choose();
+    await hit(t, find.text('Cięcia (3)'));
+    final end = keyOf('scan-end-S50-end');
+    await hit(t, end);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    await hit(t, find.text('Spoiny (1)'));
+    expect(find.text('Zmień parę rur'), findsOneWidget);
+    for (final type in ['Zawór kulowy', 'Zawór zwrotny', 'Otwarty koniec']) {
+      await hit(t, find.text('Cięcia (3)'));
+      await hit(t, end);
+      await hit(t, find.text(type).last);
+      expect(
+          find.descendant(
+              of: end,
+              matching: find
+                  .text(type == 'Otwarty koniec' ? 'otwarty koniec' : type)),
+          findsOneWidget);
+      final note = find.byKey(const Key('scan-review-branch-again'));
+      expect(note, findsOneWidget);
+      await t.tap(find.descendant(of: note, matching: find.text('Spoiny')));
+      await t.pumpAndSettle();
+      expect(find.text('Wskaż króciec i rurę główną'), findsOneWidget);
+      expect(find.text('Zmień parę rur'), findsNothing);
+      await choose();
+    }
+  });
   testWidgets(
       'choose both pipes, cancel a replacement, reopen CUT, journal and quote',
       (t) async {
