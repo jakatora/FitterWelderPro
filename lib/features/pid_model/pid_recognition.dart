@@ -200,7 +200,7 @@ List<PipeTrace> interpretDrawing(PidDrawing d, List<PidNote> observations, {List
       !tables.at(e.frame.center.dx,e.frame.center.dy) && !inPidTable(e.frame,raster)).toList();
   final confirmed=[for(final line in d.traces) ...tables.outside(line)];
   for(final anchored in _valvePortRuns(raster,symbols,tables,exchangers:exchangers)){
-    confirmed.addAll(newPidPipeSpans(anchored,confirmed));
+    confirmed.addAll(newPidPipeSpans(anchored, confirmed, fadedRaster: raster));
   }
   final requireEvidence = d.requireLineEvidence;
   final isolated=[for(final line in d.unconfirmedLines) ...tables.outside(line)];
@@ -663,7 +663,9 @@ List<PipeTrace> interpretDrawing(PidDrawing d, List<PidNote> observations, {List
     if (tables.at(center.dx, center.dy) || inPidTable(body, raster) ||
         exchangers.any((e) => e.frame.contains(center)) ||
         pumps.any((p) => p.info.kind == PidKind.pump &&
-          (center - Offset((p.x1+p.x2)/2,(p.y1+p.y2)/2)).distance < glyph.radius * 1.6)) continue;
+          (center - Offset((p.x1+p.x2)/2,(p.y1+p.y2)/2)).distance < glyph.radius * 1.6)) {
+      continue;
+    }
     final labels = notes.where((n) => !glyph.plate.isEmpty && glyph.plate.inflate(1).contains(n.box.center) &&
         RegExp(r'^P[ -]?\d{1,4}$',caseSensitive:false).hasMatch(n.text.trim())).map((n)=>n.text.trim().toUpperCase()).toSet();
     final a = center - glyph.axis*glyph.radius, b = center + glyph.axis*glyph.radius;
@@ -701,20 +703,26 @@ void attachPhotographedPumpStems(List<PipeTrace> parts, PidPumpGlyph pump, img.I
     final options=<(int,bool)>[];
     for(final (i,line) in parts.indexed) {
       if(line.info.kind!=PidKind.pipe || line.info.source!=PidSource.candidate || line.length<6 ||
-          line.info.flowMark!=null) continue;
+          line.info.flowMark!=null) {
+        continue;
+      }
       final a=Offset(line.x1,line.y1), b=Offset(line.x2,line.y2);
       final first=(a-port).distance<(b-port).distance, near=first?a:b;
       final u=(first?b-a:a-b)/line.length;
       if (u.dx*axis.dx+u.dy*axis.dy<.96)continue;
       final gap=near-port, along=gap.dx*axis.dx+gap.dy*axis.dy;
       if(along < -math.min(2.5,pump.radius*.45) || along > pump.radius*.87 ||
-          (gap.dx*side.dx+gap.dy*side.dy).abs()>1.9)continue;
+          (gap.dx*side.dx+gap.dy*side.dy).abs()>1.9) {
+        continue;
+      }
       final span=Rect.fromPoints(port,near).inflate(.55);
       if(parts.any((t)=>t.info.kind==PidKind.valve && span.contains(Offset((t.x1+t.x2)/2,(t.y1+t.y2)/2))))continue;
       if(along>1){
         final steps=gap.distance.ceil(),hits=List.generate(steps+1,(n)=>visibleInk(Offset.lerp(port,near,n/steps)!,side));
         if(hits.where((v)=>v).length<hits.length*.73)continue;
-      }else if(!visibleInk(port+axis*1.2,side))continue;
+      } else if (!visibleInk(port + axis * 1.2, side)) {
+        continue;
+      }
       options.add((i,first));
     }
     if(options.length==1){
@@ -730,7 +738,9 @@ void attachPhotographedPumpStems(List<PipeTrace> parts, PidPumpGlyph pump, img.I
 /// detail. A nearby valve with its own body or a legible tag remains a part.
 bool _pumpFlangeMark(PipeTrace mark,List<PipeTrace> pumps,img.Image image) {
   if(mark.info.kind!=PidKind.valve || mark.info.valveType!=ValveType.unknown ||
-      mark.info.tag.isNotEmpty || mark.ink==TraceInk.symbol || mark.length<5)return false;
+      mark.info.tag.isNotEmpty || mark.ink==TraceInk.symbol || mark.length<5) {
+    return false;
+  }
   final center=Offset((mark.x1+mark.x2)/2,(mark.y1+mark.y2)/2);
   final axis=Offset(mark.x2-mark.x1,mark.y2-mark.y1)/mark.length,side=Offset(-axis.dy,axis.dx);
   bool dark(Offset p){
@@ -760,7 +770,9 @@ bool _pumpFlangeMark(PipeTrace mark,List<PipeTrace> pumps,img.Image image) {
     for(final a in bars){
       for(final b in bars){
         if(b-a<2 || b-a>math.max(5.0,mark.length*.43) ||
-            !List.generate(b-a-1,(i)=>a+i+1).any((d)=>!bars.contains(d)))continue;
+            !List.generate(b-a-1,(i)=>a+i+1).any((d)=>!bars.contains(d))) {
+          continue;
+        }
         for(final sign in [-1,1]){
           var thin=0;
           for(var j=1;j<=5;j++){

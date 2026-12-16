@@ -81,6 +81,55 @@ Widget arrowView(int turns, PidDrawing drawing) => Scaffold(
     ]));
 void main() {
   setUpAll(loadWorkshopFonts);
+  testWidgets(
+      'large pipe badge leaves an unrecognised schedule readable on a small landscape sheet',
+      (t) async {
+    final pic = img.Image(width: 1024, height: 784);
+    img.fill(pic, color: img.ColorRgb8(245, 245, 245));
+    img.drawString(pic, 'AIR',
+        x: 370, y: 639, font: img.arial48, color: img.ColorRgb8(20, 25, 30));
+    const pipe = PipeTrace(94, 448, 305, 454, TraceInk.ochre,
+        PidInfo(dn: '40', dnOrigin: 'label'));
+    final drawing = PidDrawing(1024, 784, img.encodePng(pic), [pipe]);
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(320, 710);
+    addTearDown(t.view.reset);
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(
+            theme: ThemeData(fontFamily: kWorkshopFontFamily),
+            builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: TextScaler.linear(1.5)),
+                child: child!),
+            home: Scaffold(
+                body: ListView(padding: const EdgeInsets.all(12), children: [
+              PidPhotoReader(
+                  drawing: drawing,
+                  turns: 0,
+                  parts: [pipe],
+                  notes: [
+                    PidNote(
+                        'P&ID CW-241', const Rect.fromLTRB(96, 60, 395, 102)),
+                    PidNote('DN 200', const Rect.fromLTRB(695, 637, 820, 679)),
+                  ],
+                  onPart: (_) {},
+                  onNote: (_) {},
+                  onUnknown: (_) {})
+            ])))));
+    await t.pumpAndSettle();
+    final viewport = t.getRect(find.byType(InteractiveViewer));
+    final sheet = drawingRect(viewport.size, drawing).shift(viewport.topLeft);
+    Offset at(Offset p) => sheet.topLeft + p * (sheet.width / 1024);
+    await t.tapAt(at(const Offset(245, 453)));
+    await t.pumpAndSettle();
+    final badge = t.getRect(find.text('Rurociąg · DN 40')).inflate(5);
+    expect(
+        badge.overlaps(Rect.fromPoints(
+            at(const Offset(370, 639)), at(const Offset(460, 682)))),
+        false);
+    expect(find.text('DN 40'), findsOneWidget);
+  });
   for (final width in [320.0, 840.0]) {
     testWidgets(
         'a pipe without a tag leaves the sheet ID and schedule visible at $width',

@@ -60,8 +60,9 @@ class _RasterTables {
             }
           }
           if (start >= 0 && i - last >= 3) {
-            if (last - start >= 18 && hits >= (last - start) * .80)
+            if (last - start >= 18 && hits >= (last - start) * .80) {
               rows.add((from: start, to: last, cross: cross));
+            }
             start = -1;
             hits = 0;
           }
@@ -110,7 +111,9 @@ class _RasterTables {
           if (c.to < end.cross - 2 ||
               c.cross < end.from - 2 ||
               c.cross > end.to + 2 ||
-              (right >= 0 && c.cross - right <= 3)) continue;
+              (right >= 0 && c.cross - right <= 3)) {
+            continue;
+          }
           if (left < 0) left = c.cross;
           right = c.cross;
           count++;
@@ -188,7 +191,9 @@ class _RasterTables {
         r'\b(?:FILE|DRAW|HOME|PROPERTIES|WINDOW|INSERT|EXPLORER|FORMAT|UTILITIES|RIBBON|PARAMETRIC|LAYERS?)\b',
         caseSensitive: false);
     if (!notes.any((n) => vendor.hasMatch(n.text)) ||
-        notes.where((n) => tool.hasMatch(n.text)).length < 2) return null;
+        notes.where((n) => tool.hasMatch(n.text)).length < 2) {
+      return null;
+    }
     const tile = 8;
     final cols = w ~/ tile, rows = h ~/ tile;
     if (cols < 8 || rows < 8) return null;
@@ -238,8 +243,9 @@ class _RasterTables {
       }
     }
     final canvas = regions.singleOrNull;
-    if (canvas == null || canvas.width * canvas.height > .95 * w * h)
+    if (canvas == null || canvas.width * canvas.height > .95 * w * h) {
       return null;
+    }
     return notes
                 .where((n) =>
                     !canvas.contains(n.box.center) && tool.hasMatch(n.text))
@@ -286,8 +292,9 @@ List<PipeTrace> _valvePortRuns(
     img.Image raster, List<PipeTrace> valves, _RasterTables table,{List<PidGraphicExchanger> exchangers=const []}) {
   if (valves.isEmpty && exchangers.isEmpty) return [];
   final w = raster.width, h = raster.height, luma = Uint8List(w * h);
-  for (final px in raster)
+  for (final px in raster) {
     luma[px.y * w + px.x] = ((px.r * 30 + px.g * 59 + px.b * 11) / 100).round();
+  }
   int light(Offset p) => luma[p.dy.round() * w + p.dx.round()];
   bool inside(Offset p) =>
       p.dx >= 5 && p.dy >= 5 && p.dx < w - 5 && p.dy < h - 5;
@@ -357,7 +364,9 @@ List<PipeTrace> _valvePortRuns(
         final end=segment.end, dir=(end-start)/(end-start).distance;
         add(start,end);
         if(bend==4 || segment.closed || !inside(end+dir*5) ||
-           bodies.any((r)=>r.inflate(4).contains(end))) break;
+           bodies.any((r)=>r.inflate(4).contains(end))) {
+          break;
+        }
         final normal=Offset(-dir.dy,dir.dx);
         final options=<({Offset corner,_InkRun run})>[];
         for(final side in [normal,-normal]) {
@@ -398,7 +407,9 @@ List<PipeTrace> newPidPipeSpans(PipeTrace candidate, List<PipeTrace> existing,
     final c = Offset(line.x1, line.y1), d = Offset(line.x2, line.y2);
     if (line.info.kind != PidKind.pipe ||
         line.length < 2 ||
-        dot(d - c, axis).abs() / line.length < .985) continue;
+        dot(d - c, axis).abs() / line.length < .985) {
+      continue;
+    }
     final t = dot(c - a, axis), u = dot(d - a, axis);
     final start = math.max(0.0, math.min(t, u)),
         end = math.min(len, math.max(t, u));
@@ -432,7 +443,15 @@ List<PipeTrace> newPidPipeSpans(PipeTrace candidate, List<PipeTrace> existing,
         }
         return true;
       }
-      if (![.2, .5, .8].every((f) => sameBand(start + (end - start) * f))) continue;
+      // At a port the printed arrowhead may darken both flanks of
+      // one sample. Check a longer stretch before discarding the match.
+      if (candidate.ink == TraceInk.monochrome && end - start >= 60) {
+        final hits = [.12, .31, .50, .69, .88]
+            .where((f) => sameBand(start + (end - start) * f));
+        if (hits.length < 4) continue;
+      } else if (![.2, .5, .8].every((f) => sameBand(start + (end - start) * f))) {
+        continue;
+      }
     }
     covered.add((start, end));
   }

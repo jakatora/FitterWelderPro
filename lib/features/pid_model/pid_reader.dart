@@ -160,6 +160,19 @@ PidDrawing readPidDrawing(Uint8List bytes) {
   }
   candidates.sort((a, b) => b.length.compareTo(a.length));
   final kept = <PipeTrace>[];
+  // A pair of continuous coloured lines can be closer than the width
+  // tolerance for one stroke. Check for paper *between* inked edges.
+  bool hasGap(bool horizontal, int along, int left, int right, int ink) {
+    final lo = math.min(left, right), hi = math.max(left, right);
+    if (hi - lo < 2) return false;
+    int at(int across) => mask[horizontal ? across * w + along : along * w + across];
+    if (at(lo) != ink || at(hi) != ink) return false;
+    for (var i = lo + 1; i < hi; i++) {
+      if (at(i) == 0) return true;
+    }
+    return false;
+  }
+
   for (final line in candidates) {
     final horizontal = (line.x2 - line.x1).abs() > (line.y2 - line.y1).abs();
     bool covered(PipeTrace other) {
@@ -175,7 +188,18 @@ PidDrawing readPidDrawing(Uint8List bytes) {
           ? t.y1 + (at - t.x1) * (t.y2 - t.y1) / (t.x2 - t.x1)
           : t.x1 + (at - t.y1) * (t.x2 - t.x1) / (t.y2 - t.y1);
       if (other.ink == line.ink) {
-        return (cross(line, mid) - cross(other, mid)).abs() < 6;
+        final distance = (cross(line, mid) - cross(other, mid)).abs();
+        if (distance >= 6) return false;
+        if (monochrome || distance < 1.5) return true;
+        var gaps = 0;
+        for (final f in [.1, .3, .5, .7, .9]) {
+          final x = (lo + (hi - lo) * f).roundToDouble();
+          if (hasGap(horizontal, x.toInt(), cross(line, x).round(),
+              cross(other, x).round(), line.ink.index + 1)) {
+            gaps++;
+          }
+        }
+        return gaps < 3;
       }
       // JPEG chroma bleed can produce a second ochre rim on red ink.
       // Only suppress it if the two strokes share ink with no paper gap.
@@ -194,6 +218,59 @@ PidDrawing readPidDrawing(Uint8List bytes) {
 
     if (!kept.any(covered)) kept.add(line);
     if (kept.length >= 400) break;
+  }
+  // Different slope passes can pick up opposite ends of one sloping
+  // stroke. Trim only the shared pixels. Do not span gaps, merge paths,
+  // or trim the ends of two lines meeting at an angle.
+  if (!monochrome && !requireEvidence) {
+    for (var i = 1; i < kept.length; i++) {
+      final line = kept[i];
+      final horizontal = (line.x2 - line.x1).abs() > (line.y2 - line.y1).abs();
+      double start(PipeTrace t) => horizontal ? t.x1 : t.y1;
+      double end(PipeTrace t) => horizontal ? t.x2 : t.y2;
+      double cross(PipeTrace t, double x) {
+        final f = (x - start(t)) / (end(t) - start(t));
+        return horizontal ? t.y1 + (t.y2 - t.y1) * f : t.x1 + (t.x2 - t.x1) * f;
+      }
+      var lo = start(line), hi = end(line);
+      for (var j = 0; j < i; j++) {
+        final prev = kept[j];
+        if (prev.ink != line.ink || end(prev) - start(prev) < 12 ||
+            horizontal != ((prev.x2 - prev.x1).abs() > (prev.y2 - prev.y1).abs())) {
+          continue;
+        }
+        final left = math.max(lo, start(prev)), right = math.min(hi, end(prev));
+        if (right - left < 12 || (left != lo && right != hi)) continue;
+        final x = cross(line, left) - cross(prev, left);
+        final y = cross(line, right) - cross(prev, right);
+        if (x.abs() > 3 || y.abs() > 3 ||
+            (x - y).abs() > math.min(2.5, (right - left) * .04)) {
+          continue;
+        }
+        var separate = false;
+        for (final f in [.1, .3, .5, .7, .9]) {
+          final pos = (left + (right - left) * f).roundToDouble();
+          if (hasGap(horizontal, pos.toInt(), cross(line, pos).round(),
+              cross(prev, pos).round(), line.ink.index + 1)) {
+            separate = true;
+            break;
+          }
+        }
+        if (separate) continue;
+        if (left == lo) {
+          lo = right;
+        } else {
+          hi = left;
+        }
+      }
+      if (hi - lo < 7) {
+        kept.removeAt(i--);
+      } else if (lo != start(line) || hi != end(line)) {
+        kept[i] = horizontal
+            ? PipeTrace(lo, cross(line, lo), hi, cross(line, hi), line.ink)
+            : PipeTrace(cross(line, lo), lo, cross(line, hi), hi, line.ink);
+      }
+    }
   }
   // Blue and green are also common for handwritten marks and label underlines.
   // A meeting with another run supports retaining the geometry; connectivity

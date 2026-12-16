@@ -1002,6 +1002,8 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                           return IgnorePointer(
                               child: CustomSingleChildLayout(
                                   delegate: _LabelPlacement(screen,
+                                      p != null && _isLine(p) && tag.isEmpty &&
+                                          flow?.visible != true && results == null,
                                       MatrixUtils.transformRect(transform.value,
                                           _viewRect(rect, sourceSize, widget.turns)), [
                                     for (final arrow in arrowAreas)
@@ -1407,7 +1409,8 @@ extension on Rect {
 }
 
 class _LabelPlacement extends SingleChildLayoutDelegate {
-  const _LabelPlacement(this.anchor, this.photo, this.arrows, this.labels, this.pipes);
+  const _LabelPlacement(this.anchor, this.duplicatePipeLabel, this.photo, this.arrows, this.labels, this.pipes);
+  final bool duplicatePipeLabel;
   final Rect photo;
   final List<(Offset, Offset)> pipes;
 
@@ -1482,6 +1485,17 @@ class _LabelPlacement extends SingleChildLayoutDelegate {
     // On a very crowded diagram the details card already provides the
     // same information. Clip the duplicate badge outside the viewport
     // instead of hiding a direction or tag. Keep the viewport size stable.
+    // OCR may have found only one cell of a schedule. On small devices
+    // large text can cover another cell even at the best free edge.
+    // The full pipe description stays in the card below the photograph.
+    if (duplicatePipeLabel) {
+      final badge = (best & childSize).deflate(6);
+      final visible = photo.intersect(Offset.zero & size);
+      if (!visible.isEmpty &&
+          overlap(badge, [visible]) > visible.width * visible.height * .09) {
+        return Offset(0, size.height);
+      }
+    }
     if (arrows.length > 1 || pipes.isNotEmpty || labels.isNotEmpty) {
       final badge = (best & childSize).deflate(5);
       if (badge.overlaps(focus) || coversPipe(badge) ||
@@ -1495,6 +1509,7 @@ class _LabelPlacement extends SingleChildLayoutDelegate {
 
   @override
   bool shouldRelayout(_LabelPlacement oldDelegate) =>
+      duplicatePipeLabel != oldDelegate.duplicatePipeLabel ||
       anchor != oldDelegate.anchor ||
       photo != oldDelegate.photo ||
       arrows != oldDelegate.arrows ||

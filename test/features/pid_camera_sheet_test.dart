@@ -1,4 +1,7 @@
 import 'dart:ui';
+import 'dart:math' as math;
+import 'package:cut_list_app/features/pid_model/pid_printed_arrow.dart';
+import 'package:cut_list_app/features/pid_model/pid_pipe_flow_mark.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:cut_list_app/features/pid_model/pid_project.dart';
@@ -64,6 +67,64 @@ img.Image target() {
 }
 
 void main() {
+  test(
+      'the same tilted stroke must not be selectable twice next to the valve or flow arrow',
+      () async {
+    final raw = img.encodeJpg(
+        img.copyRotate(target(),
+            angle: 2, interpolation: img.Interpolation.linear),
+        quality: 91);
+    final d = readPidDrawing(raw);
+    final parts = await readPidPhotographicParts(d, [], raw, 0);
+    expect(parts.where((p) => p.info.kind == PidKind.valve), hasLength(2));
+    final pipes = parts.where((p) => p.info.kind == PidKind.pipe).toList();
+    expect(pipes.every((p) => p.y1 < 500 && p.y2 < 500), isTrue);
+    for (final x in [125, 245, 390, 425, 570, 646, 701, 811, 867]) {
+      for (final y in [250, 460]) {
+        expect(
+            pipes.where((p) => p.x1 < x && p.x2 > x && (p.y1 - y).abs() < 27),
+            hasLength(1),
+            reason: 'Only one stroke at $x near row $y');
+      }
+    }
+    for (final upper in [true, false]) {
+      final pipe = pipes.singleWhere((p) =>
+          p.x1 < (upper ? 701 : 770) &&
+          p.x2 > (upper ? 701 : 770) &&
+          (p.y1 < 350) == upper);
+      final mark = await readLocalPipeArrow(d, pipe, parts);
+      expect(mark, isNotNull);
+      expect(mark!.source, PidFlowSource.suggestion);
+      expect(mark.forward, upper);
+      expect(mark.visible, isFalse);
+      expect(mark.evidence!.center.dx, closeTo(742, 10));
+      expect(mark.evidence!.center.dy, closeTo(upper ? 264 : 470, 7));
+    }
+  });
+
+  test(
+      'a narrow paper gap keeps parallel colour traces individually selectable',
+      () {
+    for (final vertical in [true, false]) {
+      final pic = img.Image(width: 410, height: 310);
+      img.fill(pic, color: img.ColorRgb8(247, 247, 247));
+      for (final pos in [91, 95]) {
+        img.drawLine(pic,
+            x1: vertical ? pos : 32,
+            y1: vertical ? 32 : pos,
+            x2: vertical ? pos : 270,
+            y2: vertical ? 270 : pos,
+            color: img.ColorRgb8(180, 45, 38),
+            thickness: 2);
+      }
+      final d = readPidDrawing(img.encodePng(pic));
+      final hits = d.traces.where((p) =>
+          math.min(vertical ? p.y1 : p.x1, vertical ? p.y2 : p.x2) < 180 &&
+          math.max(vertical ? p.y1 : p.x1, vertical ? p.y2 : p.x2) > 180);
+      expect(hits, hasLength(2));
+    }
+  });
+
   test(
       'a shadowed P&ID has two valve bodies, two arrows and no pipes from the schedule',
       () async {
