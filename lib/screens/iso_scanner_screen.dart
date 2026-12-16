@@ -29,6 +29,7 @@ import '../utils/decimal_parse.dart';
 import '../widgets/premium_gate.dart';
 import '../widgets/scan_consent_gate.dart';
 import 'scan_review_screen.dart';
+import 'local_iso_dimensions_screen.dart';
 import 'iso_scan_archive.dart';
 
 String scanRecognitionMessage(AppLanguage language, int segments, int components,
@@ -147,7 +148,7 @@ class _ScanBudget {
 class IsoScannerScreen extends StatelessWidget {
   /// Scan result to start from.
   ///
-  /// Production always leaves this null and gets its result from the network.
+  /// Production leaves this null and gets its result from a reading or the archive.
   /// A widget test injects one so the path from a finished scan to the review
   /// screen can be walked without spending a Vision call.
   @visibleForTesting
@@ -678,8 +679,43 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     }
   }
 
-  // ── AI analysis ─────────────────────────────────────────────────────────
+  // ── Reading the drawing ───────────────────────────────────────────────
+  Future<void> _readOffline() async {
+    final photo = _preview;
+    if (photo == null || _aiBusy || _restoring || _choosingPhoto ||
+        _lastScan != null || !widget.session.isCurrent) {
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    final draft = await Navigator.of(context).push(
+      ownerBoundPageRoute<AiScanResult>(
+        builder: (_) => LocalIsoDimensionsScreen(photo: photo),
+      ),
+    );
+    bool current() => mounted && widget.session.isCurrent && identical(_preview, photo);
+    if (draft == null || !current() || _lastScan != null || _aiBusy) return;
+    setState(() {
+      _aiBusy = true;
+      _aiStatus = _tr('Zapisuję szkic…', 'Saving draft…');
+    });
+    try {
+      _applyAiResult(draft);
+      await _persistScan(draft, photo);
+    } finally {
+      if (current()) {
+        setState(() {
+          _aiBusy = false;
+          _aiStatus = null;
+        });
+      }
+    }
+    if (current() && !_needsSave) await _openScanReview();
+  }
+
+  bool get _offlineDraft => _lastScan?.envelope?['localIso'] == true;
+
   Future<void> _runAiAnalysis() async {
+    if (_offlineDraft) return;
     if (_aiBusy || _restoring || _choosingPhoto || _needsSave || !widget.session.isCurrent) return;
     final photo = _preview;
     if (photo == null) return;
@@ -850,9 +886,9 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
 
   /// Explain the connection requirement and the available manual alternative.
   String _offlineMessage() => _tr(
-        'Brak połączenia z internetem. Analiza rysunku wymaga połączenia. '
+        'Brak sieci. Wybierz „Wymiary offline”. '
             'Wpisz wymiary ręcznie albo spróbuj ponownie w zasięgu.',
-        'No internet connection. Drawing analysis needs a connection. '
+        'No network. Choose “Offline dimensions”. '
             'Enter the dimensions manually or try again when connected.',
       );
 
@@ -1260,6 +1296,13 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
   /// needs a connection (nothing else in the app does), and how many scans
   /// today's budget has left.
   Widget _scanBudgetStrip() {
+    if (_offlineDraft) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: Text(_tr('Szkic offline · sprawdź każdy odcinek w przeglądzie.',
+            'Offline draft · check each run in review.')),
+      );
+    }
     final left = _scansLeft;
     final exhausted = left != null && left <= 0;
     return Container(
@@ -1269,7 +1312,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
       child: Row(
         children: [
           Icon(
-            exhausted ? Icons.hourglass_bottom : Icons.wifi_tethering,
+            exhausted ? Icons.hourglass_bottom : Icons.offline_bolt_outlined,
             size: 14,
             color: exhausted ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.secondary,
           ),
@@ -1278,14 +1321,12 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
             child: Text(
               exhausted
                   ? _tr(
-                      'Limit skanów na dziś wyczerpany — odnowi się po '
-                          'północy. Zapisane skany otworzysz bez limitu.',
-                      'Today\'s scan budget is used up — it resets after '
-                          'midnight. Stored scans reopen without it.',
+                      'Limit AI do północy. Wymiary offline i zapisane skany działają dalej.',
+                      'AI limit reached until midnight. Offline dimensions and stored scans still work.',
                     )
                   : _lastScan != null
                       ? _tr('Ten odczyt jest dostępny offline.', 'This reading is available offline.')
-                      : _tr('Analiza nowego rysunku wymaga internetu.', 'Analysing a new drawing needs the internet.'),
+                      : _tr('Wymiary offline bez wysyłania zdjęcia', 'Offline dimensions without uploading the photo'),
               style: TextStyle(
                 fontSize: 11.5,
                 color: exhausted ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.onSurfaceVariant,
@@ -1297,8 +1338,8 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
             const SizedBox(width: 8),
             Flexible(
                 child: Text(
-              _tr('Pozostało dziś: $left z $kAiScanDailyLimitPerDevice',
-                  'Left today: $left of $kAiScanDailyLimitPerDevice'),
+              _tr('AI · Pozostało dziś: $left z $kAiScanDailyLimitPerDevice',
+                  'AI · Left today: $left of $kAiScanDailyLimitPerDevice'),
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w800,
@@ -1343,10 +1384,10 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
           line(
             Icons.cloud_upload_outlined,
             _tr(
-              'Zdjęcie idzie na nasz serwer i do Anthropic (Claude) tylko do '
-                  'odczytu rysunku — serwer go nie zapisuje.',
-              'The photo goes to our server and to Anthropic (Claude) only to '
-                  'read the drawing — the server does not store it.',
+              'Analiza AI wymaga internetu. Tylko ten tryb wysyła zdjęcie do '
+                  'Anthropic (Claude) przez nasz serwer, który go nie zapisuje.',
+              'AI analysis requires internet access. Only this mode sends the photo '
+                  'to Anthropic (Claude) through our server, which does not store it.',
             ),
           ),
           line(
@@ -1484,8 +1525,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
         appBar: workshopAppBar(context,
           title: Text(_tr('Skaner izometryku', 'Isometric scanner')),
           actions: [
-            // The big one: ask Claude Vision to read the drawing.
-            IconButton(
+            if (!_offlineDraft) IconButton(
               icon: _aiBusy
                   ? const SizedBox(
                       width: 18,
@@ -1625,6 +1665,16 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                         Padding(
                           padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
                           child: Text(_aiStatus!, style: Theme.of(context).textTheme.bodyMedium),
+                        ),
+                      if (_preview != null && _lastScan == null && !_aiBusy)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                          child: SizedBox(width: double.infinity, child: FilledButton.icon(
+                            key: const Key('scan-local-dimensions'),
+                            onPressed: _restoring || _choosingPhoto ? null : _readOffline,
+                            icon: const Icon(Icons.offline_bolt_outlined),
+                            label: Text(_tr('Wymiary offline', 'Offline dimensions')),
+                          )),
                         ),
                       if (!_needsSave && _lastScan == null) _scanBudgetStrip(),
 
