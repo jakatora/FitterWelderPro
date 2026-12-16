@@ -37,6 +37,10 @@ import 'package:cut_list_app/screens/chat_screen.dart';
 import 'package:cut_list_app/screens/component_library_screen.dart';
 import 'package:cut_list_app/screens/consent_screen.dart';
 import 'package:cut_list_app/screens/coupon_log_screen.dart';
+import 'package:cut_list_app/features/work_offers_page.dart';
+import 'package:cut_list_app/screens/cut_handover_screen.dart';
+import 'package:cut_list_app/screens/local_iso_dimensions_screen.dart';
+import 'package:cut_list_app/widgets/iso_reference_photo.dart';
 import 'package:cut_list_app/screens/cut_list_summary_screen.dart';
 import 'package:cut_list_app/screens/dn_mm_screen.dart';
 import 'package:cut_list_app/screens/elbow_takeout_screen.dart';
@@ -157,6 +161,7 @@ import 'package:cut_list_app/modules/welder_tandem/ui/tandem_my_params_screen.da
 import '../../tool/audit/module_manifest.dart';
 
 const _projectId = 'audit-smoke-project';
+late final IsoReferencePhoto _isoFixture;
 
 const _smokeQuote = WeldQuote(
   id: 'audit-smoke-quote',
@@ -216,6 +221,12 @@ Widget buildAuditedScreen(String entryPoint) => switch (entryPoint) {
       'ComponentLibraryScreen' => const ComponentLibraryScreen(),
       'ConsentScreen' => ConsentScreen(onAccepted: () {}),
       'CouponLogScreen' => const CouponLogScreen(),
+      'CutHandoverScreen' => const CutHandoverScreen(projectId: _projectId),
+      'WorkOffersPage' => const WorkOffersPage(),
+      'LocalIsoDimensionsScreen' => LocalIsoDimensionsScreen(
+          photo: _isoFixture,
+          reader: (_, __) async => <double, Rect?>{},
+        ),
       'CutListSummaryScreen' =>
         const CutListSummaryScreen(projectId: _projectId),
       'DnMmScreen' => const DnMmScreen(),
@@ -404,6 +415,8 @@ void main() {
     databaseFactory = databaseFactoryFfi;
     HttpOverrides.global = _OfflineHttpOverrides();
     smokeDirectory = await Directory.systemTemp.createTemp('fwp-smoke-');
+    // A real, decodable local image, with no native OCR or private photos.
+    _isoFixture = await IsoReferencePhoto.read('assets/icons/elbow45.png');
     smokeDatabasePath =
         '${smokeDirectory.path}${Platform.pathSeparator}cutlist-smoke.db';
     await production_db.AppDatabase.configureForTesting(smokeDatabasePath);
