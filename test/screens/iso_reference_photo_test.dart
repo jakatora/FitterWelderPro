@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:cut_list_app/widgets/drawing_photo.dart';
 import 'package:image/image.dart' as img;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cut_list_app/database/db.dart';
@@ -77,6 +79,30 @@ Map<String, dynamic> _envelope() => <String, dynamic>{
       'tookMs': 30000,
       'model': 'claude-sonnet-5',
     };
+
+class ReferenceGallery extends ImagePicker {
+  ReferenceGallery(this.selection);
+  final ReferencePicker selection;
+  bool? metadata;
+  ImageSource? source;
+  List<String>? marker;
+
+  @override
+  Future<XFile?> pickImage({
+    required ImageSource source,
+    double? maxWidth,
+    double? maxHeight,
+    int? imageQuality,
+    CameraDevice preferredCameraDevice = CameraDevice.rear,
+    bool requestFullMetadata = true,
+  }) async {
+    metadata = requestFullMetadata;
+    this.source = source;
+    marker = (await SharedPreferences.getInstance())
+        .getStringList('pending_heat_photo_project_v1');
+    return selection.path == null ? null : XFile(selection.path!);
+  }
+}
 
 class ReferencePicker extends FilePicker {
   ReferencePicker(this.path);
@@ -195,8 +221,10 @@ void main() {
     file = File('${folder.path}/ref.png')
       ..writeAsBytesSync(img.encodePng(img.Image(width: 70, height: 40)));
     FilePicker.platform = picker = ReferencePicker(file.path);
+    DrawingPhoto.debugPicker = ReferenceGallery(picker);
   });
   tearDown(() async {
+    DrawingPhoto.debugPicker = null;
     debugHeatPhotosDirectoryOverride = null;
     await folder.delete(recursive: true);
   });
@@ -311,6 +339,10 @@ void main() {
     await start(t);
     final bytes = file.readAsBytesSync();
     await asyncHit(t, keyOf('iso-restore-photo'));
+    final gallery = DrawingPhoto.debugPicker as ReferenceGallery;
+    expect(gallery.source, ImageSource.gallery);
+    expect(gallery.metadata, isFalse);
+    expect(gallery.marker, isNull);
     expect(find.textContaining('Rew. B'), findsOneWidget);
     expect(t.widget<FilledButton>(keyOf('iso-link-photo')).onPressed, isNull);
     expect(debugHeatPhotosDirectoryOverride!.existsSync(), isFalse);

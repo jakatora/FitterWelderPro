@@ -448,10 +448,16 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     String? pending;
     var saving = false;
     try {
-      final result = await FilePicker.platform.pickFiles(type: FileType.image);
-      if (!current() || result == null) return;
-      final path = result.files.single.path;
-      if (path == null) throw const FormatException();
+      final String path;
+      if (DrawingPhoto.androidGallery) {
+        final selected = await DrawingPhoto.pickReference(widget.session);
+        if (!current() || selected == null) return;
+        path = selected;
+      } else {
+        final result = await FilePicker.platform.pickFiles(type: FileType.image);
+        if (!current() || result == null) return;
+        path = result.files.single.path ?? (throw const FormatException());
+      }
       final photo = candidate = await IsoReferencePhoto.read(path);
       if (!mounted || !current()) return;
       bool failed = false;

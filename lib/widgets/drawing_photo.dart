@@ -80,6 +80,19 @@ class DrawingPhoto {
     return file?.path;
   }
 
+  static bool get androidGallery =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  /// Restoring an existing reading must never become a new scan after
+  /// process death. The saved row remains available for another attempt.
+  static Future<String?> pickReference(LocalRecordSession session) async {
+    session.requireCurrent();
+    final file = await AndroidPhotoRecovery.pick(() => _picker.pickImage(
+        source: ImageSource.gallery, requestFullMetadata: false));
+    session.requireCurrent();
+    return file?.path;
+  }
+
   static Future<String?> _lost() async {
     final result = await _picker.retrieveLostData();
     if (result.isEmpty) return null;
