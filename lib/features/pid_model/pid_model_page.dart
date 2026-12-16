@@ -1771,11 +1771,11 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
         save: save));
   }
 
-  Future<void> verifyPipe(PipeTrace part) async {
+  Future<PipeTrace?> verifyPipe(PipeTrace part) async {
     final photo = drawing, sheet = project, owner = projectOwner;
     if (photo == null || sheet == null || owner == null ||
         !part.info.canVerifyPipe || part.length <= 0 || sheet.origin == 'dexpi') {
-      return;
+      return null;
     }
     (Uint8List, int)? legend;
     try {
@@ -1786,9 +1786,9 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     }
     if (!mounted || !owner.isCurrent || project?.id != sheet.id ||
         !identical(photo, drawing)) {
-      return;
+      return null;
     }
-    await confirmPhotoPart(part, (save) => PidPipeVerification(
+    return confirmPhotoPart(part, (save) => PidPipeVerification(
         part: part, drawing: photo, turns: turns, legend: legend, save: save),
         legend: legend);
   }
@@ -1823,22 +1823,29 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     return true;
   }
 
-  Future<void> confirmPhotoPart(PipeTrace part,
+  Future<PipeTrace?> confirmPhotoPart(PipeTrace part,
       Widget Function(Future<bool> Function(PidInfo) save) buildForm,
       {(Uint8List, int)? legend}) async {
     final sheet = project, owner = projectOwner, before = traces, image = drawing;
     final index = before.indexOf(part);
-    if (sheet == null || image == null || owner == null || !owner.isCurrent || index < 0) return;
+    if (sheet == null || image == null || owner == null || !owner.isCurrent || index < 0) return null;
+    PipeTrace? committed;
     Future<bool> save(PidInfo updated) async {
       if (!mounted || !owner.isCurrent || project?.id != sheet.id) return false;
-      return _commitPhotoChange(part, updated, before, image: image,
+      final saved = await _commitPhotoChange(part, updated, before, image: image,
           legend: legend, checkLegend: part.info.kind == PidKind.pipe);
+      if (saved) committed = traces[index];
+      return saved;
     }
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: _inSession((_) => buildForm(save)),
     );
+    return mounted && owner.isCurrent && identical(image, drawing) &&
+            project?.id == sheet.id && index < traces.length &&
+            identical(traces[index], committed)
+        ? committed : null;
   }
 
   Future<void> editPart(PipeTrace part) async {

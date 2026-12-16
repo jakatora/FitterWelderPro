@@ -152,7 +152,8 @@ class PidPhotoReader extends StatefulWidget {
   final List<PidNote> notes;
   final List<PipeTrace> parts;
   final ValueChanged<PipeTrace> onPart;
-  final ValueChanged<PipeTrace>? onTrace, onVerifyPipe;
+  final ValueChanged<PipeTrace>? onTrace;
+  final Future<PipeTrace?> Function(PipeTrace)? onVerifyPipe;
   final PidWorkLog? work;
   final bool revealOnOpen;
   final int turns;
@@ -172,10 +173,15 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
   final viewerKey = GlobalKey();
   final _toolbarKey = GlobalKey();
   final _pagerKey = GlobalKey();
+  final _detailsKey = GlobalKey();
+  PipeTrace? _verified;
   Size? _lastViewSize;
   List<GuideEntry> guide = [];
   late final Future<List<GuideEntry>> _guideLoad;
   PhotoMark? pinned, hover;
+  // A line midpoint can be far off screen after zooming into a junction.
+  // Keep the tap in original photo coordinates, independent of rotation.
+  (Offset, Set<PipeTrace>)? _crossing;
   _PhotoSelection? selection;
   Offset? unknown;
   Map<String,PidWorkEntry>? workEntries;
@@ -257,6 +263,8 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
       frameRegion(region);
     }
     setState(() {
+      _crossing = null;
+      _verified = null;
       pinned=mark;
       selection=null;
       unknown=null;
@@ -293,7 +301,18 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
     if (old.turns != widget.turns) {
       targets = _WorkTargets(widget);
       hover = null;
+      final crossing = _crossing;
+      final zoom = transform.value.getMaxScaleOnAxis();
       transform.value = Matrix4.identity();
+      if (crossing != null && zoom > 1) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _crossing != crossing) return;
+          _frameChoice(crossing.$1, pinned?.part, crossing.$2, zoom);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _crossing == crossing) _revealDrawing();
+          });
+        });
+      }
     }
     if (old.work?.sheet != widget.work?.sheet ||
         !identical(old.work?.owner, widget.work?.owner)) {
@@ -329,6 +348,8 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
           previous.x2 == widget.parts[index].x2 &&
           previous.y2 == widget.parts[index].y2;
       targets = _WorkTargets(widget);
+      if (!samePart) _crossing = null;
+      _verified = null;
       pinned = samePart ? (part: widget.parts[index], note: null) : null;
       selection = null;
       hover = null;
@@ -412,6 +433,8 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
     }
     setState(() {
       selection = result;
+      _crossing = null;
+      _verified = null;
       pinned = hit.mark;
       hover = null;
       unknown = null;
@@ -451,7 +474,10 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
     final actions = top(toolbar);
     final pager = _pagerKey.currentContext?.findRenderObject();
     // A small overrun on opening is preferable to hiding the sheet title.
-    if (initial && overflow <= box.size.height * .2) return;
+    if (initial && overflow <= box.size.height * .2 &&
+        MediaQuery.orientationOf(context) != Orientation.landscape) {
+      return;
+    }
     final target = overflow <= position.minScrollExtent
         ? position.minScrollExtent
         : initial || overflow <= actions
@@ -520,7 +546,77 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
       ..scaleByDouble(zoom, zoom, 1, 1);
   }
 
+  void _frameChoice(Offset point, PipeTrace? part, Set<PipeTrace>? lines, double currentZoom) {
+    final drawing = widget.drawing;
+    final area = Rect.fromCenter(center: point,
+        width: drawing.width * .16, height: drawing.height * .16);
+    final evidence = part?.info.evidence;
+    if (part != null && !_isLine(part) && evidence != null &&
+        !evidence.isEmpty && evidence.contains(point)) {
+      // A tap near one end of an assembly should still show both connections.
+      frameRegion(evidence, marginFactor: 1.22);
+    } else if (lines != null && part?.info.flowMark?.visible == true) {
+      // Keep the crossing in view. Only shift the centre towards a
+      // confirmed arrow when both fit at the user's current zoom.
+      final both = _includeArrow(area, part);
+      final view = viewerKey.currentContext?.size;
+      final source = widget.turns.isOdd ? view?.flipped : view;
+      final zoom = math.max(2.5, currentZoom);
+      final scale = source == null ? 0.0 :
+          drawingRect(source, drawing).width / drawing.width * zoom;
+      bool fits(Rect region) => source != null &&
+          region.width * scale <= source.width &&
+          region.height * scale <= source.height;
+      if (fits(both)) {
+        // The stored location may describe only the tip. Leave context
+        // around it, including nearby arrows on the other candidate lines
+        // when they fit. Never change which pipe owns an arrow.
+        final padding = math.min(drawing.width, drawing.height) * .045;
+        Rect include(Rect region, PipeTrace line) {
+          final arrow = line.info.flowMark;
+          if (arrow == null || !arrow.visible) return region;
+          final box = arrow.sourceArea(Offset(line.x1, line.y1),
+              Offset(line.x2, line.y2)).inflate(padding);
+          return region.expandToInclude(box);
+        }
+        final primary = include(both, part!);
+        final neighbours = lines.fold(primary, include);
+        final frame = neighbours.longestSide <= both.longestSide * 1.5 &&
+                fits(neighbours)
+            ? neighbours
+            : fits(primary) ? primary : both;
+        frameRegion(frame, minimumZoom: zoom, marginFactor: 1.22);
+      } else {
+        frameRegion(area, minimumZoom: zoom);
+      }
+    } else {
+      frameRegion(area, minimumZoom: math.max(2.5, currentZoom));
+    }
+  }
+
+  Future<void> _verify(PipeTrace part) async {
+    // A cancelled second review must not inherit the previous success.
+    if (_verified != null) setState(() => _verified = null);
+    final session = LocalRecordSession.capture();
+    final saved = await widget.onVerifyPipe?.call(part);
+    if (!mounted || !session.isCurrent || saved == null) return;
+    // The form can close before the parent has rebuilt with the new trace.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !session.isCurrent || !identical(pinned?.part, saved)) return;
+      setState(() {
+        _verified = saved;
+        hover = null;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !session.isCurrent || !identical(pinned?.part, saved)) return;
+        final details = _detailsKey.currentContext;
+        if (details != null) Scrollable.ensureVisible(details);
+      });
+    });
+  }
+
   Future<void> selectAt(Offset point, double tolerance) async {
+    (Offset, Set<PipeTrace>)? crossing;
     final drawing = widget.drawing;
     final parts = widget.parts;
     final notes = widget.notes;
@@ -543,12 +639,15 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
         isScrollControlled: true,
         builder: (ctx) => SafeArea(
           child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * .75),
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height *
+                (MediaQuery.orientationOf(ctx) == Orientation.landscape ? .94 : .75)),
             child: ListView(shrinkWrap: true, padding: EdgeInsets.zero, children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                 child: Text(linesOnly
-                    ? ctx.tr(pl: 'Którą linię chcesz sprawdzić?', en: 'Which line do you want to inspect?')
+                    ? MediaQuery.orientationOf(ctx) == Orientation.landscape
+                        ? ctx.tr(pl: 'Wybierz linię (${choices.length})', en: 'Choose a line (${choices.length})')
+                        : ctx.tr(pl: 'Którą linię chcesz sprawdzić?', en: 'Which line do you want to inspect?')
                     : ctx.tr(pl: 'Który element chcesz sprawdzić?', en: 'Which item do you want to inspect?'),
                     style: Theme.of(ctx).textTheme.titleLarge),
               ),
@@ -570,41 +669,26 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
           !identical(widget.parts, parts) || !identical(widget.notes, notes)) {
         return;
       }
-      final currentZoom = transform.value.getMaxScaleOnAxis();
-      final area = Rect.fromCenter(center: point,
-          width: drawing.width * .16, height: drawing.height * .16);
-      final part = chosen.part;
-      final evidence = part?.info.evidence;
-      if (part != null && !_isLine(part) && evidence != null &&
-          !evidence.isEmpty && evidence.contains(point)) {
-        // A tap near one end of an assembly should still show both connections.
-        frameRegion(evidence, marginFactor: 1.22);
-      } else if (linesOnly && part?.info.flowMark?.visible == true) {
-        // Keep the crossing in view. Only shift the centre towards a
-        // confirmed arrow when both fit at the user's current zoom.
-        final both = _includeArrow(area, part);
-        final view = viewerKey.currentContext?.size;
-        final source = widget.turns.isOdd ? view?.flipped : view;
-        final zoom = math.max(2.5, currentZoom);
-        final scale = source == null ? 0.0 :
-            drawingRect(source, drawing).width / drawing.width * zoom;
-        if (source != null && both.width * scale <= source.width &&
-            both.height * scale <= source.height) {
-          frameRegion(both, minimumZoom: zoom, marginFactor: 1.22);
-        } else {
-          frameRegion(area, minimumZoom: zoom);
-        }
-      } else {
-        frameRegion(area, minimumZoom: math.max(2.5, currentZoom));
-      }
+      if (linesOnly) crossing = (point, {for (final m in marks) m.part!});
+      _frameChoice(point, chosen.part, crossing?.$2,
+          transform.value.getMaxScaleOnAxis());
       selected = chosen;
     }
     setState(() {
       selection = null;
+      _verified = null;
+      _crossing = crossing;
       pinned = selected;
       hover = null;
       unknown = selected == null ? point : null;
     });
+    if (marks.length > 1) {
+      // The fit button may wrap to a second row and push the arrow below
+      // the screen. Reveal the measured viewer after the toolbar settles.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && pinned == selected) _revealDrawing();
+      });
+    }
   }
 
   @override
@@ -652,7 +736,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
             kToolbarHeight -
             70;
         final size = Size(constraints.maxWidth,
-            (constraints.maxWidth * .75).clamp(220.0, available.clamp(220.0, 580.0)));
+            (constraints.maxWidth * .75).clamp(160.0, available.clamp(160.0, 580.0)));
         _resizeView(size);
         final sourceSize = widget.turns.isOdd ? size.flipped : size;
         final rect = drawingRect(sourceSize, d), scale = rect.width / d.width;
@@ -696,8 +780,12 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
         Offset project(double x, double y) => _viewPoint(
             rect.topLeft + Offset(x, y) * scale, sourceSize, widget.turns);
         final tag = p?.info.tag.trim().toUpperCase() ?? '';
+        final crossing = mark == pinned ? _crossing : null;
         final sameTag = [
-          if (tag.isNotEmpty && p != null && _isLine(p))
+          if (crossing != null)
+            for (final pipe in crossing.$2)
+              (project(pipe.x1, pipe.y1), project(pipe.x2, pipe.y2))
+          else if (tag.isNotEmpty && p != null && _isLine(p))
             for (final pipe in widget.parts)
               if (_isLine(pipe) && pipe.info.tag.trim().toUpperCase() == tag)
                 (project(pipe.x1, pipe.y1), project(pipe.x2, pipe.y2)),
@@ -837,7 +925,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                     ListenableBuilder(
                         listenable: transform,
                         builder: (context, _) {
-                          final point = highlight?.center ?? unknown;
+                          final point = crossing?.$1 ?? highlight?.center ?? unknown;
                           if (point == null) return const SizedBox.shrink();
                           final screen = MatrixUtils.transformPoint(
                               transform.value, _viewPoint(rect.topLeft + point * scale, sourceSize, widget.turns));
@@ -857,7 +945,20 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                           final compactTag = results != null && n != null &&
                               entry != null && title != null &&
                               title.isNotEmpty && compactActions;
-                          final line = diameter.isNotEmpty
+                          final route = crossing != null && info != null && !info.routeConflict
+                              ? info.routeLabel(pl).trim() : '';
+                          final sourceHint = switch (flow?.source) {
+                            PidFlowSource.drawing => '',
+                            PidFlowSource.user => tr('Kierunek od użytkownika', 'User-set direction'),
+                            _ => tr('Sprawdź kierunek', 'Check direction'),
+                          };
+                          final line = route.isNotEmpty
+                              ? [
+                                  [route, if (diameter.isNotEmpty) 'DN $diameter'].join(' · '),
+                                  if (info?.kind == PidKind.pipe && sourceHint.isNotEmpty)
+                                    sourceHint,
+                                ].join('\n')
+                              : diameter.isNotEmpty
                               ? '$title · DN $diameter'
                               : compactTag ? title
                               : title == null || title == summary
@@ -917,12 +1018,32 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
         ),
       if (focused)
         Card(
+            key: _detailsKey,
             child: Padding(
                 padding: const EdgeInsets.all(14),
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      if (p != null && identical(_verified, p))
+                        Wrap(
+                          spacing: 10,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Semantics(
+                              liveRegion: true,
+                              child: Text(tr('Zapisano dane rury', 'Pipe details saved'),
+                                  style: Theme.of(context).textTheme.titleMedium),
+                            ),
+                            TextButton.icon(
+                              key: const Key('pid-back-to-crossing'),
+                              onPressed: () => _revealDrawing(),
+                              icon: const Icon(Icons.center_focus_strong_outlined),
+                              label: Text(tr('Pokaż na rysunku', 'Show on drawing')),
+                            ),
+                          ],
+                        )
+                      else
+                        Text(
                           title ??
                               tr('Nieodczytane oznaczenie',
                                   'Unidentified mark'),
@@ -1011,7 +1132,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                           key: const ValueKey('pid-reader-verify'),
                           icon: const Icon(Icons.fact_check_outlined),
                           label: Text(tr('Sprawdź dane rury', 'Check pipe details')),
-                          onPressed: () => widget.onVerifyPipe!(p),
+                          onPressed: () => _verify(p),
                         ),
                       if (mark != null && workKey != null && workEntries != null && !workError)
                         _WorkButton(work, () => editWork(workKey, _workTitle(mark, pl))),
@@ -1317,8 +1438,15 @@ class _SelectedLine extends CustomPainter {
     // A translucent stroke keeps the arrow and printed line style visible.
     canvas.drawLine(a, b, Paint()
       ..color = Colors.deepOrange.withValues(alpha: .42)
-      ..strokeWidth = 6 / zoom
+      ..strokeWidth = (6 + (zoom - 1).clamp(0, 6) * 1.6) / zoom
       ..strokeCap = StrokeCap.round);
+    if (zoom >= 2.5) {
+      // Keep dark, thick pipe strokes distinguishable at close range.
+      canvas.drawLine(a, b, Paint()
+        ..color = const Color(0xcaffb33f)
+        ..strokeWidth = 3 / zoom
+        ..strokeCap = StrokeCap.round);
+    }
   }
 
   @override
