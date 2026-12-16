@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import '../database/iso_scan_dao.dart';
 import '../i18n/app_language.dart';
 import '../models/project.dart';
+import '../screens/iso_scan_archive.dart' show StoredIsoReading;
 import '../models/segment.dart';
 import '../services/heat_photo_storage.dart';
 import '../services/bar_nesting.dart' show formatCutMm;
@@ -93,6 +94,9 @@ class _CutIsoSourceState extends State<CutIsoSource> {
         unavailable();
         return;
       }
+      final draft = await scans.readCuts(ref);
+      if (!active()) return;
+      final reading = StoredIsoReading.fromDraft(current, draft);
       final preview = photo.preview;
       if (!mounted) return;
       // Do not carry a previous restore error over the photo controls.
@@ -102,6 +106,7 @@ class _CutIsoSourceState extends State<CutIsoSource> {
               project: project,
               segments: segments,
               preview: preview,
+              reading: reading,
               header: header)));
     } catch (_) {
       unavailable();
@@ -129,10 +134,12 @@ class _CompareCuts extends StatefulWidget {
       {required this.project,
       required this.segments,
       required this.preview,
+      required this.reading,
       required this.header});
   final Project project;
   final List<Segment> segments;
   final ImageProvider preview;
+  final StoredIsoReading reading;
   final AiTitleBlock header;
 
   @override
@@ -192,11 +199,32 @@ class _CompareCutsState extends State<_CompareCuts> {
       if (header.revision != null)
         tr('Rew. ${header.revision}', 'Rev. ${header.revision}'),
     ];
-    bool differs(String? value, String? original) =>
-        value != null && original != null && value.trim() != original.trim();
-    final mismatch = differs(project.lineNo, header.lineNumber) ||
-        differs(project.isoNo, header.drawingNumber) ||
-        differs(project.isoRev, header.revision);
+    // Compare against the same review as the archive, keeping the initial
+    // reading available for checking. A cleared field must not restore OCR.
+    final reading = widget.reading;
+    final current = reading.titleBlock;
+    bool differs(String? value, String? edited, String? original) {
+      if (value == null || edited == null) {
+        return edited != original && value != edited;
+      }
+      return value.trim() != edited.trim();
+    }
+
+    final mismatch = differs(
+            project.lineNo, current.lineNumber, header.lineNumber) ||
+        differs(project.isoNo, current.drawingNumber, header.drawingNumber) ||
+        differs(project.isoRev, current.revision, header.revision);
+    final editedLabel = [
+      tr('Arkusz po korekcie', 'Corrected sheet'),
+      current.lineNumber,
+      current.drawingNumber,
+      if (current.sheet != null)
+        tr('Arkusz ${current.sheet}', 'Sheet ${current.sheet}'),
+      if (current.revision != null)
+        tr('Rew. ${current.revision}', 'Rev. ${current.revision}')
+      else if (reading.revisionCleared)
+        tr('Usunięto rewizję', 'Revision cleared'),
+    ].whereType<String>().join(' · ');
     final offset = segment.isoMm - segment.cutMm;
     final sign = offset < 0 ? '+' : '−';
     String mm(double value) {
@@ -218,6 +246,12 @@ class _CompareCutsState extends State<_CompareCuts> {
         preview: widget.preview,
         fields:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (reading.invalidReview)
+            Text(reading.notice(context)!,
+                style: theme.textTheme.titleSmall
+                    ?.copyWith(color: theme.colorScheme.error)),
+          if (reading.corrected)
+            Text(editedLabel, style: theme.textTheme.titleSmall),
           if (mismatch) ...[
             Text(
                 tr('Dane projektu różnią się od odczytu. Sprawdź arkusz przed cięciem.',
@@ -292,7 +326,10 @@ class _CompareCutsState extends State<_CompareCuts> {
                     'Project dimension and total adjustment'),
                 style: theme.textTheme.bodySmall),
           const Divider(height: 24),
-          Text(tr('Odczyt z arkusza', 'Sheet reading'),
+          Text(
+              reading.corrected || reading.invalidReview
+                  ? tr('Pierwotny odczyt', 'Original reading')
+                  : tr('Odczyt z arkusza', 'Sheet reading'),
               style: theme.textTheme.labelLarge
                   ?.copyWith(color: theme.colorScheme.primary)),
           if (header.lineNumber != null)

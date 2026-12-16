@@ -3,10 +3,27 @@ import '../database/iso_scan_dao.dart';
 import '../i18n/app_language.dart';
 import '../services/iso_scanner_ai.dart';
 import '../utils/search_text.dart';
+import '../services/scan_outputs.dart' show scanWithSegmentIds;
+import 'scan_review_screen.dart' show ScanReviewScreen;
 import '../widgets/workshop_app_bar.dart';
 import '../widgets/workspace_body.dart';
 
 class StoredIsoReading {
+  factory StoredIsoReading.fromDraft(IsoScanRecord row, ScanCutDraft? draft) {
+    try {
+      if (draft != null && draft.ref != row.projectRef) {
+        return StoredIsoReading(row, invalidReview: true);
+      }
+      final inputs = draft?.inputs;
+      if (inputs == null) return StoredIsoReading(row);
+      final original = scanWithSegmentIds(AiScanResult.fromEnvelope(row.envelope!));
+      final edits = ScanReviewScreen.decodeDraft(inputs, original);
+      return StoredIsoReading(row, identification: edits.identification);
+    } catch (_) {
+      return StoredIsoReading(row, invalidReview: true);
+    }
+  }
+
   StoredIsoReading(this.record,
       {Map<String, String> identification = const {}, this.invalidReview = false}) {
     final result = record.envelope?['result'];

@@ -22,7 +22,6 @@ import '../database/iso_scan_dao.dart';
 import '../i18n/app_language.dart';
 import '../services/heat_photo_storage.dart';
 import '../services/iso_scanner_ai.dart';
-import '../services/scan_outputs.dart' show scanWithSegmentIds;
 import '../theme/app_theme.dart' show kTextMut;
 import '../utils/haptic.dart';
 import '../utils/decimal_input_text.dart';
@@ -232,18 +231,6 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
 
   int _loadVersion = 0;
 
-  StoredIsoReading _archiveEntry(IsoScanRecord row, ScanCutDraft? draft) {
-    try {
-      final inputs = draft?.inputs;
-      if (inputs == null) return StoredIsoReading(row);
-      final original = scanWithSegmentIds(AiScanResult.fromEnvelope(row.envelope!));
-      final edits = ScanReviewScreen.decodeDraft(inputs, original);
-      return StoredIsoReading(row, identification: edits.identification);
-    } catch (_) {
-      return StoredIsoReading(row, invalidReview: true);
-    }
-  }
-
   StoredIsoReading? _readingFor(IsoScanRecord? row) {
     if (row == null) return null;
     return _savedScans.where((r) => r.record.id == row.id &&
@@ -257,7 +244,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
       final list = await _scans.listWithReviews();
       if (!mounted || !widget.session.isCurrent || version != _loadVersion) return false;
       setState(() {
-        _savedScans = [for (final (row, draft) in list) _archiveEntry(row, draft)];
+        _savedScans = [for (final (row, draft) in list) StoredIsoReading.fromDraft(row, draft)];
         final stored = _stored;
         if (stored != null && !_nameDirty) {
           final reading = _readingFor(stored.row);
@@ -505,7 +492,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
       if (!mounted || !current()) return;
       final review = await _scans.readCuts(stored.row.projectRef);
       if (!mounted || !current()) return;
-      final reading = _archiveEntry(stored.row, review);
+      final reading = StoredIsoReading.fromDraft(stored.row, review);
       if (reading.invalidReview) {
         _toast(_tr('Sprawdź uszkodzone poprawki przed dodaniem zdjęcia.',
             'Review the damaged edits before adding a photo.'));

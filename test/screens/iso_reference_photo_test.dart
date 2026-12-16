@@ -20,6 +20,7 @@ import 'package:cut_list_app/services/account_service.dart';
 import 'package:cut_list_app/widgets/iso_reference_photo.dart';
 import '../support/test_database.dart';
 import '../support/test_account.dart';
+import 'iso_revision_search_test.dart' show storeRevision;
 import 'scan_photo_comparison_test.dart' show keyOf, hit, waitForImage;
 
 Map<String, dynamic> _envelope() => <String, dynamic>{
@@ -167,7 +168,10 @@ Future<void> asyncHit(WidgetTester t, Finder button) async {
 }
 
 Future<Project> seedCutSource(IsoScanRecord source,
-    {String rev = 'B', String suffix = ''}) async {
+    {String rev = 'B',
+    String suffix = '',
+    String iso = 'ISO-01',
+    String line = 'DN100-P-1001-A1A'}) async {
   final project = Project(
       id: 'sheet-${source.id}-$rev$suffix',
       name: 'ISO • 01 / $rev',
@@ -180,9 +184,9 @@ Future<Project> seedCutSource(IsoScanRecord source,
       gapMm: 0,
       createdAt: 100,
       updatedAt: 100,
-      isoNo: 'ISO-01',
+      isoNo: iso,
       isoRev: rev,
-      lineNo: 'DN100-P-1001-A1A',
+      lineNo: line,
       scanRef: source.projectRef);
   await ProjectDao().insertWithSegments(project, [
     for (final n in [1, 2, 3])
@@ -320,6 +324,49 @@ void main() {
     expect(keyOf('cut-iso-source'), findsNothing);
     expect(await t.runAsync(() => ProjectDao().getById(project.id)), isNull);
   });
+
+  for (final (revision, broken) in [
+    ('B', false),
+    ('C', false),
+    ('', false),
+    ('B', true)
+  ]) {
+    testWidgets(
+        'compare corrected sheet (revision "$revision", invalid $broken) with saved project B',
+        (t) async {
+      final project = await t.runAsync(() async {
+        final row = await storeRevision('changed-$revision-$broken', revision,
+            corrupt: broken);
+        final copy = await persistPickedHeatPhoto(file.path);
+        expect(await IsoScanDao().restorePhoto(row, copy), isTrue);
+        return seedCutSource(row, iso: 'ISO-14', line: 'CW-42');
+      });
+      await t.pumpWidget(AppLanguageScope(
+          controller: AppLanguageController(AppLanguage.en),
+          child:
+              MaterialApp(home: CutListSummaryScreen(projectId: project!.id))));
+      await settleReference(t);
+      await asyncHit(t, keyOf('cut-iso-source'));
+      await waitForImage(t);
+      expect(find.textContaining('ISO-04'), findsWidgets);
+      expect(find.textContaining('Original reading'), findsOneWidget);
+      if (broken) {
+        expect(find.textContaining('edits could not be read'), findsOneWidget);
+      } else {
+        expect(find.textContaining('Corrected sheet'), findsOneWidget);
+        expect(find.textContaining('ISO-14'), findsWidgets);
+        if (revision == 'C') {
+          expect(find.textContaining('Rev. C'), findsOneWidget);
+        }
+        if (revision.isEmpty) {
+          expect(find.textContaining('Revision cleared'), findsOneWidget);
+        }
+      }
+      expect(find.textContaining('Project details differ'),
+          !broken && revision == 'B' ? findsNothing : findsOneWidget);
+      expect(find.textContaining('CUT '), findsWidgets);
+    });
+  }
 
   Future<void> start(WidgetTester t) async {
     t.view.devicePixelRatio = 1;
