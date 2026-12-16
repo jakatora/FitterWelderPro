@@ -153,6 +153,45 @@ class ScanCutHistory {
       a.sameScan == b.sameScan &&
       listEquals(a.runs, b.runs);
 
+  /// Sheet numbers can have leading zeroes, optional totals or a letter
+  /// prefix. Do not treat different formatting or totals as another page.
+  static (String, int)? _page(String? label) {
+    final match = RegExp(
+            r'^(?:([A-Z]{1,4})-?)?(\d{1,8})(?:\s*(?:/|OF|Z|VON)\s*(\d{1,8}))?$')
+        .firstMatch(label?.trim().toUpperCase() ?? '');
+    if (match == null) return null;
+    final n = int.parse(match[2]!);
+    if (n == 0 || (match[3] != null && n > int.parse(match[3]!))) return null;
+    return (match[1] ?? '', n);
+  }
+
+  /// Every existing occurrence must resolve to a different known sheet.
+  /// A manual journal row or a second save of the same scan is ambiguous.
+  List<String> distinctSources(String incoming, Set<String?>? links) {
+    final page = _page(incoming);
+    if (page == null ||
+        _sheet == null ||
+        _number == null ||
+        links == null ||
+        links.isEmpty ||
+        links.contains(null)) {
+      return const [];
+    }
+    final labels = <String>[];
+    for (final p in projects.where((p) => links.contains(p.id))) {
+      final prior = _page(p.printedSheet);
+      if (p.sameScan ||
+          p.sourceSheet == null ||
+          prior == null ||
+          prior.$1 != page.$1 ||
+          prior.$2 == page.$2) {
+        return const [];
+      }
+      labels.add(p.printedSheet!);
+    }
+    return labels.length == links.length ? labels : const [];
+  }
+
   /// Even an initially empty comparison can become stale before INSERT.
   Future<void> check(
       DatabaseExecutor txn, LocalRecordOwner owner, Project project) async {

@@ -912,7 +912,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       if (prior.isEmpty) {
         ok = await _confirmSave(savable, blocked, journal);
       } else {
-        final choice = await _confirmSeparate(prior, identity, savable,
+        final choice = await _confirmSeparate(reviewed!, identity, savable,
             blocked, journal, diameterMm, wallMm);
         if (!mounted || !session.isCurrent) return;
         if (choice?.open case final selected?) {
@@ -920,6 +920,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
           return;
         }
         ok = choice?.save;
+        if (ok == true) journal = choice?.plan;
       }
       if (mounted) setState(() => _awaitingReview = false);
       if (!mounted || !session.isCurrent) return;
@@ -1235,8 +1236,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         builder: (_) => CutListSummaryScreen(projectId: selected.id)));
   }
 
-  Future<({bool save, PriorCut? open})?> _confirmSeparate(
-      List<PriorCut> prior,
+  Future<({bool save, PriorCut? open, WeldJournalImport? plan})?> _confirmSeparate(
+      ScanCutHistory history,
       ProjectIdentity identity,
       List<PlannedSegment> savable,
       List<PlannedSegment> blocked,
@@ -1264,7 +1265,16 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
             ? _tr('Arkusz po korekcie · $value', 'Corrected sheet · $value')
             : _tr('Arkusz wg skanu · $value', 'Scanned sheet · $value'),
             style: text.titleSmall);
-    return showOwnerBoundDialog<({bool save, PriorCut? open})>(
+    final prior = history.projects;
+    final options = <String,List<String>>{};
+    if (journal != null) {
+      for (final mark in journal.candidates.keys) {
+        final sources = history.distinctSources(sheet, journal.skippedSources[mark]);
+        if (sources.isNotEmpty) options[mark] = sources;
+      }
+    }
+    var preview = journal;
+    return showOwnerBoundDialog<({bool save, PriorCut? open, WeldJournalImport? plan})>(
       context: context,
       builder: (ctx) => Dialog(
         key: const Key('iso-prior-projects'),
@@ -1337,7 +1347,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                             OutlinedButton.icon(
                               key: ValueKey('iso-prior-open-${p.id}'),
                               icon: const Icon(Icons.list_alt, size: 20),
-                              onPressed: () => Navigator.pop(ctx, (save: false, open: p)),
+                              onPressed: () => Navigator.pop(ctx, (save: false, open: p, plan: null)),
                               label: Text(_tr('Otwórz tę listę', 'Open this list'),
                                   textAlign: TextAlign.center),
                             ),
@@ -1371,17 +1381,51 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                       'Saw ticks, heat numbers and photos won’t carry over.')),
                   if (journal != null) ...[
                     const Divider(height: 24),
-                    _journalPreview(journal,
-                        showDrawing: identity.isoNo == null),
-                    if (journal.skipped.isNotEmpty)
-                      Text(_tr(
-                          'Porównaj arkusze i rewizje. Ten sam numer może oznaczać inną spoinę.',
-                          'Compare sheets and revisions. The same number may refer to a different weld.')),
+                    StatefulBuilder(builder: (_, update) {
+                      final current = preview!;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (journal.skipped.isNotEmpty)
+                            Text(_tr(
+                                'Porównaj arkusze i rewizje. Ten sam numer może oznaczać inną spoinę.',
+                                'Compare sheets and revisions. The same number may refer to a different weld.')),
+                          if (options.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Text(_tr('Zaznacz tylko odrębne spoiny.',
+                                'Select only physically separate welds.'),
+                                style: text.titleSmall),
+                            for (final option in options.entries)
+                              CheckboxListTile(
+                                key: ValueKey('iso-separate-weld-${option.key}'),
+                                contentPadding: EdgeInsets.zero,
+                                controlAffinity: ListTileControlAffinity.leading,
+                                title: Text(_tr('Dodaj ${option.key} na arkuszu $sheet',
+                                    'Add ${option.key} on sheet $sheet')),
+                                subtitle: Text(_tr('W dzienniku · ${option.value.join(', ')}',
+                                    'In journal · ${option.value.join(', ')}')),
+                                value: current.separate.contains(option.key),
+                                onChanged: (yes) => update(() {
+                                  final next = current.separate.toSet();
+                                  if (yes == true) {
+                                    next.add(option.key);
+                                  } else {
+                                    next.remove(option.key);
+                                  }
+                                  preview = journal.chooseSeparate(next, sheet);
+                                }),
+                              ),
+                          ],
+                          if (journal.skipped.isNotEmpty) const SizedBox(height: 12),
+                          _journalPreview(current, showDrawing: identity.isoNo == null),
+                        ],
+                      );
+                    }),
                   ],
                   const SizedBox(height: 16),
                   FilledButton(
                     key: const Key('iso-prior-back'),
-                    onPressed: () => Navigator.pop(ctx, (save: false, open: null)),
+                    onPressed: () => Navigator.pop(ctx, (save: false, open: null, plan: null)),
                     child: Text(
                         blocked.isEmpty
                             ? _tr('Wróć do skanu', 'Back to scan')
@@ -1391,7 +1435,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                   const SizedBox(height: 6),
                   OutlinedButton(
                     key: const Key('iso-prior-save'),
-                    onPressed: () => Navigator.pop(ctx, (save: true, open: null)),
+                    onPressed: () => Navigator.pop(ctx, (save: true, open: null, plan: preview)),
                     child: Text(
                         blocked.isEmpty
                             ? _tr('Zapisz osobną listę', 'Save separate list')

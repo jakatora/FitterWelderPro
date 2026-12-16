@@ -8,6 +8,9 @@ class WeldJournalImport {
       {required List<WeldEntry> toInsert,
       required List<String> skipped,
       Map<String, Set<String?>> skippedSources = const {},
+      Map<String, WeldEntry> candidates = const {},
+      Set<String> separate = const {},
+      this.separateSheet,
       required List<String> repeated,
       required List<String> unlinked,
       List<String> excluded = const [],
@@ -19,6 +22,8 @@ class WeldJournalImport {
           for (final e in skippedSources.entries)
             e.key: Set<String?>.unmodifiable(e.value),
         }),
+        candidates = Map.unmodifiable(candidates),
+        separate = Set.unmodifiable(separate),
         excluded = List.unmodifiable(excluded),
         repeated = List.unmodifiable(repeated),
         unlinked = List.unmodifiable(unlinked),
@@ -32,6 +37,37 @@ class WeldJournalImport {
   /// Active journal links at review time, indexed by the displayed number.
   /// A missing project id never links a manual mark to a CUT by its name.
   final Map<String, Set<String?>> skippedSources;
+
+  // Only reliable, fully located readings can be selected. Always rebuild
+  // from the original preview, so cancel and deselect leave no sticky choice.
+  final Map<String, WeldEntry> candidates;
+  final Set<String> separate;
+  final String? separateSheet;
+
+  WeldJournalImport chooseSeparate(Set<String> marks, String sheet) {
+    if (separate.isNotEmpty ||
+        !marks.every((m) => skipped.contains(m) && candidates.containsKey(m))) {
+      throw const ScanJournalChanged();
+    }
+    if (marks.isEmpty) return this;
+    final entries = [...toInsert];
+    for (final mark in skipped.where(marks.contains)) {
+      final item = candidates[mark]!;
+      entries.add(item.copyWith(
+          notes: '${item.notes} · Odrębna spoina na arkuszu $sheet'));
+    }
+    return WeldJournalImport(drawingOrProject,
+        toInsert: entries,
+        skipped: skipped.where((m) => !marks.contains(m)).toList(),
+        separate: marks,
+        separateSheet: sheet,
+        skippedSources: skippedSources,
+        excluded: excluded,
+        repeated: repeated,
+        unlinked: unlinked,
+        pendingSpools: pendingSpools,
+        pendingSizes: pendingSizes);
+  }
 
   List<String> skippedFor(String projectId) => [
         for (final mark in skipped)

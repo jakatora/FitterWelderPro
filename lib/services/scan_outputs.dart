@@ -1128,6 +1128,7 @@ WeldJournalImport weldJournalEntries({
     }
   }
   final skippedSources = <String, Set<String?>>{};
+  final candidates = <String, WeldEntry>{};
   final out = <WeldEntry>[];
   final skipped = <String>[];
   final repeated = <String>[];
@@ -1152,7 +1153,11 @@ WeldJournalImport weldJournalEntries({
     if (taken[key] case final sources?) {
       skippedSources[w.number] = sources;
       skipped.add(w.number);
-      continue;
+      if (w.needsReview || w.needsNumberCheck ||
+          w.numberAssigned || w.source != WeldSource.drawing ||
+          sources.contains(null)) {
+        continue;
+      }
     }
     if (w.needsSpoolCheck) pendingSpools.add(w.number);
     if (w.needsSizeCheck) pendingSizes.add(w.number);
@@ -1165,7 +1170,7 @@ WeldJournalImport weldJournalEntries({
     }
     final position =
         kWeldPositions.contains(w.position?.toUpperCase()) ? w.position!.toUpperCase() : '';
-    out.add(WeldEntry(
+    final entry = WeldEntry(
       id: newId(),
       weldNo: w.number,
       projectName: projectName,
@@ -1202,9 +1207,15 @@ WeldJournalImport weldJournalEntries({
       status: WeldStatus.pending,
       pwhtRequired: w.pwht,
       ndt: nde,
-    ));
+    );
+    if (taken.containsKey(key)) {
+      candidates[w.number] = entry;
+    } else {
+      out.add(entry);
+    }
   }
   return WeldJournalImport(keyBase,
+      candidates: candidates,
       toInsert: out,
       skipped: skipped,
       skippedSources: skippedSources,

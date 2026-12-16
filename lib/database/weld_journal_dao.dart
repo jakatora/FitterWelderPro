@@ -209,24 +209,29 @@ class WeldJournalDao with _JournalOwnerAccess {
       active.add(key);
       linked[key]?.add(row['project_id'] as String?);
     }
-    for (final number in plan.skipped) {
+    for (final number in [...plan.skipped, ...plan.separate]) {
       final key = weldJournalKey(plan.drawingOrProject, number);
       if (!active.contains(key) ||
           !setEquals(plan.skippedSources[number], linked[key])) {
         throw const ScanJournalChanged();
       }
     }
+    // An exception applies once to this exact reviewed number. All other
+    // occupied numbers still abort the entire project transaction.
+    final approved = plan.separate.toSet();
     for (final entry in plan.toInsert) {
       final drawing = weldDrawingOrProject(entry.isoDrawing, entry.projectName);
       if (entry.projectId != projectId ||
           drawing != plan.drawingOrProject ||
           entry.isDeleted ||
           entry.status != WeldStatus.pending ||
-          !active.add(weldJournalKey(drawing, entry.weldNo))) {
+          (!approved.remove(entry.weldNo) &&
+              !active.add(weldJournalKey(drawing, entry.weldNo)))) {
         throw const ScanJournalChanged();
       }
       await _insertWithHistory(txn, owner, entry, by, null);
     }
+    if (approved.isNotEmpty) throw const ScanJournalChanged();
   }
 
   /// The assistant rechecks the approved project/number in the write transaction.

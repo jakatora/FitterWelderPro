@@ -456,6 +456,139 @@ void main() {
     await settleStorage(t);
   });
 
+  testWidgets(
+      'a second sheet may explicitly keep an independent FW-017 after review only',
+      (t) async {
+    large(t);
+    const number = 'ISO-477';
+    final first = await openIssue(t, number, 'A', sheet: '02/09');
+    await onWelds(t);
+    await tapAndWait(
+        t, find.text('Zapisz ze spoinami'), find.text('Zapisać projekt?'));
+    await tapAndWait(t, find.text('Zapisz'), find.text('Lista cięć'));
+    await settleStorage(t);
+    final second = await openIssue(t, number, 'B', sheet: '08/09');
+    await t.tap(find.text('Identyfikacja z rysunku'));
+    await settleStorage(t);
+    await t.enterText(find.byKey(const Key('iso-edit-sheet')), '03/09');
+    await settleStorage(t);
+    await onWelds(t);
+    final option = find.byKey(const ValueKey('iso-separate-weld-FW-017'));
+    Future<void> review() async {
+      await tapAndWait(t, find.text('Zapisz ze spoinami'),
+          find.byKey(const Key('iso-prior-projects')));
+      expect(option, findsOneWidget);
+      expect(find.text('Pominięte spoiny · 1'), findsOneWidget);
+      expect(find.textContaining('02/09'), findsWidgets);
+      await t.tap(option);
+      await t.pumpAndSettle();
+      expect(find.text('Pominięte spoiny · 1'), findsNothing);
+      expect(find.text('Dziennik spoin: 2 (Oczekuje)'), findsOneWidget);
+    }
+
+    await review();
+    await t.tap(option);
+    await t.pumpAndSettle();
+    expect(find.text('Pominięte spoiny · 1'), findsOneWidget);
+    await t.tap(option);
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('iso-prior-back')));
+    await settleStorage(t);
+    await review();
+    // An existing link disappears between selection and commit.
+    final previous = (await t.runAsync(() async {
+      final source =
+          (await ProjectDao().listAll()).singleWhere((p) => p.name == first.id);
+      final db = await AppDatabase.get();
+      expect(
+          await db.update('weld_journal', {'project_id': null},
+              where: 'project_id=? AND weld_no=?',
+              whereArgs: [source.id, 'FW-017']),
+          1);
+      return source;
+    }))!;
+    await tapAndWait(t, find.byKey(const Key('iso-prior-save')),
+        find.textContaining('Dziennik zmienił się'));
+    await t.runAsync(() async {
+      expect((await ProjectDao().listAll()).where((p) => p.name == second.id),
+          isEmpty);
+      final db = await AppDatabase.get();
+      expect(
+          await db.update('weld_journal', {'project_id': previous.id},
+              where: 'project_id IS NULL AND weld_no=? AND iso_drawing=?',
+              whereArgs: ['FW-017', number]),
+          1);
+    });
+    await review();
+    await tapAndWait(
+        t, find.byKey(const Key('iso-prior-save')), find.text('Lista cięć'));
+    await settleStorage(t);
+    await t.runAsync(() async {
+      final projects = await ProjectDao().listAll();
+      final left = projects.singleWhere((p) => p.name == first.id);
+      final right = projects.singleWhere((p) => p.name == second.id);
+      expect(right.printedSheet, '03/09');
+      final db = WeldJournalDao();
+      final entries = await db.listAll();
+      final old = entries
+          .singleWhere((e) => e.projectId == left.id && e.weldNo == 'FW-017');
+      final items = entries.where((e) => e.projectId == right.id);
+      expect(items.map((e) => e.weldNo), unorderedEquals(['FW-017', 'W-019']));
+      final next = items.singleWhere((e) => e.weldNo == 'FW-017');
+      expect(next.id, isNot(old.id));
+      expect(next.notes, contains('03/09'));
+      expect(old.notes, isNot(contains('03/09')));
+      expect(await db.history(next.id), hasLength(1));
+      expect(await db.history(old.id), hasLength(1));
+      final csv = buildWeldJournalCsv(items.map(weldJournalRecordOf).toList());
+      expect(csv, contains('03/09'));
+      expect(csv, contains('FW-017'));
+    });
+  });
+  test('only clearly separate numbered sheets can offer another joint',
+      () async {
+    const number = 'ISO-478';
+    const a = IsoScanRecord(
+        id: '478a',
+        createdAt: 478,
+        envelopeJson: '{"result":{"titleBlock":{"sheet":"02/09"}}}');
+    const b = IsoScanRecord(id: '478b', createdAt: 479, envelopeJson: '{}');
+    final dao = ProjectDao();
+    await IsoScanDao().insert(a);
+    await dao.insert(priorProject('478p', number, ref: a.projectRef));
+    final history = await dao.scanHistory(b.projectRef, number);
+    const links = {'478p'};
+    expect(history.distinctSources('03/09', links), ['02/09']);
+    for (final page in [
+      '2',
+      '2 / 9',
+      '02 of 8',
+      '002 z 09',
+      '2 von 9',
+      '-3',
+      '0',
+      'A3',
+      '3/?',
+      '10/09',
+      ''
+    ]) {
+      expect(history.distinctSources(page, links), isEmpty, reason: page);
+    }
+    for (final ids in <Set<String?>>[
+      {},
+      {null},
+      {'478p', null},
+      {'478p', 'absent'}
+    ]) {
+      expect(history.distinctSources('03/09', ids), isEmpty);
+    }
+    for (final ref in [a.projectRef, null]) {
+      expect(
+          (await dao.scanHistory(ref, number)).distinctSources('03/09', links),
+          isEmpty);
+    }
+  });
+
   test('ordinary project names remain searchable next to exact sheet queries',
       () {
     final p = priorProject('Sheet Metal / A', 'ISO-305');

@@ -146,11 +146,13 @@ class ProjectDao {
         if (p.scanRef != null) 'scan_ref': p.scanRef,
         ...p.identity.toRow(),
       });
+      String? savedPage;
       if (p.scanRef case final ref?) {
         final reading = await IsoScanDao.forProjectIn(txn, owner, p.id, ref);
         final stamp = scanSheetSnapshot(ref, reading?.envelope,
             correction: cutDraft?.sheetCorrection);
         if (stamp != null) {
+          savedPage = savedScanSheet({'scan_ref': ref, 'scan_sheet': stamp})?.label;
           await txn.update('projects', {'scan_sheet': stamp},
               where: 'id = ? AND owner_scope = ?', whereArgs: [p.id, owner.key]);
         }
@@ -166,6 +168,14 @@ class ProjectDao {
         await batch.commit(noResult: true);
       }
       if (journal != null) {
+        final plan = journal.plan;
+        for (final mark in plan.separate) {
+          if (reviewedProjects == null || savedPage == null ||
+              savedPage != plan.separateSheet ||
+              reviewedProjects.distinctSources(savedPage, plan.skippedSources[mark]).isEmpty) {
+            throw const ScanJournalChanged();
+          }
+        }
         await journal.dao.insertScanInTransaction(
             txn, owner, p.id, journal.plan, journal.stamp);
       }
