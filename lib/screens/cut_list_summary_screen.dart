@@ -1,6 +1,7 @@
 import '../database/component_heat_dao.dart';
 import '../database/component_library_dao.dart';
 import '../widgets/local_record_scope.dart';
+import '../widgets/cut_iso_source.dart';
 import '../widgets/workshop_app_bar.dart';
 import '../utils/decimal_input_text.dart';
 import 'dart:io';
@@ -453,6 +454,10 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
                   children: [
                     // ── NAGŁÓWEK PROJEKTU ─────────────────────────────────
                     _ProjectHeader(project: p),
+                    if (p.scanRef != null && _segments.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      CutIsoSource(project: p, segments: _segments, session: widget.session),
+                    ],
                     const SizedBox(height: 16),
 
                     if (!hasPlan)

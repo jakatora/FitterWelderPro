@@ -98,7 +98,8 @@ class AppDatabase {
   // v37: physical ISO fitting identities and specifications per segment.
   // v38: private site photo on a drawing, separate from the exported sketch.
   // v39: split-pipe heat records follow an identified saw piece.
-  static const int _dbVersion = 39;
+  // v40: a saved cut list can point back to its exact local ISO reading.
+  static const int _dbVersion = 40;
 
   /// The schema version [get] opens the database at.
   ///
@@ -168,6 +169,7 @@ class AppDatabase {
       await _ensureColumn(connection, 'iso_drawings', 'owner_scope',
           "TEXT NOT NULL DEFAULT 'guest'");
       await _ensureColumn(connection, 'iso_drawings', 'site_photo_path', 'TEXT');
+      await _ensureColumn(connection, 'projects', 'scan_ref', 'TEXT');
       await connection.transaction((txn) => _ensureJournalOwners(txn));
       await _ensureColumn(connection, 'welder_certificates', 'owner_scope',
           "TEXT NOT NULL DEFAULT 'guest'");
@@ -590,6 +592,10 @@ CREATE TABLE IF NOT EXISTS projects (
       await _ensureColumn(db, 'component_heats', 'piece_mm', 'REAL');
     }
 
+    if (oldVersion < 40) {
+      await _ensureColumn(db, 'projects', 'scan_ref', 'TEXT');
+    }
+
     // Last, now that every column the indexes reference exists.
     await _createIndexes(db);
   }
@@ -960,6 +966,7 @@ CREATE TABLE IF NOT EXISTS projects (
   gap_mm REAL NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
+  scan_ref TEXT,
 ${_columnsDdl(kProjectIdentityColumns)}
 );
 ''');

@@ -103,6 +103,8 @@ class ScanReviewScreen extends StatelessWidget {
   /// a screen back.
   final String? imagePath;
 
+  final String? scanRef;
+
   const ScanReviewScreen({
     super.key,
     required this.scan,
@@ -110,6 +112,7 @@ class ScanReviewScreen extends StatelessWidget {
     this.initialDiameterMm,
     this.initialWallThicknessMm,
     this.imagePath,
+    this.scanRef,
   });
 
   @override
@@ -117,14 +120,15 @@ class ScanReviewScreen extends StatelessWidget {
         restartOnAccountChange: false,
         builder: (_, session) => _ScanReviewBody(
           scan: scan, suggestedName: suggestedName, initialDiameterMm: initialDiameterMm,
-          initialWallThicknessMm: initialWallThicknessMm, imagePath: imagePath, session: session,
+          initialWallThicknessMm: initialWallThicknessMm, imagePath: imagePath, scanRef: scanRef, session: session,
         ),
       );
 }
 
 class _ScanReviewBody extends StatefulWidget {
   const _ScanReviewBody({required this.scan, required this.session, this.suggestedName,
-      this.initialDiameterMm, this.initialWallThicknessMm, this.imagePath});
+      this.initialDiameterMm, this.initialWallThicknessMm, this.imagePath, this.scanRef});
+  final String? scanRef;
   final AiScanResult scan;
   final String? suggestedName;
   final double? initialDiameterMm;
@@ -597,6 +601,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         gapMm: gapMm,
         createdAt: now,
         updatedAt: now,
+        scanRef: widget.scanRef,
         lineNo: identity.lineNo,
         isoNo: identity.isoNo,
         isoRev: identity.isoRev,

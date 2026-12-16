@@ -1,4 +1,5 @@
 import 'package:cut_list_app/database/iso_drawing_dao.dart';
+import 'package:cut_list_app/database/iso_scan_dao.dart';
 import 'package:cut_list_app/database/weld_quote_dao.dart';
 import 'package:cut_list_app/domain/quotes/weld_quote.dart';
 import 'package:cut_list_app/domain/quotes/weld_geometry.dart';
@@ -467,8 +468,22 @@ void main() {
         diameterOutMm: null,
         createdAt: 1,
         updatedAt: 1));
+    final scan = IsoScanRecord(
+        id: 'scan-a',
+        imagePath: await photo('source-a.png'),
+        envelopeJson: '{"result":{"titleBlock":{"revision":"B"}}}',
+        createdAt: 12);
+    await IsoScanDao().insert(scan);
+    // This file only appears *after* export. A restored project may never
+    // adopt another account's later photo with the same name.
+    await IsoScanDao().insert(IsoScanRecord(
+        id: 'without-file',
+        imagePath: p.join(heatPhotos.path, 'later-a.png'),
+        envelopeJson: '{"result":{}}',
+        createdAt: 4));
     Project project(String id) => Project(
         id: id,
+        scanRef: id == 'pa' ? scan.projectRef : null,
         name: 'Rack $id',
         materialGroup: 'SS',
         diameterMm: 114.3,
@@ -524,11 +539,26 @@ void main() {
         .copy(p.join(sandbox.path, 'carried-projects.zip'));
 
     await account.signIn('B', 'fixture-password');
+    await File(scan.imagePath!).writeAsString('NEW-A');
+    await photo('later-a.png');
     await ProjectDao().insert(project('pb'));
     await DataBackup.restore(archive.path);
 
     final copy = (await ProjectDao().listAll()).single;
     expect(copy.name, 'Rack pa');
+    final scans = IsoScanDao();
+    final readings = await scans.listRecent();
+    expect(readings, hasLength(2));
+    final imported = readings.first;
+    expect(readings.last.imagePath, isNull);
+    expect(imported.id, isNot(scan.id));
+    expect(copy.scanRef, imported.projectRef);
+    expect(await scans.forProject('pa', scan.projectRef), isNull);
+    final sheet = await scans.forProject(copy.id, copy.scanRef!);
+    expect(await File(sheet!.imagePath!).readAsString(), 'PHOTO-source-a.png');
+    expect(sheet.imagePath, isNot(scan.imagePath));
+    await scans.deleteById(imported.id);
+    expect(await scans.forProject(copy.id, copy.scanRef!), isNull);
     expect(copy.id, isNot('pa'), reason: 'id A nie może przejąć projektu A');
     final seg = (await SegmentDao().listForProject(copy.id)).single;
     expect(seg.id, isNot('sa'));
@@ -562,5 +592,8 @@ void main() {
     expect(await CutMarkDao().forProject('pa'), hasLength(1));
     expect((await HeatPhotoDao().listForProject('pa')).single.id, 'ph-a');
     expect((await ComponentLibraryDao().listAll()).single.id, 'el-a');
+    final original = await scans.forProject('pa', scan.projectRef);
+    expect(original!.imagePath, scan.imagePath);
+    expect(await File(original.imagePath!).readAsString(), 'NEW-A');
   });
 }

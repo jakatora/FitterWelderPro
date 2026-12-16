@@ -106,6 +106,7 @@
 library;
 
 import '../database/attachment_columns.dart';
+import '../database/iso_scan_dao.dart' show IsoScanRecord;
 export '../database/attachment_columns.dart' show kPhotoPathColumns;
 
 import 'dart:convert';
@@ -1117,6 +1118,8 @@ const _projectChildren = {
 /// cofnięcie restore) są pomijane — nigdy nie trafiają do cudzego projektu.
 class _ProjectTree {
   final projectMap = <Object?, String>{};
+  final scanMap = <Object?, String>{};
+  final scanReferences = <String, String>{};
   final segmentMap = <Object?, String>{};
   final libraryMap = <Object?, String>{};
   final droppedProjects = <Object?>{};
@@ -1143,6 +1146,21 @@ class _ProjectTree {
         (row['owner_scope'] ?? LocalRecordOwner.guest) != owner;
 
     final tree = _ProjectTree();
+    // Projects may be restored before scans. Plan both ids up front and
+    // remap only the exact reading present in this backup, never by name.
+    if (liveTables.contains('iso_scans') && tables.containsKey('iso_scans')) {
+      final foreign = (await txn.query('iso_scans',
+              columns: ['id'], where: 'owner_scope != ?', whereArgs: [owner]))
+          .map((r) => r['id']).toSet();
+      for (final row in tables['iso_scans']!) {
+        final id = row['id'];
+        if (otherOwner(row) || !foreign.contains(id)) continue;
+        final mapped = tree.scanMap.putIfAbsent(id, () => const Uuid().v4());
+        final original = IsoScanRecord.fromRow(row);
+        tree.scanReferences[original.projectRef] =
+            IsoScanRecord.fromRow({...row, 'id': mapped}).projectRef;
+      }
+    }
     tree.foreignProjects.addAll((await txn.query('projects',
             columns: ['id'], where: 'owner_scope != ?', whereArgs: [owner]))
         .map((r) => r['id']));
@@ -1650,6 +1668,11 @@ Future<void> _refill(
           } else if (projectTree != null && entry.key == 'projects') {
             ownedRow['id'] =
                 projectTree.projectMap[ownedRow['id']] ?? ownedRow['id'];
+            final ref = projectTree.scanReferences[ownedRow['scan_ref']];
+            if (ref != null) ownedRow['scan_ref'] = ref;
+          } else if (projectTree != null && entry.key == 'iso_scans' &&
+              projectTree.scanMap.containsKey(ownedRow['id'])) {
+            ownedRow['id'] = projectTree.scanMap[ownedRow['id']];
           } else if (projectTree != null && entry.key == 'component_library') {
             ownedRow['id'] =
                 projectTree.libraryMap[ownedRow['id']] ?? ownedRow['id'];
@@ -2298,9 +2321,9 @@ class DataBackup {
             if (path is! String) continue;
             final base = zipEntryBaseName(path);
             final name = destinations[base];
-            // Never let an incoming sketch point at a local file that was
-            // not included in its archive (e.g. another account's photo).
-            if (entry.key == 'iso_drawings' && name == null) {
+            // Never adopt a local drawing/photo absent from the archive.
+            if (name == null &&
+                (entry.key == 'iso_drawings' || entry.key == 'iso_scans')) {
               row[entry.value] = null;
             } else if (name != null && name != base) {
               row[entry.value] = name;

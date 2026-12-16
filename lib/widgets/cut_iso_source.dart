@@ -1,0 +1,309 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+
+import '../database/iso_scan_dao.dart';
+import '../i18n/app_language.dart';
+import '../models/project.dart';
+import '../models/segment.dart';
+import '../services/heat_photo_storage.dart';
+import '../services/bar_nesting.dart' show formatCutMm;
+import '../services/cut_list_summary.dart' show segmentLabel;
+import '../utils/decimal_input_text.dart';
+import '../services/iso_scanner_ai.dart';
+import 'account_session_popup.dart';
+import 'iso_reference_photo.dart';
+import 'local_record_scope.dart';
+import 'scan_photo_comparison.dart';
+
+/// Review the current project against its archived source without another scan.
+class CutIsoSource extends StatefulWidget {
+  const CutIsoSource(
+      {super.key,
+      required this.project,
+      required this.segments,
+      required this.session});
+  final Project project;
+  final List<Segment> segments;
+  final LocalRecordSession session;
+
+  @override
+  State<CutIsoSource> createState() => _CutIsoSourceState();
+}
+
+class _CutIsoSourceState extends State<CutIsoSource> {
+  bool busy = false;
+
+  Future<void> open() async {
+    if (busy) return;
+    final session = widget.session;
+    final project = widget.project;
+    final segments = widget.segments;
+    final ref = project.scanRef;
+    if (ref == null || !session.isCurrent || segments.isEmpty) return;
+    final scans = IsoScanDao(captureOwner: session.captureOwner);
+    bool active() =>
+        mounted &&
+        session.isCurrent &&
+        identical(project, widget.project) &&
+        ModalRoute.isCurrentOf(context) != false;
+    void message(String pl, String en) {
+      if (!active()) return;
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(content: Text(context.tr(pl: pl, en: en))));
+    }
+
+    void unavailable() => message(
+        'Brak odczytu w archiwum lub zmienił się arkusz. Lista cięć pozostaje w projekcie.',
+        'The reading is missing or has changed. Your cuts are still in the project.');
+    setState(() => busy = true);
+    IsoReferencePhoto? photo;
+    try {
+      final record = await scans.forProject(project.id, ref);
+      if (!active()) return;
+      final data = record?.envelope;
+      if (data == null || data['result'] is! Map) {
+        unavailable();
+        return;
+      }
+      final header = AiScanResult.fromEnvelope(data).titleBlock;
+      final path = record?.imagePath;
+      try {
+        if (path == null) throw const FormatException();
+        final root = await heatPhotosDirectory();
+        final file = File(path);
+        if (!p.equals(file.absolute.parent.path, root.absolute.path) ||
+            !p.equals(p.dirname(await file.resolveSymbolicLinks()),
+                await root.resolveSymbolicLinks())) {
+          throw const FormatException();
+        }
+        if (!active()) return;
+        photo = await IsoReferencePhoto.read(path);
+      } catch (_) {
+        message(
+            'Przywróć zdjęcie w archiwum skanera ISO, aby porównać wymiary.',
+            'Restore the photo in the ISO scanner history to compare dimensions.');
+        return;
+      }
+      if (!active()) return;
+      final current = await scans.forProject(project.id, ref);
+      if (!active()) return;
+      if (current == null || current.imagePath != path) {
+        unavailable();
+        return;
+      }
+      final preview = photo.preview;
+      if (!mounted) return;
+      // Do not carry a previous restore error over the photo controls.
+      ScaffoldMessenger.of(context).removeCurrentSnackBar();
+      await Navigator.of(context).push(ownerBoundPageRoute<void>(
+          builder: (_) => _CompareCuts(
+              project: project,
+              segments: segments,
+              preview: preview,
+              header: header)));
+    } catch (_) {
+      unavailable();
+    } finally {
+      if (mounted) setState(() => busy = false);
+      await photo?.preview.evict();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => OutlinedButton.icon(
+      key: const Key('cut-iso-source'),
+      onPressed: busy ? null : open,
+      icon: busy
+          ? const SizedBox.square(
+              dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+          : const Icon(Icons.image_search_outlined),
+      label: Text(
+          context.tr(pl: 'Porównaj z rysunkiem ISO', en: 'Check ISO drawing'),
+          textAlign: TextAlign.center));
+}
+
+class _CompareCuts extends StatefulWidget {
+  const _CompareCuts(
+      {required this.project,
+      required this.segments,
+      required this.preview,
+      required this.header});
+  final Project project;
+  final List<Segment> segments;
+  final ImageProvider preview;
+  final AiTitleBlock header;
+
+  @override
+  State<_CompareCuts> createState() => _CompareCutsState();
+}
+
+class _CompareCutsState extends State<_CompareCuts> {
+  int index = 0;
+
+  String sizeOf(Segment piece) {
+    String size(double value) =>
+        decimalInputText(value).replaceFirst(RegExp(r'\.0$'), '');
+    return 'Ø${size(piece.diameterMm)} × ${size(piece.wallThicknessMm)} mm';
+  }
+
+  Future<void> choose() async {
+    final parts = widget.segments;
+    final selected = await showOwnerBoundBottomSheet<int>(
+        context: context,
+        showDragHandle: true,
+        builder: (context) => SafeArea(
+            child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: parts.length,
+                itemBuilder: (context, i) {
+                  final piece = parts[i];
+                  return ListTile(
+                      key: Key('cut-iso-piece-$i'),
+                      selected: i == index,
+                      leading: Icon(i == index
+                          ? Icons.check_circle
+                          : Icons.circle_outlined),
+                      title: Text(segmentLabel(piece)),
+                      subtitle: Wrap(spacing: 12, children: [
+                        Text('CUT ${formatCutMm(piece.cutMm)} mm'),
+                        Text(sizeOf(piece))
+                      ]),
+                      onTap: () => Navigator.of(context).pop(i));
+                })));
+    if (mounted && selected != null) setState(() => index = selected);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    String tr(String pl, String en) => context.tr(pl: pl, en: en);
+    final theme = Theme.of(context);
+    final header = widget.header;
+    final project = widget.project;
+    final length = widget.segments.length;
+    final segment = widget.segments[index];
+    final label = segmentLabel(segment);
+    final spool = segment.spoolId;
+    final details = [
+      if (header.drawingNumber != null) header.drawingNumber!,
+      if (header.sheet != null)
+        tr('Arkusz ${header.sheet}', 'Sheet ${header.sheet}'),
+      if (header.revision != null)
+        tr('Rew. ${header.revision}', 'Rev. ${header.revision}'),
+    ];
+    bool differs(String? value, String? original) =>
+        value != null && original != null && value.trim() != original.trim();
+    final mismatch = differs(project.lineNo, header.lineNumber) ||
+        differs(project.isoNo, header.drawingNumber) ||
+        differs(project.isoRev, header.revision);
+    final offset = segment.isoMm - segment.cutMm;
+    final sign = offset < 0 ? '+' : '−';
+    String mm(double value) {
+      final formatted = formatCutMm(value);
+      return formatted.contains('.') || formatted == '—'
+          ? formatted
+          : '$formatted.0';
+    }
+
+    // A project may have been edited after import. Only attribute the whole
+    // deduction to the ends when the saved values actually explain it.
+    final split = segment.startValueMm + segment.endValueMm;
+    final showEnds = offset > 0 &&
+        (split - offset).abs() < 0.00001 &&
+        segment.startValueMm >= 0 &&
+        segment.endValueMm >= 0;
+    return ScanPhotoComparison(
+        title: tr('Rysunek ISO', 'ISO drawing'),
+        preview: widget.preview,
+        fields:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (mismatch) ...[
+            Text(
+                tr('Dane projektu różnią się od odczytu. Sprawdź arkusz przed cięciem.',
+                    'Project details differ from the reading. Verify the sheet before cutting.'),
+                style: theme.textTheme.titleSmall
+                    ?.copyWith(color: theme.colorScheme.error)),
+            Text([
+              tr('Projekt', 'Project'),
+              project.lineNo,
+              project.isoNo,
+              if (project.isoRev != null)
+                tr('Rew. ${project.isoRev}', 'Rev. ${project.isoRev}')
+            ].whereType<String>().join(' · ')),
+            const Divider(),
+          ],
+          Row(children: [
+            IconButton.filledTonal(
+                key: const Key('cut-iso-prev'),
+                tooltip: tr('Poprzedni odcinek', 'Previous piece'),
+                onPressed: index > 0 ? () => setState(() => index--) : null,
+                icon: const Icon(Icons.chevron_left)),
+            Expanded(
+                child: TextButton(
+                    key: const Key('cut-iso-choose'),
+                    onPressed: length > 1 ? choose : null,
+                    child: Wrap(
+                        alignment: WrapAlignment.center,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                              '${tr('Odcinek', 'Piece')} ${index + 1} / $length',
+                              textAlign: TextAlign.center),
+                          if (length > 1) const Icon(Icons.arrow_drop_down),
+                        ]))),
+            IconButton.filledTonal(
+                key: const Key('cut-iso-next'),
+                tooltip: tr('Następny odcinek', 'Next piece'),
+                onPressed:
+                    index + 1 < length ? () => setState(() => index++) : null,
+                icon: const Icon(Icons.chevron_right)),
+          ]),
+          const SizedBox(height: 8),
+          Wrap(spacing: 12, children: [
+            Text(
+                [
+                  label,
+                  if (spool != null &&
+                      segment.label != spool &&
+                      !(segment.label?.startsWith('$spool/') ?? false))
+                    spool
+                ].join(' · '),
+                style: theme.textTheme.titleSmall),
+            Text(sizeOf(segment), style: theme.textTheme.titleSmall),
+          ]),
+          Text('CUT ${mm(segment.cutMm)} mm',
+              style: theme.textTheme.headlineSmall?.copyWith(
+                  color: theme.colorScheme.primary,
+                  fontWeight: FontWeight.bold)),
+          Text('ISO ${mm(segment.isoMm)} $sign ${mm(offset.abs())} mm',
+              style: theme.textTheme.bodyLarge),
+          if (showEnds)
+            Wrap(spacing: 8, children: [
+              Text(tr('Początek i koniec', 'Start and end'),
+                  style: theme.textTheme.bodySmall),
+              Text(
+                  '${formatCutMm(segment.startValueMm)} + ${formatCutMm(segment.endValueMm)} mm',
+                  style: theme.textTheme.labelMedium),
+            ])
+          else
+            Text(
+                tr('Wymiar z projektu i łączna korekta',
+                    'Project dimension and total adjustment'),
+                style: theme.textTheme.bodySmall),
+          const Divider(height: 24),
+          Text(tr('Odczyt z arkusza', 'Sheet reading'),
+              style: theme.textTheme.labelLarge
+                  ?.copyWith(color: theme.colorScheme.primary)),
+          if (header.lineNumber != null)
+            Text(header.lineNumber!, style: theme.textTheme.titleMedium),
+          if (details.isNotEmpty) Text(details.join(' · ')),
+          const SizedBox(height: 8),
+          Text(
+              tr('Sprawdź linię i rewizję. Zdjęcie jest dostępne wśród ${IsoScanDao.keep} ostatnich odczytów skanera.',
+                  'Check the line and revision. The photo is available in the last ${IsoScanDao.keep} scanner readings.'),
+              style: theme.textTheme.bodySmall),
+        ]),
+        actions: const []);
+  }
+}

@@ -115,6 +115,7 @@ class ProjectDao {
         'gap_mm': p.gapMm,
         'created_at': p.createdAt,
         'updated_at': p.updatedAt,
+        if (p.scanRef != null) 'scan_ref': p.scanRef,
         ...p.identity.toRow(),
       });
       if (segments.isNotEmpty) {

@@ -6,11 +6,13 @@ import 'package:file_picker/file_picker.dart';
 import 'package:image/image.dart' as img;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cut_list_app/database/db.dart';
+import 'package:cut_list_app/models/project.dart';
 import 'package:cut_list_app/database/iso_scan_dao.dart';
 import 'package:cut_list_app/database/project_dao.dart';
 import 'package:cut_list_app/database/segment_dao.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/screens/iso_scanner_screen.dart';
+import 'package:cut_list_app/screens/cut_list_summary_screen.dart';
 import 'package:cut_list_app/services/heat_photo_storage.dart';
 import 'package:cut_list_app/services/account_service.dart';
 import 'package:cut_list_app/widgets/iso_reference_photo.dart';
@@ -138,6 +140,49 @@ Future<void> asyncHit(WidgetTester t, Finder button) async {
   await settleReference(t);
 }
 
+Future<Project> seedCutSource(IsoScanRecord source,
+    {String rev = 'B', String suffix = ''}) async {
+  final project = Project(
+      id: 'sheet-${source.id}-$rev$suffix',
+      name: 'ISO • 01 / $rev',
+      materialGroup: 'SS',
+      diameterMm: 114.3,
+      wallThicknessMm: 6.02,
+      currentDiameterMm: 114.3,
+      stockLengthMm: 6000,
+      sawKerfMm: 1,
+      gapMm: 0,
+      createdAt: 100,
+      updatedAt: 100,
+      isoNo: 'ISO-01',
+      isoRev: rev,
+      lineNo: 'DN100-P-1001-A1A',
+      scanRef: source.projectRef);
+  await ProjectDao().insertWithSegments(project, [
+    for (final n in [1, 2, 3])
+      {
+        'id': '${project.id}-$n',
+        'project_id': project.id,
+        'seq_no': n,
+        'diameter_mm': 114.3,
+        'wall_thickness_mm': 6.02,
+        'start_kind': 'NONE',
+        'end_kind': 'NONE',
+        'start_value_mm': n == 1 ? 0 : 152,
+        'end_value_mm': n == 3 ? 0 : 152,
+        'iso_ref': 'AXIS|AXIS',
+        'iso_expr': ['1500', '1524', '700'][n - 1],
+        'iso_mm': [1500, 1524, 700][n - 1],
+        'cut_mm': [1348, 1220, 548][n - 1],
+        'label': 'P-0$n',
+        'spool_id': 'SP-01',
+        'created_at': 100,
+        'updated_at': 100
+      }
+  ]);
+  return project;
+}
+
 void main() {
   useTestDatabase();
   late Directory folder;
@@ -181,6 +226,71 @@ void main() {
         envelopeJson: original.envelopeJson.replaceFirst('ISO-01', 'ISO-02')));
     expect(await scans.restorePhoto(original, file.path), isFalse);
     expect((await scans.latest())!.imagePath, isNull);
+  });
+
+  test(
+      'Link survives rename and restoration but rejects a substituted reading and a different owner',
+      () async {
+    final original = await seedReference();
+    final project = await seedCutSource(original, rev: 'C');
+    final scans = IsoScanDao();
+    final ref = project.scanRef!;
+    expect(await scans.forProject(project.id, 'invalid'), isNull);
+    expect(await scans.forProject('other', ref), isNull);
+    await scans.rename(original.id, 'New name');
+    expect((await scans.forProject(project.id, ref))!.name, 'New name');
+    await scans.restorePhoto(original, file.path);
+    expect((await scans.forProject(project.id, ref))!.imagePath, file.path);
+    await seedSignedInAccount();
+    addTearDown(seedGuestAccount);
+    expect(await scans.forProject(project.id, ref), isNull);
+    await seedGuestAccount();
+    await scans.deleteById(original.id);
+    await scans.insert(IsoScanRecord(
+        id: original.id,
+        createdAt: original.createdAt,
+        envelopeJson: original.envelopeJson.replaceFirst('ISO-01', 'ISO-03')));
+    expect(await scans.forProject(project.id, ref), isNull);
+    expect((await ProjectDao().getById(project.id))!.scanRef, ref);
+  });
+
+  testWidgets(
+      'A sheet outside storage is refused, a conflicting revision is flagged and signing out closes the photo',
+      (t) async {
+    await t.runAsync(seedSignedInAccount);
+    addTearDown(seedGuestAccount);
+    final project = await t.runAsync(() async =>
+        seedCutSource(await seedReference(missing: file.path), rev: 'D'));
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.en),
+        child:
+            MaterialApp(home: CutListSummaryScreen(projectId: project!.id))));
+    await settleReference(t);
+    await asyncHit(t, keyOf('cut-iso-source'));
+    expect(find.textContaining('Restore the photo'), findsOneWidget);
+    expect(keyOf('iso-source-viewport'), findsNothing);
+    await t.runAsync(() async {
+      final owned = await persistPickedHeatPhoto(file.path);
+      final scans = IsoScanDao();
+      expect(await scans.restorePhoto((await scans.latest())!, owned), isTrue);
+    });
+    await asyncHit(t, keyOf('cut-iso-source'));
+    await waitForImage(t);
+    expect(find.textContaining('Project details differ'), findsOneWidget);
+    expect(find.textContaining('Rev. D'), findsOneWidget);
+    expect(find.textContaining('Rev. B'), findsOneWidget);
+    await hit(t, keyOf('iso-full'));
+    expect(keyOf('cut-iso-next'), findsNothing);
+    await hit(t, keyOf('iso-full'));
+    await hit(t, keyOf('cut-iso-choose'));
+    expect(keyOf('cut-iso-piece-0'), findsOneWidget);
+    await t.runAsync(() => AccountService.instance.signOut());
+    await settleReference(t);
+    expect(keyOf('cut-iso-piece-0'), findsNothing);
+    await settleReference(t);
+    expect(keyOf('iso-source-viewport'), findsNothing);
+    expect(keyOf('cut-iso-source'), findsNothing);
+    expect(await t.runAsync(() => ProjectDao().getById(project.id)), isNull);
   });
 
   Future<void> start(WidgetTester t) async {
@@ -235,6 +345,51 @@ void main() {
     expect((await SharedPreferences.getInstance()).getInt('iso_scan_count_v1'),
         isNull);
     await settleReference(t);
+    expect(keyOf('cut-iso-source'), findsOneWidget);
+    await asyncHit(t, keyOf('cut-iso-source'));
+    await waitForImage(t);
+    await hit(t, keyOf('cut-iso-next'));
+    expect(find.textContaining('Arkusz 2/3'), findsOneWidget);
+    expect(find.textContaining('Rew. B'), findsOneWidget);
+    expect(find.textContaining('DN100-P-1001-A1A'), findsOneWidget);
+    expect(find.text('CUT 1220.0 mm'), findsOneWidget);
+    expect(find.textContaining('1524.0 − 304.0'), findsOneWidget);
+    expect(find.textContaining('152 + 152 mm'), findsOneWidget);
+    expect(find.text('S02'), findsOneWidget);
+    expect(find.text('Ø114.3 × 6.02 mm'), findsOneWidget);
+    await hit(t, keyOf('cut-iso-choose'));
+    await hit(t, keyOf('cut-iso-piece-2'));
+    expect(find.text('CUT 548.0 mm'), findsOneWidget);
+    await hit(t, keyOf('cut-iso-prev'));
+    await hit(t, keyOf('iso-full'));
+    expect(find.text('CUT 1220.0 mm'), findsNothing);
+    await hit(t, keyOf('iso-full'));
+    await hit(t, keyOf('cut-iso-prev'));
+    expect(find.text('CUT 1348.0 mm'), findsOneWidget);
+    await t.pumpWidget(const SizedBox.shrink());
+    await t.pumpAndSettle();
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.pl),
+        child: MaterialApp(
+            home: CutListSummaryScreen(projectId: parts.first.projectId))));
+    await settleReference(t);
+    await asyncHit(t, keyOf('cut-iso-source'));
+    await waitForImage(t);
+    await hit(t, keyOf('cut-iso-next'));
+    expect(find.text('CUT 1220.0 mm'), findsOneWidget);
+    await t.pageBack();
+    await settleReference(t);
+    File(saved.imagePath!).deleteSync();
+    await asyncHit(t, keyOf('cut-iso-source'));
+    expect(find.textContaining('Przywróć zdjęcie'), findsOneWidget);
+    await t.runAsync(() => IsoScanDao().deleteById(record.id));
+    await asyncHit(t, keyOf('cut-iso-source'));
+    expect(find.textContaining('Brak odczytu'), findsOneWidget);
+    expect(
+        (await t.runAsync(
+                () => SegmentDao().listForProject(parts.first.projectId)))!
+            .map((s) => s.cutMm),
+        [1348, 1220, 548]);
   });
 
   testWidgets(

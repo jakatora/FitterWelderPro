@@ -152,6 +152,9 @@ class Project {
   final int createdAt;
   final int updatedAt;
 
+  /// Local provenance only. Never include in ProjectIdentity or exports.
+  final String? scanRef;
+
   // ── v22: identification (all optional) ─────────────────────────────────
   final String? lineNo;
   final String? isoNo;
@@ -171,6 +174,7 @@ class Project {
     required this.gapMm,
     required this.createdAt,
     required this.updatedAt,
+    this.scanRef,
     this.lineNo,
     this.isoNo,
     this.isoRev,
@@ -201,6 +205,7 @@ class Project {
       gapMm: ((r['gap_mm'] as num?) ?? 0).toDouble(),
       createdAt: (r['created_at'] as num).toInt(),
       updatedAt: (r['updated_at'] as num).toInt(),
+      scanRef: r['scan_ref'] is String ? r['scan_ref'] as String : null,
       lineNo: identity.lineNo,
       isoNo: identity.isoNo,
       isoRev: identity.isoRev,

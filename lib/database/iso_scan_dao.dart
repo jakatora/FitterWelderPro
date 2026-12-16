@@ -13,6 +13,7 @@
 library;
 
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
 
 import '../services/heat_photo_storage.dart';
 
@@ -42,6 +43,11 @@ class IsoScanRecord {
     this.name,
     this.imagePath,
   });
+
+  /// Renaming the scan or restoring its photo must not break the link.
+  /// Reusing an id for a different reading must not retarget a saved cut.
+  String get projectRef => jsonEncode(
+      [id, createdAt, sha256.convert(utf8.encode(envelopeJson)).toString()]);
 
   /// The envelope decoded, or null when the stored text is not a JSON object
   /// (never thrown at the screen — a broken row is simply not reopenable).
@@ -86,6 +92,28 @@ class IsoScanDao {
   /// How many readings are kept; older ones are dropped on insert. The
   /// photos stay in `heat_photos` only as long as their row does.
   static const int keep = 30;
+
+  Future<IsoScanRecord?> forProject(String projectId, String ref) async {
+    final Object? parsed;
+    try {
+      parsed = jsonDecode(ref);
+    } on FormatException {
+      return null;
+    }
+    if (parsed case [String scanId, int created, String _]) {
+      final (owner, db) = await _owned.ownerAndDb();
+      final rows = await db.rawQuery(
+          'SELECT s.* FROM iso_scans s JOIN projects p ON p.owner_scope = s.owner_scope '
+          'WHERE p.id = ? AND p.scan_ref = ? AND s.id = ? AND s.created_at = ? '
+          'AND s.owner_scope = ? LIMIT 1',
+          [projectId, ref, scanId, created, owner.key]);
+      owner.requireCurrent();
+      if (rows.isEmpty) return null;
+      final record = IsoScanRecord.fromRow(rows.single);
+      if (record.projectRef == ref) return record;
+    }
+    return null;
+  }
 
   Future<void> insert(IsoScanRecord r) async {
     final (owner, db) = await _owned.ownerAndDb();

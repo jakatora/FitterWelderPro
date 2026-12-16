@@ -1006,6 +1006,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
           scan: scan,
           suggestedName: name.isEmpty ? null : name,
           imagePath: _imagePath,
+          scanRef: _stored?.row.projectRef,
         ),
       ),
     );

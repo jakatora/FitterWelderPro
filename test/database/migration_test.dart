@@ -1537,6 +1537,8 @@ CREATE TABLE component_library (
     expect((project['stock_length_mm']! as num).toDouble(), 12000.0);
     expect((project['gap_mm']! as num).toDouble(), 2.5);
     expect(project['updated_at'], 2000);
+    expect(project.containsKey('scan_ref'), isTrue);
+    expect(project['scan_ref'], isNull);
     for (final c in ['line_no', 'iso_no', 'iso_rev', 'client', 'spec']) {
       expect(project.containsKey(c), isTrue, reason: 'projects.$c missing');
       expect(project[c], isNull, reason: 'projects.$c must arrive empty');
