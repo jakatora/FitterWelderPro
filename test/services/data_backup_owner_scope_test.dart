@@ -8,6 +8,7 @@ import 'package:cut_list_app/domain/quotes/weld_quote.dart';
 import 'package:cut_list_app/domain/quotes/quote_import.dart' show importWeldFromJournal, JournalImportFilter, planQuoteImport, quoteJointsFromImport;
 import 'package:cut_list_app/domain/quotes/weld_geometry.dart';
 import 'package:cut_list_app/services/cut_quote_import.dart';
+import 'package:cut_list_app/domain/quotes/iso_issue.dart';
 import 'package:cut_list_app/services/scan_quote_import.dart';
 import 'package:cut_list_app/database/local_record_owner.dart';
 import 'package:cut_list_app/domain/iso_notebook/sketch_to_project.dart';
@@ -561,6 +562,8 @@ void main() {
     final second = copy.joints.single.journalRows.single;
     expect(second.key, isNot(first.key));
     expect(second.revision, first.revision);
+    expect(second.issue?.number, 'ISO-3');
+    expect(second.weldMark, 'W1');
     final restored = (await dao.listAll()).single;
     expect(restored.id, isNot('manual-a'));
     final rows = journalPricingWelds((await dao.pricingSources()).single,
@@ -657,10 +660,12 @@ void main() {
     final usage = ScanQuoteUsage.forJournal(pricingA, quote)!;
     await WeldQuoteDao().save(quote.copyWith(joints: [
       QuoteJoint(id: 'j1', kind: JointKind.pipeButt,
-          odMm: 114.3, wallMm: 6.02, cutOrigin: CutOrigin('pa',hash,['1:end'])),
+          odMm: 114.3, wallMm: 6.02, cutOrigin: CutOrigin('pa',hash,['1:end'],
+              issue: IsoIssue.from('ISO-12', 'C'), scanSheet: usage.sheet)),
       QuoteJoint(id: 'j2', kind: JointKind.branch,
           odMm: 60.3, wallMm: 3.91, headerOdMm: 168.3,
-          scanOrigin: ScanOrigin(usage.sheet, usage.revision, ['BR-21'])),
+          scanOrigin: ScanOrigin(usage.sheet, usage.revision, ['BR-21'],
+              issue: IsoIssue.from('ISO-12', 'C'))),
     ]));
     await ComponentHeatDao().add(
         projectId: 'pa', segmentId: 'sa', side: TraceSide.end, heatNo: 'H-A');
@@ -736,6 +741,9 @@ void main() {
     final seg = (await SegmentDao().listForProject(copy.id)).single;
     expect(seg.id, isNot('sa'));
     expect(restoredQuote.joints.first.cutOrigin!.projectId,copy.id);
+    expect(restoredQuote.joints.first.cutOrigin!.issue?.revision, 'C');
+    expect(restoredQuote.joints.first.cutOrigin!.scanSheet, usage.sheet);
+    expect(restoredQuote.joints.last.scanOrigin!.issue?.number, 'ISO-12');
     final restoredCut = (await loadCutProjectsForImport()).single;
     final review = CutQuoteReview(restoredCut,restoredQuote);
     expect(review.changed,isFalse);

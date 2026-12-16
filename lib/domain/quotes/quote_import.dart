@@ -37,6 +37,7 @@ export '../weld_journal/weld_dimensions.dart' show parseJournalDimensionMm;
 import '../weld_journal/weld_entry.dart';
 import 'weld_geometry.dart';
 import 'journal_ref.dart';
+import 'iso_issue.dart';
 import 'weld_quote.dart';
 
 /// Warsztat (prefabrykacja) / obiekt (montaż) — informacja przy grupie.
@@ -439,6 +440,121 @@ QuoteImportPlan planQuoteImport(
   );
 }
 
+/// Review hints, never a mapping between physical welds. A newer scan can
+/// reorder the pipes and renumber every weld, or be a different package.
+enum IsoQuoteKind { scan, journal, cut }
+
+typedef IsoComparison = ({
+  String drawing,
+  String before,
+  String after,
+  IsoQuoteKind priorKind,
+  IsoQuoteKind nextKind,
+});
+
+Map<IsoComparison, Set<String>> compareIsoImports(
+  WeldQuote quote,
+  Iterable<QuoteImportGroup> selected, {
+  String? sheet,
+  String? cutProject,
+  IsoIssue? issue,
+  Map<String, IsoIssue> archived = const {},
+}) {
+  final warnings = <IsoComparison, Set<String>>{};
+  if (quote.joints.isEmpty) return warnings;
+
+  // Aggregate only the selected welds. Journal groups may span drawings.
+  final incoming = <(String?, String?), (IsoIssue?, Map<String, String>)>{};
+  void add(IsoIssue? current, Iterable<String> marks) {
+    final key = (current?.key, current?.revision);
+    final refs = (incoming[key] ??= (current, <String, String>{})).$2;
+    for (final mark in marks) {
+      final clean = mark.trim();
+      if (clean.isNotEmpty) refs[clean.toUpperCase()] = clean;
+    }
+  }
+
+  var nextKind = cutProject == null ? IsoQuoteKind.scan : IsoQuoteKind.cut;
+  for (final group in selected) {
+    if (group.journalRows.isNotEmpty) {
+      nextKind = IsoQuoteKind.journal;
+      for (final row in group.journalRows) {
+        add(row.issue ?? issue, [if (row.weldMark case final mark?) mark]);
+      }
+    } else {
+      add(issue, cutProject == null ? group.refs : const []);
+    }
+  }
+  if (incoming.isEmpty) return warnings;
+  final byNumber = <String, List<(IsoIssue?, Map<String, String>)>>{};
+  for (final pair in incoming.values) {
+    final current = pair.$1;
+    if (current != null) (byNumber[current.key] ??= []).add(pair);
+  }
+
+  for (final joint in quote.joints) {
+    final scan = joint.scanOrigin, cut = joint.cutOrigin;
+    if (cutProject != null && cut?.projectId == cutProject) continue;
+    final previousSheet = scan?.sheet ?? cut?.scanSheet;
+    final sameSheet = sheet != null && previousSheet == sheet;
+    // The scan picker already excludes used marks and blocks mixing
+    // incompatible reviews of one scan. CUT uses separate physical slots.
+    if (sameSheet && cut == null && cutProject == null) continue;
+    final priorKind = cut != null
+        ? IsoQuoteKind.cut
+        : joint.journalRows.isNotEmpty
+            ? IsoQuoteKind.journal
+            : IsoQuoteKind.scan;
+    final persisted = cut?.issue ??
+        scan?.issue ??
+        (scan != null && !scan.revision.startsWith('journal-')
+            ? archived[scan.sheet]
+            : null);
+
+    void check(IsoIssue? previous, Iterable<String> marks) {
+      final candidates = sameSheet ? incoming.values : byNumber[previous?.key];
+      if (candidates == null) return;
+      for (final (current, refs) in candidates) {
+        final common = <String>{
+          for (final mark in marks)
+            if (refs[mark.trim().toUpperCase()] case final value?) value,
+        };
+        // Different packages of one manual journal are routine. Only
+        // signal a repeated mark or another revision in that case.
+        if (previousSheet == null &&
+            sheet == null &&
+            common.isEmpty &&
+            priorKind == IsoQuoteKind.journal &&
+            nextKind == IsoQuoteKind.journal &&
+            previous?.revision == current?.revision) {
+          continue;
+        }
+        final match = (
+          drawing:
+              previous != null && current != null && previous.key != current.key
+                  ? '${previous.number} → ${current.number}'
+                  : previous?.number ?? current?.number ?? '',
+          before: previous?.revision ?? '',
+          after: current?.revision ?? '',
+          priorKind: priorKind,
+          nextKind: nextKind,
+        );
+        (warnings[match] ??= <String>{}).addAll(common);
+      }
+    }
+
+    if (joint.journalRows.isNotEmpty) {
+      for (final row in joint.journalRows) {
+        check(
+            row.issue ?? persisted, [if (row.weldMark case final mark?) mark]);
+      }
+    } else if (scan != null || cut != null) {
+      check(persisted, scan?.marks ?? const []);
+    }
+  }
+  return warnings;
+}
+
 /// Najdłuższy opis pozycji (jak pole „Opis" w oknie pozycji).
 const int kImportLabelMaxLength = 80;
 
@@ -453,6 +569,8 @@ List<QuoteJoint> quoteJointsFromImport(
   required String Function() newId,
   ({String project, String revision, double gap})? cut,
   ({String sheet, String revision})? scan,
+  IsoIssue? issue,
+  String? cutSheet,
 }) {
   var l = label.trim();
   if (l.length > kImportLabelMaxLength) {
@@ -466,9 +584,9 @@ List<QuoteJoint> quoteJointsFromImport(
           scanOrigin: () => scan == null ? null : ScanOrigin(scan.sheet, scan.revision, [
             for (final ref in g.refs) ref.trim(),
             if (g.refs.length < g.count) '',
-          ]),
+          ], issue: issue),
           cutOrigin: () => cut == null || g.cutSlots.isEmpty ? null :
-              CutOrigin(cut.project, cut.revision, g.cutSlots),
+              CutOrigin(cut.project, cut.revision, g.cutSlots, issue: issue, scanSheet: cutSheet),
           gapMm: g.kind == JointKind.pipeButt ? cut?.gap : null,
         ),
   ];

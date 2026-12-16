@@ -18,6 +18,8 @@ import 'package:uuid/uuid.dart';
 import '../../database/iso_scan_dao.dart';
 import '../../database/weld_journal_dao.dart';
 import '../../domain/quotes/quote_import.dart';
+import '../../domain/quotes/iso_issue.dart';
+import '../../domain/weld_journal/weld_numbering.dart' show compareWeldNos;
 import '../../domain/quotes/quote_calculator.dart' show formatQuoteInput;
 import '../../domain/quotes/quote_labels.dart';
 import '../../domain/quotes/weld_geometry.dart';
@@ -477,9 +479,59 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     });
   }
 
+  IsoIssue? _drawingOf(_ScanItem? item) {
+    final title = item?.scan?.titleBlock;
+    return IsoIssue.from(title?.drawingNumber, title?.revision);
+  }
+
+  IsoIssue? get _issue {
+    final cut = _cut?.data.project;
+    return cut == null
+        ? _drawingOf(_scan?.item)
+        : IsoIssue.from(cut.isoNo, cut.isoRev);
+  }
+
+  String? get _cutSheet => ScanNumberDraft.sheetFor(_cut?.data.project.scanRef);
+
+  Map<IsoComparison, Set<String>> _overlaps(QuoteImportPlan plan) =>
+      compareIsoImports(
+        widget.quote,
+        plan.groups.where((group) => _selected.contains(group.key)),
+        sheet: _usage?.sheet ?? _cutSheet,
+        cutProject: _cut?.data.project.id,
+        issue: _issue,
+        archived: {
+          for (final item in _scans)
+            if (_drawingOf(item) case final issue?) item.numbers.sheet: issue,
+        },
+      );
+
+  bool _reviewing = false;
   Future<void> _confirm() async {
     final plan = _plan;
-    if (plan == null || _loading) return;
+    if (plan == null || _loading || _reviewing) return;
+    final overlaps = _overlaps(plan);
+    if (overlaps.isNotEmpty) {
+      final currentQuote = widget.quote;
+      _reviewing = true;
+      try {
+        final count = plan.groups
+            .where((g) => _selected.contains(g.key))
+            .fold<int>(0, (n, g) => n + g.count);
+        final approved = await showOwnerBoundBottomSheet<bool>(
+            context: context,
+            isScrollControlled: true,
+            builder: (ctx) => _IsoReviewSheet(overlaps, _weldCount(count)));
+        if (!mounted ||
+            approved != true ||
+            !identical(plan, _plan) ||
+            !identical(currentQuote, widget.quote)) {
+          return;
+        }
+      } finally {
+        _reviewing = false;
+      }
+    }
     final choice = _scan;
     final usage = _usage;
     if (_stage == _Stage.journal) {
@@ -568,6 +620,8 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
       }
     }
     final joints = quoteJointsFromImport(
+      issue: _issue,
+      cutSheet: _cutSheet,
       scan: usage == null ? null : (sheet: usage.sheet, revision: usage.revision),
       cut: item == null ? null : (project:item.data.project.id,
           revision:item.review!.revision, gap:item.data.project.gapMm),
@@ -1702,6 +1756,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     final welds = plan.groups
         .where((g) => _selected.contains(g.key))
         .fold(0, (a, g) => a + g.count);
+    final compare = _overlaps(plan).isNotEmpty;
     return Material(
       color: context.calcCard,
       child: SafeArea(
@@ -1721,9 +1776,11 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
             onPressed: !_loading && welds > 0 &&
                     (_cut?.review?.changed != true || _checkedRevision)
                 ? _confirm : null,
-            icon: const Icon(Icons.playlist_add_check),
+            icon: Icon(compare ? Icons.difference_outlined : Icons.playlist_add_check),
             label: Text(
-              context.tr(
+              compare
+                  ? context.tr(pl: 'Porównaj zakres ISO', en: 'Compare ISO scope')
+                  : context.tr(
                   pl: 'Dodaj do wyceny (${_weldCount(welds)})',
                   en: 'Add to quote (${_weldCount(welds)})'),
               textAlign: TextAlign.center,
@@ -1812,6 +1869,91 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
         bottomNavigationBar: _bottomBar(),
       ),
     );
+  }
+}
+
+class _IsoReviewSheet extends StatelessWidget {
+  const _IsoReviewSheet(this.matches, this.quantity);
+  final String quantity;
+  final Map<IsoComparison, Set<String>> matches;
+
+  @override
+  Widget build(BuildContext context) {
+    String source(IsoQuoteKind kind, String revision) {
+      final name = switch (kind) {
+        IsoQuoteKind.scan => context.tr(pl: 'Skan', en: 'Scan'),
+        IsoQuoteKind.cut => 'CUT',
+        IsoQuoteKind.journal => context.tr(pl: 'Dziennik', en: 'Journal'),
+      };
+      final rev = revision.isEmpty
+          ? context.tr(pl: 'brak rewizji', en: 'revision unknown')
+          : context.tr(pl: 'Rew. $revision', en: 'Rev. $revision');
+      return '$name · $rev';
+    }
+
+    final text = Theme.of(context).textTheme;
+    return SafeArea(
+        child: ConstrainedBox(
+      constraints:
+          BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .92),
+      child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.all(20),
+          children: [
+            Text(
+                context.tr(
+                    pl: 'Możliwe podwójne naliczenie',
+                    en: 'Possible double counting'),
+                style: text.titleLarge),
+            const SizedBox(height: 8),
+            Text(context.tr(
+                pl: 'Do dodania · $quantity. Sprawdź, czy te prace są już w wycenie. Poprzednie pozycje pozostaną bez zmian.',
+                en: 'Adding · $quantity. Check whether this work is already in the quote. Existing items will stay unchanged.')),
+            for (final entry in matches.entries) ...[
+              const Divider(height: 24),
+              Text(
+                  entry.key.drawing.isEmpty
+                      ? context.tr(pl: 'Ten sam skan ISO', en: 'Same ISO scan')
+                      : entry.key.drawing,
+                  style: text.titleMedium),
+              const SizedBox(height: 6),
+              Text(context.tr(
+                  pl: 'W wycenie · ${source(entry.key.priorKind, entry.key.before)}',
+                  en: 'In quote · ${source(entry.key.priorKind, entry.key.before)}')),
+              Text(context.tr(
+                  pl: 'Do dodania · ${source(entry.key.nextKind, entry.key.after)}',
+                  en: 'Adding · ${source(entry.key.nextKind, entry.key.after)}')),
+              if (entry.value.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                    context.tr(
+                        pl: 'Te same oznaczenia (${entry.value.length})',
+                        en: 'Repeated marks (${entry.value.length})'),
+                    style: text.labelLarge),
+                Text((entry.value.toList()..sort(compareWeldNos)).join(', ')),
+              ] else
+                Text(context.tr(
+                    pl: 'Porównaj zakres na rysunku. Numery spoin mogły się zmienić.',
+                    en: 'Compare the work on the drawing. Weld numbers may have changed.')),
+            ],
+            const SizedBox(height: 16),
+            FilledButton(
+                key: const Key('iso-review-cancel'),
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(
+                    context.tr(pl: 'Wróć do podglądu', en: 'Back to preview'),
+                    textAlign: TextAlign.center)),
+            const SizedBox(height: 8),
+            OutlinedButton(
+                key: const Key('iso-review-add'),
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(
+                    context.tr(
+                        pl: 'Dodaj jako osobne prace',
+                        en: 'Add as separate work'),
+                    textAlign: TextAlign.center)),
+          ]),
+    ));
   }
 }
 

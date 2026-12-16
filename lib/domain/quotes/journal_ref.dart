@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
 import '../weld_journal/weld_entry.dart';
+import 'iso_issue.dart';
 
 /// A quote may contain only part of a journal, even within a single package.
 /// Keep a key per weld, not per drawing number, filter or editable quote label.
@@ -10,7 +11,19 @@ class JournalRef {
   final String key;
   final String revision;
   final String label;
-  const JournalRef._(this.key, this.revision, this.label);
+  final IsoIssue? issue;
+  const JournalRef._(this.key, this.revision, this.label, this.issue);
+
+  // The label is built from these exact fields below. Do not split at an
+  // arbitrary slash, which can also be part of a drawing or weld number.
+  String? get weldMark {
+    final drawing = issue;
+    if (drawing == null) return null;
+    final prefix = '${drawing.number} / ';
+    if (!label.startsWith(prefix)) return null;
+    final mark = label.substring(prefix.length).trim();
+    return mark.isEmpty || mark == '—' ? null : mark;
+  }
 
   static String _digest(Object data) =>
       sha256.convert(utf8.encode(jsonEncode(data))).toString();
@@ -40,11 +53,16 @@ class JournalRef {
       if (w.isoDrawing.trim().isNotEmpty) w.isoDrawing.trim(),
       w.weldNo.trim().isEmpty ? '—' : w.weldNo.trim(),
     ].join(' / ');
-    return JournalRef._(keyFor(w.id), revision, label);
+    return JournalRef._(
+        keyFor(w.id), revision, label, IsoIssue.from(w.isoDrawing, w.isoRev));
   }
 
-  Map<String, String> toJson() =>
-      {'key': key, 'revision': revision, 'label': label};
+  Map<String, Object> toJson() => {
+        'key': key,
+        'revision': revision,
+        'label': label,
+        if (issue != null) 'isoIssue': issue!.toJson()
+      };
 
   static List<JournalRef> read(Object? data) {
     if (data is! List) return const [];
@@ -56,7 +74,7 @@ class JournalRef {
               'revision': String rev,
               'label': String label
             } when key.isNotEmpty && rev.isNotEmpty)
-          JournalRef._(key, rev, label),
+          JournalRef._(key, rev, label, IsoIssue.read(item['isoIssue'])),
     ]);
   }
 }

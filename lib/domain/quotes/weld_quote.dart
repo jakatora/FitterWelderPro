@@ -15,6 +15,7 @@ library;
 import 'dart:convert';
 
 import 'journal_ref.dart';
+import 'iso_issue.dart';
 import 'quote_process.dart';
 import 'quote_rounding.dart';
 import 'weld_geometry.dart';
@@ -196,20 +197,34 @@ class CutOrigin {
   final String projectId;
   final String revision;
   final List<String> slots;
-  const CutOrigin(this.projectId, this.revision, this.slots);
+  final IsoIssue? issue;
+  final String? scanSheet;
+  const CutOrigin(this.projectId, this.revision, this.slots,
+      {this.issue, this.scanSheet});
 
-  Map<String, Object?> toJson() =>
-      {'project': projectId, 'revision': revision, 'slots': slots};
+  Map<String, Object?> toJson() => {
+        'project': projectId,
+        'revision': revision,
+        'slots': slots,
+        if (issue != null) 'isoIssue': issue!.toJson(),
+        if (scanSheet != null) 'scanSheet': scanSheet
+      };
 
   static CutOrigin? read(Object? raw) {
     if (raw is! Map) return null;
     final id = raw['project'], hash = raw['revision'], keys = raw['slots'];
-    if (id is! String || id.isEmpty || hash is! String || hash.isEmpty ||
-        keys is! List || keys.isEmpty ||
+    if (id is! String ||
+        id.isEmpty ||
+        hash is! String ||
+        hash.isEmpty ||
+        keys is! List ||
+        keys.isEmpty ||
         keys.any((k) => k is! String || k.isEmpty)) {
       return null;
     }
-    return CutOrigin(id, hash, List<String>.unmodifiable(keys));
+    return CutOrigin(id, hash, List<String>.unmodifiable(keys),
+        issue: IsoIssue.read(raw['isoIssue']),
+        scanSheet: _strOrNull(raw['scanSheet']));
   }
 }
 
@@ -219,16 +234,22 @@ class ScanOrigin {
   final String sheet;
   final String revision;
   final List<String> marks;
-  const ScanOrigin(this.sheet, this.revision, this.marks);
+  final IsoIssue? issue;
+  const ScanOrigin(this.sheet, this.revision, this.marks, {this.issue});
 
-  Map<String, Object?> toJson() =>
-      {'sheet': sheet, 'revision': revision, 'marks': marks};
+  Map<String, Object?> toJson() => {
+        'sheet': sheet,
+        'revision': revision,
+        'marks': marks,
+        if (issue != null) 'isoIssue': issue!.toJson()
+      };
 
   static ScanOrigin? read(Object? raw) {
     if (raw case {'sheet': String sheet, 'revision': String rev, 'marks': List marks}
         when sheet.isNotEmpty && rev.isNotEmpty && marks.isNotEmpty &&
             marks.every((m) => m is String)) {
-      return ScanOrigin(sheet, rev, List<String>.unmodifiable(marks));
+      return ScanOrigin(sheet, rev, List<String>.unmodifiable(marks),
+          issue: IsoIssue.read(raw['isoIssue']));
     }
     return null;
   }
