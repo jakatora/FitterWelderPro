@@ -1,6 +1,7 @@
 import '../widgets/account_session_popup.dart';
 import '../widgets/local_record_scope.dart';
 import '../widgets/iso_reference_photo.dart';
+import '../widgets/drawing_photo.dart';
 import '../widgets/workshop_app_bar.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -172,6 +173,8 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
   late final _scans = IsoScanDao(captureOwner: widget.session.captureOwner);
   ({IsoScanRecord row, String name})? _stored;
   bool _restoring = false;
+  bool _choosingPhoto = false;
+  static const _maxPhotoBytes = 25 * 1024 * 1024;
   bool _renaming = false;
   bool get _readingSaved => _stored != null;
   String? _imagePath;
@@ -199,6 +202,18 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     _lastScan = widget.initialScan;
     _refreshBudget();
     unawaited(_loadSavedScans());
+    if (_lastScan == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
+        final path = await DrawingPhoto.resume(context, widget.session, DrawingTarget.isoScan,
+            maxBytes: _maxPhotoBytes,
+            available: () => !_choosingPhoto && !_restoring && !_aiBusy &&
+                _lastScan == null && _imagePath == null && !_isDirty);
+        if (mounted && widget.session.isCurrent && path != null) {
+          await _pickImage(recovered: path);
+        }
+      });
+    }
   }
 
   Future<bool> _loadSavedScans() async {
@@ -405,17 +420,31 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     }
   }
 
-  Future<void> _pickImage() async {
+  Future<void> _pickImage({String? recovered}) async {
+    if (_choosingPhoto || _restoring || _aiBusy || !widget.session.isCurrent) return;
+    _choosingPhoto = true;
+    final initialImage = _imagePath;
+    final initialScan = _lastScan;
     // File picker can throw on Android (permission denied, security
     // exception, OEM picker crash) or iOS (PhotoKit not authorised). Without
     // a catch the tap silently does nothing and the fitter is stuck staring
     // at the empty state with no idea why — offer a Retry instead.
     try {
-      final res = await FilePicker.platform.pickFiles(
-        type: FileType.image,
-        allowMultiple: false,
-      );
-      final path = res?.files.single.path;
+      String? path = recovered;
+      if (path == null) {
+        final source = await DrawingPhoto.chooseSource(context);
+        if (!mounted || !widget.session.isCurrent || source == null) return;
+        if (source == DrawingSource.files) {
+          final res = await FilePicker.platform.pickFiles(
+            type: FileType.image,
+            allowMultiple: false,
+          );
+          path = res?.files.singleOrNull?.path;
+        } else {
+          path = await DrawingPhoto.pick(widget.session, DrawingTarget.isoScan, source);
+        }
+      }
+      if (_lastScan != initialScan || _imagePath != initialImage) return;
       if (!mounted || !widget.session.isCurrent || path == null || path == _imagePath) return;
 
       // P1-02: validate picked image before any AI call. Cloud-stub photos,
@@ -451,7 +480,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
       // The upload is downscaled to 2576 px on the long side before it leaves
       // the phone (iso_scanner_ai.dart), so the raw file may be a full-size
       // camera shot; this only stops absurd files from being decoded at all.
-      const maxBytes = 25 * 1024 * 1024;
+      const maxBytes = _maxPhotoBytes;
       if (size < minBytes) {
         await Haptic.error();
         if (!mounted) return;
@@ -471,11 +500,25 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
         return;
       }
 
+      // A damaged replacement must not cost the fitter the current reading.
+      bool current() => mounted && widget.session.isCurrent && !_aiBusy &&
+          !_restoring && identical(initialScan, _lastScan) && initialImage == _imagePath;
+      try {
+        await IsoReferencePhoto.read(path);
+      } catch (error) {
+        if (!current()) return;
+        _toast(error is FormatException && error.message == 'size'
+            ? _tr('Wybierz zdjęcie do 25 MB i 64 MP.', 'Choose a photo up to 25 MB and 64 MP.')
+            : _tr('Nie można odczytać zdjęcia. Wybierz inny plik.',
+                'Cannot read this photo. Choose another file.'));
+        return;
+      }
+      if (!current()) return;
       if ((_lastScan != null || _imagePath != null) &&
           _isDirty && !await _confirmDiscard(replacing: true)) {
         return;
       }
-      if (!mounted || !widget.session.isCurrent || _aiBusy) return;
+      if (!current()) return;
       setState(() {
         if (_lastScan != null) _projectName.clear();
         _viewer.value = Matrix4.identity();
@@ -486,12 +529,12 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
       });
     } catch (_) {
       await Haptic.error();
-      if (!mounted) return;
+      if (!mounted || !widget.session.isCurrent) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(_tr(
-            'Nie udało się otworzyć galerii. Sprawdź uprawnienia do zdjęć.',
-            'Could not open the gallery. Check photo permissions.',
+            'Nie udało się otworzyć zdjęcia. Sprawdź uprawnienia lub wybierz plik.',
+            'Could not open the photo. Check permissions or choose a file.',
           )),
           duration: const Duration(seconds: 6),
           action: SnackBarAction(
@@ -500,6 +543,8 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
           ),
         ),
       );
+    } finally {
+      _choosingPhoto = false;
     }
   }
 
@@ -1428,8 +1473,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                           decoration: InputDecoration(
                             isDense: true,
                             counterText: '',
-                            labelText: _tr('Nazwa rurociągu / linia',
-                                'Pipe run / line name'),
+                            labelText: _tr('Nazwa rurociągu', 'Pipe run name'),
                             hintText:
                                 _tr('np. 6"-CWS-1234', 'e.g. 6"-CWS-1234'),
                             prefixIcon:

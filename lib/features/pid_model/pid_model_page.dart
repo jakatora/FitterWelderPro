@@ -19,7 +19,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/gestures.dart' show DragStartBehavior, PointerScrollEvent;
 import 'package:file_picker/file_picker.dart';
-import 'package:image_picker/image_picker.dart';
+import '../../widgets/drawing_photo.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, compute;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
@@ -64,7 +64,6 @@ import 'pid_translation.dart';
 import '../../database/local_record_owner.dart';
 import '../../widgets/local_record_scope.dart';
 import '../../services/write_selected_file.dart';
-import '../../services/android_photo_recovery.dart';
 import 'pid_viewport.dart';
 
 enum _EditMode { inspect, add, part, remove }
@@ -131,6 +130,16 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     if (widget.imagePath case final path?) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) openFile(path);
+      });
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
+        final path = await DrawingPhoto.resume(context, widget.session, DrawingTarget.pid,
+            maxBytes: maxDrawingBytes,
+            available: () => !busy && !loadingProject && _openCount == 0);
+        if (mounted && widget.session.isCurrent && path != null && !busy && _openCount == 0) {
+          await openFile(path);
+        }
       });
     }
   }
@@ -664,12 +673,10 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     if (busy) return;
     setState(() => busy = true);
     try {
-      final shot = await AndroidPhotoRecovery.pick(() => ImagePicker()
-          .pickImage(source: ImageSource.camera, maxWidth: 3600, maxHeight: 3600,
-              imageQuality: 92, requestFullMetadata: false));
-      if (shot != null && mounted) {
-        await open(
-            PlatformFile(name: shot.name, size: await shot.length(), readStream: shot.openRead()));
+      final path = await DrawingPhoto.pick(
+          widget.session, DrawingTarget.pid, DrawingSource.camera);
+      if (path != null && mounted && widget.session.isCurrent) {
+        await openFile(path);
       }
     } catch (_) {
       if (mounted) setState(() => error = 'camera');
@@ -807,7 +814,12 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
           await document.close();
         }
       } else {
-        next = await scanPid(await readPickedPid(file), file.name, onStage: readStage);
+        final bytes = await readPickedPid(file);
+        // scanPid captures the active owner. A switch while streaming the
+        // photograph must not import it into the new owner's history.
+        if (!mounted) return;
+        owner.requireCurrent();
+        next = await scanPid(bytes, file.name, onStage: readStage);
       }
       if (!mounted) return;
       owner.requireCurrent();
@@ -3064,7 +3076,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
             : tr('Zmień rysunek', 'Change drawing')));
     final upload = Wrap(spacing: 8, runSpacing: 6, children: [
       fileButton,
-      if (!kIsWeb && (Platform.isAndroid || Platform.isIOS))
+      if (DrawingPhoto.mobile)
         OutlinedButton.icon(
             onPressed: busy ? null : camera,
             icon: const Icon(Icons.photo_camera_outlined),
@@ -3168,7 +3180,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                         tooltip: tr('Zmień rysunek', 'Change drawing'),
                                         icon: const Icon(Icons.folder_open),
                                         onPressed: busy ? null : open),
-                                      if (!kIsWeb && (Platform.isAndroid || Platform.isIOS))
+                                      if (DrawingPhoto.mobile)
                                         IconButton(
                                           tooltip: tr('Zrób zdjęcie', 'Take photo'),
                                           icon: const Icon(Icons.photo_camera_outlined),

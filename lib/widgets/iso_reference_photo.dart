@@ -47,6 +47,9 @@ class IsoReferencePhoto {
             await image.instantiateCodec(targetWidth: 1, targetHeight: 1);
         try {
           if (codec.frameCount != 1) throw const FormatException();
+          // A valid header alone does not guarantee a decodable photo.
+          final frame = await codec.getNextFrame();
+          frame.image.dispose();
         } finally {
           codec.dispose();
         }

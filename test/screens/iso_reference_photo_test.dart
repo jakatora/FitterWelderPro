@@ -327,11 +327,17 @@ void main() {
     await start(t);
     await waitForImage(t);
     expect(find.byKey(const Key('iso-restore-photo')), findsNothing);
-    await hit(t, keyOf('scan-open-review'));
+    // Opening review restores draft decisions from SQLite.
+    await asyncHit(t, keyOf('scan-open-review'));
     await hit(t, keyOf('scan-iso-s2'));
     await waitForImage(t);
     await t.enterText(keyOf('scan-dimension-value'), '60"');
     await hit(t, keyOf('scan-save-dimension'));
+    // The project action stays disabled until the cut draft is durable.
+    await settleReference(t);
+    final save = find.ancestor(of: find.text('Zapisz projekt'),
+        matching: find.byWidgetPredicate((w) => w is FilledButton));
+    expect(t.widget<FilledButton>(save).onPressed, isNotNull);
     expect(find.text('CUT 1220.0 mm'), findsOneWidget);
     expect(find.text('Suma CUT: 3116.0 mm'), findsOneWidget);
     await asyncHit(t, find.text('Zapisz projekt'));
