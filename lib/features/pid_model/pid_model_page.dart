@@ -3114,6 +3114,8 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
             icon: const Icon(Icons.photo_camera_outlined),
             label: Text(tr('Zrób zdjęcie', 'Take photo')))
     ]);
+    final duplicateCodes = pidDuplicateCodes(context, recent);
+    final activeCode = duplicateCodes[project?.id];
     final saved = recent.isEmpty ? null : ExpansionTile(
         key: ValueKey(('saved-drawings', d == null)),
         initiallyExpanded: d == null,
@@ -3121,7 +3123,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
         leading: const Icon(Icons.history),
         children: [
           for (final item in recent.take(3))
-            PidSavedDrawingTile(item: item,
+            PidSavedDrawingTile(item: item, duplicateCode: duplicateCodes[item['id']],
                 onTap: busy ? null : () => reopen(item['id'] as String)),
           if (recent.length > 3)
             TextButton.icon(
@@ -3233,6 +3235,14 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                           onPressed: busy ? null : camera),
                                     ],
                                   ]),
+                                  if (activeCode != null)
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 8),
+                                      child: Text(tr(
+                                          '#$activeCode · Sprawdź rewizję na rysunku. Inny arkusz ma tę samą nazwę.',
+                                          '#$activeCode · Check the revision on the drawing. Another sheet has the same title.'),
+                                        style: theme.textTheme.bodyMedium?.copyWith(
+                                            color: theme.colorScheme.primary, fontWeight: FontWeight.w600))),
                                   Wrap(spacing: 8, runSpacing: 6, children: [
                                         if (pendingArrows > 0)
                                           OutlinedButton.icon(

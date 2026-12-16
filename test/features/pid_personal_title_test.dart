@@ -4,6 +4,7 @@ import 'package:cut_list_app/features/pid_model/pid_model_page.dart';
 import 'package:cut_list_app/features/pid_model/pid_photo_reader.dart';
 import 'package:cut_list_app/features/pid_model/pid_project.dart';
 import 'package:cut_list_app/features/pid_model/pid_reader.dart';
+import 'package:cut_list_app/features/pid_model/pid_saved_drawings.dart';
 import 'package:cut_list_app/features/pid_model/pid_sheet_backup.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/services/account_service.dart';
@@ -77,9 +78,70 @@ Future<void> home(WidgetTester t) async {
   await t.pumpAndSettle();
 }
 
+Future<void> seedRevisions() async {
+  final db = await PidStore.db();
+  for (final id in ['older', 'file']) {
+    await db.update('drawings', {'updated': 1797354112000, 'name': 'CW-12.png'},
+        where: 'id=?', whereArgs: [id]);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(seedDrawings);
+  testWidgets(
+      'matching private titles and colliding short codes remain distinct independent of list order',
+      (t) async {
+    await home(t);
+    final context = t.element(find.byType(PidModelPage));
+    final entries = [
+      {'id': '4163', 'name': 'P.pdf', 'personalTitle': 'CW    12'},
+      {'id': '8864', 'name': 'Q.png', 'personalTitle': 'cw 12'},
+      {'id': 'single', 'name': 'P.pdf', 'personalTitle': 'CW 13'},
+    ];
+    final codes = pidDuplicateCodes(context, entries);
+    expect(codes.keys, unorderedEquals(['4163', '8864']));
+    expect(codes.values.toSet(), hasLength(2));
+    expect(codes.values, everyElement(startsWith('95D436')));
+    expect(pidDuplicateCodes(context, entries.reversed.toList()), codes);
+    await t.pumpWidget(const SizedBox.shrink());
+    await t.pumpAndSettle();
+  });
+  testWidgets(
+      'same-day duplicate titles stay distinguishable through search and opening',
+      (t) async {
+    await seedRevisions();
+    await home(t);
+    expect(find.text('CW-12.png'), findsNWidgets(2));
+    final dup = find.textContaining('Ta sama nazwa');
+    expect(dup, findsNWidgets(2));
+    final labels = t.widgetList<Text>(dup).map((w) => w.data!).toList();
+    expect(labels.toSet(), hasLength(2));
+    final code = labels.last.split('#').last;
+    await hit(t, find.textContaining('Szukaj we wszystkich'));
+    await t.enterText(
+        keyOf('pid-history-search'), 'cw-12 #${code.toLowerCase()}');
+    await t.pumpAndSettle();
+    final selected = find.descendant(
+        of: find.byType(Dialog), matching: find.text('CW-12.png'));
+    expect(selected, findsOneWidget);
+    await hit(t, selected);
+    expect(find.textContaining('#$code'), findsOneWidget);
+    expect(find.textContaining('Sprawdź rewizję'), findsOneWidget);
+    await hit(t, keyOf('pid-edit-title'));
+    await t.enterText(keyOf('pid-title-input'), 'CW-12 • Rev B');
+    await hit(t, keyOf('pid-title-save'));
+    expect(find.textContaining('Sprawdź rewizję'), findsNothing);
+    final items = await PidStore.recent();
+    expect(items.singleWhere((r) => r['id'] == 'older')['personalTitle'],
+        'CW-12 • Rev B');
+    expect(
+        items.singleWhere((r) => r['id'] == 'file')['personalTitle'], isNull);
+    await home(t);
+    expect(dup, findsNothing);
+    expect(find.text('CW-12 • Rev B'), findsOneWidget);
+    expect(find.text('CW-12.png'), findsOneWidget);
+  });
   testWidgets(
       'camera title survives reopening, original name remains searchable and resettable',
       (t) async {

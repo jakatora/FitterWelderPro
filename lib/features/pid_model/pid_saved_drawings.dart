@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import '../../i18n/app_language.dart';
 
@@ -15,6 +17,42 @@ String pidDisplayName(BuildContext context, String file, String? personal) {
   if (match == null) return file;
   final code = match[1]!.toUpperCase();
   return context.tr(pl: 'Zdjęcie · $code', en: 'Photo · $code');
+}
+
+/// The same filename can be reused for several issues of a sheet. The
+/// import date says nothing about which revision is approved. Use a short
+/// code tied to the complete sheet ID (including PDF page and DEXPI link).
+Map<String, String> pidDuplicateCodes(
+    BuildContext context, List<Map<String, Object?>> items) {
+  final groups = <String, List<String>>{};
+  for (final item in items) {
+    final title = pidDisplayName(
+        context, item['name'] as String, item['personalTitle'] as String?);
+    final key = title.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    (groups[key] ??= []).add(item['id'] as String);
+  }
+  final hashes = <String, String>{
+    for (final group in groups.values)
+      if (group.length > 1)
+        for (final id in group)
+          id: sha256.convert(utf8.encode(id)).toString().toUpperCase()
+  };
+  final used = <String, int>{};
+  for (final value in hashes.values) {
+    final prefix = value.substring(0, 6);
+    used[prefix] = (used[prefix] ?? 0) + 1;
+  }
+  return hashes.map((id, value) {
+    final prefix = value.substring(0, 6);
+    if (used[prefix] == 1) return MapEntry(id, prefix);
+    var n = 7;
+    while (n < value.length &&
+        hashes.entries.any(
+            (e) => e.key != id && e.value.startsWith(value.substring(0, n)))) {
+      n++;
+    }
+    return MapEntry(id, value.substring(0, n));
+  });
 }
 
 class PidTitleDialog extends StatefulWidget {
@@ -150,7 +188,8 @@ String _shortFileName(
 
 class PidSavedDrawingTile extends StatelessWidget {
   const PidSavedDrawingTile(
-      {super.key, required this.item, required this.onTap});
+      {super.key, required this.item, required this.onTap, this.duplicateCode});
+  final String? duplicateCode;
   final Map<String, Object?> item;
   final VoidCallback? onTap;
 
@@ -171,6 +210,10 @@ class PidSavedDrawingTile extends StatelessWidget {
     final pl = context.language == AppLanguage.pl;
     String two(int value) => value.toString().padLeft(2, '0');
     final meta = [
+      if (duplicateCode != null)
+        context.tr(
+            pl: 'Ta sama nazwa · #$duplicateCode',
+            en: 'Same title · #$duplicateCode'),
       if (register) context.tr(pl: 'Wykaz projektu', en: 'Project register'),
       if (pdf != null) context.tr(pl: 'Strona ${pdf[2]}', en: 'Page ${pdf[2]}'),
       if (date != null)
@@ -179,7 +222,7 @@ class PidSavedDrawingTile extends StatelessWidget {
             '${two(date.day)}.${two(date.month)}.${date.year}'
           else
             MaterialLocalizations.of(context).formatCompactDate(date),
-          if (camera)
+          if (camera || duplicateCode != null)
             pl
                 ? '${two(date.hour)}:${two(date.minute)}'
                 : TimeOfDay.fromDateTime(date).format(context)
@@ -221,7 +264,12 @@ class PidSavedDrawingTile extends StatelessWidget {
             ? null
             : Wrap(spacing: 12, children: [
                 for (final label in meta)
-                  Text(label, style: Theme.of(context).textTheme.bodySmall),
+                  Text(label,
+                      style: label == meta.first && duplicateCode != null
+                          ? Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: Theme.of(context).colorScheme.primary,
+                              fontWeight: FontWeight.w700)
+                          : Theme.of(context).textTheme.bodySmall),
               ]),
         trailing: const Icon(Icons.chevron_right),
         onTap: onTap,
@@ -242,12 +290,14 @@ class _PidSavedDrawingsState extends State<PidSavedDrawings> {
   String query = '';
   @override
   Widget build(BuildContext context) {
+    final codes = pidDuplicateCodes(context, widget.items);
     final terms = query.trim().toLowerCase().split(RegExp(r'\s+'));
     final matches = widget.items.where((item) {
       final file = item['name'] as String;
       final haystack = [
         file,
         pidDisplayName(context, file, null),
+        if (codes[item['id']] case final String code) '#$code',
         if (item['personalTitle'] case final String title) title
       ].join(' ').toLowerCase();
       return terms.every(haystack.contains);
@@ -292,6 +342,7 @@ class _PidSavedDrawingsState extends State<PidSavedDrawings> {
                       itemCount: matches.length,
                       itemBuilder: (_, i) => PidSavedDrawingTile(
                           item: matches[i],
+                          duplicateCode: codes[matches[i]['id']],
                           onTap: () => Navigator.pop(
                               context, matches[i]['id'] as String)))),
         ]),
