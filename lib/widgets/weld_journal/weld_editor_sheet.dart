@@ -41,6 +41,7 @@ import '../../domain/weld_journal/weld_consistency.dart';
 import '../../domain/weld_journal/weld_dates.dart';
 import '../../domain/weld_journal/weld_defaults.dart';
 import '../../domain/weld_journal/weld_entry.dart';
+import '../../domain/weld_journal/weld_dimensions.dart';
 import '../../domain/weld_journal/weld_history.dart';
 import '../../domain/weld_journal/weld_ndt.dart';
 import '../../domain/weld_journal/weld_numbering.dart';
@@ -166,6 +167,10 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
   late final _pkg = TextEditingController(text: _e.testPackage);
   late final _mat = TextEditingController(text: _e.material);
   late final _od = TextEditingController(text: _e.od);
+  late final _headerOd = TextEditingController(text: _e.headerOd);
+  final _branchErrorKey = GlobalKey();
+  BranchIssue? _branchIssue;
+  bool get _branch => _jointType == WeldJointType.branch;
   late final _t = TextEditingController(text: _e.t);
   late final _heat1 = TextEditingController(text: _e.heatNo1);
   late final _heat2 = TextEditingController(text: _e.heatNo2);
@@ -271,6 +276,7 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
         _pkg,
         _mat,
         _od,
+        _headerOd,
         _t,
         _heat1,
         _heat2,
@@ -531,6 +537,7 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
         position: _position,
         material: _mat.text.trim(),
         od: _od.text.trim(),
+        headerOd: _branch ? _headerOd.text.trim() : '',
         t: _t.text.trim(),
         heatNo1: _heat1.text.trim(),
         heatNo2: _heat2.text.trim(),
@@ -653,7 +660,30 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
 
   Future<void> _save({bool next = false}) async {
     if (_saving || (widget.diameterOnly && _locked)) return;
-    if (widget.diameterOnly && (parseDecimal(_od.text) ?? 0) <= 0) {
+    if (_branch &&
+        (widget.diameterOnly ||
+            widget.isNew ||
+            _e.jointType != _jointType ||
+            _od.text != _e.od ||
+            _headerOd.text != _e.headerOd ||
+            _t.text != _e.t)) {
+      final issue = checkBranchDimensions(
+        od: _od.text, headerOd: _headerOd.text, wall: _t.text,
+        requireBranch: widget.diameterOnly,
+      );
+      if (issue != null) {
+        FocusScope.of(context).unfocus();
+        setState(() {
+          _branchIssue = issue;
+          _open.add('joint');
+        });
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          final field = _branchErrorKey.currentContext;
+          if (field != null) Scrollable.ensureVisible(field, alignment: .66);
+        });
+        return;
+      }
+    } else if (widget.diameterOnly && (parseDecimal(_od.text) ?? 0) <= 0) {
       setState(() => _diameterError = context.tr(pl: 'Podaj średnicę większą od zera.', en: 'Enter a diameter greater than zero.'));
       return;
     }
@@ -691,7 +721,8 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
       _inspectedAt.text = inspected!;
     }
     final entry = widget.diameterOnly
-        ? _e.copyWith(od: _od.text.trim(), productForm: _productForm)
+        ? _e.copyWith(od: _od.text.trim(), headerOd: _headerOd.text.trim(),
+            productForm: _productForm)
         : _build().copyWith(date: date!, inspectedAt: inspected!, ndt: ndt!);
 
     if (!widget.diameterOnly) {
@@ -753,7 +784,7 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
             by: widget.stamp,
             warning: allWarnings,
             unlockReason: _unlockReason,
-            expected: widget.diameterOnly ? _e : null);
+            expected: _e);
       }
       session.requireCurrent();
       // Remember for the next joint — a name typed by hand too.
@@ -766,6 +797,28 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
       Navigator.pop(context, WeldEditorResult(entry, next: next));
     } on WeldEntryChanged {
       if (!mounted) return;
+      if (!widget.diameterOnly) {
+        setState(() => _saving = false);
+        final close = await showJournalDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            scrollable: true,
+            title: Text(ctx.tr(pl: 'Wpis w dzienniku uległ zmianie',
+                en: 'The journal entry has changed')),
+            content: Text(ctx.tr(
+              pl: 'Nie zapisano zmian. Możesz wrócić i skopiować wpisane dane albo zamknąć kartę i odświeżyć dziennik.',
+              en: 'Changes were not saved. Go back to copy your entries or close this card and refresh the journal.')),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false),
+                  child: Text(ctx.tr(pl: 'Wróć do karty', en: 'Back to card'))),
+              TextButton(onPressed: () => Navigator.pop(ctx, true),
+                  child: Text(ctx.tr(pl: 'Porzuć i odśwież', en: 'Discard and refresh'))),
+            ],
+          ),
+        );
+        if (close == true && mounted) Navigator.pop(context);
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.tr(
         pl: 'Wpis w dzienniku uległ zmianie. Odświeżono postęp robót.',
         en: 'The journal entry has changed. Work progress has been refreshed.'))));
@@ -866,22 +919,45 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
         await _handleClose();
       },
       child: Padding(
-        padding:
-            EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
         child: SizedBox(
-          height: widget.diameterOnly ? (height * 0.92).clamp(0, _locked ? 470.0 : 320.0).toDouble() : height * 0.92,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _header(context),
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                  child: widget.diameterOnly ? _diameterForm(context) : _form(context),
+          height: widget.diameterOnly
+              ? (height * .92)
+                    .clamp(0, (_branch ? 510.0 : 320.0) + (_locked ? 150.0 : 0))
+                    .toDouble()
+              : height * .92,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // In landscape the keyboard can leave less room than the two
+              // pinned bars. Keep the active field and both actions reachable.
+              final compact = constraints.maxHeight < 240;
+              final form = Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                child: widget.diameterOnly
+                    ? _diameterForm(context)
+                    : _form(context),
+              );
+              final body = SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(child: compact ? _header(context) : null),
+                    form,
+                    if (compact) _bottomBar(context),
+                  ],
                 ),
-              ),
-              _bottomBar(context),
-            ],
+              );
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(child: compact ? null : _header(context)),
+                  Expanded(child: body),
+                  if (!compact) _bottomBar(context),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -889,29 +965,37 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
   }
 
   Widget _header(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 4, 4),
-        child: Row(children: [
-          Expanded(
-            child: Text(
-              widget.diameterOnly ? context.tr(pl: 'Średnica rury', en: 'Pipe diameter') : widget.isNew
-                  ? context.tr(pl: 'Nowa spoina', en: 'New weld')
-                  : context.tr(pl: 'Karta spoiny', en: 'Weld card'),
-              style: const TextStyle(
-                  fontSize: 16, fontWeight: FontWeight.w800, color: kText),
+    padding: const EdgeInsets.fromLTRB(16, 12, 4, 4),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            widget.diameterOnly
+                ? _branch
+                      ? context.tr(pl: 'Średnice BR', en: 'Branch diameters')
+                      : context.tr(pl: 'Średnica rury', en: 'Pipe diameter')
+                : widget.isNew
+                ? context.tr(pl: 'Nowa spoina', en: 'New weld')
+                : context.tr(pl: 'Karta spoiny', en: 'Weld card'),
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: kText,
             ),
           ),
-          // Required, not decorative: with isDismissible/enableDrag off
-          // there is no other way out on an iPhone.
-          IconButton(
-            icon: const Icon(Icons.close, color: kTextSec),
-            tooltip: context.tr(pl: 'Zamknij', en: 'Close'),
-            onPressed: _saving ? null : _handleClose,
-          ),
-        ]),
-      );
+        ),
+        // Required, not decorative: with isDismissible/enableDrag off
+        // there is no other way out on an iPhone.
+        IconButton(
+          icon: const Icon(Icons.close, color: kTextSec),
+          tooltip: context.tr(pl: 'Zamknij', en: 'Close'),
+          onPressed: _saving ? null : _handleClose,
+        ),
+      ],
+    ),
+  );
 
-  /// Save buttons pinned under the form — always reachable, even with the
-  /// keyboard up and 40 fields above.
+  /// Actions remain pinned unless a short viewport requires scrolling.
   Widget _bottomBar(BuildContext context) => Container(
         padding: EdgeInsets.fromLTRB(
             16, 8, 16, 8 + MediaQuery.viewPaddingOf(context).bottom),
@@ -1018,14 +1102,131 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
             Text(text, style: const TextStyle(fontSize: 12, color: kTextSec)),
       );
 
+  Widget _branchFields() {
+    String tr(String pl, String en) => context.tr(pl: pl, en: en);
+    final err = _branchIssue;
+    final message = switch (err) {
+      BranchIssue.wall || BranchIssue.thickWall when widget.diameterOnly => tr(
+        'Sprawdź OD. Ściankę króćca poprawisz w karcie spoiny w dzienniku.',
+        'Check the OD. Edit the branch wall on the weld card in the journal.',
+      ),
+      BranchIssue.smallerHeader => tr(
+        'Średnica rury głównej nie może być mniejsza od średnicy króćca.',
+        'Header diameter cannot be smaller than branch diameter.',
+      ),
+      BranchIssue.thickWall => tr(
+        'Ścianka musi być cieńsza od połowy średnicy króćca.',
+        'Wall thickness must be less than half the branch diameter.',
+      ),
+      BranchIssue.wall => tr(
+        'Podaj grubość ścianki większą od zera.',
+        'Enter a wall thickness greater than zero.',
+      ),
+      BranchIssue.header || BranchIssue.branch => tr(
+        'Podaj średnicę większą od zera.',
+        'Enter a diameter greater than zero.',
+      ),
+      null => null,
+    };
+    final onHeader =
+        err == BranchIssue.header || err == BranchIssue.smallerHeader;
+    final onWall = err == BranchIssue.wall || err == BranchIssue.thickWall;
+    Widget field(
+      String key,
+      TextEditingController input,
+      String label,
+      String hint,
+      bool invalid,
+    ) => TextField(
+      key: Key(key),
+      controller: input,
+      enabled: !_locked && !_saving,
+      textInputAction: widget.diameterOnly && input == _headerOd
+          ? TextInputAction.done
+          : TextInputAction.next,
+      keyboardType: numberKeyboard(),
+      inputFormatters: numberInputFormatters(),
+      onSubmitted: widget.diameterOnly && input == _headerOd
+          ? (_) => _save()
+          : null,
+      onChanged: (_) {
+        if (_branchIssue != null) setState(() => _branchIssue = null);
+      },
+      decoration: InputDecoration(
+        floatingLabelBehavior: FloatingLabelBehavior.always,
+        labelText: label,
+        hintText: hint,
+        error: invalid && message != null
+            ? Text(
+                message,
+                key: _branchErrorKey,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              )
+            : null,
+      ),
+    );
+    final thickness = tr(
+      _t.text.replaceAll('.', ','),
+      _t.text.replaceAll(',', '.'),
+    );
+    final comma = tr('60,3', '60.3');
+    final branch = field(
+      'weld-diameter-input',
+      _od,
+      'OD (mm)',
+      comma,
+      err == BranchIssue.branch || (widget.diameterOnly && onWall),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          tr('Króciec · odgałęzienie', 'Branch pipe'),
+          style: const TextStyle(fontWeight: FontWeight.w700, color: kText),
+        ),
+        const SizedBox(height: 10),
+        if (widget.diameterOnly) ...[
+          branch,
+          if (_t.text.isNotEmpty)
+            Text(
+              "${tr('Ścianka króćca', 'Branch wall')} · $thickness mm",
+              style: const TextStyle(color: kTextSec),
+            ),
+          const SizedBox(height: 10),
+        ] else
+          WjRow([
+            branch,
+            field('weld-branch-wall', _t, 't (mm)', tr('3,91', '3.91'), onWall),
+          ]),
+        Text(
+          tr('Rura główna', 'Header pipe'),
+          style: const TextStyle(fontWeight: FontWeight.w700, color: kText),
+        ),
+        const SizedBox(height: 10),
+        field(
+          'weld-header-od',
+          _headerOd,
+          'OD (mm)',
+          tr('Opcjonalnie', 'Optional'),
+          onHeader,
+        ),
+        const SizedBox(height: 10),
+      ],
+    );
+  }
+
   Widget _diameterForm(BuildContext context) {
     final parts = [_e.projectName, _e.isoDrawing, _e.pipeName].where((s) => s.trim().isNotEmpty);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text(_e.weldNo, style: Theme.of(context).textTheme.titleLarge),
-      if (parts.isNotEmpty) Text(parts.join(' · ')),
+      if (parts.isNotEmpty)
+        Text(parts.join(' · '), style: const TextStyle(color: kTextSec)),
       const SizedBox(height: 16),
       if (_locked) _lockBanner(context),
-      TextField(
+      if (_branch)
+        _branchFields()
+      else
+        TextField(
         key: const ValueKey('weld-diameter-input'),
         enabled: !_locked && !_saving,
         controller: _od,
@@ -1188,7 +1389,10 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
                         context.tr(pl: 'FW pachwinowe', en: 'FW fillet'),
                         kArc
                       ),
-                    ], _jointType, (v) => _jointType = v),
+                    ], _jointType, (v) {
+                      _jointType = v;
+                      _branchIssue = null;
+                    }),
                     _chips<String>([
                       ('', '—', kTextSec),
                       (
@@ -1217,7 +1421,10 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
                     ]),
                     _text(_mat, 'Materiał', 'Material', hint: '316L / P265GH'),
                     const SizedBox(height: 10),
-                    WjRow([
+                    if (_branch)
+                      _branchFields()
+                    else
+                      WjRow([
                       _text(_od, 'OD (mm)', 'OD (mm)',
                           hint: '60.3', numeric: true),
                       _text(_t, 't (mm)', 't (mm)', hint: '2.0', numeric: true),

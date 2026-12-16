@@ -32,7 +32,8 @@
 library;
 
 import '../../data/pipe_schedules.dart';
-import '../../utils/decimal_parse.dart';
+import '../weld_journal/weld_dimensions.dart';
+export '../weld_journal/weld_dimensions.dart' show parseJournalDimensionMm;
 import '../weld_journal/weld_entry.dart';
 import 'weld_geometry.dart';
 import 'weld_quote.dart';
@@ -445,16 +446,6 @@ List<QuoteJoint> quoteJointsFromImport(
 
 // ─── Dziennik spoin ─────────────────────────────────────────────────────────
 
-/// Wymiar wpisany w dzienniku: liczba (przecinek albo kropka), dopuszczalne
-/// „Ø" z przodu i „mm" na końcu. Wszystko inne (np. „DN100" — DN nie jest
-/// średnicą, a DN100 rury higienicznej to Ø104, nie Ø114,3) = brak.
-double? parseJournalDimensionMm(String raw) {
-  var t = raw.trim().toLowerCase();
-  t = t.replaceFirst(RegExp(r'^(ø|⌀|φ|fi)\s*'), '');
-  t = t.replaceFirst(RegExp(r'\s*mm$'), '');
-  return _positive(parseDecimal(t));
-}
-
 /// BR stores branch OD and wall separately from header OD since v41.
 /// Legacy rows with no header keep the existing manual review warning.
 ImportWeld importWeldFromJournal(WeldEntry e) => ImportWeld(
@@ -463,6 +454,9 @@ ImportWeld importWeldFromJournal(WeldEntry e) => ImportWeld(
       odMm: parseJournalDimensionMm(e.od),
       headerOdMm: e.jointType == WeldJointType.branch
           ? parseJournalDimensionMm(e.headerOd) : null,
+      skip: e.jointType == WeldJointType.branch && e.headerOd.trim().isNotEmpty &&
+              parseJournalDimensionMm(e.headerOd) == null
+          ? ImportSkipReason.badSize : null,
       wallMm: parseJournalDimensionMm(e.t),
       position: e.position,
       location: switch (e.shopField.trim().toUpperCase()) {

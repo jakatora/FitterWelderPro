@@ -2,6 +2,7 @@ import 'package:cut_list_app/database/iso_drawing_dao.dart';
 import 'package:cut_list_app/database/iso_scan_dao.dart';
 import 'package:cut_list_app/database/weld_quote_dao.dart';
 import 'package:cut_list_app/domain/quotes/weld_quote.dart';
+import 'package:cut_list_app/domain/quotes/quote_import.dart' show importWeldFromJournal;
 import 'package:cut_list_app/domain/quotes/weld_geometry.dart';
 import 'package:cut_list_app/services/cut_quote_import.dart';
 import 'package:cut_list_app/database/local_record_owner.dart';
@@ -515,6 +516,11 @@ void main() {
         };
     await ProjectDao().insert(project('pa'));
     await SegmentDao().insert(segment('sa', 'pa'));
+    final journal = WeldJournalDao();
+    final branch = weld('branch-a',weldNo:'BR-21',project:'Rack pa')
+        .copyWith(projectId:'pa',jointType:'BR',od:'60,3',t:'3,91',headerOd:'114.3');
+    await journal.insert(branch);
+    await journal.update(branch.copyWith(headerOd:'168,3'));
     final source = (await loadCutProjectsForImport()).single;
     final hash = cutQuoteRevision(source);
     await WeldQuoteDao().save(WeldQuote(
@@ -557,6 +563,17 @@ void main() {
     final sheet = await scans.forProject(copy.id, copy.scanRef!);
     expect(await File(sheet!.imagePath!).readAsString(), 'PHOTO-source-a.png');
     expect(sheet.imagePath, isNot(scan.imagePath));
+    final linked = (await scans.quoteSources(scanId:imported.id))
+        .single.journals.single.entries.single;
+    expect(linked.id,isNot(branch.id));
+    expect(linked.projectId,copy.id);
+    final pricing=importWeldFromJournal(linked);
+    expect((pricing.odMm,pricing.wallMm,pricing.headerOdMm),(60.3,3.91,168.3));
+    final b= WeldJournalDao();
+    final change=(await b.history(linked.id)).singleWhere((h)=>h.field=='header_od');
+    expect((change.oldValue,change.newValue),('114.3','168,3'));
+    final restored = (await b.listAll()).single;
+    await b.update(restored.copyWith(headerOd:'219.1'));
     await scans.deleteById(imported.id);
     expect(await scans.forProject(copy.id, copy.scanRef!), isNull);
     expect(copy.id, isNot('pa'), reason: 'id A nie może przejąć projektu A');
@@ -584,6 +601,9 @@ void main() {
 
     await account.signIn('A', 'fixture-password');
     expect((await ProjectDao().listAll()).map((x) => x.id), ['pa']);
+    final originalWeld = (await WeldJournalDao().listAll()).single;
+    expect((originalWeld.id,originalWeld.projectId,originalWeld.headerOd),
+        ('branch-a','pa','168,3'));
     final ownSeg = (await SegmentDao().listForProject('pa')).single;
     expect(ownSeg.id, 'sa');
     expect(ownSeg.endLibraryId, 'el-a');

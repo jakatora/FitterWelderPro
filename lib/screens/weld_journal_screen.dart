@@ -744,9 +744,9 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
       stamp: _stamp,
       dao: _dao,
     );
-    if ((!mounted || !widget.session.isCurrent) || result == null) return;
+    if (!mounted || !widget.session.isCurrent || (isNew && result == null)) return;
     await _load();
-    if ((!mounted || !widget.session.isCurrent)) return;
+    if (!mounted || !widget.session.isCurrent || result == null) return;
     if (result.next) await _nextAfter(result.saved);
   }
 
@@ -1210,8 +1210,10 @@ class _WeldTile extends StatelessWidget {
                         [e.isoDrawing, e.isoRev]
                             .where((s) => s.isNotEmpty)
                             .join(' rev. '),
-                      if (e.od.isNotEmpty) 'OD ${_localizedNum(e.od)}',
-                      if (e.t.isNotEmpty) 't ${_localizedNum(e.t)}',
+                      if (e.jointType != WeldJointType.branch) ...[
+                        if (e.od.isNotEmpty) 'OD ${_localizedNum(e.od)}',
+                        if (e.t.isNotEmpty) 't ${_localizedNum(e.t)}',
+                      ],
                       if (e.material.isNotEmpty) e.material,
                       if (e.method.isNotEmpty) e.method,
                     ].join('  ·  '),
@@ -1219,6 +1221,19 @@ class _WeldTile extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 12, color: kTextMut),
                   ),
+                  if (e.jointType == WeldJointType.branch)
+                    Text(
+                      [
+                        context.tr(pl: 'Króciec', en: 'Branch'),
+                        e.od.isEmpty ? '—' : 'Ø${_localizedNum(e.od)}',
+                        if (e.t.isNotEmpty) 't\u00a0${_localizedNum(e.t)}',
+                        if (e.headerOd.isNotEmpty)
+                          context.tr(pl: '\nGłówna Ø${_localizedNum(e.headerOd)}',
+                              en: '\nHeader Ø${_localizedNum(e.headerOd)}'),
+                      ].join(' '),
+                      style: const TextStyle(fontSize: 12,
+                          fontWeight: FontWeight.w700, color: kText),
+                    ),
                   Text(
                     [
                       if (e.date.isNotEmpty) e.date,

@@ -309,6 +309,7 @@ WeldEntry nextWeldFrom(
       wpsRef: prev.wpsRef,
       material: prev.material,
       od: prev.od,
+      headerOd: prev.jointType == WeldJointType.branch ? prev.headerOd : '',
       t: prev.t,
       method: prev.method,
       weldType: prev.weldType,
