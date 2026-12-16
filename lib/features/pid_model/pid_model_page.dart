@@ -299,7 +299,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     if (!widget.session.isCurrent || project != p) return;
     final sheet = Rect.fromLTWH(0, 0, p.drawing.width.toDouble(), p.drawing.height.toDouble());
     final keys = p.retainedAnchors.toSet();
-    final areas = <Rect>[];
+    final marks = <({Rect area, String direction})>[];
     for (final section in traces) {
       final mark = section.info.flowMark;
       if (mark == null ||
@@ -309,10 +309,15 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
       }
       final box = mark.reviewBox(Offset(section.x1, section.y1), Offset(section.x2, section.y2));
       if (box.isFinite && !box.isEmpty && box.overlaps(sheet)) {
-        areas.add(box.intersect(sheet));
+        final axis = mark.direction(Offset(section.x1, section.y1),
+            Offset(section.x2, section.y2), context.language == AppLanguage.pl, turns: turns);
+        final direction = mark.source == PidFlowSource.unreadable
+            ? tr('Kierunek nieustalony', 'Direction unknown')
+            : tr('Zapisany kierunek · $axis', 'Saved direction · $axis');
+        marks.add((area: box.intersect(sheet), direction: direction));
       }
     }
-    if (areas.isEmpty) {
+    if (marks.isEmpty) {
       notify(tr('Nie znaleziono oznaczenia na tym arkuszu.',
           'Could not locate the mark on this sheet.'));
       return;
@@ -323,24 +328,32 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
           key: ValueKey(i),
           drawing: p.drawing,
           turns: turns,
-          region: areas[i].inflate(5),
+          region: marks[i].area.inflate(5),
           title: tr('Zapisany arkusz', 'Saved sheet'),
           zoomOnOpen: true,
           minVisibleSpan: 72,
           area: true,
-          footer: areas.length < 2 ? null : SafeArea(
+          footer: SafeArea(
             top: false,
-            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              IconButton(
-                tooltip: tr('Poprzednia strzałka', 'Previous arrow'),
-                onPressed: i == 0 ? null : () => update(() => i--),
-                icon: const Icon(Icons.chevron_left)),
-              Flexible(child: Text('${i+1} / ${areas.length}')),
-              IconButton(
-                tooltip: tr('Następna strzałka', 'Next arrow'),
-                onPressed: i+1 == areas.length ? null : () => update(() => i++),
-                icon: const Icon(Icons.chevron_right)),
-            ]),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Text(marks[i].direction, textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.titleSmall),
+                if (marks.length > 1)
+                  Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    IconButton(
+                      tooltip: tr('Poprzednia strzałka', 'Previous arrow'),
+                      onPressed: i == 0 ? null : () => update(() => i--),
+                      icon: const Icon(Icons.chevron_left)),
+                    Flexible(child: Text('${i+1} / ${marks.length}')),
+                    IconButton(
+                      tooltip: tr('Następna strzałka', 'Next arrow'),
+                      onPressed: i+1 == marks.length ? null : () => update(() => i++),
+                      icon: const Icon(Icons.chevron_right)),
+                  ]),
+              ]),
+            ),
           ),
         )));
   }
@@ -369,9 +382,11 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                 : tr('Zachowano oznaczenia na zdjęciu', 'Photo markings retained'),
             style: const TextStyle(fontWeight: FontWeight.w700),
           ),
-          TextSpan(text: tr(
-              '\nNiepewne dopasowanie strzałek w DEXPI · $count. Sprawdź przebieg rur w oryginale.',
-              '\nUncertain arrow matches in DEXPI · $count. Check the original pipe routing.')),
+          TextSpan(text: p.id == '$reviewedSheetHash-sheet-v1'
+              ? tr('\nNowy odczyt inaczej wyznacza rury. Sprawdź strzałki na zdjęciu ($count).',
+                  '\nThe pipe layout changed in the new reading. Check the arrows on the photo ($count).')
+              : tr('\nNiepewne dopasowanie strzałek w DEXPI · $count. Sprawdź przebieg rur w oryginale.',
+                  '\nUncertain arrow matches in DEXPI · $count. Check the original pipe routing.')),
         ]), style: theme.textTheme.bodyMedium?.copyWith(
             color: theme.colorScheme.onTertiaryContainer)),
           const SizedBox(height: 4),
@@ -701,7 +716,8 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
       ];
       await writes;
       if (!identical(before, traces) ||
-          !await PidStore.applyReference(current.id, before, after, owner)) {
+          !await PidStore.applyReference(current.id, before, after, owner,
+              drawing: current.drawing)) {
         notify(tr('Rysunek zmienił się podczas porównania. Otwórz go ponownie.',
             'The drawing changed during comparison. Reopen it.'));
         return;
@@ -1727,19 +1743,20 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
   }
 
   Future<bool> _commitPhotoChange(PipeTrace part, PidInfo updated,
-      List<PipeTrace> before, {(Uint8List, int)? legend, PidDrawing? image}) async {
+      List<PipeTrace> before, {required PidDrawing image, (Uint8List, int)? legend,
+      bool checkLegend = false}) async {
     final sheet = project, owner = projectOwner;
     final index = before.indexOf(part);
     if (sheet == null || owner == null || index < 0) return false;
     bool current() => mounted && widget.session.isCurrent && owner.isCurrent &&
         project?.id == sheet.id && identical(traces, before) &&
-        (image == null || identical(image, drawing));
+        identical(image, drawing);
     final next = part.withInfo(updated);
     final after = [...before]..[index] = next;
     await writes;
     if (!current() ||
         !await PidStore.applyReference(sheet.id, before, after, owner,
-            legend: legend, drawing: image) || !current()) {
+            legend: legend, checkLegend: checkLegend, drawing: image) || !current()) {
       return false;
     }
     loadingProject = true;
@@ -1758,12 +1775,13 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
   Future<void> confirmPhotoPart(PipeTrace part,
       Widget Function(Future<bool> Function(PidInfo) save) buildForm,
       {(Uint8List, int)? legend}) async {
-    final sheet = project, owner = projectOwner, before = traces;
+    final sheet = project, owner = projectOwner, before = traces, image = drawing;
     final index = before.indexOf(part);
-    if (sheet == null || owner == null || !owner.isCurrent || index < 0) return;
+    if (sheet == null || image == null || owner == null || !owner.isCurrent || index < 0) return;
     Future<bool> save(PidInfo updated) async {
       if (!mounted || !owner.isCurrent || project?.id != sheet.id) return false;
-      return _commitPhotoChange(part, updated, before, legend: legend);
+      return _commitPhotoChange(part, updated, before, image: image,
+          legend: legend, checkLegend: part.info.kind == PidKind.pipe);
     }
     await showDialog<void>(
       context: context,
@@ -1807,7 +1825,8 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     await writes;
     if(!mounted || project?.id!=p.id || !owner.isCurrent)return;
     try {
-      if(!identical(before,traces) || !await PidStore.applyReference(p.id,before,next,owner)){
+      if (!identical(before, traces) || !identical(sheet, drawing) ||
+          !await PidStore.applyReference(p.id, before, next, owner, drawing: sheet)) {
         if (mounted && project?.id == p.id) {
           notify(tr('Arkusz zmienił się podczas odczytu. Otwórz odczyt ponownie.',
               'The sheet changed during review. Run the reading again.'));

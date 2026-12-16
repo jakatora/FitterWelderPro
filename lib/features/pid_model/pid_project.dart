@@ -228,6 +228,39 @@ class PidStore {
     return rows.isEmpty ? 1 : rows.single['revision'] as int;
   }
 
+  static bool _localArrow(PipeTrace line) {
+    final source = line.info.flowMark?.source;
+    return line.info.kind == PidKind.pipe &&
+        (source == PidFlowSource.user || source == PidFlowSource.unreadable);
+  }
+
+  // A local arrow belongs to the exact photographed stroke. Derive warnings
+  // from that geometry so they survive older ZIPs and disappear if removed.
+  static Future<Set<String>> _oldPhotoLines() async {
+    final ref = jsonDecode(await rootBundle.loadString('assets/pid/reviewed_sheet.json')) as Map;
+    final rows = (ref['parts'] as List).cast<Map>();
+    final superseded = <String>{
+      for (final line in ref['retiredLines'] as List) jsonEncode(line),
+      for (final row in rows)
+        if (row['previousLine'] != null) jsonEncode(row['previousLine']),
+    };
+    for (final row in rows) {
+      if (row['kind'] == 'pipe') superseded.remove(jsonEncode(row['line']));
+    }
+    return superseded;
+  }
+
+  static Set<String>? _oldLines;
+
+  static Future<Set<String>> retainedPhotoArrows(String id, List<PipeTrace> parts) async {
+    if (id != '$reviewedSheetHash-sheet-v1' || !parts.any(_localArrow)) return {};
+    final old = _oldLines ??= await _oldPhotoLines();
+    return {
+      for (final line in parts)
+        if (_localArrow(line) && old.contains(photoAnchor(line))) retainedKey(line),
+    };
+  }
+
   // Does another stroke actually cover this arrow on the same axis?
   // Project in sheet coordinates, independent of direction or camera zoom.
   // A crossing, a shared endpoint, or an overlap away from the tip is not
@@ -294,15 +327,10 @@ class PidStore {
         final id = part.info.drawingReference?.id;
         if (id != null) (byId[id] ??= []).add(part);
       }
-      bool verifiedArrow(PipeTrace line) {
-        final source = line.info.flowMark?.source;
-        return line.info.kind == PidKind.pipe &&
-            (source == PidFlowSource.user || source == PidFlowSource.unreadable);
-      }
       // A standalone update replaces the whole background. Keep the saved sheet
       // if an arrow would be superimposed on a moved or reclassified stroke.
       // Registered photos retain their own background and can update other rows.
-      final retained = old.where(verifiedArrow).where((p) {
+      final retained = old.where(_localArrow).where((p) {
         final ref = p.info.drawingReference;
         if (ref == null) return !registeredPhoto;
         final same = byLocation[(ref.id, photoAnchor(p))];
@@ -329,11 +357,11 @@ class PidStore {
         final key = photoAnchor(p);
         var result = p;
         if (ref != null && p.info.source == PidSource.engineering &&
-            !(verifiedArrow(p) && retainedKeys.contains(retainedKey(p)))) {
+            !(_localArrow(p) && retainedKeys.contains(retainedKey(p)))) {
           final exact = byLocation[(ref.id, key)];
           final single = byId[ref.id]?.singleOrNull;
           if (exact != null) {
-            if (!verifiedArrow(p)) {
+            if (!_localArrow(p)) {
               result = exact;
             } else if (exact.info.kind == PidKind.pipe) {
               // The same ordered endpoints preserve fraction and direction.
@@ -440,25 +468,34 @@ class PidStore {
 
   static Future<bool> applyReference(
       String id, List<PipeTrace> before, List<PipeTrace> after, LocalRecordOwner owner,
-      {(Uint8List, int)? legend, PidDrawing? drawing}) async {
+      {(Uint8List, int)? legend, bool checkLegend = false, PidDrawing? drawing}) async {
     await _edits[(owner.key, id)];
     final store = await db(owner);
     String encode(List<PipeTrace> parts) => jsonEncode(parts.map((t) => t.toJson()).toList());
     return store.transaction((tx) async {
       // A replacement scan can have identical traces and different arrowheads.
       final rows = await tx.query('drawings', columns: ['parts'],
-          where: drawing == null ? 'id=?' : 'id=? AND w=? AND h=? AND COALESCE(detail,image)=?',
-          whereArgs: [id, if (drawing != null) ...[drawing.width, drawing.height, drawing.displayImage]]);
+          where: drawing == null ? 'id=?' :
+              'id=? AND w=? AND h=? AND image=? AND ${drawing.detail == null ? "detail IS NULL" : "detail=?"}',
+          whereArgs: [
+            id,
+            if (drawing != null) ...[drawing.width, drawing.height, drawing.preview],
+            if (drawing?.detail case final detail?) detail,
+          ]);
       if (rows.isEmpty) return false;
       final current = (jsonDecode(rows.single['parts'] as String) as List)
           .cast<Map>()
           .map(PipeTrace.read)
           .toList();
       if (encode(current) != encode(before)) return false;
-      if (legend != null) {
+      // A pipe check opened without a legend must not silently approve
+      // data after someone adds one. Arrow-only edits ignore the legend.
+      if (checkLegend || legend != null) {
         final saved = (await tx.query('detail_photos', columns: ['image', 'turns'],
             where: 'drawing=? AND anchor=?', whereArgs: [id, _legendAnchor])).singleOrNull;
-        if (saved == null || saved['turns'] != legend.$2 ||
+        if (legend == null) {
+          if (saved != null) return false;
+        } else if (saved == null || saved['turns'] != legend.$2 ||
             !listEquals(saved['image'] as Uint8List, legend.$1)) {
           return false;
         }
@@ -862,24 +899,25 @@ class PidStore {
       final updatedLines = <String>{};
       for (final old in parts) {
         final key = photoAnchor(old), replacement = corrections[key];
-        if (old.info.source != PidSource.reviewed || old.info.legendCaption.isNotEmpty) {
+        // A shorter or shifted span can put the tip on another branch.
+        // Never project a fitter's choice onto that span or drop a retired
+        // stroke they checked. Its photo and field note keep the same key.
+        final checked = _localArrow(old);
+        final movedOrRemoved = replacement == null ||
+            replacement.info.kind != PidKind.pipe || key != photoAnchor(replacement);
+        if (old.info.source != PidSource.reviewed || old.info.legendCaption.isNotEmpty ||
+            (checked && movedOrRemoved)) {
           next.add(old);
         } else if (replacement != null &&
             !(replacement.info.equipmentReference?.fromPhoto == true &&
                 old.info.equipmentReference?.fromPhoto == false) &&
             (key == photoAnchor(replacement) || !photos.contains(photoAnchor(replacement)))) {
-          final choice=old.info.flowMark;
-          if(choice!=null && (choice.source==PidFlowSource.user || choice.source==PidFlowSource.unreadable) && replacement.info.kind==PidKind.pipe) {
-            final a=Offset(old.x1,old.y1),b=Offset(old.x2,old.y2);
-            final c=Offset(replacement.x1,replacement.y1),d=Offset(replacement.x2,replacement.y2),v=d-c;
-            final delta=choice.position(a,b)-c;
-            final fraction=v.distanceSquared==0?choice.fraction:((delta.dx*v.dx+delta.dy*v.dy)/v.distanceSquared).clamp(0.0,1.0);
-            final same=(b.dx-a.dx)*v.dx+(b.dy-a.dy)*v.dy>=0;
-            next.add(replacement.withInfo(PidInfo.read({...replacement.info.toJson(),'flowMark':{
-              ...choice.json(),'at':fraction,'forward':same?choice.forward:!choice.forward}})));
-          }else{
-            next.add(replacement);
-          }
+          next.add(checked
+              ? replacement.withInfo(PidInfo.read({
+                  ...replacement.info.toJson(),
+                  'flowMark': old.info.flowMark!.json(),
+                }))
+              : replacement);
           updatedLines.add(key);
           if (photos.contains(key) && key != photoAnchor(replacement)) {
             moved[key] = photoAnchor(replacement);
@@ -1062,6 +1100,7 @@ class PidStore {
         previous = revision;
       }
     }
+    final retained = await retainedPhotoArrows(id, parts);
     scope.requireCurrent();
     return PidProject(
         id,
@@ -1074,8 +1113,11 @@ class PidStore {
         r['unplaced'] == null
             ? null
             : (unplaced: r['unplaced'] as int, artworkSkipped: r['artworkSkipped'] as int),
-        r['retainedAnchors'] == null ? const [] :
-            (jsonDecode(r['retainedAnchors'] as String) as List).cast<String>(),
+        [
+          ...retained,
+          if (r['retainedAnchors'] != null)
+            ...(jsonDecode(r['retainedAnchors'] as String) as List).cast<String>(),
+        ],
         r['viewTurns'] as int? ?? 0);
   }
 }

@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'package:cut_list_app/features/pid_model/pid_info.dart';
 import 'package:cut_list_app/features/pid_model/pid_schedule.dart';
 import 'package:cut_list_app/features/pid_model/pid_pipe_flow_mark.dart';
+import 'package:cut_list_app/features/pid_model/pid_pipe_verification.dart';
 
 import 'package:cut_list_app/features/pid_model/pid_reader.dart';
 import 'dart:io';
@@ -316,6 +317,40 @@ void main() {
       expect(saved.notes.map((v) => v.json()),
           original.notes.map((v) => v.json()));
       expect((await PidStore.recent(owner)).length, 2);
+
+      // Verify a single stroke on the restored sheet. These values are
+      // synthetic checks for the local store, not claims about the photograph.
+      final parts = saved.drawing.traces;
+      final index =
+          parts.indexWhere((p) => p.info.canVerifyPipe && p.length > 0);
+      expect(index, greaterThanOrEqualTo(0));
+      final line = parts[index];
+      const arrow = PidPipeFlowMark(.32, false, PidFlowSource.user);
+      final checked = verifyPhotoPipe(line.info, 'QA-TEST', '32', 'QA')!;
+      final next = [...parts]..[index] = line.withInfo(PidInfo.read({
+          ...checked.toJson(),
+          'flowMark': arrow.json(),
+        }));
+      expect(
+          await PidStore.applyReference(original.id, parts, next, owner,
+              drawing: saved.drawing, checkLegend: true),
+          isTrue);
+      final checkedCopy = await PidSheetBackup.capture(original.id, owner);
+      final archive =
+          await PidSheetBackup.open(await checkedCopy.pack(), owner);
+      await guestDatabase
+          .delete('drawings', where: 'id=?', whereArgs: [original.id]);
+      await archive.restore();
+      final again =
+          await scanPid(await File(path).readAsBytes(), 'renamed.jpg');
+      final stroke = again.drawing.traces[index];
+      expect(PidStore.photoAnchor(stroke), PidStore.photoAnchor(line));
+      expect(stroke.info.route, 'QA-TEST');
+      expect(stroke.info.dn, '32');
+      expect(stroke.info.pipeFluidCode, 'QA');
+      expect(stroke.info.flowMark!.json(), arrow.json());
+      expect(archive.matches(again.drawing.traces), isTrue);
+      expect(again.drawing.preview, orderedEquals(original.drawing.preview));
     }, skip: path == null);
   }
   test('foreign account cannot view or apply the private snapshot', () async {

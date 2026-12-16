@@ -28,6 +28,88 @@ import 'package:cut_list_app/features/pid_model/pid_photo_reader.dart';
 import 'package:cut_list_app/features/pid_model/pid_pipe_flow_mark.dart';
 
 import 'package:cut_list_app/features/pid_model/pid_location.dart';
+import 'package:cut_list_app/features/pid_model/pid_pipe_verification.dart';
+import 'package:cut_list_app/features/pid_model/pid_sheet_backup.dart';
+
+const olderB1 = '$reviewedSheetHash-sheet-v1';
+
+PidDrawing earlierLines() {
+  final pic = img.Image(width: 1024, height: 473);
+  img.fill(pic, color: img.ColorRgb8(246, 246, 242));
+  final ink = img.ColorRgb8(37, 54, 67);
+  const a = PipeTrace(
+      404,
+      162.469,
+      421.6,
+      162.469,
+      TraceInk.red,
+      PidInfo(
+          kind: PidKind.pipe,
+          source: PidSource.reviewed,
+          flowMark: PidPipeFlowMark(.2, false, PidFlowSource.user)));
+  const b = PipeTrace(
+      437.6,
+      132.856,
+      437.6,
+      153.665,
+      TraceInk.red,
+      PidInfo(
+          kind: PidKind.pipe,
+          source: PidSource.reviewed,
+          flowMark: PidPipeFlowMark(.65, true, PidFlowSource.unreadable)));
+  const c = PipeTrace(
+      191.2,
+      183.277,
+      265.6,
+      184.078,
+      TraceInk.red,
+      PidInfo(
+          kind: PidKind.pipe,
+          source: PidSource.reviewed,
+          flowMark: PidPipeFlowMark(.9, true, PidFlowSource.user)));
+  const d = PipeTrace(
+      267.2,
+      184.078,
+      345.6,
+      184.878,
+      TraceInk.red,
+      PidInfo(
+          kind: PidKind.pipe,
+          source: PidSource.reviewed,
+          flowMark: PidPipeFlowMark(.9, true, PidFlowSource.suggestion)));
+  final parts = [
+    a,
+    b,
+    c.withInfo(verifyPhotoPipe(c.info, 'CW-15', '15', 'CW')!),
+    d
+  ];
+  for (final p in parts) {
+    img.drawLine(pic,
+        x1: p.x1.round(),
+        y1: p.y1.round(),
+        x2: p.x2.round(),
+        y2: p.y2.round(),
+        color: ink,
+        thickness: 2);
+  }
+  return PidDrawing(1024, 473, img.encodePng(pic), parts);
+}
+
+Future<void> saveEarlierLines(LocalRecordOwner owner) async {
+  final drawing = earlierLines();
+  await PidStore.put(
+      PidProject(olderB1, 'B1-OLD', drawing, [], 'reviewed'), owner);
+  await (await PidStore.db(owner)).update('drawings', {'reviewRevision': 2},
+      where: 'id=?', whereArgs: [olderB1]);
+  await PidStore.savePhoto(
+      olderB1, drawing.traces.first, drawing.preview, owner);
+  final log = PidWorkLog(olderB1, owner);
+  for (final (i, p) in drawing.traces.take(3).indexed) {
+    await log.write(
+        PidWorkLog.partKey(p), 'B1 #$i', PidWorkState.started, 'private memo',
+        expected: null);
+  }
+}
 
 PidDrawing severalLines() {
   final pic = img.Image(width: 1080, height: 810);
@@ -166,6 +248,104 @@ void main() {
   });
 
   final sheet = severalLines();
+
+  testWidgets(
+      'B1 keeps the original stroke of local directions through a revision and a ZIP',
+      (t) async {
+    final owner = await LocalRecordOwner.capture();
+    final before = earlierLines();
+    await t.runAsync(() async {
+      await saveEarlierLines(owner);
+      Future<void> check() async {
+        final current = (await PidStore.get(olderB1, owner))!;
+        final parts = current.drawing.traces;
+        for (final p in before.traces.take(3)) {
+          final found = parts
+              .where((q) => PidStore.photoAnchor(q) == PidStore.photoAnchor(p));
+          expect(found, hasLength(1), reason: PidStore.photoAnchor(p));
+          expect(found.single.info.flowMark!.json(), p.info.flowMark!.json());
+        }
+        expect(
+            parts.any((p) =>
+                PidStore.photoAnchor(p) ==
+                PidStore.photoAnchor(before.traces.last)),
+            isFalse);
+        final verified = parts.singleWhere((p) => p.info.route == 'CW-15');
+        expect(verified.info.pipeFluidCode, 'CW');
+        expect(verified.info.dn, '15');
+        expect(current.retainedArrows, 3);
+        expect(current.drawing.preview, before.preview);
+        expect((await PidStore.photo(olderB1, before.traces.first, owner))!.$1,
+            before.preview);
+        final log = PidWorkLog.forProject(current, owner);
+        final entries = await log.read();
+        for (final p in before.traces.take(3)) {
+          final key = PidWorkLog.partKey(p);
+          expect(log.previousReading(p), isTrue);
+          await log.checkExport({
+            key: (
+              revision: entries[key]!.revision,
+              signature: PidWorkLog.partSignature(p)
+            )
+          }, 1024, 473);
+        }
+      }
+
+      await check();
+      final zip = (await PidSheetBackup.capture(olderB1, owner)).encode();
+      for (final table in ['field_work', 'detail_photos', 'drawings']) {
+        await guestDatabase.delete(table,
+            where: table == 'drawings' ? 'id=?' : 'drawing=?',
+            whereArgs: [olderB1]);
+      }
+      await PidSheetBackup.decode(zip, owner).restore();
+      await check();
+    });
+    if (t.takeException() case final Object error) throw error;
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.en),
+        child: const MaterialApp(home: PidModelPage())));
+    await t.pumpAndSettle();
+    await tap(t, find.text('B1-OLD'));
+    expect(
+        find.textContaining('Check the arrows on the photo',
+            findRichText: true),
+        findsOneWidget);
+    expect(
+        find.textContaining('Uncertain arrow matches in DEXPI',
+            findRichText: true),
+        findsNothing);
+    await tap(t, k('pid-xml-show-retained'));
+    expect(find.text('Saved direction · left'), findsOneWidget);
+    await tap(t, find.byTooltip('Next arrow'));
+    expect(find.text('Direction unknown'), findsOneWidget);
+    await tap(t, find.byTooltip('Previous arrow'));
+    final location = t.widget<PidPartLocation>(find.byType(PidPartLocation));
+    expect(location.region.center.dx, closeTo(407.52, .001));
+    expect(location.region.center.dy, closeTo(162.469, .001));
+    await tap(t, find.byType(CloseButton).last);
+    await tap(t, k('pid-work-list'));
+    await tap(t, k('pid-work-export'));
+    await tap(t, find.text('Select all'));
+    await tap(t, k('pid-export-next'));
+    final file = File('${folder.path}/earlier.csv');
+    FilePicker.platform = _Picker()..answer = () async => file.path;
+    await t.runAsync(() async {
+      await t.tap(k('pid-export-next'));
+    });
+    for (var i = 0; i < 60 && !file.existsSync(); i++) {
+      await t.runAsync(
+          () async => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pump(const Duration(milliseconds: 50));
+    }
+    await t.pumpAndSettle();
+    final csv = file.readAsStringSync();
+    expect('Previous photo reading'.allMatches(csv), hasLength(3));
+    expect(csv, contains('Direction unknown'));
+    expect(csv, contains('CW-15'));
+    expect(csv, isNot(contains('DEXPI')));
+    expect(csv, isNot(contains('private memo')));
+  });
 
   testWidgets(
       'near a corner show the visible crop and keep the original mark on save',

@@ -187,7 +187,44 @@ void main() {
     await tap(find.descendant(
         of: find.byType(PidPipeVerification),
         matching: find.byType(CloseButton)));
+    // Coordinates and tags can match even when a new photo was attached.
+    final replacement = img.encodePng(img.Image(width: 300, height: 225));
+    for (final column in ['image', 'detail']) {
+      await tap(key('pid-reader-verify'));
+      expect(key('pipe-check-error'), findsNothing);
+      await t.enterText(key('pipe-check-code'), 'CW');
+      await guestDatabase.update('drawings', {column: replacement},
+          where: 'id=?', whereArgs: ['QA-route']);
+      await tap(key('pipe-check-save'));
+      expect(key('pipe-check-error'), findsOneWidget, reason: column);
+      expect((await read()).first.toJson(), before.first.toJson());
+      expect(find.text('CW'), findsOneWidget);
+      for (final id in [
+        'pipe-check-line',
+        'pipe-check-dn',
+        'pipe-check-code'
+      ]) {
+        final field = t.widget<TextField>(
+            find.descendant(of: key(id), matching: find.byType(TextField)));
+        expect(field.readOnly, isTrue);
+        expect(field.enabled, isNot(false));
+      }
+      expect(key('pipe-check-save'), findsNothing);
+      await guestDatabase.update(
+          'drawings', {column: column == 'image' ? sheet.preview : null},
+          where: 'id=?', whereArgs: ['QA-route']);
+      await tap(key('pipe-check-dismiss'));
+    }
+    await tap(key('pid-reader-verify'));
+    await t.enterText(key('pipe-check-code'), 'CW');
+    expect(key('pipe-check-error'), findsNothing);
     await PidStore.savePhoto('QA-route', null, sheet.preview, owner);
+    await tap(key('pipe-check-save'));
+    expect(key('pipe-check-error'), findsOneWidget);
+    expect((await read()).first.toJson(), before.first.toJson());
+    await tap(find.descendant(
+        of: find.byType(PidPipeVerification),
+        matching: find.byType(CloseButton)));
     await tap(key('pid-reader-verify'));
     await t.enterText(key('pipe-check-code'), 'TEST');
     await tap(key('pipe-check-legend'));

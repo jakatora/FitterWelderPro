@@ -129,6 +129,9 @@ class PidWorkLog {
           columns: ['retainedAnchors'], where: 'drawing=?', whereArgs: [sheet]);
       final raw = versionsXml.singleOrNull?['retainedAnchors'] as String?;
       final retained = (jsonDecode(raw ?? '[]') as List).cast<String>().toSet();
+      final parts = (jsonDecode(drawing['parts'] as String) as List)
+          .cast<Map>().map(PipeTrace.read).toList();
+      retained.addAll(await PidStore.retainedPhotoArrows(sheet, parts));
       if (!setEquals(_retained, retained) ||
           _previousSheet != (drawing['origin'] == 'dexpi' && retained.isNotEmpty)) {
         throw const PidWorkConflict();
@@ -141,9 +144,7 @@ class PidWorkLog {
         for (final row in revisions) row['anchor']: row['revision']
       };
       final found = <String, String>{};
-      for (final raw
-          in (jsonDecode(drawing['parts'] as String) as List).cast<Map>()) {
-        final part = PipeTrace.read(raw);
+      for (final part in parts) {
         final key = partKey(part);
         if (!expected.containsKey(key)) continue;
         if (found.containsKey(key)) throw const PidWorkConflict();

@@ -44,8 +44,11 @@ class _WorkExportState extends State<_WorkExportView> {
     return widget.pl ? n.replaceAll('.', ',') : n;
   }
 
-  String get previousWarning => tr('Poprzedni odczyt DEXPI · sprawdź oryginał',
-      'Previous DEXPI reading · check the original');
+  String get previousWarning => widget.log.sheet == '$reviewedSheetHash-sheet-v1'
+      ? tr('Poprzedni odczyt zdjęcia · sprawdź strzałkę',
+          'Previous photo reading · check the arrow')
+      : tr('Poprzedni odczyt DEXPI · sprawdź oryginał',
+          'Previous DEXPI reading · check the original');
 
   Widget itemTitle(PidWorkEntry entry, String title, {TextStyle? style}) {
     final text = Text(title, style: style);

@@ -171,7 +171,7 @@ class _PipeVerificationState extends State<PidPipeVerification> {
           TextFormField(
               key: const Key('pipe-check-line'),
               controller: line,
-              enabled: !locked,
+              readOnly: locked,
               autocorrect: false,
               textInputAction: TextInputAction.next,
               onChanged: identityChanged,
@@ -186,7 +186,7 @@ class _PipeVerificationState extends State<PidPipeVerification> {
           TextFormField(
               key: const Key('pipe-check-dn'),
               controller: size,
-              enabled: !locked,
+              readOnly: locked,
               keyboardType: numberKeyboard(decimal: false),
               inputFormatters: [_dnInput],
               textInputAction: TextInputAction.next,
@@ -200,7 +200,7 @@ class _PipeVerificationState extends State<PidPipeVerification> {
           TextFormField(
               key: const Key('pipe-check-code'),
               controller: code,
-              enabled: !locked,
+              readOnly: locked,
               autocorrect: false,
               onChanged: (_) {
                 if (resetCode) setState(() => resetCode = false);
@@ -229,11 +229,18 @@ class _PipeVerificationState extends State<PidPipeVerification> {
                         'Could not save. Try again.'),
                 key: const Key('pipe-check-error'),
                 style: TextStyle(color: theme.colorScheme.error)),
-          FilledButton.icon(
-              key: const Key('pipe-check-save'),
-              onPressed: locked ? null : submit,
-              icon: const Icon(Icons.check),
-              label: Text(tr('Potwierdź dane', 'Confirm details'))),
+          if (conflict) ...[
+            const SizedBox(height: 12),
+            OutlinedButton(
+                key: const Key('pipe-check-dismiss'),
+                onPressed: () => Navigator.pop(context),
+                child: Text(tr('Zamknij', 'Close'))),
+          ] else
+            FilledButton.icon(
+                key: const Key('pipe-check-save'),
+                onPressed: saving ? null : submit,
+                icon: const Icon(Icons.check),
+                label: Text(tr('Potwierdź dane', 'Confirm details'))),
           if (saving) const LinearProgressIndicator(),
         ]));
     final photo = Column(children: [
