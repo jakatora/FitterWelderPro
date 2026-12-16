@@ -89,10 +89,11 @@ List<PhotoMark> _marksAt(
       marks.add((note: null, part: p));
     }
   }
-  if (marks.isNotEmpty) return marks;
-
   final nearby = <(PipeTrace, double)>[];
   for (final p in parts) {
+    // When a label covers a junction, compare the actual line strokes
+    // independently of the centre of any symbol under the same tap.
+    if (marks.isNotEmpty && !_isLine(p)) continue;
     final a = Offset(p.x1, p.y1),
         v = Offset(p.x2 - p.x1, p.y2 - p.y1),
         delta = at - a;
@@ -103,7 +104,7 @@ List<PhotoMark> _marksAt(
     final distance = (at - a - v * t).distance;
     if (distance < tolerance) nearby.add((p, distance));
   }
-  if (nearby.isEmpty) return const [];
+  if (nearby.isEmpty) return marks;
   final closest = nearby.reduce((a, b) => a.$2 <= b.$2 ? a : b);
   // A small fraction of the tap tolerance accounts for photo pixels and finger
   // placement. A distinct nearest line still opens with one tap.
@@ -112,7 +113,14 @@ List<PhotoMark> _marksAt(
     for (final (part, distance) in nearby)
       if (distance <= limit) part,
   };
-  return [for (final part in targets) (note: null, part: part)];
+  // Keep the one-tap text/symbol behaviour over an isolated line. At a
+  // junction the bounding box alone must not hide competing pipe ends.
+  if (marks.isNotEmpty && targets.length < 2) return marks;
+  return [
+    ...marks,
+    for (final part in targets)
+      if (!represented.contains(part)) (note: null, part: part),
+  ];
 }
 
 // [source] is the unrotated coordinate space, including any letterboxing.
@@ -625,15 +633,21 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
     if (marks.length > 1) {
       final pl = context.language == AppLanguage.pl;
       final session = LocalRecordSession.capture();
-      final linesOnly = marks.every((m) =>
-          m.note == null && m.part != null && _isLine(m.part!));
+      final lines = {
+        for (final mark in marks)
+          if (mark.part case final p? when _isLine(p)) p,
+      };
+      final linesOnly = marks.every((m) => m.note == null && lines.contains(m.part));
+      final hasSymbol = marks.any((m) => m.part != null && !_isLine(m.part!));
       // A printed mark can also be a symbol misread as letters. Show the
       // original pixels once and keep both choices available independently.
       final mixed = marks.any((m) => m.part != null) &&
           marks.any((m) => m.part == null && m.note != null);
-      final choices = mixed
-          ? [...marks.where((m) => m.part != null), ...marks.where((m) => m.part == null)]
-          : marks;
+      final choices = [
+        ...marks.where((m) => m.part != null && !lines.contains(m.part)),
+        ...marks.where((m) => m.part == null),
+        ...marks.where((m) => lines.contains(m.part)),
+      ];
       final chosen = await showOwnerBoundBottomSheet<PhotoMark>(
         context: context,
         isScrollControlled: true,
@@ -641,26 +655,41 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
           child: ConstrainedBox(
             constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height *
                 (MediaQuery.orientationOf(ctx) == Orientation.landscape ? .94 : .75)),
-            child: ListView(shrinkWrap: true, padding: EdgeInsets.zero, children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                child: Text(linesOnly
-                    ? MediaQuery.orientationOf(ctx) == Orientation.landscape
-                        ? ctx.tr(pl: 'Wybierz linię (${choices.length})', en: 'Choose a line (${choices.length})')
-                        : ctx.tr(pl: 'Którą linię chcesz sprawdzić?', en: 'Which line do you want to inspect?')
-                    : ctx.tr(pl: 'Który element chcesz sprawdzić?', en: 'Which item do you want to inspect?'),
-                    style: Theme.of(ctx).textTheme.titleLarge),
+            child: ScrollConfiguration(
+              behavior: ScrollConfiguration.of(ctx).copyWith(scrollbars: false),
+              child: Scrollbar(
+                thumbVisibility: true,
+                child: ListView(
+                  primary: true,
+                  shrinkWrap: true,
+                  padding: EdgeInsets.zero,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                      child: Text(linesOnly
+                          ? MediaQuery.orientationOf(ctx) == Orientation.landscape
+                              ? ctx.tr(pl: 'Wybierz linię (${choices.length})', en: 'Choose a line (${choices.length})')
+                              : ctx.tr(pl: 'Którą linię chcesz sprawdzić?', en: 'Which line do you want to inspect?')
+                          : lines.isNotEmpty
+                              ? ctx.tr(pl: 'Wybierz element (${choices.length})', en: 'Choose an item (${choices.length})')
+                              : ctx.tr(pl: 'Który element chcesz sprawdzić?', en: 'Which item do you want to inspect?'),
+                          style: Theme.of(ctx).textTheme.titleLarge),
+                    ),
+                    if (mixed && hasSymbol)
+                      _OverlapSource(drawing: drawing,
+                          marks: marks.where((m) => !lines.contains(m.part)).toList(),
+                          point: point, turns: widget.turns),
+                    for (final mark in choices)
+                      _MarkChoice(mark: mark, polish: pl, guide: guide, turns: widget.turns,
+                          crossing: lines.contains(mark.part) ? (drawing, point) : null),
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: Text(ctx.tr(pl: 'Anuluj', en: 'Cancel')),
+                    ),
+                  ],
+                ),
               ),
-              if (mixed)
-                _OverlapSource(drawing: drawing, marks: marks, point: point, turns: widget.turns),
-              for (final mark in choices)
-                _MarkChoice(mark: mark, polish: pl, guide: guide, turns: widget.turns,
-                    crossing: linesOnly ? (drawing, point) : null),
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: Text(ctx.tr(pl: 'Anuluj', en: 'Cancel')),
-              ),
-            ]),
+            ),
           ),
         ),
       );
@@ -669,7 +698,9 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
           !identical(widget.parts, parts) || !identical(widget.notes, notes)) {
         return;
       }
-      if (linesOnly) crossing = (point, {for (final m in marks) m.part!});
+      if (chosen.note == null && lines.contains(chosen.part)) {
+        crossing = (point, lines);
+      }
       _frameChoice(point, chosen.part, crossing?.$2,
           transform.value.getMaxScaleOnAxis());
       selected = chosen;
@@ -1265,6 +1296,32 @@ class _MarkChoice extends StatelessWidget {
   const _MarkChoice({required this.mark, required this.polish,
       required this.guide, required this.turns, this.crossing});
   final (PidDrawing, Offset)? crossing;
+
+  // Location on this view, never inferred flow. At a junction two pieces
+  // on opposite sides can have exactly the same arrow, tag, DN and fluid.
+  String? _side(PipeTrace pipe) {
+    final hit = crossing?.$2;
+    if (hit == null) return null;
+    final a = Offset(pipe.x1, pipe.y1) - hit;
+    final b = Offset(pipe.x2, pipe.y2) - hit;
+    final (near, far) =
+        a.distanceSquared <= b.distanceSquared ? (a, b) : (b, a);
+    if (far.distance == 0 || near.distance > math.min(10, far.distance * .12)) {
+      return null;
+    }
+    final v = _viewPoint(far - near, Size.zero, turns);
+    if (v.dx.abs() > v.dy.abs() * 2.4) {
+      return v.dx > 0
+          ? (polish ? 'Odcinek po prawej' : 'Segment on the right')
+          : (polish ? 'Odcinek po lewej' : 'Segment on the left');
+    }
+    if (v.dy.abs() > v.dx.abs() * 2.4) {
+      return v.dy > 0
+          ? (polish ? 'Odcinek poniżej' : 'Segment below')
+          : (polish ? 'Odcinek powyżej' : 'Segment above');
+    }
+    return null;
+  }
   final int turns;
   final PhotoMark mark;
   final bool polish;
@@ -1309,8 +1366,10 @@ class _MarkChoice extends StatelessWidget {
         ? arrow.direction(Offset(part.x1, part.y1), Offset(part.x2, part.y2),
             polish, turns: turns)
         : '';
+    final side = line ? _side(part) : null;
     final details = [
-      if (orientation != null && direction.isEmpty) orientation
+      if (side != null) side
+      else if (orientation != null && direction.isEmpty) orientation
       else if (orientation == null && title.isNotEmpty && title != description) description,
       if (direction.isNotEmpty)
         (polish ? 'Strzałka $direction' : 'Arrow $direction')

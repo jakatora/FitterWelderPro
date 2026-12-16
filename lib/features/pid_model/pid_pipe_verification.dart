@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show TextInputFormatter;
@@ -8,7 +9,6 @@ import '../../widgets/account_session_popup.dart';
 import 'pid_connection_view.dart';
 import 'pid_info.dart';
 import 'pid_location.dart';
-import 'pid_photo_path.dart';
 import 'pid_reader.dart';
 
 bool _identifier(String value, int maxLength) =>
@@ -130,10 +130,14 @@ class _PipeVerificationState extends State<PidPipeVerification> {
   @override
   Widget build(BuildContext context) {
     final t = widget.part, sheet = widget.drawing;
-    final bounds = PidPhotoPath.bounds(
-        [t], Size(sheet.width.toDouble(), sheet.height.toDouble()));
     final region =
         Rect.fromPoints(Offset(t.x1, t.y1), Offset(t.x2, t.y2)).inflate(3);
+    // Keep room for the original labels and arrows around both endpoints,
+    // including across the pipe when the sheet is turned by a quarter turn.
+    final bounds = Rect.fromCircle(
+            center: region.center, radius: math.max(16, region.longestSide * .8))
+        .intersect(Rect.fromLTWH(
+            0, 0, sheet.width.toDouble(), sheet.height.toDouble()));
     final locked = saving || conflict;
     final theme = Theme.of(context);
     final disputed = info.routeConflict || info.dnOrigin == 'conflict';
