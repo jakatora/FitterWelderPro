@@ -185,6 +185,27 @@ void main() {
     await _drainCutList(t);
   });
 
+  testWidgets('missing wall on a single cut points to the exact field', (t) async {
+    final scan = AiScanResult(
+      sizeNotation: 'DN',
+      titleBlock: AiTitleBlock(lineNumber: 'QA-LINE-100', pipeClass: 'CL150'),
+      segments: [
+        AiSegment(id: 's1', dn: 100, dimensionMm: 1200, fromId: 'E1',
+            toId: 'E2', confidence: AiConfidence.high),
+      ],
+      components: [
+        for (final id in ['E1', 'E2'])
+          AiComponent(id: id, type: 'elbow90', label: '90° LR',
+              confidence: AiConfidence.high),
+      ],
+    );
+    await _pump(t, ScanReviewScreen(scan: scan));
+    expect(find.textContaining('Odcinek 1: Odcinek 1'), findsNothing);
+    expect(find.textContaining('Odcinek 1: podaj grubość ścianki'), findsWidgets);
+    expect(find.textContaining('reszta zapisze się'), findsNothing);
+    expect(_enabled(t, 'Zapisz projekt'), isFalse);
+  });
+
   testWidgets('a blocked cut stays outside both spool totals', (t) async {
     final sample = _scan();
     final scan = AiScanResult(

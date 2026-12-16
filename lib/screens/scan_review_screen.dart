@@ -2351,12 +2351,11 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     return _issueCard(
       color: _ReviewInk(context).red,
       icon: Icons.content_cut,
-      title: _tr(
-        'Te cięcia czekają na decyzję (${_gate.blocked.length}) — reszta '
-            'zapisze się bez nich',
-        'These cuts wait for a decision (${_gate.blocked.length}) — the rest '
-            'saves without them',
-      ),
+      title: _gate.savable.isEmpty
+          ? _tr('Sprawdź przed zapisem (${_gate.blocked.length})',
+              'Check before saving (${_gate.blocked.length})')
+          : _tr('Te cięcia czekają na decyzję (${_gate.blocked.length})',
+              'Cuts awaiting review (${_gate.blocked.length})'),
       lines: [
         ...lines,
         if (_gate.blocked.length > 3)

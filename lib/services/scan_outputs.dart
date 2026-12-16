@@ -100,10 +100,16 @@ ScanReviewGate evaluateReview({
       code: ScanIssueCode.cutImpossible,
       blocking: true,
       segmentId: seg.sourceId,
-      pl: 'Odcinek ${seg.label}: brak kompletu danych do zapisu '
-          '(wymiar, take-outy, średnica albo odniesienie).',
-      en: 'Run ${seg.label}: not enough data to save it '
-          '(dimension, take-outs, size or reference).',
+      pl: seg.diameterMm == null
+          ? 'podaj średnicę zewnętrzną rury w mm.'
+          : seg.wallThicknessMm == null
+              ? 'podaj grubość ścianki w mm.'
+              : 'sprawdź wymiar, odjęcia na obu końcach i punkty pomiaru.',
+      en: seg.diameterMm == null
+          ? 'enter the outside pipe diameter in mm.'
+          : seg.wallThicknessMm == null
+              ? 'enter the wall thickness in mm.'
+              : 'check the dimension, deductions at both ends and measurement points.',
     ));
   }
   final projectGaps = open.where((g) => g.segmentId == null).toList();

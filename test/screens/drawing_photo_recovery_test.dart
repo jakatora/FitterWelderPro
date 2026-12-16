@@ -17,6 +17,7 @@ import 'package:cut_list_app/features/pid_model/pid_info.dart';
 import 'package:cut_list_app/features/pid_model/pid_photo_reader.dart';
 import 'package:cut_list_app/i18n/app_language.dart';
 import 'package:cut_list_app/screens/iso_scanner_screen.dart';
+import 'package:cut_list_app/screens/root_gate.dart';
 import 'package:cut_list_app/services/android_photo_recovery.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
@@ -117,6 +118,88 @@ void main() {
     DrawingPhoto.debugPicker = picker;
   });
   tearDown(() => DrawingPhoto.debugPicker = null);
+
+  Widget board() => AppLanguageScope(
+      controller: AppLanguageController(AppLanguage.pl),
+      child: const MaterialApp(home: RootGate()));
+
+  for (final target in DrawingTarget.values) {
+    testWidgets(
+        'restart under Android picker resumes only ${target.name} after focus',
+        (t) async {
+      imageSlot(target);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      addTearDown(() =>
+          t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+      await t.pumpWidget(board());
+      await settleStorage(t);
+      expect(picker.recovered, 0);
+      expect(
+          (await SharedPreferences.getInstance()).containsKey(marker), isTrue);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await until(t, canAccept, retries: 48);
+      expect(
+          find.byType(
+              target == DrawingTarget.pid ? PidModelPage : IsoScannerScreen),
+          findsOneWidget);
+      await hit(t, keyOf('drawing-discard'));
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await settleStorage(t);
+      expect(picker.recovered, 1);
+      expect(
+          (await SharedPreferences.getInstance()).containsKey(marker), isFalse);
+      expect(keyOf('drawing-recovery'), findsNothing);
+    });
+  }
+
+  testWidgets('startup ignores a drawing for a different account', (t) async {
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    imageSlot(DrawingTarget.pid, owner: 'account:another');
+    await t.pumpWidget(board());
+    await settleStorage(t);
+    expect(find.byType(PidModelPage), findsNothing);
+    expect(picker.recovered, 0);
+    expect((await SharedPreferences.getInstance()).containsKey(marker), isTrue);
+  });
+
+  testWidgets('delayed picker cannot take over a manually selected tab',
+      (t) async {
+    imageSlot(DrawingTarget.isoScan);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    addTearDown(() =>
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    await t.pumpWidget(board());
+    await settleStorage(t);
+    await t.tap(find.text('Narzędzia'));
+    await settleStorage(t);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settleStorage(t);
+    expect(find.byType(IsoScannerScreen), findsNothing);
+    expect(picker.recovered, 0);
+    expect((await SharedPreferences.getInstance()).containsKey(marker), isTrue);
+  });
+
+  testWidgets('restored offline identity can resume its own photo', (t) async {
+    final old = AccountService.instance;
+    addTearDown(() => AccountService.instance = old);
+    FlutterSecureStorage.setMockInitialValues({
+      'railway_account_session_v1': 'local-test',
+      'railway_account_local_owner_v1': '{"token":"local-test","id":"fitter"}',
+    });
+    AccountService.instance = AccountService.forTesting(
+        MockClient((_) async => http.Response('{}', 503)));
+    imageSlot(DrawingTarget.isoScan, owner: 'account:fitter');
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pumpWidget(board());
+    await until(t, canAccept);
+    expect(picker.recovered, 1);
+    expect(find.byType(IsoScannerScreen), findsOneWidget);
+    await hit(t, keyOf('drawing-discard'));
+    await t.pumpWidget(const SizedBox.shrink());
+    await settleStorage(t);
+  });
+
   testWidgets('a fitter can take a new ISO photo or select a local file',
       (t) async {
     await t.pumpWidget(app());

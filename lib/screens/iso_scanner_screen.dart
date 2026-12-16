@@ -1638,12 +1638,15 @@ class _PickEmpty extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.image_search, size: 48, color: _kMuted),
+          Icon(Icons.image_search, size: 48,
+              color: Theme.of(context).colorScheme.onSurfaceVariant),
           const SizedBox(height: 12),
           Text(
             tr('Wybierz zdjęcie izometryku',
                 'Pick a photo of the isometric'),
-            style: const TextStyle(color: _kSec, fontSize: 14),
+            style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                fontSize: 14),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 14),

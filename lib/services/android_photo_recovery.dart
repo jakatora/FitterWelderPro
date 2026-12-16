@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../database/local_record_owner.dart';
+import 'account_service.dart';
 
 enum DrawingTarget { pid, isoScan }
 
@@ -53,6 +54,31 @@ class AndroidPhotoRecovery {
     } finally {
       _busy = false;
     }
+  }
+
+  /// Read only the destination. The tool still verifies the owner again
+  /// when it consumes Android's result and before accepting the preview.
+  static Future<({LocalRecordOwner owner, DrawingTarget target})?>
+      startupDrawing() async {
+    if (!_android || _busy) return null;
+    final prefs = await SharedPreferences.getInstance();
+    final pending = prefs.getStringList(_key);
+    if (pending == null || pending.length != 3 || pending[1] != 'drawing') {
+      return null;
+    }
+    final target = DrawingTarget.values.asNameMap()[pending[2]];
+    if (target == null) return null;
+    // Restoring a saved login increments the revision. Take the snapshot
+    // afterwards so a valid returning account can resume its own work.
+    await AccountService.instance.loadIdentity();
+    final owner = await LocalRecordOwner.capture();
+    if (_busy ||
+        !owner.isCurrent ||
+        owner.key != pending.first ||
+        !listEquals(prefs.getStringList(_key), pending)) {
+      return null;
+    }
+    return (owner: owner, target: target);
   }
 
   static Future<bool> hasPendingDrawing(DrawingTarget target) async {

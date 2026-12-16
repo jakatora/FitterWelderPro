@@ -1,5 +1,9 @@
 import 'dart:async';
 import '../services/community_push.dart';
+import '../services/android_photo_recovery.dart';
+import '../database/local_record_owner.dart';
+import '../widgets/account_session_popup.dart';
+import 'iso_scanner_screen.dart';
 import 'community_activity_screen.dart';
 import 'package:flutter/material.dart';
 import '../widgets/work_tab_scope.dart';
@@ -25,6 +29,50 @@ class RootGate extends StatefulWidget {
 
 class _RootGateState extends State<RootGate> with WidgetsBindingObserver {
   int tab = 0;
+  bool _startupPending = true;
+  bool _selected = false;
+  ({String name, WidgetBuilder builder})? _drawing;
+
+  // A translucent Android picker can recreate Flutter before the user has
+  // chosen a photo. Reading lost data while inactive consumes an empty slot.
+  Future<void> _resumeDrawing() async {
+    if (!mounted || !_startupPending || !kCommunityEnabled || _selected ||
+        widget.startupDrawing != null ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    _startupPending = false;
+    final ({LocalRecordOwner owner, DrawingTarget target})? pending;
+    try {
+      pending = await AndroidPhotoRecovery.startupDrawing();
+    } catch (_) {
+      // Storage or identity unavailable. Leave the marker for manual recovery.
+      return;
+    }
+    if (!mounted || pending == null) return;
+    // A restored identity replaces the board navigator on the next frame.
+    if (stacks[0].currentState == null) {
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    if (!mounted || !pending.owner.isCurrent ||
+        _selected || widget.startupDrawing != null ||
+        stacks[0].currentState?.canPop() != false ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      _startupPending = true;
+      return;
+    }
+    final pid = pending.target == DrawingTarget.pid;
+    _drawing = (
+      name: pid ? 'tool:pid_model' : 'tool:iso_scanner',
+      builder: ownerBoundPopupBuilder((_) =>
+          pid ? const PidModelPage() : const IsoScannerScreen()),
+    );
+    select(1);
+  }
+
   final stacks = List.generate(5, (_) => GlobalKey<NavigatorState>());
   final visited = <int>{0};
   int accessGeneration = 0;
@@ -75,6 +123,7 @@ class _RootGateState extends State<RootGate> with WidgetsBindingObserver {
               })));
     });
     _readAccess();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _resumeDrawing());
   }
 
   Future<void> _readAccess() async {
@@ -130,6 +179,7 @@ class _RootGateState extends State<RootGate> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_resumeDrawing());
     // OS permissions may have been withdrawn in system settings.
     if (state == AppLifecycleState.resumed && (access ||
         AccountService.instance.account == null)) {
@@ -147,6 +197,7 @@ class _RootGateState extends State<RootGate> with WidgetsBindingObserver {
   }
 
   void select(int next) {
+    _selected = true;
     _syncAccess();
     if (tab == next) {
       // Preserve unfinished edits when the active destination is tapped again.
@@ -220,17 +271,18 @@ class _RootGateState extends State<RootGate> with WidgetsBindingObserver {
                     child: Navigator(
                         key: stacks[i],
                         onGenerateInitialRoutes: i == 1 &&
-                                widget.startupDrawing != null
+                                (widget.startupDrawing != null || _drawing != null)
                             ? (_, __) => [
                                   MaterialPageRoute<void>(
                                     settings: const RouteSettings(name: '/'),
                                     builder: (_) => page(i),
                                   ),
                                   MaterialPageRoute<void>(
-                                    settings: const RouteSettings(
-                                        name: 'tool:pid_model'),
-                                    builder: (_) => PidModelPage(
-                                        imagePath: widget.startupDrawing),
+                                    settings: RouteSettings(
+                                        name: _drawing?.name ?? 'tool:pid_model'),
+                                    builder: _drawing?.builder ??
+                                        (_) => PidModelPage(
+                                            imagePath: widget.startupDrawing),
                                   ),
                                 ]
                             : Navigator.defaultGenerateInitialRoutes,
