@@ -22,6 +22,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../domain/weld_journal/weld_entry.dart';
+import '../domain/weld_journal/scan_journal_import.dart';
 import '../domain/weld_journal/weld_history.dart';
 import '../domain/weld_journal/weld_journal_settings.dart';
 import '../domain/weld_journal/weld_numbering.dart';
@@ -124,11 +125,54 @@ class WeldJournalDao with _JournalOwnerAccess {
   Future<void> insert(WeldEntry e, {String by = '', String? warning}) async {
     await _ownedTransaction((txn, owner) async {
       await _checkCutLink(txn, owner, e.projectId);
-      await txn.insert(table, {...e.toRow(), 'owner_scope': owner.key});
-      await _log(txn, owner, e.id, by, WeldHistoryAction.create,
-          newValue: e.weldNo);
-      await _logWarning(txn, owner, e.id, by, warning);
+      await _insertWithHistory(txn, owner, e, by, warning);
     });
+  }
+
+  Future<void> _insertWithHistory(Transaction txn, LocalRecordOwner owner,
+      WeldEntry e, String by, String? warning) async {
+    owner.requireCurrent();
+    await txn.insert(table, {...e.toRow(), 'owner_scope': owner.key});
+    await _log(txn, owner, e.id, by, WeldHistoryAction.create,
+        newValue: e.weldNo);
+    await _logWarning(txn, owner, e.id, by, warning);
+    owner.requireCurrent();
+  }
+
+  /// Called inside the same transaction that inserted the CUT and its pieces.
+  /// Only changes to the weld numbers shown in this preview invalidate it.
+  Future<void> insertScanInTransaction(Transaction txn, LocalRecordOwner owner,
+      String projectId, WeldJournalImport plan, String by) async {
+    owner.requireCurrent();
+    await _checkCutLink(txn, owner, projectId);
+    final rows = await txn.query(table,
+        columns: ['iso_drawing', 'project_name', 'weld_no'],
+        where: 'owner_scope = ? AND deleted_at IS NULL',
+        whereArgs: [owner.key]);
+    owner.requireCurrent();
+    final active = {
+      for (final row in rows)
+        weldJournalKey(
+            weldDrawingOrProject(row['iso_drawing'] as String? ?? '',
+                row['project_name'] as String? ?? ''),
+            row['weld_no'] as String? ?? ''),
+    };
+    for (final number in plan.skipped) {
+      if (!active.contains(weldJournalKey(plan.drawingOrProject, number))) {
+        throw const ScanJournalChanged();
+      }
+    }
+    for (final entry in plan.toInsert) {
+      final drawing = weldDrawingOrProject(entry.isoDrawing, entry.projectName);
+      if (entry.projectId != projectId ||
+          drawing != plan.drawingOrProject ||
+          entry.isDeleted ||
+          entry.status != WeldStatus.pending ||
+          !active.add(weldJournalKey(drawing, entry.weldNo))) {
+        throw const ScanJournalChanged();
+      }
+      await _insertWithHistory(txn, owner, entry, by, null);
+    }
   }
 
   /// The assistant rechecks the approved project/number in the write transaction.

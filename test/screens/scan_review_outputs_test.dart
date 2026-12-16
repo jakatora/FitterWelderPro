@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:cut_list_app/database/db.dart';
 import 'package:cut_list_app/database/project_dao.dart';
 import 'package:cut_list_app/database/segment_dao.dart';
 import 'package:cut_list_app/database/weld_journal_dao.dart';
@@ -244,6 +245,151 @@ void main() {
     await _drainCutList(tester);
   });
 
+  testWidgets('ISO journal · duplicate import explicitly saves only the cuts',
+      (t) async {
+    const drawing = 'ISO-existing';
+    final dao = WeldJournalDao();
+    await t.runAsync(() async {
+      for (final number in ['W-001', 'W-002']) {
+        await dao.insert(WeldEntry(
+            id: 'existing-$number',
+            weldNo: number,
+            projectName: 'other',
+            pipeName: '',
+            material: '',
+            od: '',
+            t: '',
+            method: '',
+            welder: '',
+            date: '',
+            notes: '',
+            isoDrawing: drawing,
+            status: WeldStatus.pending));
+      }
+    });
+    await _pump(
+        t,
+        ScanReviewScreen(
+            scan: _scan(drawing: drawing), suggestedName: 'existing'));
+    await t.tap(find.text('Spoiny (2)'));
+    await _settle(t);
+    await _tapAsync(t, _button('Utwórz wpisy w dzienniku spoin'));
+    expect(find.text('Bez nowych wpisów w dzienniku'), findsOneWidget);
+    expect(find.text('Już w dzienniku · W-001, W-002'), findsOneWidget);
+    await _tapAsync(t, _button('Zapisz tylko projekt'));
+    await _drainCutList(t);
+    final project = await t.runAsync(() async => (await ProjectDao().listAll())
+        .singleWhere((p) => p.name == 'existing'));
+    final parts =
+        await t.runAsync(() => SegmentDao().listForProject(project!.id));
+    expect(parts!.map((s) => s.cutMm), [1348, 748]);
+    final entries = await t.runAsync(() async =>
+        (await dao.listAll()).where((e) => e.isoDrawing == drawing).toList());
+    expect(entries!.map((e) => e.id), ['existing-W-001', 'existing-W-002']);
+    expect(entries.every((e) => e.projectId == null), isTrue);
+  });
+
+  for (final failure in ['audit', 'duplicate', 'removed']) {
+    testWidgets('ISO journal transaction · $failure', (t) async {
+      final name = 'QA-$failure';
+      final drawing = 'ISO-$name';
+      final db = (await t.runAsync(AppDatabase.get))!;
+      final dao = WeldJournalDao();
+      final other = WeldEntry(
+          id: 'other-$failure',
+          weldNo: ' w-002 ',
+          projectName: 'other',
+          pipeName: '',
+          material: '',
+          od: '',
+          t: '',
+          method: '',
+          welder: '',
+          date: '',
+          notes: '',
+          isoDrawing: ' ${drawing.toLowerCase()} ',
+          status: WeldStatus.pending);
+      if (failure == 'removed') await t.runAsync(() => dao.insert(other));
+      await _pump(t,
+          ScanReviewScreen(scan: _scan(drawing: drawing), suggestedName: name));
+      await t.tap(find.text('Spoiny (2)'));
+      await _settle(t);
+      final submit = _button('Utwórz wpisy w dzienniku spoin');
+      final save = find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(FilledButton, 'Zapisz'));
+      await _tapAsync(t, submit);
+      expect(find.text('Zapisać projekt?'), findsOneWidget);
+      await t.runAsync(() async {
+        if (failure == 'audit') {
+          await db.execute(
+              "CREATE TEMP TRIGGER fail_iso_history BEFORE INSERT ON weld_journal_history WHEN NEW.new_value = 'W-002' BEGIN SELECT RAISE(ABORT, 'test second history failed'); END");
+        } else if (failure == 'duplicate') {
+          await dao.insert(other);
+        } else {
+          await db.update('weld_journal', {'deleted_at': 1},
+              where: 'id=?', whereArgs: [other.id]);
+        }
+      });
+      try {
+        await _tapAsync(t, save);
+        await flushTestDatabase(t);
+        await _settle(t);
+        final made = await t.runAsync(
+            () => db.query('projects', where: 'name=?', whereArgs: [name]));
+        expect(made, isEmpty,
+            reason: 'Project, cuts, welds and audit rows must commit together');
+        final rows = await t.runAsync(() => db
+            .query('weld_journal', where: 'project_name=?', whereArgs: [name]));
+        expect(rows, isEmpty);
+        final orphans = await t.runAsync(() async => [
+              ...await db.rawQuery(
+                  'SELECT s.id FROM segments s LEFT JOIN projects p ON p.id=s.project_id WHERE p.id IS NULL'),
+              ...await db.rawQuery(
+                  'SELECT h.id FROM weld_journal_history h LEFT JOIN weld_journal w ON w.id=h.weld_id WHERE w.id IS NULL'),
+            ]);
+        expect(orphans, isEmpty);
+        expect(
+            find.textContaining(failure == 'audit'
+                ? 'Nie zapisano projektu'
+                : 'Dziennik zmienił się'),
+            findsOneWidget);
+        expect(_enabled(t, 'Utwórz wpisy w dzienniku spoin'), isTrue);
+      } finally {
+        if (failure == 'audit') {
+          await t.runAsync(
+              () => db.execute('DROP TRIGGER IF EXISTS fail_iso_history'));
+        }
+      }
+      await _tapAsync(t, submit);
+      final count = failure == 'duplicate' ? 1 : 2;
+      expect(find.textContaining('Dziennik spoin: $count '), findsOneWidget);
+      if (failure == 'duplicate') {
+        expect(find.textContaining('Już w dzienniku · W-002'), findsOneWidget);
+      }
+      await _tapAsync(t, save);
+      await _drainCutList(t);
+      final project = await t.runAsync(() async =>
+          (await ProjectDao().listAll()).singleWhere((p) => p.name == name));
+      final parts =
+          await t.runAsync(() => SegmentDao().listForProject(project!.id));
+      expect(parts!.map((s) => s.cutMm), [1348, 748]);
+      final entries = await t.runAsync(() async => (await dao.listAll())
+          .where((e) => e.projectId == project!.id)
+          .toList());
+      expect(entries, hasLength(count));
+      for (final entry in entries!) {
+        final log = await t.runAsync(() => dao.history(entry.id));
+        expect(log!.single.action, 'CREATE');
+        expect(log.single.newValue, entry.weldNo);
+      }
+      if (failure == 'duplicate') {
+        final existing = await t.runAsync(() => dao.getById(other.id));
+        expect(existing!.projectId, isNull);
+      }
+    });
+  }
+
   testWidgets('„Utwórz wpisy w dzienniku spoin": projekt + wpisy Oczekuje',
       (tester) async {
     final name = 'SKAN-WELD-${DateTime.now().microsecondsSinceEpoch}';
@@ -255,7 +401,7 @@ void main() {
 
     await _tapAsync(tester, _button('Utwórz wpisy w dzienniku spoin'));
     expect(find.text('Zapisać projekt?'), findsOneWidget);
-    expect(find.textContaining('Dziennik spoin: 2 nowych wpisów'),
+    expect(find.textContaining('Dziennik spoin: 2 (Oczekuje)'),
         findsOneWidget);
 
     await _tapAsync(

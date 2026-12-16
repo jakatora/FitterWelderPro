@@ -9,11 +9,14 @@
 library;
 
 import '../domain/weld_journal/weld_entry.dart';
+import '../domain/weld_journal/scan_journal_import.dart';
 import '../domain/weld_journal/weld_ndt.dart';
 import '../models/project.dart';
 import 'iso_scanner_ai.dart';
 import 'scan_graph.dart';
 import 'scan_to_project.dart';
+
+export '../domain/weld_journal/scan_journal_import.dart';
 
 // ─────────────────────────────────────────────────────────────────────────
 // Review gate — what can be saved
@@ -200,6 +203,9 @@ class PlannedWeld {
   final String? position;
   final AiConfidence confidence;
 
+  bool get needsNumberCheck => source == WeldSource.drawing &&
+      (confidence == AiConfidence.low || confidence == AiConfidence.unknown);
+
   const PlannedWeld({
     required this.number,
     required this.source,
@@ -261,7 +267,7 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments)
   }) {
     final seg = segs.isEmpty ? null : segs.first;
     return PlannedWeld(
-      number: number ?? '',
+      number: number?.trim() ?? '',
       source: WeldSource.drawing,
       location: location,
       jointType: jointType ?? '',
@@ -282,15 +288,25 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments)
   for (final w in scan.weldMarks) {
     final segs = <PlannedSegment>[];
     String? comp;
+    var incomplete = false;
     for (final id in w.betweenIds) {
       final s = byPart[id];
-      if (s != null && !segs.contains(s)) {
-        segs.add(s);
+      if (s != null) {
+        if (!segs.contains(s)) segs.add(s);
       } else if (components.containsKey(id)) {
         comp ??= id;
+      } else {
+        incomplete = true;
       }
     }
-    if (segs.isEmpty && comp != null) segs.addAll(touching(comp).take(1));
+    // A fitting alone does not tell us which side of an elbow was welded.
+    // Never use the first pipe as a substitute for an unresolved endpoint.
+    if (incomplete) {
+      segs.clear();
+    } else if (segs.isEmpty && comp != null && w.betweenIds.length == 1) {
+      final adjacent = touching(comp);
+      if (adjacent.length == 1) segs.add(adjacent.single);
+    }
     marked.add(fromDrawing(
       number: w.number,
       location: w.location,
@@ -314,7 +330,7 @@ List<PlannedWeld> buildWeldMap(AiScanResult scan, List<PlannedSegment> segments)
       number: no,
       location: field ? 'field' : (c.type == 'weld' ? 'shop' : null),
       jointType: c.weldType == 'FW' ? 'FW' : c.weldType,
-      segs: touching(c.id).take(1).toList(),
+      segs: touching(c.id),
       componentId: c.id,
       spool: c.spoolId,
       nde: c.weldNde,
@@ -885,22 +901,6 @@ List<BomLine> compareBom(AiScanResult scan, List<PlannedSegment> segments) {
 // Weld journal
 // ─────────────────────────────────────────────────────────────────────────
 
-class WeldJournalImport {
-  /// Entries to insert (status PENDING, linked to the project).
-  final List<WeldEntry> toInsert;
-
-  /// Weld numbers already in the journal for this drawing — not repeated.
-  final List<String> skipped;
-
-  const WeldJournalImport(this.toInsert, this.skipped);
-}
-
-/// Key a weld is known by in the journal: the drawing number (else the
-/// project name) and the weld number, case-insensitive. Re-importing the
-/// same drawing creates nothing twice.
-String weldJournalKey(String drawingOrProject, String weldNo) =>
-    '${drawingOrProject.trim().toLowerCase()}|${weldNo.trim().toLowerCase()}';
-
 String _fmtMm(double? v) {
   if (v == null) return '';
   var t = v.toStringAsFixed(2);
@@ -932,22 +932,35 @@ WeldJournalImport weldJournalEntries({
   final drawing = identity?.isoNo ?? tb.drawingNumber?.trim() ?? '';
   final line = identity?.lineNo ?? tb.lineNumber?.trim() ?? '';
   final rev = identity?.isoRev ?? tb.revision?.trim() ?? '';
-  final keyBase = drawing.isNotEmpty ? drawing : projectName;
+  final keyBase = weldDrawingOrProject(drawing, projectName);
   final taken = <String>{
     for (final e in existing)
       if (!e.isDeleted)
         weldJournalKey(
-            e.isoDrawing.isNotEmpty ? e.isoDrawing : e.projectName, e.weldNo),
+            weldDrawingOrProject(e.isoDrawing, e.projectName), e.weldNo),
   };
   final out = <WeldEntry>[];
   final skipped = <String>[];
+  final repeated = <String>[];
+  final unlinked = <String>[];
+  final counts = <String, int>{};
+  for (final weld in welds) {
+    final key = weldJournalKey(keyBase, weld.number);
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
   for (final w in welds) {
-    if (w.segmentIds.isNotEmpty &&
-        !w.segmentIds.any(savedSegmentIds.contains)) {
+    // Do not guess which joint owns a repeated number or attach an
+    // unlocated weld to a partially saved project.
+    final key = weldJournalKey(keyBase, w.number);
+    if (counts[key]! > 1) {
+      repeated.add(w.number);
       continue;
     }
-    final key = weldJournalKey(keyBase, w.number);
-    if (!taken.add(key)) {
+    if (w.segmentIds.isEmpty || !w.segmentIds.every(savedSegmentIds.contains)) {
+      unlinked.add(w.number);
+      continue;
+    }
+    if (taken.contains(key)) {
       skipped.add(w.number);
       continue;
     }
@@ -988,5 +1001,6 @@ WeldJournalImport weldJournalEntries({
       ndt: nde,
     ));
   }
-  return WeldJournalImport(out, skipped);
+  return WeldJournalImport(keyBase, toInsert: out, skipped: skipped,
+      repeated: repeated, unlinked: unlinked);
 }

@@ -146,6 +146,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
   final _cutsScroll = ScrollController(keepScrollOffset: false);
+  final _weldScroll = ScrollController(keepScrollOffset: false);
   _CutView _view = _CutView.all;
   /// Working copy of the scan. Every correction the fitter makes is written
   /// back here and the plan is rebuilt from it, so one code path (the
@@ -197,7 +198,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   final _segmentAnchors = <String, GlobalKey>{};
 
   /// Set when a save failed. Kept on screen (not just a SnackBar) because it
-  /// carries what the fitter has to do about a half-written project.
+  /// explains how to retry while keeping the corrected scan.
   String? _saveError;
 
   String _tr(String pl, String en) => context.tr(pl: pl, en: en);
@@ -245,6 +246,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   void dispose() {
     _tabs.dispose();
     _cutsScroll.dispose();
+    _weldScroll.dispose();
     _nameCtrl.dispose();
     _diaCtrl.dispose();
     _wallCtrl.dispose();
@@ -500,8 +502,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   /// Writes the project and every cut that can be saved, or nothing at all;
   /// with [withJournal] also the weld journal entries of the saved runs.
   ///
-  /// The project and all its cuts share a single transaction. Optional
-  /// journal entries follow separately and a partial journal is reported.
+  /// The project, cuts, chosen journal entries and audit history share
+  /// one transaction, including revalidation of the approved weld numbers.
   /// Cuts that are still blocked are NOT written; they
   /// are named in a confirmation before the save, so nothing is left out
   /// silently.
@@ -554,6 +556,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         if (!mounted) return;
         if (!session.isCurrent) return;
         debugPrint('Scan journal lookup: ${e.runtimeType}');
+        if (_weldScroll.hasClients) _weldScroll.jumpTo(0);
         setState(() {
           _saving = false;
           _saveError = _tr('Nie udało się wczytać dziennika spoin. Spróbuj ponownie.',
@@ -632,64 +635,47 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         }
         rows.add(row);
       }
-      await projectDao.insertWithSegments(project, rows);
+      final stamp = journal != null && journal.toInsert.isNotEmpty
+          ? (await WelderIdentityService.instance.get())?.stamp ?? ''
+          : '';
+      if (!mounted || !session.isCurrent) return;
+      await projectDao.insertWithSegments(project, rows,
+          journal: journal == null
+              ? null
+              : (dao: journalDao, plan: journal, stamp: stamp));
       if (!session.isCurrent) return;
     } catch (error) {
       debugPrint('Scan project import: ${error.runtimeType}');
       if (!mounted || !session.isCurrent) return;
+      final scroll = withJournal ? _weldScroll : _cutsScroll;
+      if (scroll.hasClients) scroll.jumpTo(0);
       setState(() {
         _saving = false;
-        _saveError = _tr('Nie udało się zapisać projektu. Żaden odcinek nie został zapisany. Spróbuj ponownie.',
-            'Could not save the project. No segments were saved. Please try again.');
+        _saveError = error is ScanJournalChanged
+            ? _tr('Dziennik zmienił się po podglądzie. Nic nie zapisano. Ponów próbę i sprawdź numery spoin.',
+                'The journal changed after preview. Nothing was saved. Try again and check the weld numbers.')
+            : withJournal
+                ? _tr('Nie zapisano projektu, cięć ani wpisów w dzienniku. Twoje poprawki są nadal na ekranie. Spróbuj ponownie.',
+                    'The project, cuts and journal entries were not saved. Your edits are still here. Please try again.')
+                : _tr('Nie udało się zapisać projektu. Żaden odcinek nie został zapisany. Spróbuj ponownie.',
+                    'Could not save the project. No segments were saved. Please try again.');
       });
       await Haptic.error();
       return;
     }
-
-    var journalError = '';
-    var created = 0;
-    if (journal != null && journal.toInsert.isNotEmpty) {
-      String stamp = '';
-      try {
-        stamp = (await WelderIdentityService.instance.get())?.stamp ?? '';
-      } catch (_) {}
-      for (final entry in journal.toInsert) {
-        if (!session.isCurrent) return;
-        try {
-          await journalDao.insert(entry, by: stamp);
-          created++;
-        } catch (e) {
-          debugPrint('Scan journal insert: ${e.runtimeType}');
-          journalError = _tr('Błąd zapisu', 'Save failed');
-          break;
-        }
-      }
-    }
-
     if (!mounted || !session.isCurrent) return;
-    // Haptyka to sygnal dla palca, nie warunek przejscia — czekanie na nia
-    // opoznialo (a w srodowisku testowym calkiem blokowalo) wejscie na cut liste.
     Haptic.saved();
     if (journal != null) {
-      final msg = journalError.isEmpty
-          ? _tr(
-              'Dziennik spoin: utworzono $created wpisów (Oczekuje)'
-                  '${journal.skipped.isEmpty ? '' : ', pominięto ${journal.skipped.length} już istniejących'}.',
-              'Weld journal: $created entries created (Pending)'
-                  '${journal.skipped.isEmpty ? '' : ', ${journal.skipped.length} already there skipped'}.',
-            )
-          : _tr(
-              'Projekt zapisany, ale dziennik spoin przerwał po $created '
-                  'wpisach: $journalError. Dopisz resztę w dzienniku.',
-              'Project saved, but the weld journal stopped after $created '
-                  'entries: $journalError. Add the rest in the journal.',
-            );
+      final created = journal.toInsert.length;
+      final omitted = journal.omittedCount;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(
-          content: Text(msg),
-          duration: const Duration(seconds: 7),
-          backgroundColor: journalError.isEmpty ? null : _ReviewInk(context).red,
+          content: Text(_tr(
+            'Dziennik spoin · dodano $created · pominięto $omitted',
+            'Weld journal · $created added · $omitted skipped',
+          )),
+          duration: const Duration(seconds: 5),
         ));
     }
     Navigator.of(context).pushReplacement(
@@ -697,6 +683,69 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         builder: (_) => CutListSummaryScreen(projectId: projectId),
       ),
     );
+  }
+
+  Widget _journalPreview(WeldJournalImport journal) {
+    final theme = Theme.of(context);
+    final count = journal.toInsert.length;
+    final skipped = journal.omittedCount;
+    final uncertain = {
+      for (final w in _welds)
+        if (w.needsNumberCheck) w.number
+    };
+    final check = [
+      for (final e in journal.toInsert)
+        if (uncertain.contains(e.weldNo)) e.weldNo
+    ];
+    final labels = [
+      for (final entry in journal.toInsert)
+        [entry.weldNo, if (entry.spool.isNotEmpty) entry.spool].join(' · '),
+    ];
+    Widget notice(String reason, List<String> numbers) => Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text('$reason · ${numbers.join(', ')}',
+              style: TextStyle(
+                  color: _ReviewInk(context).amber,
+                  fontWeight: FontWeight.w600)),
+        );
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text(journal.drawingOrProject, style: theme.textTheme.titleSmall),
+      const SizedBox(height: 4),
+      Text(count == 0
+          ? _tr('Bez nowych wpisów w dzienniku', 'No new journal entries')
+          : _tr('Dziennik spoin: $count (Oczekuje)',
+              'Weld journal: $count (Pending)')),
+      if (skipped > 0)
+        Text(_tr('Pominięte spoiny · $skipped', 'Welds skipped · $skipped'),
+            style: TextStyle(
+                color: _ReviewInk(context).amber, fontWeight: FontWeight.w700)),
+      if (check.isNotEmpty)
+        notice(_tr('Sprawdź na rysunku', 'Check on the drawing'), check),
+      if (labels.length > 4)
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          title: Text(_tr('Numery spoin i spoole', 'Weld numbers and spools')),
+          children: [
+            Align(
+                alignment: Alignment.centerLeft, child: Text(labels.join('\n')))
+          ],
+        )
+      else if (labels.isNotEmpty)
+        Text(labels.join('\n'), style: theme.textTheme.titleSmall),
+      if (journal.skipped.isNotEmpty)
+        notice(
+            _tr('Już w dzienniku', 'Already in the journal'), journal.skipped),
+      if (journal.repeated.isNotEmpty)
+        notice(_tr('Powtórzone numery', 'Repeated numbers'), journal.repeated),
+      if (journal.unlinked.isNotEmpty)
+        notice(_tr('Brak powiązanych cięć', 'Missing matching cuts'),
+            journal.unlinked),
+      if (count == 0) ...[
+        const SizedBox(height: 6),
+        Text(_tr('Zapiszesz tylko projekt i cięcia.',
+            'Only the project and cuts will be saved.')),
+      ],
+    ]);
   }
 
   /// Summary before a save that leaves cuts out or writes journal entries —
@@ -712,41 +761,39 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         title: Text(blocked.isEmpty
             ? _tr('Zapisać projekt?', 'Save the project?')
             : _tr('Niepełna lista cięć', 'Incomplete cut list')),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(_tr(
-                'Zapiszę ${savable.length} z ${savable.length + blocked.length} '
-                    'odcinków.',
-                'Saving ${savable.length} of '
-                    '${savable.length + blocked.length} runs.',
-              )),
-              if (blocked.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  _tr(
-                    'Pominę ${blocked.map((s) => "#${s.label}").join(", ")}. '
-                        'Po zapisie trzeba je będzie dopisać ręcznie.',
-                    'Skipping ${blocked.map((s) => "#${s.label}").join(", ")}. '
-                        'After saving, you’ll need to add these cuts manually.',
-                  ),
-                  style: TextStyle(color: _ReviewInk(context).amber),
-                ),
-              ],
-              if (journal != null) ...[
-                const SizedBox(height: 8),
+        content: Scrollbar(
+          thumbVisibility: true,
+          child: SingleChildScrollView(
+            primary: true,
+            padding: const EdgeInsets.only(right: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 Text(_tr(
-                  'Dziennik spoin: ${journal.toInsert.length} nowych wpisów '
-                      '(status Oczekuje)'
-                      '${journal.skipped.isEmpty ? '' : ', ${journal.skipped.length} już jest w dzienniku — pominę'}.',
-                  'Weld journal: ${journal.toInsert.length} new entries '
-                      '(status Pending)'
-                      '${journal.skipped.isEmpty ? '' : ', ${journal.skipped.length} already in the journal — skipped'}.',
+                  'Zapiszę ${savable.length} z ${savable.length + blocked.length} '
+                      'odcinków.',
+                  'Saving ${savable.length} of '
+                      '${savable.length + blocked.length} runs.',
                 )),
+                if (blocked.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    _tr(
+                      'Pominę ${blocked.map((s) => "#${s.label}").join(", ")}. '
+                          'Po zapisie trzeba je będzie dopisać ręcznie.',
+                      'Skipping ${blocked.map((s) => "#${s.label}").join(", ")}. '
+                          'After saving, you’ll need to add these cuts manually.',
+                    ),
+                    style: TextStyle(color: _ReviewInk(context).amber),
+                  ),
+                ],
+                if (journal != null) ...[
+                  const SizedBox(height: 8),
+                  _journalPreview(journal),
+                ],
               ],
-            ],
+            ),
           ),
         ),
         actions: [
@@ -772,7 +819,11 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: Text(_tr('Zapisz', 'Save')),
+              child: Text(
+                  journal?.toInsert.isEmpty == true
+                      ? _tr('Zapisz tylko projekt', 'Save project only')
+                      : _tr('Zapisz', 'Save'),
+                  textAlign: TextAlign.center),
             ),
           ],
         ],
@@ -2167,8 +2218,10 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     final field = _welds.where((w) => w.isField).length;
     final derived = _welds.isNotEmpty && _welds.first.source == WeldSource.derived;
     return ListView(
+      controller: _weldScroll,
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 20),
       children: [
+        if (_saveError != null) _errorBanner(_saveError!),
         Text(
           _tr(
             'Mapa spoin: ${_welds.length} (montażowych: $field). '
@@ -2221,9 +2274,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
       'shop' => _tr('WARSZTATOWA', 'SHOP'),
       _ => _tr('shop/field?', 'shop/field?'),
     };
-    final unsure = w.source == WeldSource.drawing &&
-        (w.confidence == AiConfidence.low ||
-            w.confidence == AiConfidence.unknown);
+    final unsure = w.needsNumberCheck;
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(10),

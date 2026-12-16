@@ -13,6 +13,8 @@ import 'iso_drawing_dao.dart';
 import 'local_record_owner.dart';
 import 'owned_table.dart';
 import 'segment_dao.dart';
+import 'weld_journal_dao.dart';
+import '../domain/weld_journal/scan_journal_import.dart';
 
 /// Everything a cascade delete took out, kept as raw rows so it can be put
 /// back byte for byte.
@@ -97,7 +99,8 @@ class ProjectDao {
   /// Import a verified drawing as one unit. A failed segment write also
   /// rolls back its project, including when the user changes accounts.
   Future<void> insertWithSegments(Project p, List<Map<String, Object?>> segments,
-      {({IsoDrawingRecord drawing, String batch})? sketch}) async {
+      {({IsoDrawingRecord drawing, String batch})? sketch,
+      ({WeldJournalDao dao, WeldJournalImport plan, String stamp})? journal}) async {
     final (owner, db) = await _projects.ownerAndDb();
     await db.transaction((txn) async {
       owner.requireCurrent();
@@ -127,6 +130,10 @@ class ProjectDao {
           batch.insert('segments', SegmentDao.normalizeIdentity(segment));
         }
         await batch.commit(noResult: true);
+      }
+      if (journal != null) {
+        await journal.dao.insertScanInTransaction(
+            txn, owner, p.id, journal.plan, journal.stamp);
       }
       // Only a successful import can replace the drawing's active project.
       // Compare the exact bytes that were read or last saved by the editor.

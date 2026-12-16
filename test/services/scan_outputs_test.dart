@@ -76,6 +76,44 @@ ScanReviewGate _gate(ScanPlan plan) => evaluateReview(
     );
 
 void main() {
+  test('ISO welds require unambiguous numbers and all linked cuts', () {
+    final scan = _route(welds: [
+      AiWeld(id: 'a', number: 'W-1', betweenIds: ['s1']),
+      AiWeld(id: 'b', number: ' w-1 ', betweenIds: ['s2']),
+      AiWeld(id: 'c', number: 'BW-32'),
+      AiWeld(id: 'd', number: 'BW-33', betweenIds: ['s1', 's3']),
+      AiWeld(id: 'e', number: 'BW-34', betweenIds: ['E1']),
+      AiWeld(id: 'f', number: 'BW-35', betweenIds: ['s1', 'missing']),
+      AiWeld(id: 'g', number: 'FW-22', betweenIds: ['s1', 'E1']),
+    ]);
+    final welds = buildWeldMap(scan, planFromScan(scan).segments);
+    WeldJournalImport build(List<WeldEntry> existing) => weldJournalEntries(
+          welds: welds,
+          scan: scan,
+          projectId: 'p1',
+          projectName: 'job',
+          savedSegmentIds: const {'s1', 's2'},
+          existing: existing,
+          newId: () => 'id',
+          spoolLabels: const {'SP1': 'SP-1'},
+        );
+    final plan = build([]);
+    expect(plan.repeated, ['W-1', 'w-1']);
+    expect(plan.unlinked, ['BW-32', 'BW-33', 'BW-34', 'BW-35']);
+    final joint = plan.toInsert.single;
+    expect(joint.weldNo, 'FW-22');
+    expect(joint.spool, 'SP-1');
+    expect(
+        build([
+          joint.copyWith(deletedAt: 1),
+          joint.copyWith(isoDrawing: 'other')
+        ]).toInsert,
+        hasLength(1));
+    expect(build([joint]).skipped, ['FW-22']);
+    expect(weldJournalKey('A|B', 'C'), isNot(weldJournalKey('A', 'B|C')));
+    expect(weldDrawingOrProject('  ', 'job'), 'job');
+  });
+
   test('duplicate segment or fitting IDs cannot overwrite dimensions or ends', () {
     final first = _seg('s1', null, 'elbow', 1500);
     final second = _seg('s2', 'elbow', null, 900);
