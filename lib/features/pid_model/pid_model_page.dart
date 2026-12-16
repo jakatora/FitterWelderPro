@@ -159,7 +159,10 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     }
   }
 
+  int _openCount = 0;
+
   void display(PidProject p) {
+    _openCount++;
     loadingProject = true;
     setState(() {
       project = p;
@@ -3067,11 +3070,35 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
             icon: const Icon(Icons.photo_camera_outlined),
             label: Text(tr('Zrób zdjęcie', 'Take photo')))
     ]);
+    final saved = recent.isEmpty ? null : ExpansionTile(
+        key: ValueKey(('saved-drawings', d == null)),
+        initiallyExpanded: d == null,
+        title: Text(tr('Zapisane rysunki', 'Saved drawings')),
+        leading: const Icon(Icons.history),
+        children: [
+          for (final item in recent.take(3))
+            PidSavedDrawingTile(item: item,
+                onTap: busy ? null : () => reopen(item['id'] as String)),
+          if (recent.length > 3)
+            TextButton.icon(
+              icon: const Icon(Icons.manage_search),
+              label: Text(tr('Szukaj we wszystkich (${recent.length})', 'Search all (${recent.length})')),
+              onPressed: busy ? null : () async {
+                final id = await _showProjectDialog<String>(context: context,
+                  builder: (_) => PidSavedDrawings(recent));
+                if (id != null && mounted) await reopen(id);
+              },
+            ),
+        ]);
     return Scaffold(
         appBar: workshopAppBar(context,title: Text(tr('Czytnik P&ID', 'P&ID reader')), actions: [IconButton(tooltip: tr('Oznaczenia P&ID','P&ID symbols'), icon: const Icon(Icons.menu_book_outlined), onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const PidGuidePage())))]),
         body: SafeArea(
             child: LayoutBuilder(
-                builder: (context, box) => ListView(padding: const EdgeInsets.all(16), children: [
+                builder: (context, box) => ListView(
+                    // Opening another drawing should not inherit the scroll
+                    // offset of its row at the bottom of the previous sheet.
+                    key: ValueKey(('pid-page', _openCount)),
+                    padding: const EdgeInsets.all(16), children: [
                       Center(
                           child: ConstrainedBox(
                               constraints: BoxConstraints(maxWidth: d == null ? 800 : 1280),
@@ -3109,6 +3136,10 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
                                           upload,
+                                          if (saved != null) ...[
+                                            const SizedBox(height: 8),
+                                            saved,
+                                          ],
                                           TextButton.icon(icon: const Icon(Icons.menu_book_outlined), label: Text(tr('Oznaczenia i nauka P&ID','P&ID symbols and learning')), onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const PidGuidePage()))),
                                           const SizedBox(height: 12),
                                           Text(tr('Otwórz arkusz i dotknij oznaczenia, aby zobaczyć jego opis. Dotknij przewodu, aby sprawdzić rozpoznane połączenia.',
@@ -3125,21 +3156,26 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                     ),
                                   ),
                                 ] else ...[
-                                  Wrap(
-                                      alignment: WrapAlignment.spaceBetween,
-                                      crossAxisAlignment: WrapCrossAlignment.center,
-                                      spacing: 12,
-                                      runSpacing: 6,
-                                      children: [
-                                        Text(name,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: theme.textTheme.titleMedium),
-                                        if (traces.isNotEmpty)
-                                          OutlinedButton.icon(
-                                              icon: const Icon(Icons.search),
-                                              label: Text(tr('Znajdź element', 'Find an item')),
-                                              onPressed: busy ? null : choosePart),
+                                  Row(children: [
+                                    Expanded(child: Tooltip(message: name, child: Text(name,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.titleMedium))),
+                                    if (box.maxWidth >= 800 && MediaQuery.textScalerOf(context).scale(14) <= 17)
+                                      upload
+                                    else ...[
+                                      IconButton(
+                                        tooltip: tr('Zmień rysunek', 'Change drawing'),
+                                        icon: const Icon(Icons.folder_open),
+                                        onPressed: busy ? null : open),
+                                      if (!kIsWeb && (Platform.isAndroid || Platform.isIOS))
+                                        IconButton(
+                                          tooltip: tr('Zrób zdjęcie', 'Take photo'),
+                                          icon: const Icon(Icons.photo_camera_outlined),
+                                          onPressed: busy ? null : camera),
+                                    ],
+                                  ]),
+                                  Wrap(spacing: 8, runSpacing: 6, children: [
                                         if (pendingArrows > 0)
                                           OutlinedButton.icon(
                                             key: const Key('pid-sheet-arrows'),
@@ -3151,18 +3187,29 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                         if (registerSourceId==project?.id && registerSourceId!=null && projectOwner!=null)
                                           OutlinedButton.icon(onPressed:busy?null:()=>viewXmlFile(registerSourceId!,projectOwner!),
                                               icon:const Icon(Icons.list_alt),label:Text(tr('Wykaz projektu','Project register'))),
-                                        upload
                                       ]),
-                                  const SizedBox(height: 12),
                                   if (project case final p? when p.retainedArrows > 0)
                                     _retainedDirections(p),
                                   PidPhotoReader(key: ValueKey(('photo-reader',project?.id)),drawing:d,notes:project?.notes??const [],parts:traces,onPart:inspectPart,
+                                      revealOnOpen: pendingArrows == 0 && (project?.retainedArrows ?? 0) == 0 && error.isEmpty,
                                       work:projectOwner == null || project == null ? null :
                                           PidWorkLog.forProject(project!, projectOwner!),
                                       onTrace:busy || project?.origin=='dexpi' ? null : tracePhotoPipe,
                                       onVerifyPipe: busy || projectOwner == null || project == null ||
                                           project?.origin == 'dexpi' ? null : verifyPipe,
                                       onNote:openDrawingNote,onUnknown:inspectUnmodeled),
+                                  Wrap(spacing: 8, children: [
+                                    if (traces.isNotEmpty)
+                                      TextButton.icon(
+                                          icon: const Icon(Icons.list_alt),
+                                          label: Text(tr('Lista elementów', 'Item list')),
+                                          onPressed: busy ? null : choosePart),
+                                    if (projectOwner case final owner?)
+                                      PidDetailPhoto.legend(
+                                          key: ValueKey(('legend', owner.key, project!.id)),
+                                          projectId: project!.id,
+                                          owner: owner),
+                                  ]),
                                   ExpansionTile(key:ValueKey(('analysis-views',project?.id)),
                                     title:Text(tr('Edycja i widoki pomocnicze','Editing and reference views')),children:[
                                   Wrap(
@@ -3240,11 +3287,6 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                       TextButton.icon(key:const ValueKey('recognize-area'),onPressed:busy?null:readMoreParts,
                                           icon:const Icon(Icons.document_scanner_outlined),
                                           label:Text(tr('Odczytaj części we fragmencie','Read parts in an area'))),
-                                    if (projectOwner case final owner?)
-                                      PidDetailPhoto.legend(
-                                          key: ValueKey(('legend', owner.key, project!.id)),
-                                          projectId: project!.id,
-                                          owner: owner),
                                     if (projectOwner case final owner?
                                         when project?.origin != 'dexpi')
                                       PidMatchPhotos(
@@ -3329,27 +3371,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                     onPressed: busy || _backupPending ? null : () => _sheetBackup(restore: true),
                                   ),
                                 ]),
-                                if (recent.isNotEmpty)
-                                  ExpansionTile(
-                                      key: ValueKey(('saved-drawings', d == null)),
-                                      initiallyExpanded: d == null,
-                                      title: Text(tr('Zapisane rysunki', 'Saved drawings')),
-                                      leading: const Icon(Icons.history),
-                                      children: [
-                                        for (final item in recent.take(3))
-                                          PidSavedDrawingTile(item: item,
-                                              onTap: busy ? null : () => reopen(item['id'] as String)),
-                                        if (recent.length > 3)
-                                          TextButton.icon(
-                                            icon: const Icon(Icons.manage_search),
-                                            label: Text(tr('Szukaj we wszystkich (${recent.length})', 'Search all (${recent.length})')),
-                                            onPressed: busy ? null : () async {
-                                              final id = await _showProjectDialog<String>(context: context,
-                                                builder: (_) => PidSavedDrawings(recent));
-                                              if (id != null && mounted) await reopen(id);
-                                            },
-                                          ),
-                                      ]),
+                                if (d != null && saved != null) saved,
                                 if (d != null && model) ...[
                                   const SizedBox(height: 16),
                                   const Divider(),

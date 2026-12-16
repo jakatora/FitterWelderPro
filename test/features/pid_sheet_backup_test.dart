@@ -372,6 +372,43 @@ void main() {
     expect(find.textContaining('Arkusz próbny'), findsNothing);
   });
   testWidgets(
+      'a saved sheet opens at its drawing on a small phone, including after scrolling to the picker',
+      (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(360, 640);
+    addTearDown(t.view.reset);
+    await t.pumpWidget(AppLanguageScope(
+        controller: AppLanguageController(AppLanguage.en),
+        child: MaterialApp(
+            builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: TextScaler.linear(1.5)),
+                child: child!),
+            home: const Scaffold(
+                body: PidModelPage(),
+                bottomNavigationBar: SizedBox(height: 64)))));
+    await t.pumpAndSettle();
+    final saved = find.text('Arkusz próbny');
+    final initial = t.getRect(saved);
+    await tap(t, saved);
+    final image = find.byWidgetPredicate(
+        (w) => w is Image && w.semanticLabel == 'Original process drawing');
+    final box = t.getRect(image);
+    expect(box.bottom, lessThanOrEqualTo(576),
+        reason: 'the pipe drawing fits above navigation');
+    expect(box.top, greaterThanOrEqualTo(kToolbarHeight));
+    expect(initial.bottom, lessThanOrEqualTo(576),
+        reason: 'returning fitters see the saved sheet without scrolling');
+    expect(find.byKey(const ValueKey('pid-photo-search')).hitTestable(),
+        findsOneWidget);
+    expect(find.text('My work · 1/2').hitTestable(), findsOneWidget);
+    await t.tapAt(Offset(
+        box.left + box.width * 32 / 300, box.top + box.height * 50 / 225));
+    await t.pumpAndSettle();
+    expect(find.textContaining('V-27'), findsWidgets);
+  });
+
+  testWidgets(
       'restore from empty reader requires confirmation and reopens the drawing',
       (t) async {
     final bytes = (await PidSheetBackup.capture('work', owner)).encode();

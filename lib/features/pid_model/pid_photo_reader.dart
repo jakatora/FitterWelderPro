@@ -94,6 +94,7 @@ class PidPhotoReader extends StatefulWidget {
       required this.onPart,
       this.onTrace,
       this.onVerifyPipe,
+      this.revealOnOpen = false,
       this.work,
       required this.onNote,
       required this.onUnknown});
@@ -103,6 +104,7 @@ class PidPhotoReader extends StatefulWidget {
   final ValueChanged<PipeTrace> onPart;
   final ValueChanged<PipeTrace>? onTrace, onVerifyPipe;
   final PidWorkLog? work;
+  final bool revealOnOpen;
   final ValueChanged<PidNote> onNote;
   final ValueChanged<Offset> onUnknown;
   @override
@@ -198,7 +200,24 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
   void initState() {
     super.initState();
     targets = _WorkTargets(widget);
-    readWork();
+    readWork().then((_) {
+      if (!mounted || !widget.revealOnOpen) return;
+      // The work counter can add a row on narrow devices. Only scroll at
+      // first open, after that row has been measured, and never interrupt
+      // the fitter's own scroll or skip a direction warning.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !widget.revealOnOpen || selection != null || pinned != null) return;
+        final viewer = viewerKey.currentContext;
+        if (viewer == null) return;
+        final position = Scrollable.maybeOf(viewer)?.position;
+        if (position == null || !position.hasPixels || position.pixels != 0 ||
+            position.isScrollingNotifier.value) {
+          return;
+        }
+        Scrollable.ensureVisible(viewer,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+      });
+    });
     _guideLoad = GuideEntry.load().onError((Object error, StackTrace stack) => <GuideEntry>[]);
     _guideLoad.then((items) {
       if (mounted) setState(() => guide = items);
@@ -448,10 +467,6 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
     final focused = mark != null || unknown != null;
     final results = selection;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text(tr(
-          'Dotknij oznaczenia lub wskaż je kursorem.',
-          'Tap a mark or point to it with the cursor.')),
-      const SizedBox(height: 8),
       LayoutBuilder(builder: (context, constraints) {
         // Keep the search controls and the selected bubble on the same
         // landscape phone screen. The source image remains BoxFit.contain.
@@ -631,6 +646,14 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                 ]))),
         ]);
       }),
+      if (!focused)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(tr(
+              'Dotknij oznaczenia lub wskaż je kursorem.',
+              'Tap a mark or point to it with the cursor.'),
+              style: Theme.of(context).textTheme.bodyMedium),
+        ),
       if (focused)
         Card(
             child: Padding(
