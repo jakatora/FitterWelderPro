@@ -509,7 +509,23 @@ Future<List<CutImportProject>> loadCutProjectsForImport({
 
 /// Recheck only the referenced projects. Each revision must describe one
 /// database snapshot, including the owner's component definitions.
-Future<Map<String, String>> readCutRevisions(Set<String> ids) async {
+Future<Map<String, String>> readCutRevisions(Set<String> ids) =>
+    _readCutStamps(ids, cutQuoteRevision);
+
+/// Source metadata matters while picking a project. It must not change
+/// the persisted pricing fingerprint after a ZIP restore or a relabel.
+String cutPreviewStamp(CutImportProject data) => jsonEncode([
+      cutQuoteRevision(data),
+      data.project.scanRef,
+      data.project.printedSheet,
+      data.project.sheetEdited,
+    ]);
+
+Future<String?> readCutPreviewStamp(String id) async =>
+    (await _readCutStamps({id}, cutPreviewStamp))[id];
+
+Future<Map<String, String>> _readCutStamps(
+    Set<String> ids, String Function(CutImportProject) stamp) async {
   if (ids.isEmpty) return const {};
   final owner = await LocalRecordOwner.capture();
   final db = await AppDatabase.get();
@@ -538,7 +554,7 @@ SELECT * FROM component_library WHERE owner_scope = ? AND id IN (
               entry.id: entry
           },
         );
-        revisions[id] = cutQuoteRevision(data);
+        revisions[id] = stamp(data);
       } catch (_) {
         // An unreadable source has no verified revision. Other projects
         // still need to be checked independently.

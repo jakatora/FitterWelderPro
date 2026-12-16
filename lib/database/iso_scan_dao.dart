@@ -25,6 +25,7 @@ import 'owned_table.dart';
 
 /// One saved project, linked by scan fingerprint and project id, never by name.
 typedef ScanJournalSource = ({
+  ScanSheetSnapshot? page,
   String projectId,
   String name,
   int createdAt,
@@ -32,6 +33,7 @@ typedef ScanJournalSource = ({
 });
 
 typedef ScanQuoteSource = ({
+  ScanCutDraft review,
   IsoScanRecord record,
   ScanNumberDraft numbers,
   List<ScanJournalSource> journals,
@@ -115,6 +117,9 @@ class ScanCutDraft {
     }
     throw const FormatException('Mismatched cut review');
   }
+
+  bool sameVersion(ScanCutDraft other) =>
+      ref == other.ref && _profile == other._profile && _stored == other._stored;
 
   /// Read only from the same version checked by the CUT transaction.
   /// Null means untouched, whereas an empty string rejects the OCR label.
@@ -378,25 +383,31 @@ class IsoScanDao {
         final ref = scan.projectRef;
         sources[ref] = (
           record: scan,
+          review: ScanCutDraft._(ref, owner.key, row['cut_review'] as String?),
           numbers: ScanNumberDraft._(ref, owner.key, row['weld_numbers'] as String?),
           journals: <ScanJournalSource>[],
         );
       }
       final entries = await txn.rawQuery(
           'SELECT w.id, w.weld_no, w.project_id, w.joint_type, w.od, w.t, w.header_od, '
+          // Keep the identity fields used by JournalRef.fromEntry, even
+          // when they aren't visible in the picker. Omitted values make a
+          // new quote look stale and can hide a change during preview.
+          'w.project_name, w.pipe_name, w.material, w.method, w.test_package, '
           'w.position, w.shop_field, w.iso_drawing, w.iso_rev, w.spool, '
           'p.name AS cut_name, p.created_at AS cut_created, '
-          'p.scan_ref AS cut_ref FROM projects p JOIN weld_journal w '
+          'p.scan_ref, p.scan_sheet FROM projects p JOIN weld_journal w '
           'ON w.project_id = p.id AND w.owner_scope = p.owner_scope '
           'WHERE p.owner_scope = ? AND w.deleted_at IS NULL '
           'AND p.scan_ref IN (${List.filled(sources.length, '?').join(',')}) '
           'ORDER BY p.created_at DESC, p.id, w.id',
           [owner.key, ...sources.keys]);
       for (final row in entries) {
-        final journals = sources[row['cut_ref']]!.journals;
+        final journals = sources[row['scan_ref']]!.journals;
         final entry = WeldEntry.fromRow(row);
         if (journals.isEmpty || journals.last.projectId != entry.projectId) {
           journals.add((
+            page: savedScanSheet(row),
             projectId: entry.projectId!,
             name: row['cut_name'] as String? ?? '',
             createdAt: row['cut_created'] as int,

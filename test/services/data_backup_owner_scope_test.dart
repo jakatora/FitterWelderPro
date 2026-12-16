@@ -222,7 +222,7 @@ void main() {
           QuoteJoint(id: 'qj-$side', kind: JointKind.pipeButt,
               odMm: 114.3, wallMm: 3.05,
               cutOrigin: CutOrigin(id, cutQuoteRevision(cut), ['1:end'],
-                  issue: issue, scanSheet: usage.sheet)),
+                  issue: issue, scanSheet: usage.sheet, page: source.page)),
         ]));
       }
       final updated = revised ? 'S2' : '';
@@ -266,6 +266,8 @@ void main() {
         expect(origin.projectId, row.id);
         expect(origin.issue!.revision, rev(side));
         expect(origin.scanSheet, sheets[side]);
+        // Preserve the original priced revision even when the CUT changes later.
+        expect(origin.page, (label: side, edited: false));
         expect(CutQuoteReview(copy, quote).changed, isFalse);
         expect(CutQuoteReview(copy, quote).used, {'1:end'});
         expect(CutQuoteReview(other, quote).used, isEmpty);

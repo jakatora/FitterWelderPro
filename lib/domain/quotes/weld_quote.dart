@@ -15,6 +15,7 @@ library;
 import 'dart:convert';
 
 import 'journal_ref.dart';
+import '../../models/scan_sheet.dart';
 import 'iso_issue.dart';
 import 'quote_process.dart';
 import 'quote_rounding.dart';
@@ -191,6 +192,21 @@ String _str(Object? v) => v is String ? v : '';
 /// ręcznej edycji kopii) nie może wywrócić odczytu całej listy wycen.
 String? _strOrNull(Object? v) => v is String ? v : null;
 
+// Keep only a short sheet code (or the explicit reset). Never copy the
+// scanner response, file name or arbitrary OCR text to a quote.
+ScanSheetSnapshot? _readPage(Object? value) => switch (value) {
+      [String label, bool edited] when cutSheetCaption(label, english: true) != null =>
+        (label: label, edited: edited),
+      [null, true] => (label: null, edited: true),
+      _ => null,
+    };
+
+Map<String, Object?> _pageJson(ScanSheetSnapshot? page) {
+  if (page == null) return const {};
+  final fields = [page.label, page.edited];
+  return {if (_readPage(fields) != null) 'printedPage': fields};
+}
+
 /// Stored with a priced row, independent of its editable label and quantity.
 /// Slots refer to physical ends and joins, not language or grouping choices.
 class CutOrigin {
@@ -199,13 +215,15 @@ class CutOrigin {
   final List<String> slots;
   final IsoIssue? issue;
   final String? scanSheet;
+  final ScanSheetSnapshot? page;
   const CutOrigin(this.projectId, this.revision, this.slots,
-      {this.issue, this.scanSheet});
+      {this.issue, this.scanSheet, this.page});
 
   Map<String, Object?> toJson() => {
         'project': projectId,
         'revision': revision,
         'slots': slots,
+        ..._pageJson(page),
         if (issue != null) 'isoIssue': issue!.toJson(),
         if (scanSheet != null) 'scanSheet': scanSheet
       };
@@ -224,6 +242,7 @@ class CutOrigin {
     }
     return CutOrigin(id, hash, List<String>.unmodifiable(keys),
         issue: IsoIssue.read(raw['isoIssue']),
+        page: _readPage(raw['printedPage']),
         scanSheet: _strOrNull(raw['scanSheet']));
   }
 }
@@ -235,12 +254,14 @@ class ScanOrigin {
   final String revision;
   final List<String> marks;
   final IsoIssue? issue;
-  const ScanOrigin(this.sheet, this.revision, this.marks, {this.issue});
+  final ScanSheetSnapshot? page;
+  const ScanOrigin(this.sheet, this.revision, this.marks, {this.issue, this.page});
 
   Map<String, Object?> toJson() => {
         'sheet': sheet,
         'revision': revision,
         'marks': marks,
+        ..._pageJson(page),
         if (issue != null) 'isoIssue': issue!.toJson()
       };
 
@@ -249,6 +270,7 @@ class ScanOrigin {
         when sheet.isNotEmpty && rev.isNotEmpty && marks.isNotEmpty &&
             marks.every((m) => m is String)) {
       return ScanOrigin(sheet, rev, List<String>.unmodifiable(marks),
+          page: _readPage(raw['printedPage']),
           issue: IsoIssue.read(raw['isoIssue']));
     }
     return null;
@@ -304,6 +326,16 @@ class QuoteJoint {
   final CutOrigin? cutOrigin;
   final ScanOrigin? scanOrigin;
   final List<JournalRef> journalRows;
+
+  /// Internal traceability only. Keep the customer's label unchanged.
+  String? sourcePageCaption({required bool english}) {
+    final page = cutOrigin?.page ?? scanOrigin?.page;
+    if (page == null) return null;
+    if (page.label == null && page.edited) {
+      return english ? 'No sheet number' : 'Bez numeru arkusza';
+    }
+    return cutSheetCaption(page.label, english: english, edited: page.edited);
+  }
 
   bool get hasSource =>
       scanOrigin != null || cutOrigin != null || journalRows.isNotEmpty;

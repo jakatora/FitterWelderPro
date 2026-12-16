@@ -21,6 +21,8 @@ import 'package:cut_list_app/services/scan_to_project.dart';
 import 'package:cut_list_app/services/iso_scanner_ai.dart';
 import 'package:cut_list_app/database/project_dao.dart';
 import 'package:cut_list_app/models/project.dart';
+import 'package:cut_list_app/models/scan_sheet.dart';
+import 'package:cut_list_app/services/scan_cut_edits.dart';
 import 'package:cut_list_app/domain/quotes/weld_quote.dart';
 import 'package:cut_list_app/domain/weld_journal/weld_entry.dart';
 import 'package:cut_list_app/features/quotes/quote_edit_page.dart';
@@ -136,6 +138,7 @@ Future<void> fixSheetMarks({String? second = 'FW-018'}) async {
 Future<void> seedQuoteScan() async {
   await _clean();
   final db = await AppDatabase.get();
+  await db.delete('segments');
   await db.delete('projects');
   final scan = repeatedScan();
   await IsoScanDao().insert(scan);
@@ -178,6 +181,93 @@ Future<void> seedQuoteScan() async {
   await dao.softDelete('other-FW-017');
 }
 
+Future<void> changeArchivedSheet(String sheet) async {
+  final record = repeatedScan();
+  final dao = IsoScanDao();
+  final scan = scanWithSegmentIds(AiScanResult.fromEnvelope(record.envelope!));
+  final inputs = ScanCutEdits(
+    scan: scan,
+    identification: {'sheet': sheet},
+    diameter: '114.3',
+    wall: '6.02',
+    gap: '0',
+    material: 'SS',
+    dn: {},
+    thickness: {},
+    takeouts: {},
+    measuredSizes: {},
+    spools: {},
+    weldSpools: {},
+    weldSizes: {},
+    headers: {},
+    stops: {},
+  );
+  await dao.saveCuts(
+    await dao.readCuts(record.projectRef),
+    inputs.encode(scan),
+  );
+}
+
+Future<void> changeProjectSheet(String sheet) async {
+  final db = await AppDatabase.get();
+  final ref = repeatedScan().projectRef;
+  await db.update(
+    'projects',
+    {'scan_sheet': scanSheetSnapshot(ref, null, correction: sheet)},
+    where: 'id=?',
+    whereArgs: ['cut'],
+  );
+}
+
+Future<void> seedSheetQuote() async {
+  await seedQuoteScan();
+  await changeProjectSheet('02/09');
+  await changeArchivedSheet('03/09');
+  final db = await AppDatabase.get();
+  await db.insert('segments', {
+    'id': 'seg-1',
+    'project_id': 'cut',
+    'seq_no': 1,
+    'diameter_mm': 88.9,
+    'wall_thickness_mm': 5.49,
+    'start_kind': 'logical',
+    'start_value_mm': 0.0,
+    'end_kind': 'axial',
+    'end_value_mm': 114.0,
+    'iso_ref': 'OPEN|AXIS',
+    'iso_expr': '1300',
+    'iso_mm': 1300.0,
+    'cut_mm': 1186.0,
+    'created_at': 10,
+    'updated_at': 12,
+  });
+}
+
+Future<void> seedSeparateSheets() async {
+  await seedSheetQuote();
+  final first = repeatedScan();
+  final data = first.envelope!;
+  data['result']['titleBlock']['sheet'] = '03/09';
+  final other = IsoScanRecord(
+    id: 'alternate',
+    name: first.name,
+    createdAt: first.createdAt + 500,
+    envelopeJson: jsonEncode(data),
+  );
+  await IsoScanDao().insert(other);
+  final db = await AppDatabase.get();
+  await db.update(
+    'projects',
+    {
+      'scan_ref': other.projectRef,
+      'scan_sheet': scanSheetSnapshot(other.projectRef, other.envelope),
+    },
+    where: 'id=?',
+    whereArgs: ['other'],
+  );
+  await WeldJournalDao().restore('other-FW-017');
+}
+
 Finder qKey(String key) => find.byKey(ValueKey(key));
 Future<void> pressQuote(WidgetTester t, String key) async {
   final f = qKey(key);
@@ -200,7 +290,218 @@ void main() {
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  test('manual rows distinguish blanks, drawings, packages and edited work', () async {
+  for (final route in ['journal', 'cut', 'linked', 'raw']) {
+    testWidgets(
+      'quote distinguishes the saved CUT from the current sheet via $route',
+      (t) async {
+        await t.runAsync(seedSheetQuote);
+        await _openEditor(t, _quote(QuoteSite.shop));
+        await pressQuote(t, 'import-joints');
+        final scan = route == 'linked' || route == 'raw';
+        await pressQuote(
+          t,
+          scan ? 'import-source-scan' : 'import-source-$route',
+        );
+        final saved = find.textContaining('Arkusz po korekcie · 02/09');
+        final current = find.textContaining('Arkusz po korekcie · 03/09');
+        expect(saved, findsOneWidget);
+        if (scan) expect(current, findsOneWidget);
+        await pressQuote(t, switch (route) {
+          'linked' => 'import-linked-cut',
+          'raw' => 'import-scan-sheet',
+          'cut' => 'import-cut-cut',
+          _ => 'journal-choice-cut',
+        });
+        if (route != 'raw') expect(saved, findsOneWidget);
+        if (scan) expect(current, findsOneWidget);
+        if (route == 'raw') {
+          expect(find.textContaining('Arkusz wg skanu · 1/1'), findsOneWidget);
+        }
+        await t.runAsync(
+          () => scan ? changeArchivedSheet('') : changeProjectSheet('04/09'),
+        );
+        await pressQuote(t, 'import-confirm');
+        expect(qKey('import-confirm'), findsNothing);
+        expect(find.text('Spróbuj ponownie'), findsOneWidget);
+        await t.tap(find.text('Spróbuj ponownie'));
+        await _settle(t);
+        await t.pumpAndSettle();
+        expect(current, findsNothing);
+        expect(
+          find.textContaining(
+            scan ? 'Usunięto numer arkusza' : 'Arkusz po korekcie · 04/09',
+          ),
+          findsOneWidget,
+        );
+        if (scan) {
+          await pressQuote(t, 'import-linked-cut');
+          expect(saved, findsOneWidget);
+          await pressQuote(t, 'import-confirm');
+          final joint = (await _savedJoints(t)).single;
+          expect((joint.count, joint.odMm, joint.wallMm), (2, 88.9, 5.49));
+          expect(joint.scanOrigin!.marks, unorderedEquals(['FW-017', 'W-018']));
+          expect(joint.label, 'R-12');
+          await t.pump(const Duration(seconds: 5));
+        }
+      },
+    );
+  }
+
+  testWidgets(
+    'a linked journal uses every pricing field when checking a fresh or outdated preview',
+    (t) async {
+      await t.runAsync(() async {
+        await seedSheetQuote();
+        final db = await AppDatabase.get();
+        await db.update(
+          'weld_journal',
+          {
+            'pipe_name': 'CW-42',
+            'material': 'P235GH',
+            'test_package': 'T1',
+            'method': '141',
+          },
+          where: 'project_id=?',
+          whereArgs: ['cut'],
+        );
+      });
+      await _openEditor(t, _quote(QuoteSite.shop));
+      await pressQuote(t, 'import-joints');
+      await pressQuote(t, 'import-source-scan');
+      await pressQuote(t, 'import-linked-cut');
+      await t.runAsync(() async {
+        final db = await AppDatabase.get();
+        await db.update(
+          'weld_journal',
+          {'test_package': 'T2'},
+          where: 'project_id=?',
+          whereArgs: ['cut'],
+        );
+      });
+      await pressQuote(t, 'import-confirm');
+      expect(
+        find.textContaining('Skan lub spoiny zmieniły się'),
+        findsOneWidget,
+      );
+      await t.tap(find.text('Spróbuj ponownie'));
+      await _settle(t);
+      await t.pumpAndSettle();
+      await pressQuote(t, 'import-linked-cut');
+      await pressQuote(t, 'import-confirm');
+      final joint = (await _savedJoints(t)).single;
+      final refs = joint.journalRows;
+      final live = await t.runAsync(
+        () => readJournalRevisions(refs.map((r) => r.key).toSet()),
+      );
+      expect(live, {for (final row in refs) row.key: row.revision});
+      await t.pump(const Duration(seconds: 5));
+      await _settle(t);
+      expect(qKey('quote-cut-outdated'), findsNothing);
+    },
+  );
+
+  test('untrusted sheet text cannot enter a quote snapshot', () {
+    for (final value in ['someone@private.test', 'IMG01.png', '03;=99']) {
+      final origin = ScanOrigin(
+        'source',
+        'raw',
+        ['W-1'],
+        page: (label: value, edited: true),
+      );
+      expect(origin.toJson().containsKey('printedPage'), isFalse);
+      final row = {
+        ...origin.toJson(),
+        'printedPage': [value, true],
+      };
+      expect(ScanOrigin.read(row)!.page, isNull);
+    }
+    const empty = CutOrigin(
+      'id',
+      'r',
+      ['1:end'],
+      page: (label: null, edited: true),
+    );
+    expect(CutOrigin.read(empty.toJson())!.page, empty.page);
+  });
+
+  testWidgets(
+    'FW-017 on two sheets of one revision needs a separate pricing decision',
+    (t) async {
+      await t.runAsync(seedSeparateSheets);
+      await _openEditor(t, _quote(QuoteSite.shop));
+      await pressQuote(t, 'import-joints');
+      await pressQuote(t, 'import-source-journal');
+      await pressQuote(t, 'journal-choice-cut');
+      await pressQuote(t, 'import-confirm');
+      final first = (await _savedJoints(t)).single;
+      expect(first.scanOrigin!.page, (label: '02/09', edited: true));
+      await t.pump(const Duration(seconds: 5));
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pumpAndSettle();
+      final saved = await t.runAsync(() async {
+        await IsoScanDao().deleteById('sheet');
+        return (await WeldQuoteDao().listAll()).single;
+      });
+      await _openEditor(t, saved!);
+      expect(find.text('Arkusz po korekcie · 02/09'), findsOneWidget);
+      await pressQuote(t, 'import-joints');
+      await pressQuote(t, 'import-source-scan');
+      await pressQuote(t, 'import-linked-other');
+      await pressQuote(t, 'import-confirm');
+      expect(
+        find.textContaining('W wycenie · Dziennik · Rew. A · Arkusz 02/09'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Do dodania · Dziennik · Rew. A · Arkusz 03/09'),
+        findsOneWidget,
+      );
+      expect(find.text('FW-017, W-018'), findsOneWidget);
+      await pressQuote(t, 'iso-review-cancel');
+      expect((await _savedJoints(t)).single.id, first.id);
+      await pressQuote(t, 'import-confirm');
+      await pressQuote(t, 'iso-review-add');
+      final both = await _savedJoints(t);
+      expect(both.map((j) => j.scanOrigin!.page!.label), ['02/09', '03/09']);
+      expect(both.map((j) => j.odMm), [88.9, 168.3]);
+      expect(both.map((j) => j.count), [2, 2]);
+      expect(both.map((j) => j.scanOrigin!.sheet).toSet(), hasLength(2));
+      await t.pump(const Duration(seconds: 5));
+      await _settle(t);
+      expect(qKey('quote-cut-outdated'), findsNothing);
+      final refs = both.expand((j) => j.journalRows);
+      final live = await t.runAsync(
+        () => readJournalRevisions(refs.map((r) => r.key).toSet()),
+      );
+      expect(live, {for (final row in refs) row.key: row.revision});
+      await t.runAsync(() async {
+        final db = await AppDatabase.get();
+        await db.update(
+          'weld_journal',
+          {'method': '135'},
+          where: 'id=?',
+          whereArgs: ['other-FW-017'],
+        );
+      });
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pumpAndSettle();
+      final again = (await t.runAsync(() => WeldQuoteDao().listAll()))!.single;
+      await _openEditor(t, again);
+      await _settle(t);
+      expect(qKey('quote-cut-outdated'), findsOneWidget);
+      expect(
+        find.textContaining('FW-017 (Arkusz wg skanu · 03/09)'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('FW-017 (Arkusz po korekcie · 02/09)'),
+        findsNothing,
+      );
+    },
+  );
+
+  test(
+    'manual rows distinguish blanks, drawings, packages and edited work', () async {
     await _clean();
     final dao = WeldJournalDao();
     for (final (id, drawing, no) in [

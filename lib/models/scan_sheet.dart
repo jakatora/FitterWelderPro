@@ -69,7 +69,9 @@ String? cutSheetCaption(String? value,
   return english ? 'Scanned sheet · $value' : 'Arkusz wg skanu · $value';
 }
 
-({String? label, bool edited})? savedScanSheet(Map<String, Object?> row) {
+typedef ScanSheetSnapshot = ({String? label, bool edited});
+
+ScanSheetSnapshot? savedScanSheet(Map<String, Object?> row) {
   if (row case {'scan_sheet': String data, 'scan_ref': String ref}
       when data.length <= 600) {
     try {

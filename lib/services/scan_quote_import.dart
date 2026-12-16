@@ -119,6 +119,7 @@ class ScanQuoteUsage {
 String journalPreviewStamp(JournalPricingSource source) => jsonEncode([
       source.projectId,
       source.scanRef,
+      source.page?.label, source.page?.edited,
       source.createdAt,
       source.name,
       for (final e in source.entries)

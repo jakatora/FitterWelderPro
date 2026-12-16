@@ -296,14 +296,18 @@ class QuoteExport {
         for (final (i, r) in valid.indexed)
           pw.TableRow(children: [
             cell('${i + 1}'),
-            cell(jointTitle(r.joint, en: en)),
+            cell([
+              jointTitle(r.joint, en: en),
+              if (internal)
+                if (r.joint.sourcePageCaption(english: en) case final page?) page,
+            ].join('\n')),
             cell(r.scheme.label),
             cell(r.joint.position.code),
             cell('${r.joint.count}', align: pw.TextAlign.right),
             if (internal) ...[
               cell(qty(r.depositedKg, decimals: 2),
                   align: pw.TextAlign.right),
-              cell(qty(r.weldHours + r.prepHours, decimals: 1),
+              cell(qty(r.weldHours + r.prepHours, decimals: 2),
                   align: pw.TextAlign.right),
             ],
           ]),
@@ -372,7 +376,9 @@ class QuoteExport {
       if (internal) ...[
         (
           t('Roboczogodziny', 'Man-hours'),
-          '${qty(result.labourHours, decimals: 1)} h  (${t('spawanie', 'welding')} ${qty(result.weldHours, decimals: 1)} h, ${t('przygotowanie', 'prep')} ${qty(result.prepHours, decimals: 1)} h)'
+          '${qty(result.labourHours, decimals: 2)} h\n'
+          '${t('Spawanie', 'Welding')} ${qty(result.weldHours, decimals: 2)} h\n'
+          '${t('Przygotowanie', 'Prep')} ${qty(result.prepHours, decimals: 2)} h'
         ),
         (
           t('Czas łuku', 'Arc time'),

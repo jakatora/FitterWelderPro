@@ -37,6 +37,7 @@ export '../weld_journal/weld_dimensions.dart' show parseJournalDimensionMm;
 import '../weld_journal/weld_entry.dart';
 import 'weld_geometry.dart';
 import 'journal_ref.dart';
+import '../../models/scan_sheet.dart';
 import 'iso_issue.dart';
 import 'weld_quote.dart';
 
@@ -448,6 +449,8 @@ typedef IsoComparison = ({
   String drawing,
   String before,
   String after,
+  ScanSheetSnapshot? beforePage,
+  ScanSheetSnapshot? afterPage,
   IsoQuoteKind priorKind,
   IsoQuoteKind nextKind,
 });
@@ -459,6 +462,7 @@ Map<IsoComparison, Set<String>> compareIsoImports(
   String? cutProject,
   IsoIssue? issue,
   Map<String, IsoIssue> archived = const {},
+  ScanSheetSnapshot? page,
 }) {
   final warnings = <IsoComparison, Set<String>>{};
   if (quote.joints.isEmpty) return warnings;
@@ -536,6 +540,8 @@ Map<IsoComparison, Set<String>> compareIsoImports(
                   : previous?.number ?? current?.number ?? '',
           before: previous?.revision ?? '',
           after: current?.revision ?? '',
+          beforePage: cut?.page ?? scan?.page,
+          afterPage: page,
           priorKind: priorKind,
           nextKind: nextKind,
         );
@@ -571,6 +577,7 @@ List<QuoteJoint> quoteJointsFromImport(
   ({String sheet, String revision})? scan,
   IsoIssue? issue,
   String? cutSheet,
+  ScanSheetSnapshot? page,
 }) {
   var l = label.trim();
   if (l.length > kImportLabelMaxLength) {
@@ -584,9 +591,9 @@ List<QuoteJoint> quoteJointsFromImport(
           scanOrigin: () => scan == null ? null : ScanOrigin(scan.sheet, scan.revision, [
             for (final ref in g.refs) ref.trim(),
             if (g.refs.length < g.count) '',
-          ], issue: issue),
+          ], issue: issue, page: page),
           cutOrigin: () => cut == null || g.cutSlots.isEmpty ? null :
-              CutOrigin(cut.project, cut.revision, g.cutSlots, issue: issue, scanSheet: cutSheet),
+              CutOrigin(cut.project, cut.revision, g.cutSlots, issue: issue, scanSheet: cutSheet, page: page),
           gapMm: g.kind == JointKind.pipeButt ? cut?.gap : null,
         ),
   ];

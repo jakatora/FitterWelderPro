@@ -333,6 +333,7 @@ class _JointCard extends StatelessWidget {
     final en = context.language == AppLanguage.en;
     final r = result;
     final bad = r == null || !r.isValid;
+    final caption = joint.sourcePageCaption(english: en);
     // Keep the border and ripple attached to this row when an asynchronous
     // source warning changes the height of the preceding list item.
     return Padding(
@@ -385,6 +386,9 @@ class _JointCard extends StatelessWidget {
                         Text(joint.label.trim(),
                             style: TextStyle(
                                 fontSize: 12.5, color: context.calcTextSec)),
+                      if (caption != null)
+                        Text(caption, style: TextStyle(
+                            fontSize: 12.5, color: context.calcText, fontWeight: FontWeight.w600)),
                       if (joint.journalRows.isNotEmpty && joint.scanOrigin == null) ...[
                         const SizedBox(height: 4),
                         Text([

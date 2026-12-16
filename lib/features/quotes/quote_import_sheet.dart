@@ -25,6 +25,8 @@ import '../../domain/quotes/quote_labels.dart';
 import '../../domain/quotes/weld_geometry.dart';
 import '../../domain/quotes/weld_quote.dart';
 import '../../i18n/app_language.dart';
+import '../../models/scan_sheet.dart';
+import '../../screens/iso_scan_archive.dart' show StoredIsoReading;
 import '../../services/cut_quote_import.dart';
 import '../../services/iso_scanner_ai.dart';
 import '../../services/scan_quote_import.dart';
@@ -61,11 +63,15 @@ class _ScanItem {
   final List<ScanJournalSource> journals;
   final ScanNumberDraft numbers;
   final ScanWeldNumbers? edits;
-  const _ScanItem(this.record, this.scan, this.label, this.journals, this.numbers, this.edits);
+  final ScanCutDraft review;
+  final StoredIsoReading? archived;
+  const _ScanItem(this.record, this.scan, this.label, this.journals,
+      this.numbers, this.edits, this.review, this.archived);
 }
 
 String _journalRevision(ScanJournalSource source) => jsonEncode([
       source.projectId, source.name, source.createdAt,
+      source.page?.label, source.page?.edited,
       for (final w in source.entries)
         [w.id, w.weldNo, w.jointType, w.od, w.t, w.headerOd, w.position, w.shopField,
           w.isoDrawing, w.isoRev, w.spool, w.material, w.method, w.pipeName,
@@ -83,7 +89,8 @@ class _ScanChoice {
             scanPricingRevision(item.numbers, journal: journal, reviewed: reviewed), quote);
 
   bool matches(ScanQuoteSource fresh) {
-    if (item.record.projectRef != fresh.record.projectRef ||
+    if (!item.review.sameVersion(fresh.review) ||
+        item.record.projectRef != fresh.record.projectRef ||
         item.record.name != fresh.record.name) {
       return false;
     }
@@ -249,7 +256,8 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
         // Keep the original and independent project journals accessible.
       }
     }
-    return _ScanItem(r, scan, label, source.journals, source.numbers, edits);
+    return _ScanItem(r, scan, label, source.journals, source.numbers, edits,
+        source.review, scan == null ? null : StoredIsoReading.fromDraft(r, source.review));
   }
 
   void _pickScan(_ScanItem item, {ScanJournalSource? journal, bool reviewed = false}) {
@@ -493,6 +501,21 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
 
   String? get _cutSheet => ScanNumberDraft.sheetFor(_cut?.data.project.scanRef);
 
+  ScanSheetSnapshot? get _selectedPage {
+    if (_stage == _Stage.journal) return _journalSource?.page;
+    if (_scan?.journal case final source?) return source.page;
+    if (_cut?.data.project case final project?) {
+      if (project.printedSheet == null && !project.sheetEdited) return null;
+      return (label: project.printedSheet, edited: project.sheetEdited);
+    }
+    final archive = _scan?.item.archived;
+    if (archive == null || archive.invalidReview) return null;
+    final label = archive.titleBlock.sheet;
+    final original = _scan?.item.scan?.titleBlock.sheet;
+    if (label == null && original == null) return null;
+    return (label: label, edited: label != original);
+  }
+
   Map<IsoComparison, Set<String>> _overlaps(QuoteImportPlan plan) =>
       compareIsoImports(
         widget.quote,
@@ -500,6 +523,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
         sheet: _usage?.sheet ?? _cutSheet,
         cutProject: _cut?.data.project.id,
         issue: _issue,
+        page: _selectedPage,
         archived: {
           for (final item in _scans)
             if (_drawingOf(item) case final issue?) item.numbers.sheet: issue,
@@ -594,13 +618,13 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
         final loader = widget.loadCutProjects;
         String? revision;
         if (loader == null) {
-          revision = (await readCutRevisions({id}))[id];
+          revision = await readCutPreviewStamp(id);
         } else {
           final fresh = (await loader()).where((p) => p.project.id == id).singleOrNull;
-          if (fresh != null && !fresh.readError) revision = cutQuoteRevision(fresh);
+          if (fresh != null && !fresh.readError) revision = cutPreviewStamp(fresh);
         }
         if (!mounted || generation != _loadGeneration) return;
-        if (revision != item.review!.revision) {
+        if (revision != cutPreviewStamp(item.data)) {
           throw StateError('CUT changed');
         }
       } catch (_) {
@@ -621,6 +645,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     }
     final joints = quoteJointsFromImport(
       issue: _issue,
+      page: _selectedPage,
       cutSheet: _cutSheet,
       scan: usage == null ? null : (sheet: usage.sheet, revision: usage.revision),
       cut: item == null ? null : (project:item.data.project.id,
@@ -790,6 +815,42 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     ];
   }
 
+  String? _page(String? label, bool edited) {
+    if (label == null) {
+      return edited ? context.tr(pl: 'Usunięto numer arkusza', en: 'Sheet number cleared') : null;
+    }
+    return edited
+        ? context.tr(pl: 'Arkusz po korekcie · $label', en: 'Corrected sheet · $label')
+        : context.tr(pl: 'Arkusz wg skanu · $label', en: 'Scanned sheet · $label');
+  }
+
+  String? _savedPage(ScanSheetSnapshot? page) =>
+      page == null ? null : _page(page.label, page.edited);
+
+  // The raw import still uses the original dimensions. A later archive
+  // correction must never be shown as the page saved in a project.
+  String? _scanPage(_ScanItem item, {ScanJournalSource? compare}) {
+    final reading = item.archived;
+    if (reading == null) return null;
+    final original = item.scan!.titleBlock;
+    final current = reading.titleBlock;
+    if (compare?.page case final saved?) {
+      if (!reading.invalidReview && saved.label == current.sheet &&
+          current.sheet == original.sheet) {
+        return null;
+      }
+    }
+    final rows = [
+      if (_page(original.sheet, false) case final value?) value,
+      if (reading.invalidReview)
+        context.tr(pl: 'Nie udało się odczytać korekt skanu.',
+            en: 'Could not read corrections to the scan.')
+      else if (current.sheet != original.sheet)
+        _page(current.sheet, true)!,
+    ];
+    return rows.isEmpty ? null : rows.join('\n');
+  }
+
   Widget _cutTile(_CutItem item) {
     final p = item.data.project;
     final name = p.name?.trim() ?? '';
@@ -808,6 +869,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
       title: Text(title),
       subtitle: Text(
         [
+          if (_page(p.printedSheet, p.sheetEdited) case final value?) value,
           _date(p.updatedAt),
           if(item.review?.changed == true)
             context.tr(pl:'zmiana w CUT', en:'CUT changed')
@@ -854,7 +916,10 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
       Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: Text(
-          '$_label  ·  ${_date(p.updatedAt)}',
+          [
+            '$_label  ·  ${_date(p.updatedAt)}',
+            if (_page(p.printedSheet, p.sheetEdited) case final value?) value,
+          ].join('\n'),
           style: TextStyle(
               fontWeight: FontWeight.w700,
               color: context.calcTextSec,
@@ -1163,6 +1228,8 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
           if ((item.record.name ?? '').trim().isNotEmpty &&
               item.record.name!.trim() != item.label) item.record.name!.trim(),
         ].join(' · '), style: TextStyle(color: context.calcTextSec)),
+        if (_scanPage(item) case final info?)
+          Text(info, style: TextStyle(color: context.calcText, fontWeight: FontWeight.w600)),
         if (item.journals.isNotEmpty)
           Text(context.tr(
             pl: 'Wybierz jedno źródło. Dziennik zawiera wymiary zapisane w projekcie.',
@@ -1185,6 +1252,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
                     style: TextStyle(color: context.calcArc, fontWeight: FontWeight.w800)),
                 subtitle: Text([
                   context.tr(pl: 'Dziennik', en: 'Journal'),
+                  if (_savedPage(journal.page) case final value?) value,
                   _weldCount(journal.entries.length),
                   _date(journal.createdAt),
                 ].join(' · ')),
@@ -1270,6 +1338,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
                   : item.label),
               subtitle: Text(
                 [
+                  if (_scanPage(item) case final value?) value,
                   _date(item.record.createdAt),
                   if ((item.record.name ?? '').trim().isNotEmpty &&
                       item.record.name!.trim() != item.label)
@@ -1319,6 +1388,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
       if (sizes.isNotEmpty) '${sample(sizes)} mm',
     ].join(' · ');
     final details = [
+      if (_savedPage(source.page) case final value?) value,
       _weldCount(source.entries.length),
       if (source.createdAt case final date?) _date(date),
       sample(source.entries.map((e) => e.weldNo.trim())
@@ -1404,7 +1474,13 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
             for (final variant in variants) _journalChoice(variant),
           ],
           if (source != null) ...[
-          const SizedBox(height: 10),
+          if (variants.length == 1 && _savedPage(source.page) != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(_savedPage(source.page)!,
+                  style: TextStyle(color: context.calcText, fontWeight: FontWeight.w600)),
+            ),
+          const SizedBox(height: 16),
           DropdownButtonFormField<String>(
             // Inny projekt = inna lista pakietów: pole zaczyna od nowa.
             key: ValueKey('import-package-${variants.length > 1 ? source.projectId ?? 'manual' : _project ?? ''}'),
@@ -1482,6 +1558,9 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     final valves = refsFor(ImportSkipReason.valveEnds);
     final untyped = refsFor(ImportSkipReason.fittingType);
     final openPorts = refsFor(ImportSkipReason.openPort);
+    final archiveInfo = _stage == _Stage.preview && _scan != null
+        ? _scanPage(_scan!.item, compare: _scan!.journal)
+        : null;
     return [
       if (_stage == _Stage.preview && _scan != null)
         Padding(
@@ -1495,6 +1574,7 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
               else
                 context.tr(pl: 'Odczyt bez poprawek', en: 'Original scan readings'),
               _label,
+              if (_savedPage(_scan!.journal?.page) case final value?) value,
               if (_scan!.journal != null && _scan!.item.label != _label)
                 _scan!.item.label,
               _date(_scan!.journal?.createdAt ?? _scan!.item.record.createdAt),
@@ -1504,6 +1584,15 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
                 color: context.calcTextSec,
                 fontSize: 13),
           ),
+        ),
+      if (archiveInfo != null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Text([
+            if (_scan!.journal != null)
+              context.tr(pl: 'Dla porównania w archiwum', en: 'Archive for comparison'),
+            archiveInfo,
+          ].join('\n'), style: TextStyle(color: context.calcTextSec)),
         ),
       if (plan.groups.isNotEmpty && _scan?.item.scan != null)
         _compareScanMaterial(_scan!.item.scan!),
@@ -1879,7 +1968,7 @@ class _IsoReviewSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    String source(IsoQuoteKind kind, String revision) {
+    String source(IsoQuoteKind kind, String revision, ScanSheetSnapshot? page) {
       final name = switch (kind) {
         IsoQuoteKind.scan => context.tr(pl: 'Skan', en: 'Scan'),
         IsoQuoteKind.cut => 'CUT',
@@ -1888,7 +1977,13 @@ class _IsoReviewSheet extends StatelessWidget {
       final rev = revision.isEmpty
           ? context.tr(pl: 'brak rewizji', en: 'revision unknown')
           : context.tr(pl: 'Rew. $revision', en: 'Rev. $revision');
-      return '$name · $rev';
+      return [
+        name, rev,
+        if (page?.label case final value?)
+          context.tr(pl: 'Arkusz $value', en: 'Sheet $value')
+        else if (page?.edited == true)
+          context.tr(pl: 'Bez numeru arkusza', en: 'No sheet number'),
+      ].join(' · ');
     }
 
     final text = Theme.of(context).textTheme;
@@ -1918,11 +2013,11 @@ class _IsoReviewSheet extends StatelessWidget {
                   style: text.titleMedium),
               const SizedBox(height: 6),
               Text(context.tr(
-                  pl: 'W wycenie · ${source(entry.key.priorKind, entry.key.before)}',
-                  en: 'In quote · ${source(entry.key.priorKind, entry.key.before)}')),
+                  pl: 'W wycenie · ${source(entry.key.priorKind, entry.key.before, entry.key.beforePage)}',
+                  en: 'In quote · ${source(entry.key.priorKind, entry.key.before, entry.key.beforePage)}')),
               Text(context.tr(
-                  pl: 'Do dodania · ${source(entry.key.nextKind, entry.key.after)}',
-                  en: 'Adding · ${source(entry.key.nextKind, entry.key.after)}')),
+                  pl: 'Do dodania · ${source(entry.key.nextKind, entry.key.after, entry.key.afterPage)}',
+                  en: 'Adding · ${source(entry.key.nextKind, entry.key.after, entry.key.afterPage)}')),
               if (entry.value.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Text(
@@ -1931,6 +2026,14 @@ class _IsoReviewSheet extends StatelessWidget {
                         en: 'Repeated marks (${entry.value.length})'),
                     style: text.labelLarge),
                 Text((entry.value.toList()..sort(compareWeldNos)).join(', ')),
+                if (entry.key.beforePage?.label != null &&
+                    entry.key.afterPage?.label != null &&
+                    entry.key.beforePage!.label != entry.key.afterPage!.label) ...[
+                  const SizedBox(height: 8),
+                  Text(context.tr(
+                      pl: 'Różne arkusze mogą pokazywać tę samą spoinę. Porównaj miejsce połączenia przed dodaniem.',
+                      en: 'Different sheets can show the same weld. Check the joint location before adding it.')),
+                ],
               ] else
                 Text(context.tr(
                     pl: 'Porównaj zakres na rysunku. Numery spoin mogły się zmienić.',

@@ -60,19 +60,21 @@ class _Review {
     final changed = <String>{}, missing = <String>{};
     final staleScans = <String>{}, staleRows = <String>{};
     for (final j in quote.joints) {
+      final page = j.sourcePageCaption(english: context.language == AppLanguage.en);
+      String withPage(String label) => page == null ? label : '$label ($page)';
       final scan = j.scanOrigin;
       if (scan != null && !scans.contains((scan.sheet, scan.revision))) {
-        staleScans.add(j.label.trim().isEmpty ? 'Ø${j.odMm} mm' : j.label.trim());
+        staleScans.add(withPage(j.label.trim().isEmpty ? 'Ø${j.odMm} mm' : j.label.trim()));
       }
       for (final row in j.journalRows) {
-        if (journal[row.key] != row.revision) staleRows.add(row.label);
+        if (journal[row.key] != row.revision) staleRows.add(withPage(row.label));
       }
       final origin = j.cutOrigin;
       if (origin == null) continue;
       final latest = revisions[origin.projectId];
       if (latest == origin.revision) continue;
       final label = j.label.trim().isEmpty ? 'Ø${j.odMm} mm' : j.label.trim();
-      (latest == null ? missing : changed).add(label);
+      (latest == null ? missing : changed).add(withPage(label));
     }
     if (changed.isEmpty && missing.isEmpty && staleScans.isEmpty && staleRows.isEmpty) {
       return null;

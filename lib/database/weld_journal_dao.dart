@@ -22,6 +22,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../domain/weld_journal/weld_entry.dart';
+import '../models/scan_sheet.dart';
 import '../domain/weld_journal/scan_journal_import.dart';
 import '../domain/weld_journal/weld_history.dart';
 import '../domain/weld_journal/weld_journal_settings.dart';
@@ -78,6 +79,7 @@ class WeldEntryChanged implements Exception {
 /// A single project in the journal picker. A typed project name is only
 /// a grouping key for legacy or manual entries without a project link.
 typedef JournalPricingSource = ({
+  ScanSheetSnapshot? page,
   String? projectId,
   String name,
   int? createdAt,
@@ -123,7 +125,7 @@ class WeldJournalDao with _JournalOwnerAccess {
       _ownedRead((db, owner) async {
         final rows = await db.rawQuery(
             'SELECT w.*, p.name AS cut_name, p.created_at AS cut_created, '
-            'p.scan_ref AS cut_scan FROM weld_journal w LEFT JOIN projects p '
+            'p.scan_ref, p.scan_sheet FROM weld_journal w LEFT JOIN projects p '
             'ON p.id = w.project_id AND p.owner_scope = w.owner_scope '
             'WHERE w.owner_scope = ? AND w.deleted_at IS NULL '
             '${scansOnly ? 'AND p.scan_ref IS NOT NULL ' : ''}'
@@ -138,7 +140,8 @@ class WeldJournalDao with _JournalOwnerAccess {
             projectId: id,
             name: name,
             createdAt: row['cut_created'] as int?,
-            scanRef: row['cut_scan'] as String?,
+            scanRef: row['scan_ref'] as String?,
+            page: savedScanSheet(row),
             entries: <WeldEntry>[],
           );
           source.entries.add(entry);
@@ -146,7 +149,7 @@ class WeldJournalDao with _JournalOwnerAccess {
         return [
           for (final s in groups.values)
             (projectId:s.projectId, name:s.name, createdAt:s.createdAt,
-              scanRef:s.scanRef, entries:sortWeldEntries(s.entries)),
+              scanRef:s.scanRef, page:s.page, entries:sortWeldEntries(s.entries)),
         ];
       });
 
