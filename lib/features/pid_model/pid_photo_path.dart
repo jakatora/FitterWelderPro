@@ -23,6 +23,32 @@ class PidPhotoPath {
     return route.reversed.toList();
   }
 
+  /// Follow the connected pipe end to end, even if tracing started in its
+  /// middle. The traversal order is for locating marks, never for inferring
+  /// flow. The parent tree also gives a closed loop one finite traversal.
+  List<PipeTrace> get sectionsInOrder {
+    if (strokes.isEmpty) return const [];
+    final neighbours = {for (final p in strokes) p: <PipeTrace>[]};
+    for (final entry in parent.entries) {
+      final previous = entry.value;
+      if (previous == null) continue;
+      neighbours[entry.key]!.add(previous);
+      neighbours[previous]!.add(entry.key);
+    }
+    PipeTrace? next = ends.isNotEmpty
+        ? ends.first.last
+        : strokes.firstWhere((s) => neighbours[s]!.length <= 1);
+    PipeTrace? previous;
+    final result = <PipeTrace>[];
+    while (next != null) {
+      final current = next;
+      result.add(current);
+      next = neighbours[current]!.where((p) => p != previous).firstOrNull;
+      previous = current;
+    }
+    return result;
+  }
+
   static PidPhotoPath trace(PipeTrace start,List<PipeTrace> parts) {
     if(start.info.kind!=PidKind.pipe || start.length<=0 || !parts.contains(start)){
       return PidPhotoPath._([],[],{});

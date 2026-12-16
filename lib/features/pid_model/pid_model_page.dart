@@ -1641,6 +1641,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     var parts = traces;
     final index = parts.indexOf(start);
     if (image == null || index < 0 || !widget.session.isCurrent) return null;
+    final cursor = PidArrowCursor();
     final destination = await _showProjectDialog<PipeTrace>(
         context: ctx, builder: (_) => StatefulBuilder(builder: (dialog, redraw) {
       final snapshot = parts;
@@ -1657,7 +1658,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
         return true;
       }
       return PidPhotoPathView(
-        key: ObjectKey(snapshot), drawing: image, initial: snapshot[index], parts: snapshot,
+        key: ObjectKey(snapshot), drawing: image, initial: snapshot[index], parts: snapshot, cursor: cursor,
         turns: turns, industry: industry, radius: mesh.radius, bores: mesh.bores,
         allowModel: allowModel, saveArrow: project?.origin == 'dexpi' ? null : save);
     }));

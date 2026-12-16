@@ -99,30 +99,27 @@ class _PidArrowReviewState extends State<PidArrowReview> {
 
     return SafeArea(
         top: false,
-        child: ConstrainedBox(
-            constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(context).height * .43),
-            child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Text(tr('Co widać na zdjęciu?', 'What does the photo show?'),
-                      style: theme.textTheme.titleSmall),
-                  const SizedBox(height: 4),
-                  Wrap(spacing: 8, alignment: WrapAlignment.center, children: [
-                    for (final item in _Choice.values) option(item),
-                  ]),
-                  const SizedBox(height: 4),
-                  if (failed)
-                    Text(
-                        tr('Nie zapisano. Otwórz arkusz ponownie i sprawdź oznaczenie.',
-                            'Not saved. Reopen the sheet and check the mark.'),
-                        key: const Key('pid-flow-failed'),
-                        style: theme.textTheme.bodyMedium
-                            ?.copyWith(color: theme.colorScheme.error)),
-                  FilledButton(
-                      key: const Key('pid-flow-commit'),
-                      onPressed: busy || choice == null ? null : commit,
-                      child: Text(action(), textAlign: TextAlign.center)),
-                ]))));
+        child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text(tr('Co widać na zdjęciu?', 'What does the photo show?'),
+                  style: theme.textTheme.titleSmall),
+              const SizedBox(height: 4),
+              Wrap(spacing: 8, alignment: WrapAlignment.center, children: [
+                for (final item in _Choice.values) option(item),
+              ]),
+              const SizedBox(height: 4),
+              if (failed)
+                Text(
+                    tr('Nie zapisano. Otwórz arkusz ponownie i sprawdź oznaczenie.',
+                        'Not saved. Reopen the sheet and check the mark.'),
+                    key: const Key('pid-flow-failed'),
+                    style: theme.textTheme.bodyMedium
+                        ?.copyWith(color: theme.colorScheme.error)),
+              FilledButton(
+                  key: const Key('pid-flow-commit'),
+                  onPressed: busy || choice == null ? null : commit,
+                  child: Text(action(), textAlign: TextAlign.center)),
+            ])));
   }
 }

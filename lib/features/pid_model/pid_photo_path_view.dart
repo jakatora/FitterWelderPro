@@ -12,9 +12,16 @@ import 'pid_photo_path.dart';
 import 'pid_pipe_flow_mark.dart';
 import 'pid_reader.dart';
 
+/// Shared only by successive snapshots of one open pipe path.
+class PidArrowCursor {
+  PipeTrace? next;
+  bool keptUnknown = false;
+}
+
 class PidPhotoPathView extends StatefulWidget {
   const PidPhotoPathView({super.key,required this.initial,required this.drawing,required this.parts,
-    required this.industry,required this.radius,required this.bores,required this.turns, this.allowModel = true, this.saveArrow});
+    required this.industry,required this.radius,required this.bores,required this.turns, this.allowModel = true, this.saveArrow, this.cursor});
+  final PidArrowCursor? cursor;
   final Future<bool> Function(PipeTrace, PidPipeFlowMark)? saveArrow;
   final bool allowModel;
   final PipeTrace initial;
@@ -46,7 +53,37 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
   late final frame = PidPhotoPath.bounds([...path.strokes,...pins,...owners],Size(widget.drawing.width.toDouble(),widget.drawing.height.toDouble()));
   late final mesh=PipeMesh({...path.strokes,...path.ends.map((e)=>e.component).nonNulls,...owners}.toList(),
       industry:widget.industry,referenceRadius:widget.radius,boreScale:widget.bores);
-  bool model=false;
+  late final ordered = path.sectionsInOrder;
+  late final unclear = ordered
+      .where((p) => p.info.flowMark?.source == PidFlowSource.unreadable)
+      .toList();
+  late final manual = ordered
+      .where((p) => p.info.flowMark?.source == PidFlowSource.user)
+      .toList();
+  bool reviewingManual = false;
+  List<PipeTrace> get points => reviewingManual ? manual : unclear;
+  int? reviewing;
+  bool? previousUnknown;
+  bool model = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final pending = widget.cursor?.next;
+    widget.cursor?.next = null;
+    // The correction might split the path. Do not follow a mark across a
+    // newly detected conflict or jump to an unrelated section by index.
+    if (pending == null ||
+        path.ends.any((e) => e.reason == PidPathBreak.arrows)) {
+      return;
+    }
+    final index = unclear.indexOf(pending);
+    if (index >= 0) {
+      reviewing = index;
+      previousUnknown = widget.cursor?.keptUnknown;
+    }
+  }
+
   int? selected;
   String tr(String pl,String en)=>context.tr(pl:pl,en:en);
   bool get pl=>context.language==AppLanguage.pl;
@@ -141,19 +178,145 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
   }
 
   void _zoomArrow(PipeTrace section, int index) {
+    final active = reviewing;
+    final cursor = widget.cursor;
+    final save = widget.saveArrow;
     showOwnerBoundDialog<void>(
       context: context,
       builder: (_) => PidPartLocation(
-        drawing: widget.drawing, region: _arrowBox(section).inflate(5), turns: widget.turns,
-        title: index < 0 ? tr('Kierunek', 'Direction') :
-            widget.saveArrow == null ? _arrowTitle(section, index) :
-            tr('Strzałka ${_letter(index)}', 'Arrow ${_letter(index)}'),
-        zoomOnOpen: true, area: true, minVisibleSpan: 72,
-        footer: widget.saveArrow == null ? null : PidArrowReview(
-          original: section.info.flowMark!, delta: _arrowDelta(section),
-          save: (mark) => widget.saveArrow!(section, mark),
-        ),
+        drawing: widget.drawing,
+        region: _arrowBox(section).inflate(5),
+        turns: widget.turns,
+        title: active != null
+            ? _pointTitle(active)
+            : index < 0
+                ? tr('Kierunek', 'Direction')
+                : widget.saveArrow == null
+                    ? _arrowTitle(section, index)
+                    : tr('Strzałka ${_letter(index)}',
+                        'Arrow ${_letter(index)}'),
+        zoomOnOpen: true,
+        area: true,
+        minVisibleSpan: 72,
+        footer: save == null
+            ? null
+            : PidArrowReview(
+                original: section.info.flowMark!,
+                delta: _arrowDelta(section),
+                save: (mark) async {
+                  final saved = await save(section, mark);
+                  if (saved &&
+                      active != null &&
+                      !reviewingManual &&
+                      unclear.length > 1) {
+                    cursor?.next = unclear[(active + 1) % unclear.length];
+                    cursor?.keptUnknown =
+                        mark.source == PidFlowSource.unreadable;
+                  }
+                  return saved;
+                },
+              ),
       ),
+    );
+  }
+
+  String _pointTitle(int index) => tr('Punkt ${index + 1} z ${points.length}',
+      'Point ${index + 1} of ${points.length}');
+
+  Widget _pointMap(int index) {
+    final section = points[index];
+    final pin = _arrowPin(_arrowBox(section));
+    return PidConnectionMap(
+      key: ObjectKey(section),
+      drawing: widget.drawing,
+      turns: widget.turns,
+      current: pin,
+      parts: [pin],
+      strokes: path.strokes,
+      arrows: const [],
+      emphasized: [section],
+      frame: frame,
+      badge: (_) => '${index + 1}',
+      name: (_) => _pointTitle(index),
+      go: (_) => _zoomArrow(section, -1),
+    );
+  }
+
+  Widget _pointActions(int index) {
+    final section = points[index];
+    final info = section.info;
+    final details = [
+      if (!info.routeConflict &&
+          !info.localRoute &&
+          info.route.isNotEmpty &&
+          !RegExp(r'^L-\d+$').hasMatch(info.route))
+        info.route,
+      if (info.dn.isNotEmpty && info.dnOrigin != 'conflict') 'DN ${info.dn}',
+      if (info.pipeFluidCode.isNotEmpty)
+        '${tr('Medium', 'Fluid')} ${info.pipeFluidCode}',
+    ];
+    final style = Theme.of(context).textTheme;
+    void move(int target) => setState(() {
+          previousUnknown = null;
+          reviewing = target;
+        });
+    final hint = reviewingManual
+        ? "${tr('Wpis użytkownika', 'User entry')} · ${info.flowMark!.direction(Offset.zero, _arrowDelta(section), pl)}"
+        : switch (previousUnknown) {
+            true => tr('Poprzedni punkt nadal nieczytelny. Sprawdź kolejny.',
+                'Previous point still unreadable. Check the next one.'),
+            false => tr('Zapisano poprzedni kierunek. Sprawdź kolejny punkt.',
+                'Previous direction saved. Check the next point.'),
+            null => tr(
+                'Kierunek nieustalony. Numer wskazuje miejsce na trasie.',
+                'Direction unknown. The number marks the location on the pipe.'),
+          };
+    return SingleChildScrollView(
+      key: const ValueKey('photo-path-point-panel'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          IconButton(
+            key: const Key('photo-path-prev'),
+            tooltip: tr('Poprzedni punkt', 'Previous point'),
+            icon: const Icon(Icons.chevron_left),
+            onPressed: index == 0 ? null : () => move(index - 1),
+          ),
+          Expanded(
+              child: Text(_pointTitle(index),
+                  textAlign: TextAlign.center, style: style.titleMedium)),
+          IconButton(
+            key: const Key('photo-path-next'),
+            tooltip: tr('Następny punkt', 'Next point'),
+            icon: const Icon(Icons.chevron_right),
+            onPressed:
+                index + 1 == points.length ? null : () => move(index + 1),
+          ),
+        ]),
+        if (details.isNotEmpty)
+          Text(details.join(' · '),
+              textAlign: TextAlign.center, style: style.bodyMedium),
+        const SizedBox(height: 10),
+        FilledButton.icon(
+          key: ValueKey(reviewingManual
+              ? 'photo-path-manual-$index'
+              : 'photo-path-unreadable-$index'),
+          onPressed: () => _zoomArrow(section, -1),
+          icon: const Icon(Icons.zoom_in),
+          label: Text(tr('Sprawdź na zdjęciu', 'Check on photo')),
+        ),
+        const SizedBox(height: 6),
+        Semantics(
+            liveRegion: true,
+            child: Text(hint,
+                textAlign: TextAlign.center, style: style.bodyMedium)),
+        TextButton.icon(
+          key: const Key('photo-path-end-review'),
+          onPressed: () => setState(() => reviewing = null),
+          icon: const Icon(Icons.route_outlined),
+          label: Text(tr('Wróć do trasy', 'Back to path')),
+        ),
+      ]),
     );
   }
 
@@ -289,8 +452,7 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
     final conflictIndex = path.ends.indexWhere((e) => e.reason == PidPathBreak.arrows);
     final conflict = conflictIndex >= 0;
     final marks=path.strokes.where((p)=>p.info.flowMark?.visible==true).length;
-    final unclear = path.strokes.where((p) => p.info.flowMark?.source == PidFlowSource.unreadable);
-    final manual = path.strokes.where((p) => p.info.flowMark?.source == PidFlowSource.user);
+    final active = reviewing;
     final info = widget.initial.info;
     final verified = path.strokes.every((p) => !p.info.needsReview &&
         p.info.route.isNotEmpty && !p.info.localRoute &&
@@ -301,11 +463,11 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
         info.tag.isNotEmpty ? info.tag : info.routeLabel(pl),
       if (info.dn.isNotEmpty && info.dnOrigin != 'conflict') 'DN ${info.dn}',
     ].where((s) => s.isNotEmpty).join(' ');
-    final map=model?PidPathModel(startInPerspective:true,mesh:mesh,pins:pins,current:current,frame:frame,turns:widget.turns,pl:pl,select:pick):
+    final map = active != null ? _pointMap(active) : model?PidPathModel(startInPerspective:true,mesh:mesh,pins:pins,current:current,frame:frame,turns:widget.turns,pl:pl,select:pick):
         end != null && end.disputed.isNotEmpty ? _arrowMap(end, current) :
         PidConnectionMap(drawing:widget.drawing,turns:widget.turns,current:current,parts:pins,strokes:path.strokes,
             arrows:const [],emphasized:end==null?const []:path.to(end),frame:frame,go:pick,name:describe);
-    final list=SingleChildScrollView(padding:const EdgeInsets.fromLTRB(16,16,16,20),
+    final list = active != null ? _pointActions(active) : SingleChildScrollView(padding:const EdgeInsets.fromLTRB(16,16,16,20),
         child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Text(title,style:Theme.of(context).textTheme.titleLarge),
       if (info.pipeFluidCode.isNotEmpty)
@@ -332,7 +494,42 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
         Text(tr('Zaznaczone odcinki · ${path.strokes.length}', 'Highlighted sections · ${path.strokes.length}'))
       else
         Text(tr('Odcinki rur · ${path.strokes.length}    Strzałki · $marks','Pipe sections · ${path.strokes.length}    Arrows · $marks')),
-      if (!conflict && widget.saveArrow != null)
+      if (unclear.length > 1)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: FilledButton.tonalIcon(
+            key: const ValueKey('photo-path-unknowns'),
+            onPressed: () => setState(() {
+              model = false;
+              previousUnknown = null;
+              reviewingManual = false;
+              reviewing = 0;
+            }),
+            icon: const Icon(Icons.find_in_page_outlined),
+            label: Text(tr('Nieczytelne strzałki · ${unclear.length}',
+                'Unreadable arrows · ${unclear.length}')),
+          ),
+        )
+      else if (unclear.length == 1)
+        OutlinedButton.icon(
+          key: const ValueKey('photo-path-unreadable-0'),
+          onPressed: () => _zoomArrow(unclear.single, -1),
+          icon: const Icon(Icons.help_outline),
+          label: Text(tr('Kierunek nieustalony · sprawdź', 'Direction unknown · check')),
+        ),
+      if (!conflict && widget.saveArrow != null && manual.length > 1)
+        TextButton.icon(
+          key: const ValueKey('photo-path-manuals'),
+          onPressed: () => setState(() {
+            model = false;
+            previousUnknown = null;
+            reviewingManual = true;
+            reviewing = 0;
+          }),
+          icon: const Icon(Icons.edit_outlined),
+          label: Text(tr('Wpisane kierunki · ${manual.length}', 'Recorded directions · ${manual.length}')),
+        )
+      else if (!conflict && widget.saveArrow != null)
         for (final (index, section) in manual.indexed)
           TextButton.icon(
             key: ValueKey('photo-path-manual-$index'),
@@ -340,13 +537,6 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
             icon: const Icon(Icons.edit_outlined),
             label: Text('${tr('Wpis użytkownika','User entry')} · ${section.info.flowMark!.direction(Offset.zero, _arrowDelta(section), pl)}'),
           ),
-      for (final (index, section) in unclear.indexed)
-        OutlinedButton.icon(
-          key: ValueKey('photo-path-unreadable-$index'),
-          onPressed: () => _zoomArrow(section, -1),
-          icon: const Icon(Icons.help_outline),
-          label: Text(tr('Kierunek nieustalony · sprawdź', 'Direction unknown · check')),
-        ),
       if(!verified)Padding(padding:const EdgeInsets.only(top:6),child:Text(
           tr('Przebieg odczytany ze zdjęcia. Porównaj zaznaczenie z linią na papierze.',
              'Path read from the photo. Check the highlight against the printed line.'))),
@@ -383,15 +573,23 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
       ],
       ]
     ]));
-    return Dialog.fullscreen(child:Scaffold(appBar: workshopAppBar(context,leading:const CloseButton(),
-      title:Text(tr('Przebieg rury','Pipe path')),actions:[
-        if (widget.allowModel) TextButton.icon(key:const ValueKey('photo-path-mode'),onPressed:()=>setState(()=>model=!model),
+    return PopScope(
+      canPop: active == null,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && reviewing != null) setState(() => reviewing = null);
+      },
+      child: Dialog.fullscreen(child:Scaffold(appBar: workshopAppBar(context,
+      leading: active == null ? const CloseButton() : BackButton(onPressed: () => setState(() => reviewing = null)),
+      title:Text(active == null ? tr('Przebieg rury','Pipe path') :
+          reviewingManual ? tr('Wpisane kierunki', 'Recorded directions') :
+          tr('Nieczytelne strzałki','Unreadable arrows')),actions:[
+        if (active == null && widget.allowModel) TextButton.icon(key:const ValueKey('photo-path-mode'),onPressed:()=>setState(()=>model=!model),
             icon:Icon(model?Icons.map_outlined:Icons.view_in_ar_outlined),label:Text(model?tr('Rysunek','Drawing'):'3D'))]),
       body:SafeArea(child:LayoutBuilder(builder:(ctx,box){
         if(box.maxWidth >= 720 && box.maxWidth > box.maxHeight || box.maxWidth>=550 && box.maxHeight<430){
           return Row(children:[Expanded(child:map),SizedBox(width:math.min(356,box.maxWidth*.42),child:list)]);
         }
         return Column(children:[SizedBox(height:math.min(box.maxWidth*.75,box.maxHeight*.48),child:map),Expanded(child:list)]);
-      }))));
+      })))));
   }
 }

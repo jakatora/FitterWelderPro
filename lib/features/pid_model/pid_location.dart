@@ -30,7 +30,8 @@ class PidPartLocation extends StatefulWidget {
 }
 
 class _PidPartLocationState extends State<PidPartLocation> {
-  bool contrast = false, initialFrameShown = false;
+  bool contrast = false;
+  Size? lastFit;
   final transform = TransformationController();
   @override
   void dispose() {
@@ -41,9 +42,13 @@ class _PidPartLocationState extends State<PidPartLocation> {
   @override
   Widget build(BuildContext context) {
     String tr(String pl, String en) => context.tr(pl: pl, en: en);
+    final screen = MediaQuery.sizeOf(context);
+    final side = widget.footer != null && screen.width >= 580 && screen.width > screen.height;
     return Dialog.fullscreen(
         child: Scaffold(
-            bottomNavigationBar: widget.footer,
+            bottomNavigationBar: side || widget.footer == null ? null : ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: screen.height * .43),
+                child: widget.footer),
             appBar: workshopAppBar(context,
                 leading: const CloseButton(),
                 title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -51,7 +56,8 @@ class _PidPartLocationState extends State<PidPartLocation> {
                   PidContrastButton(
                       enabled: contrast, toggle: () => setState(() => contrast = !contrast))
                 ]),
-            body: SafeArea(child: LayoutBuilder(builder: (ctx, bounds) {
+            body: SafeArea(child: Row(children: [
+              Expanded(child: LayoutBuilder(builder: (ctx, bounds) {
               final stack = bounds.maxWidth < 298 + 120 * (MediaQuery.textScalerOf(context).scale(14) / 14 - 1);
               final controls = math.min(bounds.maxHeight * .48, stack ? 116.0 : 68.0);
               final viewport = Size(bounds.maxWidth, math.max(1.0, bounds.maxHeight - controls));
@@ -79,9 +85,17 @@ class _PidPartLocationState extends State<PidPartLocation> {
                   ..scaleByDouble(scale, scale, scale, 1);
               }
 
-              if(widget.zoomOnOpen && !initialFrameShown && fit.width>0 && fit.height>0){
-                initialFrameShown=true;
-                WidgetsBinding.instance.addPostFrameCallback((_){ if(mounted) zoomToRegion(); });
+              // Feedback under the image can change its fitted size. A matrix
+              // in old pixels would move the selected point out of the viewer.
+              // Respect the user's explicit switch back to the full sheet.
+              if (widget.zoomOnOpen && fit != lastFit && fit.width > 0 && fit.height > 0) {
+                final refocus = lastFit == null || transform.value.getMaxScaleOnAxis() > 1.001;
+                lastFit = fit;
+                if (refocus) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted && lastFit == fit) zoomToRegion();
+                  });
+                }
               }
               return Column(children: [
                 Expanded(
@@ -126,7 +140,10 @@ class _PidPartLocationState extends State<PidPartLocation> {
                               : tr('Zbliż symbol', 'Zoom to symbol')))
                     ]))))
               ]);
-            }))));
+            })),
+              if (side)
+                SizedBox(width: math.min(380.0, screen.width * .45), child: widget.footer),
+            ]))));
   }
 }
 
