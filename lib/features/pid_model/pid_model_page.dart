@@ -1771,6 +1771,59 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
         save: save));
   }
 
+  Future<PidPipeFlowMark?> _choosePipeDirection(BuildContext ctx, PipeTrace part) async {
+    final image = drawing, sheet = project, owner = projectOwner, before = traces;
+    if (image == null || sheet == null || owner == null || !owner.isCurrent ||
+        sheet.origin == 'dexpi' || part.info.kind != PidKind.pipe ||
+        part.length <= 0 || !before.contains(part)) {
+      return null;
+    }
+    (Uint8List, int, Rect?)? photo;
+    try {
+      photo = await PidStore.photo(sheet.id, part, owner);
+    } catch (_) {
+      // The original sheet remains available without the optional close-up.
+    }
+    if (!mounted || !ctx.mounted || !widget.session.isCurrent || !owner.isCurrent ||
+        !identical(image, drawing) || !identical(before, traces) || sheet != project) {
+      return null;
+    }
+    return _showProjectDialog<PidPipeFlowMark>(
+        context: ctx,
+        builder: (_) => PidPipeDirectionView(
+            pipe: part, drawing: image, detail: photo, turns: turns,
+            crop: (r, w, h) => sourceCrop(r, width: w, height: h,
+                margin: 0, paddingTop: 0, alignment: Alignment.center),
+            suggest: () => readLocalPipeArrow(image, part, before)));
+  }
+
+  Future<PipeTrace?> _savePipeDirection(PipeTrace part, PidPipeFlowMark value,
+      List<PipeTrace> before, PidDrawing image) async {
+    final index = before.indexOf(part);
+    if (!mounted || index < 0 || !widget.session.isCurrent) return null;
+    final updated = PidInfo.read({...part.info.toJson(), 'flowMark': value.json()});
+    bool saved;
+    try {
+      saved = await _commitPhotoChange(part, updated, before, image: image);
+    } catch (_) {
+      saved = false;
+    }
+    if (!mounted || !widget.session.isCurrent) return null;
+    if (!saved) {
+      notify(tr('Nie zapisano kierunku. Otwórz ponownie aktualny arkusz.',
+          'Direction not saved. Reopen the current sheet.'));
+      return null;
+    }
+    return traces[index];
+  }
+
+  Future<void> _reviewDirection(PipeTrace part) async {
+    final before = traces, image = drawing;
+    if (busy || image == null) return;
+    final value = await _choosePipeDirection(context, part);
+    if (value != null) await _savePipeDirection(part, value, before, image);
+  }
+
   Future<PipeTrace?> verifyPipe(PipeTrace part) async {
     final photo = drawing, sheet = project, owner = projectOwner;
     if (photo == null || sheet == null || owner == null ||
@@ -2580,15 +2633,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                    'Flow on drawing · ${info.flowMark!.direction(Offset(part.x1,part.y1),Offset(part.x2,part.y2),false,turns:turns)}'):
                                 tr('Sprawdź kierunek przepływu','Check flow direction')),
                               onPressed:() async{
-                                final sheet=drawing!, active=project, owner=projectOwner;
-                                (Uint8List,int,Rect?)? photo;
-                                if(active!=null && owner!=null){
-                                  try{photo=await PidStore.photo(active.id,part,owner);}catch(_){}
-                                }
-                                if(!ctx.mounted || active!=project || owner?.isCurrent==false)return;
-                                final value=await _showProjectDialog<PidPipeFlowMark>(context:ctx,builder:(_)=>PidPipeDirectionView(
-                                  pipe:part,drawing:sheet,detail:photo,turns:turns,crop:(r,w,h)=>sourceCrop(r,width:w,height:h,margin:0,paddingTop:0,alignment:Alignment.center),
-                                  suggest:()=>readLocalPipeArrow(drawing!,part,traces)));
+                                final value = await _choosePipeDirection(ctx, part);
                                 if(value!=null && ctx.mounted){chosenFlow=value;Navigator.pop(ctx);}
                               }),
                         if (info.kind == PidKind.pipe)
@@ -2644,22 +2689,10 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
             ));
     if (!mounted) return;
     if(chosenFlow case final value?){
-      final index = directionSnapshot.indexOf(part);
-      if (index < 0 || directionImage == null || !widget.session.isCurrent) return;
-      final updated = PidInfo.read({...info.toJson(), 'flowMark': value.json()});
-      bool saved;
-      try {
-        saved = await _commitPhotoChange(part, updated, directionSnapshot, image: directionImage);
-      } catch (_) {
-        saved = false;
-      }
-      if (!mounted || !widget.session.isCurrent) return;
-      if (!saved) {
-        notify(tr('Nie zapisano kierunku. Otwórz ponownie aktualny arkusz.',
-            'Direction not saved. Reopen the current sheet.'));
-        return;
-      }
-      await inspectPart(traces[index],onRoute:onRoute,insideFlow:insideFlow);
+      if (directionImage == null) return;
+      final saved = await _savePipeDirection(part, value, directionSnapshot, directionImage);
+      if (saved == null || !mounted) return;
+      await inspectPart(saved, onRoute: onRoute, insideFlow: insideFlow);
       return;
     }
     if (similarChoice case final choice?) {
@@ -3412,6 +3445,8 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                       work:projectOwner == null || project == null ? null :
                                           PidWorkLog.forProject(project!, projectOwner!),
                                       onTrace:busy || project?.origin=='dexpi' ? null : tracePhotoPipe,
+                                      onDirection: busy || projectOwner == null || project == null ||
+                                          project?.origin == 'dexpi' ? null : _reviewDirection,
                                       onVerifyPipe: busy || projectOwner == null || project == null ||
                                           project?.origin == 'dexpi' ? null : verifyPipe,
                                       onNote:openDrawingNote,onUnknown:inspectUnmodeled),

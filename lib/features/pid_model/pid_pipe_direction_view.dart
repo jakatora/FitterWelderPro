@@ -33,7 +33,10 @@ class _PidPipeDirectionViewState extends State<PidPipeDirectionView> {
     final page=Rect.fromLTWH(0,0,widget.drawing.width.toDouble(),widget.drawing.height.toDouble());
     final symbol=mark?.evidence;
     if(symbol!=null && !symbol.isEmpty)return symbol.inflate(math.max(12,symbol.longestSide*.95)).intersect(page);
-    return Rect.fromPoints(a,b).inflate(math.max(8,math.min(30,pipe.length*.2))).intersect(page);
+    // A printed arrowhead can split a faint stroke into shorter detections.
+    // Include the ends for visual review without extending the stored line.
+    final axis = pipe.length > 0 ? (b - a) / pipe.length : Offset.zero;
+    return Rect.fromPoints(a - axis * 24, b + axis * 24).inflate(14).intersect(page);
   }
   String name(bool dir) {
     final s=PidPipeFlowMark(.5,dir,PidFlowSource.user).direction(a,b,context.language==AppLanguage.pl,turns:widget.turns);
@@ -52,6 +55,22 @@ class _PidPipeDirectionViewState extends State<PidPipeDirectionView> {
     final observed=mark;
     return Dialog.fullscreen(child:Scaffold(appBar: workshopAppBar(context,leading:const CloseButton(),
         title:Text(tr('Kierunek na odcinku','Direction on pipe'))),
+      bottomNavigationBar: SafeArea(top: false, child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 6, 18, 8),
+        child: Center(heightFactor: 1, child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 664),
+          child: SizedBox(width: double.infinity, child: FilledButton(
+            onPressed: !changed || busy ? null : () {
+              Navigator.pop(context, PidPipeFlowMark(
+                  observed?.fraction ?? .5, forward ?? true,
+                  forward == null ? PidFlowSource.unreadable : PidFlowSource.user,
+                  evidence: observed?.evidence));
+            },
+            child: Text(tr('Zapisz na odcinku', 'Save on this pipe'),
+                textAlign: TextAlign.center),
+          )),
+        )),
+      )),
       body:SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:700),
         child:ListView(padding:const EdgeInsets.fromLTRB(18,14,18,24),children:[
           Text(pipe.info.label(pl),style:Theme.of(context).textTheme.titleLarge),
@@ -64,7 +83,7 @@ class _PidPipeDirectionViewState extends State<PidPipeDirectionView> {
               ChoiceChip(label:Text(tr('Zdjęcie zbliżeniowe','Close-up photo')),selected:showDetail,onSelected:(_)=>setState(()=>showDetail=true)),
             ])),
           const SizedBox(height:10),
-          Center(child:ConstrainedBox(constraints:BoxConstraints(maxWidth:math.min(640,MediaQuery.sizeOf(context).height*.64)),
+          Center(child:ConstrainedBox(constraints:BoxConstraints(maxWidth:math.min(600,MediaQuery.sizeOf(context).height*.40)),
             child:AspectRatio(aspectRatio:4/3,child:ClipRRect(borderRadius:BorderRadius.circular(10),
               child:ColoredBox(color:colors.surfaceContainerHighest,child:showDetail && widget.detail!=null ?
                 PidSavedCloseUp(bytes:widget.detail!.$1,turns:widget.detail!.$2,focus:widget.detail!.$3) : RotatedBox(quarterTurns:widget.turns,child:LayoutBuilder(builder:(ctx,box){
@@ -73,6 +92,13 @@ class _PidPipeDirectionViewState extends State<PidPipeDirectionView> {
               }))))))),
           if(showDetail) Padding(padding:const EdgeInsets.only(top:8),
             child:Text(tr('Kierunek poniżej odnosi się do ułożenia rury na arkuszu.','The direction below follows the pipe as drawn on the sheet.'))),
+          const SizedBox(height:12),
+          Text(tr('Kierunek na schemacie','Direction on the drawing'),style:Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height:6),
+          Wrap(spacing:8,runSpacing:6,children:[for(final dir in [false,true]) ChoiceChip(
+            label:Text(name(dir)),selected:forward==dir,onSelected:busy?null:(_)=>setState((){forward=dir;changed=true;})),
+            ChoiceChip(label:Text(tr('Nieustalony','Unknown')),selected:changed && forward==null || !changed && observed?.source==PidFlowSource.unreadable,
+              onSelected:busy?null:(_)=>setState((){forward=null;changed=true;}))]),
           // Keep the fitted arrowhead on the source photo completely clear.
           if(forward case final bool selected)
             Padding(padding:const EdgeInsets.only(top:10),child:Row(children:[
@@ -92,25 +118,13 @@ class _PidPipeDirectionViewState extends State<PidPipeDirectionView> {
           Align(alignment:Alignment.centerLeft,child:TextButton.icon(icon:const Icon(Icons.my_location),
             label:Text(tr('Miejsce na całym arkuszu','Locate on full sheet')),onPressed:()=>showOwnerBoundDialog<void>(context:context,
                 builder:(_)=>PidPartLocation(drawing:widget.drawing,turns:widget.turns,region:observed?.evidence??Rect.fromPoints(a,b).inflate(2),title:pipe.info.label(pl))))),
-          if(observed?.source==PidFlowSource.drawing) Text(tr('Kierunek sprawdzono na oznaczeniu z rysunku.','Direction verified from the drawing mark.')),
-          if(observed?.source==PidFlowSource.suggestion) Text(tr('Odczyt ze zdjęcia sugeruje kierunek ${observed!.direction(a,b,true,turns:widget.turns)}. Sprawdź grot i wybierz kierunek.', 'The photo suggests flow ${observed.direction(a,b,false,turns:widget.turns)}. Check the arrowhead and choose a direction.')),
-          if(widget.suggest!=null && observed?.visible!=true && !looked)
+          if(!changed && observed?.source==PidFlowSource.drawing) Text(tr('Kierunek sprawdzono na oznaczeniu z rysunku.','Direction verified from the drawing mark.')),
+          if(!changed && observed?.source==PidFlowSource.suggestion) Text(tr('Odczyt ze zdjęcia sugeruje kierunek ${observed!.direction(a,b,true,turns:widget.turns)}. Sprawdź grot i wybierz kierunek.', 'The photo suggests flow ${observed.direction(a,b,false,turns:widget.turns)}. Check the arrowhead and choose a direction.')),
+          if(!changed && widget.suggest!=null && observed?.visible!=true && !looked)
             Align(alignment:Alignment.centerLeft,child:TextButton.icon(
               onPressed:busy?null:find,icon:const Icon(Icons.document_scanner_outlined),
               label:Text(busy?tr('Sprawdzanie zdjęcia…','Checking photo…'):tr('Znajdź strzałkę na rurze','Find an arrow on the pipe')))),
-          if(looked && mark?.source!=PidFlowSource.suggestion)Text(tr('Nie znaleziono wyraźnego grotu na tym odcinku.','No clear arrowhead was found on this pipe.')),
-          const SizedBox(height:12),
-          Text(tr('Kierunek widoczny na schemacie','Direction visible on the drawing'),style:Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height:6),
-          Wrap(spacing:8,runSpacing:6,children:[for(final dir in [false,true]) ChoiceChip(
-            label:Text(name(dir)),selected:forward==dir,onSelected:busy?null:(_)=>setState((){forward=dir;changed=true;})),
-            ChoiceChip(label:Text(tr('Nieustalony','Unknown')),selected:changed && forward==null || !changed && observed?.source==PidFlowSource.unreadable,
-              onSelected:busy?null:(_)=>setState((){forward=null;changed=true;}))]),
-          const SizedBox(height:12),
-          Align(alignment:Alignment.centerLeft,child:FilledButton(onPressed:!changed||busy?null:(){
-            Navigator.pop(context,PidPipeFlowMark(observed?.fraction??.5,forward??true,forward==null?PidFlowSource.unreadable:PidFlowSource.user,
-              evidence:observed?.evidence));
-          },child:Text(tr('Zapisz na odcinku','Save on this pipe'))))
+          if(!changed && looked && mark?.source!=PidFlowSource.suggestion)Text(tr('Nie znaleziono wyraźnego grotu na tym odcinku.','No clear arrowhead was found on this pipe.')),
         ]))))));
   }
 }

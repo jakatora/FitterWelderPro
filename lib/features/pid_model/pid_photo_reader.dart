@@ -146,6 +146,7 @@ class PidPhotoReader extends StatefulWidget {
       required this.onPart,
       this.onTrace,
       this.onVerifyPipe,
+      this.onDirection,
       this.revealOnOpen = false,
       this.turns = 0,
       this.onTurnLeft,
@@ -161,6 +162,7 @@ class PidPhotoReader extends StatefulWidget {
   final List<PipeTrace> parts;
   final ValueChanged<PipeTrace> onPart;
   final ValueChanged<PipeTrace>? onTrace;
+  final ValueChanged<PipeTrace>? onDirection;
   final Future<PipeTrace?> Function(PipeTrace)? onVerifyPipe;
   final PidWorkLog? work;
   final bool revealOnOpen;
@@ -1137,7 +1139,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                           Text('${tr('Kod medium', 'Fluid code')} · ${p.info.pipeFluidCode} (${p.info.fluidSource(pl)})'),
                         if (flow?.source == PidFlowSource.unreadable)
                           Text(tr('Strzałka nieczytelna. Kierunek nieustalony.', 'Unreadable arrow. Direction unknown.'))
-                        else if (p.info.kind == PidKind.pipe && flow?.visible != true)
+                        else if (p.info.kind == PidKind.pipe && flow?.visible != true && widget.onDirection == null)
                           Text(tr('Kierunek przepływu do sprawdzenia na schemacie.',
                               'Check the flow direction on the drawing.')),
                       ],
@@ -1158,6 +1160,16 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                               flow.direction(Offset(p.x1, p.y1), Offset(p.x2, p.y2), pl, turns: widget.turns),
                               if (flow.source == PidFlowSource.user) tr('wpis użytkownika', 'user entry'),
                             ].join(' · ')),
+                      if (p != null && p.info.kind == PidKind.pipe &&
+                          p.length > 0 && widget.onDirection != null)
+                        OutlinedButton.icon(
+                          key: const ValueKey('pid-reader-direction'),
+                          icon: const Icon(Icons.compare_arrows),
+                          label: Text(flow?.visible == true
+                              ? tr('Zmień kierunek', 'Edit direction')
+                              : tr('Sprawdź kierunek', 'Check direction')),
+                          onPressed: () => widget.onDirection!(p),
+                        ),
                       if (p != null && widget.onTrace != null &&
                           p.info.kind == PidKind.pipe && p.length > 0)
                         FilledButton.tonalIcon(
