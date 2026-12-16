@@ -3401,7 +3401,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                       turns: turns, onTurnLeft: _turnLeft, turnEnabled: !busy && !_turning,
                                       onReadLabels: project?.canReadLabels == true ? _readLabels : null,
                                       readingLabels: _readingLabels, labelHint: _labelHint,
-                                      revealOnOpen: pendingArrows == 0 && (project?.retainedArrows ?? 0) == 0 && error.isEmpty,
+                                      revealOnOpen: activeCode == null && pendingArrows == 0 && (project?.retainedArrows ?? 0) == 0 && error.isEmpty,
                                       work:projectOwner == null || project == null ? null :
                                           PidWorkLog.forProject(project!, projectOwner!),
                                       onTrace:busy || project?.origin=='dexpi' ? null : tracePhotoPipe,

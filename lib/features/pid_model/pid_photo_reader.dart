@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import '../../i18n/app_language.dart';
 import '../../widgets/local_record_scope.dart';
 import '../../widgets/account_session_popup.dart';
@@ -140,6 +141,8 @@ class PidPhotoReader extends StatefulWidget {
 class _PidPhotoReaderState extends State<PidPhotoReader> {
   final transform = TransformationController();
   final viewerKey = GlobalKey();
+  final _toolbarKey = GlobalKey();
+  final _pagerKey = GlobalKey();
   Size? _lastViewSize;
   List<GuideEntry> guide = [];
   late final Future<List<GuideEntry>> _guideLoad;
@@ -220,6 +223,9 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
       unknown=null;
       hover=null;
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && pinned == mark) _revealDrawing();
+    });
   }
 
   @override
@@ -233,15 +239,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
       // the fitter's own scroll or skip a direction warning.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !widget.revealOnOpen || selection != null || pinned != null) return;
-        final viewer = viewerKey.currentContext;
-        if (viewer == null) return;
-        final position = Scrollable.maybeOf(viewer)?.position;
-        if (position == null || !position.hasPixels || position.pixels != 0 ||
-            position.isScrollingNotifier.value) {
-          return;
-        }
-        Scrollable.ensureVisible(viewer,
-            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+        _revealDrawing(initial: true);
       });
     });
     _guideLoad = GuideEntry.load().onError((Object error, StackTrace stack) => <GuideEntry>[]);
@@ -345,6 +343,49 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
       hover = null;
       unknown = null;
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && selection == result) _revealDrawing();
+    });
+  }
+
+  // The pager, work counter and zoom controls can each add a line. Measure
+  // after layout and align to a complete row, even with large system fonts.
+  void _revealDrawing({bool initial = false, bool onlyIfVisible = false}) {
+    final viewer = viewerKey.currentContext;
+    if (viewer == null) return;
+    final position = Scrollable.maybeOf(viewer)?.position;
+    if (position == null || !position.hasContentDimensions ||
+        !position.hasPixels || position.axisDirection != AxisDirection.down ||
+        position.isScrollingNotifier.value ||
+        (initial && position.pixels != position.minScrollExtent)) {
+      return;
+    }
+    final box = viewer.findRenderObject() as RenderBox?;
+    final toolbar = _toolbarKey.currentContext?.findRenderObject();
+    if (box == null || !box.hasSize || toolbar == null) return;
+    final viewport = RenderAbstractViewport.maybeOf(box);
+    if (viewport == null) return;
+    double top(RenderObject item) => viewport.getOffsetToReveal(item, 0).offset;
+    final start = top(box);
+    final end = start + box.size.height;
+    final height = position.viewportDimension;
+    if (onlyIfVisible &&
+        (start >= position.pixels + height || end <= position.pixels)) {
+      return;
+    }
+
+    final overflow = end - height;
+    final actions = top(toolbar);
+    final pager = _pagerKey.currentContext?.findRenderObject();
+    // A small overrun on opening is preferable to hiding the sheet title.
+    if (initial && overflow <= box.size.height * .2) return;
+    final target = overflow <= position.minScrollExtent
+        ? position.minScrollExtent
+        : initial || overflow <= actions
+            ? actions
+            : pager == null ? start : top(pager);
+    final offset = target.clamp(position.minScrollExtent, position.maxScrollExtent);
+    if ((offset - position.pixels).abs() > .5) position.jumpTo(offset.toDouble());
   }
 
   void frameRegion(Rect region, {double minimumZoom = 1, double marginFactor = 2.5}) {
@@ -389,16 +430,8 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
           identical(matrix, transform.value) &&
           identical(drawing, widget.drawing)) {
         _centerView(size, target, zoom);
-        // Keep the result arrows above the drawing in reach on a short
-        // landscape screen. Leave other sections alone when scrolled away.
-        final viewer = viewerKey.currentContext;
-        if (viewer != null && selection != null && size.aspectRatio > 2) {
-          final box = viewer.findRenderObject() as RenderBox?;
-          final top = box?.localToGlobal(Offset.zero).dy;
-          if (top != null && top < MediaQuery.sizeOf(context).height &&
-              top + size.height > kToolbarHeight) {
-            Scrollable.ensureVisible(viewer, alignment: 1);
-          }
+        if (selection != null || pinned != null) {
+          _revealDrawing(onlyIfVisible: true);
         }
       }
     });
@@ -557,7 +590,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
         final compactActions = widget.onTurnLeft != null &&
             constraints.maxWidth < 14 * MediaQuery.textScalerOf(context).scale(14) + 82;
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Wrap(spacing: 8, children: [
+          Wrap(key: _toolbarKey, spacing: 8, children: [
             if (widget.notes.any((n) => n.text.trim().isNotEmpty) ||
                 widget.parts.any((p) => _searchablePart(p.info)))
               TextButton.icon(
@@ -609,9 +642,12 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
             Padding(padding: const EdgeInsets.only(bottom: 8), child: Semantics(
                 liveRegion: true, child: Text(hint, style: Theme.of(context).textTheme.bodyMedium))),
           if (results != null && results.query.trim().isNotEmpty && results.hits.length > 1)
-            _PhotoPager(results,
-                onShow: showResult,
-                onClose: () => setState(() => selection = null)),
+            KeyedSubtree(
+              key: _pagerKey,
+              child: _PhotoPager(results,
+                  onShow: showResult,
+                  onClose: () => setState(() => selection = null)),
+            ),
           SizedBox.fromSize(
             key: viewerKey,
             size: size,
@@ -692,8 +728,14 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                           final diameter = p != null && _isLine(p) && n == null
                               ? _searchableDn(p.info)
                               : '';
+                          // Leave nearby nozzle numbers clear on a short sheet.
+                          // The full definition is also in the card below.
+                          final compactTag = results != null && n != null &&
+                              entry != null && title != null &&
+                              title.isNotEmpty && compactActions;
                           final line = diameter.isNotEmpty
                               ? '$title · DN $diameter'
+                              : compactTag ? title
                               : title == null || title == summary
                               ? summary
                               : entry != null && (!showGuideTitle ||
