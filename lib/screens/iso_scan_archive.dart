@@ -7,17 +7,37 @@ import '../widgets/workshop_app_bar.dart';
 import '../widgets/workspace_body.dart';
 
 class StoredIsoReading {
-  StoredIsoReading(this.record) {
+  StoredIsoReading(this.record,
+      {Map<String, String> identification = const {}, this.invalidReview = false}) {
     final result = record.envelope?['result'];
     final header = result is Map ? result['titleBlock'] : null;
-    titleBlock =
-        AiTitleBlock.fromJson(header is Map<String, dynamic> ? header : null);
+    final data = <String, dynamic>{
+      if (header is Map<String, dynamic>) ...header,
+    };
+    final original = AiTitleBlock.fromJson(data);
+    // An explicitly cleared field must not fall back to the OCR value.
+    const keys = {'line': 'lineNumber', 'iso': 'drawingNumber',
+        'revision': 'revision', 'spec': 'pipeClass'};
+    for (final entry in keys.entries) {
+      if (identification.containsKey(entry.key)) {
+        data[entry.value] = identification[entry.key]!.trim();
+      }
+    }
+    titleBlock = AiTitleBlock.fromJson(data);
+    revisionCleared = original.revision != null && titleBlock.revision == null;
+    corrected = titleBlock.lineNumber != original.lineNumber ||
+        titleBlock.drawingNumber != original.drawingNumber ||
+        titleBlock.revision != original.revision ||
+        titleBlock.pipeClass != original.pipeClass;
+    // The usual automatic name follows the line. Preserve user aliases.
+    archiveName = record.name == original.lineNumber
+        ? titleBlock.lineNumber : record.name;
     final d = DateTime.fromMillisecondsSinceEpoch(record.createdAt);
     String two(int v) => v.toString().padLeft(2, '0');
     date =
         '${d.year}-${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}';
     final fields = [
-      record.name,
+      archiveName,
       titleBlock.lineNumber,
       titleBlock.drawingNumber,
       titleBlock.revision,
@@ -29,12 +49,27 @@ class StoredIsoReading {
   }
 
   final IsoScanRecord record;
-  late final AiTitleBlock titleBlock;
+  late final String? archiveName;
+  final bool invalidReview;
+  late final bool corrected;
+  late final bool revisionCleared;
   late final String date;
   late final String search;
+  late final AiTitleBlock titleBlock;
 
-  String title(BuildContext context) => (record.name ?? '').trim().isNotEmpty
-      ? record.name!.trim()
+  String? notice(BuildContext context) {
+    if (invalidReview) {
+      return context.tr(pl: 'Oryginał • błąd odczytu poprawek',
+          en: 'Original • edits could not be read');
+    }
+    if (revisionCleared) {
+      return context.tr(pl: 'Po korekcie • brak rewizji', en: 'Edited • no revision');
+    }
+    return corrected ? context.tr(pl: 'Po korekcie', en: 'Edited') : null;
+  }
+
+  String title(BuildContext context) => (archiveName ?? '').trim().isNotEmpty
+      ? archiveName!.trim()
       : titleBlock.lineNumber ??
           titleBlock.drawingNumber ??
           context.tr(pl: 'Skan bez nazwy', en: 'Unnamed scan');
@@ -62,7 +97,7 @@ class StoredIsoReading {
     ].join(' · ');
   }
 
-  String details(BuildContext context) => [drawing(context), edition(context)]
+  String details(BuildContext context) => [drawing(context), edition(context), notice(context) ?? '']
       .where((part) => part.isNotEmpty)
       .join(' · ');
 }
@@ -111,7 +146,8 @@ class _IsoScanArchiveState extends State<IsoScanArchive> {
       final sheet = foldSearchText(r.titleBlock.sheet ?? '');
       final sheetNumber =
           foldSearchText((r.titleBlock.sheet ?? '').split('/').first);
-      return words.every(r.search.contains) &&
+      return (!r.invalidReview || revisions.isEmpty) &&
+          words.every(r.search.contains) &&
           revisions.every((v) => revision == v) &&
           sheets.every((v) => sheet == v || sheetNumber == v);
     }).toList();
@@ -181,6 +217,10 @@ class _IsoScanArchiveState extends State<IsoScanArchive> {
                                 style: theme.textTheme.bodyMedium?.copyWith(
                                     color: theme.colorScheme.primary,
                                     fontWeight: FontWeight.w700)),
+                          if (r.notice(context) case final note?)
+                            Text(note, style: theme.textTheme.bodySmall?.copyWith(
+                                color: r.invalidReview ? theme.colorScheme.error
+                                    : theme.colorScheme.onSurfaceVariant)),
                           Text(r.date, style: theme.textTheme.bodySmall),
                         ],
                       ),

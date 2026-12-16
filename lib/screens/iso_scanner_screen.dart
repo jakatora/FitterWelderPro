@@ -22,6 +22,7 @@ import '../database/iso_scan_dao.dart';
 import '../i18n/app_language.dart';
 import '../services/heat_photo_storage.dart';
 import '../services/iso_scanner_ai.dart';
+import '../services/scan_outputs.dart' show scanWithSegmentIds;
 import '../theme/app_theme.dart' show kTextMut;
 import '../utils/haptic.dart';
 import '../utils/decimal_input_text.dart';
@@ -229,11 +230,46 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     }
   }
 
-  Future<bool> _loadSavedScans() async {
+  int _loadVersion = 0;
+
+  StoredIsoReading _archiveEntry(IsoScanRecord row, ScanCutDraft? draft) {
     try {
-      final list = await _scans.listRecent();
-      if (!mounted || !widget.session.isCurrent) return false;
-      setState(() => _savedScans = list.map(StoredIsoReading.new).toList());
+      final inputs = draft?.inputs;
+      if (inputs == null) return StoredIsoReading(row);
+      final original = scanWithSegmentIds(AiScanResult.fromEnvelope(row.envelope!));
+      final edits = ScanReviewScreen.decodeDraft(inputs, original);
+      return StoredIsoReading(row, identification: edits.identification);
+    } catch (_) {
+      return StoredIsoReading(row, invalidReview: true);
+    }
+  }
+
+  StoredIsoReading? _readingFor(IsoScanRecord? row) {
+    if (row == null) return null;
+    return _savedScans.where((r) => r.record.id == row.id &&
+        r.record.createdAt == row.createdAt &&
+        r.record.envelopeJson == row.envelopeJson).firstOrNull;
+  }
+
+  Future<bool> _loadSavedScans() async {
+    final version = ++_loadVersion;
+    try {
+      final list = await _scans.listWithReviews();
+      if (!mounted || !widget.session.isCurrent || version != _loadVersion) return false;
+      setState(() {
+        _savedScans = [for (final (row, draft) in list) _archiveEntry(row, draft)];
+        final stored = _stored;
+        if (stored != null && !_nameDirty) {
+          final reading = _readingFor(stored.row);
+          if (reading != null && stored.row.name == _lastScan?.titleBlock.lineNumber) {
+            final name = _lineName(reading.archiveName);
+            if (name != stored.name) {
+              _projectName.text = name;
+              _stored = (row: stored.row, name: name);
+            }
+          }
+        }
+      });
       return true;
     } catch (e) {
       // No stored readings to offer is not a reason to fail the screen.
@@ -364,8 +400,10 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
       if (_pageScroll.hasClients) _pageScroll.jumpTo(0);
       _imagePath = preview != null ? photo : null;
       _aiStatus = null;
-      final storedName = (r.name ?? '').trim();
-      _projectName.text = _lineName(storedName.isEmpty ? scan.titleBlock.lineNumber : storedName);
+      final reading = _readingFor(r) ?? StoredIsoReading(r);
+      final storedName = (reading.archiveName ?? '').trim();
+      _projectName.text = _lineName(storedName.isEmpty
+          ? reading.titleBlock.lineNumber : storedName);
       _stored = (row: r, name: _projectName.text.trim());
       _viewer.value = Matrix4.identity();
     });
@@ -375,7 +413,8 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     final record = _stored;
     if (record == null || _renaming || _restoring || !widget.session.isCurrent) return;
     final typed = _projectName.text.trim();
-    final name = typed.isEmpty ? _lineName(_lastScan?.titleBlock.lineNumber) : typed;
+    final header = _readingFor(record.row)?.titleBlock ?? _lastScan?.titleBlock;
+    final name = typed.isEmpty ? _lineName(header?.lineNumber) : typed;
     setState(() => _renaming = true);
     try {
       final saved = await _scans.rename(record.row.id, name, expected: record.row);
@@ -464,14 +503,23 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
       await precacheImage(photo.preview, context, onError: (_, __) => failed = true);
       if (failed) throw const FormatException();
       if (!mounted || !current()) return;
+      final review = await _scans.readCuts(stored.row.projectRef);
+      if (!mounted || !current()) return;
+      final reading = _archiveEntry(stored.row, review);
+      if (reading.invalidReview) {
+        _toast(_tr('Sprawdź uszkodzone poprawki przed dodaniem zdjęcia.',
+            'Review the damaged edits before adding a photo.'));
+        return;
+      }
       final approved = await Navigator.of(context).push(ownerBoundPageRoute<bool>(
-        builder: (_) => ConfirmIsoPhoto(photo: photo, header: scan.titleBlock, name: stored.name),
+        builder: (_) => ConfirmIsoPhoto(photo: photo, header: reading.titleBlock,
+            name: reading.archiveName ?? ''),
       ));
       if (approved != true || !current()) return;
       saving = true;
       final copy = pending = await photo.saveCopy();
       if (!current()) return;
-      if (!await _scans.restorePhoto(stored.row, copy)) {
+      if (!await _scans.restorePhoto(stored.row, copy, review: review)) {
         if (current()) {
           _toast(_tr('Odczyt zmienił się. Otwórz archiwum ponownie.',
               'Reading changed. Reopen the archive.'));
@@ -1148,12 +1196,12 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
 
   /// Hands the scan to the review screen — the only place a dimension of
   /// the drawing becomes a cut length (one engine: take-outs, gap, blocks).
-  void _openScanReview() {
+  Future<void> _openScanReview() async {
     final scan = _lastScan;
     if (scan == null) return;
     Haptic.tap();
     final name = _projectName.text.trim();
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       ownerBoundPageRoute(
         builder: (_) => ScanReviewScreen(
           scan: scan,
@@ -1164,6 +1212,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
         ),
       ),
     );
+    if (mounted && widget.session.isCurrent) await _loadSavedScans();
   }
 
   @override
@@ -1576,9 +1625,9 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                       if (_lastScan == null && !_aiBusy) _scanPrivacyNote(),
 
                       // ── Title block strip from AI (line number, class, material…) ──
-                      if (_lastScan != null &&
-                          _lastScan!.titleBlock.hasAnything)
-                        _TitleBlockStrip(scan: _lastScan!, tr: _tr),
+                      if (_lastScan != null)
+                        _TitleBlockStrip(scan: _lastScan!, tr: _tr,
+                            reading: _readingFor(_stored?.row)),
 
                       // ── Project name ───────────────────────────────────────────────
                       Container(
@@ -1762,11 +1811,13 @@ class _ImageViewer extends StatelessWidget {
 class _TitleBlockStrip extends StatelessWidget {
   final AiScanResult scan;
   final String Function(String, String) tr;
-  const _TitleBlockStrip({required this.scan, required this.tr});
+  final StoredIsoReading? reading;
+  const _TitleBlockStrip({required this.scan, required this.tr, this.reading});
 
   @override
   Widget build(BuildContext context) {
-    final tb = scan.titleBlock;
+    final tb = reading?.titleBlock ?? scan.titleBlock;
+    final notice = reading?.notice(context);
     final chips = <(String, String)>[
       if (tb.drawingNumber != null) (tr('Rysunek', 'Drawing'), tb.drawingNumber!),
       if (tb.revision != null) (tr('Rewizja', 'Revision'), tb.revision!),
@@ -1784,7 +1835,7 @@ class _TitleBlockStrip extends StatelessWidget {
       if (tb.insulationThickness != null)
         (tr('Izol.', 'Insul.'), tb.insulationThickness!),
     ];
-    if (chips.isEmpty) return const SizedBox.shrink();
+    if (chips.isEmpty && notice == null) return const SizedBox.shrink();
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
@@ -1796,6 +1847,13 @@ class _TitleBlockStrip extends StatelessWidget {
         spacing: 6,
         runSpacing: 4,
         children: [
+          if (notice != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Text(notice, style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: reading!.invalidReview ? Theme.of(context).colorScheme.error
+                      : Theme.of(context).colorScheme.onSurfaceVariant)),
+            ),
           for (final entry in chips)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),

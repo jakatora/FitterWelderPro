@@ -91,6 +91,11 @@ const double _kDefaultSawKerfMm = 1.5;
 const String _kDefaultGapText = '0';
 
 class ScanReviewScreen extends StatelessWidget {
+  static ScanCutEdits decodeDraft(String encoded, AiScanResult original) =>
+      ScanCutEdits.decode(encoded, original,
+        validFitting: (type, valve) => _kScanTypeChoices.any((c) =>
+            c.type == type && c.valveType == valve));
+
   /// The finished AI reading of the drawing.
   final AiScanResult scan;
 
@@ -360,9 +365,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   );
 
   void _restoreInputs(String encoded) {
-    final edits = ScanCutEdits.decode(encoded, _original,
-        validFitting: (type, valve) => _kScanTypeChoices.any((c) =>
-            c.type == type && c.valveType == valve));
+    final edits = ScanReviewScreen.decodeDraft(encoded, _original);
     for (final e in _identification.entries) {
       e.value.text = edits.identification[e.key] ?? _initialIdentification[e.key]!;
     }

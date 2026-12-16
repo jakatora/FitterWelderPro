@@ -327,7 +327,20 @@ class IsoScanDao {
   }
 
   /// Newest first.
-  Future<List<IsoScanRecord>> listRecent({int limit = keep}) async {
+  Future<List<IsoScanRecord>> listRecent({int limit = keep}) =>
+      _recent(limit, (row, _) => IsoScanRecord.fromRow(row));
+
+  /// Keep the original reading and its current review in the same snapshot.
+  Future<List<(IsoScanRecord, ScanCutDraft?)>> listWithReviews() =>
+      _recent(keep, (row, owner) {
+        final record = IsoScanRecord.fromRow(row);
+        final data = row['cut_review'];
+        return (record, data == null ? null : ScanCutDraft._(
+            record.projectRef, owner.key, data is String ? data : ''));
+      });
+
+  Future<List<T>> _recent<T>(int limit,
+      T Function(Map<String, Object?>, LocalRecordOwner) convert) async {
     final (owner, db) = await _owned.ownerAndDb();
     final rows = await db.query(table,
         where: _owned.where(),
@@ -335,7 +348,7 @@ class IsoScanDao {
         orderBy: 'created_at DESC, id DESC',
         limit: limit);
     owner.requireCurrent();
-    return rows.map(IsoScanRecord.fromRow).toList();
+    return rows.map((row) => convert(row, owner)).toList();
   }
 
   /// Read the sheet and its project journals from a single owner-scoped
@@ -412,10 +425,19 @@ class IsoScanDao {
 
   /// Bind only to the exact reading and photo that the fitter reviewed.
   /// A later restore, import or deletion wins over an open confirmation page.
-  Future<bool> restorePhoto(IsoScanRecord expected, String path) async {
+  Future<bool> restorePhoto(IsoScanRecord expected, String path,
+      {ScanCutDraft? review}) async {
     final (owner, db) = await _owned.ownerAndDb();
     final saved = await db.transaction((txn) async {
       owner.requireCurrent();
+      if (review != null) {
+        if (review.ref != expected.projectRef) return false;
+        try {
+          await review.check(txn, owner);
+        } on ScanCutsChanged {
+          return false;
+        }
+      }
       final previous = expected.imagePath;
       final photoCheck = previous == null ? 'image_path IS NULL' : 'image_path = ?';
       final changed = await txn.update(table, {'image_path': path},
