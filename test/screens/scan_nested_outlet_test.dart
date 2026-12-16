@@ -127,6 +127,33 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
   for (final swap in [false, true]) {
     test(
+        'a merged header keeps its branches in the original network, swap=$swap',
+        () {
+      for (final detach in [false, true]) {
+        final plan =
+            planFromScan(nested(swap: swap, detach: detach), fitter: input);
+        final segments = {for (final s in plan.segments) s.sourceId: s};
+        final outer = segments['A+B']!;
+        final inner = segments['P+Q']!;
+        final outlet = segments['R']!;
+        expect(plan.runCount, detach ? 2 : 1);
+        expect(inner.runIndex == outer.runIndex, !detach);
+        expect(inner.runIndex, outlet.runIndex);
+        expect(inner.isBranch, !detach);
+        expect(outlet.isBranch, isTrue);
+        expect(outer.isBranch, isFalse);
+        expect(plan.segments.where((s) => s.startsNewRun),
+            hasLength(detach ? 1 : 0));
+        final warnings = plan.warnings
+            .where((w) => w.code == ScanIssueCode.routeNotContinuous);
+        expect(warnings, hasLength(detach ? 1 : 0));
+        if (detach) {
+          expect(warnings.single.pl, contains('ciągi rur (2)'));
+          expect(warnings.single.en, contains('2 separate pipe runs'));
+        }
+      }
+    });
+    test(
         'nested branches retain their real ends and independent diameters, reverse=$swap',
         () {
       final scan = nested(swap: swap);

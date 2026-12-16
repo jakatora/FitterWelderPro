@@ -27,6 +27,7 @@ import '../utils/decimal_input_text.dart';
 import '../utils/decimal_parse.dart';
 import '../widgets/premium_gate.dart';
 import '../widgets/scan_consent_gate.dart';
+import '../widgets/scan_photo_comparison.dart' show scanDrawingImage;
 import 'scan_review_screen.dart';
 import 'iso_scan_archive.dart';
 
@@ -1569,8 +1570,7 @@ class _ImageViewer extends StatelessWidget {
             maxScale: 8.0,
             child: Center(
               child: Image(
-                image: ResizeImage(FileImage(File(path)), width: 2048,
-                    height: 2048, policy: ResizeImagePolicy.fit),
+                image: scanDrawingImage(File(path)),
                 fit: BoxFit.contain,
                 semanticLabel: tr('Zdjęcie izometryku', 'Isometric drawing photo'),
                 errorBuilder: (context, error, stack) => SingleChildScrollView(

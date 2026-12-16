@@ -242,7 +242,7 @@ void main() {
     await _pumpScreen(tester, ScanReviewScreen(scan: scan));
 
     // The drawing-wide doubt is quoted verbatim…
-    expect(find.textContaining('AI nie jest pewna'), findsOneWidget);
+    expect(find.textContaining('Sprawdź na rysunku ('), findsOneWidget);
     expect(find.textContaining('częściowo zasłonięty'), findsOneWidget);
     // …and the doubt about the number is listed at the top AND next to it.
     expect(find.textContaining('Niepewny odczyt wymiaru 1500'),

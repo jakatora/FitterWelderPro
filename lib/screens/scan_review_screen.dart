@@ -2236,8 +2236,9 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
                       child: InteractiveViewer(
                         minScale: 1,
                         maxScale: 8,
-                        child: Image.file(file,
-                            fit: BoxFit.contain, cacheWidth: 2048,
+                        child: Image(
+                            image: scanDrawingImage(file),
+                            fit: BoxFit.contain,
                             errorBuilder: (_, error, stack) => Center(
                               child: Text(_tr('Nie udało się otworzyć zdjęcia.',
                                   'Could not open the photo.')),
@@ -2415,8 +2416,8 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     return _issueCard(
       color: _ReviewInk(context).amber,
       icon: Icons.warning_amber_rounded,
-      title: _tr('AI nie jest pewna (${warnings.length}) — sprawdź na rysunku',
-          'AI is unsure (${warnings.length}) — check against the drawing'),
+      title: _tr('Sprawdź na rysunku (${warnings.length})',
+          'Check against the drawing (${warnings.length})'),
       lines: warnings,
       textColor: _ReviewInk(context).amber,
     );

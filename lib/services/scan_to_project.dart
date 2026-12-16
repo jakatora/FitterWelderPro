@@ -1217,7 +1217,8 @@ ScanPlan planFromScan(
   }
 
   // ── Graph ────────────────────────────────────────────────────────────
-  final originals = {for (final part in pipeSegments) part.id: part};
+  final sourcePipes = pipeSegments;
+  final originals = {for (final part in sourcePipes) part.id: part};
   final merge = mergeOletHeaders(pipeSegments, components);
   pipeSegments = merge.segments;
   final assembly = assemblyLinks(components.values);
@@ -1242,6 +1243,23 @@ ScanPlan planFromScan(
   }
 
   final route = orderRouteGraph(pipeSegments, assembly: assembly, roles: roles);
+
+  // The cut graph has no joint in the middle of a continuous header. Use
+  // the original drawing for connectivity only, never for end deductions,
+  // dimensions, cut ordering or size propagation across an outlet.
+  final network = merge.parts.isNotEmpty && originals.length == sourcePipes.length
+      ? orderRouteGraph(sourcePipes, assembly: assembly)
+      : route;
+  final sourceRuns = <String, int>{
+    if (!identical(network, route))
+      for (final entry in network.runOf.entries)
+        sourcePipes[entry.key].id: entry.value,
+  };
+  int runOf(int index) {
+    final id = pipeSegments[index].id;
+    // All parts of a merge met at the same fitting or chain of fittings.
+    return sourceRuns[merge.parts[id]?.first ?? id] ?? route.runOf[index]!;
+  }
 
   // Segment ids whose cut is blocked by the shape of the graph, with why.
   final graphBlocks = <String, ScanIssue>{};
@@ -1296,14 +1314,14 @@ ScanPlan planFromScan(
               ));
     }
   });
-  if (route.runCount > 1) {
+  if (network.runCount > 1) {
     warnings.add(ScanIssue(
       code: ScanIssueCode.routeNotContinuous,
       blocking: false,
-      pl: 'Trasa rozpada się na ${route.runCount} niepołączonych ciągów — '
-          'kolejność segmentów sprawdź na rysunku.',
-      en: 'The route falls into ${route.runCount} disconnected runs — verify '
-          'the segment order against the drawing.',
+      pl: 'Oddzielne ciągi rur (${network.runCount}). '
+          'Sprawdź połączenia i kolejność odcinków na rysunku.',
+      en: 'Found ${network.runCount} separate pipe runs. '
+          'Check connections and segment order on the drawing.',
     ));
   }
 
@@ -1764,9 +1782,9 @@ ScanPlan planFromScan(
       proposedStops: proposed,
       confidence: seg.confidence,
       startsNewRun: position > 0 &&
-          route.runOf[index] != route.runOf[route.order[position - 1]],
-      isBranch: route.branchNodes.contains(seg.fromId) ||
-          route.branchNodes.contains(seg.toId),
+          runOf(index) != runOf(route.order[position - 1]),
+      isBranch: network.branchNodes.contains(seg.fromId) ||
+          network.branchNodes.contains(seg.toId),
       gapMm: gap,
       dn: dn,
       diameterMm: geo.od,
@@ -1776,7 +1794,7 @@ ScanPlan planFromScan(
       partIds: merge.parts[segmentId],
       isoNote: isoNote,
       refSource: refSource,
-      runIndex: route.runOf[index] ?? 0,
+      runIndex: runOf(index),
     );
 
     if (stops != null) {
@@ -1852,7 +1870,7 @@ ScanPlan planFromScan(
     gaps: gaps,
     warnings: warnings,
     auxiliarySegmentCount: auxiliary.length,
-    runCount: route.runCount,
+    runCount: network.runCount,
   );
 }
 

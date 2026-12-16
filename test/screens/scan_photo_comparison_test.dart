@@ -75,7 +75,8 @@ void main() {
     folder.deleteSync();
   });
 
-  Future<void> start(WidgetTester t, {bool broken = false}) async {
+  Future<void> start(WidgetTester t,
+      {bool broken = false, bool tall = false}) async {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = const Size(1000, 2400);
     addTearDown(t.view.reset);
@@ -86,7 +87,7 @@ void main() {
         final r = ui.PictureRecorder();
         Canvas(r).drawColor(Colors.white, BlendMode.src);
         final pic = r.endRecording();
-        final im = await pic.toImage(600, 300);
+        final im = await pic.toImage(tall ? 300 : 600, tall ? 2400 : 300);
         final bytes = await im.toByteData(format: ui.ImageByteFormat.png);
         file.writeAsBytesSync(bytes!.buffer.asUint8List());
         im.dispose();
@@ -101,13 +102,34 @@ void main() {
                 imagePath: file.path,
                 suggestedName: 'CHECK-ISO'))));
     await t.pumpAndSettle();
-    await hit(t, keyOf('scan-iso-s1'));
   }
+
+  testWidgets(
+      'a tall scan uses the same bounded photo for review and measurement',
+      (t) async {
+    await start(t, tall: true);
+    final panel = find.descendant(
+        of: keyOf('scan-review-drawing'), matching: find.byType(Image));
+    final provider = t.widget<Image>(panel).image as ResizeImage;
+    expect(provider.height, 2048);
+    expect(provider.policy, ResizeImagePolicy.fit);
+    await waitForImage(t);
+    final raster = t
+        .widget<RawImage>(find.descendant(
+            of: keyOf('scan-review-drawing'), matching: find.byType(RawImage)))
+        .image!;
+    expect((raster.width, raster.height), (256, 2048));
+    await hit(t, keyOf('scan-iso-s1'));
+    final full = find.descendant(
+        of: keyOf('iso-source-viewport'), matching: find.byType(Image));
+    expect(t.widget<Image>(full).image, provider);
+  });
 
   testWidgets(
       'Verify corrected inches with two elbows, save and read project back locally',
       (t) async {
     await start(t);
+    await hit(t, keyOf('scan-iso-s1'));
     await waitForImage(t);
     expect(find.textContaining('ELBOW 90 LR'), findsNWidgets(2));
     await t.enterText(keyOf('scan-dimension-value'), '60"');
@@ -162,6 +184,7 @@ void main() {
   testWidgets('Unreadable file and invalid expression do not confirm a cut',
       (t) async {
     await start(t, broken: true);
+    await hit(t, keyOf('scan-iso-s1'));
     for (var i = 0;
         i < 35 &&
             find

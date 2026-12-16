@@ -3,6 +3,11 @@ import 'package:flutter/material.dart';
 import '../i18n/app_language.dart';
 import 'workshop_app_bar.dart';
 
+/// Use one bounded decode for the scanner, cut review and measurement view.
+/// A width-only target can otherwise expand a narrow strip to many megapixels.
+ResizeImage scanDrawingImage(File file) => ResizeImage(FileImage(file),
+    width: 2048, height: 2048, policy: ResizeImagePolicy.fit);
+
 /// Compare with the original local sheet. No pixel coordinates are provided
 /// by the scanner, so zoom is always controlled by the fitter.
 class ScanPhotoComparison extends StatefulWidget {
@@ -30,8 +35,7 @@ class _ScanPhotoComparisonState extends State<ScanPhotoComparison> {
   Size? viewport;
   Size? raster;
   late final ImageProvider source = widget.preview ??
-      ResizeImage(FileImage(File(widget.path!)),
-          width: 2048, height: 2048, policy: ResizeImagePolicy.fit);
+      scanDrawingImage(File(widget.path!));
   late final ImageStream stream = source.resolve(ImageConfiguration.empty);
   late final ImageStreamListener measure = ImageStreamListener((info, _) {
     raster = Size(info.image.width.toDouble(), info.image.height.toDouble());
