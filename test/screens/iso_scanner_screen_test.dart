@@ -300,7 +300,10 @@ void main() {
           child: MaterialApp(
             builder: (context, child) => MediaQuery(
               data: MediaQuery.of(context)
-                  .copyWith(textScaler: const TextScaler.linear(1.5)),
+                  .copyWith(
+                    padding: const EdgeInsets.only(bottom: 24),
+                    textScaler: const TextScaler.linear(1.5),
+                  ),
               child: child!,
             ),
             home: const IsoScannerScreen(),
@@ -321,6 +324,11 @@ void main() {
         await tester.tap(saved);
         await settle(tester);
         final button = find.byKey(const ValueKey('scan-open-review'));
+        if (size.height > size.width) {
+          expect(button.hitTestable(), findsOneWidget);
+          expect(tester.getBottomLeft(button).dy,
+              lessThanOrEqualTo(size.height - 24));
+        }
         final loadedPanel = find.byType(ListView).last;
         await tester.ensureVisible(loadedPanel);
         await tester.scrollUntilVisible(button, -180,

@@ -1376,10 +1376,23 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     );
   }
 
-  /// Below the photo: before a scan, the stored readings; after it, what the
-  /// model read (dimensions as printed — labelled ISO, not CUT) and the big
-  /// button to the review screen, where cuts are computed and saved.
-  Widget _resultsPanel() {
+  Widget _reviewAction() => ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 54),
+        child: FilledButton.icon(
+          key: const ValueKey('scan-open-review'),
+          onPressed: _canOpenReview ? _openScanReview : null,
+          icon: const Icon(Icons.fact_check_outlined),
+          label: Text(
+            _tr('Sprawdź cięcia', 'Review cuts'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          ),
+        ),
+      );
+
+  /// Before a scan, show the archive. After it, show dimensions as printed.
+  /// Only the review computes and saves the cutting lengths.
+  Widget _resultsPanel({required bool pinnedReview}) {
     final scan = _lastScan;
     if (scan == null || scan.isError) {
       return ListView(
@@ -1430,19 +1443,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
       children: [
-        ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 56),
-          child: FilledButton.icon(
-            key: const ValueKey('scan-open-review'),
-            onPressed: _canOpenReview ? _openScanReview : null,
-            icon: const Icon(Icons.fact_check_outlined),
-            label: Text(
-              _tr('Sprawdź cięcia i utwórz projekt',
-                  'Check the cuts and create a project'),
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-            ),
-          ),
-        ),
+        if (!pinnedReview) _reviewAction(),
         if (scan.needsUserInput.isNotEmpty || scan.uncertainty.isNotEmpty ||
             scan.warnings.isNotEmpty || scan.welds.isNotEmpty || scan.isHygienic) ...[
           const SizedBox(height: 8),
@@ -1479,6 +1480,11 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
   }
 
   Widget _buildScannerScaffold(BuildContext context) {
+    // Keep the action clear of Android gesture navigation. On very short
+    // screens leave it inline so it does not cover the drawing or keyboard.
+    final pinnedReview = _lastScan?.isError == false &&
+        MediaQuery.sizeOf(context).height >= 440 &&
+        MediaQuery.viewInsetsOf(context).bottom == 0;
     return PopScope(
       canPop: !_isDirty,
       onPopInvokedWithResult: (didPop, result) async {
@@ -1524,6 +1530,21 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
             ),
           ],
         ),
+        bottomNavigationBar: pinnedReview
+            ? SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+                  child: Center(
+                    heightFactor: 1,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 560),
+                      child: SizedBox(width: double.infinity, child: _reviewAction()),
+                    ),
+                  ),
+                ),
+              )
+            : null,
         body: WorkspaceBody(maxWidth: 1280, child: LayoutBuilder(
             builder: (context, viewport) => SingleChildScrollView(
                   key: ObjectKey(_lastScan),
@@ -1618,16 +1639,18 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                           padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
                           child: Text(_aiStatus!, style: Theme.of(context).textTheme.bodyMedium),
                         ),
-                      if (!_needsSave) _scanBudgetStrip(),
+                      if (!_needsSave && _lastScan == null) _scanBudgetStrip(),
 
                       // ── Before the first scan: where the photo goes, and that the
                       //    result has to be checked ────────────────────────────────────
                       if (_lastScan == null && !_aiBusy) _scanPrivacyNote(),
 
                       // ── Title block strip from AI (line number, class, material…) ──
-                      if (_lastScan != null)
+                      if (_lastScan != null) ...[
                         _TitleBlockStrip(scan: _lastScan!, tr: _tr,
                             reading: _readingFor(_stored?.row)),
+                        if (!_needsSave) _scanBudgetStrip(),
+                      ],
 
                       // ── Project name ───────────────────────────────────────────────
                       Container(
@@ -1668,7 +1691,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                       // all of that through the one engine.
                       SizedBox(
                         height: (viewport.maxHeight * .45).clamp(240.0, 600.0),
-                        child: _resultsPanel(),
+                        child: _resultsPanel(pinnedReview: pinnedReview),
                       ),
                     ],
                   ),
