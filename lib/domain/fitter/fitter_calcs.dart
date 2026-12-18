@@ -316,12 +316,32 @@ class InsertCalc {
 
 /// travel = offset / sin θ; insert = travel − 2 × [takeoutMm];
 /// cut = insert − 2 × [weldGapMm].
+///
+/// θ must lie in (0°, 90°]. At 90° the run is exactly 0 — `tan(π/2)` is a
+/// huge finite float, not infinity, and would otherwise print a fake leftover.
 InsertCalc insertBetweenElbows({
   required double offsetMm,
   required double angleDeg,
   required double takeoutMm,
   double weldGapMm = 0,
 }) {
+  if (!offsetMm.isFinite ||
+      !angleDeg.isFinite ||
+      !takeoutMm.isFinite ||
+      !weldGapMm.isFinite ||
+      offsetMm <= 0 ||
+      angleDeg <= 0 ||
+      angleDeg > 90 ||
+      takeoutMm < 0 ||
+      weldGapMm < 0) {
+    return const InsertCalc(
+      takeoutMm: double.nan,
+      travelMm: double.nan,
+      insertMm: double.nan,
+      cutMm: double.nan,
+      runMm: double.nan,
+    );
+  }
   final rad = angleDeg * math.pi / 180.0;
   final travel = offsetMm / math.sin(rad);
   final insert = travel - 2.0 * takeoutMm;
@@ -330,6 +350,6 @@ InsertCalc insertBetweenElbows({
     travelMm: travel,
     insertMm: insert,
     cutMm: insert - 2.0 * weldGapMm,
-    runMm: offsetMm / math.tan(rad),
+    runMm: angleDeg == 90 ? 0.0 : offsetMm / math.tan(rad),
   );
 }

@@ -31,6 +31,8 @@ import '../widgets/scan_consent_gate.dart';
 import 'scan_review_screen.dart';
 import 'local_iso_dimensions_screen.dart';
 import 'iso_scan_archive.dart';
+import '../domain/iso3d/scan_pipe_scene.dart';
+import 'iso3d_preview_screen.dart';
 
 String scanRecognitionMessage(AppLanguage language, int segments, int components,
     {int? tookMs}) {
@@ -1217,6 +1219,21 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     ));
   }
 
+  void _open3dPreview() {
+    final scan = _lastScan;
+    if (scan == null) return;
+    Haptic.tap();
+    final scene = buildScanPipeSceneWithCuts(
+      scan,
+      title: _projectName.text.trim().isEmpty
+          ? _tr('Skaner ISO', 'ISO scanner')
+          : _projectName.text.trim(),
+    );
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => Iso3dPreviewScreen(scene: scene),
+    ));
+  }
+
   /// Hands the scan to the review screen — the only place a dimension of
   /// the drawing becomes a cut length (one engine: take-outs, gap, blocks).
   Future<void> _openScanReview() async {
@@ -1548,6 +1565,17 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
               tooltip: _tr('Utwórz projekt z tego skanu',
                   'Create a project from this scan'),
               onPressed: _canOpenReview ? _openScanReview : null,
+            ),
+            IconButton(
+              key: const Key('iso-scanner-3d'),
+              icon: const Icon(Icons.view_in_ar_outlined),
+              tooltip: _tr('Podgląd 3D rurociągu', '3D pipe preview'),
+              onPressed: _lastScan == null ||
+                      _lastScan!.segments.isEmpty ||
+                      _aiBusy ||
+                      _restoring
+                  ? null
+                  : _open3dPreview,
             ),
             // Stored readings — reopened without a second, paid scan.
             IconButton(

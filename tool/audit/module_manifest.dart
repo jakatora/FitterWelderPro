@@ -1759,4 +1759,19 @@ const moduleManifest = <ModuleAuditEntry>[
     scenario: 'Otworzenie P&ID, wskazanie rury lub armatury i porównanie oznaczenia z arkuszem źródłowym.',
     evidence: ['test/pid_details_test.dart', 'test/pid_pump_flow_test.dart', 'test/features/pid_photo_reader_test.dart'],
   ),
+  ModuleAuditEntry(
+    id: 'iso-3d-preview',
+    entryPoint: 'Iso3dPreviewScreen',
+    sourcePath: 'lib/screens/iso3d_preview_screen.dart',
+    category: AuditCategory.document,
+    risk: AuditRisk.high,
+    status: AuditStatus.unverified,
+    scenario:
+        'Podgląd 3D rurociągu z zeszytu ISO albo ze skanera: obrót, zoom, reset widoku i etykiety ISO/CUT.',
+    evidence: [
+      'test/screens/iso3d_preview_screen_test.dart: podgląd 3D ma reset, zoom i etykietę CUT',
+      'test/domain/iso3d/notebook_pipe_scene_test.dart: oś +I 2000 mm i skręt −III 1000 mm',
+      'test/domain/iso3d/scan_pipe_scene_test.dart: rolling offset z rzutów E/N/UP',
+    ],
+  ),
 ];

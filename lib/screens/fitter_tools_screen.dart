@@ -1272,9 +1272,9 @@ class _InsertTabState extends State<_InsertTab>
           return;
         }
         _rComputed = r;
-        if (ang == null || ang <= 0 || ang >= 180) {
+        if (ang == null || ang <= 0 || ang > 90) {
           _error = _tr(
-              'Podaj kąt kolanka θ (1°–179°)', 'Enter elbow angle θ (1°–179°)');
+              'Podaj kąt kolanka θ (1°–90°)', 'Enter elbow angle θ (1°–90°)');
           return;
         }
         takeoff = r * math.tan(ang * math.pi / 360.0);
