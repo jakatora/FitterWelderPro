@@ -57,7 +57,7 @@ class Iso5817Input {
       Iso5817Dim.bRoot => bRoot,
       Iso5817Dim.a => a,
     };
-    return v == null || v <= 0 ? null : v;
+    return v == null || !v.isFinite || v <= 0 ? null : v;
   }
 }
 
@@ -65,7 +65,7 @@ enum Iso5817Range { thin, thick }
 
 /// Zakres grubości tablicy 1; null, gdy t brak albo t < 0,5 mm.
 Iso5817Range? iso5817Range(double? t) {
-  if (t == null || t < kIso5817MinThicknessMm) return null;
+  if (t == null || !t.isFinite || t < kIso5817MinThicknessMm) return null;
   return t <= kIso5817ThinMaxMm ? Iso5817Range.thin : Iso5817Range.thick;
 }
 
@@ -129,7 +129,7 @@ double _floorHundredth(double v) => (v * 100 + 1e-6).floorToDouble() / 100;
 Iso5817Limit iso5817Limit(
     Iso5817Item item, Iso5817Level level, Iso5817Input input) {
   final t = input.t;
-  if (t == null || t <= 0) {
+  if (t == null || !t.isFinite || t <= 0) {
     return Iso5817Limit(
         level: level, status: Iso5817LimitStatus.needsThickness);
   }
@@ -277,14 +277,14 @@ bool? _meetsLevel(Iso5817Limit limit, Iso5817Measure measure,
     case Iso5817LimitStatus.qualitative:
       return null;
     case Iso5817LimitStatus.unlimited:
-      return present || measured != null ? true : null;
+      return present || (measured != null && measured.isFinite) ? true : null;
     case Iso5817LimitStatus.notPermitted:
       if (present) return false;
-      if (measured == null) return null;
+      if (measured == null || !measured.isFinite) return null;
       // 0 = brak niezgodności.
       return measured <= 0;
     case Iso5817LimitStatus.value:
-      if (measured == null) return null;
+      if (measured == null || !measured.isFinite) return null;
       if (limit.shortOnly && !isShort && measured > 0) return false;
       return _withinValue(limit, measured);
   }
@@ -372,6 +372,7 @@ Iso5817Assessment assessIso5817({
 
 /// `0.5` → „0,5” (PL) / „0.5” (EN); do 2 miejsc, bez zbędnych zer.
 String iso5817Num(double v, {required bool en}) {
+  if (!v.isFinite) return '—';
   final s = v.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
   return en ? s : s.replaceAll('.', ',');
 }

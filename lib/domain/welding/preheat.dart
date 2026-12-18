@@ -120,7 +120,12 @@ class CeRuleOfThumb {
 
 /// Reguła warsztatowa „pasma CE” (praktyka, nie norma). Wartości jak dotąd
 /// na ekranie Heat input (tabela referencyjna i środki pasm).
-CeRuleOfThumb ceRuleOfThumb({required double ce, required double thicknessMm}) {
+CeRuleOfThumb? ceRuleOfThumb({required double ce, required double thicknessMm}) {
+  // NaN porównuje się jako fałsz z każdym progiem i wpadało w pasmo
+  // „critical” (250 °C). Nieskończone albo ujemne CE / grubość → brak reguły.
+  if (!ce.isFinite || ce < 0 || !thicknessMm.isFinite || thicknessMm <= 0) {
+    return null;
+  }
   if (ce < 0.35) {
     final thick = thicknessMm >= 25;
     return CeRuleOfThumb(

@@ -268,10 +268,20 @@ double fromKg(double kg, MassUnit unit) =>
 double _snap(double kg) => (kg * 1e6).roundToDouble() / 1e6;
 
 /// Masa ładunku zaokrąglona W GÓRĘ do 1 kg.
-int ceilKg(double kg) => _snap(kg).ceil();
+int ceilKg(double kg) {
+  if (!kg.isFinite) {
+    throw ArgumentError.value(kg, 'kg', 'musi być skończone');
+  }
+  return _snap(kg).ceil();
+}
 
 /// Nośność zaokrąglona W DÓŁ do 1 kg.
-int floorKg(double kg) => _snap(kg).floor();
+int floorKg(double kg) {
+  if (!kg.isFinite) {
+    throw ArgumentError.value(kg, 'kg', 'musi być skończone');
+  }
+  return _snap(kg).floor();
+}
 
 /// Największa masa / WLL przyjmowana z pola: 1000 t. Więcej to literówka
 /// (np. dodatkowe zera), nie zawiesie z placu budowy — wpis nieczytelny.
@@ -667,6 +677,10 @@ int _tensionLegs(HitchMode mode) => switch (mode) {
 /// T = W / (n · cos β) w górę do 1 kg — fizyka, informacyjnie.
 LegTension legTension(int massKg, HitchMode mode, double betaDeg) {
   final n = _tensionLegs(mode);
+  // β ≥ 90° albo NaN: cos ≈ 0 dawał absurdalną siłę w cięgnie.
+  if (!betaDeg.isFinite || betaDeg < 0 || betaDeg >= 90) {
+    throw ArgumentError.value(betaDeg, 'betaDeg', 'oczekiwane 0 ≤ β < 90');
+  }
   final cos = math.cos(betaDeg * math.pi / 180);
   return LegTension(
     legs: n,

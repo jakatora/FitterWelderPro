@@ -271,6 +271,9 @@ double hoopStressMpa({
   required double wallMm,
 }) {
   _checkGeometry(odMm, wallMm);
+  if (!pressureBar.isFinite) {
+    throw ArgumentError.value(pressureBar, 'pressureBar', 'musi być skończone');
+  }
   return (pressureBar / 10.0) * odMm / (2.0 * wallMm);
 }
 
@@ -282,6 +285,9 @@ double pressureAtHoopStressBar({
   required double wallMm,
 }) {
   _checkGeometry(odMm, wallMm);
+  if (!stressMpa.isFinite || !(stressMpa > 0)) {
+    throw ArgumentError.value(stressMpa, 'stressMpa', 'musi być > 0');
+  }
   return 2.0 * wallMm * stressMpa / odMm * 10.0;
 }
 
@@ -299,8 +305,12 @@ const double kStandardGravity = 9.80665;
 /// Ciśnienie słupa cieczy [bar]: ρ·g·h / 10⁵. Woda: ρ = 1000 kg/m³ →
 /// 0,0981 bar na metr. [heightM] może być ujemne (punkt wyżej niż manometr
 /// w drugą stronę).
-double liquidHeadBar(double heightM, {double densityKgM3 = 1000}) =>
-    densityKgM3 * kStandardGravity * heightM / 1e5;
+double liquidHeadBar(double heightM, {double densityKgM3 = 1000}) {
+  if (!heightM.isFinite || !densityKgM3.isFinite || densityKgM3 <= 0) {
+    return double.nan;
+  }
+  return densityKgM3 * kStandardGravity * heightM / 1e5;
+}
 
 /// Ciśnienia próby hydrostatycznej po uwzględnieniu położenia manometru.
 class HydrostaticHeadResult {
@@ -325,6 +335,12 @@ HydrostaticHeadResult hydrostaticHead({
   double lowestBelowGaugeM = 0,
   double densityKgM3 = 1000,
 }) {
+  if (!ptBar.isFinite ||
+      !highestAboveGaugeM.isFinite ||
+      !lowestBelowGaugeM.isFinite) {
+    return const HydrostaticHeadResult(
+        gaugeReadingBar: double.nan, lowestPointBar: double.nan);
+  }
   final reading =
       ptBar + liquidHeadBar(highestAboveGaugeM, densityKgM3: densityKgM3);
   return HydrostaticHeadResult(
@@ -406,7 +422,10 @@ bool presetHasYieldCheck(PressureTestPreset p) =>
 
 /// B31.3 §345.5.1 (próba pneumatyczna): nastawa zaworu bezpieczeństwa nie
 /// wyższa niż Pt + mniejsza z 345 kPa (3,45 bar) i 10 % Pt.
-double pneumaticReliefMaxBar(double ptBar) => ptBar + math.min(3.45, 0.1 * ptBar);
+double pneumaticReliefMaxBar(double ptBar) {
+  if (!ptBar.isFinite || !(ptBar > 0)) return double.nan;
+  return ptBar + math.min(3.45, 0.1 * ptBar);
+}
 
 /// ASME VIII-1 UG-102(b): zakres manometru „about double” ciśnienia próby,
 /// nie mniej niż 1,5× i nie więcej niż 4×. `true`, gdy [fullScaleBar] mieści

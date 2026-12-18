@@ -5,12 +5,21 @@ class CutPackingService {
   /// 1) Start a bar with the largest remaining cut.
   /// 2) Keep adding the largest cut that fits in the remaining space.
   /// 3) If nothing fits, start a new bar.
+  ///
+  /// Non-finite, zero and negative cuts are skipped. A non-finite or
+  /// non-positive stock length yields no bars. A cut longer than the stock
+  /// still occupies its own bar — this helper does not split oversize cuts
+  /// (that is [nestPiecesToBars] in `bar_nesting.dart`).
   static List<List<double>> packGreedyLargestThatFits(
     List<double> cuts, {
     double stockLength = 6000,
   }) {
-    final remainingCuts = List<double>.from(cuts)
-      ..sort((a, b) => b.compareTo(a));
+    if (!stockLength.isFinite || stockLength <= 0) return [];
+
+    final remainingCuts = [
+      for (final cut in cuts)
+        if (cut.isFinite && cut > 0) cut,
+    ]..sort((a, b) => b.compareTo(a));
 
     final List<List<double>> bars = [];
 
