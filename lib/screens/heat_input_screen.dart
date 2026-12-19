@@ -694,6 +694,7 @@ class _HeatInputScreenState extends State<_HeatInputForm>
     final t = _parse(_thicknessCtrl);
     final stainless = isStainlessComposition(cr: _parse(_crCtrl));
     final rule = ceRuleOfThumb(ce: ce, thicknessMm: t);
+    if (rule == null) return null;
     final seferian = seferianPreheat(
       c: _parse(_cCtrl),
       mn: _parse(_mnCtrl),

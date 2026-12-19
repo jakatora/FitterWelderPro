@@ -20,7 +20,9 @@ class UnitParser {
     final raw = text.trim();
     if (raw.isEmpty) return null;
 
-    final normalised = raw.toLowerCase();
+    // Polish / ISO keyboards type a decimal comma (`1,5"`). Fractions keep
+    // their slash, so the comma can become a dot before any other rule.
+    final normalised = raw.toLowerCase().replaceAll(',', '.');
 
     // Try feet-inch combo first — it's the most specific shape and the inch
     // / millimetre branches would otherwise greedily match the leading feet
@@ -69,15 +71,21 @@ class UnitParser {
   }
 
   static final RegExp _inchesRe = RegExp(
-    r'''^\s*(\d+(?:\.\d+)?)\s*(?:"|in|inch|inches|'')\s*$''',
+    r'''^\s*(\d+(?:\.\d+)?|\.\d+)\s*(?:"|in|inch|inches|'')\s*$''',
   );
 
   static final RegExp _mixedInchesRe = RegExp(
     r'''^\s*(\d+)\s+(\d+)\s*/\s*(\d+)\s*(?:"|in|inch|inches|'')\s*$''',
   );
 
+  /// Bare inch fraction: `1/2"`, `3/4 in`. Unambiguous because the inch
+  /// unit is present — unlike a unit-less `3/4`, which could be division.
+  static final RegExp _fracInchesRe = RegExp(
+    r'''^\s*(\d+)\s*/\s*(\d+)\s*(?:"|in|inch|inches|'')\s*$''',
+  );
+
   static final RegExp _mmRe = RegExp(
-    r'^\s*(\d+(?:\.\d+)?)\s*(?:mm|millimetre|millimetres|millimeter|millimeters)?\s*$',
+    r'^\s*(\d+(?:\.\d+)?|\.\d+)\s*(?:mm|millimetre|millimetres|millimeter|millimeters)?\s*$',
   );
 
   static double? _tryFeetInch(String s) {
@@ -102,6 +110,14 @@ class UnitParser {
       final denominator = double.parse(mixed.group(3)!);
       if (denominator == 0) return null;
       return (whole + numerator / denominator) * _mmPerInch;
+    }
+
+    final frac = _fracInchesRe.firstMatch(s);
+    if (frac != null) {
+      final numerator = double.parse(frac.group(1)!);
+      final denominator = double.parse(frac.group(2)!);
+      if (denominator == 0) return null;
+      return (numerator / denominator) * _mmPerInch;
     }
 
     final m = _inchesRe.firstMatch(s);

@@ -426,14 +426,19 @@ class QuoteJoint {
       final usesRootFace =
           kind == JointKind.branch || groove != GrooveType.square;
       if (usesRootFace &&
-          (rootFaceMm < 0 || (wallMm > 0 && rootFaceMm > wallMm))) {
+          (!rootFaceMm.isFinite ||
+              rootFaceMm < 0 ||
+              (wallMm > 0 && rootFaceMm > wallMm))) {
         out.add(JointProblem.rootFace);
       }
-      if (gapMm < 0) out.add(JointProblem.gap);
+      if (!gapMm.isFinite || gapMm < 0) out.add(JointProblem.gap);
       // Króciec: kąt JEDNEJ fazy (tg β → ∞ przy 90°); rowek V/X: kąt
-      // całkowity rowka.
+      // całkowity rowka. NaN nie spełnia ani `< 0`, ani `> max` — bez
+      // `isFinite` przechodziłby jako poprawny kąt i psuł objętość rowka.
       final maxAngle = kind == JointKind.branch ? 80.0 : 120.0;
-      if (angleDeg < 0 || angleDeg > maxAngle) out.add(JointProblem.angle);
+      if (!angleDeg.isFinite || angleDeg < 0 || angleDeg > maxAngle) {
+        out.add(JointProblem.angle);
+      }
     }
     if (kind.hasLength && !(lengthM > 0)) out.add(JointProblem.length);
     if (prepMinutes != null && prepMinutes! < 0) out.add(JointProblem.prep);

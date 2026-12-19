@@ -41,6 +41,12 @@ const double kPurgeAirO2Ppm = 210000;
 /// Residual O₂ [ppm] after [volumeChanges] volume changes: C₀·e^(−N).
 double residualO2PpmAfterVolumeChanges(double volumeChanges,
     {double c0Ppm = kPurgeAirO2Ppm}) {
+  if (!volumeChanges.isFinite ||
+      volumeChanges < 0 ||
+      !c0Ppm.isFinite ||
+      c0Ppm < 0) {
+    return double.nan;
+  }
   return c0Ppm * math.exp(-volumeChanges);
 }
 
@@ -48,6 +54,9 @@ double residualO2PpmAfterVolumeChanges(double volumeChanges,
 /// N = ln(C₀ / target). Returns 0 when the target is already met.
 double volumeChangesForTargetPpm(double targetPpm,
     {double c0Ppm = kPurgeAirO2Ppm}) {
+  if (!targetPpm.isFinite || !c0Ppm.isFinite || c0Ppm <= 0) {
+    return double.infinity;
+  }
   if (!(targetPpm > 0)) return double.infinity;
   if (targetPpm >= c0Ppm) return 0;
   return math.log(c0Ppm / targetPpm);

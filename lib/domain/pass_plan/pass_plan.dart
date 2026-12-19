@@ -54,10 +54,12 @@ const double _tol = 1e-9;
 const double _areaEps = 1e-6;
 
 /// W górę, odporne na szum zmiennoprzecinkowy (24,000000001 → 24).
-int ceilTol(double v) => v <= _tol ? 0 : (v - _tol).ceil();
+int ceilTol(double v) =>
+    !v.isFinite || v <= _tol ? 0 : (v - _tol).ceil();
 
 /// W dół, odporne na szum (13,999999999 → 14).
-int floorTol(double v) => v <= 0 ? 0 : (v + _tol).floor();
+int floorTol(double v) =>
+    !v.isFinite || v <= 0 ? 0 : (v + _tol).floor();
 
 /// W górę do 0,01.
 double ceilHundredth(double v) => ceilTol(v * 100) / 100;
