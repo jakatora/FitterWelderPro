@@ -171,8 +171,12 @@ ProgressForecast computeForecast({
 }) {
   final t = dayOnly(today);
   final firstDay = todayLogged ? addDays(t, 1) : t;
-  final remaining = math.max(0.0, total - done);
-  final finished = total > 0 && remaining <= 1e-9;
+  // NaN / Inf w „wykonane” albo w zakresie dawały NaN% i pustą prognozę
+  // bez komunikatu. Traktujemy je jak brak danych, nie jak postęp.
+  final safeDone = done.isFinite && done > 0 ? done : 0.0;
+  final safeTotal = total.isFinite && total > 0 ? total : 0.0;
+  final remaining = math.max(0.0, safeTotal - safeDone);
+  final finished = safeTotal > 0 && remaining <= 1e-9;
   final incompleteDi = unit == ScopeUnit.di && missingDiameters > 0;
   final pace = !incompleteDi && pacePerDay != null && pacePerDay.isFinite && pacePerDay > 0 ? pacePerDay : null;
 
@@ -199,8 +203,8 @@ ProgressForecast computeForecast({
   return ProgressForecast(
     unit: unit,
     missingDiameters: missingDiameters,
-    done: done,
-    total: total,
+    done: safeDone,
+    total: safeTotal,
     pacePerDay: pacePerDay,
     firstDay: firstDay,
     workingDaysNeeded: needed,

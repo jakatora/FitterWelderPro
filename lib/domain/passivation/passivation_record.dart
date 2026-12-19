@@ -109,7 +109,8 @@ class PassivationRecord {
       };
 
   static String _s(Object? v) => v is String ? v : '';
-  static double? _d(Object? v) => v is num ? v.toDouble() : null;
+  static double? _d(Object? v) =>
+      v is num && v.isFinite ? v.toDouble() : null;
 
   static PassivationRecord fromRow(Map<String, Object?> r) => PassivationRecord(
         id: r['id'] as String,

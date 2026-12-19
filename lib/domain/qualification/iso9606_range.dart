@@ -588,6 +588,7 @@ MmRange iso9606ButtThickness(double s, {bool oxyacetylene = false}) {
 /// Tab. 7 — średnica zewnętrzna rury: D ≤ 25 → D do 2D; D > 25 → ≥ 0,5D,
 /// nie mniej niż 25 mm.
 MmRange iso9606Diameter(double d) {
+  if (!d.isFinite || d <= 0) return const MmRange(0, 0);
   if (d <= 25) return MmRange(d, 2 * d);
   final half = 0.5 * d;
   return MmRange(half > 25 ? half : 25);
