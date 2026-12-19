@@ -207,7 +207,10 @@ List<BarPlan> nestPiecesToBars({
   double joinGapMm = 0,
   int pieceLimit = kMaxCutPlanPieces,
 }) {
-  if (stockLengthMm <= 0) return [];
+  if (!stockLengthMm.isFinite || stockLengthMm <= 0) return [];
+  // A non-finite or negative kerf used to skip the fit check (`NaN >= 0` is
+  // false) and lay every piece on its own bar.
+  if (!sawKerfMm.isFinite || sawKerfMm < 0) return [];
   if (pieceLimit < 0 || pieceLimit > kMaxCutPlanPieces) {
     throw ArgumentError.value(pieceLimit, 'pieceLimit');
   }

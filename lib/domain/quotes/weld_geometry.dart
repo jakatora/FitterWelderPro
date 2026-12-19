@@ -136,14 +136,21 @@ class WeldVolumes {
 }
 
 /// Pole rowka jednostronnego V/I do wysokości [h] od strony grani.
+bool _finiteGrooveInputs(List<double> values) =>
+    values.every((v) => v.isFinite);
+
 double grooveAreaV({
   required double h,
   required double gap,
   required double rootFace,
   required double includedAngleDeg,
 }) {
-  if (h <= 0) return 0;
+  if (!_finiteGrooveInputs([h, gap, rootFace, includedAngleDeg])) return 0;
+  if (h <= 0 || gap < 0 || rootFace < 0) return 0;
+  // tan(α/2) is undefined at 180°. A real V-groove stays well below that.
+  if (includedAngleDeg < 0 || includedAngleDeg >= 180) return 0;
   final tanHalf = math.tan(includedAngleDeg / 2 * math.pi / 180);
+  if (!tanHalf.isFinite) return 0;
   final open = math.max(0.0, h - rootFace);
   return gap * h + open * open * tanHalf;
 }
@@ -156,8 +163,12 @@ double grooveAreaHalfV({
   required double rootFace,
   required double bevelDeg,
 }) {
-  if (h <= 0) return 0;
+  if (!_finiteGrooveInputs([h, gap, rootFace, bevelDeg])) return 0;
+  if (h <= 0 || gap < 0 || rootFace < 0) return 0;
+  // A 90° bevel is a square face turned inside out; tan 90° is undefined.
+  if (bevelDeg < 0 || bevelDeg >= 90) return 0;
   final tanB = math.tan(bevelDeg * math.pi / 180);
+  if (!tanB.isFinite) return 0;
   final open = math.max(0.0, h - rootFace);
   return gap * h + 0.5 * open * open * tanB;
 }
@@ -169,7 +180,11 @@ double grooveTopWidthV({
   required double rootFace,
   required double includedAngleDeg,
 }) {
+  if (!_finiteGrooveInputs([t, gap, rootFace, includedAngleDeg])) return 0;
+  if (t <= 0 || gap < 0 || rootFace < 0) return 0;
+  if (includedAngleDeg < 0 || includedAngleDeg >= 180) return 0;
   final tanHalf = math.tan(includedAngleDeg / 2 * math.pi / 180);
+  if (!tanHalf.isFinite) return 0;
   return gap + 2 * math.max(0.0, t - rootFace) * tanHalf;
 }
 
@@ -222,7 +237,13 @@ WeldVolumes pipeButtVolumes({
   required double includedAngleDeg,
   double rootHeight = kRootPassHeightMm,
 }) {
-  if (od <= 0 || t <= 0 || 2 * t >= od) return WeldVolumes.zero;
+  if (![od, t, gap, rootFace, includedAngleDeg, rootHeight]
+          .every((v) => v.isFinite) ||
+      od <= 0 ||
+      t <= 0 ||
+      2 * t >= od) {
+    return WeldVolumes.zero;
+  }
   final hr = math.min(t, rootHeight);
   final aRoot = grooveAreaV(
       h: hr, gap: gap, rootFace: rootFace, includedAngleDeg: includedAngleDeg);
@@ -255,6 +276,7 @@ WeldVolumes pipeButtVolumes({
 /// w górę do 0,5 mm, min. 3 mm. Jedna reguła dla okna pozycji i importu
 /// spoin.
 double socketWeldThroatMm(double wallMm) {
+  if (!wallMm.isFinite || wallMm <= 0) return 0;
   final a = ((0.77 * wallMm) * 2).ceil() / 2;
   return a < 3 ? 3.0 : a;
 }
@@ -313,10 +335,19 @@ WeldVolumes plateButtVolumes({
   required double includedAngleDeg,
   double rootHeight = kRootPassHeightMm,
 }) {
-  if (t <= 0 || lengthMm <= 0) return WeldVolumes.zero;
+  if (![t, lengthMm, gap, rootFace, includedAngleDeg, rootHeight]
+          .every((v) => v.isFinite) ||
+      t <= 0 ||
+      lengthMm <= 0 ||
+      gap < 0 ||
+      rootFace < 0) {
+    return WeldVolumes.zero;
+  }
   final angle = groove == GrooveType.square ? 0.0 : includedAngleDeg;
   if (groove == GrooveType.x) {
+    if (angle < 0 || angle >= 180) return WeldVolumes.zero;
     final tanHalf = math.tan(angle / 2 * math.pi / 180);
+    if (!tanHalf.isFinite) return WeldVolumes.zero;
     final c = math.min(rootFace, t);
     final halfOpen = math.max(0.0, (t - c) / 2);
     final aAll = gap * t + 2 * halfOpen * halfOpen * tanHalf;

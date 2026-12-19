@@ -547,6 +547,7 @@ const List<SteelSection> kAngleUnequal = [
 
 /// Pole przekroju profilu zamkniętego [mm²] (EN 10219-2).
 double hollowAreaMm2(double h, double b, double t) {
+  if (!hollowGeometryOk(h, b, t)) return 0;
   final r = en10219Radii(t);
   return 2 * t * (h + b - 2 * t) - (4 - math.pi) * (r.ro * r.ro - r.ri * r.ri);
 }
@@ -554,6 +555,7 @@ double hollowAreaMm2(double h, double b, double t) {
 /// Obwód zewnętrzny profilu zamkniętego [mm] = powierzchnia malowania
 /// na 1 m (w mm²/mm).
 double hollowPerimeterMm(double h, double b, double t) {
+  if (!hollowGeometryOk(h, b, t)) return 0;
   final r = en10219Radii(t);
   return 2 * (h + b) - (8 - 2 * math.pi) * r.ro;
 }
@@ -561,7 +563,7 @@ double hollowPerimeterMm(double h, double b, double t) {
 /// Czy ścianka mieści się w przekroju (naroża zewnętrzne nie zachodzą na
 /// siebie i zostaje światło w środku).
 bool hollowGeometryOk(double h, double b, double t) {
-  if (!(h > 0 && b > 0 && t > 0)) return false;
+  if (![h, b, t].every((v) => v.isFinite && v > 0)) return false;
   final small = math.min(h, b);
   return 2 * t < small && 2 * en10219Radii(t).ro <= small;
 }

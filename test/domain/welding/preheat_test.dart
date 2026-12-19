@@ -134,7 +134,7 @@ void main() {
     ];
     for (final k in cases) {
       test('CE ${k.ce}, t ${k.t} → ${k.band.name} ${k.tp} °C', () {
-        final r = ceRuleOfThumb(ce: k.ce, thicknessMm: k.t);
+        final r = ceRuleOfThumb(ce: k.ce, thicknessMm: k.t)!;
         expect(r.band, k.band);
         expect(r.preheatC, k.tp);
       });
