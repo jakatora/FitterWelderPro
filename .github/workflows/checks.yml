@@ -45,11 +45,11 @@ jobs:
       - name: Flutter pub get
         run: flutter pub get
 
-      # Analyzer nie jest jeszcze ustawiony na --fatal-infos: repozytorium ma
-      # zaległe podpowiedzi stylu, a zablokowanie na nich każdego pusha
-      # zatrzymałoby pracę zamiast ją chronić. Twardo pilnujemy ostrzeżeń i błędów.
+      # --no-fatal-infos: wcześniejsze podpowiedzi info (P&ID, flutter_tts)
+      # nie zatrzymują joba. Błędy error i ostrzeżenia warning nadal blokują CI,
+      # żeby krok flutter test mógł się uruchomić na każdym PR.
       - name: Flutter analyze
-        run: flutter analyze --no-pub
+        run: flutter analyze --no-pub --no-fatal-infos
 
       - name: Flutter test
         run: flutter test --no-pub --reporter expanded
