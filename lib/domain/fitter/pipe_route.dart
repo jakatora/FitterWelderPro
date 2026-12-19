@@ -61,7 +61,9 @@ PipeRouteResult computePipeRoute({
   final seg1 = x - r - gapMm - endGap;
   final seg2 = (h1 - h2).abs() - 2 * r - 2 * gapMm;
   final seg3 = y - r - gapMm - endGap;
-  final total = math.max(0.0, seg1) + math.max(0.0, seg2) + math.max(0.0, seg3);
+  // Keep a negative segment visible in the sum. Clamping to 0 hid a pipe
+  // that cannot be cut and made the total look like a finished route.
+  final total = seg1 + seg2 + seg3;
   final welds = 2 * elbows + (endWelds ? 2 : 0);
   final arcs = elbows * (math.pi * r / 2);
   return PipeRouteResult(
