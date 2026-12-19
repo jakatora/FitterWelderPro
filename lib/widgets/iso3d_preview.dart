@@ -24,7 +24,10 @@ class Iso3dPreviewState extends State<Iso3dPreview> {
   late OrbitCamera _camera;
   double? _pinchStartDistance;
   Offset? _lastFocal;
+  Offset? _pointerDown;
+  bool _moved = false;
   bool _showLabels = true;
+  Iso3dHit? _selection;
 
   @override
   void initState() {
@@ -37,6 +40,7 @@ class Iso3dPreviewState extends State<Iso3dPreview> {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.scene, widget.scene)) {
       _camera = OrbitCamera.fit(widget.scene);
+      _selection = null;
     }
   }
 
@@ -46,49 +50,83 @@ class Iso3dPreviewState extends State<Iso3dPreview> {
         _camera = _camera.zoomBy(factor, sceneSpanMm: widget.scene.spanMm);
       });
 
+  void _selectAt(Offset local, Size size) {
+    final hit = hitTestIso3d(widget.scene, _camera, size, local);
+    setState(() => _selection = hit);
+  }
+
   @override
   Widget build(BuildContext context) {
     final scene = widget.scene;
     return Column(
       children: [
         Expanded(
-          child: GestureDetector(
-            key: const Key('iso3d-canvas'),
-            onScaleStart: (details) {
-              _pinchStartDistance = _camera.distanceMm;
-              _lastFocal = details.focalPoint;
-            },
-            onScaleUpdate: (details) {
-              setState(() {
-                if (details.pointerCount >= 2 && _pinchStartDistance != null) {
-                  _camera = _camera
-                      .copyWith(distanceMm: _pinchStartDistance)
-                      .zoomBy(details.scale, sceneSpanMm: scene.spanMm);
-                  final last = _lastFocal;
-                  if (last != null) {
-                    _camera = _camera.panBy(details.focalPoint - last);
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final size = Size(constraints.maxWidth, constraints.maxHeight);
+              return GestureDetector(
+                key: const Key('iso3d-canvas'),
+                behavior: HitTestBehavior.opaque,
+                onScaleStart: (details) {
+                  _pinchStartDistance = _camera.distanceMm;
+                  _lastFocal = details.focalPoint;
+                  _pointerDown = details.localFocalPoint;
+                  _moved = false;
+                },
+                onScaleUpdate: (details) {
+                  final down = _pointerDown;
+                  if (down != null &&
+                      (details.localFocalPoint - down).distance > 8) {
+                    _moved = true;
                   }
-                } else {
-                  final last = _lastFocal;
-                  if (last != null) {
-                    final delta = details.focalPoint - last;
-                    _camera = _camera.orbit(delta.dx, delta.dy);
+                  setState(() {
+                    if (details.pointerCount >= 2 &&
+                        _pinchStartDistance != null) {
+                      _camera = _camera
+                          .copyWith(distanceMm: _pinchStartDistance)
+                          .zoomBy(details.scale, sceneSpanMm: scene.spanMm);
+                      final last = _lastFocal;
+                      if (last != null) {
+                        _camera = _camera.panBy(details.focalPoint - last);
+                      }
+                    } else if (_moved) {
+                      final last = _lastFocal;
+                      if (last != null) {
+                        final delta = details.focalPoint - last;
+                        _camera = _camera.orbit(delta.dx, delta.dy);
+                      }
+                    }
+                    _lastFocal = details.focalPoint;
+                  });
+                },
+                onScaleEnd: (_) {
+                  final down = _pointerDown;
+                  if (!_moved && down != null) {
+                    _selectAt(down, size);
                   }
-                }
-                _lastFocal = details.focalPoint;
-              });
+                  _pointerDown = null;
+                },
+                child: CustomPaint(
+                  painter: Iso3dPainter(
+                    scene: scene,
+                    camera: _camera,
+                    brightness: Theme.of(context).brightness,
+                    showLabels: _showLabels,
+                    selectedRunId: _selection?.kind == Iso3dHitKind.run
+                        ? _selection!.id
+                        : null,
+                    selectedFittingId: _selection?.kind == Iso3dHitKind.fitting
+                        ? _selection!.id
+                        : null,
+                  ),
+                  child: const SizedBox.expand(),
+                ),
+              );
             },
-            child: CustomPaint(
-              painter: Iso3dPainter(
-                scene: scene,
-                camera: _camera,
-                brightness: Theme.of(context).brightness,
-                showLabels: _showLabels,
-              ),
-              child: const SizedBox.expand(),
-            ),
           ),
         ),
+        if (_selection != null)
+          _Iso3dSelectionCard(scene: scene, hit: _selection!),
         _Iso3dToolbar(
           labelsOn: _showLabels,
           onReset: resetView,
@@ -97,6 +135,117 @@ class Iso3dPreviewState extends State<Iso3dPreview> {
           onToggleLabels: () => setState(() => _showLabels = !_showLabels),
         ),
       ],
+    );
+  }
+}
+
+enum Iso3dHitKind { run, fitting }
+
+class Iso3dHit {
+  const Iso3dHit.run(this.id) : kind = Iso3dHitKind.run;
+  const Iso3dHit.fitting(this.id) : kind = Iso3dHitKind.fitting;
+
+  final Iso3dHitKind kind;
+  final String id;
+}
+
+/// Nearest projected pipe or fitting under [tap]. Empty background returns null.
+Iso3dHit? hitTestIso3d(
+  PipeScene scene,
+  OrbitCamera camera,
+  Size size,
+  Offset tap, {
+  double thresholdPx = 28,
+}) {
+  Iso3dHit? best;
+  var bestDist = thresholdPx;
+  var bestDepth = double.infinity;
+
+  void consider(Iso3dHit hit, double dist, double depth) {
+    if (dist > thresholdPx) return;
+    final closer = dist + 0.4 < bestDist;
+    final same = (dist - bestDist).abs() <= 0.4 && depth < bestDepth;
+    if (!closer && !same && best != null) return;
+    best = hit;
+    bestDist = dist;
+    bestDepth = depth;
+  }
+
+  for (final fitting in scene.fittings) {
+    final projected = camera.project(fitting.at, size);
+    if (projected == null) continue;
+    consider(
+      Iso3dHit.fitting(fitting.id),
+      (projected.screen - tap).distance,
+      projected.depth - 8,
+    );
+  }
+  for (final run in scene.runs) {
+    final a = camera.project(run.start, size);
+    final b = camera.project(run.end, size);
+    if (a == null || b == null) continue;
+    final dist = _distanceToSegment(tap, a.screen, b.screen);
+    consider(
+      Iso3dHit.run(run.id),
+      dist,
+      (a.depth + b.depth) / 2,
+    );
+  }
+  return best;
+}
+
+double _distanceToSegment(Offset p, Offset a, Offset b) {
+  final ab = b - a;
+  final len2 = ab.dx * ab.dx + ab.dy * ab.dy;
+  if (len2 < 1e-6) return (p - a).distance;
+  final t = (((p - a).dx * ab.dx + (p - a).dy * ab.dy) / len2).clamp(0.0, 1.0);
+  final foot = a + ab * t;
+  return (p - foot).distance;
+}
+
+class _Iso3dSelectionCard extends StatelessWidget {
+  const _Iso3dSelectionCard({required this.scene, required this.hit});
+
+  final PipeScene scene;
+  final Iso3dHit hit;
+
+  @override
+  Widget build(BuildContext context) {
+    String tr(String pl, String en) => context.tr(pl: pl, en: en);
+    final lines = <String>[];
+    if (hit.kind == Iso3dHitKind.run) {
+      PipeSceneRun? run;
+      for (final candidate in scene.runs) {
+        if (candidate.id == hit.id) run = candidate;
+      }
+      if (run == null) return const SizedBox.shrink();
+      lines.add('${tr('Odcinek', 'Run')} ${run.label}');
+      lines.add('${tr('Oś', 'Axis')} ${run.directionLabel}');
+      if (run.dn != null) lines.add('DN ${run.dn}');
+      lines.add('ISO ${run.lengthMm.toStringAsFixed(0)} mm');
+      if (run.cutMm != null) {
+        lines.add('CUT ${run.cutMm!.toStringAsFixed(1)} mm');
+      }
+    } else {
+      PipeSceneFitting? fitting;
+      for (final candidate in scene.fittings) {
+        if (candidate.id == hit.id) fitting = candidate;
+      }
+      if (fitting == null) return const SizedBox.shrink();
+      lines.add(fittingKindLabel(fitting.kind));
+      if (fitting.dn != null) lines.add('DN ${fitting.dn}');
+      if (fitting.label.isNotEmpty) lines.add(fitting.label);
+    }
+    return Material(
+      key: const Key('iso3d-selection'),
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        child: Text(
+          lines.join('  ·  '),
+          style: Theme.of(context).textTheme.bodyMedium,
+        ),
+      ),
     );
   }
 }
@@ -164,12 +313,16 @@ class Iso3dPainter extends CustomPainter {
     required this.camera,
     required this.brightness,
     this.showLabels = true,
+    this.selectedRunId,
+    this.selectedFittingId,
   });
 
   final PipeScene scene;
   final OrbitCamera camera;
   final Brightness brightness;
   final bool showLabels;
+  final String? selectedRunId;
+  final String? selectedFittingId;
 
   static const _sides = 16;
 
@@ -177,7 +330,8 @@ class Iso3dPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     _paintBackground(canvas, size);
     if (scene.isEmpty) {
-      _label(canvas, 'Brak geometrii 3D', Offset(size.width / 2, size.height / 2),
+      _label(
+          canvas, 'Brak geometrii 3D', Offset(size.width / 2, size.height / 2),
           center: true);
       return;
     }
@@ -189,7 +343,9 @@ class Iso3dPainter extends CustomPainter {
     final solids = <_Facet>[];
     for (final run in scene.runs) {
       final span = trimmedRun(run, arcs);
-      solids.addAll(_tube(span.start, span.end, run.odMm, size, slices: 8));
+      final selected = run.id == selectedRunId;
+      solids.addAll(_tube(span.start, span.end, run.odMm, size,
+          slices: 8, selected: selected));
       if (!_joined(run.start, run, arcs) && !_shared(run.start, run)) {
         solids.addAll(_openEnd(run.start, run.delta * -1, run.odMm, size));
       }
@@ -203,13 +359,18 @@ class Iso3dPainter extends CustomPainter {
       solids.addAll(_weld(arc.tangentOut, arc.outgoing, arc.odMm, size));
     }
     for (final fitting in scene.fittings) {
-      solids.addAll(_fittingSolid(fitting, size));
+      solids.addAll(_fittingSolid(
+        fitting,
+        size,
+        selected: fitting.id == selectedFittingId,
+      ));
     }
     solids.sort((a, b) => b.depth.compareTo(a.depth));
     for (final facet in solids) {
       canvas.drawPath(facet.path, Paint()..color = facet.color);
     }
     if (showLabels) _drawLabels(canvas, size, arcs);
+    _drawSpoolMarks(canvas, size);
     _drawCompass(canvas, size);
   }
 
@@ -258,7 +419,8 @@ class Iso3dPainter extends CustomPainter {
     canvas.drawPath(
       Path()..addPolygon(pts, true),
       Paint()
-        ..color = Colors.black.withValues(alpha: brightness == Brightness.dark ? 0.28 : 0.08)
+        ..color = Colors.black
+            .withValues(alpha: brightness == Brightness.dark ? 0.28 : 0.08)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 16),
     );
   }
@@ -287,9 +449,12 @@ class Iso3dPainter extends CustomPainter {
       final len = delta.distance;
       if (len < 1) continue;
       final end = anchor + delta / len * 28;
-      canvas.drawLine(anchor, end, Paint()
-        ..color = color
-        ..strokeWidth = 1.8);
+      canvas.drawLine(
+          anchor,
+          end,
+          Paint()
+            ..color = color
+            ..strokeWidth = 1.8);
       _label(canvas, label, end + const Offset(3, -8), color: color);
     }
   }
@@ -318,6 +483,7 @@ class Iso3dPainter extends CustomPainter {
     double odMm,
     Size size, {
     required int slices,
+    bool selected = false,
   }) {
     final delta = end - start;
     final axis = delta.unit;
@@ -328,7 +494,7 @@ class Iso3dPainter extends CustomPainter {
     for (var s = 0; s < slices; s++) {
       final a = start + delta * (s / slices);
       final b = start + delta * ((s + 1) / slices);
-      out.addAll(_ringPair(a, b, basis, radius, size));
+      out.addAll(_ringPair(a, b, basis, radius, size, selected: selected));
     }
     return out;
   }
@@ -350,8 +516,9 @@ class Iso3dPainter extends CustomPainter {
     PipeSceneVec b,
     ({PipeSceneVec u, PipeSceneVec v}) basis,
     double radius,
-    Size size,
-  ) {
+    Size size, {
+    bool selected = false,
+  }) {
     final out = <_Facet>[];
     for (var i = 0; i < _sides; i++) {
       final j = (i + 1) % _sides;
@@ -362,7 +529,7 @@ class Iso3dPainter extends CustomPainter {
       final facet = _projectQuad(a0, a1, b1, b0, size);
       if (facet == null) continue;
       final normal = ((a0 + a1) * 0.5 - a).unit ?? basis.u;
-      out.add(_Facet(facet.path, facet.depth, _steel(normal)));
+      out.add(_Facet(facet.path, facet.depth, _paintSteel(normal, selected)));
     }
     return out;
   }
@@ -374,10 +541,13 @@ class Iso3dPainter extends CustomPainter {
     int i,
   ) {
     final ang = i * 2 * math.pi / _sides;
-    return center + basis.u * (radius * math.cos(ang)) + basis.v * (radius * math.sin(ang));
+    return center +
+        basis.u * (radius * math.cos(ang)) +
+        basis.v * (radius * math.sin(ang));
   }
 
-  List<_Facet> _weld(PipeSceneVec at, PipeSceneVec axis, double odMm, Size size) {
+  List<_Facet> _weld(
+      PipeSceneVec at, PipeSceneVec axis, double odMm, Size size) {
     final dir = axis.unit;
     if (dir == null) return const [];
     final radius = math.max(6.0, odMm / 2) * 1.045;
@@ -400,7 +570,8 @@ class Iso3dPainter extends CustomPainter {
       out.add(_Facet(
         facet.path,
         facet.depth - 0.4,
-        Color.lerp(const Color(0xFF8E9AA3), const Color(0xFFE7EEF2), shade.clamp(0, 1))!,
+        Color.lerp(const Color(0xFF8E9AA3), const Color(0xFFE7EEF2),
+            shade.clamp(0, 1))!,
       ));
     }
     return out;
@@ -428,7 +599,8 @@ class Iso3dPainter extends CustomPainter {
       bore.add(p.screen);
       depth += p.depth;
     }
-    out.add(_Facet(Path()..addPolygon(bore, true), depth / _sides, const Color(0xFF1C2428)));
+    out.add(_Facet(Path()..addPolygon(bore, true), depth / _sides,
+        const Color(0xFF1C2428)));
     for (var i = 0; i < _sides; i++) {
       final j = (i + 1) % _sides;
       final facet = _projectQuad(
@@ -444,62 +616,126 @@ class Iso3dPainter extends CustomPainter {
     return out;
   }
 
-  List<_Facet> _fittingSolid(PipeSceneFitting fitting, Size size) {
+  List<_Facet> _fittingSolid(
+    PipeSceneFitting fitting,
+    Size size, {
+    bool selected = false,
+  }) {
     final od = previewOdMm(fitting.dn);
+    final axis =
+        (fitting.incoming ?? PipeSceneVec.east).unit ?? PipeSceneVec.east;
     switch (fitting.kind) {
       case PipeSceneFittingKind.elbow:
         return const []; // drawn as a torus arc from the route
       case PipeSceneFittingKind.tee:
-        return _tee(fitting, od, size);
+        return _tee(fitting, od, size, selected: selected);
       case PipeSceneFittingKind.flange:
-        return _flange(fitting.at, fitting.incoming ?? PipeSceneVec.east, od, size);
+        return _flange(fitting.at, axis, od, size, selected: selected);
+      case PipeSceneFittingKind.blindFlange:
+        return _blindFlange(fitting.at, axis, od, size, selected: selected);
       case PipeSceneFittingKind.reducer:
-        return _reducer(fitting, od, size);
+        return _reducer(fitting, od, size, selected: selected);
       case PipeSceneFittingKind.valve:
-        return _valve(fitting, od, size);
+      case PipeSceneFittingKind.gateValve:
+        return _gateValve(fitting, od, size, selected: selected);
+      case PipeSceneFittingKind.ballValve:
+        return _ballValve(fitting, od, size, selected: selected);
+      case PipeSceneFittingKind.globeValve:
+        return _globeValve(fitting, od, size, selected: selected);
+      case PipeSceneFittingKind.butterflyValve:
+        return _butterflyValve(fitting, od, size, selected: selected);
+      case PipeSceneFittingKind.checkValve:
+        return _checkValve(fitting, od, size, selected: selected);
+      case PipeSceneFittingKind.support:
+        return _support(fitting, od, size, selected: selected);
+      case PipeSceneFittingKind.instrument:
+        return _instrument(fitting, od, size, selected: selected);
+      case PipeSceneFittingKind.spoolBreak:
+        return _spoolBreak(fitting, od, size, selected: selected);
       case PipeSceneFittingKind.olet:
       case PipeSceneFittingKind.other:
         return _tube(
-          fitting.at - (fitting.incoming ?? PipeSceneVec.up) * (od * 0.7),
-          fitting.at + (fitting.incoming ?? PipeSceneVec.up) * (od * 0.7),
+          fitting.at - axis * (od * 0.7),
+          fitting.at + axis * (od * 0.7),
           od * 0.72,
           size,
           slices: 3,
+          selected: selected,
         );
     }
   }
 
-  List<_Facet> _tee(PipeSceneFitting fitting, double od, Size size) {
-    final run = (fitting.incoming ?? PipeSceneVec.east).unit ?? PipeSceneVec.east;
+  List<_Facet> _tee(
+    PipeSceneFitting fitting,
+    double od,
+    Size size, {
+    bool selected = false,
+  }) {
+    final run =
+        (fitting.incoming ?? PipeSceneVec.east).unit ?? PipeSceneVec.east;
     final branch = (fitting.branch ?? _basis(run).u).unit ?? PipeSceneVec.north;
     final half = od * 1.15;
     return [
-      ..._tube(fitting.at - run * half, fitting.at + run * half, od, size, slices: 3),
-      ..._tube(fitting.at, fitting.at + branch * half, od, size, slices: 3),
+      ..._tube(fitting.at - run * half, fitting.at + run * half, od, size,
+          slices: 3, selected: selected),
+      ..._tube(fitting.at, fitting.at + branch * half, od, size,
+          slices: 3, selected: selected),
     ];
   }
 
-  List<_Facet> _flange(PipeSceneVec at, PipeSceneVec axis, double od, Size size) {
+  List<_Facet> _flange(
+    PipeSceneVec at,
+    PipeSceneVec axis,
+    double od,
+    Size size, {
+    bool selected = false,
+  }) {
     final dir = axis.unit ?? PipeSceneVec.east;
     final basis = _basis(dir);
     final outer = od * 0.95;
     final thick = math.max(8.0, od * 0.12);
     final a = at - dir * (thick / 2);
     final b = at + dir * (thick / 2);
-    final out = _ringPair(a, b, basis, outer, size);
-    // Bolt heads around the flange ring.
+    final out = _ringPair(a, b, basis, outer, size, selected: selected);
     for (var i = 0; i < 8; i++) {
       final ang = i * math.pi / 4;
       final bolt = at +
           basis.u * (outer * 0.72 * math.cos(ang)) +
           basis.v * (outer * 0.72 * math.sin(ang));
-      out.addAll(_tube(bolt - dir * (thick * 0.7), bolt + dir * (thick * 0.7), od * 0.12, size, slices: 1));
+      out.addAll(_tube(bolt - dir * (thick * 0.7), bolt + dir * (thick * 0.7),
+          od * 0.12, size,
+          slices: 1, selected: selected));
     }
     return out;
   }
 
-  List<_Facet> _reducer(PipeSceneFitting fitting, double od, Size size) {
-    final axis = (fitting.incoming ?? PipeSceneVec.east).unit ?? PipeSceneVec.east;
+  List<_Facet> _blindFlange(
+    PipeSceneVec at,
+    PipeSceneVec axis,
+    double od,
+    Size size, {
+    bool selected = false,
+  }) {
+    final dir = axis.unit ?? PipeSceneVec.east;
+    final outer = od * 0.98;
+    final thick = math.max(10.0, od * 0.16);
+    return [
+      ..._flange(at, dir, od, size, selected: selected),
+      ..._disc(at + dir * (thick * 0.15), dir, outer * 0.62, size,
+          selected: selected),
+      ..._disc(at - dir * (thick * 0.15), dir * -1, outer * 0.62, size,
+          selected: selected),
+    ];
+  }
+
+  List<_Facet> _reducer(
+    PipeSceneFitting fitting,
+    double od,
+    Size size, {
+    bool selected = false,
+  }) {
+    final axis =
+        (fitting.incoming ?? PipeSceneVec.east).unit ?? PipeSceneVec.east;
     final half = od * 1.1;
     final start = fitting.at - axis * half;
     final end = fitting.at + axis * half;
@@ -518,19 +754,283 @@ class Iso3dPainter extends CustomPainter {
       );
       if (facet == null) continue;
       final n = ((_ringPoint(start, basis, r0, i) - start).unit) ?? basis.u;
-      out.add(_Facet(facet.path, facet.depth, _steel(n)));
+      out.add(_Facet(facet.path, facet.depth, _paintSteel(n, selected)));
     }
     return out;
   }
 
-  List<_Facet> _valve(PipeSceneFitting fitting, double od, Size size) {
-    final axis = (fitting.incoming ?? PipeSceneVec.east).unit ?? PipeSceneVec.east;
+  PipeSceneVec _stemDir(PipeSceneVec axis) =>
+      axis.z.abs() > 0.85 ? PipeSceneVec.east : PipeSceneVec.up;
+
+  List<_Facet> _gateValve(
+    PipeSceneFitting fitting,
+    double od,
+    Size size, {
+    bool selected = false,
+  }) {
+    final axis =
+        (fitting.incoming ?? PipeSceneVec.east).unit ?? PipeSceneVec.east;
+    final stem = _stemDir(axis);
     final half = od * 0.85;
+    final wheelAt = fitting.at + stem * (od * 1.55);
     return [
-      ..._tube(fitting.at - axis * half, fitting.at + axis * half, od * 1.15, size, slices: 3),
-      ..._flange(fitting.at - axis * half, axis, od, size),
-      ..._flange(fitting.at + axis * half, axis, od, size),
-      ..._tube(fitting.at, fitting.at + PipeSceneVec.up * (od * 1.3), od * 0.28, size, slices: 2),
+      ..._tube(
+          fitting.at - axis * half, fitting.at + axis * half, od * 1.15, size,
+          slices: 3, selected: selected),
+      ..._flange(fitting.at - axis * half, axis, od, size, selected: selected),
+      ..._flange(fitting.at + axis * half, axis, od, size, selected: selected),
+      ..._tube(fitting.at, wheelAt, od * 0.22, size,
+          slices: 2, selected: selected),
+      ..._handwheel(wheelAt, stem, od * 0.78, size, selected: selected),
+    ];
+  }
+
+  List<_Facet> _ballValve(
+    PipeSceneFitting fitting,
+    double od,
+    Size size, {
+    bool selected = false,
+  }) {
+    final axis =
+        (fitting.incoming ?? PipeSceneVec.east).unit ?? PipeSceneVec.east;
+    final side = _basis(axis).u;
+    final half = od * 0.55;
+    return [
+      ..._tube(
+          fitting.at - axis * half, fitting.at + axis * half, od * 1.22, size,
+          slices: 3, selected: selected),
+      ..._tube(fitting.at, fitting.at + side * (od * 0.35), od * 0.28, size,
+          slices: 1, selected: selected),
+      ..._tube(
+        fitting.at + side * (od * 0.2),
+        fitting.at + side * (od * 1.45),
+        od * 0.16,
+        size,
+        slices: 2,
+        selected: selected,
+      ),
+    ];
+  }
+
+  List<_Facet> _globeValve(
+    PipeSceneFitting fitting,
+    double od,
+    Size size, {
+    bool selected = false,
+  }) {
+    final axis =
+        (fitting.incoming ?? PipeSceneVec.east).unit ?? PipeSceneVec.east;
+    final stem = _stemDir(axis);
+    final half = od * 0.7;
+    final wheelAt = fitting.at + stem * (od * 1.45);
+    return [
+      ..._tube(
+          fitting.at - axis * half, fitting.at + axis * half, od * 0.95, size,
+          slices: 2, selected: selected),
+      ..._sphere(fitting.at, od * 0.78, size, selected: selected),
+      ..._flange(fitting.at - axis * half, axis, od, size, selected: selected),
+      ..._flange(fitting.at + axis * half, axis, od, size, selected: selected),
+      ..._tube(fitting.at + stem * (od * 0.4), wheelAt, od * 0.2, size,
+          slices: 2, selected: selected),
+      ..._handwheel(wheelAt, stem, od * 0.7, size, selected: selected),
+    ];
+  }
+
+  List<_Facet> _butterflyValve(
+    PipeSceneFitting fitting,
+    double od,
+    Size size, {
+    bool selected = false,
+  }) {
+    final axis =
+        (fitting.incoming ?? PipeSceneVec.east).unit ?? PipeSceneVec.east;
+    final stem = _stemDir(axis);
+    final half = od * 0.22;
+    return [
+      ..._tube(
+          fitting.at - axis * half, fitting.at + axis * half, od * 1.35, size,
+          slices: 1, selected: selected),
+      ..._flange(fitting.at - axis * (half + od * 0.08), axis, od, size,
+          selected: selected),
+      ..._flange(fitting.at + axis * (half + od * 0.08), axis, od, size,
+          selected: selected),
+      ..._tube(fitting.at, fitting.at + stem * (od * 0.7), od * 0.18, size,
+          slices: 1, selected: selected),
+      ..._tube(
+        fitting.at + stem * (od * 0.55),
+        fitting.at + stem * (od * 0.55) + _basis(axis).u * (od * 0.7),
+        od * 0.14,
+        size,
+        slices: 1,
+        selected: selected,
+      ),
+    ];
+  }
+
+  List<_Facet> _checkValve(
+    PipeSceneFitting fitting,
+    double od,
+    Size size, {
+    bool selected = false,
+  }) {
+    final axis =
+        (fitting.incoming ?? PipeSceneVec.east).unit ?? PipeSceneVec.east;
+    final half = od * 0.8;
+    final tip = fitting.at + axis * (od * 0.35);
+    return [
+      ..._tube(
+          fitting.at - axis * half, fitting.at + axis * half, od * 1.18, size,
+          slices: 3, selected: selected),
+      ..._flange(fitting.at - axis * half, axis, od, size, selected: selected),
+      ..._flange(fitting.at + axis * half, axis, od, size, selected: selected),
+      ..._tube(fitting.at - axis * (od * 0.15), tip, od * 0.42, size,
+          slices: 2, selected: selected),
+      ..._disc(tip, axis, od * 0.22, size, selected: selected),
+    ];
+  }
+
+  List<_Facet> _support(
+    PipeSceneFitting fitting,
+    double od,
+    Size size, {
+    bool selected = false,
+  }) {
+    final axis =
+        (fitting.incoming ?? PipeSceneVec.east).unit ?? PipeSceneVec.east;
+    final down =
+        axis.z.abs() > 0.85 ? PipeSceneVec.east * -1 : PipeSceneVec.up * -1;
+    final saddle = fitting.at + down * (od * 0.15);
+    final foot = fitting.at + down * (od * 2.8);
+    return [
+      ..._tube(fitting.at - axis * (od * 0.28), fitting.at + axis * (od * 0.28),
+          od * 1.18, size,
+          slices: 2, selected: selected),
+      ..._tube(saddle, foot, od * 0.28, size, slices: 2, selected: selected),
+      ..._disc(foot, down, od * 0.85, size, selected: selected),
+    ];
+  }
+
+  List<_Facet> _instrument(
+    PipeSceneFitting fitting,
+    double od,
+    Size size, {
+    bool selected = false,
+  }) {
+    final axis =
+        (fitting.incoming ?? PipeSceneVec.east).unit ?? PipeSceneVec.east;
+    final stem = _stemDir(axis);
+    final dial = fitting.at + stem * (od * 1.7);
+    return [
+      ..._tube(fitting.at, dial, od * 0.2, size, slices: 2, selected: selected),
+      ..._disc(dial, stem, od * 0.72, size, selected: selected),
+      ..._tube(
+          dial - stem * (od * 0.08), dial + stem * (od * 0.08), od * 1.35, size,
+          slices: 1, selected: selected),
+    ];
+  }
+
+  List<_Facet> _spoolBreak(
+    PipeSceneFitting fitting,
+    double od,
+    Size size, {
+    bool selected = false,
+  }) {
+    final axis =
+        (fitting.incoming ?? PipeSceneVec.east).unit ?? PipeSceneVec.east;
+    return _tube(
+      fitting.at - axis * 7,
+      fitting.at + axis * 7,
+      od * 1.28,
+      size,
+      slices: 1,
+      selected: selected,
+    );
+  }
+
+  List<_Facet> _handwheel(
+    PipeSceneVec at,
+    PipeSceneVec axis,
+    double radius,
+    Size size, {
+    bool selected = false,
+  }) {
+    final dir = axis.unit ?? PipeSceneVec.up;
+    final basis = _basis(dir);
+    final out = <_Facet>[];
+    const spokes = 8;
+    for (var i = 0; i < spokes; i++) {
+      final ang = i * 2 * math.pi / spokes;
+      final rim = at +
+          basis.u * (radius * math.cos(ang)) +
+          basis.v * (radius * math.sin(ang));
+      out.addAll(
+          _tube(at, rim, radius * 0.12, size, slices: 1, selected: selected));
+      final next = at +
+          basis.u * (radius * math.cos(ang + 2 * math.pi / spokes)) +
+          basis.v * (radius * math.sin(ang + 2 * math.pi / spokes));
+      out.addAll(
+          _tube(rim, next, radius * 0.16, size, slices: 1, selected: selected));
+    }
+    return out;
+  }
+
+  List<_Facet> _sphere(
+    PipeSceneVec at,
+    double radius,
+    Size size, {
+    bool selected = false,
+  }) {
+    final out = <_Facet>[];
+    const bands = 6;
+    for (var b = 0; b < bands; b++) {
+      final z0 = -1 + 2 * b / bands;
+      final z1 = -1 + 2 * (b + 1) / bands;
+      final r0 = radius * math.sqrt(math.max(0, 1 - z0 * z0));
+      final r1 = radius * math.sqrt(math.max(0, 1 - z1 * z1));
+      final c0 = at + PipeSceneVec.up * (radius * z0);
+      final c1 = at + PipeSceneVec.up * (radius * z1);
+      final basis = _basis(PipeSceneVec.up);
+      for (var i = 0; i < _sides; i++) {
+        final j = (i + 1) % _sides;
+        final facet = _projectQuad(
+          _ringPoint(c0, basis, math.max(2, r0), i),
+          _ringPoint(c0, basis, math.max(2, r0), j),
+          _ringPoint(c1, basis, math.max(2, r1), j),
+          _ringPoint(c1, basis, math.max(2, r1), i),
+          size,
+        );
+        if (facet == null) continue;
+        final n = ((_ringPoint(c0, basis, math.max(2, r0), i) - at).unit) ??
+            PipeSceneVec.up;
+        out.add(_Facet(facet.path, facet.depth, _paintSteel(n, selected)));
+      }
+    }
+    return out;
+  }
+
+  List<_Facet> _disc(
+    PipeSceneVec at,
+    PipeSceneVec axis,
+    double radius,
+    Size size, {
+    bool selected = false,
+  }) {
+    final dir = axis.unit ?? PipeSceneVec.east;
+    final basis = _basis(dir);
+    final pts = <Offset>[];
+    var depth = 0.0;
+    for (var i = 0; i < _sides; i++) {
+      final p = camera.project(_ringPoint(at, basis, radius, i), size);
+      if (p == null) return const [];
+      pts.add(p.screen);
+      depth += p.depth;
+    }
+    return [
+      _Facet(
+        Path()..addPolygon(pts, true),
+        depth / _sides - 0.3,
+        _paintSteel(dir, selected),
+      ),
     ];
   }
 
@@ -550,6 +1050,12 @@ class Iso3dPainter extends CustomPainter {
       depth += q.depth;
     }
     return (path: Path()..addPolygon(pts, true), depth: depth / 4);
+  }
+
+  Color _paintSteel(PipeSceneVec normal, bool selected) {
+    final steel = _steel(normal);
+    if (!selected) return steel;
+    return Color.lerp(steel, const Color(0xFF2F80ED), 0.42)!;
   }
 
   Color _steel(PipeSceneVec normal) {
@@ -592,10 +1098,14 @@ class Iso3dPainter extends CustomPainter {
         }
       }
       var origin = anchor.screen + side * 34;
-      var rect = Rect.fromCenter(center: origin, width: tp.width + 10, height: tp.height + 6);
-      for (var n = 0; n < 16 && placed.any((r) => r.overlaps(rect.inflate(5))); n++) {
+      var rect = Rect.fromCenter(
+          center: origin, width: tp.width + 10, height: tp.height + 6);
+      for (var n = 0;
+          n < 16 && placed.any((r) => r.overlaps(rect.inflate(5)));
+          n++) {
         origin += side * 16 + Offset(0, -4);
-        rect = Rect.fromCenter(center: origin, width: tp.width + 10, height: tp.height + 6);
+        rect = Rect.fromCenter(
+            center: origin, width: tp.width + 10, height: tp.height + 6);
       }
       // Keep the chip inside the canvas.
       final dx = rect.left < 4
@@ -612,15 +1122,39 @@ class Iso3dPainter extends CustomPainter {
         anchor.screen,
         Offset(rect.center.dx, rect.bottom),
         Paint()
-          ..color = (brightness == Brightness.dark ? Colors.white70 : const Color(0xFF3E4A46))
+          ..color = (brightness == Brightness.dark
+              ? Colors.white70
+              : const Color(0xFF3E4A46))
           ..strokeWidth = 1,
       );
       canvas.drawRRect(
         RRect.fromRectAndRadius(rect, const Radius.circular(4)),
         Paint()
-          ..color = (brightness == Brightness.dark ? const Color(0xE6101614) : const Color(0xF2FFFFFF)),
+          ..color = (brightness == Brightness.dark
+              ? const Color(0xE6101614)
+              : const Color(0xF2FFFFFF)),
       );
       tp.paint(canvas, Offset(rect.left + 5, rect.top + 3));
+    }
+  }
+
+  void _drawSpoolMarks(Canvas canvas, Size size) {
+    for (final fitting in scene.fittings) {
+      if (fitting.kind != PipeSceneFittingKind.spoolBreak) continue;
+      final projected = camera.project(fitting.at, size);
+      if (projected == null) continue;
+      final text = fitting.label.isEmpty || fitting.label == 'spoolBreak'
+          ? 'SP'
+          : fitting.label;
+      final tp = _painter(text, 11, color: const Color(0xFF8A3B12));
+      final origin = projected.screen + const Offset(10, -18);
+      final rect =
+          Rect.fromLTWH(origin.dx, origin.dy, tp.width + 8, tp.height + 4);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(3)),
+        Paint()..color = const Color(0xF2FFF4E8),
+      );
+      tp.paint(canvas, origin + const Offset(4, 2));
     }
   }
 
@@ -632,7 +1166,9 @@ class Iso3dPainter extends CustomPainter {
     final rect = Rect.fromLTWH(12, 12, tp.width + 10, tp.height + 6);
     canvas.drawRRect(
       RRect.fromRectAndRadius(rect, const Radius.circular(4)),
-      Paint()..color = (brightness == Brightness.dark ? Colors.black87 : Colors.white),
+      Paint()
+        ..color =
+            (brightness == Brightness.dark ? Colors.black87 : Colors.white),
     );
     tp.paint(canvas, const Offset(17, 15));
   }
@@ -658,7 +1194,10 @@ class Iso3dPainter extends CustomPainter {
         text: text,
         style: TextStyle(
           fontFamily: kWorkshopFontFamily,
-          color: color ?? (brightness == Brightness.dark ? Colors.white : const Color(0xFF1C2422)),
+          color: color ??
+              (brightness == Brightness.dark
+                  ? Colors.white
+                  : const Color(0xFF1C2422)),
           fontSize: size,
           fontWeight: FontWeight.w700,
         ),
@@ -667,7 +1206,8 @@ class Iso3dPainter extends CustomPainter {
     )..layout();
   }
 
-  void _label(Canvas canvas, String text, Offset at, {Color? color, bool center = false}) {
+  void _label(Canvas canvas, String text, Offset at,
+      {Color? color, bool center = false}) {
     final tp = _painter(text, 12, color: color);
     tp.paint(canvas, center ? at - Offset(tp.width / 2, tp.height / 2) : at);
   }
@@ -677,7 +1217,9 @@ class Iso3dPainter extends CustomPainter {
       oldDelegate.scene != scene ||
       oldDelegate.camera != camera ||
       oldDelegate.brightness != brightness ||
-      oldDelegate.showLabels != showLabels;
+      oldDelegate.showLabels != showLabels ||
+      oldDelegate.selectedRunId != selectedRunId ||
+      oldDelegate.selectedFittingId != selectedFittingId;
 }
 
 class _Facet {

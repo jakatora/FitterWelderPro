@@ -17,15 +17,23 @@ Vec3? scanSegmentDisplacement(AiSegment segment, {double? isoMm}) {
   return dir * len;
 }
 
-PipeSceneFittingKind _kindOf(String type) {
-  final t = type.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
-  if (t.contains('elbow') || t == 'bend') return PipeSceneFittingKind.elbow;
-  if (t.contains('tee') || t == 'cross') return PipeSceneFittingKind.tee;
-  if (t.contains('olet')) return PipeSceneFittingKind.olet;
-  if (t.contains('flange') || t == 'blind') return PipeSceneFittingKind.flange;
-  if (t.contains('reducer')) return PipeSceneFittingKind.reducer;
-  if (t.contains('valve')) return PipeSceneFittingKind.valve;
-  return PipeSceneFittingKind.other;
+PipeSceneFittingKind _kindOf(AiComponent component) {
+  final tool = scanToolName(component);
+  if (tool != null) return fittingKindOf(tool);
+  if (component.type == 'valve' && (component.valveType ?? '').isNotEmpty) {
+    return fittingKindOf('${component.valveType}Valve');
+  }
+  if (component.type == 'flange' && component.flangeType == 'BL') {
+    return PipeSceneFittingKind.blindFlange;
+  }
+  return fittingKindOf(component.type);
+}
+
+bool _inlineScanFitting(AiComponent component) {
+  final kind = _kindOf(component);
+  return kind == PipeSceneFittingKind.support ||
+      kind == PipeSceneFittingKind.instrument ||
+      kind == PipeSceneFittingKind.spoolBreak;
 }
 
 String _nodeKey(String? id, String fallback) =>
@@ -145,7 +153,27 @@ PipeScene buildScanPipeScene(
 
   final fittings = <PipeSceneFitting>[];
   for (final component in scan.components) {
-    final at = nodes[component.id];
+    var at = nodes[component.id];
+    PipeSceneVec? inlineAxis;
+    if (at == null && _inlineScanFitting(component)) {
+      for (final runId in component.runIds) {
+        for (final run in runs) {
+          if (run.id != runId) continue;
+          at = run.mid;
+          inlineAxis = run.delta.unit;
+          break;
+        }
+        if (at != null) break;
+      }
+      if (at == null) {
+        for (final id in component.connectedTo) {
+          final node = nodes[id];
+          if (node == null) continue;
+          at = node;
+          break;
+        }
+      }
+    }
     if (at == null) continue;
     final attached = <PipeSceneRun>[
       for (final run in runs)
@@ -171,14 +199,18 @@ PipeScene buildScanPipeScene(
     }
     fittings.add(PipeSceneFitting(
       id: component.id,
-      kind: _kindOf(component.type),
+      kind: _kindOf(component),
       at: at,
-      label: component.label ?? component.type,
+      label: component.label ??
+          component.instrumentTag ??
+          scanToolName(component) ??
+          component.type,
       dn: int.tryParse(component.sizeLarge ?? ''),
-      incoming: incoming,
+      incoming: incoming ?? inlineAxis,
       outgoing: outgoing,
       branch: branch,
       angleDeg: angle ?? component.angleDeg,
+      toolName: scanToolName(component) ?? component.type,
     ));
   }
 

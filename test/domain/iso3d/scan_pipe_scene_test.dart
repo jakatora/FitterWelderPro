@@ -118,7 +118,8 @@ void main() {
         ),
       ],
     );
-    final plan = planFromScan(scan, gapMm: 3, diameterMm: 114.3, wallThicknessMm: 6.02);
+    final plan =
+        planFromScan(scan, gapMm: 3, diameterMm: 114.3, wallThicknessMm: 6.02);
     final scene = buildScanPipeScene(scan, plan: plan);
     expect(scene.runs, hasLength(2));
     for (final run in scene.runs) {
@@ -128,6 +129,94 @@ void main() {
     }
     expect(scene.runs[0].end.x, closeTo(1500, 1e-6));
     expect(scene.runs[1].end.y, closeTo(900, 1e-6));
+  });
+
+  test('skaner rozróżnia zawory, zaślepkę, podporę, przyrząd i spool', () {
+    final scan = _scan(
+      [
+        AiSegment(
+            id: 's1',
+            fromId: 'A',
+            toId: 'GV',
+            dimensionMm: 800,
+            direction: 'E',
+            dn: 100),
+        AiSegment(
+            id: 's2',
+            fromId: 'GV',
+            toId: 'BALL',
+            dimensionMm: 400,
+            direction: 'E',
+            dn: 100),
+        AiSegment(
+            id: 's3',
+            fromId: 'BALL',
+            toId: 'GLOBE',
+            dimensionMm: 400,
+            direction: 'E',
+            dn: 100),
+        AiSegment(
+            id: 's4',
+            fromId: 'GLOBE',
+            toId: 'BFLY',
+            dimensionMm: 400,
+            direction: 'E',
+            dn: 100),
+        AiSegment(
+            id: 's5',
+            fromId: 'BFLY',
+            toId: 'CHK',
+            dimensionMm: 400,
+            direction: 'E',
+            dn: 100),
+        AiSegment(
+            id: 's6',
+            fromId: 'CHK',
+            toId: 'B',
+            dimensionMm: 400,
+            direction: 'E',
+            dn: 100),
+      ],
+      [
+        AiComponent(
+            id: 'A', type: 'flange', flangeType: 'WN', sizeLarge: '100'),
+        AiComponent(
+            id: 'GV',
+            type: 'valve',
+            valveType: 'gate',
+            label: 'GV-1',
+            sizeLarge: '100'),
+        AiComponent(id: 'BALL', type: 'valve', valveType: 'ball'),
+        AiComponent(id: 'GLOBE', type: 'valve', valveType: 'globe'),
+        AiComponent(id: 'BFLY', type: 'valve', valveType: 'butterfly'),
+        AiComponent(id: 'CHK', type: 'valve', valveType: 'check'),
+        AiComponent(
+            id: 'B', type: 'flange', flangeType: 'BL', sizeLarge: '100'),
+        AiComponent(
+            id: 'sup', type: 'support', runIds: const ['s1'], label: 'PS-1'),
+        AiComponent(
+            id: 'pi',
+            type: 'instrument',
+            runIds: const ['s1'],
+            instrumentTag: 'PI-101'),
+        AiComponent(id: 'sp', type: 'spoolBreak', runIds: const ['s1']),
+      ],
+    );
+    final scene = buildScanPipeScene(scan);
+    PipeSceneFitting fitting(String id) =>
+        scene.fittings.firstWhere((f) => f.id == id);
+    expect(fitting('A').kind, PipeSceneFittingKind.flange);
+    expect(fitting('GV').kind, PipeSceneFittingKind.gateValve);
+    expect(fitting('BALL').kind, PipeSceneFittingKind.ballValve);
+    expect(fitting('GLOBE').kind, PipeSceneFittingKind.globeValve);
+    expect(fitting('BFLY').kind, PipeSceneFittingKind.butterflyValve);
+    expect(fitting('CHK').kind, PipeSceneFittingKind.checkValve);
+    expect(fitting('B').kind, PipeSceneFittingKind.blindFlange);
+    expect(fitting('sup').kind, PipeSceneFittingKind.support);
+    expect(fitting('sup').at.x, closeTo(400, 1e-6));
+    expect(fitting('pi').kind, PipeSceneFittingKind.instrument);
+    expect(fitting('pi').label, 'PI-101');
+    expect(fitting('sp').kind, PipeSceneFittingKind.spoolBreak);
   });
 
   test('odcinek bez kierunku nie dostaje wymyślonej osi', () {

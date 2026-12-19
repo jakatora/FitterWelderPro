@@ -100,20 +100,38 @@ int _nodeIndex(List<_Node> nodes, Offset p, double tol) {
   return nodes.length - 1;
 }
 
-PipeSceneFittingKind _kindOf(String tool) => switch (tool) {
-      'elbow90' || 'elbow45' => PipeSceneFittingKind.elbow,
-      'tee' => PipeSceneFittingKind.tee,
-      'olet' => PipeSceneFittingKind.olet,
-      'flange' || 'blindFlange' => PipeSceneFittingKind.flange,
-      'reducer' => PipeSceneFittingKind.reducer,
-      'gateValve' ||
-      'ballValve' ||
-      'checkValve' ||
-      'globeValve' ||
-      'butterflyValve' =>
-        PipeSceneFittingKind.valve,
-      _ => PipeSceneFittingKind.other,
-    };
+PipeSceneFittingKind _kindOf(String tool) => fittingKindOf(tool);
+
+bool _inlineFitting(String tool) =>
+    tool == 'support' || tool == 'instrument' || tool == 'spoolBreak';
+
+/// Places a support, instrument or spool break on the nearest pipe, including
+/// mid-run. The paper fraction is applied to that pipe's 3D centreline.
+({PipeSceneVec at, PipeSceneVec axis})? _placeOnRun(
+  NotebookFittingInput fitting,
+  List<({NotebookPipeInput pipe, PipeSceneVec start, PipeSceneVec end})> placed,
+  double tol,
+) {
+  ({PipeSceneVec at, PipeSceneVec axis})? best;
+  var bestDist = tol;
+  for (final item in placed) {
+    final a = item.pipe.a;
+    final b = item.pipe.b;
+    final ab = b - a;
+    final len2 = ab.dx * ab.dx + ab.dy * ab.dy;
+    if (len2 < 1e-6) continue;
+    final t =
+        (((fitting.pos - a).dx * ab.dx + (fitting.pos - a).dy * ab.dy) / len2)
+            .clamp(0.0, 1.0);
+    final foot = a + ab * t;
+    final dist = (fitting.pos - foot).distance;
+    if (dist > bestDist) continue;
+    bestDist = dist;
+    final axis = (item.end - item.start).unit ?? PipeSceneVec.east;
+    best = (at: item.start + (item.end - item.start) * t, axis: axis);
+  }
+  return best;
+}
 
 /// Reconstruct the notebook route in 3D.
 PipeScene buildNotebookPipeScene({
@@ -123,12 +141,19 @@ PipeScene buildNotebookPipeScene({
   double jointTolerance = 14.4,
   String title = 'Zeszyt ISO',
 }) {
-  final mapping = northDir == null ? null : IsoNorthMapping.fromNorthDir(northDir);
+  final mapping =
+      northDir == null ? null : IsoNorthMapping.fromNorthDir(northDir);
   final frame =
       mapping == null ? PipeSceneFrame.notebookGrid : PipeSceneFrame.geographic;
   final warnings = <String>[];
   final nodes = <_Node>[];
-  final usable = <({NotebookPipeInput pipe, int a, int b, IsoSpatialVector dir, double mm})>[];
+  final usable = <({
+    NotebookPipeInput pipe,
+    int a,
+    int b,
+    IsoSpatialVector dir,
+    double mm
+  })>[];
 
   for (final pipe in pipes) {
     final dir = _directionOf(pipe);
@@ -211,10 +236,11 @@ PipeScene buildNotebookPipeScene({
         queue.add(from);
       }
     }
-    remaining.removeWhere((edge) =>
-        nodes[edge.a].world != null && nodes[edge.b].world != null);
+    remaining.removeWhere(
+        (edge) => nodes[edge.a].world != null && nodes[edge.b].world != null);
     if (remaining.isNotEmpty) {
-      componentShift = componentShift + PipeSceneVec(0, _sceneSpanGuess(nodes), 0);
+      componentShift =
+          componentShift + PipeSceneVec(0, _sceneSpanGuess(nodes), 0);
     }
   }
 
@@ -248,16 +274,21 @@ PipeScene buildNotebookPipeScene({
     ));
   }
 
+  final placedRuns =
+      <({NotebookPipeInput pipe, PipeSceneVec start, PipeSceneVec end})>[
+    for (final run in runs)
+      for (final edge in usable)
+        if (edge.pipe.id == run.id)
+          (pipe: edge.pipe, start: run.start, end: run.end),
+  ];
+
   final sceneFittings = <PipeSceneFitting>[];
   for (final fitting in fittings) {
     if (fitting.toolName == 'northArrow' ||
         fitting.toolName == 'flowArrow' ||
         fitting.toolName == 'text' ||
         fitting.toolName == 'weld' ||
-        fitting.toolName == 'fieldWeld' ||
-        fitting.toolName == 'support' ||
-        fitting.toolName == 'instrument' ||
-        fitting.toolName == 'spoolBreak') {
+        fitting.toolName == 'fieldWeld') {
       continue;
     }
     _Node? node;
@@ -267,8 +298,15 @@ PipeScene buildNotebookPipeScene({
         break;
       }
     }
-    final at = node?.world;
+    var at = node?.world;
+    PipeSceneVec? inlineAxis;
+    if (at == null && _inlineFitting(fitting.toolName)) {
+      final placed = _placeOnRun(fitting, placedRuns, jointTolerance * 2);
+      at = placed?.at;
+      inlineAxis = placed?.axis;
+    }
     if (at == null) continue;
+    final atPoint = at;
     PipeSceneVec? incoming, outgoing, branch;
     double? angle;
     if (fitting.spatialBend != null) {
@@ -285,19 +323,20 @@ PipeScene buildNotebookPipeScene({
     } else {
       final attached = runs
           .where((run) =>
-              (run.start - at).length < 0.6 || (run.end - at).length < 0.6)
+              (run.start - atPoint).length < 0.6 ||
+              (run.end - atPoint).length < 0.6)
           .toList();
       if (attached.length >= 2) {
-        incoming = (attached[0].start - at).length < 0.6
+        incoming = (attached[0].start - atPoint).length < 0.6
             ? attached[0].delta
             : -attached[0].delta;
-        outgoing = (attached[1].start - at).length < 0.6
+        outgoing = (attached[1].start - atPoint).length < 0.6
             ? attached[1].delta
             : -attached[1].delta;
         angle = sceneBendAngleDeg(incoming, outgoing);
       }
       if (attached.length >= 3) {
-        branch = (attached[2].start - at).length < 0.6
+        branch = (attached[2].start - atPoint).length < 0.6
             ? attached[2].delta
             : -attached[2].delta;
       }
@@ -305,13 +344,14 @@ PipeScene buildNotebookPipeScene({
     sceneFittings.add(PipeSceneFitting(
       id: fitting.id,
       kind: _kindOf(fitting.toolName),
-      at: at,
+      at: atPoint,
       label: fitting.label.isEmpty ? fitting.toolName : fitting.label,
       dn: fitting.dn,
-      incoming: incoming,
+      incoming: incoming ?? inlineAxis,
       outgoing: outgoing,
       branch: branch,
       angleDeg: angle,
+      toolName: fitting.toolName,
     ));
   }
 

@@ -70,7 +70,70 @@ enum PipeSceneFrame {
   notebookGrid,
 }
 
-enum PipeSceneFittingKind { elbow, tee, olet, valve, flange, reducer, other }
+enum PipeSceneFittingKind {
+  elbow,
+  tee,
+  olet,
+  valve,
+  gateValve,
+  ballValve,
+  globeValve,
+  butterflyValve,
+  checkValve,
+  flange,
+  blindFlange,
+  reducer,
+  support,
+  instrument,
+  spoolBreak,
+  other,
+}
+
+/// Maps a notebook tool name or a scanner type onto the 3D fitting kind.
+PipeSceneFittingKind fittingKindOf(String raw) {
+  final t = raw.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+  return switch (t) {
+    'elbow90' || 'elbow45' || 'elbow' || 'bend' => PipeSceneFittingKind.elbow,
+    'tee' || 'reducingtee' || 'redtee' || 'cross' => PipeSceneFittingKind.tee,
+    'olet' || 'weldolet' => PipeSceneFittingKind.olet,
+    'gatevalve' || 'gate' => PipeSceneFittingKind.gateValve,
+    'ballvalve' || 'ball' => PipeSceneFittingKind.ballValve,
+    'globevalve' || 'globe' => PipeSceneFittingKind.globeValve,
+    'butterflyvalve' || 'butterfly' => PipeSceneFittingKind.butterflyValve,
+    'checkvalve' || 'check' => PipeSceneFittingKind.checkValve,
+    'valve' => PipeSceneFittingKind.valve,
+    'blindflange' || 'blind' => PipeSceneFittingKind.blindFlange,
+    'flange' => PipeSceneFittingKind.flange,
+    'reducer' ||
+    'concentricreducer' ||
+    'eccentricreducer' =>
+      PipeSceneFittingKind.reducer,
+    'support' => PipeSceneFittingKind.support,
+    'instrument' || 'gauge' || 'manometer' => PipeSceneFittingKind.instrument,
+    'spoolbreak' || 'spool' => PipeSceneFittingKind.spoolBreak,
+    _ when t.endsWith('valve') => PipeSceneFittingKind.valve,
+    _ => PipeSceneFittingKind.other,
+  };
+}
+
+String fittingKindLabel(PipeSceneFittingKind kind) => switch (kind) {
+      PipeSceneFittingKind.elbow => 'Kolano',
+      PipeSceneFittingKind.tee => 'Trójnik',
+      PipeSceneFittingKind.olet => 'Olet',
+      PipeSceneFittingKind.valve => 'Zawór',
+      PipeSceneFittingKind.gateValve => 'Zasuwa',
+      PipeSceneFittingKind.ballValve => 'Zawór kulowy',
+      PipeSceneFittingKind.globeValve => 'Zawór grzybkowy',
+      PipeSceneFittingKind.butterflyValve => 'Zawór motylkowy',
+      PipeSceneFittingKind.checkValve => 'Zawór zwrotny',
+      PipeSceneFittingKind.flange => 'Kołnierz',
+      PipeSceneFittingKind.blindFlange => 'Kołnierz zaślepiający',
+      PipeSceneFittingKind.reducer => 'Redukcja',
+      PipeSceneFittingKind.support => 'Podpora',
+      PipeSceneFittingKind.instrument => 'Przyrząd',
+      PipeSceneFittingKind.spoolBreak => 'Podział spoola',
+      PipeSceneFittingKind.other => 'Element',
+    };
 
 /// One straight centreline run.
 class PipeSceneRun {
@@ -116,6 +179,7 @@ class PipeSceneFitting {
     this.outgoing,
     this.branch,
     this.angleDeg,
+    this.toolName = '',
   });
 
   final String id;
@@ -125,6 +189,7 @@ class PipeSceneFitting {
   final int? dn;
   final PipeSceneVec? incoming, outgoing, branch;
   final double? angleDeg;
+  final String toolName;
 }
 
 class PipeScene {
@@ -148,7 +213,9 @@ class PipeScene {
     if (runs.isEmpty) {
       return (min: PipeSceneVec.zero, max: PipeSceneVec.zero);
     }
-    var minX = runs.first.start.x, minY = runs.first.start.y, minZ = runs.first.start.z;
+    var minX = runs.first.start.x,
+        minY = runs.first.start.y,
+        minZ = runs.first.start.z;
     var maxX = minX, maxY = minY, maxZ = minZ;
     void eat(PipeSceneVec p) {
       minX = math.min(minX, p.x);
