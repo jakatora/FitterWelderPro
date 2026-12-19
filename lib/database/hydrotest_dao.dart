@@ -247,7 +247,8 @@ class HydrotestRecord {
         meta: HydrotestProtocolMeta.fromRow(r),
       );
 
-  static double? _d(Object? v) => (v as num?)?.toDouble();
+  static double? _d(Object? v) =>
+      v is num && v.isFinite ? v.toDouble() : null;
 }
 
 /// Register of hydrostatic tests. Same shape as the other DAOs in this folder

@@ -264,8 +264,9 @@ class QuoteSettings {
       scheme: WeldScheme.fromCode(_s(raw['scheme'])) ??
           const WeldScheme(root: QuoteProcess.tig, fill: QuoteProcess.mma),
       site: QuoteSite.fromCode(_s(raw['site'])),
-      validityDays:
-          raw['validity'] is num ? (raw['validity'] as num).toInt() : 30,
+      validityDays: raw['validity'] is num && (raw['validity'] as num).isFinite
+          ? (raw['validity'] as num).toInt()
+          : 30,
       terms: raw['terms'] is String ? raw['terms'] as String : '',
     );
   }
@@ -284,7 +285,9 @@ class QuoteSettingsStore {
     if (raw == null || raw.isEmpty) return const QuoteSettings();
     try {
       return QuoteSettings.fromJson(jsonDecode(raw));
-    } on FormatException {
+    } catch (_) {
+      // Obcięty JSON, zły typ albo 1e400 (Infinity) nie mogą wywalić
+      // ekranu stawek — nowa wycena startuje z wartości domyślnych.
       return const QuoteSettings();
     }
   }

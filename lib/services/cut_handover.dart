@@ -101,18 +101,32 @@ class CutHandover {
       final rows = await tx.query('projects',
           where: 'id = ? AND owner_scope = ?', whereArgs: [id, owner.key]);
       if (rows.isEmpty) throw StateError('Project unavailable');
-      final project = Project.fromRow(rows.single);
+      final Project project;
+      try {
+        project = Project.fromRow(rows.single);
+      } catch (_) {
+        throw StateError('Project unavailable');
+      }
       Future<List<Map<String, Object?>>> children(String table,
               {String? orderBy}) =>
           tx.query(table,
               where: 'project_id = ?', whereArgs: [id], orderBy: orderBy);
-      final segments = (await children('segments', orderBy: 'seq_no'))
-          .map(Segment.fromRow)
-          .toList();
+      final List<Segment> segments;
+      try {
+        segments = (await children('segments', orderBy: 'seq_no'))
+            .map(Segment.fromRow)
+            .toList();
+      } catch (_) {
+        throw StateError('Project unavailable');
+      }
       final marks = <String, double>{
         for (final row in await children('cut_marks'))
-          CutMarkDao.keyOf(row['segment_id'] as String, row['part'] as int):
-              (row['cut_mm'] as num).toDouble()
+          if (row['segment_id'] is String &&
+              row['part'] is num &&
+              row['cut_mm'] is num &&
+              (row['cut_mm'] as num).isFinite)
+            CutMarkDao.keyOf(row['segment_id'] as String, (row['part'] as num).toInt()):
+                (row['cut_mm'] as num).toDouble()
       };
       final library = await tx.rawQuery(
           'SELECT id, type FROM component_library WHERE owner_scope = ? AND id IN ('

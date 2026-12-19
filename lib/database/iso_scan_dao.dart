@@ -111,9 +111,15 @@ class ScanCutDraft {
 
   String? get inputs {
     if (_stored == null) return null;
-    if (jsonDecode(_stored) case [String stamp, String data]
-        when stamp == _digest(data)) {
-      return data;
+    try {
+      if (jsonDecode(_stored) case [String stamp, String data]
+          when stamp == _digest(data)) {
+        return data;
+      }
+    } on FormatException {
+      throw const FormatException('Mismatched cut review');
+    } catch (_) {
+      throw const FormatException('Mismatched cut review');
     }
     throw const FormatException('Mismatched cut review');
   }
@@ -124,12 +130,17 @@ class ScanCutDraft {
   /// Read only from the same version checked by the CUT transaction.
   /// Null means untouched, whereas an empty string rejects the OCR label.
   String? get sheetCorrection {
-    final data = inputs;
-    if (data == null) return null;
-    if (jsonDecode(data) case {'identification': {'sheet': String label}}) {
-      return label;
+    try {
+      final data = inputs;
+      if (data == null) return null;
+      if (jsonDecode(data) case {'identification': {'sheet': String label}}) {
+        return label;
+      }
+      return null;
+    } catch (_) {
+      // A damaged review must not block saving a CUT project.
+      return null;
     }
-    return null;
   }
 
   String _digest(String data) => sha256.convert(utf8.encode(jsonEncode(
@@ -138,15 +149,21 @@ class ScanCutDraft {
   static Future<ScanCutDraft> _read(
       DatabaseExecutor db, LocalRecordOwner owner, String ref) async {
     owner.requireCurrent();
-    if (jsonDecode(ref) case [String id, int created, String _]) {
-      final rows = await db.query(IsoScanDao.table,
-          columns: ['id','created_at','envelope_json','cut_review'],
-          where: 'owner_scope = ? AND id = ? AND created_at = ?',
-          whereArgs: [owner.key, id, created]);
-      owner.requireCurrent();
-      if (rows.isNotEmpty && IsoScanRecord.fromRow(rows.single).projectRef == ref) {
-        return ScanCutDraft._(ref, owner.key, rows.single['cut_review'] as String?);
+    try {
+      if (jsonDecode(ref) case [String id, int created, String _]) {
+        final rows = await db.query(IsoScanDao.table,
+            columns: ['id','created_at','envelope_json','cut_review'],
+            where: 'owner_scope = ? AND id = ? AND created_at = ?',
+            whereArgs: [owner.key, id, created]);
+        owner.requireCurrent();
+        if (rows.isNotEmpty && IsoScanRecord.fromRow(rows.single).projectRef == ref) {
+          final stored = rows.single['cut_review'];
+          return ScanCutDraft._(
+              ref, owner.key, stored is String ? stored : (stored == null ? null : ''));
+        }
       }
+    } on FormatException {
+      throw const ScanCutsChanged();
     }
     throw const ScanCutsChanged();
   }
@@ -171,7 +188,13 @@ class ScanNumberDraft {
 
   const ScanNumberDraft._(this.ref, this._profile, this._stored);
 
-  String get _stamp => jsonEncode((jsonDecode(ref) as List).sublist(1));
+  String get _stamp {
+    try {
+      return jsonEncode((jsonDecode(ref) as List).sublist(1));
+    } catch (_) {
+      throw const FormatException('Unknown weld number draft');
+    }
+  }
 
   bool get hasEdits => _stored != null;
   String get sheet => sha256.convert(utf8.encode(_stamp)).toString();
@@ -184,7 +207,12 @@ class ScanNumberDraft {
 
   Map<String, List<String?>> get choices {
     if (_stored == null) return const {};
-    final data = jsonDecode(_stored);
+    final Object? data;
+    try {
+      data = jsonDecode(_stored);
+    } catch (_) {
+      throw const FormatException('Unknown weld number draft');
+    }
     if (data case {'version': 1, 'scan': String stamp, 'groups': Map<String, dynamic> groups}
         when stamp == _stamp) {
       final result = <String, List<String?>>{};
@@ -203,14 +231,20 @@ class ScanNumberDraft {
   static Future<ScanNumberDraft> _read(
       DatabaseExecutor db, LocalRecordOwner owner, String ref) async {
     owner.requireCurrent();
-    if (jsonDecode(ref) case [String id, int created, String _]) {
-      final rows = await db.query(IsoScanDao.table,
-          where: 'owner_scope = ? AND id = ? AND created_at = ?',
-          whereArgs: [owner.key, id, created]);
-      owner.requireCurrent();
-      if (rows.isNotEmpty && IsoScanRecord.fromRow(rows.single).projectRef == ref) {
-        return ScanNumberDraft._(ref, owner.key, rows.single['weld_numbers'] as String?);
+    try {
+      if (jsonDecode(ref) case [String id, int created, String _]) {
+        final rows = await db.query(IsoScanDao.table,
+            where: 'owner_scope = ? AND id = ? AND created_at = ?',
+            whereArgs: [owner.key, id, created]);
+        owner.requireCurrent();
+        if (rows.isNotEmpty && IsoScanRecord.fromRow(rows.single).projectRef == ref) {
+          final stored = rows.single['weld_numbers'];
+          return ScanNumberDraft._(
+              ref, owner.key, stored is String ? stored : (stored == null ? null : ''));
+        }
       }
+    } on FormatException {
+      throw const ScanNumbersChanged();
     }
     throw const ScanNumbersChanged();
   }
@@ -383,8 +417,18 @@ class IsoScanDao {
         final ref = scan.projectRef;
         sources[ref] = (
           record: scan,
-          review: ScanCutDraft._(ref, owner.key, row['cut_review'] as String?),
-          numbers: ScanNumberDraft._(ref, owner.key, row['weld_numbers'] as String?),
+          review: ScanCutDraft._(
+              ref,
+              owner.key,
+              row['cut_review'] is String
+                  ? row['cut_review'] as String
+                  : (row['cut_review'] == null ? null : '')),
+          numbers: ScanNumberDraft._(
+              ref,
+              owner.key,
+              row['weld_numbers'] is String
+                  ? row['weld_numbers'] as String
+                  : (row['weld_numbers'] == null ? null : '')),
           journals: <ScanJournalSource>[],
         );
       }
