@@ -117,6 +117,12 @@ class WrapTileLayout {
 
   WrapTileLayout._(this.stripLengthMm, this.heightNeededMm, this.tileWidthMm,
       this.tileHeightMm) {
+    if (!stripLengthMm.isFinite ||
+        !heightNeededMm.isFinite ||
+        !tileWidthMm.isFinite ||
+        !tileHeightMm.isFinite) {
+      throw ArgumentError('Template dimensions must be finite');
+    }
     columns = _count(stripLengthMm, tileWidthMm);
     rows = _count(heightNeededMm, tileHeightMm);
     if (columns * rows > maxTiles) {
@@ -139,8 +145,12 @@ class WrapTileLayout {
     ]);
   }
 
-  static int _count(double length, double tile) =>
-      math.max(1, ((length - overlapMm) / (tile - overlapMm)).ceil());
+  static int _count(double length, double tile) {
+    // `.ceil()` on NaN/Infinity throws UnsupportedError. sheetCount is shown
+    // on the layout screen before export, so a bad size must not crash it.
+    if (!length.isFinite || !tile.isFinite || tile <= overlapMm) return 1;
+    return math.max(1, ((length - overlapMm) / (tile - overlapMm)).ceil());
+  }
 
   /// Ile kartek zająłby prostokąt (bez rzucania wyjątku przy limicie).
   static int sheetCount(double areaWidthMm, double areaHeightMm,

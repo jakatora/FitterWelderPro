@@ -32,14 +32,19 @@ final List<(String, String Function(PassivationRecord))> _columns = [
   ('Obszar / Area', (r) => r.area),
   ('Środek / Agent', (r) => r.agent),
   ('Partia / Batch', (r) => r.agentBatch),
-  ('Czas (min) / Time (min)', (r) => formatPassivationNumber(r.dwellMin)),
-  ('Temp. (°C)', (r) => formatPassivationNumber(r.tempC)),
-  ('Płukanie µS/cm / Rinse µS/cm', (r) => formatPassivationNumber(r.rinseUsCm)),
+  ('Czas (min) / Time (min)', (r) => _exportNumber(r.dwellMin)),
+  ('Temp. (°C)', (r) => _exportNumber(r.tempC)),
+  ('Płukanie µS/cm / Rinse µS/cm', (r) => _exportNumber(r.rinseUsCm)),
   ('Test', (r) => r.testMethod),
   ('Wynik / Result', (r) => r.testResult),
   ('Wykonał / By', (r) => r.byStamp),
   ('Uwagi / Notes', (r) => r.notes),
 ];
+
+/// [formatPassivationNumber] throws on NaN/Infinity via [decimalInputText].
+/// A damaged row must still export: treat a non-finite reading as missing.
+String _exportNumber(double? v) =>
+    v == null || !v.isFinite ? '' : formatPassivationNumber(v);
 
 List<String> get passivationCsvHeaders =>
     _columns.map((c) => c.$1).toList(growable: false);

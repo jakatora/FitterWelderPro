@@ -66,13 +66,14 @@ const PressureTestPreset kHydrotestLegacyPreset = PressureTestPreset.b313Hydro;
 /// hold time, is the difference between an incomplete record and a failed
 /// test.
 String formatHydrotestValue(double? v, {int decimals = 2, String unit = ''}) {
-  if (v == null) return '—';
+  if (v == null || !v.isFinite) return '—';
   final n = v.toStringAsFixed(decimals);
   return unit.isEmpty ? n : '$n $unit';
 }
 
 /// Keep a small positive capacity or duration visible at workshop precision.
 String formatHydrotestMagnitude(double value, {int decimals = 1}) {
+  if (!value.isFinite) return '—';
   final display = value.toStringAsFixed(decimals);
   if (value > 0 && double.tryParse(display) == 0) {
     return value.toStringAsPrecision(2);
@@ -87,7 +88,7 @@ String formatHydrotestMagnitude(double value, {int decimals = 1}) {
 /// an inspector who has to convert by hand is an inspector who finds a
 /// discrepancy that is not there.
 String formatHydrotestPressure(double? bar) {
-  if (bar == null) return '—';
+  if (bar == null || !bar.isFinite) return '—';
   return '${bar.toStringAsFixed(2)} bar  '
       '(${(bar / kBarPerMpa).toStringAsFixed(3)} MPa · '
       '${(bar * kPsiPerBar).toStringAsFixed(0)} psi)';
@@ -99,7 +100,7 @@ String formatHydrotestPressure(double? bar) {
 /// the fractional form only appears when somebody actually held for half a
 /// minute more.
 String formatHydrotestHold(double? minutes) {
-  if (minutes == null) return '—';
+  if (minutes == null || !minutes.isFinite) return '—';
   final whole = minutes.roundToDouble() == minutes;
   return whole ? '${minutes.toStringAsFixed(0)} min' : '$minutes min';
 }
@@ -107,7 +108,7 @@ String formatHydrotestHold(double? minutes) {
 /// The line length back in metres, the unit the crew measured in. Stored in
 /// millimetres like every other length in the app (see `hydrotest_dao.dart`).
 String formatHydrotestLength(double? lengthMm) {
-  if (lengthMm == null) return '—';
+  if (lengthMm == null || !lengthMm.isFinite) return '—';
   return '${(lengthMm / 1000.0).toStringAsFixed(1)} m';
 }
 
@@ -151,6 +152,7 @@ String formatHydrotestStressRatio(PressureTestPreset p, double? ratio) {
   final symbol = p.ratioSymbol;
   if (symbol == null) return '— (nie dotyczy / n/a)';
   final r = ratio ?? 1.0;
+  if (!r.isFinite) return '—';
   final cap = p.ratioCap;
   if (cap != null && r > cap) {
     return '$symbol = ${r.toStringAsFixed(2)} → ${cap.toStringAsFixed(2)} '
