@@ -31,8 +31,9 @@ double? localIsoMm(String text) {
   return parseDecimal(value);
 }
 
-String localIsoNumber(double mm) =>
-    mm.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+String localIsoNumber(double mm) => mm.isFinite
+    ? mm.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')
+    : '—';
 
 AiScanResult localIsoDraft(List<LocalIsoRun> runs,
     {String drawing = '', String sheet = '', String revision = ''}) {

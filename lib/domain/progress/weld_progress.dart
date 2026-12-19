@@ -33,8 +33,8 @@ library;
 
 import 'dart:math' as math;
 
-import '../../utils/decimal_parse.dart';
 import '../quotes/quote_calculator.dart' show npsInchesForOd;
+import '../weld_journal/weld_dimensions.dart';
 import '../weld_journal/weld_entry.dart';
 import '../weld_journal/weld_ndt.dart';
 import '../weld_journal/weld_stats.dart';
@@ -52,7 +52,8 @@ class WeldDi {
 
 /// DI spoiny z jej OD albo null, gdy OD nie ma albo nie jest liczbą > 0.
 WeldDi? weldDiameterInches(WeldEntry e) {
-  final od = parseDecimal(e.od);
+  // „60,3 mm” i „Ø60,3” to ta sama rura co „60,3”; DN nadal nie jest OD.
+  final od = parseJournalDimensionMm(e.od);
   if (od == null || od <= 0) return null;
   final nps = npsInchesForOd(od);
   if (nps != null) return WeldDi(nps);

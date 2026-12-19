@@ -378,9 +378,21 @@ PositionMatch matchPosition(String weldToken, Set<String> allowed) {
 
 bool _outside(double value, double? min, double? max) {
   const eps = 1e-9;
+  if (!value.isFinite) return false;
   if (min != null && value < min - eps) return true;
   if (max != null && value > max + eps) return true;
   return false;
+}
+
+void _nonFinite(List<RangeIssue> out, WeldCheckField field, double value) {
+  out.add(RangeIssue(
+    field: field,
+    severity: RangeIssueSeverity.cannotCompare,
+    allowed: 'finite',
+    actual: '$value',
+    reasonPl: 'Wartość nie jest liczbą skończoną — nie da się jej porównać.',
+    reasonEn: 'The value is not a finite number — it cannot be compared.',
+  ));
 }
 
 double? _efficiencyFor(Set<WeldProcessFamily> families) {
@@ -442,7 +454,9 @@ void _checkScope({
   }
 
   final t = weld.thicknessMm;
-  if (t != null && _outside(t, thicknessMin, thicknessMax)) {
+  if (t != null && !t.isFinite) {
+    _nonFinite(out, WeldCheckField.thickness, t);
+  } else if (t != null && _outside(t, thicknessMin, thicknessMax)) {
     out.add(RangeIssue(
       field: WeldCheckField.thickness,
       allowed: _range(thicknessMin, thicknessMax, 'mm'),
@@ -451,7 +465,9 @@ void _checkScope({
   }
 
   final d = weld.outsideDiameterMm;
-  if (d != null && _outside(d, diameterMin, diameterMax)) {
+  if (d != null && !d.isFinite) {
+    _nonFinite(out, WeldCheckField.diameter, d);
+  } else if (d != null && _outside(d, diameterMin, diameterMax)) {
     out.add(RangeIssue(
       field: WeldCheckField.diameter,
       allowed: _range(diameterMin, diameterMax, 'mm'),
@@ -552,7 +568,10 @@ List<RangeIssue> checkWeldAgainstWps(WeldParameters weld, WpsRecord wps) {
       }
     }
     if (value == null && weld.heatInputKjMm != null) {
-      if (weld.heatInputMethod == wps.heatInputMethod) {
+      if (!weld.heatInputKjMm!.isFinite) {
+        _nonFinite(out, WeldCheckField.heatInput, weld.heatInputKjMm!);
+        rawButNoEfficiency = false;
+      } else if (weld.heatInputMethod == wps.heatInputMethod) {
         value = weld.heatInputKjMm;
       } else {
         final method = weld.heatInputMethod;
@@ -602,7 +621,11 @@ List<RangeIssue> checkWeldAgainstWps(WeldParameters weld, WpsRecord wps) {
   // ---- Podgrzewanie: nie mniej niż minimum z WPS.
   final preheat = weld.preheatC;
   final preheatMin = wps.preheatMinC;
-  if (preheat != null && preheatMin != null && preheat < preheatMin - 1e-9) {
+  if (preheat != null && !preheat.isFinite) {
+    _nonFinite(out, WeldCheckField.preheat, preheat);
+  } else if (preheat != null &&
+      preheatMin != null &&
+      preheat < preheatMin - 1e-9) {
     out.add(RangeIssue(
       field: WeldCheckField.preheat,
       allowed: '≥ ${_fmt(preheatMin)} °C',
@@ -613,7 +636,9 @@ List<RangeIssue> checkWeldAgainstWps(WeldParameters weld, WpsRecord wps) {
   // ---- Międzyściegowa: nie więcej niż maksimum z WPS.
   final interpass = weld.interpassC;
   final interpassMax = wps.interpassMaxC;
-  if (interpass != null &&
+  if (interpass != null && !interpass.isFinite) {
+    _nonFinite(out, WeldCheckField.interpass, interpass);
+  } else if (interpass != null &&
       interpassMax != null &&
       interpass > interpassMax + 1e-9) {
     out.add(RangeIssue(

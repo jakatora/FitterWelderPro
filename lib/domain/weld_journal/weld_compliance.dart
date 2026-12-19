@@ -33,6 +33,7 @@ import '../qualification/welder_certificate.dart';
 import '../welding/heat_input.dart';
 import '../wps/weld_range_check.dart';
 import '../wps/wps_record.dart';
+import 'weld_dimensions.dart';
 import 'weld_entry.dart';
 
 // ─── Energia liniowa z konwencją ────────────────────────────────────────────
@@ -114,7 +115,9 @@ WeldProductForm? productFormOfWeld(String od, {String form = ''}) {
     case WeldProductKind.plate:
       return WeldProductForm.plate;
   }
-  final d = WeldParameters.parseNumber(od);
+  // DN („DN100”) nie jest średnicą — ta sama reguła co lista cięć i kontrola
+  // odgałęzienia. Inaczej DN100 dawało „rurę Ø100”, a WPS porównywała 100 mm.
+  final d = parseJournalDimensionMm(od);
   return d != null && d > 0 ? WeldProductForm.pipe : null;
 }
 
@@ -156,8 +159,8 @@ bool? branchOfWeld(String jointType) =>
 WeldParameters weldParametersOf(WeldEntry e) {
   final hi = splitHeatInput(e.heatInput);
   return WeldParameters(
-    thicknessMm: WeldParameters.parseNumber(e.t),
-    outsideDiameterMm: WeldParameters.parseNumber(e.od),
+    thicknessMm: parseJournalDimensionMm(e.t),
+    outsideDiameterMm: parseJournalDimensionMm(e.od),
     materialGroup: materialGroupOfWeld(e.material),
     process: _nonEmpty(e.method),
     position: _nonEmpty(e.position),
