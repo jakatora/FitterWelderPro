@@ -2360,7 +2360,7 @@ class _HydrotestSaveSheetState extends State<_HydrotestSaveSheet> {
       firstDate: first,
       lastDate: last,
     );
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
     setState(() {
       ctrl.text = _iso(picked);
       if (ctrl == _calDueCtrl) _dueFromRegister = false;

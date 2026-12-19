@@ -151,7 +151,7 @@ class _CompareCutsState extends State<_CompareCuts> {
 
   String sizeOf(Segment piece) {
     String size(double value) =>
-        decimalInputText(value).replaceFirst(RegExp(r'\.0$'), '');
+        decimalDisplayText(value, stripTrailingZero: true);
     return 'Ø${size(piece.diameterMm)} × ${size(piece.wallThicknessMm)} mm';
   }
 

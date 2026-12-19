@@ -468,13 +468,19 @@ List<String> get weldJournalCsvHeaders =>
 /// text into "Uwagi" — `grań OK; lico do szlifowania` or `spoina "na zimno"`
 /// — and an unescaped semicolon there would shift every later column of that
 /// row by one, silently attributing the wrong WPS to the wrong weld.
+///
+/// A leading `=`, `+`, `-` or `@` would make Excel/LibreOffice evaluate the
+/// cell as a formula (`=1+1` shows 2, `=HYPERLINK(…)` runs). Such text gets
+/// a leading apostrophe — the same spreadsheet convention as the cut-list
+/// CSV and the work-offer export.
 String escapeCsvField(String raw) {
-  final needsQuotes = raw.contains(kWeldJournalCsvSeparator) ||
-      raw.contains('"') ||
-      raw.contains('\n') ||
-      raw.contains('\r');
-  if (!needsQuotes) return raw;
-  return '"${raw.replaceAll('"', '""')}"';
+  final safe = raw.startsWith(RegExp(r'[=+\-@]')) ? "'$raw" : raw;
+  final needsQuotes = safe.contains(kWeldJournalCsvSeparator) ||
+      safe.contains('"') ||
+      safe.contains('\n') ||
+      safe.contains('\r');
+  if (!needsQuotes) return safe;
+  return '"${safe.replaceAll('"', '""')}"';
 }
 
 /// Builds the whole CSV document: BOM, header row, then one row per record

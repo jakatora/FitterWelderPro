@@ -91,9 +91,9 @@ class PdfExportService {
     // (ta sama co ekran i CSV).
     final summary = summarizeCutList(
       segments: segments,
-      stockLengthMm: project.stockLengthMm,
-      sawKerfMm: project.sawKerfMm,
-      joinGapMm: project.gapMm,
+      stockLengthMm: finiteOr(project.stockLengthMm, 6000),
+      sawKerfMm: finiteOr(project.sawKerfMm, 1),
+      joinGapMm: finiteOr(project.gapMm, 0),
     );
 
     // Resolve each mark once for both the counter and the bar rows. Equal
@@ -139,7 +139,7 @@ class PdfExportService {
             padding: const pw.EdgeInsets.only(top: 5),
             child: pw.Text(
               '${t("Szczelina projektu", "Project weld gap")} '
-              '${decimalInputText(project.gapMm).replaceFirst(RegExp(r'\.0$'), '')} mm',
+              '${decimalDisplayText(project.gapMm, stripTrailingZero: true)} mm',
               style: pw.TextStyle(fontSize: 9, color: _kInkMuted),
             ),
           ),
@@ -254,9 +254,9 @@ class PdfExportService {
         children: [
           _summaryCell(t('Materiał', 'Material'), p.materialGroup),
           _summaryCell(t('Sztanga', 'Stock'),
-              '${decimalInputText(p.stockLengthMm).replaceFirst(RegExp(r'\.0$'), '')} mm'),
+              '${decimalDisplayText(p.stockLengthMm, stripTrailingZero: true)} mm'),
           _summaryCell(
-              t('Rzaz', 'Kerf'), '${decimalInputText(p.sawKerfMm)} mm'),
+              t('Rzaz', 'Kerf'), '${decimalDisplayText(p.sawKerfMm)} mm'),
           _summaryCell(t('Segmenty', 'Segments'), '${summary.segmentCount}'),
           _summaryCell(t('Sztangi', 'Bars'), '${summary.totalBars}'),
           _summaryCell(t('Rura netto', 'Net pipe'),
@@ -311,8 +311,8 @@ class PdfExportService {
     final kerf = formatCutMm(g.sawLossMm(project.stockLengthMm));
     final pieceCount = g.plans.fold<int>(0, (n, bar) => n + bar.pieces.length);
     final barCount = g.plans.length;
-    final title = 'Ø${decimalInputText(g.diameterMm)} × '
-        '${decimalInputText(g.wallMm)} mm  ·  '
+    final title = 'Ø${decimalDisplayText(g.diameterMm)} × '
+        '${decimalDisplayText(g.wallMm)} mm  ·  '
         '${t.pieces(pieceCount)}  ·  ${t.bars(barCount)}';
 
     return [
@@ -538,8 +538,8 @@ class PdfExportService {
             return pw.TableRow(
               children: [
                 _cell(label, bold: true),
-                _cell('${decimalInputText(s.diameterMm)}×'
-                    '${decimalInputText(s.wallThicknessMm)}'),
+                _cell('${decimalDisplayText(s.diameterMm)}×'
+                    '${decimalDisplayText(s.wallThicknessMm)}'),
                 _cell(s.isoExpr),
                 _cell(formatCutMm(s.isoMm)),
                 _cell(formatCutMm(s.cutMm), size: 10, bold: true),

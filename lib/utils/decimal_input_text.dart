@@ -23,6 +23,21 @@ String decimalInputText(double value) {
   return negative ? '-$expanded' : expanded;
 }
 
+/// Shop-floor display of a stored number. A damaged database row can carry
+/// NaN or Infinity; those print as an em dash instead of throwing and taking
+/// the project list, cut list or BOM down with them.
+String decimalDisplayText(double value, {bool stripTrailingZero = false}) {
+  if (!value.isFinite) return '—';
+  final text = decimalInputText(value);
+  return stripTrailingZero ? text.replaceFirst(RegExp(r'\.0$'), '') : text;
+}
+
+/// Nesting and layout need a finite length. Corrupt stock / kerf / gap
+/// values fall back to the same defaults [Project.fromRow] uses for a
+/// missing column, so one bad row cannot block the whole cut plan.
+double finiteOr(double value, double fallback) =>
+    value.isFinite ? value : fallback;
+
 /// Displays the absolute difference at the decimal precision of both readings.
 /// Integer subtraction avoids showing binary rounding tails such as
 /// 0.03999999999999915 when the user entered -20.04 and -20.

@@ -33,7 +33,7 @@ String? Function(String?) decimalValidator(BuildContext context) => (raw) {
 
 /// `1.5` → „1,5" w PL, „1.5" w EN; `null` → pusty tekst.
 String formatDecimalField(double? v, {bool? english}) {
-  if (v == null) return '';
+  if (v == null || !v.isFinite) return '';
   final raw = decimalInputText(v);
   final text = raw.endsWith('.0') ? raw.substring(0, raw.length - 2) : raw;
   return (english ?? AppLanguageController.isEnglish)

@@ -253,7 +253,7 @@ double? parseO2Ppm(String raw) {
 
 /// `12`, `12.5` — no trailing ".0" in a field the welder reads back.
 String formatO2Ppm(double? v) {
-  if (v == null) return '';
+  if (v == null || !v.isFinite) return '';
   if (v == v.roundToDouble()) return v.toStringAsFixed(0);
   return v.toString();
 }

@@ -68,7 +68,7 @@ bool Function(LibraryComponent) _libraryFilter(String query) {
           (mm == value ||
               (match[1] == null &&
                   !number.contains('.') &&
-                  decimalInputText(mm).startsWith(number)));
+                  decimalDisplayText(mm).startsWith(number)));
       tests.add((c) {
         final od = fits(c.diameterMm) ||
             (c.type == 'REDUCER' && fits(c.diameterOutMm));
@@ -112,7 +112,7 @@ bool libraryEntryMatches(LibraryComponent c, String query) =>
   final name = names == null ? c.type : context.tr(pl: names.$1, en: names.$2);
   String dimension(double? value) {
     if (value == null) return '—';
-    final text = decimalInputText(value).replaceFirst(RegExp(r'\.0$'), '');
+    final text = decimalDisplayText(value, stripTrailingZero: true);
     return context.language == AppLanguage.pl
         ? text.replaceAll('.', ',')
         : text;
@@ -481,7 +481,7 @@ class _ComponentEditDialogState extends State<ComponentEditDialog> {
 
   static String _num(double? v) {
     if (v == null) return '';
-    return decimalInputText(v).replaceFirst(RegExp(r'\.0$'), '');
+    return decimalDisplayText(v, stripTrailingZero: true);
   }
 
   bool get _isAxial => _type == 'ELB90' || _type == 'ELB45' || _type == 'TEE';

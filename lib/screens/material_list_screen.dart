@@ -48,7 +48,7 @@ String bomDescription(MaterialItem item, {required bool english}) {
   if (kind == null) return item.description;
   final axial = kind == 'axial';
   final dia =
-      item.diameterMm == null ? '' : ' Ø${decimalInputText(item.diameterMm!)}';
+      item.diameterMm == null ? '' : ' Ø${decimalDisplayText(item.diameterMm!)}';
   final t = item.takeoutMm;
   final takeout = axial && t != null && t > 0
       ? (english
@@ -84,7 +84,7 @@ String? bomBarsText(MaterialItem item, {required bool english}) {
   final bars = item.bars;
   final stock = item.stockLengthMm;
   if (item.category != 'PIPE' || bars == null || stock == null) return null;
-  final s = decimalInputText(stock).replaceFirst(RegExp(r'\.0$'), '');
+  final s = decimalDisplayText(stock, stripTrailingZero: true);
   if (english) return '${bars == 1 ? '1 bar' : '$bars bars'} × $s mm';
   final mod10 = bars % 10;
   final mod100 = bars % 100;
