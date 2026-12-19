@@ -59,8 +59,19 @@ String csvQuote(String raw) {
 /// cell as a formula (`-80+3000` shows 2920, `=HYPERLINK(…)` runs), so such
 /// text gets a leading apostrophe — the spreadsheet convention for "text".
 String _csvText(String raw) {
-  final safe = raw.startsWith(RegExp(r'[=+\-@]')) ? "'$raw" : raw;
+  // Excel treats a leading tab/CR as a formula prefix, same as = + - @.
+  // A leading apostrophe keeps the cell as text after the CSV is opened.
+  final lead = raw.trimLeft();
+  final formula = raw.startsWith(RegExp(r'[\t\r\n]')) ||
+      lead.startsWith(RegExp(r'[=+\-@]'));
+  final safe = formula ? "'$raw" : raw;
   return csvQuote(safe);
+}
+
+String _csvMm(double value, {bool stripDotZero = false}) {
+  if (!value.isFinite) return '—';
+  final text = decimalInputText(value);
+  return stripDotZero ? text.replaceFirst(RegExp(r'\.0$'), '') : text;
 }
 
 /// CSV with one row per cut piece, exactly as CutListSummaryScreen copies it
@@ -134,10 +145,10 @@ String buildCutListCsv({
         buf.writeln([
           _csvText(projectName),
           csvQuote(materialGroup),
-          decimalInputText(stockLengthMm).replaceFirst(RegExp(r'\.0$'), ''),
-          decimalInputText(sawKerfMm),
-          decimalInputText(group.diameterMm),
-          decimalInputText(group.wallMm),
+          _csvMm(stockLengthMm, stripDotZero: true),
+          _csvMm(sawKerfMm),
+          _csvMm(group.diameterMm),
+          _csvMm(group.wallMm),
           i + 1,
           j + 1,
           formatCutMm(piece.lengthMm),

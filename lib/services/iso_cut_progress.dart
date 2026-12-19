@@ -51,7 +51,9 @@ class IsoCutSource {
         'start_value_mm',
         'end_value_mm',
       ])
-        (row[key] as num).toDouble(),
+        row[key] is num && (row[key] as num).isFinite
+            ? (row[key] as num).toDouble()
+            : null,
       for (final key in const [
         'iso_ref',
         'iso_expr',
@@ -88,10 +90,15 @@ class IsoCutSource {
       if (rows.isEmpty) return null;
       final ids = rows.map((r) => r['project_id']).toSet();
       if (ids.length != 1) throw SawPlanChanged();
-      final project = Project.fromRow((await txn.query('projects',
-              where: 'id = ? AND owner_scope = ?',
-              whereArgs: [ids.single, owner.key]))
-          .single);
+      final Project project;
+      try {
+        project = Project.fromRow((await txn.query('projects',
+                where: 'id = ? AND owner_scope = ?',
+                whereArgs: [ids.single, owner.key]))
+            .single);
+      } catch (_) {
+        throw SawPlanChanged();
+      }
       final ticks = await txn
           .query('cut_marks', where: 'project_id = ?', whereArgs: [project.id]);
       return (batch: batch, rows: rows, project: project, ticks: ticks);
@@ -100,8 +107,12 @@ class IsoCutSource {
     if (snapshot == null) return null;
     final marks = {
       for (final r in snapshot.ticks)
-        CutMarkDao.keyOf(r['segment_id'] as String, r['part'] as int):
-            (r['cut_mm'] as num).toDouble(),
+        if (r['segment_id'] is String &&
+            r['part'] is num &&
+            r['cut_mm'] is num &&
+            (r['cut_mm'] as num).isFinite)
+          CutMarkDao.keyOf(r['segment_id'] as String, (r['part'] as num).toInt()):
+              (r['cut_mm'] as num).toDouble(),
     };
     final current = plan();
     final byIndex = {for (final p in current.segments) p.pipeIndex: p};
@@ -109,7 +120,8 @@ class IsoCutSource {
     final seen = <int>{};
     final project = snapshot.project;
     for (final row in snapshot.rows) {
-      final token = row['iso_origin'] as String;
+      final token = row['iso_origin'];
+      if (token is! String) throw SawPlanChanged();
       final fields = token.split(':');
       if (fields.length != 3) continue;
       final index = int.tryParse(fields[1]);
@@ -120,7 +132,13 @@ class IsoCutSource {
           token != origin(snapshot.batch, pipe, project, row)) {
         continue;
       }
-      final source = SawSource(project, Segment.fromRow(row));
+      final Segment segment;
+      try {
+        segment = Segment.fromRow(row);
+      } catch (_) {
+        throw SawPlanChanged();
+      }
+      final source = SawSource(project, segment);
       progress[index] = source.progress(marks);
     }
     return IsoCutProgress(project, Map.unmodifiable(progress),
