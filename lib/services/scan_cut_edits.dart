@@ -140,8 +140,21 @@ class ScanCutEdits {
 
   static ScanCutEdits decode(String encoded, AiScanResult original,
       {required bool Function(String, String?) validFitting}) {
+    try {
+      return _decode(encoded, original, validFitting: validFitting);
+    } on FormatException {
+      rethrow;
+    } catch (_) {
+      throw const FormatException('Incompatible cut review');
+    }
+  }
+
+  static ScanCutEdits _decode(String encoded, AiScanResult original,
+      {required bool Function(String, String?) validFitting}) {
     Never invalid() => throw const FormatException('Incompatible cut review');
-    final m = jsonDecode(encoded) as Map<String, dynamic>;
+    final decoded = jsonDecode(encoded);
+    if (decoded is! Map) invalid();
+    final m = Map<String, dynamic>.from(decoded);
     if (m['version'] != 1 && m['version'] != 2) invalid();
     final pipe = m['pipe'] as List;
     if (pipe.length != 4 || !const {null, 'SS', 'CS'}.contains(pipe.last)) {

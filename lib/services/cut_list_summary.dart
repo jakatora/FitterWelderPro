@@ -131,6 +131,14 @@ CutListSummary summarizeCutList({
   final order = <String>[];
   final dims = <String, List<double>>{};
   final cutsByKey = <String, List<CutRequest>>{};
+  if (!stockLengthMm.isFinite || !sawKerfMm.isFinite) {
+    return CutListSummary(
+      groups: const [],
+      segmentCount: segments.length,
+      stockLengthMm: stockLengthMm.isFinite ? stockLengthMm : 0,
+    );
+  }
+
   for (final s in segments) {
     final key = cutGroupKey(s.diameterMm, s.wallThicknessMm);
     if (!cutsByKey.containsKey(key)) {
@@ -283,8 +291,10 @@ String buildCutListText({
   bool sheetEdited = false,
 }) {
   final buf = StringBuffer();
-  final stock = decimalInputText(stockLengthMm).replaceFirst(RegExp(r'\.0$'), '');
-  final kerf = decimalInputText(sawKerfMm);
+  final stock = stockLengthMm.isFinite
+      ? decimalInputText(stockLengthMm).replaceFirst(RegExp(r'\.0$'), '')
+      : '—';
+  final kerf = sawKerfMm.isFinite ? decimalInputText(sawKerfMm) : '—';
   buf.writeln("${english ? 'Cut list' : 'Lista cięć'} — $projectName");
   // Line / ISO / revision / client / class under the title, so the list
   // sent to the storeroom or the foreman names the job it belongs to.
@@ -315,8 +325,12 @@ String buildCutListText({
   for (var g = 0; g < summary.groups.length; g++) {
     final group = summary.groups[g];
     if (g > 0) buf.writeln();
-    buf.writeln('Ø${decimalInputText(group.diameterMm)} × '
-        '${decimalInputText(group.wallMm)}:');
+    final diameter = group.diameterMm.isFinite
+        ? decimalInputText(group.diameterMm)
+        : '—';
+    final wall =
+        group.wallMm.isFinite ? decimalInputText(group.wallMm) : '—';
+    buf.writeln('Ø$diameter × $wall:');
     for (var i = 0; i < group.plans.length; i++) {
       final plan = group.plans[i];
       final rest = formatCutMm(plan.remainingMm);

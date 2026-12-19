@@ -1029,12 +1029,16 @@ class ScanPlan {
       String? record, String segmentId) {
     if (record == null) return null;
     try {
-      if (jsonDecode(record) case [_, _, _, Map<String, dynamic> ports]) {
+      if (jsonDecode(record) case [_, _, _, Map ports]) {
         if (ports[segmentId] case [int? dn, num? od, num? wall, _]) {
-          return (dn: dn, od: od?.toDouble(), wall: wall?.toDouble());
+          return (
+            dn: dn,
+            od: od != null && od.isFinite ? od.toDouble() : null,
+            wall: wall != null && wall.isFinite ? wall.toDouble() : null,
+          );
         }
       }
-    } on FormatException {
+    } catch (_) {
       return null;
     }
     return null;

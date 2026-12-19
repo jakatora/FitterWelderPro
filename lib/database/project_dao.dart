@@ -199,7 +199,7 @@ class ProjectDao {
         whereArgs: [owner.key],
         orderBy: 'updated_at DESC');
     owner.requireCurrent();
-    return rows.map(Project.fromRow).toList();
+    return _readableProjects(rows);
   }
 
   /// Counts and recent projects from one snapshot of the current owner's data.
@@ -220,7 +220,7 @@ class ProjectDao {
     return (
       projects: counts['projects'] as int,
       segments: counts['segments'] as int,
-      recent: rows.map(Project.fromRow).toList(growable: false),
+      recent: _readableProjects(rows),
     );
   }
 
@@ -230,7 +230,7 @@ class ProjectDao {
         where: _owned.where('id = ?'), whereArgs: [owner.key, id], limit: 1);
     owner.requireCurrent();
     if (rows.isEmpty) return null;
-    return Project.fromRow(rows.first);
+    return _tryProject(rows.first);
   }
 
   /// Deletes all project rows atomically; the UI keeps the cascade snapshot for Undo.
@@ -595,5 +595,20 @@ class ProjectDao {
     );
     owner.requireCurrent();
     return n;
+  }
+}
+
+/// Damaged rows stay in the database, but one bad project must not hide
+/// every other job on the home screen or in the quote-import picker.
+List<Project> _readableProjects(Iterable<Map<String, Object?>> rows) => [
+      for (final row in rows)
+        if (_tryProject(row) case final project?) project,
+    ];
+
+Project? _tryProject(Map<String, Object?> row) {
+  try {
+    return Project.fromRow(row);
+  } catch (_) {
+    return null;
   }
 }

@@ -118,11 +118,17 @@ class ScanCutHistory {
           sheetEdited: snapshot?.edited ?? false,
           runs: List<RunSize>.unmodifiable([
             for (final s in sizes)
-              (
-                od: (s['diameter_mm'] as num).toDouble(),
-                wall: (s['wall_thickness_mm'] as num).toDouble(),
-                cut: (s['cut_mm'] as num).toDouble()
-              ),
+              if (s['diameter_mm'] is num &&
+                  (s['diameter_mm'] as num).isFinite &&
+                  s['wall_thickness_mm'] is num &&
+                  (s['wall_thickness_mm'] as num).isFinite &&
+                  s['cut_mm'] is num &&
+                  (s['cut_mm'] as num).isFinite)
+                (
+                  od: (s['diameter_mm'] as num).toDouble(),
+                  wall: (s['wall_thickness_mm'] as num).toDouble(),
+                  cut: (s['cut_mm'] as num).toDouble()
+                ),
           ]),
           sameScan: sameScan,
           updated: row['updated_at'] as int,

@@ -174,7 +174,10 @@ List<TracePoint> traceabilityPoints(
   for (var i = 0; i < ordered.length; i++) {
     addEnd(i, TraceSide.start);
     final s = ordered[i];
-    final parts = project == null
+    final parts = project == null ||
+            !s.cutMm.isFinite ||
+            !project.stockLengthMm.isFinite ||
+            project.stockLengthMm <= 0
         ? [s.cutMm]
         : splitCutLengths(s.cutMm,
             stockLengthMm: project.stockLengthMm, joinGapMm: project.gapMm);
