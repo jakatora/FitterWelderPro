@@ -290,8 +290,20 @@ class PrefabEngine {
     // engine's established "do not cut this" signal.
     if (stops == null) return double.nan;
 
-    final endsSum = _sideDeduction(stops.left, lc, lp) +
-        _sideDeduction(stops.right, rc, rp);
+    final leftDeduction = _sideDeduction(stops.left, lc, lp);
+    final rightDeduction = _sideDeduction(stops.right, rc, rp);
+    final mid = midPhysicalSumMm.toDouble();
+    // A negative take-out or a non-finite body length would ADD pipe or
+    // poison the cut. NaN is the established "do not cut this" signal.
+    if (!leftDeduction.isFinite ||
+        leftDeduction < 0 ||
+        !rightDeduction.isFinite ||
+        rightDeduction < 0 ||
+        !mid.isFinite ||
+        mid < 0) {
+      return double.nan;
+    }
+    final endsSum = leftDeduction + rightDeduction;
 
     // A negative gap or a negative weld count is nonsense input, not a
     // reason to ADD length to the pipe.
@@ -299,7 +311,7 @@ class PrefabEngine {
         ? weldGapMm * weldCount
         : 0.0;
 
-    final cut = isoValueMm - endsSum - midPhysicalSumMm.toDouble() - gapTotal;
+    final cut = isoValueMm - endsSum - mid - gapTotal;
 
     // P0-09: <=0 sentinel — propagating a negative number to the cut list
     // appears in the BOM as a plausible-looking small number; NaN forces

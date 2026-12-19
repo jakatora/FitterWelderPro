@@ -44,7 +44,6 @@ library;
 import 'dart:convert';
 
 import '../../data/pipe_schedules.dart';
-import '../../utils/decimal_parse.dart';
 import '../../utils/decimal_math.dart';
 import '../progress/progress_filter.dart' show DayRange;
 import '../progress/progress_report.dart'
@@ -54,6 +53,7 @@ import '../progress/work_calendar.dart';
 import '../quotes/quote_calculator.dart'
     show formatPln, formatQuoteInput, npsInchesForOd, toGrosze;
 import '../weld_journal/weld_dates.dart' show isoDate;
+import '../weld_journal/weld_dimensions.dart';
 import '../weld_journal/weld_entry.dart';
 
 // ─── Grosze ───────────────────────────────────────────────────────────────
@@ -534,7 +534,7 @@ bool? pieceworkThickWall(
   PieceworkMaterial? material,
 }) {
   if (rule == WallRule.none) return false;
-  final t = parseDecimal(e.t);
+  final t = parseJournalDimensionMm(e.t);
   if (t == null || t <= 0) return null;
   switch (rule) {
     case WallRule.none:
@@ -542,7 +542,7 @@ bool? pieceworkThickWall(
     case WallRule.mm:
       return t >= wallMm - 1e-9;
     case WallRule.sch80:
-      final od = parseDecimal(e.od);
+      final od = parseJournalDimensionMm(e.od);
       if (od == null || od <= 0 || npsInchesForOd(od) == null) return null;
       final m = material ?? pieceworkMaterialOf(e.material);
       final s80 = sch80WallMm(od, stainless: m == PieceworkMaterial.stainless);
@@ -1035,7 +1035,7 @@ int _customOdBase(double od, int rateGrosze) {
 _WeldAmounts _wholeWeld(WeldEntry e, PieceworkRates rates, WeldDi? di) {
   final base = switch (rates.mode) {
     PieceworkMode.di => di!.approx
-        ? _customOdBase(parseDecimal(e.od)!, rates.rateGrosze)
+        ? _customOdBase(parseJournalDimensionMm(e.od)!, rates.rateGrosze)
         : roundGrosze(di.inches * rates.rateGrosze),
     PieceworkMode.weld => rates.rateGrosze,
   };

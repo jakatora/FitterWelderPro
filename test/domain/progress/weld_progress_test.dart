@@ -36,6 +36,8 @@ void main() {
   group('DI z OD', () {
     test('OD z tabeli NPS daje rozmiar w calach (kropka i przecinek)', () {
       expect(weldDiameterInches(weld('a').copyWith(od: '60.3'))!.inches, 2);
+      expect(weldDiameterInches(weld('a').copyWith(od: '60,3 mm'))!.inches, 2);
+      expect(weldDiameterInches(weld('a').copyWith(od: 'Ø60.3'))!.inches, 2);
       final d = weldDiameterInches(weld('a').copyWith(od: '114,3'))!;
       expect(d.inches, 4);
       expect(d.approx, isFalse);

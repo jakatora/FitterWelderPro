@@ -138,6 +138,7 @@ void main() {
       final p = weldParametersOf(_weld(t: '2,77', od: '60,3 mm'));
       expect(p.thicknessMm, 2.77);
       expect(p.outsideDiameterMm, 60.3);
+      expect(weldParametersOf(_weld(od: 'DN100')).outsideDiameterMm, isNull);
       expect(p.materialGroup, '8.1');
       expect(p.process, 'TIG');
       expect(p.position, 'PF');

@@ -320,6 +320,7 @@ void main() {
           pieceworkThickWall(e, rule: rule, wallMm: mm);
       final base = cs('x');
       expect(thick(base.copyWith(t: '10'), WallRule.mm), isTrue);
+      expect(thick(base.copyWith(t: '10 mm'), WallRule.mm), isTrue);
       expect(thick(base.copyWith(t: '9,9'), WallRule.mm), isFalse);
       expect(thick(base.copyWith(t: ''), WallRule.mm), isNull);
       expect(thick(base.copyWith(t: '5.54'), WallRule.sch80), isTrue);
