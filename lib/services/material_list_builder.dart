@@ -200,9 +200,9 @@ class MaterialListBuilder {
   static List<MaterialItem> pipeItems(List<Segment> segs, {Project? project}) {
     final summary = summarizeCutList(
       segments: segs,
-      stockLengthMm: project?.stockLengthMm ?? 0,
-      sawKerfMm: project?.sawKerfMm ?? 0,
-      joinGapMm: project?.gapMm ?? 0,
+      stockLengthMm: finiteOr(project?.stockLengthMm ?? 0, 0),
+      sawKerfMm: finiteOr(project?.sawKerfMm ?? 0, 0),
+      joinGapMm: finiteOr(project?.gapMm ?? 0, 0),
     );
     // Use the same nominal material densities as the pipe schedule.
     // Unknown groups do not silently become carbon steel.
@@ -220,15 +220,19 @@ class MaterialListBuilder {
           : null;
       return MaterialItem(
         category: 'PIPE',
-        description: 'Pipe Ø${decimalInputText(g.diameterMm)} x '
-            '${decimalInputText(g.wallMm)}',
+        description: 'Pipe Ø${decimalDisplayText(g.diameterMm)} x '
+            '${decimalDisplayText(g.wallMm)}',
         totalLengthMm: net,
         netMassKg: kg != null && kg.isFinite && kg > 0 ? kg : null,
         densityKgM3: density,
         materialGroup: project?.materialGroup,
         joiningWelds: g.splitCuts.fold<int>(0, (n, piece) => n + piece.partCount - 1),
         diameterMm: g.diameterMm,
-        bars: project == null || project.stockLengthMm <= 0 ? null : g.plans.length,
+        bars: project == null ||
+                !project.stockLengthMm.isFinite ||
+                project.stockLengthMm <= 0
+            ? null
+            : g.plans.length,
         stockLengthMm: project?.stockLengthMm,
       );
     }).toList();
@@ -245,7 +249,7 @@ class MaterialListBuilder {
     required bool libraryEntryMissing,
   }) {
     final axial = kind == 'axial';
-    final dia = diameterMm == null ? '' : ' Ø${decimalInputText(diameterMm)}';
+    final dia = diameterMm == null ? '' : ' Ø${decimalDisplayText(diameterMm)}';
     final takeout = axial && takeoutMm != null && takeoutMm > 0
         ? ' · C-E ${takeoutMm.toStringAsFixed(1)} mm'
         : '';

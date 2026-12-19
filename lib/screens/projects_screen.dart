@@ -394,8 +394,8 @@ class _ProjectsScreenState extends State<_ProjectsList> {
                               p.sheetEdited
                                   ? context.tr(pl: 'Arkusz po korekcie · $sheet', en: 'Corrected sheet · $sheet')
                                   : context.tr(pl: 'Arkusz wg skanu · $sheet', en: 'Scanned sheet · $sheet'),
-                            'Ø${decimalInputText(p.diameterMm)} × t=${decimalInputText(p.wallThicknessMm)} mm',
-                            '${p.materialGroup} · ${english ? "Gap" : "Szczelina"} ${decimalInputText(p.gapMm)} mm',
+                            'Ø${decimalDisplayText(p.diameterMm)} × t=${decimalDisplayText(p.wallThicknessMm)} mm',
+                            '${p.materialGroup} · ${english ? "Gap" : "Szczelina"} ${decimalDisplayText(p.gapMm)} mm',
                           ].join('\n'),
                         ),
                         isThreeLine: ident.isNotEmpty || p.printedSheet != null,

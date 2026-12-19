@@ -1079,7 +1079,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
                 Text(_tr('Zanotuj swój pomiar i otwórz odcinek ponownie.',
                     'Note your measurement and reopen the segment.')),
                 const SizedBox(height: 12),
-                SelectableText('ISO · ${decimalInputText(_isoMm!)} mm',
+                SelectableText('ISO · ${decimalDisplayText(_isoMm!)} mm',
                     style: Theme.of(context).textTheme.titleMedium),
                 if (parseDecimal(_isoController.text) != _isoMm)
                   SelectableText(_isoController.text.trim()),
@@ -1102,7 +1102,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
               child: ListTile(
                 dense: true,
                 leading: const Icon(Icons.info_outline, size: 18),
-                title: Text('Ø${decimalInputText(widget.currentDiameter)}  ·  t ${decimalInputText(widget.wallThickness)} mm  ·  ${_tr('szczelina', 'gap')} ${decimalInputText(widget.gapMm)} mm'),
+                title: Text('Ø${decimalDisplayText(widget.currentDiameter)}  ·  t ${decimalDisplayText(widget.wallThickness)} mm  ·  ${_tr('szczelina', 'gap')} ${decimalDisplayText(widget.gapMm)} mm'),
               ),
             ),
             const SizedBox(height: 10),
@@ -1372,7 +1372,7 @@ class _IsoVisualization extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     Widget side(_Picked picked, bool start) {
       final ref = picked.refLabel(context);
-      final mm = decimalInputText(picked.offsetMm);
+      final mm = decimalDisplayText(picked.offsetMm);
       final title = start
           ? context.tr(pl: 'Początek', en: 'Start')
           : context.tr(pl: 'Koniec', en: 'End');
@@ -1427,8 +1427,8 @@ class _IsoVisualization extends StatelessWidget {
           }),
           if (gapMm > 0 && welds > 0)
             Text(context.tr(
-              pl: 'Szczelina · $welds × ${decimalInputText(gapMm)} mm',
-              en: 'Root gap · $welds × ${decimalInputText(gapMm)} mm',
+              pl: 'Szczelina · $welds × ${decimalDisplayText(gapMm)} mm',
+              en: 'Root gap · $welds × ${decimalDisplayText(gapMm)} mm',
             ), style: Theme.of(context).textTheme.bodyMedium),
         ]),
       ),
@@ -1489,9 +1489,9 @@ class _CalcBreakdown extends StatelessWidget {
           if (gapTotal > 0)
             _Row(
               label: context.tr(
-                  pl: 'Szczelina ($welds × ${decimalInputText(gapMm)} mm)',
-                  en: '− gap ($welds × ${decimalInputText(gapMm)} mm)'),
-              value: '− ${decimalInputText(gapTotal)} mm',
+                  pl: 'Szczelina ($welds × ${decimalDisplayText(gapMm)} mm)',
+                  en: '− gap ($welds × ${decimalDisplayText(gapMm)} mm)'),
+              value: '− ${decimalDisplayText(gapTotal)} mm',
               dimmed: true,
             ),
           Divider(height: 14, color: colors.outlineVariant),
@@ -1580,7 +1580,7 @@ class _RefPointSheet extends StatelessWidget {
                       style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFF203039)),
                     ),
                     Text(
-                      'Ø${decimalInputText(component.diameterMm)}  t${decimalInputText(component.wallThicknessMm)}'
+                      'Ø${decimalDisplayText(component.diameterMm)}  t${decimalDisplayText(component.wallThicknessMm)}'
                       '${compLen != null ? "  L=${compLen.toStringAsFixed(1)} mm" : ""}',
                       style: const TextStyle(fontSize: 12, color: Color(0xFF41594F)),
                     ),

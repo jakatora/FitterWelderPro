@@ -162,9 +162,9 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
           ? null
           : summarizeCutList(
               segments: segs,
-              stockLengthMm: p.stockLengthMm,
-              sawKerfMm: p.sawKerfMm,
-              joinGapMm: p.gapMm,
+              stockLengthMm: finiteOr(p.stockLengthMm, 6000),
+              sawKerfMm: finiteOr(p.sawKerfMm, 1),
+              joinGapMm: finiteOr(p.gapMm, 0),
             );
       // Heat numbers (for the exports) and saw ticks are extras: a failure
       // there must not take the cut plan down with it.
@@ -530,9 +530,9 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
       summary: _summary ??
           summarizeCutList(
             segments: _segments,
-            stockLengthMm: p.stockLengthMm,
-            sawKerfMm: p.sawKerfMm,
-            joinGapMm: p.gapMm,
+            stockLengthMm: finiteOr(p.stockLengthMm, 6000),
+            sawKerfMm: finiteOr(p.sawKerfMm, 1),
+            joinGapMm: finiteOr(p.gapMm, 0),
           ),
       english: _english,
       identity: p.identity,
@@ -791,8 +791,8 @@ class _ProjectHeader extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   context.tr(
-                    pl: '${project.materialGroup}  ·  Sztanga: ${decimalInputText(project.stockLengthMm).replaceFirst(RegExp(r'\.0$'), '')} mm  ·  Rzaz: ${decimalInputText(project.sawKerfMm)} mm',
-                    en: '${project.materialGroup}  ·  Stock: ${decimalInputText(project.stockLengthMm).replaceFirst(RegExp(r'\.0$'), '')} mm  ·  Kerf: ${decimalInputText(project.sawKerfMm)} mm',
+                    pl: '${project.materialGroup}  ·  Sztanga: ${decimalDisplayText(project.stockLengthMm, stripTrailingZero: true)} mm  ·  Rzaz: ${decimalDisplayText(project.sawKerfMm)} mm',
+                    en: '${project.materialGroup}  ·  Stock: ${decimalDisplayText(project.stockLengthMm, stripTrailingZero: true)} mm  ·  Kerf: ${decimalDisplayText(project.sawKerfMm)} mm',
                   ),
                   style: const TextStyle(fontSize: 12, color: _kMuted),
                 ),
@@ -1080,7 +1080,7 @@ class CutListPipeGroup extends StatelessWidget {
   /// contain a space, comma or quote — keeps the tag stable when copied
   /// into a CSV cell or a foreman's spreadsheet.
   String _lineTag() {
-    final raw = '${decimalInputText(group.diameterMm)}-$materialGroup-${decimalInputText(group.wallMm)}';
+    final raw = '${decimalDisplayText(group.diameterMm)}-$materialGroup-${decimalDisplayText(group.wallMm)}';
     return csvQuote(raw);
   }
 
@@ -1119,8 +1119,8 @@ class CutListPipeGroup extends StatelessWidget {
                 children: [
                   Text(
                     context.tr(
-                      pl: 'Rura  Ø${decimalInputText(group.diameterMm)} × ${decimalInputText(group.wallMm)} mm',
-                      en: 'Pipe  Ø${decimalInputText(group.diameterMm)} × ${decimalInputText(group.wallMm)} mm',
+                      pl: 'Rura  Ø${decimalDisplayText(group.diameterMm)} × ${decimalDisplayText(group.wallMm)} mm',
+                      en: 'Pipe  Ø${decimalDisplayText(group.diameterMm)} × ${decimalDisplayText(group.wallMm)} mm',
                     ),
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: colors.onSurface),
                   ),

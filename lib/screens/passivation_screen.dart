@@ -584,17 +584,19 @@ class _PassivationFormState extends State<_PassivationForm> {
   late final _agent = TextEditingController(text: _r.agent);
   late final _batch = TextEditingController(text: _r.agentBatch);
   late final _dwell =
-      TextEditingController(text: formatPassivationNumber(_r.dwellMin));
+      TextEditingController(text: _formNumber(_r.dwellMin));
   late final _temp =
-      TextEditingController(text: formatPassivationNumber(_r.tempC));
+      TextEditingController(text: _formNumber(_r.tempC));
   late final _rinse =
-      TextEditingController(text: formatPassivationNumber(_r.rinseUsCm));
+      TextEditingController(text: _formNumber(_r.rinseUsCm));
   late final _test = TextEditingController(text: _r.testMethod);
   late final _by = TextEditingController(text: _r.byStamp);
   late final _notes = TextEditingController(text: _r.notes);
   String? _dateError;
   bool _saving = false;
   String? _issue;
+  static String _formNumber(double? v) =>
+      v == null || !v.isFinite ? '' : formatPassivationNumber(v);
   String? _invalid(TextEditingController c) =>
       c.text.trim().isNotEmpty && parsePassivationNumber(c.text) == null
           ? context.tr(pl: 'Sprawdź liczbę', en: 'Check number')

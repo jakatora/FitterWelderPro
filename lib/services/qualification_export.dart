@@ -26,8 +26,9 @@ import 'weld_journal_export.dart'
 
 String _d(DateTime? d) => d == null ? '' : formatIsoDate(d);
 
-String _num(double? v) =>
-    v == null ? '' : v.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+String _num(double? v) => v == null || !v.isFinite
+    ? ''
+    : v.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
 
 String _range(double? min, double? max) {
   if (min == null && max == null) return '';

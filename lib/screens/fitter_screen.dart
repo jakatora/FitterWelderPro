@@ -482,7 +482,7 @@ class _FitterScreenState extends State<_FitterBody> {
 
   String _routeLabel(BuildContext context, RoutePosition? route) {
     if (route == null) return '';
-    final d = decimalInputText(route.diameterMm);
+    final d = decimalDisplayText(route.diameterMm);
     final w = route.wallThicknessMm;
     if (w == null) {
       return context.tr(
@@ -493,8 +493,8 @@ class _FitterScreenState extends State<_FitterBody> {
       );
     }
     return context.tr(
-      pl: 'Aktualnie w trasie: Ø$d × t ${decimalInputText(w)} mm',
-      en: 'Current route: Ø$d × t ${decimalInputText(w)} mm',
+      pl: 'Aktualnie w trasie: Ø$d × t ${decimalDisplayText(w)} mm',
+      en: 'Current route: Ø$d × t ${decimalDisplayText(w)} mm',
     );
   }
 
@@ -503,8 +503,8 @@ class _FitterScreenState extends State<_FitterBody> {
     final changed = route != null &&
         (route.diameterMm != project.diameterMm ||
             route.wallThicknessMm != project.wallThicknessMm);
-    final pipe = 'Ø${decimalInputText(project.diameterMm)} × t=${decimalInputText(project.wallThicknessMm)} mm';
-    final gap = '${context.tr(pl: 'Szczelina', en: 'Gap')} ${decimalInputText(project.gapMm)} mm';
+    final pipe = 'Ø${decimalDisplayText(project.diameterMm)} × t=${decimalDisplayText(project.wallThicknessMm)} mm';
+    final gap = '${context.tr(pl: 'Szczelina', en: 'Gap')} ${decimalDisplayText(project.gapMm)} mm';
     final base = context.tr(pl: 'Rura bazowa: $pipe', en: 'Base pipe: $pipe');
     return Card(
       margin: const EdgeInsets.all(12),
@@ -690,8 +690,8 @@ class _FitterScreenState extends State<_FitterBody> {
                                       final endLbl = _compLabel(s.endLibraryId, s.endKind, s.fittingsAt(IsoSide.end));
                                       final expression = s.isoExpr.trim();
                                       final iso = expression.isEmpty || parseDecimal(expression) == s.isoMm
-                                          ? decimalInputText(s.isoMm)
-                                          : '$expression = ${decimalInputText(s.isoMm)}';
+                                          ? decimalDisplayText(s.isoMm)
+                                          : '$expression = ${decimalDisplayText(s.isoMm)}';
                                       final progress = _cutProgress(p, s);
                                       return ListTile(
                                         leading: MediaQuery.sizeOf(context).width < 380 ? null : CircleAvatar(
@@ -700,7 +700,7 @@ class _FitterScreenState extends State<_FitterBody> {
                                           child: Text('${s.seqNo}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
                                         ),
                                         title: Text(
-                                          '${context.tr(pl: 'Segment', en: 'Seg.')} ${s.seqNo}${s.label == null ? '' : ' · ${s.label}'}  •  Ø${decimalInputText(s.diameterMm)} × t${decimalInputText(s.wallThicknessMm)}',
+                                          '${context.tr(pl: 'Segment', en: 'Seg.')} ${s.seqNo}${s.label == null ? '' : ' · ${s.label}'}  •  Ø${decimalDisplayText(s.diameterMm)} × t${decimalDisplayText(s.wallThicknessMm)}',
                                           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                                         ),
                                         subtitle: Column(
@@ -814,7 +814,7 @@ class _WallBehindReducerDialogState extends State<_WallBehindReducerDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final d = decimalInputText(widget.diameterMm);
+    final d = decimalDisplayText(widget.diameterMm);
     return AlertDialog(
       title: Text(context.tr(
         pl: 'Ścianka rury za redukcją (Ø$d)',
