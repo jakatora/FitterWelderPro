@@ -59,6 +59,8 @@ import '../services/welder_identity.dart';
 import '../data/pipe_schedules.dart';
 import '../utils/haptic.dart';
 import 'cut_list_summary_screen.dart';
+import '../domain/iso3d/scan_pipe_scene.dart';
+import 'iso3d_preview_screen.dart';
 import '../theme/app_theme.dart' show kTextMut;
 import '../widgets/iso_expression_keys.dart';
 import '../widgets/scan_photo_comparison.dart';
@@ -2642,6 +2644,17 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     );
   }
 
+  void _open3dPreview() {
+    final scene = buildScanPipeScene(
+      _reviewedScan,
+      plannedSegments: _segments,
+      title: _tr('Skaner ISO', 'ISO scanner'),
+    );
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => Iso3dPreviewScreen(scene: scene),
+    ));
+  }
+
   // ── Build ───────────────────────────────────────────────────────────────
 
   @override
@@ -2687,6 +2700,14 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
               '${_tr("Suma CUT", "Total CUT")} ${_totalCutMm.toStringAsFixed(1)} mm',
           ],
           title: Text(_tr('Sprawdź skan', 'Review scan')),
+          actions: [
+            IconButton(
+              key: const Key('scan-review-3d'),
+              icon: const Icon(Icons.view_in_ar_outlined),
+              tooltip: _tr('Podgląd 3D rurociągu', '3D pipe preview'),
+              onPressed: _segments.isEmpty ? null : _open3dPreview,
+            ),
+          ],
           bottom: TabBar(
             controller: _tabs,
             isScrollable: true,

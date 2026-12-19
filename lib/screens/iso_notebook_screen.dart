@@ -48,6 +48,8 @@ import 'iso_notebook_project_dialogs.dart';
 import 'iso_notebook_name_dialog.dart';
 import '../domain/iso_notebook/sketch_settings.dart';
 import '../domain/iso_notebook/sketch_summary.dart';
+import '../domain/iso3d/notebook_pipe_scene.dart';
+import 'iso3d_preview_screen.dart';
 
 // The shared deduct-label table moved to the domain layer with the CUT rule;
 // re-exported so existing callers keep importing it from here.
@@ -6988,6 +6990,15 @@ class _IsoState extends State<_IsoNotebookContent> {
             Text(_tr('Resetuj widok', 'Reset view')),
           ]),
         ),
+        PopupMenuItem<String>(
+          value: 'preview_3d',
+          enabled: _pipes.isNotEmpty,
+          child: Row(children: [
+            const Icon(Icons.view_in_ar_outlined, size: 20),
+            const SizedBox(width: 8),
+            Flexible(child: Text(_tr('Podgląd 3D rurociągu', '3D pipe preview'))),
+          ]),
+        ),
         const PopupMenuDivider(),
         CheckedPopupMenuItem<String>(
           value: 'axis',
@@ -7048,7 +7059,61 @@ class _IsoState extends State<_IsoNotebookContent> {
           _viewScale = 1.0;
         });
         break;
+      case 'preview_3d':
+        _open3dPreview();
+        break;
     }
+  }
+
+  void _open3dPreview() {
+    int? northDir;
+    for (final it in _items) {
+      if (it is _Comp && it.t == _Tool.northArrow) {
+        northDir = it.dir;
+        break;
+      }
+    }
+    final pipes = <NotebookPipeInput>[];
+    var n = 0;
+    for (final seg in _pipes) {
+      n++;
+      final cut = _resolvedCut(seg);
+      pipes.add(NotebookPipeInput(
+        id: 'p$n',
+        ax: seg.a.dx,
+        ay: seg.a.dy,
+        bx: seg.b.dx,
+        by: seg.b.dy,
+        iso: seg.calc?.iso,
+        cutMm: cut.isFinite ? cut : null,
+        spatialDirection: seg.spatialDirection,
+        dn: sketchInferredDn(seg, _comps, _s * 0.45, pipes: _pipes),
+        label: sketchPipeLabel(n),
+      ));
+    }
+    final fittings = <NotebookFittingInput>[
+      for (final c in _comps)
+        NotebookFittingInput(
+          id: '${c.t.name}@${c.pos.dx.toStringAsFixed(1)},${c.pos.dy.toStringAsFixed(1)}',
+          x: c.pos.dx,
+          y: c.pos.dy,
+          toolName: c.t.name,
+          dn: c.dn,
+          label: c.label,
+          spatialBend: c.spatialBend,
+          spatialTee: c.spatialTee,
+        ),
+    ];
+    final scene = buildNotebookPipeScene(
+      pipes: pipes,
+      fittings: fittings,
+      northDir: northDir,
+      jointTolerance: _s * 0.45,
+      title: _projectName.isEmpty ? _tr('Zeszyt ISO', 'ISO notebook') : _projectName,
+    );
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => Iso3dPreviewScreen(scene: scene),
+    ));
   }
 
   // On phones the tooltip only fires on long-press, so most users never see

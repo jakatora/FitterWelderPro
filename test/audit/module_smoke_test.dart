@@ -54,6 +54,8 @@ import 'package:cut_list_app/screens/help_screen.dart';
 import 'package:cut_list_app/screens/home_screen.dart';
 import 'package:cut_list_app/screens/hydrotest_screen.dart';
 import 'package:cut_list_app/screens/iso_notebook_screen.dart';
+import 'package:cut_list_app/screens/iso3d_preview_screen.dart';
+import 'package:cut_list_app/domain/iso3d/pipe_scene.dart';
 import 'package:cut_list_app/screens/iso_scanner_screen.dart';
 import 'package:cut_list_app/screens/job_add_screen.dart';
 import 'package:cut_list_app/screens/jobs_screen.dart';
@@ -241,6 +243,26 @@ Widget buildAuditedScreen(String entryPoint) => switch (entryPoint) {
       'HomeScreen' => const HomeScreen(),
       'HydrotestScreen' => const HydrotestScreen(),
       'IsoNotebookScreen' => const IsoNotebookScreen(),
+      'Iso3dPreviewScreen' => const Iso3dPreviewScreen(
+        scene: PipeScene(
+          title: 'smoke',
+          frame: PipeSceneFrame.geographic,
+          warnings: [],
+          fittings: [],
+          runs: [
+            PipeSceneRun(
+              id: 's1',
+              label: 'R1',
+              start: PipeSceneVec(0, 0, 0),
+              end: PipeSceneVec(1000, 0, 0),
+              lengthMm: 1000,
+              cutMm: 890,
+              directionLabel: 'E',
+              odMm: 114.3,
+            ),
+          ],
+        ),
+      ),
       'IsoScannerScreen' => const IsoScannerScreen(),
       'JobAddScreen' => const JobAddScreen(),
       'JobsScreen' => JobsScreen(
