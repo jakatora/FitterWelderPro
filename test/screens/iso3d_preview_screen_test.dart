@@ -34,6 +34,10 @@ void main() {
     expect(find.text('Podgląd 3D rurociągu'), findsOneWidget);
     expect(find.byKey(const Key('iso3d-reset')), findsOneWidget);
     expect(find.byKey(const Key('iso3d-canvas')), findsOneWidget);
+    expect(find.byKey(const Key('iso3d-labels')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('iso3d-labels')));
+    await tester.pump();
+    expect(find.text('Etykiety wył.'), findsOneWidget);
     await tester.tap(find.byKey(const Key('iso3d-zoom-in')));
     await tester.pump();
     await tester.tap(find.byKey(const Key('iso3d-reset')));

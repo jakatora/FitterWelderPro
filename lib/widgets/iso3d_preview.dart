@@ -1,13 +1,15 @@
-/// Interactive offline 3D pipe preview: orbit, zoom, pan and reset.
+/// Interactive offline 3D pipe preview: isometric reset, orbit, zoom and pan.
 library;
 
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../domain/iso3d/elbow_arc.dart';
 import '../domain/iso3d/orbit_camera.dart';
 import '../domain/iso3d/pipe_scene.dart';
 import '../i18n/app_language.dart';
+import '../theme/app_theme.dart' show kWorkshopFontFamily;
 
 class Iso3dPreview extends StatefulWidget {
   const Iso3dPreview({super.key, required this.scene});
@@ -22,6 +24,7 @@ class Iso3dPreviewState extends State<Iso3dPreview> {
   late OrbitCamera _camera;
   double? _pinchStartDistance;
   Offset? _lastFocal;
+  bool _showLabels = true;
 
   @override
   void initState() {
@@ -76,19 +79,22 @@ class Iso3dPreviewState extends State<Iso3dPreview> {
               });
             },
             child: CustomPaint(
-              painter: _Iso3dPainter(
+              painter: Iso3dPainter(
                 scene: scene,
                 camera: _camera,
                 brightness: Theme.of(context).brightness,
+                showLabels: _showLabels,
               ),
               child: const SizedBox.expand(),
             ),
           ),
         ),
         _Iso3dToolbar(
+          labelsOn: _showLabels,
           onReset: resetView,
           onZoomIn: () => zoomBy(1.25),
           onZoomOut: () => zoomBy(0.8),
+          onToggleLabels: () => setState(() => _showLabels = !_showLabels),
         ),
       ],
     );
@@ -97,12 +103,15 @@ class Iso3dPreviewState extends State<Iso3dPreview> {
 
 class _Iso3dToolbar extends StatelessWidget {
   const _Iso3dToolbar({
+    required this.labelsOn,
     required this.onReset,
     required this.onZoomIn,
     required this.onZoomOut,
+    required this.onToggleLabels,
   });
 
-  final VoidCallback onReset, onZoomIn, onZoomOut;
+  final bool labelsOn;
+  final VoidCallback onReset, onZoomIn, onZoomOut, onToggleLabels;
 
   @override
   Widget build(BuildContext context) {
@@ -113,6 +122,7 @@ class _Iso3dToolbar extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
         child: Wrap(
           spacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             OutlinedButton.icon(
               key: const Key('iso3d-reset'),
@@ -132,6 +142,14 @@ class _Iso3dToolbar extends StatelessWidget {
               onPressed: onZoomOut,
               icon: const Icon(Icons.zoom_out),
             ),
+            FilterChip(
+              key: const Key('iso3d-labels'),
+              selected: labelsOn,
+              label: Text(labelsOn
+                  ? tr('Etykiety wł.', 'Labels on')
+                  : tr('Etykiety wył.', 'Labels off')),
+              onSelected: (_) => onToggleLabels(),
+            ),
           ],
         ),
       ),
@@ -139,182 +157,484 @@ class _Iso3dToolbar extends StatelessWidget {
   }
 }
 
-class _Iso3dPainter extends CustomPainter {
-  _Iso3dPainter({
+/// Public so widget tests and screenshot renders can paint the same view.
+class Iso3dPainter extends CustomPainter {
+  Iso3dPainter({
     required this.scene,
     required this.camera,
     required this.brightness,
+    this.showLabels = true,
   });
 
   final PipeScene scene;
   final OrbitCamera camera;
   final Brightness brightness;
+  final bool showLabels;
+
+  static const _sides = 16;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final bg = brightness == Brightness.dark
-        ? const Color(0xFF101614)
-        : const Color(0xFFF4F7F5);
-    canvas.drawRect(Offset.zero & size, Paint()..color = bg);
+    _paintBackground(canvas, size);
     if (scene.isEmpty) {
-      final tp = TextPainter(
-        text: TextSpan(
-          text: 'Brak geometrii 3D',
-          style: TextStyle(
-            color: brightness == Brightness.dark ? Colors.white70 : Colors.black54,
-            fontSize: 16,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, Offset((size.width - tp.width) / 2, size.height / 2));
+      _label(canvas, 'Brak geometrii 3D', Offset(size.width / 2, size.height / 2),
+          center: true);
       return;
     }
 
+    final arcs = elbowArcsForScene(scene);
+    _paintGroundShadow(canvas, size);
     _drawAxes(canvas, size);
-    final solids = <_Solid>[];
+
+    final solids = <_Facet>[];
     for (final run in scene.runs) {
-      solids.addAll(_cylinder(run, size));
+      final span = trimmedRun(run, arcs);
+      solids.addAll(_tube(span.start, span.end, run.odMm, size, slices: 8));
+      if (!_joined(run.start, run, arcs) && !_shared(run.start, run)) {
+        solids.addAll(_openEnd(run.start, run.delta * -1, run.odMm, size));
+      }
+      if (!_joined(run.end, run, arcs) && !_shared(run.end, run)) {
+        solids.addAll(_openEnd(run.end, run.delta, run.odMm, size));
+      }
+    }
+    for (final arc in arcs) {
+      solids.addAll(_elbow(arc, size));
+      solids.addAll(_weld(arc.tangentIn, arc.incoming, arc.odMm, size));
+      solids.addAll(_weld(arc.tangentOut, arc.outgoing, arc.odMm, size));
     }
     for (final fitting in scene.fittings) {
-      solids.addAll(_fitting(fitting, size));
+      solids.addAll(_fittingSolid(fitting, size));
     }
     solids.sort((a, b) => b.depth.compareTo(a.depth));
-    for (final solid in solids) {
-      canvas.drawPath(solid.path, Paint()..color = solid.color);
-      canvas.drawPath(
-        solid.path,
-        Paint()
-          ..color = Colors.black.withValues(alpha: 0.25)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 0.8,
-      );
+    for (final facet in solids) {
+      canvas.drawPath(facet.path, Paint()..color = facet.color);
     }
-    _drawLabels(canvas, size);
+    if (showLabels) _drawLabels(canvas, size, arcs);
     _drawCompass(canvas, size);
   }
 
+  void _paintBackground(Canvas canvas, Size size) {
+    final dark = brightness == Brightness.dark;
+    final rect = Offset.zero & size;
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: dark
+              ? const [Color(0xFF1A2220), Color(0xFF0E1412)]
+              : const [Color(0xFFF7F5F1), Color(0xFFE4E0D8)],
+        ).createShader(rect),
+    );
+    final grid = Paint()
+      ..color = (dark ? Colors.white : const Color(0xFF8A8478))
+          .withValues(alpha: dark ? 0.05 : 0.10)
+      ..strokeWidth = 1;
+    const step = 28.0;
+    for (var x = 0.0; x < size.width; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), grid);
+    }
+    for (var y = 0.0; y < size.height; y += step) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
+    }
+  }
+
+  void _paintGroundShadow(Canvas canvas, Size size) {
+    final b = scene.bounds;
+    final z = b.min.z - scene.spanMm * 0.02;
+    final corners = [
+      PipeSceneVec(b.min.x, b.min.y, z),
+      PipeSceneVec(b.max.x, b.min.y, z),
+      PipeSceneVec(b.max.x, b.max.y, z),
+      PipeSceneVec(b.min.x, b.max.y, z),
+    ];
+    final pts = <Offset>[];
+    for (final c in corners) {
+      final p = camera.project(c, size);
+      if (p == null) return;
+      pts.add(p.screen);
+    }
+    canvas.drawPath(
+      Path()..addPolygon(pts, true),
+      Paint()
+        ..color = Colors.black.withValues(alpha: brightness == Brightness.dark ? 0.28 : 0.08)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 16),
+    );
+  }
+
   void _drawAxes(Canvas canvas, Size size) {
-    final origin = scene.centre;
-    final len = scene.spanMm * 0.18;
+    // Screen-space triad in the corner: same projected directions as the
+    // route, without drawing through the pipe.
+    final origin = camera.project(scene.centre, size);
+    if (origin == null) return;
     final axes = scene.frame == PipeSceneFrame.geographic
         ? const [
-            (PipeSceneVec.east, 'E', Color(0xFFD32F2F)),
+            (PipeSceneVec.east, 'E', Color(0xFFB23A3A)),
             (PipeSceneVec.north, 'N', Color(0xFF2E7D32)),
             (PipeSceneVec.up, 'UP', Color(0xFF1565C0)),
           ]
         : const [
-            (PipeSceneVec.east, '+I', Color(0xFFD32F2F)),
+            (PipeSceneVec.east, '+I', Color(0xFFB23A3A)),
             (PipeSceneVec.north, '+II', Color(0xFF2E7D32)),
             (PipeSceneVec.up, '+III', Color(0xFF1565C0)),
           ];
+    final anchor = Offset(42, size.height - 36);
     for (final (dir, label, color) in axes) {
-      final a = camera.project(origin, size);
-      final b = camera.project(origin + dir * len, size);
-      if (a == null || b == null) continue;
-      canvas.drawLine(
-        a.screen,
-        b.screen,
-        Paint()
-          ..color = color
-          ..strokeWidth = 2,
-      );
-      _text(canvas, label, b.screen + const Offset(4, -8), color, 12);
+      final tip = camera.project(scene.centre + dir * scene.spanMm * 0.2, size);
+      if (tip == null) continue;
+      final delta = tip.screen - origin.screen;
+      final len = delta.distance;
+      if (len < 1) continue;
+      final end = anchor + delta / len * 28;
+      canvas.drawLine(anchor, end, Paint()
+        ..color = color
+        ..strokeWidth = 1.8);
+      _label(canvas, label, end + const Offset(3, -8), color: color);
     }
   }
 
-  List<_Solid> _cylinder(PipeSceneRun run, Size size) {
-    final axis = run.delta.unit;
-    if (axis == null) return const [];
-    final radius = math.max(8.0, run.odMm / 2);
-    final n = _basis(axis);
-    const sides = 12;
-    final rings = <List<PipeSceneVec>>[];
-    for (final end in [run.start, run.end]) {
-      rings.add([
-        for (var i = 0; i < sides; i++)
-          end +
-              n.u * (radius * math.cos(i * 2 * math.pi / sides)) +
-              n.v * (radius * math.sin(i * 2 * math.pi / sides))
-      ]);
-    }
-    final out = <_Solid>[];
-    for (var i = 0; i < sides; i++) {
-      final j = (i + 1) % sides;
-      final pts = [rings[0][i], rings[0][j], rings[1][j], rings[1][i]];
-      final projected = <Offset>[];
-      var depth = 0.0;
-      var ok = true;
-      for (final p in pts) {
-        final q = camera.project(p, size);
-        if (q == null) {
-          ok = false;
-          break;
-        }
-        projected.add(q.screen);
-        depth += q.depth;
+  bool _shared(PipeSceneVec point, PipeSceneRun self) {
+    var n = 0;
+    for (final run in scene.runs) {
+      if ((run.start - point).length < 0.8 || (run.end - point).length < 0.8) {
+        n++;
       }
-      if (!ok) continue;
-      final path = Path()..addPolygon(projected, true);
-      final shade = 0.45 + 0.4 * ((i / sides) - 0.5).abs();
-      out.add(_Solid(path, depth / 4, Color.lerp(
-            const Color(0xFF8AA0B8),
-            const Color(0xFFD5E2EE),
-            shade.clamp(0.0, 1.0),
-          )!));
+    }
+    return n > 1;
+  }
+
+  bool _joined(PipeSceneVec point, PipeSceneRun run, List<ElbowArc> arcs) {
+    for (final arc in arcs) {
+      if (arc.runInId != run.id && arc.runOutId != run.id) continue;
+      if ((arc.corner - point).length < 0.8) return true;
+    }
+    return false;
+  }
+
+  List<_Facet> _tube(
+    PipeSceneVec start,
+    PipeSceneVec end,
+    double odMm,
+    Size size, {
+    required int slices,
+  }) {
+    final delta = end - start;
+    final axis = delta.unit;
+    if (axis == null || delta.length < 0.4) return const [];
+    final radius = math.max(6.0, odMm / 2);
+    final basis = _basis(axis);
+    final out = <_Facet>[];
+    for (var s = 0; s < slices; s++) {
+      final a = start + delta * (s / slices);
+      final b = start + delta * ((s + 1) / slices);
+      out.addAll(_ringPair(a, b, basis, radius, size));
     }
     return out;
   }
 
-  List<_Solid> _fitting(PipeSceneFitting fitting, Size size) {
-    final color = switch (fitting.kind) {
-      PipeSceneFittingKind.elbow => const Color(0xFFE0A100),
-      PipeSceneFittingKind.tee => const Color(0xFF00897B),
-      PipeSceneFittingKind.olet => const Color(0xFF6A1B9A),
-      PipeSceneFittingKind.valve => const Color(0xFFC62828),
-      PipeSceneFittingKind.flange => const Color(0xFF455A64),
-      PipeSceneFittingKind.reducer => const Color(0xFF5D4037),
-      PipeSceneFittingKind.other => const Color(0xFF546E7A),
-    };
-    final projected = camera.project(fitting.at, size);
-    if (projected == null) return const [];
-    final r = fitting.kind == PipeSceneFittingKind.elbow ? 11.0 : 9.0;
-    final path = Path()
-      ..addOval(Rect.fromCircle(center: projected.screen, radius: r));
-    return [_Solid(path, projected.depth - 1, color)];
+  List<_Facet> _elbow(ElbowArc arc, Size size) {
+    final pts = arc.sample(steps: 22);
+    final out = <_Facet>[];
+    final radius = math.max(6.0, arc.odMm / 2);
+    for (var i = 0; i < pts.length - 1; i++) {
+      final axis = (pts[i + 1] - pts[i]).unit;
+      if (axis == null) continue;
+      out.addAll(_ringPair(pts[i], pts[i + 1], _basis(axis), radius, size));
+    }
+    return out;
   }
 
-  void _drawLabels(Canvas canvas, Size size) {
+  List<_Facet> _ringPair(
+    PipeSceneVec a,
+    PipeSceneVec b,
+    ({PipeSceneVec u, PipeSceneVec v}) basis,
+    double radius,
+    Size size,
+  ) {
+    final out = <_Facet>[];
+    for (var i = 0; i < _sides; i++) {
+      final j = (i + 1) % _sides;
+      final a0 = _ringPoint(a, basis, radius, i);
+      final a1 = _ringPoint(a, basis, radius, j);
+      final b1 = _ringPoint(b, basis, radius, j);
+      final b0 = _ringPoint(b, basis, radius, i);
+      final facet = _projectQuad(a0, a1, b1, b0, size);
+      if (facet == null) continue;
+      final normal = ((a0 + a1) * 0.5 - a).unit ?? basis.u;
+      out.add(_Facet(facet.path, facet.depth, _steel(normal)));
+    }
+    return out;
+  }
+
+  PipeSceneVec _ringPoint(
+    PipeSceneVec center,
+    ({PipeSceneVec u, PipeSceneVec v}) basis,
+    double radius,
+    int i,
+  ) {
+    final ang = i * 2 * math.pi / _sides;
+    return center + basis.u * (radius * math.cos(ang)) + basis.v * (radius * math.sin(ang));
+  }
+
+  List<_Facet> _weld(PipeSceneVec at, PipeSceneVec axis, double odMm, Size size) {
+    final dir = axis.unit;
+    if (dir == null) return const [];
+    final radius = math.max(6.0, odMm / 2) * 1.045;
+    final basis = _basis(dir);
+    final a = at - dir * 3.2;
+    final b = at + dir * 3.2;
+    final out = <_Facet>[];
+    for (var i = 0; i < _sides; i++) {
+      final j = (i + 1) % _sides;
+      final facet = _projectQuad(
+        _ringPoint(a, basis, radius, i),
+        _ringPoint(a, basis, radius, j),
+        _ringPoint(b, basis, radius, j),
+        _ringPoint(b, basis, radius, i),
+        size,
+      );
+      if (facet == null) continue;
+      // TIG bead on stainless: slightly warmer, brighter rim.
+      final shade = 0.55 + 0.35 * math.cos(i * 2 * math.pi / _sides);
+      out.add(_Facet(
+        facet.path,
+        facet.depth - 0.4,
+        Color.lerp(const Color(0xFF8E9AA3), const Color(0xFFE7EEF2), shade.clamp(0, 1))!,
+      ));
+    }
+    return out;
+  }
+
+  List<_Facet> _openEnd(
+    PipeSceneVec at,
+    PipeSceneVec outward,
+    double odMm,
+    Size size,
+  ) {
+    final dir = outward.unit;
+    if (dir == null) return const [];
+    final outer = math.max(6.0, odMm / 2);
+    final wall = math.max(2.0, odMm * 0.055);
+    final inner = math.max(1.5, outer - wall);
+    final basis = _basis(dir);
+    final out = <_Facet>[];
+    // Dark bore.
+    final bore = <Offset>[];
+    var depth = 0.0;
+    for (var i = 0; i < _sides; i++) {
+      final p = camera.project(_ringPoint(at, basis, inner, i), size);
+      if (p == null) return const [];
+      bore.add(p.screen);
+      depth += p.depth;
+    }
+    out.add(_Facet(Path()..addPolygon(bore, true), depth / _sides, const Color(0xFF1C2428)));
+    for (var i = 0; i < _sides; i++) {
+      final j = (i + 1) % _sides;
+      final facet = _projectQuad(
+        _ringPoint(at, basis, inner, i),
+        _ringPoint(at, basis, inner, j),
+        _ringPoint(at, basis, outer, j),
+        _ringPoint(at, basis, outer, i),
+        size,
+      );
+      if (facet == null) continue;
+      out.add(_Facet(facet.path, facet.depth - 0.2, const Color(0xFFD5DEE4)));
+    }
+    return out;
+  }
+
+  List<_Facet> _fittingSolid(PipeSceneFitting fitting, Size size) {
+    final od = previewOdMm(fitting.dn);
+    switch (fitting.kind) {
+      case PipeSceneFittingKind.elbow:
+        return const []; // drawn as a torus arc from the route
+      case PipeSceneFittingKind.tee:
+        return _tee(fitting, od, size);
+      case PipeSceneFittingKind.flange:
+        return _flange(fitting.at, fitting.incoming ?? PipeSceneVec.east, od, size);
+      case PipeSceneFittingKind.reducer:
+        return _reducer(fitting, od, size);
+      case PipeSceneFittingKind.valve:
+        return _valve(fitting, od, size);
+      case PipeSceneFittingKind.olet:
+      case PipeSceneFittingKind.other:
+        return _tube(
+          fitting.at - (fitting.incoming ?? PipeSceneVec.up) * (od * 0.7),
+          fitting.at + (fitting.incoming ?? PipeSceneVec.up) * (od * 0.7),
+          od * 0.72,
+          size,
+          slices: 3,
+        );
+    }
+  }
+
+  List<_Facet> _tee(PipeSceneFitting fitting, double od, Size size) {
+    final run = (fitting.incoming ?? PipeSceneVec.east).unit ?? PipeSceneVec.east;
+    final branch = (fitting.branch ?? _basis(run).u).unit ?? PipeSceneVec.north;
+    final half = od * 1.15;
+    return [
+      ..._tube(fitting.at - run * half, fitting.at + run * half, od, size, slices: 3),
+      ..._tube(fitting.at, fitting.at + branch * half, od, size, slices: 3),
+    ];
+  }
+
+  List<_Facet> _flange(PipeSceneVec at, PipeSceneVec axis, double od, Size size) {
+    final dir = axis.unit ?? PipeSceneVec.east;
+    final basis = _basis(dir);
+    final outer = od * 0.95;
+    final thick = math.max(8.0, od * 0.12);
+    final a = at - dir * (thick / 2);
+    final b = at + dir * (thick / 2);
+    final out = _ringPair(a, b, basis, outer, size);
+    // Bolt heads around the flange ring.
+    for (var i = 0; i < 8; i++) {
+      final ang = i * math.pi / 4;
+      final bolt = at +
+          basis.u * (outer * 0.72 * math.cos(ang)) +
+          basis.v * (outer * 0.72 * math.sin(ang));
+      out.addAll(_tube(bolt - dir * (thick * 0.7), bolt + dir * (thick * 0.7), od * 0.12, size, slices: 1));
+    }
+    return out;
+  }
+
+  List<_Facet> _reducer(PipeSceneFitting fitting, double od, Size size) {
+    final axis = (fitting.incoming ?? PipeSceneVec.east).unit ?? PipeSceneVec.east;
+    final half = od * 1.1;
+    final start = fitting.at - axis * half;
+    final end = fitting.at + axis * half;
+    final basis = _basis(axis);
+    final out = <_Facet>[];
+    final r0 = od / 2;
+    final r1 = od * 0.36;
+    for (var i = 0; i < _sides; i++) {
+      final j = (i + 1) % _sides;
+      final facet = _projectQuad(
+        _ringPoint(start, basis, r0, i),
+        _ringPoint(start, basis, r0, j),
+        _ringPoint(end, basis, r1, j),
+        _ringPoint(end, basis, r1, i),
+        size,
+      );
+      if (facet == null) continue;
+      final n = ((_ringPoint(start, basis, r0, i) - start).unit) ?? basis.u;
+      out.add(_Facet(facet.path, facet.depth, _steel(n)));
+    }
+    return out;
+  }
+
+  List<_Facet> _valve(PipeSceneFitting fitting, double od, Size size) {
+    final axis = (fitting.incoming ?? PipeSceneVec.east).unit ?? PipeSceneVec.east;
+    final half = od * 0.85;
+    return [
+      ..._tube(fitting.at - axis * half, fitting.at + axis * half, od * 1.15, size, slices: 3),
+      ..._flange(fitting.at - axis * half, axis, od, size),
+      ..._flange(fitting.at + axis * half, axis, od, size),
+      ..._tube(fitting.at, fitting.at + PipeSceneVec.up * (od * 1.3), od * 0.28, size, slices: 2),
+    ];
+  }
+
+  ({Path path, double depth})? _projectQuad(
+    PipeSceneVec a,
+    PipeSceneVec b,
+    PipeSceneVec c,
+    PipeSceneVec d,
+    Size size,
+  ) {
+    final pts = <Offset>[];
+    var depth = 0.0;
+    for (final p in [a, b, c, d]) {
+      final q = camera.project(p, size);
+      if (q == null) return null;
+      pts.add(q.screen);
+      depth += q.depth;
+    }
+    return (path: Path()..addPolygon(pts, true), depth: depth / 4);
+  }
+
+  Color _steel(PipeSceneVec normal) {
+    final n = normal.unit ?? PipeSceneVec.up;
+    const light = PipeSceneVec(-0.35, -0.25, 0.90);
+    final ndotl = n.dot(light).clamp(-1.0, 1.0);
+    final view = camera.basis.forward;
+    final half = (light + view).unit ?? light;
+    final spec = math.pow(n.dot(half).clamp(0.0, 1.0), 28).toDouble();
+    final rim = math.pow(1 - n.dot(view).abs().clamp(0.0, 1.0), 2.2).toDouble();
+    final diffuse = (0.28 + 0.62 * ((ndotl + 1) / 2)).clamp(0.0, 1.0);
+    final base = Color.lerp(
+      const Color(0xFF6E7C86),
+      const Color(0xFFD5DEE6),
+      diffuse,
+    )!;
+    final lit = Color.lerp(base, const Color(0xFFF7FBFD), spec * 0.85)!;
+    return Color.lerp(lit, const Color(0xFFEEF3F6), rim * 0.35)!;
+  }
+
+  void _drawLabels(Canvas canvas, Size size, List<ElbowArc> arcs) {
+    final placed = <Rect>[];
     for (final run in scene.runs) {
-      final mid = camera.project(run.mid, size);
-      if (mid == null) continue;
+      final span = trimmedRun(run, arcs);
+      final mid = (span.start + span.end) * 0.5;
+      final anchor = camera.project(mid, size);
+      final ahead = camera.project(mid + (span.end - span.start) * 0.08, size);
+      if (anchor == null) continue;
       final cut = run.cutMm;
       final text = cut == null
           ? '${run.label}  ${run.directionLabel}  ISO ${run.lengthMm.toStringAsFixed(0)}'
           : '${run.label}  ${run.directionLabel}  ISO ${run.lengthMm.toStringAsFixed(0)}  CUT ${cut.toStringAsFixed(1)}';
-      _chip(canvas, text, mid.screen);
-    }
-    for (final fitting in scene.fittings) {
-      if (fitting.kind != PipeSceneFittingKind.elbow &&
-          fitting.kind != PipeSceneFittingKind.tee) {
-        continue;
+      final tp = _painter(text, 11);
+      var side = const Offset(0, -1);
+      if (ahead != null) {
+        final dir = ahead.screen - anchor.screen;
+        if (dir.distance > 1) {
+          side = Offset(-dir.dy, dir.dx) / dir.distance;
+          if (side.dy > 0) side = -side;
+        }
       }
-      final p = camera.project(fitting.at, size);
-      if (p == null) continue;
-      final angle = fitting.angleDeg;
-      final text = angle == null || !angle.isFinite
-          ? fitting.label
-          : '${fitting.label} ${angle.toStringAsFixed(0)}°';
-      _text(canvas, text, p.screen + const Offset(10, 8),
-          brightness == Brightness.dark ? Colors.white : Colors.black87, 11);
+      var origin = anchor.screen + side * 34;
+      var rect = Rect.fromCenter(center: origin, width: tp.width + 10, height: tp.height + 6);
+      for (var n = 0; n < 16 && placed.any((r) => r.overlaps(rect.inflate(5))); n++) {
+        origin += side * 16 + Offset(0, -4);
+        rect = Rect.fromCenter(center: origin, width: tp.width + 10, height: tp.height + 6);
+      }
+      // Keep the chip inside the canvas.
+      final dx = rect.left < 4
+          ? 4 - rect.left
+          : rect.right > size.width - 4
+              ? size.width - 4 - rect.right
+              : 0.0;
+      final dy = rect.top < 4 ? 4 - rect.top : 0.0;
+      if (dx != 0 || dy != 0) {
+        rect = rect.shift(Offset(dx, dy));
+      }
+      placed.add(rect);
+      canvas.drawLine(
+        anchor.screen,
+        Offset(rect.center.dx, rect.bottom),
+        Paint()
+          ..color = (brightness == Brightness.dark ? Colors.white70 : const Color(0xFF3E4A46))
+          ..strokeWidth = 1,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(4)),
+        Paint()
+          ..color = (brightness == Brightness.dark ? const Color(0xE6101614) : const Color(0xF2FFFFFF)),
+      );
+      tp.paint(canvas, Offset(rect.left + 5, rect.top + 3));
     }
   }
 
   void _drawCompass(Canvas canvas, Size size) {
     final labels = scene.frame == PipeSceneFrame.geographic
         ? 'N  S  E  W  UP  DOWN'
-        : 'I  II  III';
-    _chip(canvas, labels, const Offset(12, 12), alignLeft: true);
+        : 'I  II  III   ·   izometria 30°';
+    final tp = _painter(labels, 11);
+    final rect = Rect.fromLTWH(12, 12, tp.width + 10, tp.height + 6);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, const Radius.circular(4)),
+      Paint()..color = (brightness == Brightness.dark ? Colors.black87 : Colors.white),
+    );
+    tp.paint(canvas, const Offset(17, 15));
   }
 
   ({PipeSceneVec u, PipeSceneVec v}) _basis(PipeSceneVec axis) {
@@ -332,50 +652,36 @@ class _Iso3dPainter extends CustomPainter {
     return (u: u, v: v);
   }
 
-  void _chip(Canvas canvas, String text, Offset at, {bool alignLeft = false}) {
-    final tp = TextPainter(
+  TextPainter _painter(String text, double size, {Color? color}) {
+    return TextPainter(
       text: TextSpan(
         text: text,
         style: TextStyle(
-          color: brightness == Brightness.dark ? Colors.white : Colors.black87,
-          fontSize: 11,
+          fontFamily: kWorkshopFontFamily,
+          color: color ?? (brightness == Brightness.dark ? Colors.white : const Color(0xFF1C2422)),
+          fontSize: size,
           fontWeight: FontWeight.w700,
         ),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-    final origin = alignLeft ? at : at - Offset(tp.width / 2, tp.height / 2);
-    final rect = Rect.fromLTWH(
-        origin.dx - 4, origin.dy - 2, tp.width + 8, tp.height + 4);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(rect, const Radius.circular(4)),
-      Paint()
-        ..color = (brightness == Brightness.dark ? Colors.black : Colors.white)
-            .withValues(alpha: 0.82),
-    );
-    tp.paint(canvas, origin);
   }
 
-  void _text(Canvas canvas, String text, Offset at, Color color, double size) {
-    final tp = TextPainter(
-      text: TextSpan(
-        text: text,
-        style: TextStyle(color: color, fontSize: size, fontWeight: FontWeight.w800),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    tp.paint(canvas, at);
+  void _label(Canvas canvas, String text, Offset at, {Color? color, bool center = false}) {
+    final tp = _painter(text, 12, color: color);
+    tp.paint(canvas, center ? at - Offset(tp.width / 2, tp.height / 2) : at);
   }
 
   @override
-  bool shouldRepaint(covariant _Iso3dPainter oldDelegate) =>
+  bool shouldRepaint(covariant Iso3dPainter oldDelegate) =>
       oldDelegate.scene != scene ||
       oldDelegate.camera != camera ||
-      oldDelegate.brightness != brightness;
+      oldDelegate.brightness != brightness ||
+      oldDelegate.showLabels != showLabels;
 }
 
-class _Solid {
-  _Solid(this.path, this.depth, this.color);
+class _Facet {
+  _Facet(this.path, this.depth, this.color);
   final Path path;
   final double depth;
   final Color color;
