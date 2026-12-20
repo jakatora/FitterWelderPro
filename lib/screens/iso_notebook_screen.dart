@@ -44,6 +44,7 @@ import '../domain/iso_notebook/spatial_route.dart' show isoSpatialGridTurnDegree
 import '../domain/iso_notebook/sketch_to_project.dart';
 import '../services/iso_sketch_project_writer.dart';
 import 'fitter_screen.dart';
+import 'fitter_route_handover.dart';
 import 'iso_notebook_project_dialogs.dart';
 import 'iso_notebook_name_dialog.dart';
 import '../domain/iso_notebook/sketch_settings.dart';
@@ -229,7 +230,7 @@ class _Seg implements _Item, SketchPipe, SketchSpatialPipe {
 /// has that elbow's `cteMm` deducted from the ISO before showing CUT.
 typedef _CheckedPipe = ({SketchPlanNote? issue, SketchCutBreakdown? breakdown});
 
-enum _CutListAction { edit, locate, find, dimensions, project, existing }
+enum _CutListAction { edit, locate, find, dimensions, project, existing, quote, journal }
 
 enum _ElbowSubtype { lr90, sr90, lr45, sr45 }
 
@@ -5272,25 +5273,73 @@ class _IsoState extends State<_IsoNotebookContent> {
   /// segments of a new project (see sketch_to_project.dart), with exactly the
   /// CUTs shown here; then the project opens.
   Future<void> _createProjectFromSketch() async {
+    final projectId = await _ensureSketchCutProject();
+    if (projectId == null || !mounted || _sessionFrozen) return;
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => FitterScreen(projectId: projectId),
+    ));
+  }
+
+  /// Reuse the linked CUT project when the sketch has not changed; otherwise
+  /// create one through the same dialog as „Utwórz projekt CUT”.
+  Future<String?> _ensureSketchCutProject() async {
     final pipes = _pipes;
     if (pipes.isEmpty) {
       _snack(_tr('Na szkicu nie ma rur.', 'There are no pipes on the sketch.'));
-      return;
+      return null;
     }
     final version = _version;
+    if (_hasCutBatch) {
+      try {
+        final owner = await _drawingOwner;
+        if (!mounted || !owner.isCurrent || _sessionFrozen || version != _version) {
+          return null;
+        }
+        if (!await _flushSave()) return null;
+        if (!mounted || !owner.isCurrent || _sessionFrozen || version != _version) {
+          return null;
+        }
+        final saved = _savedDrawing;
+        if (saved != null && saved.id == _drawingId) {
+          final linked =
+              await _cutSource(saved, pipes).load(() => _planCuts(pipes), owner: owner);
+          if (!mounted || !owner.isCurrent || _sessionFrozen || version != _version) {
+            return null;
+          }
+          if (linked != null && !linked.changed) return linked.project.id;
+        }
+      } catch (_) {
+        // Fall through to a new project — a stale link must not block handover.
+      }
+    }
     final plan = _planCuts(pipes);
+    if (plan.segments.isEmpty) {
+      _snack(_tr(
+        'Żadna rura nie ma jeszcze wymiaru do listy cięć.',
+        'No pipe has a cut-list dimension yet.',
+      ));
+      return null;
+    }
     final settings = await showSketchProjectDialog(context,
         plan: plan, sketchName: _projectName);
-    if (settings == null || !mounted || _sessionFrozen || version != _version) return;
+    if (settings == null || !mounted || _sessionFrozen || version != _version) {
+      return null;
+    }
     final String projectId;
     try {
       final owner = await _drawingOwner;
-      if (!mounted || !owner.isCurrent || _sessionFrozen || version != _version) return;
+      if (!mounted || !owner.isCurrent || _sessionFrozen || version != _version) {
+        return null;
+      }
       if (!_drawingStored) _markEdited();
-      if (!await _flushSave()) return;
-      if (!mounted || !owner.isCurrent || _sessionFrozen || version != _version) return;
+      if (!await _flushSave()) return null;
+      if (!mounted || !owner.isCurrent || _sessionFrozen || version != _version) {
+        return null;
+      }
       final saved = _savedDrawing;
-      if (saved == null || saved.id != _drawingId) throw StateError('Missing source sketch');
+      if (saved == null || saved.id != _drawingId) {
+        throw StateError('Missing source sketch');
+      }
       projectId = await createProjectFromSketch(plan, settings,
           source: _cutSource(saved, pipes),
           projectDao: ProjectDao(captureOwner: () => _drawingOwner));
@@ -5300,7 +5349,7 @@ class _IsoState extends State<_IsoNotebookContent> {
           _locatedProgress = null;
         });
       }
-      if (!mounted || !owner.isCurrent || _sessionFrozen) return;
+      if (!mounted || !owner.isCurrent || _sessionFrozen) return null;
     } catch (e) {
       debugPrint('ISO notebook: creating the project failed (${e.runtimeType})');
       if (mounted && !_sessionFrozen) {
@@ -5309,7 +5358,7 @@ class _IsoState extends State<_IsoNotebookContent> {
           'Could not create the project. Nothing was saved. Try again.',
         ));
       }
-      return;
+      return null;
     }
     final skipped = plan.skipped.length;
     _snack(skipped == 0
@@ -5319,9 +5368,17 @@ class _IsoState extends State<_IsoNotebookContent> {
               '$skipped rur(y) do uzupełnienia nie trafiło do projektu.',
             'Project created: ${plan.segments.length} segments. $skipped '
               'pipe(s) to complete were left out.'));
-    await Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => FitterScreen(projectId: projectId),
-    ));
+    return projectId;
+  }
+
+  Future<void> _handoverSketch({required bool toJournal}) async {
+    final projectId = await _ensureSketchCutProject();
+    if (projectId == null || !mounted || _sessionFrozen) return;
+    if (toJournal) {
+      await openCutJournalHandover(context, projectId: projectId);
+    } else {
+      await openCutQuoteHandover(context, projectId: projectId);
+    }
   }
 
   // ── summary / BOM ───────────────────────────────────────────────────────────
@@ -6576,7 +6633,7 @@ class _IsoState extends State<_IsoNotebookContent> {
                                 style: Theme.of(ctx2).textTheme.titleSmall),
                             for (final label in references) Text(label),
                           ],
-                          if (ready.isNotEmpty)
+                          if (ready.isNotEmpty) ...[
                             Align(
                               alignment: AlignmentDirectional.centerStart,
                               child: TextButton.icon(
@@ -6587,6 +6644,16 @@ class _IsoState extends State<_IsoNotebookContent> {
                                     : _tr('Utwórz nowy projekt CUT', 'Create new CUT project')),
                               ),
                             ),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4, bottom: 8),
+                              child: FitterHandoverBar(
+                                onQuote: () =>
+                                    Navigator.pop(ctx2, _CutListAction.quote),
+                                onJournal: () =>
+                                    Navigator.pop(ctx2, _CutListAction.journal),
+                              ),
+                            ),
+                          ],
                           ExpansionTile(
                             title: Text(_tr('Szczegóły szkicu', 'Sketch details')),
                             childrenPadding: const EdgeInsets.all(12),
@@ -6654,6 +6721,12 @@ class _IsoState extends State<_IsoNotebookContent> {
           ));
         case _CutListAction.project:
           await _createProjectFromSketch();
+          return;
+        case _CutListAction.quote:
+          await _handoverSketch(toJournal: false);
+          return;
+        case _CutListAction.journal:
+          await _handoverSketch(toJournal: true);
           return;
       }
     }
@@ -6856,6 +6929,25 @@ class _IsoState extends State<_IsoNotebookContent> {
           ]),
         ),
         PopupMenuItem<String>(
+          value: 'quote',
+          enabled: pipeCount > 0,
+          child: Row(children: [
+            const Icon(Icons.request_quote_outlined, size: 20),
+            const SizedBox(width: 8),
+            Flexible(child: Text(_tr('Do wyceny', 'To quote'))),
+          ]),
+        ),
+        PopupMenuItem<String>(
+          value: 'journal',
+          enabled: pipeCount > 0,
+          child: Row(children: [
+            const Icon(Icons.menu_book_outlined, size: 20),
+            const SizedBox(width: 8),
+            Flexible(
+                child: Text(_tr('Do dziennika spoin', 'To weld journal'))),
+          ]),
+        ),
+        PopupMenuItem<String>(
           value: 'gap',
           child: Row(children: [
             const Icon(Icons.compare_arrows, size: 20),
@@ -6943,6 +7035,12 @@ class _IsoState extends State<_IsoNotebookContent> {
         break;
       case 'project':
         unawaited(_createProjectFromSketch());
+        break;
+      case 'quote':
+        unawaited(_handoverSketch(toJournal: false));
+        break;
+      case 'journal':
+        unawaited(_handoverSketch(toJournal: true));
         break;
       case 'gap':
         unawaited(_editGap());

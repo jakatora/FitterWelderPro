@@ -26,6 +26,7 @@ import '../utils/clipboard_helper.dart';
 import '../utils/haptic.dart';
 import '../widgets/help_button.dart';
 import '../theme/app_theme.dart' show kTextMut;
+import 'fitter_route_handover.dart';
 
 // csvQuote moved to services/cut_list_csv.dart; re-exported so existing
 // imports of this screen keep working.
@@ -499,6 +500,16 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
                         CutListOversizeWarning(
                           summary: summary,
                           stockLengthMm: p.stockLengthMm,
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      if (_segments.isNotEmpty) ...[
+                        FitterHandoverBar(
+                          enabled: !_loading && _loadError == null,
+                          onQuote: () => openCutQuoteHandover(context,
+                              projectId: widget.projectId),
+                          onJournal: () => openCutJournalHandover(context,
+                              projectId: widget.projectId),
                         ),
                         const SizedBox(height: 12),
                       ],
