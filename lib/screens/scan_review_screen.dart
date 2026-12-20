@@ -41,7 +41,6 @@ import '../database/iso_scan_dao.dart';
 import '../domain/iso_notebook/iso_length_text.dart';
 import '../widgets/account_session_popup.dart';
 import '../widgets/local_record_scope.dart';
-import '../database/weld_journal_dao.dart';
 import '../i18n/app_language.dart';
 import '../models/project.dart';
 import '../models/scan_sheet.dart';
@@ -59,6 +58,8 @@ import '../services/welder_identity.dart';
 import '../data/pipe_schedules.dart';
 import '../utils/haptic.dart';
 import 'cut_list_summary_screen.dart';
+import 'fitter_route_handover.dart';
+import 'weld_journal_screen.dart';
 import '../domain/iso3d/scan_pipe_scene.dart';
 import 'iso3d_preview_screen.dart';
 import '../theme/app_theme.dart' show kTextMut;
@@ -823,7 +824,7 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
   /// Cuts that are still blocked are NOT written; they
   /// are named in a confirmation before the save, so nothing is left out
   /// silently.
-  Future<void> _save({bool withJournal = false}) async {
+  Future<void> _save({bool withJournal = false, bool openJournal = false}) async {
     final scroll = switch (_tabs.index) {
       1 => _weldScroll,
       3 => _spoolScroll,
@@ -1060,8 +1061,20 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
     }
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
-        builder: (_) => CutListSummaryScreen(projectId: projectId),
+        builder: (_) => openJournal
+            ? WeldJournalScreen(cutProjectId: projectId)
+            : CutListSummaryScreen(projectId: projectId),
       ),
+    );
+  }
+
+  Future<void> _handoverQuote() async {
+    if (_saving) return;
+    await openScanQuoteHandover(
+      context,
+      scan: _reviewedScan,
+      fallbackName: _nameCtrl.text.trim().isEmpty ? null : _nameCtrl.text.trim(),
+      scanRef: widget.scanRef,
     );
   }
 
@@ -4545,22 +4558,39 @@ class _ScanReviewScreenState extends State<_ScanReviewBody>
         ),
         child: LayoutBuilder(builder: (context, constraints) {
           final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+          final handover = Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: FitterHandoverBar(
+              enabled: !_saving,
+              onQuote: _handoverQuote,
+              onJournal: (!_canSave || _marksBlocked || _welds.isEmpty)
+                  ? null
+                  : () => _save(withJournal: true, openJournal: true),
+            ),
+          );
           if (constraints.maxWidth < (withJournal ? 395 : 360) * scale) {
             return Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: 5,
-                children: [summary, button]);
+                children: [handover, summary, button]);
           }
-          return Row(children: [
-            Expanded(child: summary),
-            const SizedBox(width: 10),
-            Flexible(child: Align(
-              alignment: AlignmentDirectional.centerEnd,
-              heightFactor: 1,
-              child: button,
-            ))
-          ]);
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              handover,
+              Row(children: [
+                Expanded(child: summary),
+                const SizedBox(width: 10),
+                Flexible(child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  heightFactor: 1,
+                  child: button,
+                ))
+              ]),
+            ],
+          );
         }),
       ),
     );

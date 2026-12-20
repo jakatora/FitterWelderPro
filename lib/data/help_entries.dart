@@ -1966,14 +1966,16 @@ List<HelpCategory> kHelpCategories = [
           'How do I bring welds from a scan, the journal or a CUT project into a quote?',
         ),
         answer: _bi(
-          'W wycenie dotknij „Importuj spoiny (skan ISO, dziennik)” i wybierz źródło: zapisany odczyt skanera izometryku '
+          'Z Zeszytu ISO, Skanera ISO albo Listy cięć użyj „Do wyceny” — trasa trafia do nowej wyceny z policzonymi spoinami. '
+          'W samej wycenie możesz też dotknąć „Importuj spoiny (skan ISO, dziennik)” i wybrać źródło: zapisany odczyt skanera izometryku '
           '(mapa spoin z rysunku), dziennik spoin (projekt albo pakiet testowy, np. wycena dokończenia pakietu) albo projekt CUT '
           '(trasa z listy cięć). '
           'Podgląd grupuje spoiny po rodzaju złącza, wymiarze i pozycji, np. „12 × doczołowa DN100 Sch 40, PF / 5G” — odznacz, '
           'co nie wchodzi, a pozycję zmienisz przy grupie. Oznaczenia: BW — doczołowa; SW (mufa) i FW — pachwina z a ≈ 0,77 × '
           'ścianka (w górę do 0,5 mm, min. 3 mm; ASME B31.3 rys. 328.5.2C); BR — króciec nasadzany. Brak oznaczenia — doczołowa, '
           'brak pozycji — PA w warsztacie, PF na obiekcie; oba pokazane jako założenie.',
-          'In the quote tap "Import welds (ISO scan, journal)" and pick the source: a stored isometric scanner reading '
+          'From the ISO notebook, ISO scanner or cut list tap "To quote" — the route goes into a new quote with the welds already counted. '
+          'In the quote you can also tap "Import welds (ISO scan, journal)" and pick the source: a stored isometric scanner reading '
           '(the weld map of the drawing), the weld journal (a project or a test package, e.g. a quote to finish a package) or a CUT project '
           '(a route from the cut list). '
           'The preview groups the welds by joint type, size and position, e.g. "12 × butt weld DN100 Sch 40, PF / 5G" — untick '

@@ -309,12 +309,16 @@ final kHelpCutListSummary = ScreenHelp(
     HelpStep('📊',
         'Sekcja BOM pokazuje łączne ilości kolan, redukcji i innych komponentów.'),
     HelpStep('📤', 'Użyj przycisku eksport aby zapisać zestawienie do PDF.'),
+    HelpStep('💶',
+        '„Do wyceny” przenosi spoiny z tej listy do wyceny spawalniczej. „Do dziennika spoin” dopisuje wstępne wpisy; ponowne przekazanie nie dubluje spoin.'),
   ],
   stepsEn: [
     HelpStep('📋', 'Review the cut list — each row is one pipe spool.'),
     HelpStep('📊',
         'The BOM section shows total quantities of elbows, reducers and other components.'),
     HelpStep('📤', 'Use the export button to save the summary as a PDF.'),
+    HelpStep('💶',
+        '“To quote” sends the welds of this list to the welding quote. “To weld journal” adds pending entries; handing the same list over again does not duplicate welds.'),
   ],
 );
 
@@ -520,6 +524,8 @@ final kHelpIsoNotebook = ScreenHelp(
         'Menu „Szkice” → „Szczelina spoiny”: ustaw szczelinę (gap) dla tego szkicu — domyślnie 0. CUT każdej rury jest krótszy o szczelinę × liczbę spawanych końców (koniec z kształtką), tak samo jak w kreatorze segmentu; wolny koniec rury jest bez szczeliny.'),
     HelpStep('✂️',
         'Menu „Szkice” → „Utwórz projekt CUT”: rury z wymiarem stają się segmentami nowego projektu w kolejności trasy, z tym samym CUT co w zeszycie i z szczeliną szkicu. W oknie potwierdź nazwę, DN, OD, ściankę, sztangę i rzaz; rury bez wymiaru albo z niepewnym odliczeniem są wypisane jako „do uzupełnienia” i nie trafiają do projektu. Po utworzeniu otwiera się projekt.'),
+    HelpStep('💶',
+        '„Do wyceny” i „Do dziennika spoin” (pasek, lista cięć albo menu Szkice) przekazują trasę bez przepisywania: wycena dostaje policzone spoiny i ofertę PDF, dziennik — wstępne wpisy W-001… z DN i ścianką. Ponowny import pomija spoiny, które już są.'),
   ],
   stepsEn: [
     HelpStep('📏',
@@ -541,6 +547,8 @@ final kHelpIsoNotebook = ScreenHelp(
         '“Sketches” menu → “Weld gap”: set the root gap for this sketch — 0 by default. Each pipe\'s CUT gets shorter by gap × number of welded ends (an end with a fitting), the same as in the segment builder; a free pipe end has no gap.'),
     HelpStep('✂️',
         '“Sketches” menu → “Create CUT project”: dimensioned pipes become the segments of a new project in route order, with the same CUT as in the notebook and the sketch\'s gap. Confirm the name, DN, OD, wall, stock length and kerf in the window; pipes without a dimension or with an uncertain deduct are listed as “to complete” and left out. The project opens once created.'),
+    HelpStep('💶',
+        '“To quote” and “To weld journal” (bar, cut list or Sketches menu) hand the route over without retyping: the quote gets the calculated welds and a PDF offer, the journal gets pending W-001… entries with DN and wall. A second import skips welds that are already there.'),
   ],
 );
 
