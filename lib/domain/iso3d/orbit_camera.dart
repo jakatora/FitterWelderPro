@@ -6,6 +6,24 @@ import 'dart:ui' show Offset, Size;
 
 import 'pipe_scene.dart';
 
+/// Named orthographic views a fitter can snap to without orbiting by hand.
+enum OrbitCameraPreset {
+  /// Locked piping isometric: UP vertical, the other two axes at 30°.
+  isometric,
+
+  /// Plan: looking down, +X to the right, +Y toward the top of the screen.
+  plan,
+
+  /// Front elevation: looking north, +X to the right, +Z up.
+  front,
+
+  /// Side elevation: looking west from +X, +Y to the right, +Z up.
+  side,
+
+  /// Free orbit from yaw and pitch after a finger drag.
+  free,
+}
+
 class OrbitCamera {
   const OrbitCamera({
     required this.target,
@@ -13,20 +31,29 @@ class OrbitCamera {
     required this.pitchDeg,
     required this.distanceMm,
     this.pan = Offset.zero,
-    this.isometric = false,
-  });
+    OrbitCameraPreset? preset,
+    bool isometric = false,
+  }) : preset = preset ??
+            (isometric ? OrbitCameraPreset.isometric : OrbitCameraPreset.free);
 
   /// Default view: true orthographic isometric. The vertical scene axis
   /// (UP, or notebook III) stands straight up; the other two axes lie at 30°
   /// to the horizontal, 120° apart, with no perspective foreshortening.
-  factory OrbitCamera.fit(PipeScene scene) {
-    final span = scene.spanMm;
+  factory OrbitCamera.fit(PipeScene scene) =>
+      OrbitCamera.oriented(scene, OrbitCameraPreset.isometric);
+
+  /// Fits [scene] in a named orthographic view. [OrbitCameraPreset.free]
+  /// falls back to the piping isometric so Reset and ISO 30° stay aligned.
+  factory OrbitCamera.oriented(PipeScene scene, OrbitCameraPreset preset) {
+    final view =
+        preset == OrbitCameraPreset.free ? OrbitCameraPreset.isometric : preset;
+    final seed = _seedAngles(view);
     return OrbitCamera(
       target: scene.centre,
-      yawDeg: isometricYawDeg,
-      pitchDeg: isometricPitchDeg,
-      distanceMm: span * 1.15,
-      isometric: true,
+      yawDeg: seed.yawDeg,
+      pitchDeg: seed.pitchDeg,
+      distanceMm: scene.spanMm * 1.15,
+      preset: view,
     );
   }
 
@@ -40,8 +67,11 @@ class OrbitCamera {
   final double distanceMm;
   final Offset pan;
 
+  /// Named view, or [OrbitCameraPreset.free] after the fitter orbits.
+  final OrbitCameraPreset preset;
+
   /// When true, projection is the locked piping isometric, not a free orbit.
-  final bool isometric;
+  bool get isometric => preset == OrbitCameraPreset.isometric;
 
   static const minPitchDeg = -80.0;
   static const maxPitchDeg = 80.0;
@@ -55,6 +85,7 @@ class OrbitCamera {
     double? distanceMm,
     Offset? pan,
     bool? isometric,
+    OrbitCameraPreset? preset,
   }) =>
       OrbitCamera(
         target: target ?? this.target,
@@ -62,16 +93,22 @@ class OrbitCamera {
         pitchDeg: pitchDeg ?? this.pitchDeg,
         distanceMm: distanceMm ?? this.distanceMm,
         pan: pan ?? this.pan,
-        isometric: isometric ?? this.isometric,
+        preset: preset ??
+            (isometric == null
+                ? this.preset
+                : (isometric
+                    ? OrbitCameraPreset.isometric
+                    : OrbitCameraPreset.free)),
       );
 
   OrbitCamera orbit(double dxPx, double dyPx) {
-    final yaw = yawDeg + dxPx * 0.35;
-    final pitch = (pitchDeg + dyPx * 0.35).clamp(minPitchDeg, maxPitchDeg);
-    return copyWith(
+    final seed = preset == OrbitCameraPreset.free ? this : _asFreeOrbitSeed();
+    final yaw = seed.yawDeg + dxPx * 0.35;
+    final pitch = (seed.pitchDeg + dyPx * 0.35).clamp(minPitchDeg, maxPitchDeg);
+    return seed.copyWith(
       yawDeg: yaw,
       pitchDeg: pitch.toDouble(),
-      isometric: false,
+      preset: OrbitCameraPreset.free,
     );
   }
 
@@ -88,28 +125,51 @@ class OrbitCamera {
 
   /// Camera basis: right, up, forward (from target toward the eye).
   ({PipeSceneVec right, PipeSceneVec up, PipeSceneVec forward}) get basis {
-    if (isometric) {
-      // Z stays vertical. +X and +Y fall 30° from the horizontal.
-      const right = PipeSceneVec(0.7071067811865476, -0.7071067811865476, 0);
-      const up = PipeSceneVec(-0.4082482904638631, -0.4082482904638631, 0.8164965809277261);
-      const forward = PipeSceneVec(0.5773502691896258, 0.5773502691896258, 0.5773502691896258);
-      return (right: right, up: up, forward: forward);
+    switch (preset) {
+      case OrbitCameraPreset.isometric:
+        // Z stays vertical. +X and +Y fall 30° from the horizontal.
+        const right = PipeSceneVec(0.7071067811865476, -0.7071067811865476, 0);
+        const up = PipeSceneVec(
+            -0.4082482904638631, -0.4082482904638631, 0.8164965809277261);
+        const forward = PipeSceneVec(
+            0.5773502691896258, 0.5773502691896258, 0.5773502691896258);
+        return (right: right, up: up, forward: forward);
+      case OrbitCameraPreset.plan:
+        return (
+          right: PipeSceneVec.east,
+          up: PipeSceneVec.north,
+          forward: PipeSceneVec.up,
+        );
+      case OrbitCameraPreset.front:
+        return (
+          right: PipeSceneVec.east,
+          up: PipeSceneVec.up,
+          forward: PipeSceneVec.north * -1,
+        );
+      case OrbitCameraPreset.side:
+        return (
+          right: PipeSceneVec.north,
+          up: PipeSceneVec.up,
+          forward: PipeSceneVec.east,
+        );
+      case OrbitCameraPreset.free:
+        final yaw = yawDeg * math.pi / 180;
+        final pitch = pitchDeg * math.pi / 180;
+        final cp = math.cos(pitch), sp = math.sin(pitch);
+        final cy = math.cos(yaw), sy = math.sin(yaw);
+        // Eye sits at target + distance * forward.
+        final forward =
+            PipeSceneVec(sy * cp, -cy * cp, sp).unit ?? PipeSceneVec.east;
+        var right = PipeSceneVec(forward.y, -forward.x, 0).unit;
+        right ??= PipeSceneVec.east;
+        final up = PipeSceneVec(
+              right.y * forward.z - right.z * forward.y,
+              right.z * forward.x - right.x * forward.z,
+              right.x * forward.y - right.y * forward.x,
+            ).unit ??
+            PipeSceneVec.up;
+        return (right: right, up: up, forward: forward);
     }
-    final yaw = yawDeg * math.pi / 180;
-    final pitch = pitchDeg * math.pi / 180;
-    final cp = math.cos(pitch), sp = math.sin(pitch);
-    final cy = math.cos(yaw), sy = math.sin(yaw);
-    // Eye sits at target + distance * forward.
-    final forward = PipeSceneVec(sy * cp, -cy * cp, sp).unit ?? PipeSceneVec.east;
-    var right = PipeSceneVec(forward.y, -forward.x, 0).unit;
-    right ??= PipeSceneVec.east;
-    final up = PipeSceneVec(
-      right.y * forward.z - right.z * forward.y,
-      right.z * forward.x - right.x * forward.z,
-      right.x * forward.y - right.y * forward.x,
-    ).unit ??
-        PipeSceneVec.up;
-    return (right: right, up: up, forward: forward);
   }
 
   PipeSceneVec get eye => target + basis.forward * distanceMm;
@@ -126,11 +186,40 @@ class OrbitCamera {
     if (camZ <= 1e-6) return null;
     // fit() stores distance = span * 1.15, so the route fills the view and
     // the pipe diameter stays readable. Zoom changes distance and this scale.
-    final pxPerMm =
-        math.min(size.width, size.height) * 0.78 * 1.15 / math.max(distanceMm, 1);
+    final pxPerMm = math.min(size.width, size.height) *
+        0.78 *
+        1.15 /
+        math.max(distanceMm, 1);
     final sx = size.width / 2 + pan.dx + camX * pxPerMm;
     final sy = size.height / 2 + pan.dy - camY * pxPerMm;
     if (!sx.isFinite || !sy.isFinite) return null;
     return (screen: Offset(sx, sy), depth: camZ);
   }
+
+  OrbitCamera _asFreeOrbitSeed() {
+    final seed = _seedAngles(
+      preset == OrbitCameraPreset.plan ? OrbitCameraPreset.plan : preset,
+    );
+    // Plan sits at pitch 90°, which free orbit cannot hold. Seed from the
+    // nearest reachable pitch so the first drag continues from the plan.
+    final pitch =
+        preset == OrbitCameraPreset.plan ? maxPitchDeg : seed.pitchDeg;
+    return copyWith(
+      yawDeg: seed.yawDeg,
+      pitchDeg: pitch,
+      preset: OrbitCameraPreset.free,
+    );
+  }
+}
+
+({double yawDeg, double pitchDeg}) _seedAngles(OrbitCameraPreset preset) {
+  return switch (preset) {
+    OrbitCameraPreset.isometric || OrbitCameraPreset.free => (
+        yawDeg: OrbitCamera.isometricYawDeg,
+        pitchDeg: OrbitCamera.isometricPitchDeg,
+      ),
+    OrbitCameraPreset.plan => (yawDeg: 0.0, pitchDeg: 90.0),
+    OrbitCameraPreset.front => (yawDeg: 0.0, pitchDeg: 0.0),
+    OrbitCameraPreset.side => (yawDeg: 90.0, pitchDeg: 0.0),
+  };
 }

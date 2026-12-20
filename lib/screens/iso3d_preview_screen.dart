@@ -46,7 +46,12 @@ class Iso3dPreviewScreen extends StatelessWidget {
                 ),
               ),
             ),
-          Expanded(child: Iso3dPreview(scene: scene)),
+          Expanded(
+            child: Iso3dPreview(
+              key: const Key('iso3d-preview'),
+              scene: scene,
+            ),
+          ),
         ],
       ),
     );

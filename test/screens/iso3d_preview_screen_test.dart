@@ -36,6 +36,14 @@ void main() {
     expect(find.byKey(const Key('iso3d-reset')), findsOneWidget);
     expect(find.byKey(const Key('iso3d-canvas')), findsOneWidget);
     expect(find.byKey(const Key('iso3d-labels')), findsOneWidget);
+    expect(find.byKey(const Key('iso3d-view-iso')), findsOneWidget);
+    expect(find.byKey(const Key('iso3d-view-plan')), findsOneWidget);
+    expect(find.byKey(const Key('iso3d-view-front')), findsOneWidget);
+    expect(find.byKey(const Key('iso3d-view-side')), findsOneWidget);
+    expect(find.byKey(const Key('iso3d-theme')), findsOneWidget);
+    expect(find.byKey(const Key('iso3d-summary')), findsOneWidget);
+    expect(find.textContaining('ISO 1200'), findsWidgets);
+    expect(find.textContaining('CUT 890'), findsWidgets);
     await tester.tap(find.byKey(const Key('iso3d-labels')));
     await tester.pump();
     expect(find.text('Etykiety wył.'), findsOneWidget);
@@ -43,6 +51,18 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const Key('iso3d-reset')));
     await tester.pump();
+    await tester.tap(find.byKey(const Key('iso3d-view-plan')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('iso3d-view-front')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('iso3d-view-side')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('iso3d-view-iso')));
+    await tester.pump();
+    expect(find.text('Jasne tło'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('iso3d-theme')));
+    await tester.pump();
+    expect(find.text('Ciemne tło'), findsOneWidget);
     await tester.drag(
         find.byKey(const Key('iso3d-canvas')), const Offset(40, 10));
     await tester.pump();
@@ -94,8 +114,20 @@ void main() {
     await tapScene(withValve.runs.single.mid);
     expect(find.byKey(const Key('iso3d-selection')), findsOneWidget);
     expect(find.textContaining('R1'), findsWidgets);
-    expect(find.textContaining('ISO 1200'), findsOneWidget);
-    expect(find.textContaining('CUT 890.0'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('iso3d-selection')),
+        matching: find.textContaining('ISO 1200'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('iso3d-selection')),
+        matching: find.textContaining('CUT 890.0'),
+      ),
+      findsOneWidget,
+    );
 
     await tapScene(withValve.fittings.single.at);
     expect(find.textContaining('Zasuwa'), findsOneWidget);
