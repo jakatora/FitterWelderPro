@@ -249,7 +249,8 @@ void main() {
     await t.tap(find.text('Szczegóły szkicu'));
     await t.pumpAndSettle();
     final details = t.widget<SelectableText>(find.byType(SelectableText)).data!;
-    expect(details, matches(RegExp(r'997\.5 mm\s+Rura \(suma cięć\)')));
+    expect(details, contains('997.5 mm'));
+    expect(details, contains('RURY (suma CUT)'));
     await t.tap(find.text('Zamknij'));await t.pumpAndSettle();
     expect(find.text('Suma CUT: 997.5 mm'), findsOneWidget);
   });

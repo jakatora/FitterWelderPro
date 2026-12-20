@@ -49,6 +49,10 @@ import 'iso_notebook_project_dialogs.dart';
 import 'iso_notebook_name_dialog.dart';
 import '../domain/iso_notebook/sketch_settings.dart';
 import '../domain/iso_notebook/sketch_summary.dart';
+import '../domain/iso_notebook/iso_route.dart';
+import '../domain/iso_notebook/iso_spool_plan.dart';
+import '../domain/iso_notebook/iso_bom.dart';
+import '../domain/iso_notebook/iso_route_check.dart';
 import '../domain/iso3d/notebook_pipe_scene.dart';
 import 'iso3d_preview_screen.dart';
 
@@ -1098,6 +1102,9 @@ class _IsoState extends State<_IsoNotebookContent> {
   /// giving the canvas the full screen for dimensioning a busy iso. Toggled
   /// from the AppBar fullscreen IconButton.
   bool _fullscreen = false;
+
+  /// Validation chip stays collapsed until the fitter opens the list.
+  bool _routeIssuesOpen = false;
 
   /// P2-04: user-controlled color legend toggle. Default true so first-time
   /// users see the color key; auto-hidden by [_legendAutoHidden] once the
@@ -5385,6 +5392,74 @@ class _IsoState extends State<_IsoNotebookContent> {
   List<_Seg> get _pipes =>
       _items.whereType<_Seg>().where((s) => s.t == _Tool.pipe).toList();
 
+  List<IsoRoutePipe> _routePipes() {
+    final pipes = _pipes;
+    final out = <IsoRoutePipe>[];
+    var n = 0;
+    for (final seg in pipes) {
+      n++;
+      final cut = _resolvedCut(seg);
+      out.add(IsoRoutePipe(
+        id: 'p$n',
+        label: sketchPipeLabel(n),
+        a: seg.a,
+        b: seg.b,
+        iso: seg.calc?.iso,
+        cutMm: cut.isFinite ? cut : null,
+        dn: _inferredDnFor(seg),
+        spatialDirection: seg.spatialDirection,
+        isReference: seg.calc?.isReference == true,
+        needsCheck: seg.calc?.needsCheck == true,
+      ));
+    }
+    return out;
+  }
+
+  List<IsoRouteFitting> _routeFittings() => [
+        for (final c in _comps)
+          IsoRouteFitting(
+            id: '${c.t.name}@${c.pos.dx.toStringAsFixed(1)},${c.pos.dy.toStringAsFixed(1)}',
+            pos: c.pos,
+            toolName: c.t.name,
+            dn: c.dn,
+            dnOut: c.dnOut,
+            label: c.label,
+          ),
+      ];
+
+  IsoSpoolPlan _spoolPlan() => planIsoSpools(
+        pipes: _routePipes(),
+        fittings: _routeFittings(),
+        jointTolerance: _s * 0.45,
+      );
+
+  IsoBom _isoBom() => buildIsoBom(
+        pipes: _routePipes(),
+        fittings: _routeFittings(),
+        spoolPlan: _spoolPlan(),
+        jointTolerance: _s * 0.45,
+      );
+
+  List<IsoRouteIssue> _routeIssues() {
+    int? northDir;
+    for (final it in _items) {
+      if (it is _Comp && it.t == _Tool.northArrow) {
+        northDir = it.dir;
+        break;
+      }
+    }
+    return checkIsoRoute(
+      pipes: _routePipes(),
+      fittings: _routeFittings(),
+      spoolPlan: _spoolPlan(),
+      jointTolerance: _s * 0.45,
+      northDir: northDir,
+    );
+  }
+
+  String? _spoolOfPipeIndex(int indexFrom1) =>
+      _spoolPlan().pipeSpool['p$indexFrom1'];
+
   /// Components of the drawing, as the shared CUT formula reads them.
   Iterable<_Comp> get _comps => _items.whereType<_Comp>();
 
@@ -5497,7 +5572,9 @@ class _IsoState extends State<_IsoNotebookContent> {
             ? _tr('brak wymiaru', 'missing dimension')
             : _tr(issue.pl, issue.en);
         final iso = c == null || c.iso.isEmpty ? '' : ' · ISO: ${c.iso}';
-        lines.add('  $label$iso · $reason');
+        final spool = _spoolPlan().hasSplit ? _spoolOfPipeIndex(n) : null;
+        final spoolTag = spool == null ? '' : ' · $spool';
+        lines.add('  $label$spoolTag$iso · $reason');
         continue;
       }
       final b = row.breakdown!;
@@ -5528,8 +5605,10 @@ class _IsoState extends State<_IsoNotebookContent> {
       final cutStr = '${cut.toStringAsFixed(1)} mm';
       final inferredDn = _inferredDnFor(s);
       final dnTag = inferredDn != null ? '  DN$inferredDn' : '';
+      final spool = _spoolPlan().hasSplit ? _spoolOfPipeIndex(n) : null;
+      final spoolTag = spool == null ? '' : '  $spool';
       if (hasAnyDeduct) {
-        lines.add('  $label$dnTag  ISO: ${c.iso}   [$refTag]');
+        lines.add('  $label$spoolTag$dnTag  ISO: ${c.iso}   [$refTag]');
         for (final d in c.deducts) {
           lines.add('       − ${d.name.isEmpty ? "?" : d.name}: ${d.value}');
         }
@@ -5550,7 +5629,7 @@ class _IsoState extends State<_IsoNotebookContent> {
         }
         lines.add('     CUT: $cutStr');
       } else {
-        lines.add('  $label$dnTag · ISO: ${c.iso}   [$refTag] · CUT: $cutStr');
+        lines.add('  $label$spoolTag$dnTag · ISO: ${c.iso}   [$refTag] · CUT: $cutStr');
       }
       for (final m in axial.claimedByHand) {
         lines.add('       · ${compName((m as _Comp).t, isPl)}: '
@@ -5577,21 +5656,13 @@ class _IsoState extends State<_IsoNotebookContent> {
     // Bill of materials — ASME-style columnar table appended after the
     // cut totals so a single copy/share gives the fitter everything they
     // need (cuts on top, BOM at the bottom, drawing in the PDF).
-    final rows = _bomRows();
-    if (rows.isNotEmpty) {
+    final bom = _isoBom();
+    if (!bom.isEmpty) {
       lines.add('');
       lines.add('  ${isPl ? "ZESTAWIENIE MATERIAŁOWE (BOM)" : "BILL OF MATERIALS"}');
       lines.add('  ${'=' * 44}');
-      // Column widths tuned for a 44-char monospace block (matches the
-      // PDF / share-sheet layout). NO  | QTY    | DESCRIPTION | DN    | SPEC
-      final quantityWidth = rows.fold<int>(8, (w, r) => math.max(w, r.qty.length));
-      lines.add('  ${_pad("NO", 3)} ${_pad("QTY", quantityWidth)} '
-          '${_pad(isPl ? "OPIS" : "DESCRIPTION", 18)} '
-          '${_pad("DN", 6)} ${_pad("SPEC", 5)}');
-      lines.add('  ${'-' * 44}');
-      for (final r in rows) {
-        lines.add('  ${_pad("${r.item}", 3)} ${_pad(r.qty, quantityWidth)} '
-            '${_pad(r.description, 18)} ${_pad(r.dn, 6)} ${_pad(r.spec, 5)}');
+      for (final line in isoBomTextLines(bom, polish: isPl)) {
+        lines.add('  $line');
       }
     }
 
@@ -5705,13 +5776,6 @@ class _IsoState extends State<_IsoNotebookContent> {
     return isPl ? plFallback : enFallback;
   }
 
-  /// Left-pad / clip a string to exactly [width] visible chars so the
-  /// monospace BOM table aligns in copy-paste output.
-  static String _pad(String s, int width) {
-    if (s.length >= width) return s.substring(0, width);
-    return s + ' ' * (width - s.length);
-  }
-
   Map<String, int> _drawingMarkCounts(bool polish) {
     final counts = <String, int>{};
     for (final item in _comps) {
@@ -5733,94 +5797,84 @@ class _IsoState extends State<_IsoNotebookContent> {
   /// common parts top the list).
   List<IsoMaterialRow> _bomRows() {
     final isPl = context.language == AppLanguage.pl;
-    final tol = _s * 0.45;
-
-    // Pipe lengths bucketed by inferred DN (string key — DN-unknown bucket
-    // labelled "-").
-    final pipeLenByDn = <String, double>{};
-    final incompleteDn = <String>{};
-    for (final entry in _checkedCuts.entries) {
-      final seg = entry.key;
-      if (seg.calc?.isReference == true) continue;
-      final dn = _inferredDnFor(seg);
-      final key = dn != null ? 'DN$dn' : '-';
-      if (entry.value.issue != null) {
-        incompleteDn.add(key);
-        continue;
-      }
-      pipeLenByDn[key] = (pipeLenByDn[key] ?? 0) + entry.value.breakdown!.cutMm;
-    }
-
-    // Fittings: group by (tool, dn) into a count.
-    final fitCounts = <(String tool, String dn), int>{};
-    for (final it in _items) {
-      if (it is! _Comp) continue;
-      if (it.t.isWeld ||
-          it.t == _Tool.northArrow ||
-          it.t == _Tool.flowArrow ||
-          it.t == _Tool.text ||
-          it.t == _Tool.spoolBreak) {
-        continue;
-      }
-      // For axial comps without their own DN, try to inherit from a pipe
-      // touching this position so flange-to-elbow joints still print a
-      // meaningful DN row.
-      String dn = it.dn != null ? 'DN${it.dn}' : '-';
-      if (dn == '-') {
-        for (final p in _pipes) {
-          if ((p.a - it.pos).distance < tol || (p.b - it.pos).distance < tol) {
-            final inf = _inferredDnFor(p);
-            if (inf != null) {
-              dn = 'DN$inf';
-              break;
-            }
-          }
-        }
-      }
-      final key = (compName(it.t, isPl), dn);
-      fitCounts[key] = (fitCounts[key] ?? 0) + 1;
-    }
-
-    final rows =
-        <({int item, String qty, String description, String dn, String spec})>[];
-    int n = 0;
-
-    // Pipes by DN, sorted so DN-known come first then "-".
-    final pipeKeys = pipeLenByDn.keys.toList()
-      ..sort((a, b) {
-        if (a == '-') return 1;
-        if (b == '-') return -1;
-        return a.compareTo(b);
-      });
-    for (final dn in pipeKeys) {
+    final bom = _isoBom();
+    final rows = <IsoMaterialRow>[];
+    var n = 0;
+    for (final pipe in bom.pipes) {
       n++;
-      final lenMm = pipeLenByDn[dn]!;
       rows.add((
         item: n,
-        qty: '${_fmtMm(lenMm)} mm',
-        description: incompleteDn.contains(dn)
-            ? _tr('Rura (potwierdzone cięcia)', 'Pipe (confirmed cuts)')
-            : _tr('Rura (suma cięć)', 'Pipe (cut total)'),
-        dn: dn,
+        qty: '${_fmtMm(pipe.cutMm)} mm / ${pipe.cutM.toStringAsFixed(3)} m',
+        description: isPl
+            ? 'Rura (${pipe.pieceCount} odc.)'
+            : 'Pipe (${pipe.pieceCount} pcs)',
+        dn: pipe.dnLabel,
+        spec: pipe.incompleteCount > 0
+            ? (isPl ? 'niepełne' : 'incomplete')
+            : 'CUT',
+      ));
+    }
+    for (final fit in bom.fittings) {
+      n++;
+      rows.add((
+        item: n,
+        qty: '${fit.quantity}',
+        description: isPl ? fit.descriptionPl : fit.descriptionEn,
+        dn: fit.dnLabel,
         spec: '—',
       ));
     }
-
-    // Fittings sorted by qty desc, then alphabetically.
-    final fitEntries = fitCounts.entries.toList()
-      ..sort((a, b) {
-        final c = b.value.compareTo(a.value);
-        if (c != 0) return c;
-        return a.key.$1.compareTo(b.key.$1);
-      });
-    for (final e in fitEntries) {
+    for (final joint in bom.fasteners) {
+      if (joint.dn == null) {
+        n++;
+        rows.add((
+          item: n,
+          qty: '${joint.pairCount}',
+          description: isPl
+              ? 'Kołnierz bez DN — bez szacunku śrub'
+              : 'Flange without DN — bolts not estimated',
+          dn: '—',
+          spec: '—',
+        ));
+        continue;
+      }
       n++;
       rows.add((
         item: n,
-        qty: '${e.value}',
-        description: e.key.$1,
-        dn: e.key.$2,
-        spec: '—',
+        qty: '${joint.gasketCount}',
+        description: isPl ? 'Uszczelka kołnierza' : 'Flange gasket',
+        dn: 'DN${joint.dn}',
+        spec: joint.ratingLabel,
+      ));
+      n++;
+      rows.add((
+        item: n,
+        qty: joint.boltsPerKit == null
+            ? '${joint.boltKitCount}'
+            : '${joint.boltKitCount}×${joint.boltsPerKit}',
+        description: isPl ? 'Komplet śrub kołnierza' : 'Flange bolt kit',
+        dn: 'DN${joint.dn}',
+        spec: joint.boltSize == null
+            ? joint.ratingLabel
+            : '${joint.ratingLabel} ${joint.boltSize}',
+      ));
+    }
+    if (bom.welds.total > 0) {
+      n++;
+      rows.add((
+        item: n,
+        qty: '${bom.welds.shopCount}',
+        description: isPl ? 'Spoiny warsztatowe BW' : 'Shop welds BW',
+        dn: '—',
+        spec: 'BW',
+      ));
+      n++;
+      rows.add((
+        item: n,
+        qty: '${bom.welds.fieldCount}',
+        description: isPl ? 'Spoiny montażowe FW' : 'Field welds FW',
+        dn: '—',
+        spec: 'FW',
       ));
     }
     return rows;
@@ -6014,26 +6068,14 @@ class _IsoState extends State<_IsoNotebookContent> {
         buf.writeln('');
       }
 
-      final counts = <_Tool, int>{};
-      for (final it in _items) {
-        if (it is _Comp &&
-            it.t != _Tool.northArrow &&
-            it.t != _Tool.flowArrow) {
-          counts[it.t] = (counts[it.t] ?? 0) + 1;
-        }
-      }
-      if (counts.isNotEmpty) {
+      final bom = _isoBom();
+      if (!bom.isEmpty) {
         buf.writeln(
             _tr('ZESTAWIENIE MATERIAŁOWE (BOM)', 'MATERIAL LIST (BOM)'));
-        for (final e in counts.entries) {
-          buf.writeln('  ${compName(e.key, isPl)}: ${e.value}');
+        for (final line in isoBomTextLines(bom, polish: isPl)) {
+          buf.writeln('  $line');
         }
         buf.writeln('');
-      }
-
-      final welds = _items.whereType<_Comp>().where((c) => c.t.isWeld).toList();
-      if (welds.isNotEmpty) {
-        buf.writeln('${_tr('Spoiny razem', 'Total welds')}: ${welds.length}');
       }
 
       final notes = _items.whereType<_Note>().toList();
@@ -6412,6 +6454,158 @@ class _IsoState extends State<_IsoNotebookContent> {
   /// the same lines the copy-summary path produces, plus a "Kopiuj" action
   /// so the brygadzista can paste the list into a message / order to the
   /// prefab shop.
+  Widget _routeIssueBanner() {
+    final issues = _routeIssues();
+    if (issues.isEmpty) return const SizedBox.shrink();
+    final polish = context.language == AppLanguage.pl;
+    final errors = issues.where((i) => i.level == IsoRouteIssueLevel.error).length;
+    return Material(
+      key: const Key('iso-route-issues'),
+      color: Theme.of(context).colorScheme.errorContainer.withValues(alpha: 0.55),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: () => setState(() => _routeIssuesOpen = !_routeIssuesOpen),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+              child: Row(
+                children: [
+                  Icon(Icons.report_gmailerrorred_outlined,
+                      size: 18, color: Theme.of(context).colorScheme.error),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _tr(
+                        errors > 0
+                            ? 'Uwagi montażowe: ${issues.length}'
+                            : 'Ostrzeżenia: ${issues.length}',
+                        errors > 0
+                            ? 'Site notes: ${issues.length}'
+                            : 'Warnings: ${issues.length}',
+                      ),
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                    ),
+                  ),
+                  Icon(_routeIssuesOpen ? Icons.expand_less : Icons.expand_more),
+                ],
+              ),
+            ),
+          ),
+          if (_routeIssuesOpen)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final issue in issues)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text(
+                        issue.message(polish: polish),
+                        style: const TextStyle(fontSize: 12, height: 1.3),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showBomSheet() async {
+    if (_pipes.isEmpty) return;
+    final bom = _isoBom();
+    final polish = context.language == AppLanguage.pl;
+    await showOwnerBoundBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        return DraggableScrollableSheet(
+          key: const Key('iso-bom-panel'),
+          initialChildSize: 0.72,
+          maxChildSize: 0.95,
+          minChildSize: 0.4,
+          expand: false,
+          builder: (ctx2, scroll) {
+            return Material(
+              color: cs.surface,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+              child: Column(
+                children: [
+                  const SizedBox(height: 8),
+                  Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: cs.onSurfaceVariant.withValues(alpha: 0.3),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                    child: Row(
+                      children: [
+                        Icon(Icons.list_alt_outlined, color: cs.primary),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _tr('BOM i spoole', 'BOM and spools'),
+                            style: Theme.of(ctx2).textTheme.titleMedium,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: ListView(
+                      controller: scroll,
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                      children: [
+                        Text(_tr('Spools', 'Spools'),
+                            style: Theme.of(ctx2).textTheme.titleSmall),
+                        const SizedBox(height: 6),
+                        for (final spool in bom.spools.spools)
+                          Card(
+                            key: Key('iso-bom-spool-${spool.id}'),
+                            child: ListTile(
+                              title: Text(spool.id),
+                              subtitle: Text(
+                                '${spool.pipeLabels.join(", ")}\n'
+                                '${spool.runCount} ${_tr("odc.", "runs")} · '
+                                'ISO ${_fmtMm(spool.isoTotalMm)} mm · '
+                                'CUT ${spool.cutTotalMm == null ? "—" : "${_fmtMm(spool.cutTotalMm!)} mm"} · '
+                                'BW ${spool.shopWeldCount} · FW ${spool.fieldWeldCount}',
+                              ),
+                            ),
+                          ),
+                        const SizedBox(height: 8),
+                        Text(_tr('Zestawienie materiałowe', 'Bill of materials'),
+                            style: Theme.of(ctx2).textTheme.titleSmall),
+                        const SizedBox(height: 6),
+                        SelectableText(
+                          isoBomTextLines(bom, polish: polish).join('\n'),
+                          key: const Key('iso-bom-text'),
+                          style: const TextStyle(
+                            fontFamily: kWorkshopFontFamily,
+                            fontSize: 12,
+                            height: 1.35,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Future<void> _showCutListResult() async {
     final drawingId = _drawingId;
     double lastOffset = 0;
@@ -6451,16 +6645,25 @@ class _IsoState extends State<_IsoNotebookContent> {
       final review = <(_Seg, String, String)>[];
       final missingByReason = <String, List<String>>{};
       var index = 0;
+      final spoolPlan = _spoolPlan();
+      String spoolOf(_Seg pipe) {
+        final i = _pipes.indexOf(pipe);
+        if (i < 0 || !spoolPlan.hasSplit) return '';
+        return spoolPlan.pipeSpool['p${i + 1}'] ?? '';
+      }
       for (final entry in rows.entries) {
         final pipe = entry.key;
-        final label = sketchPipeLabel(++index);
+        final n = ++index;
+        final label = sketchPipeLabel(n);
         final issue = entry.value.issue;
         if (pipe.calc?.isReference == true) {
           references.add('$label · ${pipe.calc!.iso}');
         } else if (pipe.calc?.needsCheck == true && issue != null) {
           review.add((pipe, label, _tr(issue.pl, issue.en)));
         } else if (issue != null) {
-          (missingByReason[_tr(issue.pl, issue.en)] ??= []).add(label);
+          final spool = spoolOf(pipe);
+          (missingByReason[_tr(issue.pl, issue.en)] ??= [])
+              .add(spool.isEmpty ? label : '$label · $spool');
         } else {
           ready.add((pipe, label, entry.value.breakdown!.cutMm));
         }
@@ -6575,7 +6778,8 @@ class _IsoState extends State<_IsoNotebookContent> {
                               contentPadding: EdgeInsets.zero,
                               title: Text('$label · ${compact ? "CUT" : _tr("Do cięcia", "Cut length")} '
                                   '${_fmtMm(cut)} mm', style: Theme.of(ctx2).textTheme.titleMedium),
-                              subtitle: Text('${compact ? "ISO" : _tr("Wymiar ISO", "ISO measurement")} '
+                              subtitle: Text('${spoolOf(pipe).isEmpty ? "" : "${spoolOf(pipe)} · "}'
+                                  '${compact ? "ISO" : _tr("Wymiar ISO", "ISO measurement")} '
                                   '${pipe.calc!.iso} mm${_pipeProgressText(ctx2, progress[pipe])}'),
                               trailing: IconButton(
                                 tooltip: _tr('Pokaż $label na szkicu', 'Show $label on the sketch'),
@@ -7209,8 +7413,21 @@ class _IsoState extends State<_IsoNotebookContent> {
       jointTolerance: _s * 0.45,
       title: _projectName.isEmpty ? _tr('Zeszyt ISO', 'ISO notebook') : _projectName,
     );
+    final plan = _spoolPlan();
+    final stamped = scene.withSpools(
+      runSpool: plan.pipeSpool,
+      fittingSpools: plan.fittingSpools,
+      shopWeldCount: plan.shopWeldCount,
+      fieldWeldCount: plan.fieldWeldCount,
+      spoolShopWeldCount: {
+        for (final spool in plan.spools) spool.id: spool.shopWeldCount,
+      },
+      spoolFieldWeldCount: {
+        for (final spool in plan.spools) spool.id: spool.fieldWeldCount,
+      },
+    );
     Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => Iso3dPreviewScreen(scene: scene),
+      builder: (_) => Iso3dPreviewScreen(scene: stamped),
     ));
   }
 
@@ -7697,6 +7914,13 @@ class _IsoState extends State<_IsoNotebookContent> {
                       ),
                     ),
                   ),
+                if (!_fullscreen && pipeCount > 0)
+                  Positioned(
+                    left: 8,
+                    right: 8,
+                    top: 8,
+                    child: _routeIssueBanner(),
+                  ),
                 if (located != null && locatedIndex >= 0)
                   Positioned(left: 8, right: 8, bottom: 8,
                     child: Align(alignment: AlignmentDirectional.bottomStart,
@@ -7744,6 +7968,7 @@ class _IsoState extends State<_IsoNotebookContent> {
               pipeCount: pipeCount,
               onAddPipe: _addGuidedPipe,
               onCutList: _showCutListResult,
+              onBom: _showBomSheet,
               showAdd: pipeCount > 0 || _items.isNotEmpty || _hintHidden,
               dimensioned: dimensioned,
               totalCut: hasUnconfirmedCuts
@@ -8104,6 +8329,7 @@ class _SummaryBar extends StatelessWidget {
   final int pipeCount;
   final VoidCallback onAddPipe;
   final VoidCallback onCutList;
+  final VoidCallback onBom;
   final bool showAdd;
   final int dimensioned;
   final String totalCut;
@@ -8113,6 +8339,7 @@ class _SummaryBar extends StatelessWidget {
     required this.pipeCount,
     required this.onAddPipe,
     required this.onCutList,
+    required this.onBom,
     required this.showAdd,
     required this.dimensioned,
     required this.totalCut,
@@ -8132,8 +8359,8 @@ class _SummaryBar extends StatelessWidget {
           en: 'Tap to add or edit text. Hold to remove.');
     } else if (tool == _Tool.spoolBreak) {
       hint = context.tr(
-          pl: 'Postaw na rurze, by podzielić rurociąg na spoole (SP-001…) wysyłane osobno do montażu',
-          en: 'Place on a pipe to split the route into spools (SP-001…) shipped separately to the site');
+          pl: 'Postaw na rurze, by podzielić rurociąg na spoole (SP-01, SP-02…) wysyłane osobno do montażu',
+          en: 'Place on a pipe to split the route into spools (SP-01, SP-02…) shipped separately to the site');
     } else if (tool == _Tool.elbow90) {
       hint = context.tr(
           pl: 'Dotknij końca rury, wybierz wylot i dotknij kolana, by ustawić DN.',
@@ -8220,6 +8447,13 @@ class _SummaryBar extends StatelessWidget {
                     onPressed: onCutList,
                     icon: const Icon(Icons.content_cut, size: 18),
                     label: Text(context.tr(pl: 'Lista cięć', en: 'Cut list')),
+                  ),
+                if (pipeCount > 0)
+                  TextButton.icon(
+                    key: const Key('iso-bom-sheet'),
+                    onPressed: onBom,
+                    icon: const Icon(Icons.list_alt_outlined, size: 18),
+                    label: Text(context.tr(pl: 'BOM', en: 'BOM')),
                   ),
               ],
             ),
@@ -8861,7 +9095,7 @@ class _Painter extends CustomPainter {
     return occupied.skip(firstLabel);
   }
 
-  /// Sequential SP-001, SP-002 … tags on every spool break so the prefab
+  /// Sequential SP-01, SP-02 … tags on every spool break so the prefab
   /// shop can track each spool through fabrication. Same reading-order sort
   /// as _drawJointLabels; chip sits ABOVE the symbol to clear any joint
   /// circle that lives in the lower-left.
@@ -8878,7 +9112,7 @@ class _Painter extends CustomPainter {
     });
     for (int i = 0; i < breaks.length; i++) {
       final c = breaks[i];
-      final label = 'SP-${(i + 1).toString().padLeft(3, '0')}';
+      final label = isoSpoolLabel(i + 1);
       final tp = TextPainter(
         text: TextSpan(
           text: label,

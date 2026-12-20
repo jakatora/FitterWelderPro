@@ -59,6 +59,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const Key('iso3d-view-iso')));
     await tester.pump();
+    expect(find.byKey(const Key('iso3d-spool-filter')), findsNothing);
     expect(find.text('Jasne tło'), findsOneWidget);
     await tester.tap(find.byKey(const Key('iso3d-theme')));
     await tester.pump();
@@ -139,5 +140,72 @@ void main() {
     expect(find.byKey(const Key('iso3d-selection')), findsNothing);
     expect(find.byKey(const Key('iso3d-labels')), findsOneWidget);
     expect(find.byKey(const Key('iso3d-reset')), findsOneWidget);
+  });
+
+  testWidgets('filtr spoola SP-01 podświetla wybór i zmienia podsumowanie',
+      (tester) async {
+    const split = PipeScene(
+      title: 'Spool',
+      frame: PipeSceneFrame.geographic,
+      warnings: [],
+      shopWeldCount: 2,
+      fieldWeldCount: 1,
+      spoolShopWeldCount: {'SP-01': 2, 'SP-02': 0},
+      spoolFieldWeldCount: {'SP-01': 0, 'SP-02': 1},
+      fittings: [
+        PipeSceneFitting(
+          id: 'brk',
+          kind: PipeSceneFittingKind.spoolBreak,
+          at: PipeSceneVec(1200, 0, 0),
+          spoolId: 'SP-01',
+          spoolIds: ['SP-01', 'SP-02'],
+        ),
+      ],
+      runs: [
+        PipeSceneRun(
+          id: 's1',
+          label: 'R1',
+          start: PipeSceneVec(0, 0, 0),
+          end: PipeSceneVec(1200, 0, 0),
+          lengthMm: 1200,
+          cutMm: 890,
+          directionLabel: 'E',
+          odMm: 114.3,
+          dn: 100,
+          spoolId: 'SP-01',
+        ),
+        PipeSceneRun(
+          id: 's2',
+          label: 'R2',
+          start: PipeSceneVec(1200, 0, 0),
+          end: PipeSceneVec(1200, 800, 0),
+          lengthMm: 800,
+          cutMm: 640,
+          directionLabel: 'N',
+          odMm: 114.3,
+          dn: 100,
+          spoolId: 'SP-02',
+        ),
+      ],
+    );
+    await tester.pumpWidget(AppLanguageScope(
+      controller: AppLanguageController(AppLanguage.pl),
+      child: const MaterialApp(home: Iso3dPreviewScreen(scene: split)),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('iso3d-spool-filter')), findsOneWidget);
+    expect(find.byKey(const Key('iso3d-spool-all')), findsOneWidget);
+    expect(find.textContaining('ISO 2000'), findsWidgets);
+    await tester.tap(find.byKey(const Key('iso3d-spool-SP-01')));
+    await tester.pump();
+    expect(find.text('SP-01'), findsWidgets);
+    expect(find.textContaining('ISO 1200'), findsWidgets);
+    expect(find.textContaining('CUT 890'), findsWidgets);
+    expect(find.textContaining('BW 2'), findsWidgets);
+    expect(find.textContaining('FW 0'), findsWidgets);
+    await tester.tap(find.byKey(const Key('iso3d-spool-SP-02')));
+    await tester.pump();
+    expect(find.textContaining('ISO 800'), findsWidgets);
+    expect(find.textContaining('FW 1'), findsWidgets);
   });
 }

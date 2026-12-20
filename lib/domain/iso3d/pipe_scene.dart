@@ -148,6 +148,7 @@ class PipeSceneRun {
     this.cutMm,
     this.dn,
     this.missingDimension = false,
+    this.spoolId,
   });
 
   final String id;
@@ -163,6 +164,9 @@ class PipeSceneRun {
   final double odMm;
   final int? dn;
   final bool missingDimension;
+
+  /// Prefab spool (`SP-01`…) when the notebook route was split; otherwise null.
+  final String? spoolId;
 
   PipeSceneVec get delta => end - start;
   PipeSceneVec get mid => (start + end) * 0.5;
@@ -180,6 +184,8 @@ class PipeSceneFitting {
     this.branch,
     this.angleDeg,
     this.toolName = '',
+    this.spoolId,
+    this.spoolIds = const [],
   });
 
   final String id;
@@ -190,6 +196,11 @@ class PipeSceneFitting {
   final PipeSceneVec? incoming, outgoing, branch;
   final double? angleDeg;
   final String toolName;
+  final String? spoolId;
+  final List<String> spoolIds;
+
+  bool belongsToSpool(String spoolId) =>
+      this.spoolId == spoolId || spoolIds.contains(spoolId);
 }
 
 class PipeScene {
@@ -199,6 +210,10 @@ class PipeScene {
     required this.frame,
     required this.warnings,
     required this.title,
+    this.shopWeldCount = 0,
+    this.fieldWeldCount = 0,
+    this.spoolShopWeldCount = const {},
+    this.spoolFieldWeldCount = const {},
   });
 
   final List<PipeSceneRun> runs;
@@ -206,8 +221,28 @@ class PipeScene {
   final PipeSceneFrame frame;
   final List<String> warnings;
   final String title;
+  final int shopWeldCount;
+  final int fieldWeldCount;
+  final Map<String, int> spoolShopWeldCount;
+  final Map<String, int> spoolFieldWeldCount;
 
   bool get isEmpty => runs.isEmpty;
+
+  List<String> get spoolIds {
+    final ids = <String>{
+      for (final run in runs)
+        if (run.spoolId != null) run.spoolId!,
+    }.toList()
+      ..sort();
+    return ids;
+  }
+
+  bool get hasSpoolSplit => spoolIds.length > 1;
+
+  /// Scene limited to one spool. Other runs stay in the model so the preview
+  /// can dim them; [summaryFor] then totals only the active spool.
+  PipeSceneSummary summaryFor(String? spoolId) =>
+      PipeSceneSummary.fromScene(this, spoolId: spoolId);
 
   ({PipeSceneVec min, PipeSceneVec max}) get bounds {
     if (runs.isEmpty) {
@@ -252,6 +287,60 @@ class PipeScene {
   /// Compact totals for the 3D preview chip. Lengths stay the stored ISO
   /// millimetres; CUT is summed only from values the cut engine already gave.
   PipeSceneSummary get summary => PipeSceneSummary.fromScene(this);
+
+  PipeScene withSpools({
+    required Map<String, String> runSpool,
+    required Map<String, List<String>> fittingSpools,
+    int shopWeldCount = 0,
+    int fieldWeldCount = 0,
+    Map<String, int> spoolShopWeldCount = const {},
+    Map<String, int> spoolFieldWeldCount = const {},
+  }) {
+    return PipeScene(
+      runs: [
+        for (final run in runs)
+          PipeSceneRun(
+            id: run.id,
+            label: run.label,
+            start: run.start,
+            end: run.end,
+            lengthMm: run.lengthMm,
+            cutMm: run.cutMm,
+            directionLabel: run.directionLabel,
+            odMm: run.odMm,
+            dn: run.dn,
+            missingDimension: run.missingDimension,
+            spoolId: runSpool[run.id] ?? run.spoolId,
+          ),
+      ],
+      fittings: [
+        for (final fitting in fittings)
+          PipeSceneFitting(
+            id: fitting.id,
+            kind: fitting.kind,
+            at: fitting.at,
+            label: fitting.label,
+            dn: fitting.dn,
+            incoming: fitting.incoming,
+            outgoing: fitting.outgoing,
+            branch: fitting.branch,
+            angleDeg: fitting.angleDeg,
+            toolName: fitting.toolName,
+            spoolId: (fittingSpools[fitting.id] ?? const []).isEmpty
+                ? fitting.spoolId
+                : fittingSpools[fitting.id]!.first,
+            spoolIds: fittingSpools[fitting.id] ?? fitting.spoolIds,
+          ),
+      ],
+      frame: frame,
+      warnings: warnings,
+      title: title,
+      shopWeldCount: shopWeldCount,
+      fieldWeldCount: fieldWeldCount,
+      spoolShopWeldCount: spoolShopWeldCount,
+      spoolFieldWeldCount: spoolFieldWeldCount,
+    );
+  }
 }
 
 /// Route totals shown on the 3D preview. Never invents a missing CUT.
@@ -263,6 +352,9 @@ class PipeSceneSummary {
     required this.cutKnownCount,
     required this.fittingCount,
     required this.weldCount,
+    this.shopWeldCount = 0,
+    this.fieldWeldCount = 0,
+    this.spoolId,
   });
 
   final int runCount;
@@ -273,12 +365,18 @@ class PipeSceneSummary {
   final int cutKnownCount;
   final int fittingCount;
   final int weldCount;
+  final int shopWeldCount;
+  final int fieldWeldCount;
+  final String? spoolId;
 
-  factory PipeSceneSummary.fromScene(PipeScene scene) {
+  factory PipeSceneSummary.fromScene(PipeScene scene, {String? spoolId}) {
     var iso = 0.0;
     var cut = 0.0;
     var cutKnown = 0;
+    var runCount = 0;
     for (final run in scene.runs) {
+      if (spoolId != null && run.spoolId != spoolId) continue;
+      runCount++;
       if (run.lengthMm.isFinite && run.lengthMm > 0) iso += run.lengthMm;
       final cutMm = run.cutMm;
       if (cutMm != null && cutMm.isFinite && cutMm > 0) {
@@ -287,8 +385,9 @@ class PipeSceneSummary {
       }
     }
     var fittings = 0;
-    var welds = _impliedElbowWelds(scene);
+    var welds = _impliedElbowWelds(scene, spoolId: spoolId);
     for (final fitting in scene.fittings) {
+      if (spoolId != null && !fitting.belongsToSpool(spoolId)) continue;
       final kind = fitting.kind;
       if (kind == PipeSceneFittingKind.support ||
           kind == PipeSceneFittingKind.instrument ||
@@ -312,22 +411,32 @@ class PipeSceneSummary {
         welds += 2;
       }
     }
+    final shop = spoolId == null
+        ? scene.shopWeldCount
+        : (scene.spoolShopWeldCount[spoolId] ?? 0);
+    final field = spoolId == null
+        ? scene.fieldWeldCount
+        : (scene.spoolFieldWeldCount[spoolId] ?? 0);
     return PipeSceneSummary(
-      runCount: scene.runs.length,
+      runCount: spoolId == null ? scene.runs.length : runCount,
       isoTotalMm: iso,
       cutTotalMm: cutKnown == 0 ? null : cut,
       cutKnownCount: cutKnown,
       fittingCount: fittings,
       weldCount: welds,
+      shopWeldCount: shop,
+      fieldWeldCount: field,
+      spoolId: spoolId,
     );
   }
 }
 
-int _impliedElbowWelds(PipeScene scene) {
+int _impliedElbowWelds(PipeScene scene, {String? spoolId}) {
   const tol = 0.8;
   var joints = 0;
   final ends = <PipeSceneVec>[
-    for (final run in scene.runs) ...[run.start, run.end],
+    for (final run in scene.runs)
+      if (spoolId == null || run.spoolId == spoolId) ...[run.start, run.end],
   ];
   final used = <int>{};
   for (var i = 0; i < ends.length; i++) {

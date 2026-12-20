@@ -32,6 +32,7 @@ class Iso3dPreviewState extends State<Iso3dPreview> {
   bool _showLabels = true;
   Iso3dHit? _selection;
   Iso3dSceneTheme? _sceneTheme;
+  String? _spoolFilter;
 
   Iso3dSceneTheme _themeOf(BuildContext context) =>
       _sceneTheme ??
@@ -51,6 +52,10 @@ class Iso3dPreviewState extends State<Iso3dPreview> {
     if (!identical(oldWidget.scene, widget.scene)) {
       _camera = OrbitCamera.fit(widget.scene);
       _selection = null;
+      if (_spoolFilter != null &&
+          !widget.scene.spoolIds.contains(_spoolFilter)) {
+        _spoolFilter = null;
+      }
     }
   }
 
@@ -75,7 +80,17 @@ class Iso3dPreviewState extends State<Iso3dPreview> {
     final theme = _themeOf(context);
     return Column(
       children: [
-        _Iso3dSummaryBar(summary: scene.summary, sceneTheme: theme),
+        _Iso3dSummaryBar(
+          summary: scene.summaryFor(_spoolFilter),
+          sceneTheme: theme,
+        ),
+        if (scene.hasSpoolSplit)
+          _Iso3dSpoolFilter(
+            spoolIds: scene.spoolIds,
+            selected: _spoolFilter,
+            sceneTheme: theme,
+            onSelected: (id) => setState(() => _spoolFilter = id),
+          ),
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
@@ -134,6 +149,7 @@ class Iso3dPreviewState extends State<Iso3dPreview> {
                     selectedFittingId: _selection?.kind == Iso3dHitKind.fitting
                         ? _selection!.id
                         : null,
+                    highlightSpoolId: _spoolFilter,
                   ),
                   child: const SizedBox.expand(),
                 ),
@@ -294,11 +310,16 @@ class _Iso3dSummaryBar extends StatelessWidget {
     final dark = sceneTheme == Iso3dSceneTheme.dark;
     final cut = summary.cutTotalMm;
     final chips = <String>[
+      if (summary.spoolId != null) summary.spoolId!,
       '${summary.runCount} ${tr('odc.', 'runs')}',
       'ISO ${_fmtMm(summary.isoTotalMm)} mm',
       cut == null ? 'CUT —' : 'CUT ${_fmtMm(cut)} mm',
       '${summary.fittingCount} ${tr('kszt.', 'fit.')}',
-      '${summary.weldCount} ${tr('spoin', 'welds')}',
+      if (summary.shopWeldCount > 0 || summary.fieldWeldCount > 0) ...[
+        'BW ${summary.shopWeldCount}',
+        'FW ${summary.fieldWeldCount}',
+      ] else
+        '${summary.weldCount} ${tr('spoin', 'welds')}',
     ];
     return Material(
       key: const Key('iso3d-summary'),
@@ -332,6 +353,57 @@ class _Iso3dSummaryBar extends StatelessWidget {
                         ? const Color(0xFFE6EEF2)
                         : const Color(0xFF1C2422),
                   ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Iso3dSpoolFilter extends StatelessWidget {
+  const _Iso3dSpoolFilter({
+    required this.spoolIds,
+    required this.selected,
+    required this.sceneTheme,
+    required this.onSelected,
+  });
+
+  final List<String> spoolIds;
+  final String? selected;
+  final Iso3dSceneTheme sceneTheme;
+  final ValueChanged<String?> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    String tr(String pl, String en) => context.tr(pl: pl, en: en);
+    final dark = sceneTheme == Iso3dSceneTheme.dark;
+    return Material(
+      key: const Key('iso3d-spool-filter'),
+      color: dark ? const Color(0xFF12181C) : const Color(0xFFF3F0EA),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+        child: Row(
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: ChoiceChip(
+                key: const Key('iso3d-spool-all'),
+                label: Text(tr('Wszystkie', 'All')),
+                selected: selected == null,
+                onSelected: (_) => onSelected(null),
+              ),
+            ),
+            for (final id in spoolIds)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  key: Key('iso3d-spool-$id'),
+                  label: Text(id),
+                  selected: selected == id,
+                  onSelected: (_) => onSelected(id),
                 ),
               ),
           ],
@@ -461,6 +533,7 @@ class Iso3dPainter extends CustomPainter {
     this.showLabels = true,
     this.selectedRunId,
     this.selectedFittingId,
+    this.highlightSpoolId,
   }) : sceneTheme = sceneTheme ??
             (brightness == Brightness.dark
                 ? Iso3dSceneTheme.dark
@@ -472,6 +545,14 @@ class Iso3dPainter extends CustomPainter {
   final bool showLabels;
   final String? selectedRunId;
   final String? selectedFittingId;
+  final String? highlightSpoolId;
+  bool _dimmed = false;
+
+  bool _runDimmed(PipeSceneRun run) =>
+      highlightSpoolId != null && run.spoolId != highlightSpoolId;
+
+  bool _fittingDimmed(PipeSceneFitting fitting) =>
+      highlightSpoolId != null && !fitting.belongsToSpool(highlightSpoolId!);
 
   Brightness get brightness =>
       sceneTheme == Iso3dSceneTheme.dark ? Brightness.dark : Brightness.light;
@@ -496,6 +577,7 @@ class Iso3dPainter extends CustomPainter {
     for (final run in scene.runs) {
       final span = trimmedRun(run, arcs);
       final selected = run.id == selectedRunId;
+      _dimmed = _runDimmed(run);
       solids.addAll(_tube(span.start, span.end, run.odMm, size,
           slices: 8, selected: selected));
       if (!_joined(run.start, run, arcs) && !_shared(run.start, run)) {
@@ -506,17 +588,27 @@ class Iso3dPainter extends CustomPainter {
       }
     }
     for (final arc in arcs) {
+      PipeSceneRun? runIn, runOut;
+      for (final run in scene.runs) {
+        if (run.id == arc.runInId) runIn = run;
+        if (run.id == arc.runOutId) runOut = run;
+      }
+      _dimmed = highlightSpoolId != null &&
+          (runIn == null || _runDimmed(runIn)) &&
+          (runOut == null || _runDimmed(runOut));
       solids.addAll(_elbow(arc, size));
       solids.addAll(_weld(arc.tangentIn, arc.incoming, arc.odMm, size));
       solids.addAll(_weld(arc.tangentOut, arc.outgoing, arc.odMm, size));
     }
     for (final fitting in scene.fittings) {
+      _dimmed = _fittingDimmed(fitting);
       solids.addAll(_fittingSolid(
         fitting,
         size,
         selected: fitting.id == selectedFittingId,
       ));
     }
+    _dimmed = false;
     solids.sort((a, b) => b.depth.compareTo(a.depth));
     for (final facet in solids) {
       canvas.drawPath(facet.path, Paint()..color = facet.color);
@@ -1240,9 +1332,17 @@ class Iso3dPainter extends CustomPainter {
   }
 
   Color _paintSteel(PipeSceneVec normal, bool selected) {
-    final steel = _steel(normal);
-    if (!selected) return steel;
-    return Color.lerp(steel, const Color(0xFF2F80ED), 0.42)!;
+    var steel = _steel(normal);
+    if (selected) {
+      steel = Color.lerp(steel, const Color(0xFF2F80ED), 0.42)!;
+    } else if (highlightSpoolId != null && !_dimmed) {
+      steel = Color.lerp(steel, const Color(0xFFC9842A), 0.28)!;
+    }
+    if (!_dimmed) return steel;
+    final fade = sceneTheme == Iso3dSceneTheme.dark
+        ? const Color(0xFF1B242C)
+        : const Color(0xFFE4E0D8);
+    return Color.lerp(steel, fade, 0.62)!;
   }
 
   Color _steel(PipeSceneVec normal) {
@@ -1458,7 +1558,8 @@ class Iso3dPainter extends CustomPainter {
       oldDelegate.sceneTheme != sceneTheme ||
       oldDelegate.showLabels != showLabels ||
       oldDelegate.selectedRunId != selectedRunId ||
-      oldDelegate.selectedFittingId != selectedFittingId;
+      oldDelegate.selectedFittingId != selectedFittingId ||
+      oldDelegate.highlightSpoolId != highlightSpoolId;
 }
 
 class _Facet {
