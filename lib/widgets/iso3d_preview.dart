@@ -1,4 +1,4 @@
-/// Interactive offline 3D pipe preview: isometric reset, orbit, zoom and pan.
+/// Interactive offline 3D pipe preview: named views, orbit, zoom and pan.
 library;
 
 import 'dart:math' as math;
@@ -10,6 +10,9 @@ import '../domain/iso3d/orbit_camera.dart';
 import '../domain/iso3d/pipe_scene.dart';
 import '../i18n/app_language.dart';
 import '../theme/app_theme.dart' show kWorkshopFontFamily;
+
+/// Light workshop paper, or a dark CAD backdrop that makes stainless pop.
+enum Iso3dSceneTheme { light, dark }
 
 class Iso3dPreview extends StatefulWidget {
   const Iso3dPreview({super.key, required this.scene});
@@ -28,6 +31,13 @@ class Iso3dPreviewState extends State<Iso3dPreview> {
   bool _moved = false;
   bool _showLabels = true;
   Iso3dHit? _selection;
+  Iso3dSceneTheme? _sceneTheme;
+
+  Iso3dSceneTheme _themeOf(BuildContext context) =>
+      _sceneTheme ??
+      (Theme.of(context).brightness == Brightness.dark
+          ? Iso3dSceneTheme.dark
+          : Iso3dSceneTheme.light);
 
   @override
   void initState() {
@@ -46,6 +56,10 @@ class Iso3dPreviewState extends State<Iso3dPreview> {
 
   void resetView() => setState(() => _camera = OrbitCamera.fit(widget.scene));
 
+  void showView(OrbitCameraPreset preset) => setState(
+        () => _camera = OrbitCamera.oriented(widget.scene, preset),
+      );
+
   void zoomBy(double factor) => setState(() {
         _camera = _camera.zoomBy(factor, sceneSpanMm: widget.scene.spanMm);
       });
@@ -58,8 +72,10 @@ class Iso3dPreviewState extends State<Iso3dPreview> {
   @override
   Widget build(BuildContext context) {
     final scene = widget.scene;
+    final theme = _themeOf(context);
     return Column(
       children: [
+        _Iso3dSummaryBar(summary: scene.summary, sceneTheme: theme),
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
@@ -110,7 +126,7 @@ class Iso3dPreviewState extends State<Iso3dPreview> {
                   painter: Iso3dPainter(
                     scene: scene,
                     camera: _camera,
-                    brightness: Theme.of(context).brightness,
+                    sceneTheme: theme,
                     showLabels: _showLabels,
                     selectedRunId: _selection?.kind == Iso3dHitKind.run
                         ? _selection!.id
@@ -129,10 +145,18 @@ class Iso3dPreviewState extends State<Iso3dPreview> {
           _Iso3dSelectionCard(scene: scene, hit: _selection!),
         _Iso3dToolbar(
           labelsOn: _showLabels,
+          sceneTheme: theme,
+          preset: _camera.preset,
           onReset: resetView,
+          onView: showView,
           onZoomIn: () => zoomBy(1.25),
           onZoomOut: () => zoomBy(0.8),
           onToggleLabels: () => setState(() => _showLabels = !_showLabels),
+          onToggleTheme: () => setState(() {
+            _sceneTheme = theme == Iso3dSceneTheme.dark
+                ? Iso3dSceneTheme.light
+                : Iso3dSceneTheme.dark;
+          }),
         ),
       ],
     );
@@ -250,27 +274,120 @@ class _Iso3dSelectionCard extends StatelessWidget {
   }
 }
 
-class _Iso3dToolbar extends StatelessWidget {
-  const _Iso3dToolbar({
-    required this.labelsOn,
-    required this.onReset,
-    required this.onZoomIn,
-    required this.onZoomOut,
-    required this.onToggleLabels,
-  });
+String _fmtMm(double mm) {
+  if (!mm.isFinite) return '—';
+  final rounded = mm.roundToDouble();
+  return (mm - rounded).abs() < 0.05
+      ? rounded.toStringAsFixed(0)
+      : mm.toStringAsFixed(1);
+}
 
-  final bool labelsOn;
-  final VoidCallback onReset, onZoomIn, onZoomOut, onToggleLabels;
+class _Iso3dSummaryBar extends StatelessWidget {
+  const _Iso3dSummaryBar({required this.summary, required this.sceneTheme});
+
+  final PipeSceneSummary summary;
+  final Iso3dSceneTheme sceneTheme;
 
   @override
   Widget build(BuildContext context) {
     String tr(String pl, String en) => context.tr(pl: pl, en: en);
+    final dark = sceneTheme == Iso3dSceneTheme.dark;
+    final cut = summary.cutTotalMm;
+    final chips = <String>[
+      '${summary.runCount} ${tr('odc.', 'runs')}',
+      'ISO ${_fmtMm(summary.isoTotalMm)} mm',
+      cut == null ? 'CUT —' : 'CUT ${_fmtMm(cut)} mm',
+      '${summary.fittingCount} ${tr('kszt.', 'fit.')}',
+      '${summary.weldCount} ${tr('spoin', 'welds')}',
+    ];
+    return Material(
+      key: const Key('iso3d-summary'),
+      color: dark ? const Color(0xFF12181C) : const Color(0xFFF3F0EA),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+        child: Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            for (final chip in chips)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color:
+                      dark ? const Color(0xFF1C262C) : const Color(0xFFFFFFFF),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: dark
+                        ? const Color(0xFF3D4C56)
+                        : const Color(0xFFD2CBC0),
+                  ),
+                ),
+                child: Text(
+                  chip,
+                  style: TextStyle(
+                    fontFamily: kWorkshopFontFamily,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: dark
+                        ? const Color(0xFFE6EEF2)
+                        : const Color(0xFF1C2422),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Iso3dToolbar extends StatelessWidget {
+  const _Iso3dToolbar({
+    required this.labelsOn,
+    required this.sceneTheme,
+    required this.preset,
+    required this.onReset,
+    required this.onView,
+    required this.onZoomIn,
+    required this.onZoomOut,
+    required this.onToggleLabels,
+    required this.onToggleTheme,
+  });
+
+  final bool labelsOn;
+  final Iso3dSceneTheme sceneTheme;
+  final OrbitCameraPreset preset;
+  final VoidCallback onReset,
+      onZoomIn,
+      onZoomOut,
+      onToggleLabels,
+      onToggleTheme;
+  final ValueChanged<OrbitCameraPreset> onView;
+
+  @override
+  Widget build(BuildContext context) {
+    String tr(String pl, String en) => context.tr(pl: pl, en: en);
+    Widget viewChip({
+      required Key key,
+      required OrbitCameraPreset value,
+      required String label,
+    }) {
+      return FilterChip(
+        key: key,
+        selected: preset == value,
+        label: Text(label),
+        onSelected: (_) => onView(value),
+        visualDensity: VisualDensity.compact,
+      );
+    }
+
     return Material(
       color: Theme.of(context).colorScheme.surface,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
         child: Wrap(
           spacing: 8,
+          runSpacing: 4,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             OutlinedButton.icon(
@@ -278,6 +395,26 @@ class _Iso3dToolbar extends StatelessWidget {
               onPressed: onReset,
               icon: const Icon(Icons.center_focus_strong),
               label: Text(tr('Reset widoku', 'Reset view')),
+            ),
+            viewChip(
+              key: const Key('iso3d-view-iso'),
+              value: OrbitCameraPreset.isometric,
+              label: tr('ISO 30°', 'ISO 30°'),
+            ),
+            viewChip(
+              key: const Key('iso3d-view-plan'),
+              value: OrbitCameraPreset.plan,
+              label: tr('Góra (Plan)', 'Top (Plan)'),
+            ),
+            viewChip(
+              key: const Key('iso3d-view-front'),
+              value: OrbitCameraPreset.front,
+              label: tr('Przód', 'Front'),
+            ),
+            viewChip(
+              key: const Key('iso3d-view-side'),
+              value: OrbitCameraPreset.side,
+              label: tr('Bok', 'Side'),
             ),
             IconButton(
               key: const Key('iso3d-zoom-in'),
@@ -299,6 +436,14 @@ class _Iso3dToolbar extends StatelessWidget {
                   : tr('Etykiety wył.', 'Labels off')),
               onSelected: (_) => onToggleLabels(),
             ),
+            FilterChip(
+              key: const Key('iso3d-theme'),
+              selected: sceneTheme == Iso3dSceneTheme.dark,
+              label: Text(sceneTheme == Iso3dSceneTheme.dark
+                  ? tr('Ciemne tło', 'Dark backdrop')
+                  : tr('Jasne tło', 'Light backdrop')),
+              onSelected: (_) => onToggleTheme(),
+            ),
           ],
         ),
       ),
@@ -311,18 +456,25 @@ class Iso3dPainter extends CustomPainter {
   Iso3dPainter({
     required this.scene,
     required this.camera,
-    required this.brightness,
+    Iso3dSceneTheme? sceneTheme,
+    Brightness? brightness,
     this.showLabels = true,
     this.selectedRunId,
     this.selectedFittingId,
-  });
+  }) : sceneTheme = sceneTheme ??
+            (brightness == Brightness.dark
+                ? Iso3dSceneTheme.dark
+                : Iso3dSceneTheme.light);
 
   final PipeScene scene;
   final OrbitCamera camera;
-  final Brightness brightness;
+  final Iso3dSceneTheme sceneTheme;
   final bool showLabels;
   final String? selectedRunId;
   final String? selectedFittingId;
+
+  Brightness get brightness =>
+      sceneTheme == Iso3dSceneTheme.dark ? Brightness.dark : Brightness.light;
 
   static const _sides = 16;
 
@@ -375,7 +527,7 @@ class Iso3dPainter extends CustomPainter {
   }
 
   void _paintBackground(Canvas canvas, Size size) {
-    final dark = brightness == Brightness.dark;
+    final dark = sceneTheme == Iso3dSceneTheme.dark;
     final rect = Offset.zero & size;
     canvas.drawRect(
       rect,
@@ -384,13 +536,13 @@ class Iso3dPainter extends CustomPainter {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: dark
-              ? const [Color(0xFF1A2220), Color(0xFF0E1412)]
+              ? const [Color(0xFF1B242C), Color(0xFF0B1014)]
               : const [Color(0xFFF7F5F1), Color(0xFFE4E0D8)],
         ).createShader(rect),
     );
     final grid = Paint()
-      ..color = (dark ? Colors.white : const Color(0xFF8A8478))
-          .withValues(alpha: dark ? 0.05 : 0.10)
+      ..color = (dark ? const Color(0xFF8FB4C4) : const Color(0xFF8A8478))
+          .withValues(alpha: dark ? 0.10 : 0.10)
       ..strokeWidth = 1;
     const step = 28.0;
     for (var x = 0.0; x < size.width; x += step) {
@@ -398,6 +550,18 @@ class Iso3dPainter extends CustomPainter {
     }
     for (var y = 0.0; y < size.height; y += step) {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
+    }
+    if (dark) {
+      final major = Paint()
+        ..color = const Color(0xFF8FB4C4).withValues(alpha: 0.16)
+        ..strokeWidth = 1;
+      const majorStep = 112.0;
+      for (var x = 0.0; x < size.width; x += majorStep) {
+        canvas.drawLine(Offset(x, 0), Offset(x, size.height), major);
+      }
+      for (var y = 0.0; y < size.height; y += majorStep) {
+        canvas.drawLine(Offset(0, y), Offset(size.width, y), major);
+      }
     }
   }
 
@@ -550,30 +714,50 @@ class Iso3dPainter extends CustomPainter {
       PipeSceneVec at, PipeSceneVec axis, double odMm, Size size) {
     final dir = axis.unit;
     if (dir == null) return const [];
-    final radius = math.max(6.0, odMm / 2) * 1.045;
+    final pipeR = math.max(6.0, odMm / 2);
     final basis = _basis(dir);
-    final a = at - dir * 3.2;
-    final b = at + dir * 3.2;
+    final dark = sceneTheme == Iso3dSceneTheme.dark;
     final out = <_Facet>[];
-    for (var i = 0; i < _sides; i++) {
-      final j = (i + 1) % _sides;
-      final facet = _projectQuad(
-        _ringPoint(a, basis, radius, i),
-        _ringPoint(a, basis, radius, j),
-        _ringPoint(b, basis, radius, j),
-        _ringPoint(b, basis, radius, i),
-        size,
-      );
-      if (facet == null) continue;
-      // TIG bead on stainless: slightly warmer, brighter rim.
-      final shade = 0.55 + 0.35 * math.cos(i * 2 * math.pi / _sides);
-      out.add(_Facet(
-        facet.path,
-        facet.depth - 0.4,
-        Color.lerp(const Color(0xFF8E9AA3), const Color(0xFFE7EEF2),
-            shade.clamp(0, 1))!,
-      ));
+
+    void band(double radius, double halfWidth, Color Function(int i) color) {
+      final a = at - dir * halfWidth;
+      final b = at + dir * halfWidth;
+      for (var i = 0; i < _sides; i++) {
+        final j = (i + 1) % _sides;
+        final facet = _projectQuad(
+          _ringPoint(a, basis, radius, i),
+          _ringPoint(a, basis, radius, j),
+          _ringPoint(b, basis, radius, j),
+          _ringPoint(b, basis, radius, i),
+          size,
+        );
+        if (facet == null) continue;
+        out.add(_Facet(facet.path, facet.depth - 0.55, color(i)));
+      }
     }
+
+    Color bead(int i, {required bool crown}) {
+      final ang = i * 2 * math.pi / _sides;
+      final shade =
+          (0.42 + 0.58 * (0.5 + 0.5 * math.cos(ang - 0.7))).clamp(0.0, 1.0);
+      if (crown) {
+        return Color.lerp(
+          dark ? const Color(0xFF9AA8B0) : const Color(0xFF8A97A0),
+          dark ? const Color(0xFFF4F8FB) : const Color(0xFFF2F6F8),
+          shade,
+        )!;
+      }
+      return Color.lerp(
+        dark ? const Color(0xFF3E4A52) : const Color(0xFF5C6A72),
+        dark ? const Color(0xFFC5D0D6) : const Color(0xFFD5DEE4),
+        shade * 0.7,
+      )!;
+    }
+
+    // Darker weld toe plus a brighter TIG crown so the ring reads on
+    // both workshop paper and the CAD backdrop.
+    band(pipeR * 1.02, 1.4, (i) => bead(i, crown: false));
+    band(pipeR * 1.085, 2.8, (i) => bead(i, crown: true));
     return out;
   }
 
@@ -702,8 +886,8 @@ class Iso3dPainter extends CustomPainter {
       final bolt = at +
           basis.u * (outer * 0.72 * math.cos(ang)) +
           basis.v * (outer * 0.72 * math.sin(ang));
-      out.addAll(_tube(bolt - dir * (thick * 0.7), bolt + dir * (thick * 0.7),
-          od * 0.12, size,
+      out.addAll(_tube(bolt - dir * (thick * 0.55), bolt + dir * (thick * 0.55),
+          od * 0.09, size,
           slices: 1, selected: selected));
     }
     return out;
@@ -956,20 +1140,23 @@ class Iso3dPainter extends CustomPainter {
   }) {
     final dir = axis.unit ?? PipeSceneVec.up;
     final basis = _basis(dir);
-    final out = <_Facet>[];
-    const spokes = 8;
+    final thick = math.max(4.0, radius * 0.10);
+    final out = _ringPair(
+      at - dir * thick,
+      at + dir * thick,
+      basis,
+      radius,
+      size,
+      selected: selected,
+    );
+    const spokes = 4;
     for (var i = 0; i < spokes; i++) {
       final ang = i * 2 * math.pi / spokes;
       final rim = at +
           basis.u * (radius * math.cos(ang)) +
           basis.v * (radius * math.sin(ang));
       out.addAll(
-          _tube(at, rim, radius * 0.12, size, slices: 1, selected: selected));
-      final next = at +
-          basis.u * (radius * math.cos(ang + 2 * math.pi / spokes)) +
-          basis.v * (radius * math.sin(ang + 2 * math.pi / spokes));
-      out.addAll(
-          _tube(rim, next, radius * 0.16, size, slices: 1, selected: selected));
+          _tube(at, rim, radius * 0.10, size, slices: 1, selected: selected));
     }
     return out;
   }
@@ -1060,24 +1247,46 @@ class Iso3dPainter extends CustomPainter {
 
   Color _steel(PipeSceneVec normal) {
     final n = normal.unit ?? PipeSceneVec.up;
-    const light = PipeSceneVec(-0.35, -0.25, 0.90);
-    final ndotl = n.dot(light).clamp(-1.0, 1.0);
+    const key = PipeSceneVec(-0.42, -0.18, 0.89);
+    const fill = PipeSceneVec(0.55, 0.40, 0.22);
+    final ndotl = n.dot(key).clamp(-1.0, 1.0);
+    final ndotf = n.dot(fill).clamp(-1.0, 1.0);
     final view = camera.basis.forward;
-    final half = (light + view).unit ?? light;
-    final spec = math.pow(n.dot(half).clamp(0.0, 1.0), 28).toDouble();
-    final rim = math.pow(1 - n.dot(view).abs().clamp(0.0, 1.0), 2.2).toDouble();
-    final diffuse = (0.28 + 0.62 * ((ndotl + 1) / 2)).clamp(0.0, 1.0);
+    final half = (key + view).unit ?? key;
+    final ndoth = n.dot(half).clamp(0.0, 1.0);
+    final spec = math.pow(ndoth, 56).toDouble();
+    final sheen = math.pow(ndoth, 10).toDouble();
+    final rim =
+        math.pow(1 - n.dot(view).abs().clamp(0.0, 1.0), 1.45).toDouble();
+    final dark = sceneTheme == Iso3dSceneTheme.dark;
+    final diffuse = (dark ? 0.12 : 0.18) +
+        0.70 * ((ndotl + 1) / 2) +
+        0.10 * ((ndotf + 1) / 2);
+    final shade = diffuse.clamp(0.0, 1.0);
     final base = Color.lerp(
-      const Color(0xFF6E7C86),
-      const Color(0xFFD5DEE6),
-      diffuse,
+      dark ? const Color(0xFF3A474F) : const Color(0xFF4E5C66),
+      dark ? const Color(0xFFD7E2E8) : const Color(0xFFD5DEE6),
+      shade,
     )!;
-    final lit = Color.lerp(base, const Color(0xFFF7FBFD), spec * 0.85)!;
-    return Color.lerp(lit, const Color(0xFFEEF3F6), rim * 0.35)!;
+    final metal = Color.lerp(base, const Color(0xFFF8FBFD), sheen * 0.28)!;
+    final lit = Color.lerp(metal, const Color(0xFFFFFFFF), spec * 0.95)!;
+    return Color.lerp(
+      lit,
+      dark ? const Color(0xFFE8F1F6) : const Color(0xFFEEF3F6),
+      rim * (dark ? 0.55 : 0.42),
+    )!;
   }
 
   void _drawLabels(Canvas canvas, Size size, List<ElbowArc> arcs) {
-    final placed = <Rect>[];
+    final placed = <Rect>[
+      const Rect.fromLTWH(8, 8, 168, 28),
+    ];
+    for (final run in scene.runs) {
+      final a = camera.project(run.start, size);
+      final b = camera.project(run.end, size);
+      if (a == null || b == null) continue;
+      placed.add(Rect.fromPoints(a.screen, b.screen).inflate(16));
+    }
     for (final run in scene.runs) {
       final span = trimmedRun(run, arcs);
       final mid = (span.start + span.end) * 0.5;
@@ -1090,49 +1299,79 @@ class Iso3dPainter extends CustomPainter {
           : '${run.label}  ${run.directionLabel}  ISO ${run.lengthMm.toStringAsFixed(0)}  CUT ${cut.toStringAsFixed(1)}';
       final tp = _painter(text, 11);
       var side = const Offset(0, -1);
+      var along = const Offset(1, 0);
       if (ahead != null) {
         final dir = ahead.screen - anchor.screen;
         if (dir.distance > 1) {
+          along = dir / dir.distance;
           side = Offset(-dir.dy, dir.dx) / dir.distance;
           if (side.dy > 0) side = -side;
         }
       }
-      var origin = anchor.screen + side * 34;
-      var rect = Rect.fromCenter(
-          center: origin, width: tp.width + 10, height: tp.height + 6);
-      for (var n = 0;
-          n < 16 && placed.any((r) => r.overlaps(rect.inflate(5)));
-          n++) {
-        origin += side * 16 + Offset(0, -4);
-        rect = Rect.fromCenter(
-            center: origin, width: tp.width + 10, height: tp.height + 6);
+      final chipW = tp.width + 10;
+      final chipH = tp.height + 6;
+      Rect? best;
+      var bestCost = double.infinity;
+      for (final dist in const [46.0, 68.0, 92.0, 118.0]) {
+        for (final sign in const [1.0, -1.0]) {
+          for (final slide in const [0.0, 28.0, -28.0, 56.0, -56.0]) {
+            var origin = anchor.screen + side * (dist * sign) + along * slide;
+            var rect =
+                Rect.fromCenter(center: origin, width: chipW, height: chipH);
+            final dx = rect.left < 4
+                ? 4 - rect.left
+                : rect.right > size.width - 4
+                    ? size.width - 4 - rect.right
+                    : 0.0;
+            final dy = rect.top < 4
+                ? 4 - rect.top
+                : rect.bottom > size.height - 4
+                    ? size.height - 4 - rect.bottom
+                    : 0.0;
+            if (dx != 0 || dy != 0) rect = rect.shift(Offset(dx, dy));
+            var cost = (rect.center - anchor.screen).distance * 0.15;
+            for (final box in placed) {
+              final overlap = rect.inflate(4).intersect(box);
+              if (!overlap.isEmpty) {
+                cost += overlap.width * overlap.height;
+              }
+            }
+            if (cost < bestCost) {
+              bestCost = cost;
+              best = rect;
+              if (cost < 1) break;
+            }
+          }
+          if (bestCost < 1) break;
+        }
+        if (bestCost < 1) break;
       }
-      // Keep the chip inside the canvas.
-      final dx = rect.left < 4
-          ? 4 - rect.left
-          : rect.right > size.width - 4
-              ? size.width - 4 - rect.right
-              : 0.0;
-      final dy = rect.top < 4 ? 4 - rect.top : 0.0;
-      if (dx != 0 || dy != 0) {
-        rect = rect.shift(Offset(dx, dy));
-      }
+      final rect = best!;
       placed.add(rect);
       canvas.drawLine(
         anchor.screen,
-        Offset(rect.center.dx, rect.bottom),
+        rect.center,
         Paint()
-          ..color = (brightness == Brightness.dark
-              ? Colors.white70
+          ..color = (sceneTheme == Iso3dSceneTheme.dark
+              ? const Color(0xCCE6EEF2)
               : const Color(0xFF3E4A46))
           ..strokeWidth = 1,
       );
       canvas.drawRRect(
         RRect.fromRectAndRadius(rect, const Radius.circular(4)),
         Paint()
-          ..color = (brightness == Brightness.dark
-              ? const Color(0xE6101614)
+          ..color = (sceneTheme == Iso3dSceneTheme.dark
+              ? const Color(0xF2141C22)
               : const Color(0xF2FFFFFF)),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(4)),
+        Paint()
+          ..color = (sceneTheme == Iso3dSceneTheme.dark
+              ? const Color(0xFF7F97A3)
+              : const Color(0xFF8A8478))
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1,
       );
       tp.paint(canvas, Offset(rect.left + 5, rect.top + 3));
     }
@@ -1216,7 +1455,7 @@ class Iso3dPainter extends CustomPainter {
   bool shouldRepaint(covariant Iso3dPainter oldDelegate) =>
       oldDelegate.scene != scene ||
       oldDelegate.camera != camera ||
-      oldDelegate.brightness != brightness ||
+      oldDelegate.sceneTheme != sceneTheme ||
       oldDelegate.showLabels != showLabels ||
       oldDelegate.selectedRunId != selectedRunId ||
       oldDelegate.selectedFittingId != selectedFittingId;

@@ -71,7 +71,9 @@ class IsoPdfExport {
     // Reserve room for the reading order on short spools. Avoid sending
     // just the final pipe and its elbow to a second sheet of paper.
     final shortRoute = routeRuns.length == 1 && routeRuns.single.length <= 5;
-    final maxDrawingHeight = shortRoute ? 274.0 : 325.0;
+    // Larger sheet area keeps ISO / CUT chips readable when the fitter prints
+    // the notebook page. Short spools still leave room for the reading order.
+    final maxDrawingHeight = shortRoute ? 318.0 : 430.0;
     final date = generatedAt ?? DateTime.now();
     final stamp =
         date.toIso8601String().substring(0, 16).replaceFirst('T', ' ');
@@ -112,6 +114,13 @@ class IsoPdfExport {
               child: pw.Text(projectName,
                   style: const pw.TextStyle(fontSize: 12))),
         pw.SizedBox(height: 10),
+        pw.Text(
+          english
+              ? 'ISO and CUT dimensions on the sketch are millimetres.'
+              : 'Wymiary ISO i CUT na szkicu są w milimetrach.',
+          style: small,
+        ),
+        pw.SizedBox(height: 6),
         pw.Container(
           width: double.infinity,
           height:
@@ -119,8 +128,8 @@ class IsoPdfExport {
                   .clamp(80.0, maxDrawingHeight)
                   .toDouble(),
           decoration:
-              pw.BoxDecoration(border: pw.Border.all(color: rule, width: .5)),
-          padding: const pw.EdgeInsets.all(3),
+              pw.BoxDecoration(border: pw.Border.all(color: rule, width: .8)),
+          padding: const pw.EdgeInsets.all(4),
           child: pw.Image(picture, fit: pw.BoxFit.contain),
         ),
         if (cutListLines.isNotEmpty) ...[

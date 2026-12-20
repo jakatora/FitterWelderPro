@@ -217,12 +217,15 @@ class IsoExpressionKeyBar extends StatelessWidget {
     for (var i = 0; i < keys.length; i += columns) {
       final cells = <Widget>[];
       for (var c = 0; c < columns; c++) {
-        if (c > 0) cells.add(const SizedBox(width: _gap));
         final k = i + c;
-        // Pad a short last row with empty cells so the keys stay on the grid.
-        cells.add(Expanded(
-          child: k < keys.length ? _key(context, keys[k]) : const SizedBox(),
-        ));
+        if (k >= keys.length) {
+          // Last row of the ISO pad has three operators. Stretch those keys
+          // across the bar so a gloved thumb still hits a full target, instead
+          // of leaving a dead empty cell on the right.
+          break;
+        }
+        if (c > 0) cells.add(const SizedBox(width: _gap));
+        cells.add(Expanded(child: _key(context, keys[k])));
       }
       if (rows.isNotEmpty) rows.add(const SizedBox(height: _gap));
       rows.add(Row(children: cells));

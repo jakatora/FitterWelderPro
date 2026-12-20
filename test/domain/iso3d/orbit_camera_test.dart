@@ -73,9 +73,61 @@ void main() {
     expect(reset.distanceMm, fitted.distanceMm);
   });
 
+  test('widok z góry: +X w prawo, +Y w górę, pion nie przesuwa punktu', () {
+    final camera = OrbitCamera.oriented(scene, OrbitCameraPreset.plan);
+    expect(camera.preset, OrbitCameraPreset.plan);
+    expect(camera.isometric, isFalse);
+    const size = Size(400, 800);
+    final origin = camera.project(PipeSceneVec.zero, size)!;
+    final east = camera.project(const PipeSceneVec(200, 0, 0), size)!;
+    final north = camera.project(const PipeSceneVec(0, 200, 0), size)!;
+    final up = camera.project(const PipeSceneVec(0, 0, 200), size)!;
+    expect(east.screen.dx, greaterThan(origin.screen.dx));
+    expect(east.screen.dy, closeTo(origin.screen.dy, 0.6));
+    expect(north.screen.dy, lessThan(origin.screen.dy));
+    expect(north.screen.dx, closeTo(origin.screen.dx, 0.6));
+    expect(up.screen.dx, closeTo(origin.screen.dx, 0.6));
+    expect(up.screen.dy, closeTo(origin.screen.dy, 0.6));
+  });
+
+  test('elewacja z przodu: +X w prawo, UP w górę, północ tylko w głąb', () {
+    final camera = OrbitCamera.oriented(scene, OrbitCameraPreset.front);
+    const size = Size(400, 800);
+    final origin = camera.project(PipeSceneVec.zero, size)!;
+    final east = camera.project(const PipeSceneVec(200, 0, 0), size)!;
+    final up = camera.project(const PipeSceneVec(0, 0, 200), size)!;
+    final north = camera.project(const PipeSceneVec(0, 200, 0), size)!;
+    expect(east.screen.dx, greaterThan(origin.screen.dx));
+    expect(up.screen.dy, lessThan(origin.screen.dy));
+    expect(north.screen.dx, closeTo(origin.screen.dx, 0.6));
+    expect(north.screen.dy, closeTo(origin.screen.dy, 0.6));
+  });
+
+  test('elewacja z boku: +Y w prawo, UP w górę, wschód tylko w głąb', () {
+    final camera = OrbitCamera.oriented(scene, OrbitCameraPreset.side);
+    const size = Size(400, 800);
+    final origin = camera.project(PipeSceneVec.zero, size)!;
+    final north = camera.project(const PipeSceneVec(0, 200, 0), size)!;
+    final up = camera.project(const PipeSceneVec(0, 0, 200), size)!;
+    final east = camera.project(const PipeSceneVec(200, 0, 0), size)!;
+    expect(north.screen.dx, greaterThan(origin.screen.dx));
+    expect(up.screen.dy, lessThan(origin.screen.dy));
+    expect(east.screen.dx, closeTo(origin.screen.dx, 0.6));
+    expect(east.screen.dy, closeTo(origin.screen.dy, 0.6));
+  });
+
+  test('obrót z widoku planu schodzi do swobodnej orbity', () {
+    final plan = OrbitCamera.oriented(scene, OrbitCameraPreset.plan);
+    final moved = plan.orbit(30, -12);
+    expect(moved.preset, OrbitCameraPreset.free);
+    expect(moved.isometric, isFalse);
+    expect(moved.pitchDeg, lessThanOrEqualTo(OrbitCamera.maxPitchDeg));
+  });
+
   test('etykieta kierunku składa osie rolling offsetu', () {
     expect(
-      directionLabelOf(const PipeSceneVec(500, 300, 400), PipeSceneFrame.geographic),
+      directionLabelOf(
+          const PipeSceneVec(500, 300, 400), PipeSceneFrame.geographic),
       'E/N/UP',
     );
     expect(

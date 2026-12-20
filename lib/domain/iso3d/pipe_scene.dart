@@ -248,6 +248,101 @@ class PipeScene {
     final b = bounds;
     return math.max(1.0, (b.max - b.min).length);
   }
+
+  /// Compact totals for the 3D preview chip. Lengths stay the stored ISO
+  /// millimetres; CUT is summed only from values the cut engine already gave.
+  PipeSceneSummary get summary => PipeSceneSummary.fromScene(this);
+}
+
+/// Route totals shown on the 3D preview. Never invents a missing CUT.
+class PipeSceneSummary {
+  const PipeSceneSummary({
+    required this.runCount,
+    required this.isoTotalMm,
+    required this.cutTotalMm,
+    required this.cutKnownCount,
+    required this.fittingCount,
+    required this.weldCount,
+  });
+
+  final int runCount;
+  final double isoTotalMm;
+
+  /// Sum of known CUT lengths, or null when no run carries a usable CUT.
+  final double? cutTotalMm;
+  final int cutKnownCount;
+  final int fittingCount;
+  final int weldCount;
+
+  factory PipeSceneSummary.fromScene(PipeScene scene) {
+    var iso = 0.0;
+    var cut = 0.0;
+    var cutKnown = 0;
+    for (final run in scene.runs) {
+      if (run.lengthMm.isFinite && run.lengthMm > 0) iso += run.lengthMm;
+      final cutMm = run.cutMm;
+      if (cutMm != null && cutMm.isFinite && cutMm > 0) {
+        cut += cutMm;
+        cutKnown++;
+      }
+    }
+    var fittings = 0;
+    var welds = _impliedElbowWelds(scene);
+    for (final fitting in scene.fittings) {
+      final kind = fitting.kind;
+      if (kind == PipeSceneFittingKind.support ||
+          kind == PipeSceneFittingKind.instrument ||
+          kind == PipeSceneFittingKind.spoolBreak) {
+        continue;
+      }
+      fittings++;
+      if (kind == PipeSceneFittingKind.flange ||
+          kind == PipeSceneFittingKind.blindFlange ||
+          kind == PipeSceneFittingKind.olet) {
+        welds += 1;
+      } else if (kind == PipeSceneFittingKind.tee) {
+        welds += 3;
+      } else if (kind == PipeSceneFittingKind.valve ||
+          kind == PipeSceneFittingKind.gateValve ||
+          kind == PipeSceneFittingKind.ballValve ||
+          kind == PipeSceneFittingKind.globeValve ||
+          kind == PipeSceneFittingKind.butterflyValve ||
+          kind == PipeSceneFittingKind.checkValve ||
+          kind == PipeSceneFittingKind.reducer) {
+        welds += 2;
+      }
+    }
+    return PipeSceneSummary(
+      runCount: scene.runs.length,
+      isoTotalMm: iso,
+      cutTotalMm: cutKnown == 0 ? null : cut,
+      cutKnownCount: cutKnown,
+      fittingCount: fittings,
+      weldCount: welds,
+    );
+  }
+}
+
+int _impliedElbowWelds(PipeScene scene) {
+  const tol = 0.8;
+  var joints = 0;
+  final ends = <PipeSceneVec>[
+    for (final run in scene.runs) ...[run.start, run.end],
+  ];
+  final used = <int>{};
+  for (var i = 0; i < ends.length; i++) {
+    if (!used.add(i)) continue;
+    var n = 1;
+    for (var j = i + 1; j < ends.length; j++) {
+      if (used.contains(j)) continue;
+      if ((ends[j] - ends[i]).length <= tol) {
+        used.add(j);
+        n++;
+      }
+    }
+    if (n == 2) joints++;
+  }
+  return joints * 2;
 }
 
 /// Outside diameter used only to draw the pipe body. Prefers the ASME/EN

@@ -163,8 +163,7 @@ void main() {
       await tester.pump();
     }
 
-    testWidgets('taps edit the text and report every change',
-        (tester) async {
+    testWidgets('taps edit the text and report every change', (tester) async {
       final ctrl = TextEditingController();
       addTearDown(ctrl.dispose);
       final changes = <String>[];
@@ -194,6 +193,14 @@ void main() {
         expect(size.width, greaterThanOrEqualTo(48), reason: k.label);
         expect(size.height, greaterThanOrEqualTo(48), reason: k.label);
       }
+      // Last row stretches `( ) "` across the bar — no dead fourth cell.
+      final open = tester.getSize(find.byKey(const ValueKey('iso-key-(')));
+      final quote = tester.getSize(find.byKey(const ValueKey('iso-key-"')));
+      expect(
+          open.width,
+          greaterThan(
+              tester.getSize(find.byKey(const ValueKey('iso-key-+'))).width));
+      expect(quote.width, closeTo(open.width, 0.5));
       expect(tester.takeException(), isNull);
     });
 
@@ -211,7 +218,8 @@ void main() {
                   onPressed: () => showDialog<void>(
                     context: context,
                     builder: (_) => AlertDialog(
-                      content: Column(mainAxisSize: MainAxisSize.min, children: [
+                      content:
+                          Column(mainAxisSize: MainAxisSize.min, children: [
                         TextField(controller: ctrl),
                         IsoExpressionKeyBar(controller: ctrl),
                       ]),
