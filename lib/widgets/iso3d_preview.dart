@@ -476,7 +476,7 @@ class Iso3dPainter extends CustomPainter {
   Brightness get brightness =>
       sceneTheme == Iso3dSceneTheme.dark ? Brightness.dark : Brightness.light;
 
-  static const _sides = 20;
+  static const _sides = 16;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -754,11 +754,10 @@ class Iso3dPainter extends CustomPainter {
       )!;
     }
 
-    // Darker weld toes, then a brighter TIG crown so the ring reads on
+    // Darker weld toe plus a brighter TIG crown so the ring reads on
     // both workshop paper and the CAD backdrop.
-    band(pipeR * 1.02, 1.5, (i) => bead(i, crown: false));
-    band(pipeR * 1.085, 2.6, (i) => bead(i, crown: true));
-    band(pipeR * 1.02, 1.5, (i) => bead(i, crown: false));
+    band(pipeR * 1.02, 1.4, (i) => bead(i, crown: false));
+    band(pipeR * 1.085, 2.8, (i) => bead(i, crown: true));
     return out;
   }
 
