@@ -4,6 +4,7 @@ All notable changes per AGENTS.md directive. Newest first.
 
 ## 0.5.90 — 2026-12-19
 
+- Zeszyt ISO dzieli trasę podziałami spoola na SP-01, SP-02…, oznacza spoiny warsztatowe BW i montażowe FW, pokazuje spool na liście cięć i w podglądzie 3D (filtr Wszystkie / SP-01 / …) oraz liczy BOM z narysowanej trasy: rury wg DN, kształtki, uszczelki i śruby kołnierzy tylko przy znanym DN, spoiny BW/FW. Walidacja na żywo zgłasza brak długości, CUT ≤ 0, zbyt krótki odcinek między kształtkami i prawie domkniętą pętlę; stare szkice JSON ładują się bez zmian.
 - Z Zeszytu ISO, Skanera ISO i Listy cięć monter przekazuje trasę do wyceny spawalniczej („Do wyceny”) oraz wstępne wpisy do dziennika spoin („Do dziennika spoin”) bez ręcznego przepisywania. Wycena korzysta z istniejącego liczenia spoin CUT i skanu; dziennik numeruje spoiny konwencją W-001…, wpisuje DN, ściankę, materiał i linię, a ponowny import pomija duplikaty.
 
 ## 0.5.22 — 2026-11-02

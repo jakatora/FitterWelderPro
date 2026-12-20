@@ -58,6 +58,15 @@ void main() {
     expect(back['takeoutMemory'], representativeIsoSketch()['takeoutMemory']);
   });
 
+  test('szkic formatu 1 bez nowych pól spool/BOM ładuje się bez zmian', () {
+    final original = representativeIsoSketch();
+    expect(original['format'], 1);
+    expect(original.containsKey('spools'), isFalse);
+    final encoded = jsonEncode(original);
+    expect(isoSketchSkippedItemsForTesting(encoded), 0);
+    expect(jsonDecode(isoSketchRoundTripForTesting(encoded)), original);
+  });
+
   test('every element of a representative sketch survives JSON → model → JSON',
       () {
     final original = representativeIsoSketch();
