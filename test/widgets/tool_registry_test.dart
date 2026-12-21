@@ -133,6 +133,8 @@ void main() {
         'ElectrodeExposurePage',
         // Odbiór połączenia kołnierzowego (PCC-1).
         'FlangeCheckPage',
+        // Kalkulator kołnierzy, śrub i dokręcania.
+        'FlangeJointPage',
         // Warunki do spawania (pogoda, punkt rosy).
         'WeatherCheckPage',
         // Rozwinięcie stożka i przejść (szablon 1:1).

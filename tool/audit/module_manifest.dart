@@ -391,6 +391,23 @@ const august2026ModuleManifest = <ModuleAuditEntry>[
         'test/domain/welding/fillet_weld_strength_test.dart: wykorzystanie w górę: 100,04 % → 100,1 %, nie „100 %”',
       ]),
   ModuleAuditEntry(
+      id: 'flange-joint',
+      entryPoint: 'FlangeJointPage',
+      sourcePath: 'lib/features/flange_joint/flange_joint_page.dart',
+      category: AuditCategory.fitter,
+      risk: AuditRisk.safetyCritical,
+      status: AuditStatus.passed,
+      scenario:
+          'DN100 PN16 → 8 × M16, K 180 mm, otwór 18 mm, klucz 24 mm; DN150 Class 300 → 12 × 3/4"; uszczelka NaN/ujemna → brak wyniku; kolejność 8 śrub 1-5-3-7-2-6-4-8; przejścia 30/60/100 %.',
+      evidence: [
+        'test/domain/flange/flange_joint_calc_test.dart: DN100 PN16 — 8 × M16, K 180, otwór 18',
+        'test/domain/flange/flange_joint_calc_test.dart: DN150 Class 300 — 12 × 3/4"',
+        'test/domain/flange/flange_joint_calc_test.dart: NaN / Infinity / ujemne — brak wyniku',
+        'test/domain/flange/flange_joint_calc_test.dart: krzyż 4 i 8 śrub',
+        'test/features/flange_joint/flange_joint_page_test.dart: wybór PN16 DN100 pokazuje śruby i ostrzeżenie',
+        'test/features/flange_joint/flange_joint_page_test.dart: zła uszczelka — komunikat, bez wyniku',
+      ]),
+  ModuleAuditEntry(
       id: 'flange-check',
       entryPoint: 'FlangeCheckPage',
       sourcePath: 'lib/features/flange_check/flange_check_page.dart',

@@ -121,8 +121,8 @@ void main() {
         'podaje dokładne liczby i jawnie wymienia niezweryfikowane scenariusze',
         () {
       final markdown = renderAuditReport(august2026ModuleManifest);
-      expect(markdown, contains('Moduły: 112'));
-      expect(markdown, contains('| passed | 62 |'));
+      expect(markdown, contains('Moduły: 113'));
+      expect(markdown, contains('| passed | 63 |'));
       expect(markdown, contains('| unverified | 49 |'));
       expect(markdown, contains('| domainReview | 1 |'));
       expect(markdown, contains('| broken | 0 |'));
