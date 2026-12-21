@@ -42,6 +42,7 @@ import 'package:cut_list_app/screens/cut_handover_screen.dart';
 import 'package:cut_list_app/screens/local_iso_dimensions_screen.dart';
 import 'package:cut_list_app/widgets/iso_reference_photo.dart';
 import 'package:cut_list_app/screens/cut_list_summary_screen.dart';
+import 'package:cut_list_app/screens/pipe_cut_optimizer_screen.dart';
 import 'package:cut_list_app/screens/dn_mm_screen.dart';
 import 'package:cut_list_app/screens/elbow_takeout_screen.dart';
 import 'package:cut_list_app/screens/fitter_menu_screen.dart';
@@ -231,6 +232,8 @@ Widget buildAuditedScreen(String entryPoint) => switch (entryPoint) {
         ),
       'CutListSummaryScreen' =>
         const CutListSummaryScreen(projectId: _projectId),
+      'PipeCutOptimizerScreen' =>
+        const PipeCutOptimizerScreen(projectId: _projectId),
       'DnMmScreen' => const DnMmScreen(),
       'ElbowTakeoutScreen' => const ElbowTakeoutScreen(),
       'FitterMenuScreen' => const FitterMenuScreen(),

@@ -1774,4 +1774,20 @@ const moduleManifest = <ModuleAuditEntry>[
       'test/domain/iso3d/scan_pipe_scene_test.dart: rolling offset z rzutów E/N/UP',
     ],
   ),
+  ModuleAuditEntry(
+    id: 'pipe-cut-optimizer',
+    entryPoint: 'PipeCutOptimizerScreen',
+    sourcePath: 'lib/screens/pipe_cut_optimizer_screen.dart',
+    category: AuditCategory.project,
+    risk: AuditRisk.high,
+    status: AuditStatus.passed,
+    scenario:
+        'Lista CUT 3293 + 2500 + 1200 mm na sztandze 6000 mm z rzazem 3 mm daje 2 sztangi; 4000 + 4000 + 3500 mm na 6 m daje 3 sztangi, na 12 m jedną; odcinek 7000 mm dłuższy niż sztanga kończy się czytelnym błędem bez dzielenia.',
+    evidence: [
+      'test/services/pipe_cut_optimizer_test.dart: 3293 + 2500 mieszczą się na jednej sztandze 6000 przy rzazie 3',
+      'test/services/pipe_cut_optimizer_test.dart: odcinek dłuższy niż sztanga daje czytelny błąd, bez dzielenia',
+      'test/screens/pipe_cut_optimizer_screen_test.dart: lista cięć otwiera optymalizator rozkroju',
+      'test/screens/pipe_cut_optimizer_screen_test.dart: odcinek dłuższy niż sztanga pokazuje błąd po polsku',
+    ],
+  ),
 ];

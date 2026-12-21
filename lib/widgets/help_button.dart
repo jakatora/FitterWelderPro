@@ -311,6 +311,8 @@ final kHelpCutListSummary = ScreenHelp(
     HelpStep('📤', 'Użyj przycisku eksport aby zapisać zestawienie do PDF.'),
     HelpStep('💶',
         '„Do wyceny” przenosi spoiny z tej listy do wyceny spawalniczej. „Do dziennika spoin” dopisuje wstępne wpisy; ponowne przekazanie nie dubluje spoin.'),
+    HelpStep('📏',
+        '„Optymalizator rozkroju” układa te same odcinki na sztangach 6 m, 12 m albo własnej długości, z rzazem i naddatkiem na czoło.'),
   ],
   stepsEn: [
     HelpStep('📋', 'Review the cut list — each row is one pipe spool.'),
@@ -319,6 +321,35 @@ final kHelpCutListSummary = ScreenHelp(
     HelpStep('📤', 'Use the export button to save the summary as a PDF.'),
     HelpStep('💶',
         '“To quote” sends the welds of this list to the welding quote. “To weld journal” adds pending entries; handing the same list over again does not duplicate welds.'),
+    HelpStep('📏',
+        '“Pipe cutting optimizer” nests the same pieces on 6 m, 12 m or custom bars, with kerf and end allowance.'),
+  ],
+);
+
+final kHelpPipeCutOptimizer = ScreenHelp(
+  titlePl: 'Optymalizator rozkroju rur',
+  titleEn: 'Pipe cutting optimizer',
+  bodyPl:
+      'Układa odcinki z listy cięć na sztangach 6 m, 12 m albo własnej długości. Grupuje rury według średnicy, ścianki i materiału, dolicza rzaz i naddatek na czoło, pokazuje odpad oraz resztki do ponownego użycia. Odcinek dłuższy niż sztanga nie jest dzielony — popraw długość albo wybierz dłuższą sztangę.',
+  bodyEn:
+      'Nests cut-list pieces onto 6 m, 12 m or custom bars. Groups pipes by diameter, wall and material, adds kerf and end allowance, and shows waste plus reusable remnants. A piece longer than the bar is not split — shorten it or pick a longer bar.',
+  stepsPl: [
+    HelpStep('📋',
+        'Otwórz optymalizator z Listy cięć albo z menu Cięcie i projekty i wybierz projekt.'),
+    HelpStep('📏',
+        'Wybierz sztangę 6 m, 12 m albo własną długość. Ustaw rzaz, naddatek na czoło i próg resztki użytecznej.'),
+    HelpStep('📦',
+        'Wynik podaje liczbę sztang, plan cięcia każdej sztangi, odpad w mm i % oraz resztki do ponownego użycia.'),
+    HelpStep('📤', 'Eksportuj plan do PDF albo CSV.'),
+  ],
+  stepsEn: [
+    HelpStep('📋',
+        'Open the optimizer from the cut list or from Cutting and projects and pick a project.'),
+    HelpStep('📏',
+        'Choose a 6 m, 12 m or custom bar. Set kerf, end allowance and the reusable-remnant threshold.'),
+    HelpStep('📦',
+        'The result shows bar count, the cutting plan of each bar, waste in mm and %, and remnants for reuse.'),
+    HelpStep('📤', 'Export the plan as PDF or CSV.'),
   ],
 );
 

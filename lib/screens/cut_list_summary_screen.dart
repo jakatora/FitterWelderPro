@@ -27,6 +27,7 @@ import '../utils/haptic.dart';
 import '../widgets/help_button.dart';
 import '../theme/app_theme.dart' show kTextMut;
 import 'fitter_route_handover.dart';
+import 'pipe_cut_optimizer_screen.dart';
 
 // csvQuote moved to services/cut_list_csv.dart; re-exported so existing
 // imports of this screen keep working.
@@ -510,6 +511,25 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
                               projectId: widget.projectId),
                           onJournal: () => openCutJournalHandover(context,
                               projectId: widget.projectId),
+                        ),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: FilledButton.tonalIcon(
+                            key: const ValueKey('cut-list-pipe-optimizer'),
+                            onPressed: !_loading && _loadError == null
+                                ? () => Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => PipeCutOptimizerScreen(
+                                            projectId: widget.projectId),
+                                      ),
+                                    )
+                                : null,
+                            icon: const Icon(Icons.content_cut, size: 18),
+                            label: Text(context.tr(
+                                pl: 'Optymalizator rozkroju',
+                                en: 'Pipe cutting optimizer')),
+                          ),
                         ),
                         const SizedBox(height: 12),
                       ],
