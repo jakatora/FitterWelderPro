@@ -1774,4 +1774,21 @@ const moduleManifest = <ModuleAuditEntry>[
       'test/domain/iso3d/scan_pipe_scene_test.dart: rolling offset z rzutów E/N/UP',
     ],
   ),
+  ModuleAuditEntry(
+    id: 'wrap-templates',
+    entryPoint: 'WrapTemplatesPage',
+    sourcePath: 'lib/features/wrap_templates/wrap_templates_page.dart',
+    category: AuditCategory.fitter,
+    risk: AuditRisk.medium,
+    status: AuditStatus.passed,
+    scenario:
+        'DN50 / OD 60,3 mm, cięcie 45°: obwód π·OD, tabela rzędnych 0–360° i PDF 1:1 na A4; DN200 dzieli owijkę na ponumerowane arkusze; siodło 90° i kolano segmentowe 90° / 3 spoiny liczą kąt cięcia 15°.',
+    evidence: [
+      'test/features/wrap_templates/wrap_around_template_math_test.dart: cięcie skośne: y(0°)=0, y(180°)=OD·tg α, symetria 0/180 i 90/270',
+      'test/features/wrap_templates/wrap_around_template_math_test.dart: siodło 1:1 przy 90°: y=0 na bokach, maksimum w płaszczyźnie osi',
+      'test/features/wrap_templates/wrap_around_template_math_test.dart: kolano 90° / 3 spoiny: kąt cięcia 15°, szablon jak miter 15°',
+      'test/features/wrap_templates/wrap_around_template_pdf_test.dart: małe DN50 mieści owijkę na jednym kaflu A4, DN200 dzieli na arkusze',
+      'test/features/wrap_templates/wrap_templates_page_test.dart: domyślnie DN50, cięcie 45°, pokazuje obwód i tabelę',
+    ],
+  ),
 ];

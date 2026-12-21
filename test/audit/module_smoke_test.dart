@@ -108,6 +108,7 @@ import 'package:cut_list_app/features/progress/progress_page.dart';
 import 'package:cut_list_app/features/steel_weight/steel_weight_page.dart';
 import 'package:cut_list_app/features/bolt_kit/bolt_kit_page.dart';
 import 'package:cut_list_app/features/cone_layout/cone_layout_page.dart';
+import 'package:cut_list_app/features/wrap_templates/wrap_templates_page.dart';
 import 'package:cut_list_app/domain/confined_space/confined_space_record.dart';
 import 'package:cut_list_app/features/confined_space/confined_space_edit_page.dart';
 import 'package:cut_list_app/features/confined_space/confined_space_page.dart';
@@ -339,6 +340,7 @@ Widget buildAuditedScreen(String entryPoint) => switch (entryPoint) {
       'FlangeCheckPage' => const FlangeCheckPage(),
       'WeatherCheckPage' => const WeatherCheckPage(),
       'ConeLayoutPage' => const ConeLayoutPage(),
+      'WrapTemplatesPage' => const WrapTemplatesPage(),
       'GlossaryPage' => const GlossaryPage(),
       'FilletStrengthPage' => const FilletStrengthPage(),
       'HardnessPage' => const HardnessPage(),

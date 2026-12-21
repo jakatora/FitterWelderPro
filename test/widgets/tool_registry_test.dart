@@ -97,6 +97,7 @@ void main() {
         'ElbowTakeoutScreen', 'QuickConverterScreen', 'PipeScheduleScreen',
         'SanitaryTubeScreen', 'SupportConfigScreen', 'BoltTorqueScreen',
         'SaddleTemplateScreen',
+        'WrapTemplatesPage',
         // Trzy zakładki FitterToolsScreen, które nie miały kafla.
         'FitterToolsScreen#5', 'FitterToolsScreen#6', 'FitterToolsScreen#7',
         // Dawne kafle menu spawacza.
