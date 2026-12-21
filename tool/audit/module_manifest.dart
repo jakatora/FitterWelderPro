@@ -1774,4 +1774,18 @@ const moduleManifest = <ModuleAuditEntry>[
       'test/domain/iso3d/scan_pipe_scene_test.dart: rolling offset z rzutów E/N/UP',
     ],
   ),
+  ModuleAuditEntry(
+    id: 'tig-weld-calc',
+    entryPoint: 'TigWeldCalcPage',
+    sourcePath: 'lib/features/tig_weld_calc/tig_weld_calc_page.dart',
+    category: AuditCategory.welder,
+    risk: AuditRisk.safetyCritical,
+    status: AuditStatus.passed,
+    scenario:
+        'Rura 60,3 × 2,0 mm, L = 1000 mm, 15 L/min, cel 50 ppm: objętość 2,489 L, czas ok. 83 s. TIG 12 V / 100 A / 100 mm/min → 0,432 kJ/mm. Austenit 3 mm: preheat 10 °C, max interpass 150 °C. Puste pola nie dają wyniku.',
+    evidence: [
+      'test/domain/welding/tig_weld_calc_test.dart: objętość, N, czas, HI i preheat z przykładów ręcznych',
+      'test/features/tig_weld_calc/tig_weld_calc_page_test.dart: wynik na ekranie, błąd pustego pola, ostrzeżenie WPS',
+    ],
+  ),
 ];

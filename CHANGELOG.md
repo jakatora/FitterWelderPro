@@ -2,6 +2,10 @@
 
 All notable changes per AGENTS.md directive. Newest first.
 
+## Unreleased
+
+- Spawacz: kalkulator przedmuchu TIG (objętość rury i kształtek, wymiany, czas, argon, kontrola ppm O₂), energia liniowa kJ/mm wg EN 1011-1 oraz orientacyjny preheat/interpass. Wiąże WPS.
+
 ## 0.5.90 — 2026-12-19
 
 - Z Zeszytu ISO, Skanera ISO i Listy cięć monter przekazuje trasę do wyceny spawalniczej („Do wyceny”) oraz wstępne wpisy do dziennika spoin („Do dziennika spoin”) bez ręcznego przepisywania. Wycena korzysta z istniejącego liczenia spoin CUT i skanu; dziennik numeruje spoiny konwencją W-001…, wpisuje DN, ściankę, materiał i linię, a ponowny import pomija duplikaty.

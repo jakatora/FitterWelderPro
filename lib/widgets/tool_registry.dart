@@ -11,6 +11,7 @@ import '../services/tool_question.dart';
 import '../features/cone_layout/cone_layout_page.dart';
 import '../features/confined_space/confined_space_page.dart';
 import '../features/cooling_time/cooling_time_page.dart';
+import '../features/tig_weld_calc/tig_weld_calc_page.dart';
 import '../features/distortion/distortion_page.dart';
 import '../features/electrode_exposure/electrode_exposure_page.dart';
 import '../features/ferrite_pmi/ferrite_pmi_page.dart';
@@ -1676,6 +1677,46 @@ final List<ToolSpec> kToolRegistry = [
       'quenched and tempered',
       'tmcp',
       'en 1011-2'
+    ],
+  ),
+  ToolSpec(
+    id: 'tig_weld_calc',
+    group: ToolGroup.weldCalculators,
+    titlePl: 'Przedmuch Tig, energia i preheat',
+    titleEn: 'Tig purge, arc energy and preheat',
+    subtitlePl: 'Argon, kJ/mm wg EN 1011-1, preheat i interpass',
+    subtitleEn: 'Argon purge, kJ/mm to EN 1011-1, preheat and interpass',
+    icon: Icons.air,
+    color: const Color(0xFF316781),
+    builder: (_) => const TigWeldCalcPage(),
+    keywordsPl: const [
+      'przedmuch',
+      'purge',
+      'argon',
+      'tig',
+      'formowanie',
+      'tlen',
+      'ppm',
+      'energia liniowa',
+      'kj/mm',
+      'preheat',
+      'interpass',
+      'podgrzewanie',
+      'miedzysciegowa',
+      'en 1011-1'
+    ],
+    keywordsEn: const [
+      'purge',
+      'argon',
+      'tig',
+      'backing gas',
+      'oxygen',
+      'ppm',
+      'arc energy',
+      'kj/mm',
+      'preheat',
+      'interpass',
+      'en 1011-1'
     ],
   ),
 
