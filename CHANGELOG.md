@@ -4,6 +4,10 @@ All notable changes per AGENTS.md directive. Newest first.
 
 ## 0.5.90 — 2026-12-19
 
+- Kalkulator kołnierzy, śrub i dokręcania (EN 1092-1 PN6–PN40 oraz ASME B16.5 Class 150/300/600): po wyborze DN/NPS podaje liczbę i rozmiar śrub, średnicę podziałową, otwory, długość z uszczelką i nakrętkami, klucz, orientacyjny moment z edytowalnym K oraz kolejność na krzyż z przejściami 30/60/100 %. Momenty są orientacyjne — obowiązuje procedura projektowa.
+
+
+
 - Z Zeszytu ISO, Skanera ISO i Listy cięć monter przekazuje trasę do wyceny spawalniczej („Do wyceny”) oraz wstępne wpisy do dziennika spoin („Do dziennika spoin”) bez ręcznego przepisywania. Wycena korzysta z istniejącego liczenia spoin CUT i skanu; dziennik numeruje spoiny konwencją W-001…, wpisuje DN, ściankę, materiał i linię, a ponowny import pomija duplikaty.
 
 ## 0.5.22 — 2026-11-02

@@ -17,6 +17,7 @@ import '../features/ferrite_pmi/ferrite_pmi_page.dart';
 import '../features/filler/filler_selector_page.dart';
 import '../features/fillet_strength/fillet_strength_page.dart';
 import '../features/flange_check/flange_check_page.dart';
+import '../features/flange_joint/flange_joint_page.dart';
 import '../features/fume/fume_page.dart';
 import '../features/glossary/glossary_page.dart';
 import '../features/grinding/grinding_page.dart';
@@ -1087,6 +1088,44 @@ final List<ToolSpec> kToolRegistry = [
       'support'
     ],
     keywordsEn: const ['support', 'hanger', 'spacing', 'span'],
+  ),
+  ToolSpec(
+    id: 'flange_joint',
+    group: ToolGroup.supportsFlanges,
+    titlePl: 'Kołnierze, śruby i dokręcanie',
+    titleEn: 'Flanges, bolts and tightening',
+    subtitlePl: 'EN 1092-1 PN i ASME B16.5: śruby, długość, klucz, moment, krzyż',
+    subtitleEn: 'EN 1092-1 PN and ASME B16.5: bolts, length, wrench, torque, cross pattern',
+    icon: Icons.settings_outlined,
+    color: const Color(0xFF5C6BC0),
+    builder: (_) => const FlangeJointPage(),
+    keywordsPl: const [
+      'kolnierz',
+      'kolnierze',
+      'sruby',
+      'szpilki',
+      'dokrecanie',
+      'moment',
+      'pn16',
+      'pn40',
+      'en 1092',
+      'b16.5',
+      'klucz',
+      'uszczelka',
+      'kolejnosc dokrecania'
+    ],
+    keywordsEn: const [
+      'flange',
+      'bolts',
+      'studs',
+      'tightening',
+      'torque',
+      'pn16',
+      'b16.5',
+      'wrench',
+      'gasket',
+      'cross pattern'
+    ],
   ),
   ToolSpec(
     id: 'bolt_torque',
