@@ -26,6 +26,7 @@ final _allHelps = <String, ScreenHelp>{
   'kHelpSegmentBuilder': kHelpSegmentBuilder,
   'kHelpComponentLibrary': kHelpComponentLibrary,
   'kHelpCutListSummary': kHelpCutListSummary,
+  'kHelpPipeCutOptimizer': kHelpPipeCutOptimizer,
   'kHelpFitterTools': kHelpFitterTools,
   'kHelpDnMm': kHelpDnMm,
   'kHelpPipeRoute': kHelpPipeRoute,

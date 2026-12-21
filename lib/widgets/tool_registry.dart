@@ -77,6 +77,7 @@ import '../screens/pipe_slope_screen.dart';
 import '../screens/pre_weld_checklist_screen.dart';
 import '../screens/profile_screen.dart';
 import '../screens/account_screen.dart';
+import '../screens/pipe_cut_optimizer_screen.dart';
 import '../screens/projects_screen.dart';
 import '../screens/quick_converter_screen.dart';
 import '../screens/rolling_offset_screen.dart';
@@ -234,6 +235,40 @@ final List<ToolSpec> kToolRegistry = [
       'pipe',
       'bom',
       'material'
+    ],
+  ),
+  ToolSpec(
+    id: 'pipe_cut_optimizer',
+    group: ToolGroup.cutProjects,
+    titlePl: 'Optymalizator rozkroju',
+    titleEn: 'Pipe cutting optimizer',
+    subtitlePl: 'Sztangi 6 m / 12 m, rzaz, naddatek, resztki',
+    subtitleEn: '6 m / 12 m bars, kerf, allowance, remnants',
+    icon: Icons.content_cut,
+    color: const Color(0xFF1F6B4A),
+    builder: (_) => const PipeCutOptimizerScreen(),
+    keywordsPl: const [
+      'rozkroj',
+      'rozkroj rur',
+      'sztanga',
+      '6 m',
+      '12 m',
+      'rzaz',
+      'odpad',
+      'resztka',
+      'optymalizacja',
+      'ciecie rur'
+    ],
+    keywordsEn: const [
+      'cutting stock',
+      'pipe nesting',
+      'bar',
+      '6 m',
+      '12 m',
+      'kerf',
+      'waste',
+      'remnant',
+      'optimizer'
     ],
   ),
   ToolSpec(

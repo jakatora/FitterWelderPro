@@ -5,6 +5,7 @@ All notable changes per AGENTS.md directive. Newest first.
 ## 0.5.90 — 2026-12-19
 
 - Z Zeszytu ISO, Skanera ISO i Listy cięć monter przekazuje trasę do wyceny spawalniczej („Do wyceny”) oraz wstępne wpisy do dziennika spoin („Do dziennika spoin”) bez ręcznego przepisywania. Wycena korzysta z istniejącego liczenia spoin CUT i skanu; dziennik numeruje spoiny konwencją W-001…, wpisuje DN, ściankę, materiał i linię, a ponowny import pomija duplikaty.
+- Optymalizator rozkroju rur układa listę CUT na sztangach 6 m, 12 m albo własnej długości: rzaz, naddatek na czoło, grupy Ø/ścianka/materiał, plan każdej sztangi, odpad i resztki użyteczne, eksport PDF/CSV. Wejście z przycisku w Liście cięć i z menu Cięcie i projekty.
 
 ## 0.5.22 — 2026-11-02
 

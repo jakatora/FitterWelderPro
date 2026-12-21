@@ -17,6 +17,8 @@ const kFitterMenuHelp = ScreenHelp(
       'connection.',
   stepsPl: [
     HelpStep('📋', 'Lista cięć — projekty, segmenty i długości do cięcia.'),
+    HelpStep('📏',
+        'Optymalizator rozkroju — sztangi 6 m / 12 m, rzaz, naddatek i resztki.'),
     HelpStep(
         '📐', 'Kolana i kształtki — wymiary kolan, cięcie i obrót kolanka.'),
     HelpStep(
@@ -25,6 +27,8 @@ const kFitterMenuHelp = ScreenHelp(
   ],
   stepsEn: [
     HelpStep('📋', 'Cut list — projects, segments and cut lengths.'),
+    HelpStep('📏',
+        'Pipe cutting optimizer — 6 m / 12 m bars, kerf, allowance and remnants.'),
     HelpStep('📐', 'Elbows and fittings — takeouts, elbow cut and rotation.'),
     HelpStep('📌', 'Tap the pin beside a tool to add it to the home screen.'),
     HelpStep('🔍', 'Search this section for a tool, such as “elbow”.'),

@@ -97,6 +97,8 @@ void main() {
         'ElbowTakeoutScreen', 'QuickConverterScreen', 'PipeScheduleScreen',
         'SanitaryTubeScreen', 'SupportConfigScreen', 'BoltTorqueScreen',
         'SaddleTemplateScreen',
+        // Optymalizator rozkroju rur 6 m / 12 m z listy CUT.
+        'PipeCutOptimizerScreen',
         // Trzy zakładki FitterToolsScreen, które nie miały kafla.
         'FitterToolsScreen#5', 'FitterToolsScreen#6', 'FitterToolsScreen#7',
         // Dawne kafle menu spawacza.

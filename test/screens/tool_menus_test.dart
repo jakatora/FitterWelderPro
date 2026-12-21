@@ -174,8 +174,8 @@ void main() {
     await _pump(tester, const FitterMenuScreen(), size: const Size(1200, 3000));
     await _openGroup(tester, ToolGroup.cutProjects);
     final a = tester.getTopLeft(find.byKey(const ValueKey('tool-row-cut_list')));
-    final b =
-        tester.getTopLeft(find.byKey(const ValueKey('tool-row-pid_model')));
+    final b = tester
+        .getTopLeft(find.byKey(const ValueKey('tool-row-pipe_cut_optimizer')));
     expect(a.dy, b.dy);
     expect(b.dx, greaterThan(a.dx));
   });
