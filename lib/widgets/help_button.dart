@@ -929,6 +929,31 @@ final kHelpCertificateRegister = ScreenHelp(
   ],
 );
 
+final kHelpTigWeldCalc = ScreenHelp(
+  titlePl: 'Przedmuch Tig, energia i preheat',
+  titleEn: 'Tig purge, arc energy and preheat',
+  bodyPl:
+      'Trzy zakładki: przedmuch argonu (objętość, N wymian, czas, zużycie, kontrola ppm O₂), energia liniowa kJ/mm wg EN 1011-1 oraz orientacyjny preheat i temperatura międzyściegowa wg grupy materiałowej i grubości. Wyniki są pomocnicze — wiąże WPS.',
+  bodyEn:
+      'Three tabs: argon purge (volume, N changes, time, consumption, O₂ ppm check), heat input in kJ/mm per EN 1011-1, and indicative preheat / interpass by material group and thickness. Results are an aid — the WPS is binding.',
+  stepsPl: [
+    HelpStep('💨',
+        'Przedmuch — OD, ścianka, długość, opcjonalnie kolana LR i zawory. Zalecane N = max(5; ln(210 000 / cel ppm)). Czas i litry z przepływu. Pole pomiaru O₂ porównuje odczyt z celem.'),
+    HelpStep('⚡',
+        'Energia — HI = U·I·60/(1000·v)·k; TIG 0,6, MIG/MAG i MMA 0,8, SAW 1,0. Zakres WPS i ostrzeżenie dla stali austenitycznej, gdy HI > 1,5 kJ/mm bez max z WPS.'),
+    HelpStep('🌡️',
+        'Preheat / interpass — minimum z ASME B31.3 ≥ 2014 tam, gdzie jest P-No, oraz typowe max międzyściegowe. To nie jest temperatura wymagana.'),
+  ],
+  stepsEn: [
+    HelpStep('💨',
+        'Purge — OD, wall, length, optional LR elbows and valves. Recommended N = max(5; ln(210 000 / target ppm)). Time and litres from the flow. The O₂ reading field compares the measurement with the target.'),
+    HelpStep('⚡',
+        'Heat input — HI = U·I·60/(1000·v)·k; TIG 0.6, MIG/MAG and MMA 0.8, SAW 1.0. WPS range and an austenitic warning when HI > 1.5 kJ/mm with no WPS max.'),
+    HelpStep('🌡️',
+        'Preheat / interpass — ASME B31.3 ≥ 2014 minimum where a P-No exists, plus typical max interpass. This is not a required temperature.'),
+  ],
+);
+
 final kHelpWpsLibrary = ScreenHelp(
   titlePl: 'Biblioteka WPS',
   titleEn: 'WPS library',

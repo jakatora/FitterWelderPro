@@ -122,6 +122,7 @@ import 'package:cut_list_app/domain/spool_check/spool_check.dart';
 import 'package:cut_list_app/features/spool_check/spool_check_edit_page.dart';
 import 'package:cut_list_app/features/spool_check/spool_check_page.dart';
 import 'package:cut_list_app/features/cooling_time/cooling_time_page.dart';
+import 'package:cut_list_app/features/tig_weld_calc/tig_weld_calc_page.dart';
 import 'package:cut_list_app/features/distortion/distortion_page.dart';
 import 'package:cut_list_app/features/electrode_exposure/electrode_exposure_page.dart';
 import 'package:cut_list_app/features/fillet_strength/fillet_strength_page.dart';
@@ -334,6 +335,7 @@ Widget buildAuditedScreen(String entryPoint) => switch (entryPoint) {
       'SteelWeightPage' => const SteelWeightPage(),
       'InstrumentRegisterPage' => const InstrumentRegisterPage(),
       'CoolingTimePage' => const CoolingTimePage(),
+      'TigWeldCalcPage' => const TigWeldCalcPage(),
       'HotWorkPage' => const HotWorkPage(),
       'ElectrodeExposurePage' => const ElectrodeExposurePage(),
       'FlangeCheckPage' => const FlangeCheckPage(),

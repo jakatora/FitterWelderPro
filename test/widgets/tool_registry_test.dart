@@ -127,6 +127,7 @@ void main() {
         'InstrumentRegisterPage',
         // Czas stygnięcia t8/5 (EN 1011-2 zał. D).
         'CoolingTimePage',
+        'TigWeldCalcPage',
         // Prace pożarowo niebezpieczne (zezwolenie, DGW).
         'HotWorkPage',
         // Elektrody zasadowe: czas na powietrzu i suszenie.
