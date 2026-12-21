@@ -98,7 +98,11 @@ void main() {
     await _pump(tester, const FitterMenuScreen());
     const distinctNames = {
       ToolGroup.routeSlope: ['Spadek rury', 'Cięcie pod spadek', 'Dylatacja'],
-      ToolGroup.branches: ['Siodło 90° — tabela', 'Szablon siodła do druku'],
+      ToolGroup.branches: [
+        'Siodło 90° — tabela',
+        'Szablony 1:1 (Owijki)',
+        'Szablon siodła do druku'
+      ],
       ToolGroup.tables: ['Ciężar rury'],
       ToolGroup.cutProjects: ['Fazowanie'],
     };

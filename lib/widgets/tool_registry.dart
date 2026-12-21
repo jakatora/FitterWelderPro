@@ -43,6 +43,7 @@ import '../features/progress/progress_page.dart';
 import '../features/steel_weight/steel_weight_page.dart';
 import '../features/pwht/pwht_planner_page.dart';
 import '../features/weld_symbols/weld_symbols_page.dart';
+import '../features/wrap_templates/wrap_templates_page.dart';
 import '../features/qualification/certificate_register_page.dart';
 import '../features/quotes/hourly_rate_page.dart';
 import '../features/quotes/quote_list_page.dart';
@@ -673,6 +674,42 @@ final List<ToolSpec> kToolRegistry = [
       'cope',
       'coping',
       'tee'
+    ],
+  ),
+  ToolSpec(
+    id: 'wrap_templates',
+    group: ToolGroup.branches,
+    titlePl: 'Szablony 1:1 (Owijki)',
+    titleEn: '1:1 wrap templates',
+    subtitlePl:
+        'Cięcie skośne, siodło i kolano: tabela rzędnych i PDF 1:1 na A4/A3',
+    subtitleEn:
+        'Miter, saddle and bend: ordinate table and 1:1 PDF on A4/A3',
+    icon: Icons.content_cut,
+    color: const Color(0xFF00897B),
+    builder: (_) => const WrapTemplatesPage(),
+    keywordsPl: const [
+      'owijka',
+      'owijki',
+      'szablon 1:1',
+      'szablony ciecia',
+      'ciecie skosne',
+      'siodlo',
+      'kolano segmentowe',
+      'rozwiniecie rury',
+      'pdf',
+      'trasowanie'
+    ],
+    keywordsEn: const [
+      'wrap',
+      'wrap around',
+      '1:1 template',
+      'miter',
+      'saddle',
+      'segmented bend',
+      'pipe template',
+      'pdf',
+      'cut template'
     ],
   ),
   ToolSpec(
