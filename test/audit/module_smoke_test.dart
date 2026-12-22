@@ -102,6 +102,7 @@ import 'package:cut_list_app/features/wps/wps_library_page.dart';
 import 'package:cut_list_app/features/filler/filler_selector_page.dart';
 import 'package:cut_list_app/features/pwht/pwht_planner_page.dart';
 import 'package:cut_list_app/features/iso5817/iso5817_page.dart';
+import 'package:cut_list_app/features/vt_acceptance/vt_acceptance_page.dart';
 import 'package:cut_list_app/features/weld_symbols/weld_symbols_page.dart';
 import 'package:cut_list_app/features/mitre_bend/mitre_bend_page.dart';
 import 'package:cut_list_app/features/progress/progress_page.dart';
@@ -328,6 +329,7 @@ Widget buildAuditedScreen(String entryPoint) => switch (entryPoint) {
       'FillerSelectorPage' => const FillerSelectorPage(),
       'PwhtPlannerPage' => const PwhtPlannerPage(),
       'Iso5817Page' => const Iso5817Page(),
+      'VtAcceptancePage' => const VtAcceptancePage(),
       'WeldSymbolsPage' => const WeldSymbolsPage(),
       'MitreBendPage' => const MitreBendPage(),
       'ProgressPage' => const ProgressPage(),
