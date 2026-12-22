@@ -38,6 +38,7 @@ import '../features/welder_exam/welder_exam_page.dart';
 import '../features/weather_check/weather_check_page.dart';
 import '../features/instruments/instrument_register_page.dart';
 import '../features/iso5817/iso5817_page.dart';
+import '../features/vt_acceptance/vt_acceptance_page.dart';
 import '../features/mitre_bend/mitre_bend_page.dart';
 import '../features/progress/progress_page.dart';
 import '../features/steel_weight/steel_weight_page.dart';
@@ -2516,6 +2517,37 @@ final List<ToolSpec> kToolRegistry = [
       'root concavity',
       'misalignment',
       'imperfections'
+    ],
+  ),
+  ToolSpec(
+    id: 'vt_acceptance',
+    group: ToolGroup.inspection,
+    titlePl: 'Ściąga odbioru VT',
+    titleEn: 'VT acceptance sheet',
+    subtitlePl: 'Lista B / C / D przy spoinie, zapis do dziennika',
+    subtitleEn: 'B / C / D checklist on a weld, saved to the journal',
+    icon: Icons.assignment_turned_in_outlined,
+    color: const Color(0xFF00897B),
+    builder: (_) => const VtAcceptancePage(),
+    keywordsPl: const [
+      'sciaga vt',
+      'odbiór vt',
+      'lista kontrolna vt',
+      'pn-en iso 5817',
+      'poziom jakosci',
+      'podtopienie',
+      'brak przetopu',
+      'przesuniecie liniowe',
+      'dziennik spoin'
+    ],
+    keywordsEn: const [
+      'vt checklist',
+      'visual acceptance',
+      'quality level',
+      'undercut',
+      'incomplete penetration',
+      'linear misalignment',
+      'weld journal'
     ],
   ),
   ToolSpec(

@@ -1760,6 +1760,23 @@ const moduleManifest = <ModuleAuditEntry>[
     evidence: ['test/pid_details_test.dart', 'test/pid_pump_flow_test.dart', 'test/features/pid_photo_reader_test.dart'],
   ),
   ModuleAuditEntry(
+    id: 'vt-acceptance',
+    entryPoint: 'VtAcceptancePage',
+    sourcePath: 'lib/features/vt_acceptance/vt_acceptance_page.dart',
+    category: AuditCategory.welder,
+    risk: AuditRisk.safetyCritical,
+    status: AuditStatus.passed,
+    scenario:
+        'Spoina czołowa t 10 mm, poziom C: podtopienie 0,4 mm zgodne (osiągnięty B), 0,8 mm niezgodne (osiąga tylko D); pęknięcie poza D; krzywizna i nierówne lico oznaczone jako orientacyjne i nie zmieniają werdyktu; wynik OK/NOK i poziom trafiają do spoiny W-001, drugi taki sam zapis i numer już użyty są odrzucone.',
+    evidence: [
+      'test/domain/vt_acceptance/vt_checklist_test.dart: limity B/C/D biorą się z tablicy EN ISO 5817:2014, nie z drugiej kopii liczb',
+      'test/domain/vt_acceptance/vt_checklist_test.dart: NaN i Infinity nie dają oceny ani wpisu',
+      'test/domain/vt_acceptance/vt_checklist_test.dart: ta sama ocena drugi raz jest duplikatem, numer W-001 zajęty też',
+      'test/features/vt_acceptance/vt_acceptance_page_test.dart: pomiar podtopienia zmienia werdykt i limity na karcie',
+      'test/features/vt_acceptance/vt_acceptance_page_test.dart: zapis do W-001 i odmowa duplikatu',
+    ],
+  ),
+  ModuleAuditEntry(
     id: 'iso-3d-preview',
     entryPoint: 'Iso3dPreviewScreen',
     sourcePath: 'lib/screens/iso3d_preview_screen.dart',
